@@ -221,7 +221,7 @@ export function WorkspaceNavigation({
           type="button"
           aria-expanded={chatsOpen}
           onClick={() => setChatsOpen((prev) => !prev)}
-          className="collab-nav-section-heading w-full justify-start gap-1 text-left hover:text-my-primary"
+          className="collab-nav-section-heading collab-nav-section-trigger"
         >
           <span>对话</span>
           <ChevronRight size={11} className="my-disclosure-chevron" data-open={chatsOpen || undefined} />
@@ -274,7 +274,7 @@ export function WorkspaceNavigation({
       </section>
 
       <section aria-label="我的空间" className="collab-nav-section">
-        <div className="collab-nav-section-heading">
+        <div className="collab-nav-section-heading has-action">
           <button
             type="button"
             aria-expanded={mySpacesOpen}
@@ -282,14 +282,22 @@ export function WorkspaceNavigation({
             className="collab-nav-collapse-btn"
           >
             <span>我的空间</span>
-            <ChevronRight size={12} className="my-disclosure-chevron" data-open={mySpacesOpen || undefined} />
+            <ChevronRight size={11} className="my-disclosure-chevron" data-open={mySpacesOpen || undefined} />
           </button>
           {workspaceContext.canManage && workspaceContext.state !== 'access-revoked' && (
-            <button type="button" aria-label="新建空间" title="新建空间" onClick={() => setCreateSpaceOpen(true)}><Plus size={14} /></button>
+            <button
+              type="button"
+              className="my-icon-control collab-nav-section-action"
+              aria-label="新建空间"
+              title="新建空间"
+              onClick={() => setCreateSpaceOpen(true)}
+            >
+              <Plus size={14} />
+            </button>
           )}
         </div>
 
-        <DisclosureGrid open={mySpacesOpen} innerClassName="flex flex-col gap-0.5">
+        <DisclosureGrid open={mySpacesOpen} innerClassName="flex flex-col gap-1">
         {spaces.map((space) => {
           const open = expandedSpaceId === space.id
           const enabledModules = resolveSpaceModules(space)
@@ -307,15 +315,17 @@ export function WorkspaceNavigation({
                   aria-expanded={open}
                   onClick={() => setExpandedSpaceId((previous) => previous === space.id ? null : space.id)}
                 >
-                  <ChevronRight size={12} className="collab-nav-space-chevron my-disclosure-chevron" data-open={open || undefined} />
                   <span className="collab-nav-space-badge" aria-hidden="true">
-                    <FlowIcon name="projects" size={12} />
+                    <FlowIcon name="projects" size={16} />
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{space.name}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <span className="truncate">{space.name}</span>
+                    <ChevronRight size={11} className="collab-nav-space-chevron my-disclosure-chevron" data-open={open || undefined} />
+                  </span>
                 </button>
                 <button
                   type="button"
-                  className="collab-nav-space-create opacity-0 group-hover:opacity-100 focus:opacity-100"
+                  className="my-icon-control collab-nav-space-create opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
                   aria-label={`在${space.name}中新建任务`}
                   title="在此新建任务"
                   onClick={() => { if (space.id !== currentSpaceId) setCurrentSpace(space.id); beginCreateTask({ spaceId: space.id }) }}
@@ -328,7 +338,7 @@ export function WorkspaceNavigation({
                   trigger={({ toggle, open: menuOpen }) => (
                     <button
                       type="button"
-                      className={`collab-nav-space-create ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
+                      className={`my-icon-control collab-nav-space-create ${menuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'}`}
                       aria-label={`${space.name}更多操作`}
                       aria-expanded={menuOpen}
                       onClick={toggle}
@@ -524,7 +534,7 @@ export function WorkspaceNavigation({
               })
             }
           }}
-          className="collab-nav-section-heading w-full justify-start gap-1 text-left hover:text-my-primary"
+          className="collab-nav-section-heading collab-nav-section-trigger"
         >
           <span>组织</span>
           <ChevronRight size={11} className="my-disclosure-chevron" data-open={orgOpen || undefined} />
