@@ -290,6 +290,8 @@ export interface ConversationThreadSnapshot {
   readonly goal?: ConversationGoal | null
   readonly usageLimitRecovery?: ConversationUsageLimitRecovery | null
   readonly checkpoints?: readonly ConversationCheckpointSummary[]
+  /** 当前会话的原生绑定指纹与当前运行配置是否兼容，供前端区分真实失配与已自动兼容的历史失败。 */
+  readonly bindingCompatibility?: 'compatible' | 'legacy-upgradable' | 'mismatch'
 }
 
 export interface ConversationLifecycleEventPage extends Omit<ConversationEventPage, 'events'> {

@@ -23,8 +23,19 @@ import { FEISHU_IPC } from './feishu-integration'
 /** 主进程提供的 invoke 通道（渲染层请求 → 响应） */
 export const ipcInvoke = {
   speech: {
-    status: 'speech:status', begin: 'speech:begin', transcribe: 'speech:transcribe',
-    cancel: 'speech:cancel', importModel: 'speech:importModel', downloadModel: 'speech:downloadModel'
+    status: 'speech:status',
+    models: 'speech:models',
+    getSettings: 'speech:getSettings',
+    updateSettings: 'speech:updateSettings',
+    begin: 'speech:begin',
+    transcribe: 'speech:transcribe',
+    cancel: 'speech:cancel',
+    downloadModel: 'speech:downloadModel',
+    cancelDownload: 'speech:cancelDownload',
+    selectModel: 'speech:selectModel',
+    removeModel: 'speech:removeModel',
+    linkModels: 'speech:linkModels',
+    pickModelPath: 'speech:pickModelPath',
   },
   designWorkspace: {
     list: 'designWorkspace:list', get: 'designWorkspace:get', listConversation: 'designWorkspace:listConversation', sync: 'designWorkspace:sync', createConversation: 'designWorkspace:createConversation',
@@ -71,6 +82,20 @@ export const ipcInvoke = {
   whiteboardV2: {
     capabilities: 'whiteboardV2:capabilities', list: 'whiteboardV2:list', get: 'whiteboardV2:get',
     command: 'whiteboardV2:command', recover: 'whiteboardV2:recover'
+  },
+  openArtifact: {
+    status: 'openArtifact:status',
+    ensureRunning: 'openArtifact:ensureRunning',
+    stop: 'openArtifact:stop',
+    list: 'openArtifact:list',
+    types: 'openArtifact:types',
+    create: 'openArtifact:create',
+    open: 'openArtifact:open',
+    rename: 'openArtifact:rename',
+    remove: 'openArtifact:remove',
+    detectIntent: 'openArtifact:detectIntent',
+    enableThread: 'openArtifact:enableThread',
+    threadState: 'openArtifact:threadState'
   },
   taskConversations: {
     list: 'taskConversations:list',
@@ -505,6 +530,7 @@ export const ipcInvoke = {
     models: 'conversation:models',
     create: 'conversation:create',
     list: 'conversation:list',
+    listAll: 'conversation:list-all',
     search: 'conversation:search',
     searchAll: 'conversation:search-all',
     checkpointDiff: 'conversation:checkpoint-diff',
@@ -554,6 +580,8 @@ export const ipcInvoke = {
 /** 主进程 → 渲染层的事件通道（广播/推送） */
 export const ipcEvent = {
   docxPreviewInput: 'docxPreview:input',
+  speechDownloadProgress: 'speech:downloadProgress',
+  speechSettingsChanged: 'speech:settingsChanged',
   bootstrapChanged: 'bootstrap:changed',
   appRuntimeChanged: 'appRuntime:changed',
   appRuntimeOutput: 'appRuntime:output',
@@ -589,6 +617,7 @@ export const ipcEvent = {
   teamDesktopChanged: 'teamDesktop:changed',
   cruxWorkspaceChanged: 'crux:workspaceChanged',
   creationsChanged: 'creations:changed',
+  openArtifactEvent: 'openArtifact:event',
   workflowDone: 'workflow:done',
   /** ACP 会话事件流（runId 关联，成对出现；TimelineEvent 双轨混排 + 权限请求） */
   acpOutput: 'acp:output',

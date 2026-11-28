@@ -41,6 +41,7 @@ import type { CruxApi } from '../shared/crux'
 import type { CruxWorkApi } from '../shared/crux-work'
 import type { ConversationApi } from '../shared/private-conversations'
 import type { DesignWorkspaceApi } from '../shared/design-workspace'
+import type { OpenArtifactApi, OpenArtifactPushEvent } from '../shared/open-artifact'
 import { speech } from './speech'
 
 /** 订阅推送信封（subscriptionId 关联；backend/ipc/observability.ts 广播口径） */
@@ -149,6 +150,21 @@ const api = {
     discard: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.discard, input),
     export: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.export, input)
   } satisfies DesignWorkspaceApi,
+  openArtifact: {
+    status: () => ipcRenderer.invoke(ipcInvoke.openArtifact.status),
+    ensureRunning: () => ipcRenderer.invoke(ipcInvoke.openArtifact.ensureRunning),
+    stop: () => ipcRenderer.invoke(ipcInvoke.openArtifact.stop),
+    list: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.list, input),
+    types: () => ipcRenderer.invoke(ipcInvoke.openArtifact.types),
+    create: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.create, input),
+    open: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.open, input),
+    rename: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.rename, input),
+    remove: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.remove, input),
+    detectIntent: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.detectIntent, input),
+    enableThread: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.enableThread, input),
+    threadState: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.threadState, input),
+    onEvent: (listener) => subscribe<OpenArtifactPushEvent>(ipcEvent.openArtifactEvent, listener)
+  } satisfies OpenArtifactApi,
   conversations: {
     list: (input) => ipcRenderer.invoke(ipcInvoke.privateConversations.list, input),
     createDraft: (input) => ipcRenderer.invoke(ipcInvoke.privateConversations.createDraft, input),
@@ -582,6 +598,7 @@ const api = {
     ipcRenderer.invoke(ipcInvoke.conversation.models, cwd, ...(task === undefined ? [] : [task])),
   conversationCreate: (input: Parameters<TrellisApi['conversationCreate']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.create, input),
   conversationList: (root: string, filter?: Parameters<TrellisApi['conversationList']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.list, root, filter),
+  conversationListAll: (filter?: Parameters<TrellisApi['conversationListAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.listAll, filter),
   conversationSearch: (root: string, input: Parameters<TrellisApi['conversationSearch']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.search, root, input),
   conversationSearchAll: (input: Parameters<TrellisApi['conversationSearchAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.searchAll, input),
   conversationCheckpointDiff: (input: Parameters<TrellisApi['conversationCheckpointDiff']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.checkpointDiff, input),

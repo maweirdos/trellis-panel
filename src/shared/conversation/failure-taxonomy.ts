@@ -25,6 +25,7 @@ export interface FailedRunIssuePresentation {
   readonly title: string
   readonly reason: string
   readonly uncertain: boolean
+  readonly tone?: 'error' | 'warning'
   readonly actionKind: 'handoff' | 'retry' | 'refresh' | 'none'
   readonly actionLabel?: string
 }
@@ -122,6 +123,7 @@ export function presentFailedRunIssue(input: {
   readonly failure?: string
   readonly failureClass?: ConversationFailureClass
   readonly outcomeUnknown?: boolean
+  readonly bindingCompatibility?: 'compatible' | 'legacy-upgradable' | 'mismatch'
   readonly canHandoff: boolean
   readonly canRetry: boolean
 }): FailedRunIssuePresentation {
@@ -130,6 +132,7 @@ export function presentFailedRunIssue(input: {
       title: `${input.modelLabel} 的送达或回复结果待核对`,
       reason: input.failure?.trim() || '引擎派发或本地结算结果待核对，请刷新核对后再操作。',
       uncertain: true,
+      tone: 'warning',
       actionKind: 'refresh',
       actionLabel: '刷新结果',
     }
@@ -137,6 +140,16 @@ export function presentFailedRunIssue(input: {
   const failureClass = input.failureClass ?? classifyConversationFailure({ message: input.failure }).failureClass
   const rawReason = input.failure?.trim() || '引擎未能完成本轮执行。'
   if (failureClass === 'account_or_config_mismatch') {
+    if (input.bindingCompatibility === 'compatible' || input.bindingCompatibility === 'legacy-upgradable') {
+      return {
+        title: `${input.modelLabel} 历史配置校验已恢复兼容`,
+        reason: '此前中断的配置校验已自动兼容，可直接继续发送消息或重发上一条（将保留原会话上下文）。',
+        uncertain: false,
+        tone: 'warning',
+        actionKind: input.canRetry ? 'retry' : 'none',
+        ...(input.canRetry ? { actionLabel: '重发上一条' } : {}),
+      }
+    }
     if (input.canHandoff) {
       return {
         title: `${input.modelLabel} 账号或配置已变化`,

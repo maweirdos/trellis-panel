@@ -767,7 +767,7 @@ export interface Settings {
   access: { enabled: boolean; port: number }
   /** 全局出网代理（TPD-015）：覆盖 AI/models.dev（undici）与 WeKnora（Chromium）路径 */
   proxy: { enabled: boolean; url: string }
-  desktop: { autoStart: boolean; globalShortcut: string; autoUpdate: boolean; quickTodoShortcut: string; explorerContextMenu?: boolean }
+  desktop: { autoStart: boolean; globalShortcut: string; autoUpdate: boolean; quickTodoShortcut: string; explorerContextMenu?: boolean; continueThreadsAfterRestart?: boolean }
   /** T4 派单：codex worker 显式模型（账号默认模型不可用时在此指定；留空用 CLI 默认） */
   dispatch: { codexModel?: string }
   /**
@@ -1202,6 +1202,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   cruxProgress?: import('./crux-task-progress').CruxProgressApi
   creations?: import('./creation-api').CreationApi
   whiteboardV2?: import('./whiteboard-v2-api').WhiteboardV2Api
+  openArtifact?: import('./open-artifact').OpenArtifactApi
   integrations: import('./integrations').IntegrationApi
   /** Feature guards still detect an older loaded preload independently. */
   jiraIntegration?: import('./jira-integration').JiraIntegrationApi
@@ -1427,6 +1428,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   conversationModels: (cwd: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; models: Array<{ id: string; displayName: string; isDefault: boolean }> } | IpcFail>
   conversationCreate: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCreate'>) => Promise<({ ok: true } & import('./conversation/desktop').ConversationCommandState) | IpcFail>
   conversationList: (root: string, filter?: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationList'>) => Promise<{ ok: true; threads: readonly import('./conversation/contracts').OrchestrationV2AppThread[] } | IpcFail>
+  conversationListAll: (filter?: { archived?: boolean; query?: string }) => Promise<{ ok: true; items: readonly import('./conversation/agent-binding').ConversationAggregatedThread[] } | IpcFail>
   conversationSearch: (root: string, input: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationSearch'>) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationSearchMatch[] } | IpcFail>
   conversationSearchAll: (input: { query: string; archived?: boolean; limit?: number }) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationAggregatedSearchMatch[] } | IpcFail>
   conversationCheckpointDiff: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCheckpointDiff'>) => Promise<{ ok: true; result: import('./conversation/desktop').ConversationCheckpointDiffResult } | IpcFail>
