@@ -9,7 +9,7 @@ import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
 import { ComposerSurface } from './ComposerSurface'
-import { composerSuggestionOptionId, ConversationComposerMenu } from './ConversationComposerMenu'
+import { composerSuggestionOptionId, ConversationComposerMenu, type ComposerMenuHighlightSource } from './ConversationComposerMenu'
 import { ConversationModelPicker } from './ConversationModelPicker'
 import {
   buildComposerPromptHistoryEntries,
@@ -181,7 +181,12 @@ export function ConversationComposer({
   const menuId = useId()
   const [caret, setCaret] = useState<{ key: string; position: number }>()
   const [dismissedTrigger, dismissTrigger] = useState('')
-  const [highlight, setHighlight] = useState<{ triggerKey: string; itemId: string }>()
+  const [highlight, setHighlight] = useState<{
+    triggerKey: string
+    itemId: string
+    source: ComposerMenuHighlightSource
+    seq: number
+  }>()
   const [referenceRequest, setReferenceRequest] = useState<{ key: string }>()
   const [referenceError, setReferenceError] = useState<{ key: string; message: string }>()
   const latestDraftKey = useRef(send.draftKey)
@@ -285,8 +290,9 @@ export function ConversationComposer({
     send.setDraft(nextText)
     promptRef.current?.focus()
   }
-  const activeIndex = highlight?.triggerKey === triggerKey
-    ? Math.max(0, menuItems.findIndex(item => item.id === highlight.itemId)) : 0
+  const activeHighlight = highlight?.triggerKey === triggerKey ? highlight : undefined
+  const activeIndex = activeHighlight
+    ? Math.max(0, menuItems.findIndex(item => item.id === activeHighlight.itemId)) : 0
   const selectedMenuItem = menuItems[activeIndex]
   const isSearchingSkills = describeForSkill && Boolean(selectedInstance) && (!selectedInstance?.read || selectedInstance.read.status === 'loading')
   const canSteerDraft = canSteer && send.attachments.length === 0 && !model?.options?.length
@@ -529,7 +535,12 @@ export function ConversationComposer({
               event.preventDefault()
               const direction = event.key === 'ArrowDown' ? 1 : -1
               const next = menuItems[(activeIndex + direction + menuItems.length) % menuItems.length]
-              setHighlight({ triggerKey, itemId: next.id })
+              setHighlight(previous => ({
+                triggerKey,
+                itemId: next.id,
+                source: 'keyboard',
+                seq: (previous?.seq ?? 0) + 1,
+              }))
               return
             }
             if (selectedMenuItem && (event.key === 'Enter' || event.key === 'Tab')) {
@@ -591,11 +602,30 @@ export function ConversationComposer({
           event.preventDefault()
           submit(event.altKey)
         }} />
-      {menuOpen && <ConversationComposerMenu id={menuId} anchor={menuAnchorRef} items={menuItems} activeIndex={activeIndex}
-        triggerKind={activeTrigger.kind} isLoading={activeTrigger.kind === 'path' ? files.pending : isSearchingSkills}
+      <ConversationComposerMenu
+        open={menuOpen}
+        id={menuId}
+        anchor={menuAnchorRef}
+        items={menuItems}
+        activeIndex={activeIndex}
+        triggerKind={activeTrigger?.kind}
+        highlightSource={activeHighlight?.source}
+        highlightSeq={activeHighlight?.seq}
+        isLoading={activeTrigger ? (activeTrigger.kind === 'path' ? files.pending : isSearchingSkills) : false}
         emptyStateText={files.error ?? undefined}
-        onHighlight={index => { if (index !== activeIndex) setHighlight({ triggerKey, itemId: menuItems[index].id }) }}
-        onSelect={item => void pickMenuItem(item)} />}
+        onHighlight={(index, source) => {
+          const item = menuItems[index]
+          if (item && index !== activeIndex) {
+            setHighlight(previous => ({
+              triggerKey,
+              itemId: item.id,
+              source,
+              seq: (previous?.seq ?? 0) + 1,
+            }))
+          }
+        }}
+        onSelect={item => void pickMenuItem(item)}
+      />
       {reason && <div id={diagnosticId} className="px-4 pb-2 text-my-xs text-my-secondary break-words" role="status">{reason}</div>}
       <div className="acp-composer-toolbar conversation-composer-toolbar" ref={toolbar}>
         <ComposerAddMenu interactive={interactive}

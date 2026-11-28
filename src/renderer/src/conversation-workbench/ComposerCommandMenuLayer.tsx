@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 type ComposerCommandMenuPosition = {
@@ -16,15 +16,21 @@ function composerCommandMenuPositionsEqual(
     previous.maxHeight === next.maxHeight && previous.width === next.width
 }
 
-export function ComposerCommandMenuLayer({ anchor, children }: {
+export function ComposerCommandMenuLayer({ active, anchor, children }: {
+  readonly active: boolean
   readonly anchor: HTMLElement | null
-  readonly children: ReactNode
+  readonly children: (bounds: { readonly maxHeight: number; readonly portalRoot: Element }) => ReactNode
 }) {
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null)
-  const portalRoot = anchor?.closest('.my-root')
+  const lastPosRef = useRef<ComposerCommandMenuPosition | null>(null)
+  const lastRootRef = useRef<Element | null>(null)
+  const portalRoot = anchor?.closest('.my-root') ?? null
+
+  if (position) lastPosRef.current = position
+  if (portalRoot) lastRootRef.current = portalRoot
 
   useLayoutEffect(() => {
-    if (!anchor) return
+    if (!active || !anchor) return
 
     const updatePosition = () => {
       const form = anchor.closest<HTMLElement>('[data-chat-composer-form="true"]')
@@ -61,14 +67,17 @@ export function ComposerCommandMenuLayer({ anchor, children }: {
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [anchor])
+  }, [active, anchor])
 
-  if (!anchor || !position || !portalRoot) return null
+  const renderedPos = active ? position : lastPosRef.current
+  const renderedRoot = active ? portalRoot : lastRootRef.current
+
+  if (!renderedPos || !renderedRoot || !renderedRoot.isConnected) return null
 
   return createPortal(
-    <div data-composer-drawer-layer="true" style={position}>
-      {children}
+    <div data-composer-drawer-layer="true" style={renderedPos}>
+      {children({ maxHeight: renderedPos.maxHeight, portalRoot: renderedRoot })}
     </div>,
-    portalRoot,
+    renderedRoot,
   )
 }
