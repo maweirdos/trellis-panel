@@ -1,11 +1,22 @@
 import type { JSX } from 'react'
-import { Check, Columns2, X } from 'lucide-react'
-import { Dropdown, DropdownDivider, DropdownHeader } from '../my/ui'
+import { Check, ChevronLeft } from 'lucide-react'
+import { cleanModelDisplayName } from '@shared/model-selection'
+import { getToolBrand } from '@shared/tool-brands'
+import { DropdownDivider } from '../my/ui'
 import type { ComposerModel } from './useComposerSend'
 import { fanoutModelKey, MAX_FANOUT_MODELS } from './useMultipleModelSend'
 import './conversation-enhancements.css'
 
-export interface ComposerMultiModelPickerProps {
+const INSTANCE_LABELS: Readonly<Record<string, string>> = {
+  claudeAgent: 'Claude Code',
+  acp: 'ACP',
+}
+
+function resolveInstanceLabel(instanceId: string): string {
+  return INSTANCE_LABELS[instanceId] ?? getToolBrand(instanceId)?.label ?? instanceId
+}
+
+export interface ComposerMultiModelConfig {
   readonly models: readonly ComposerModel[]
   readonly selectedModels: readonly ComposerModel[]
   readonly disabled: boolean
@@ -13,85 +24,81 @@ export interface ComposerMultiModelPickerProps {
   readonly onClear: () => void
 }
 
-export function ComposerMultiModelPicker({
+export interface ComposerMultiModelViewProps extends ComposerMultiModelConfig {
+  readonly onBack: () => void
+}
+
+export function ComposerMultiModelView({
   models,
   selectedModels,
   disabled,
   onToggleModel,
   onClear,
-}: ComposerMultiModelPickerProps): JSX.Element | null {
-  if (models.length < 2) return null
+  onBack,
+}: ComposerMultiModelViewProps): JSX.Element {
   const selectedKeys = new Set(selectedModels.map((model) => fanoutModelKey(model)))
   const count = selectedModels.length
 
   return (
-    <Dropdown
-      disabled={disabled}
-      placement="top"
-      align="right"
-      width={280}
-      trigger={({ open, toggle }) => (
+    <div className="conversation-add-subview">
+      <div className="conversation-add-subview-header">
         <button
           type="button"
-          className="my-composer-control conversation-fanout-trigger inline-flex shrink-0 items-center gap-1 px-1.5 text-my-xs"
-          data-active={count >= 2 ? 'true' : undefined}
-          title={count >= 2 ? `已选 ${count} 个模型并行对比发送` : '多模型并行对比（最多选 4 个模型）'}
-          aria-label={count >= 2 ? `多模型并行发送，已选 ${count} 个模型` : '多模型并行发送'}
-          aria-expanded={open}
-          disabled={disabled}
-          onClick={toggle}
+          className="my-icon-control conversation-add-subview-icon-btn"
+          aria-label="返回主菜单"
+          title="返回"
+          onClick={onBack}
         >
-          <Columns2 size={14} aria-hidden="true" />
-          {count > 0 && <span className="tabular-nums">{count}</span>}
+          <ChevronLeft size={14} aria-hidden="true" />
         </button>
-      )}
-    >
-      {(close) => (
-        <div className="flex flex-col gap-0.5 p-1">
-          <div className="flex items-center justify-between px-2 py-1">
-            <DropdownHeader>多模型并行对比（2-{MAX_FANOUT_MODELS} 个）</DropdownHeader>
-            {count > 0 && (
-              <button
-                type="button"
-                className="my-icon-control"
-                title="清空多选"
-                aria-label="清空多模型选择"
-                onClick={() => { onClear(); close() }}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          <p className="px-2 pb-1 text-my-2xs text-my-tertiary">
-            勾选 2 个及以上模型后，发送将同时创建各自独立的对比会话。
-          </p>
-          <DropdownDivider />
-          <div className="conversation-stash-list my-scrollbar">
-            {models.map((model) => {
-              const key = fanoutModelKey(model)
-              const checked = selectedKeys.has(key)
-              const limitReached = !checked && count >= MAX_FANOUT_MODELS
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="menuitemcheckbox"
-                  aria-checked={checked}
-                  disabled={limitReached}
-                  className="conversation-fanout-option"
-                  onClick={() => onToggleModel(model)}
-                >
-                  <span className="conversation-fanout-check" data-checked={checked ? 'true' : undefined}>
-                    {checked && <Check size={11} aria-hidden="true" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-my-xs text-my-primary">{model.displayName}</span>
-                  <span className="shrink-0 text-my-2xs text-my-tertiary">{model.instanceId}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-    </Dropdown>
+        <span className="my-menu-header flex-1 truncate">
+          模型对比
+          <span className="ml-1.5 text-my-2xs font-normal text-my-tertiary tabular-nums">
+            {count}/{MAX_FANOUT_MODELS}
+          </span>
+        </span>
+        {count > 0 && (
+          <button
+            type="button"
+            className="conversation-add-subview-action"
+            disabled={disabled}
+            onClick={onClear}
+          >
+            清空
+          </button>
+        )}
+      </div>
+      <p className="conversation-add-subview-hint">
+        勾选 2–{MAX_FANOUT_MODELS} 个模型，发送时并行创建对比会话
+      </p>
+      <DropdownDivider />
+      <div className="conversation-compare-list my-scrollbar" role="group" aria-label="对比模型选择">
+        {models.map((model) => {
+          const key = fanoutModelKey(model)
+          const checked = selectedKeys.has(key)
+          const limitReached = disabled || (!checked && count >= MAX_FANOUT_MODELS)
+          const label = cleanModelDisplayName(model.displayName, model.instanceId) || model.displayName
+          const sourceLabel = resolveInstanceLabel(model.instanceId)
+          return (
+            <button
+              key={key}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={checked}
+              data-selected={checked || undefined}
+              disabled={limitReached}
+              className="my-menu-item"
+              onClick={() => onToggleModel(model)}
+            >
+              <span className="conversation-fanout-check" data-checked={checked ? 'true' : undefined} aria-hidden="true">
+                {checked && <Check size={11} strokeWidth={2.25} />}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{label}</span>
+              <span className="shrink-0 text-my-2xs text-my-tertiary">{sourceLabel}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }

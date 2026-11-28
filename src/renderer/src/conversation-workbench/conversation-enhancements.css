@@ -360,27 +360,95 @@
   opacity: 1;
 }
 
-/* 阶段 7B：账号配额与本机用量监控 */
-.conversation-usage-trigger[data-tone='warning'] {
+/* 阶段 7B & 加号菜单集成：账号配额与本机用量监控、多模型对比子视图 */
+.conversation-add-subview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  min-width: 0;
+}
+
+.conversation-add-subview-header {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  min-height: var(--my-space-28);
+  padding: 0 var(--my-space-2) var(--my-space-2);
+}
+
+.my-root .conversation-add-subview-icon-btn {
+  flex: 0 0 var(--my-space-24);
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+}
+
+.conversation-add-subview-header .my-menu-header {
+  padding: var(--my-space-4) 0;
+  margin-top: 0;
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.conversation-add-subview-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-8);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-add-subview-action:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
+  color: var(--my-txt-primary);
+}
+
+.conversation-add-subview-action:disabled {
+  color: var(--my-txt-disabled);
+  cursor: default;
+}
+
+.conversation-add-subview-hint {
+  margin: 0;
+  padding: 0 var(--my-space-8) var(--my-space-4);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: var(--my-line-ui);
+}
+
+.conversation-compare-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  max-height: 15rem;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+}
+
+.conversation-usage-menu-val {
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-usage-menu-val[data-tone='warning'] {
   color: var(--my-txt-warning-primary);
 }
 
-.conversation-usage-trigger[data-tone='critical'] {
+.conversation-usage-menu-val[data-tone='critical'] {
   color: var(--my-txt-danger-primary);
 }
 
-.conversation-usage-popover {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-8);
-  padding: var(--my-space-10);
-}
-
-.conversation-usage-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
+.conversation-usage-body {
+  max-height: 18rem;
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+  padding: var(--my-space-4) var(--my-space-2) var(--my-space-2);
 }
 
 .conversation-usage-providers {
@@ -393,17 +461,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--my-space-6);
-  padding: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-10);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-layer-1);
+  background: color-mix(in oklab, var(--my-txt-primary) 4%, transparent);
 }
 
 .conversation-usage-bar {
   width: 100%;
-  height: 5px;
+  height: var(--my-space-5);
   border-radius: var(--my-radius-full);
-  background: var(--my-bg-layer-3);
+  background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
   overflow: hidden;
 }
 
@@ -504,30 +572,6 @@
   background: var(--my-bg-layer-transparent-hover);
 }
 
-.conversation-fanout-trigger[data-active='true'] {
-  background: var(--my-bg-navigation-selected);
-  color: var(--my-txt-primary);
-}
-
-.conversation-fanout-option {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-8);
-  width: 100%;
-  padding: var(--my-space-6) var(--my-space-8);
-  border-radius: var(--my-radius-base);
-  text-align: start;
-}
-
-.conversation-fanout-option:hover:not(:disabled) {
-  background: var(--my-bg-layer-transparent-hover);
-}
-
-.conversation-fanout-option:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .conversation-fanout-check {
   display: inline-flex;
   align-items: center;
@@ -539,6 +583,7 @@
   border-radius: var(--my-radius-base);
   background: var(--my-bg-input);
   color: var(--my-txt-on-accent);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-fanout-check[data-checked='true'] {

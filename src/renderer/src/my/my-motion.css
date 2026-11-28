@@ -316,11 +316,11 @@
 @keyframes my-pop-out {
   from {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
   to {
     opacity: 0;
-    transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0) scale(0.975);
+    transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0);
   }
 }
 

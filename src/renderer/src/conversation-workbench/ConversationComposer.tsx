@@ -1,16 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
-import { ArrowUp, Check, ChevronDown, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, Square, X } from 'lucide-react'
-import { Button, Dropdown, DropdownItem } from '../my/ui'
+import { ArrowUp, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
+import { Button, Dropdown, DropdownHeader, DropdownItem } from '../my/ui'
 import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
-import { ComposerMultiModelPicker } from './ComposerMultiModelPicker'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
 import { ComposerSurface } from './ComposerSurface'
-import { ComposerUsageLimits } from './ComposerUsageLimits'
 import { composerSuggestionOptionId, ConversationComposerMenu } from './ConversationComposerMenu'
 import { ConversationModelPicker } from './ConversationModelPicker'
 import {
@@ -175,6 +173,7 @@ export function ConversationComposer({
   const promptRef = editorRef ?? localEditor
   const menuAnchorRef = useRef<HTMLDivElement>(null)
   const modelTrigger = useRef<HTMLButtonElement>(null)
+  const runtimeTriggerRef = useRef<HTMLButtonElement>(null)
   const restoredSelection = useRef<{ key: string; start: number; end: number }>()
   const speechDraftRead = useRef<{ key: string; text: string }>()
   const pasteInline = useRef(false)
@@ -299,7 +298,11 @@ export function ConversationComposer({
     : runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto'
       ? '自动修改'
       : '审批执行'
-  const interactionModeLabel = interactionMode === 'plan' ? '规划模式' : '默认'
+  const runtimeModeIcon = runtimeMode === 'full-access'
+    ? <ShieldOff size={14} aria-hidden="true" />
+    : runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto'
+      ? <ShieldCheck size={14} aria-hidden="true" />
+      : <Shield size={14} aria-hidden="true" />
   const fanoutActive = Boolean(!lockedInstanceId && multiModel && multiModel.selectedModels.length >= 2)
   const overLimit = send.outgoingLength > CONVERSATION_TEXT_LIMIT
   const allowSend = fanoutActive
@@ -465,7 +468,7 @@ export function ConversationComposer({
       </div>}
       <ComposerPromptEditorTiptap editorRef={promptRef} anchorRef={menuAnchorRef} draftKey={send.draftKey}
         value={send.draft} skills={skills} allowSideChat={interactive && send.sideChatAvailable} disabled={!interactive}
-        placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : '想问什么都可以。@ 引用来源，$ 使用技能，/ 输入命令')}
+        placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : '说说你的想法…')}
         placeholderSuffix={!placeholder && visibleSuggestion ? (
           <button
             type="button"
@@ -601,47 +604,76 @@ export function ConversationComposer({
             disabledReason: attachmentPending ? '正在准备附件…' : intake.state.error ?? (attachmentAvailable ? undefined : '当前会话无法添加附件。'),
             pick: () => void intake.pick(),
           }}
-          taskSection={taskSection} />
+          taskSection={taskSection}
+          planMode={onInteractionModeChange ? {
+            active: interactionMode === 'plan',
+            disabled: modesDisabled,
+            onToggle: () => onInteractionModeChange(interactionMode === 'plan' ? 'default' : 'plan'),
+          } : undefined}
+          multiModel={!lockedInstanceId && multiModel ? {
+            models: catalog.models,
+            selectedModels: multiModel.selectedModels,
+            disabled: !interactive || multiModel.sending,
+            onToggleModel: multiModel.onToggleModel,
+            onClear: multiModel.onClear,
+          } : undefined}
+          activeProvider={selectedInstance?.driverKind} />
         {leadingControls}
-        {onRuntimeModeChange && <Dropdown disabled={!interactive || modesDisabled} placement="top"
-          trigger={({ open, toggle }) => <button type="button"
-            className="my-composer-control inline-flex items-center gap-1 px-2 py-1 text-my-xs font-normal"
-            aria-label={`执行权限：${runtimeModeLabel}`} aria-expanded={open}
+        {onRuntimeModeChange && <Dropdown disabled={!interactive || modesDisabled} placement="top" align="left" gap={8} width={276}
+          positionAnchorRef={runtimeTriggerRef}
+          trigger={({ open, toggle }) => <button ref={runtimeTriggerRef} type="button"
+            className="my-composer-control acp-mode-trigger"
+            data-risk={runtimeMode === 'full-access' ? 'high' : undefined}
+            aria-label={`执行权限：${runtimeModeLabel}`} aria-haspopup="menu" aria-expanded={open}
             disabled={!interactive || modesDisabled} onClick={toggle}>
-            <Shield size={13} aria-hidden="true" />
+            {runtimeModeIcon}
             <span>{runtimeModeLabel}</span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <ChevronDown size={11} className="opacity-60" aria-hidden="true" />
           </button>}>
           {close => <>
-            <DropdownItem icon={runtimeMode === 'approval-required' ? <Check size={14} /> : undefined}
-              description="每次执行命令或修改文件前询问授权"
+            <DropdownHeader>执行权限</DropdownHeader>
+            <DropdownItem icon={<Shield size={14} aria-hidden="true" />}
+              selected={runtimeMode === 'approval-required'}
+              description="修改文件与执行命令前先确认"
               onClick={() => { onRuntimeModeChange('approval-required'); close() }}>审批执行</DropdownItem>
-            <DropdownItem icon={(runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto') ? <Check size={14} /> : undefined}
-              description="自动允许编辑文件，命令执行仍需授权"
+            <DropdownItem icon={<ShieldCheck size={14} aria-hidden="true" />}
+              selected={runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto'}
+              description="自动修改文件，执行命令仍需确认"
               onClick={() => { onRuntimeModeChange('auto-accept-edits'); close() }}>自动修改</DropdownItem>
-            <DropdownItem icon={runtimeMode === 'full-access' ? <Check size={14} /> : undefined}
-              description="跳过授权确认直接执行操作，请仅在可信目录使用"
+            <DropdownItem icon={<ShieldOff size={14} aria-hidden="true" />}
+              selected={runtimeMode === 'full-access'}
+              description="跳过确认直接执行，仅限可信目录"
               onClick={() => { onRuntimeModeChange('full-access'); close() }}>完全访问</DropdownItem>
           </>}
         </Dropdown>}
-        {onInteractionModeChange && <Dropdown disabled={!interactive || modesDisabled} placement="top"
-          trigger={({ open, toggle }) => <button type="button"
-            className="my-composer-control inline-flex items-center gap-1 px-2 py-1 text-my-xs font-normal"
-            aria-label={`交互模式：${interactionModeLabel}`} aria-expanded={open}
-            disabled={!interactive || modesDisabled} onClick={toggle}>
+        {onInteractionModeChange && interactionMode === 'plan' && (
+          <button
+            type="button"
+            className="my-composer-control conversation-composer-active-pill"
+            title="当前处于计划模式（只读分析），点击退出"
+            aria-label="退出计划模式"
+            disabled={!interactive || modesDisabled}
+            onClick={() => onInteractionModeChange('default')}
+          >
             <Compass size={13} aria-hidden="true" />
-            <span>{interactionModeLabel}</span>
-            <ChevronDown size={12} aria-hidden="true" />
-          </button>}>
-          {close => <>
-            <DropdownItem icon={interactionMode === 'default' ? <Check size={14} /> : undefined}
-              description="直接响应与执行操作"
-              onClick={() => { onInteractionModeChange('default'); close() }}>默认</DropdownItem>
-            <DropdownItem icon={interactionMode === 'plan' ? <Check size={14} /> : undefined}
-              description="只读分析并形成方案，不直接改代码"
-              onClick={() => { onInteractionModeChange('plan'); close() }}>规划模式</DropdownItem>
-          </>}
-        </Dropdown>}
+            <span>计划模式</span>
+            <X size={11} className="conversation-composer-active-pill-close" aria-hidden="true" />
+          </button>
+        )}
+        {fanoutActive && multiModel && (
+          <button
+            type="button"
+            className="my-composer-control conversation-composer-active-pill"
+            title={`已选 ${multiModel.selectedModels.length} 个模型并行对比发送，点击取消`}
+            aria-label={`取消 ${multiModel.selectedModels.length} 个模型并行对比`}
+            disabled={!interactive || multiModel.sending}
+            onClick={multiModel.onClear}
+          >
+            <Columns2 size={13} aria-hidden="true" />
+            <span className="tabular-nums">对比 {multiModel.selectedModels.length} 模型</span>
+            <X size={11} className="conversation-composer-active-pill-close" aria-hidden="true" />
+          </button>
+        )}
         <ComposerStashMenu
           disabled={!interactive}
           hasContent={send.hasContent}
@@ -670,16 +702,6 @@ export function ConversationComposer({
         <div className="spacer" />
         <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
           onChange={onModelChange} disabled={!interactive} />
-        {!lockedInstanceId && multiModel && (
-          <ComposerMultiModelPicker
-            models={catalog.models}
-            selectedModels={multiModel.selectedModels}
-            disabled={!interactive || multiModel.sending}
-            onToggleModel={multiModel.onToggleModel}
-            onClear={multiModel.onClear}
-          />
-        )}
-        <ComposerUsageLimits activeProvider={selectedInstance?.driverKind} />
         {contextControl}
         {speech.available && <button type="button" className="my-icon-control shrink-0"
           title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}

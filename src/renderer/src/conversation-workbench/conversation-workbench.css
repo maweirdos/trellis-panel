@@ -42,8 +42,16 @@
   transition: background-color 200ms, box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
-.my-root .conversation-composer:focus-within {
+/* Clicking toolbar buttons must never light up or pulse the outer composer frame. */
+.my-root .acp-composer.conversation-composer:focus-within {
+  border-color: transparent;
+  --my-composer-outline: var(--my-border-subtle);
+  box-shadow: 0 0 0 1px var(--my-composer-outline), 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+.my-root .acp-composer.conversation-composer:has(.composer-tiptap:focus, textarea:focus) {
   --my-composer-outline: var(--my-border-strong-1);
+  box-shadow: 0 0 0 1px var(--my-composer-outline), var(--my-shadow-raised-100);
 }
 
 .my-root .conversation-composer:has(.composer-tiptap:focus-visible) {
@@ -51,21 +59,21 @@
 }
 
 .conversation-composer-toolbar {
-  gap: 0.5rem;
-  padding: 0 0.5rem 0.5rem;
+  gap: var(--my-space-6);
+  padding: 0 var(--my-space-8) var(--my-space-8);
   color: var(--my-txt-secondary);
-  font-size: var(--my-text-ui);
+  font-size: var(--my-text-xs);
 }
 
-/* Upstream ComposerControl: h-7, 8px radius, font-medium foreground/80, 16px icons. */
+/* Composer controls match the compact 12px/400 visual rhythm across the toolbar. */
 .my-root .conversation-composer-toolbar .my-icon-control,
 .my-root .conversation-composer-toolbar .my-composer-control {
   height: var(--my-icon-control-size);
   min-height: var(--my-icon-control-size);
   border-radius: var(--my-radius-base);
-  color: color-mix(in srgb, var(--my-txt-primary) 80%, transparent);
-  font-size: var(--my-text-ui);
-  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
 }
 
 .my-root .conversation-composer-toolbar .my-icon-control {
@@ -76,6 +84,61 @@
 .my-root .conversation-composer-toolbar .my-icon-control > svg {
   width: 1rem;
   height: 1rem;
+}
+
+.my-root .conversation-composer-toolbar .acp-mode-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: 0 var(--my-space-8);
+  white-space: nowrap;
+}
+
+.my-root .conversation-composer-toolbar .acp-mode-trigger > svg:first-child {
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high'] > svg:first-child,
+.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high']:hover:not(:disabled) > svg:first-child,
+.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high'][aria-expanded='true']:not(:disabled) > svg:first-child {
+  color: var(--my-txt-warning-primary);
+}
+
+.my-root .conversation-composer-toolbar .acp-mode-trigger:is(:hover, [aria-expanded='true']):not(:disabled) > svg:first-child {
+  color: var(--my-txt-icon-primary);
+}
+
+.my-root .conversation-composer-toolbar .conversation-composer-active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-control-height-sm);
+  min-height: var(--my-control-height-sm);
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+}
+
+.my-root .conversation-composer-toolbar .conversation-composer-active-pill > svg:first-child {
+  color: var(--my-txt-icon-secondary);
+  flex-shrink: 0;
+}
+
+.my-root .conversation-composer-toolbar .conversation-composer-active-pill-close {
+  color: var(--my-txt-icon-tertiary);
+  flex-shrink: 0;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .conversation-composer-toolbar .conversation-composer-active-pill:hover:not(:disabled) {
+  background: var(--my-bg-layer-3-hover);
+  border-color: var(--my-border-strong);
+}
+
+.my-root .conversation-composer-toolbar .conversation-composer-active-pill:hover:not(:disabled) .conversation-composer-active-pill-close {
+  color: var(--my-txt-icon-primary);
 }
 
 .my-root .conversation-composer-toolbar .my-composer-control.acp-unified-picker-pill {
@@ -90,14 +153,30 @@
   font-size: var(--my-text-xs);
 }
 
-.my-root .conversation-composer-toolbar :is(.my-icon-control, .my-composer-control):hover:not(:disabled) {
+.my-root .conversation-composer-toolbar .my-composer-control.acp-split-trigger-pill:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .conversation-composer-toolbar :is(.my-icon-control, .my-composer-control):is(:hover, [aria-expanded='true']):not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
 }
 
-/* Upstream attach button is the first footer control: paperclip, me-2. */
+/* Keep composer controls grounded on press; avoid compound box + button + popup jitter. */
+.my-root .conversation-composer-toolbar :is(.my-icon-control, .my-composer-control):not(button[type='submit']):not(.conversation-composer-primary-resume):not(.conversation-composer-primary-stop):active:not(:disabled):not([aria-disabled='true']) {
+  transform: none;
+  background: var(--my-bg-layer-transparent-active);
+}
+
+.my-root .conversation-composer-toolbar :is(.my-icon-control, .my-composer-control):hover:not(:active):not(:disabled):not([aria-disabled='true']) > svg:first-child:not(.animate-spin),
+.my-root .conversation-composer-toolbar :is(.my-icon-control, .my-composer-control):hover:not(:active):not(:disabled):not([aria-disabled='true']) > span:first-child > svg:only-child:not(.animate-spin) {
+  scale: 1;
+}
+
 .conversation-add-anchor {
-  margin-inline-end: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
 }
 
 .conversation-add-anchor .my-icon-control.conversation-add-trigger {

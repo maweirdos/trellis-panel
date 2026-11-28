@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, Bell, BellOff, Check, ChevronDown, Clock, Cpu, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, Volume2, X } from 'lucide-react'
+import { ArrowLeft, Bell, BellOff, Check, ChevronDown, Clock, Cpu, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Play, Plus, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
@@ -2102,12 +2102,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {projection && <button type="button" className="my-icon-control"
             title="在当前对话中查找 (Ctrl+F)" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
             onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>}
-          {!compact && <Dropdown align="right" width={220} trigger={({ open, toggle }) => (
+          {!compact && <Dropdown align="right" width={300} trigger={({ open, toggle }) => (
             <button
               type="button"
               className="my-icon-control"
               title={notificationSettings.soundEnabled || notificationSettings.desktopEnabled ? '后台完成与审批提醒：已开启' : '后台完成与审批提醒：已静音'}
               aria-label="后台完成与审批提醒设置"
+              aria-haspopup="menu"
               aria-expanded={open}
               onClick={toggle}
             >
@@ -2120,7 +2121,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               <DropdownHeader>后台提醒与提示音</DropdownHeader>
               <DropdownItem
                 selected={notificationSettings.soundEnabled}
-                icon={notificationSettings.soundEnabled ? <Check size={14} aria-hidden="true" /> : undefined}
+                icon={notificationSettings.soundEnabled
+                  ? <Volume2 size={14} aria-hidden="true" />
+                  : <VolumeX size={14} aria-hidden="true" />}
                 description="后台完成或等待审批时播放柔和提示音"
                 onClick={() => updateThreadNotificationSettings({ soundEnabled: !notificationSettings.soundEnabled })}
               >
@@ -2128,17 +2131,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </DropdownItem>
               <DropdownItem
                 selected={notificationSettings.desktopEnabled}
-                icon={notificationSettings.desktopEnabled ? <Check size={14} aria-hidden="true" /> : undefined}
+                icon={notificationSettings.desktopEnabled
+                  ? <Bell size={14} aria-hidden="true" />
+                  : <BellOff size={14} aria-hidden="true" />}
                 description="窗口失焦或后台时弹出系统通知"
                 onClick={() => updateThreadNotificationSettings({ desktopEnabled: !notificationSettings.desktopEnabled })}
               >
                 桌面通知
               </DropdownItem>
               <DropdownDivider />
-              <DropdownItem icon={<Volume2 size={14} aria-hidden="true" />} onClick={() => { playCompletionChime() }}>
+              <DropdownItem icon={<Play size={14} aria-hidden="true" />} onClick={() => { playCompletionChime() }}>
                 试听完成提示音
               </DropdownItem>
-              <DropdownItem icon={<Volume2 size={14} aria-hidden="true" />} onClick={() => { playAttentionChime() }}>
+              <DropdownItem icon={<Play size={14} aria-hidden="true" />} onClick={() => { playAttentionChime() }}>
                 试听审批提示音
               </DropdownItem>
             </>}

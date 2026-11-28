@@ -252,7 +252,7 @@
   scrollbar-gutter: auto;
   max-width: calc(100vw - var(--my-space-16));
   z-index: var(--my-z-menu); overflow: hidden; padding: var(--my-space-6);
-  border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle-1); border-radius: var(--my-radius-base);
   background: var(--my-bg-elevated);
   box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-200);
 }
@@ -303,38 +303,46 @@
   background: color-mix(in oklab, var(--my-txt-danger-primary) 16%, transparent);
 }
 .my-root .my-menu-item:is(:disabled, [aria-disabled='true']) { color: var(--my-txt-disabled); background: var(--my-bg-layer-transparent); }
-.my-root .my-menu-header { padding: var(--my-space-6) var(--my-space-8) var(--my-space-4); font-size: var(--my-menu-title-size); color: var(--my-menu-title-color); font-weight: var(--my-weight-normal); line-height: var(--my-line-ui); cursor: default; }
+.my-root .my-menu-header { padding: var(--my-space-5) var(--my-space-8) var(--my-space-3); font-size: var(--my-text-2xs); color: var(--my-menu-title-color); font-weight: var(--my-weight-normal); letter-spacing: 0.03em; line-height: var(--my-line-ui); cursor: default; }
 .my-root .my-menu-header:not(:first-child) { margin-top: var(--my-space-4); }
 .my-root .my-menu-divider { flex-shrink: 0; height: 1px; margin: var(--my-space-3) var(--my-space-4); background: var(--my-border-subtle); }
 .my-root .my-menu-divider + .my-menu-header { margin-top: 0; padding-top: var(--my-space-2); }
 .my-root .my-menu-shortcut { margin-left: auto; padding-left: var(--my-space-14); font-size: var(--my-text-xs); color: var(--my-txt-tertiary); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .my-root .my-menu-chevron { margin-left: auto; color: var(--my-txt-tertiary); flex-shrink: 0; }
+.my-root .my-menu-item > .my-menu-shortcut + .my-menu-chevron { margin-left: 0; }
 .my-root .my-menu-item.my-menu-item-multiline,
 .my-root .my-menu-item:has(.my-item-description) {
   height: auto;
-  min-height: var(--my-space-48);
-  padding: var(--my-space-8);
-  gap: var(--my-space-10);
+  min-height: var(--my-space-44);
+  padding: var(--my-space-7) var(--my-space-8);
+  gap: var(--my-space-8);
   align-items: flex-start;
 }
 .my-root .my-menu-item.my-menu-item-multiline .my-menu-icon,
 .my-root .my-menu-item:has(.my-item-description) .my-menu-icon {
   margin-top: var(--my-space-2);
-  width: var(--my-space-18);
-  height: var(--my-space-18);
-}
-.my-root .my-menu-item.my-menu-item-multiline .my-menu-icon svg,
-.my-root .my-menu-item:has(.my-item-description) .my-menu-icon svg {
-  width: 16px;
-  height: 16px;
 }
 .my-root .my-menu-item.my-menu-item-multiline .my-menu-check,
 .my-root .my-menu-item:has(.my-item-description) .my-menu-check {
   margin-top: var(--my-space-3);
   align-self: flex-start;
 }
-.my-root .my-menu-item:is([data-selected='true'], [aria-pressed='true'], [aria-selected='true']) .my-item-description {
-  color: var(--my-txt-secondary);
+.my-root .my-menu-item.my-menu-item-multiline .my-item-title,
+.my-root .my-menu-item:has(.my-item-description) .my-item-title {
+  color: var(--my-txt-item-title);
+  font-weight: var(--my-weight-normal);
+}
+.my-root .my-menu-item.my-menu-item-multiline:is(:hover, :focus-visible, [data-selected='true'], [aria-pressed='true'], [aria-selected='true']):not(:disabled):not([aria-disabled='true']) .my-item-title,
+.my-root .my-menu-item:has(.my-item-description):is(:hover, :focus-visible, [data-selected='true'], [aria-pressed='true'], [aria-selected='true']):not(:disabled):not([aria-disabled='true']) .my-item-title {
+  color: var(--my-txt-primary);
+}
+.my-root .my-menu-item.my-menu-item-multiline .my-item-description,
+.my-root .my-menu-item:has(.my-item-description) .my-item-description {
+  color: var(--my-txt-tertiary);
+}
+.my-root .my-menu-item:is(:disabled, [aria-disabled='true']) .my-item-title,
+.my-root .my-menu-item:is(:disabled, [aria-disabled='true']) .my-item-description {
+  color: inherit;
 }
 .my-root :where(.my-select-host) { display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle; }
 .my-root :where(.my-select-trigger) {
@@ -652,8 +660,8 @@
     backface-visibility: hidden;
     transition: scale var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
   }
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > svg:first-child:not(.animate-spin),
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > span:first-child > svg:only-child:not(.animate-spin) {
+  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):not(.my-composer-control):not([aria-haspopup='true']):not([aria-haspopup='menu']):not([aria-haspopup='dialog']):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > svg:first-child:not(.animate-spin),
+  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):not(.my-composer-control):not([aria-haspopup='true']):not([aria-haspopup='menu']):not([aria-haspopup='dialog']):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > span:first-child > svg:only-child:not(.animate-spin) {
     scale: var(--my-icon-hover-scale);
   }
   .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):active:not(:disabled):not([aria-disabled='true']) > svg:first-child:not(.animate-spin),
@@ -663,16 +671,16 @@
   }
 }
 
-@keyframes my-pop-in { from { opacity: 0; transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0) scale(0.975); } to { opacity: 1; transform: none; } }
+@keyframes my-pop-in { from { opacity: 0; transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0); } to { opacity: 1; transform: none; } }
 @keyframes my-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes my-peek-in { from { opacity: 0; transform: translate3d(0, var(--my-space-10), 0) scale(.975); } to { opacity: 1; transform: none; } }
 @keyframes my-shimmer-sweep { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-.my-root .my-pop { --my-pop-offset-x: 0px; --my-pop-offset-y: calc(var(--my-space-4) * -1); animation: my-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards; transform-origin: top left; }
-.my-root .my-pop[data-placement='top'] { --my-pop-offset-x: 0px; --my-pop-offset-y: var(--my-space-4); transform-origin: bottom left; }
+.my-root .my-pop { --my-pop-offset-x: 0px; --my-pop-offset-y: calc(var(--my-space-2) * -1); animation: my-pop-in var(--my-motion-fast) var(--my-ease-out) backwards; transform-origin: top left; }
+.my-root .my-pop[data-placement='top'] { --my-pop-offset-x: 0px; --my-pop-offset-y: var(--my-space-2); transform-origin: bottom left; }
 .my-root .my-pop[data-placement='top'][data-align='right'] { transform-origin: bottom right; }
 .my-root .my-pop[data-align='right'] { transform-origin: top right; }
-.my-root .my-pop[data-placement='left'] { --my-pop-offset-x: var(--my-space-4); --my-pop-offset-y: 0px; transform-origin: right bottom; }
-.my-root .my-pop[data-placement='right'] { --my-pop-offset-x: calc(var(--my-space-4) * -1); --my-pop-offset-y: 0px; transform-origin: left bottom; }
+.my-root .my-pop[data-placement='left'] { --my-pop-offset-x: var(--my-space-2); --my-pop-offset-y: 0px; transform-origin: right bottom; }
+.my-root .my-pop[data-placement='right'] { --my-pop-offset-x: calc(var(--my-space-2) * -1); --my-pop-offset-y: 0px; transform-origin: left bottom; }
 .my-root .my-fade { animation: my-fade-in var(--my-motion-fast) var(--my-ease-out) backwards; }
 .my-root .my-peek-in { animation: my-peek-in var(--my-motion-normal) var(--my-ease-spring) backwards; }
 .my-root .my-shimmer-text {

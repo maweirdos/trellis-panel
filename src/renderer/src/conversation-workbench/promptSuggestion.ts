@@ -54,7 +54,7 @@ export function deriveNextPromptSuggestion(input: DerivePromptSuggestionInput): 
     return {
       key,
       text: '按上述方案开始实施。',
-      reason: hasProposedPlan ? '方案已生成' : '规划模式就绪',
+      reason: hasProposedPlan ? '方案已生成' : '计划模式就绪',
     }
   }
 

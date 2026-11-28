@@ -616,14 +616,14 @@ export function DropdownItem({
         {multiline ? (
           <>
             <span className="my-item-title block truncate">{children}</span>
-            <span className="my-item-description mt-0.5 block truncate">{description}</span>
+            <span className="my-item-description mt-0.5 block whitespace-normal break-words">{description}</span>
           </>
         ) : children}
       </span>
       {holdToConfirm && <span className="my-menu-shortcut select-none text-my-tertiary">{pressing ? '蓄能中…' : '长按确认'}</span>}
       {!holdToConfirm && shortcut && <span className="my-menu-shortcut">{shortcut}</span>}
-      {hasSubmenu && <ChevronRight size={13} className="my-menu-chevron shrink-0" aria-hidden="true" />}
       {trailing}
+      {hasSubmenu && <ChevronRight size={13} className="my-menu-chevron shrink-0" aria-hidden="true" />}
       {selected && <Check size={14} className="my-menu-check shrink-0 text-my-primary" aria-hidden="true" />}
     </button>
   )
