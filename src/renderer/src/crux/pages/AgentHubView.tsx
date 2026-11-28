@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import {
   Archive, AtSign, Bot, ChevronDown, ChevronRight, Copy, Cpu, FileText,
   FolderGit2, GitBranch, Globe, History, Lock, Maximize2, MessageCircle,
@@ -6,15 +6,16 @@ import {
   RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles,
   Star, Trash2, Users2, Wifi, Workflow, Wrench, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxAgentInput, CruxCrew, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { AcpAgentStatus, GatewayStatus, KbMcpStatus } from '../../../../shared/types'
 import { api, hasIpc } from '../../api'
 import { runtimeHealthLabel } from '../../acp/runtime-status'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { ToolBrandIcon } from '../../components/ToolBrandIcon'
-import { Button, EmptyState, Switch } from '../../my/ui'
+import { Button, Checkbox, EmptyState, Switch } from '../../my/ui'
 import { useApp } from '../../store'
 import { ActionMenu } from '../ActionMenu'
+import { AgentAvatar, AgentAvatarPicker } from '../AgentAvatar'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { AppBrandIcon, inferAppBrandFromName, type AppBrandId } from '../AppBrandIcon'
 import { identityTone } from '../identity-tone'
@@ -207,6 +208,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       spaceId: agent.spaceId,
       name: `${agent.name} 副本`,
       description: agent.description,
+      avatarId: agent.avatarId,
       instructions: agent.instructions,
       skillIds: [...agent.skillIds],
       repositories: agent.repositories.map((r) => ({ ...r })),
@@ -278,7 +280,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       <div className="collab-canvas-surface collab-agent-list-canvas collab-scroll flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-6 py-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h1 className="text-my-lg font-semibold text-my-primary">
+            <h1 className="text-my-lg font-medium text-my-primary">
               {showArchived
                 ? '已归档 Agent 和小队'
                 : scope === 'all'
@@ -454,11 +456,8 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                             }}
                             className="collab-agent-card collab-elevated-card flex cursor-pointer items-center gap-3.5 rounded-my-base px-4 py-3.5 text-left"
                           >
-                            <span
-                              className="collab-tone-avatar relative grid h-10 w-10 shrink-0 place-items-center rounded-full"
-                              data-tone={identityTone(agent.name)}
-                            >
-                              <Bot size={20} />
+                            <span className="relative flex shrink-0">
+                              <AgentAvatar avatarId={agent.avatarId} size={40} />
                               <span
                                 className="collab-presence-dot absolute right-0 bottom-0 ring-2 ring-[var(--my-bg-panel)]"
                                 data-state={presence.state}
@@ -467,7 +466,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-my-sm font-semibold text-my-primary">{agent.name}</span>
+                                <span className="truncate text-my-sm font-medium text-my-primary">{agent.name}</span>
                                 {distinctRole && (
                                   <span className="truncate text-my-xs text-my-tertiary">- {distinctRole}</span>
                                 )}
@@ -586,7 +585,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-my-sm font-semibold text-my-primary">{crew.name}</span>
+                                <span className="truncate text-my-sm font-medium text-my-primary">{crew.name}</span>
                                 <span className="my-chip shrink-0">小队</span>
                               </div>
                               <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-my-2xs text-my-tertiary">
@@ -627,7 +626,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       {drawerOpen && (
         <aside
           aria-label="Agent 与小队设置抽屉"
-          className={`flex h-full shrink-0 flex-col border-l border-my-line bg-my-sidebar transition-all ${
+          className={`flex h-full shrink-0 flex-col border-l border-my-line bg-my-sidebar transition-[width] duration-150 ${
             drawerExpanded ? 'w-[580px] max-w-full' : 'w-[430px] xl:w-[460px] max-w-full'
           }`}
         >
@@ -798,6 +797,8 @@ function AgentInspectorDrawer({
   // 零抖动就地单字段编辑
   const [editingField, setEditingField] = useState<'name' | 'role' | 'bio' | null>(null)
   const [fieldDraft, setFieldDraft] = useState('')
+  const avatarPickerId = useId()
+  const [avatarUndo, setAvatarUndo] = useState<{ previous: CruxAgentAvatarId | null; current: CruxAgentAvatarId } | null>(null)
 
   const [instDraft, setInstDraft] = useState(agent.instructions)
   const [addingQr, setAddingQr] = useState(false)
@@ -857,6 +858,21 @@ function AgentInspectorDrawer({
 
   const saveAgentPatch = async (patch: Partial<CruxAgentInput>): Promise<void> => {
     await run('保存 Agent', () => api.crux.saveAgent({ ...buildAgentInput(agent), ...patch }))
+  }
+
+  const changeAvatar = async (avatarId: CruxAgentAvatarId): Promise<void> => {
+    if (busy || avatarId === (agent.avatarId ?? 'assistant')) return
+    const saved = await run('更换头像', () => api.crux.saveAgent({ id: agent.id, avatarId }))
+    if (saved?.ok) setAvatarUndo({ previous: agent.avatarId ?? null, current: avatarId })
+  }
+
+  const undoAvatarChange = async (): Promise<void> => {
+    if (busy || !avatarUndo || agent.avatarId !== avatarUndo.current) return
+    const saved = await run('撤销换头像', () => api.crux.saveAgent({ id: agent.id, avatarId: avatarUndo.previous }))
+    if (saved?.ok) {
+      setAvatarUndo(null)
+      window.requestAnimationFrame(() => document.getElementById(avatarPickerId)?.focus())
+    }
   }
 
   const startInlineEdit = (field: 'name' | 'role' | 'bio', initial: string): void => {
@@ -956,13 +972,7 @@ function AgentInspectorDrawer({
           >
             <X size={15} />
           </button>
-          <span
-            className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-full"
-            data-tone={identityTone(agent.name)}
-            title={agent.name}
-          >
-            <Bot size={13} />
-          </span>
+          <AgentAvatar avatarId={agent.avatarId} size={24} />
           {SECTION_NAV_ITEMS.map((item) => (
             <button
               key={item.id}
@@ -1007,12 +1017,7 @@ function AgentInspectorDrawer({
         {/* Hero 头部（严格固定高度编辑槽：点击切换输入框周边 0px 抖动！） */}
         <div className="flex flex-col gap-2.5 px-5 pt-2 pb-3">
           <div className="flex items-start gap-3.5">
-            <span
-              className="collab-tone-avatar grid h-12 w-12 shrink-0 place-items-center rounded-full"
-              data-tone={identityTone(agent.name)}
-            >
-              <Bot size={23} />
-            </span>
+            <AgentAvatar avatarId={agent.avatarId} size={48} />
             <div className="min-w-0 flex-1">
               {/* 名字 + 职位行：固定 28px 高度，零上下抖动 */}
               <div className="flex flex-wrap items-center gap-2">
@@ -1020,7 +1025,7 @@ function AgentInspectorDrawer({
                   {editingField === 'name' ? (
                     <input
                       autoFocus
-                      className="collab-inline-input w-32 text-my-md font-semibold"
+                      className="collab-inline-input w-32 text-my-md font-medium"
                       value={fieldDraft}
                       onChange={(e) => setFieldDraft(e.target.value)}
                       onBlur={() => void commitInlineEdit()}
@@ -1034,7 +1039,7 @@ function AgentInspectorDrawer({
                     <button
                       type="button"
                       onClick={() => startInlineEdit('name', agent.name)}
-                      className="collab-inline-trigger max-w-[180px] truncate text-left text-my-md font-semibold text-my-primary"
+                      className="collab-inline-trigger max-w-[180px] truncate text-left text-my-md font-medium text-my-primary"
                       title="点击直接修改名称"
                     >
                       {agent.name}
@@ -1092,6 +1097,15 @@ function AgentInspectorDrawer({
             </div>
           </div>
 
+          {tab === 'settings' && (
+            <div className="flex items-center gap-2">
+              <AgentAvatarPicker id={avatarPickerId} value={agent.avatarId} onChange={(value) => void changeAvatar(value)} disabled={busy} />
+              {avatarUndo && agent.avatarId === avatarUndo.current && (
+                <Button size="sm" variant="ghost" disabled={busy} aria-label="撤销换头像" onClick={() => void undoAvatarChange()}>撤销</Button>
+              )}
+            </div>
+          )}
+
           {/* 描述行：固定 24px 高度，点击编辑 0px 抖动 */}
           <div className="collab-inline-slot-bio">
             {editingField === 'bio' ? (
@@ -1128,7 +1142,7 @@ function AgentInspectorDrawer({
             <button
               type="button"
               onClick={() => updateAgentMeta(agent.id, { visibility: meta.visibility === 'space' ? 'personal' : 'space' })}
-              className="inline-flex items-center gap-1 rounded-my-sm px-1 py-0.5 text-my-secondary hover:bg-my-layer-1 hover:text-my-primary"
+              className="inline-flex items-center gap-1 rounded-my-base px-1 py-0.5 text-my-secondary hover:bg-my-layer-1 hover:text-my-primary"
               title="点击切换公开 / 私有可见性"
             >
               {meta.visibility === 'personal' ? <Lock size={11} /> : <Globe size={11} />}
@@ -1449,7 +1463,7 @@ function AgentInspectorDrawer({
                           ) : (
                             <span
                               key={u.id}
-                              className="collab-tone-avatar grid h-5 w-5 place-items-center rounded-full text-my-2xs font-semibold"
+                              className="collab-tone-avatar grid h-5 w-5 place-items-center rounded-full text-my-2xs font-medium"
                               data-tone={identityTone(u.name)}
                             >
                               {u.name.slice(0, 1).toUpperCase()}
@@ -1503,14 +1517,14 @@ function AgentInspectorDrawer({
                         <div className="space-y-1.5">
                           {kbMcpStatus?.installed && (
                             <div className="collab-mcp-row">
-                              <span className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-sm text-my-2xs font-semibold" data-tone="emerald">
+                              <span className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-base text-my-2xs font-medium" data-tone="emerald">
                                 K
                               </span>
                               <span className="truncate text-my-xs font-medium text-my-primary">trellis-panel-kb</span>
-                              <span className="rounded-my-sm bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-2xs text-my-tertiary">
+                              <span className="rounded-my-base bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-2xs text-my-tertiary">
                                 STDIO · 本地知识库
                               </span>
-                              <span className="ml-auto shrink-0 rounded-my-sm bg-my-success-subtle px-1.5 py-0.5 text-my-2xs text-my-success-text">
+                              <span className="ml-auto shrink-0 rounded-my-base bg-my-success-subtle px-1.5 py-0.5 text-my-2xs text-my-success-text">
                                 已安装
                               </span>
                             </div>
@@ -1525,22 +1539,22 @@ function AgentInspectorDrawer({
                                   </span>
                                 ) : (
                                   <span
-                                    className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-sm text-my-2xs font-semibold"
+                                    className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-base text-my-2xs font-medium"
                                     data-tone={identityTone(up.name)}
                                   >
                                     {up.name.slice(0, 1).toUpperCase()}
                                   </span>
                                 )}
                                 <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">{up.name}</span>
-                                <span className="shrink-0 rounded-my-sm bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-2xs text-my-tertiary">
+                                <span className="shrink-0 rounded-my-base bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-2xs text-my-tertiary">
                                   {up.isRemote ? 'HTTP' : 'STDIO'} · {up.tools.length} 工具
                                 </span>
                                 {!up.enabled || up.status === 'disabled' ? (
-                                  <span className="shrink-0 rounded-my-sm border border-my-line px-1.5 py-0.5 text-my-2xs text-my-tertiary">已停用</span>
+                                  <span className="shrink-0 rounded-my-base border border-my-line px-1.5 py-0.5 text-my-2xs text-my-tertiary">已停用</span>
                                 ) : up.status === 'connected' ? (
-                                  <span className="shrink-0 rounded-my-sm bg-my-success-subtle px-1.5 py-0.5 text-my-2xs text-my-success-text">已连接</span>
+                                  <span className="shrink-0 rounded-my-base bg-my-success-subtle px-1.5 py-0.5 text-my-2xs text-my-success-text">已连接</span>
                                 ) : (
-                                  <span className="shrink-0 rounded-my-sm bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs text-my-warning-text">待连接</span>
+                                  <span className="shrink-0 rounded-my-base bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs text-my-warning-text">待连接</span>
                                 )}
                               </div>
                             )
@@ -1561,7 +1575,7 @@ function AgentInspectorDrawer({
                                     <AppBrandIcon brand={brand} size={16} />
                                   </span>
                                 ) : (
-                                  <span className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-sm text-my-2xs font-semibold" data-tone={identityTone(ep.name)}>
+                                  <span className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-base text-my-2xs font-medium" data-tone={identityTone(ep.name)}>
                                     {ep.name.slice(0, 1).toUpperCase()}
                                   </span>
                                 )}
@@ -1996,17 +2010,18 @@ function AgentInspectorDrawer({
                         const checked = agent.skillIds.includes(sk.id)
                         return (
                           <label key={sk.id} className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel px-3 py-2 hover:border-my-line-strong">
-                            <input
-                              type="checkbox"
-                              className="mt-0.5"
-                              checked={checked}
-                              onChange={(e) => {
-                                const nextIds = e.target.checked
-                                  ? [...agent.skillIds, sk.id]
-                                  : agent.skillIds.filter((id) => id !== sk.id)
-                                void saveAgentPatch({ skillIds: nextIds })
-                              }}
-                            />
+                            <span className="mt-0.5 shrink-0">
+                              <Checkbox
+                                checked={checked}
+                                ariaLabel={sk.name}
+                                onChange={(nextChecked) => {
+                                  const nextIds = nextChecked
+                                    ? [...agent.skillIds, sk.id]
+                                    : agent.skillIds.filter((id) => id !== sk.id)
+                                  void saveAgentPatch({ skillIds: nextIds })
+                                }}
+                              />
+                            </span>
                             <span className="min-w-0 flex-1">
                               <span className="block text-my-xs font-medium text-my-primary">{sk.name}</span>
                               <span className="block text-my-2xs text-my-tertiary">{sk.description || '空间共享技能'}</span>
@@ -2299,7 +2314,7 @@ function CrewInspectorDrawer({
             <Users2 size={21} />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-my-md font-semibold text-my-primary">{crew.name}</h2>
+            <h2 className="truncate text-my-md font-medium text-my-primary">{crew.name}</h2>
             <p className="mt-0.5 text-my-xs text-my-tertiary">{crew.description || '多 Agent 与成员协同小队'}</p>
           </div>
         </div>

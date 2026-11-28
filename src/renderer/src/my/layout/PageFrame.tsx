@@ -1,4 +1,4 @@
-import type { JSX, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 import { useApp, type Page } from '../../store'
 import { api, hasIpc } from '../../api'
 import { useMy } from '../store'
@@ -10,7 +10,7 @@ import '../../pages/settings/preferences.css'
 
 const TEAM_TITLES = { overview: '概况', members: '成员', activity: '动态', reports: '报告' }
 /** Framed pages that fill the window: fixed bands above one internal scroll owner. */
-const LOCKED_PAGES: readonly Page[] = ['team', 'analytics', 'devtools', 'crux', 'creations']
+const LOCKED_PAGES: readonly Page[] = ['team', 'analytics', 'devtools', 'crux', 'creations', 'machines']
 const TOOLS: ReadonlyArray<{ id: ToolView; label: string; page: Page }> = [
   { id: 'git', label: 'Git', page: 'devtools' }, { id: 'run', label: '运行', page: 'devtools' },
   { id: 'architecture', label: '架构', page: 'architecture' }, { id: 'studio', label: '定制', page: 'studio' }
@@ -24,26 +24,36 @@ export function PageFrame({ page, children }: { page: Page; children: ReactNode 
   const variant = PAGE_LAYOUTS[page]
   const tools = ['devtools', 'architecture', 'studio'].includes(page)
   const intake = page === 'inbox' || page === 'jira'
-  const embeddedKnowledgeLayout = navigation.domain === 'knowledge' || page === 'crux' || page === 'creations' || page === 'automations'
+  const embeddedKnowledgeLayout = navigation.domain === 'knowledge' || page === 'crux' || page === 'creations' || page === 'automations' || page === 'machines'
   const title = page === 'team' ? TEAM_TITLES[teamView] : tools ? '工具' : page === 'settings' ? SETTINGS_VIEW_TITLES[settingsView] : navigation.title
-  if (usesSettingsLayout(page)) {
+  const settingsBodyRef = useRef<HTMLDivElement>(null)
+  const settingsRouteKey = `${page}:${page === 'settings' ? settingsView : ''}`
+  const isSettings = usesSettingsLayout(page)
+
+  useLayoutEffect(() => {
+    if (isSettings && settingsBodyRef.current) settingsBodyRef.current.scrollTop = 0
+  }, [isSettings, settingsRouteKey])
+
+  if (isSettings) {
     const destination = getSettingsDestination(page, settingsView)
     const Icon = destination.icon
     return <PageLayout variant="centered" className="my-settings-layout">
-    <PageBody key={`${page}:${page === 'settings' ? settingsView : ''}`}><PageContent>
-      <header className="settings-page-heading">
-        <span className="settings-page-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.7} /></span>
-        <div className="settings-page-copy"><h1 className="my-text-balance">{destination.title}</h1><p>{destination.description}</p></div>
-        {page === 'settings' && settingsView === 'preferences' && <Button className="settings-page-action" variant="outline"
-          disabled={!hasIpc || !api.onboarding} onClick={() => window.dispatchEvent(new Event('trellis-open-onboarding'))}>打开设置向导</Button>}
-      </header>
-      {children}
+    <PageBody ref={settingsBodyRef}><PageContent>
+      <div key={settingsRouteKey} className="my-subview-stage">
+        <header className="settings-page-heading">
+          <span className="settings-page-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.7} /></span>
+          <div className="settings-page-copy"><h1 className="my-text-balance">{destination.title}</h1><p>{destination.description}</p></div>
+          {page === 'settings' && settingsView === 'preferences' && <Button className="settings-page-action" variant="outline"
+            disabled={!hasIpc || !api.onboarding} onClick={() => window.dispatchEvent(new Event('trellis-open-onboarding'))}>打开设置向导</Button>}
+        </header>
+        {children}
+      </div>
     </PageContent></PageBody>
   </PageLayout>
   }
   return <PageLayout variant={variant}>
     {!embeddedKnowledgeLayout && <PageHeader>
-      <h1 className="my-text-balance text-my-md font-semibold text-my-primary">{title}</h1>
+      <h1 className="my-text-balance text-my-md font-medium text-my-primary">{title}</h1>
       {navigation.scope !== 'project' && <span className="my-chip bg-my-layer-1 text-my-secondary">{navigationScopeLabel(navigation.scope)}</span>}
       {(tools || intake) && <nav aria-label={tools ? '工具类型' : '接入来源'} className="ml-auto flex flex-wrap items-center gap-1">
         {tools ? TOOLS.map((item) => {

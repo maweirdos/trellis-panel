@@ -1,5 +1,6 @@
 import type { CruxSnapshot, CruxStatusCategory, CruxTask, CruxTaskAction } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { statusDisplayName } from '../store'
 import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
 
 export type NextStepGroup = 'confirm' | 'blocked' | 'handle' | 'continue'
@@ -33,7 +34,10 @@ export function taskStage(snapshot: CruxSnapshot, task: CruxTask): string {
   if (taskCategory(snapshot, task) === 'cancelled') return '已取消'
   if (task.triagePending) return task.workflow?.stage === 'needs_info' ? '待补充 · 分拣' : '待分拣'
   return task.workflow ? getCruxTaskStageMetadata(task.workflow.stage).label :
-    snapshot.taskStatuses.find((status) => status.id === task.statusId && status.spaceId === task.spaceId)?.name ?? '阶段未报告'
+    (() => {
+      const matched = snapshot.taskStatuses.find((status) => status.id === task.statusId && status.spaceId === task.spaceId)
+      return matched ? statusDisplayName(matched) : '阶段未报告'
+    })()
 }
 
 export interface TaskInsight {

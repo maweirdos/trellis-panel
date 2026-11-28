@@ -23,6 +23,7 @@ import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
 import { DaemonSettingsDialog } from './daemon/DaemonSettingsDialog'
 import { Modal } from './my/ui'
+import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
 
 function PageLoading(): JSX.Element {
@@ -277,6 +278,22 @@ export default function App(): JSX.Element {
     }
   }, [docMode, capsuleMode, quickTodoMode])
 
+  const windowMotion = useWindowMotionState()
+
+  useEffect(() => {
+    if (docMode || capsuleMode || quickTodoMode) return
+    const offMax = hasIpc ? api.onWindowMaximized((value) => setWindowMaximizedState(value)) : undefined
+    const onFocus = (): void => setWindowFocusedState(true)
+    const onBlur = (): void => setWindowFocusedState(false)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      offMax?.()
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [docMode, capsuleMode, quickTodoMode])
+
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', effectiveTheme !== 'light')
     document.documentElement.style.colorScheme = effectiveTheme
@@ -309,10 +326,16 @@ export default function App(): JSX.Element {
     )
   }
 
+  const windowMotionAttrs = {
+    'data-window-maximized': windowMotion.maximized ? 'true' : 'false',
+    'data-window-focused': windowMotion.focused ? 'true' : 'false',
+    'data-window-phase': windowMotion.phase !== 'idle' ? windowMotion.phase : undefined
+  }
+
   // 预览入口：?my=1 且无 IPC 环境（浏览器）时直接渲染外壳，便于界面级验证
   if (!hasIpc && window.location.protocol === 'http:' && new URLSearchParams(window.location.search).get('my') === '1') {
     return (
-      <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root my-app-window flex h-full w-full flex-col text-my-md text-my-primary">
+      <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} {...windowMotionAttrs} className="my-root my-app-window flex h-full w-full flex-col text-my-md text-my-primary">
         <TitleBar />
         <Suspense fallback={null}>
           <MyApp />
@@ -324,7 +347,7 @@ export default function App(): JSX.Element {
 
   return (
     <ErrorBoundary>
-      <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root my-app-window flex h-full flex-col text-my-md text-my-primary">
+      <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} {...windowMotionAttrs} className="my-root my-app-window flex h-full flex-col text-my-md text-my-primary">
         <TitleBar />
         <MainApp />
         {hasProject && <ApplicationDock />}

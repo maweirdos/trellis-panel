@@ -3,10 +3,11 @@ import {
   Bot, Check, Code2, Coffee, FolderGit2, Maximize2, Minimize2,
   Palette, Plus, Search, Users2, X
 } from 'lucide-react'
-import type { CruxCrewInput, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgentAvatarId, CruxCrewInput, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { AcpAgentStatus } from '../../../../shared/types'
 import { api, hasIpc } from '../../api'
-import { Button, Modal } from '../../my/ui'
+import { Button, Checkbox, Modal, useRetainedValue } from '../../my/ui'
+import { AgentAvatarPicker } from '../AgentAvatar'
 import { identityTone } from '../identity-tone'
 import {
   useCollaborationPlatform,
@@ -108,6 +109,7 @@ export function CreateAgentModal({
   const { customRuntimes, updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform()
 
   const [scenarioId, setScenarioId] = useState<ScenarioPreset['id']>('code')
+  const [avatarId, setAvatarId] = useState<CruxAgentAvatarId>()
   const [spaceId, setSpaceId] = useState(defaultSpaceId)
   const [firstName, setFirstName] = useState('')
   const [roleTitle, setRoleTitle] = useState('')
@@ -127,7 +129,6 @@ export function CreateAgentModal({
 
   const activeSpaces = snapshot.spaces.filter((s) => !s.archived)
   const currentScenario = SCENARIO_PRESETS.find((item) => item.id === scenarioId) ?? SCENARIO_PRESETS[0]
-  const previewName = firstName.trim() || 'Athena'
 
   const selectScenario = (preset: ScenarioPreset): void => {
     setScenarioId(preset.id)
@@ -174,6 +175,7 @@ export function CreateAgentModal({
       spaceId,
       name,
       description: desc || undefined,
+      avatarId,
       instructions: finalInstructions,
       skillIds: [],
       repositories: repos.map((r) => ({ name: r })),
@@ -199,7 +201,7 @@ export function CreateAgentModal({
     <Modal open={open} onClose={onClose} width={540} placement="center" ariaLabel="创建 Agent">
       <div className="flex max-h-[var(--my-modal-max-height)] flex-col bg-my-canvas">
         <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-2">
-          <h2 className="text-my-md font-semibold text-my-primary">创建 Agent</h2>
+          <h2 className="text-my-md font-medium text-my-primary">创建 Agent</h2>
           <button
             type="button"
             aria-label="关闭弹窗"
@@ -211,14 +213,8 @@ export function CreateAgentModal({
         </header>
 
         <div className="collab-scroll collab-form min-h-0 flex-1 px-6 pt-2 pb-4">
-          {/* 顶部头像 + 3 场景预设胶囊 */}
           <div className="flex flex-col items-center gap-2.5 pb-1">
-            <span
-              className="collab-tone-avatar grid h-12 w-12 place-items-center rounded-full"
-              data-tone={identityTone(previewName)}
-            >
-              <Bot size={22} />
-            </span>
+            <AgentAvatarPicker value={avatarId} onChange={setAvatarId} disabled={busy} />
             <div className="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="选择工作场景">
               {SCENARIO_PRESETS.map((preset) => (
                 <button
@@ -476,7 +472,7 @@ export function CreateCrewModal({
     <Modal open={open} onClose={onClose} width={500} placement="center" ariaLabel="创建小队">
       <div className="flex max-h-[var(--my-modal-max-height)] flex-col bg-my-canvas">
         <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-2">
-          <h2 className="text-my-md font-semibold text-my-primary">创建小队</h2>
+          <h2 className="text-my-md font-medium text-my-primary">创建小队</h2>
           <button
             type="button"
             aria-label="关闭弹窗"
@@ -552,7 +548,7 @@ export function CreateCrewModal({
                 return (
                   <label key={a.id} className="flex cursor-pointer items-center justify-between rounded-my-base border border-my-line bg-my-panel px-3 py-2 text-my-xs hover:border-my-line-strong">
                     <span className="inline-flex items-center gap-2 text-my-primary">
-                      <input type="checkbox" checked={checked} disabled={isCaptain} onChange={() => toggleMember('agent', a.id)} />
+                      <Checkbox checked={checked} disabled={isCaptain} ariaLabel={`选择 ${a.name}`} onChange={() => toggleMember('agent', a.id)} />
                       <Bot size={13} className="text-my-secondary" />
                       <span>{a.name}</span>
                     </span>
@@ -566,7 +562,7 @@ export function CreateCrewModal({
                 return (
                   <label key={m.id} className="flex cursor-pointer items-center justify-between rounded-my-base border border-my-line bg-my-panel px-3 py-2 text-my-xs hover:border-my-line-strong">
                     <span className="inline-flex items-center gap-2 text-my-primary">
-                      <input type="checkbox" checked={checked} disabled={isCaptain} onChange={() => toggleMember('member', m.id)} />
+                      <Checkbox checked={checked} disabled={isCaptain} ariaLabel={`选择 ${m.name}`} onChange={() => toggleMember('member', m.id)} />
                       <MemberChip member={m} size="sm" />
                       <span>{m.name}</span>
                     </span>
@@ -608,22 +604,24 @@ export function AssignTaskModal({
   const { snapshot } = useCrux()
   const [query, setQuery] = useState('')
 
+  const activeTarget = useRetainedValue(target)
+
   const tasks = useMemo(() => {
-    if (!snapshot || !target) return []
+    if (!snapshot || !activeTarget) return []
     const q = query.trim().toLowerCase()
     return snapshot.tasks
-      .filter((t) => t.spaceId === target.spaceId)
+      .filter((t) => t.spaceId === activeTarget.spaceId)
       .filter((t) => !q || `${t.id} ${t.title}`.toLowerCase().includes(q))
       .slice(0, 12)
-  }, [snapshot, target, query])
+  }, [snapshot, activeTarget, query])
 
-  if (!open || !target || !snapshot) return null
+  if (!activeTarget || !snapshot) return null
 
   return (
-    <Modal open={open} onClose={onClose} width={520} placement="center" ariaLabel={`指派任务给 ${target.name}`}>
+    <Modal open={open && Boolean(target)} onClose={onClose} width={520} placement="center" ariaLabel={`指派任务给 ${activeTarget.name}`}>
       <div className="flex max-h-[var(--my-modal-max-height)] flex-col bg-my-canvas">
         <header className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
-          <h2 className="text-my-md font-semibold text-my-primary">为 {target.name} 安排任务</h2>
+          <h2 className="text-my-md font-medium text-my-primary">为 {activeTarget.name} 安排任务</h2>
           <button
             type="button"
             aria-label="关闭弹窗"
@@ -674,7 +672,7 @@ export function AssignTaskModal({
                 </div>
               ) : (
                 tasks.map((task) => {
-                  const alreadyAssigned = task.executor?.kind === target.kind && task.executor.id === target.id
+                  const alreadyAssigned = task.executor?.kind === activeTarget.kind && task.executor.id === activeTarget.id
                   const firstAssigneeId = task.assigneeIds[0]
                   const assignee = firstAssigneeId ? snapshot.members.find((m) => m.id === firstAssigneeId) : undefined
                   return (

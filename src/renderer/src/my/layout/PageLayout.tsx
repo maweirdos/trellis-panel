@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, JSX } from 'react'
+import { forwardRef, type ComponentPropsWithoutRef, type JSX } from 'react'
 import { clsx } from 'clsx'
 import type { Page } from '../../store'
 
@@ -24,7 +24,7 @@ export const PAGE_LAYOUTS = {
   architecture: 'full',
   studio: 'full',
   models: 'centered',
-  machines: 'centered',
+  machines: 'full',
   settings: 'centered',
   integrations: 'centered',
   gateway: 'centered',
@@ -63,6 +63,6 @@ export function PageContent({ className, ...props }: ContentProps): JSX.Element 
   return <PageSection {...props} className={clsx('my-page-content', className)} />
 }
 
-export function PageBody({ className, ...props }: ComponentPropsWithoutRef<'div'>): JSX.Element {
-  return <div {...props} className={clsx('my-page-body my-scrollbar', className)} />
-}
+export const PageBody = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<'div'>>(function PageBody({ className, ...props }, ref): JSX.Element {
+  return <div ref={ref} {...props} className={clsx('my-page-body my-scrollbar', className)} />
+})

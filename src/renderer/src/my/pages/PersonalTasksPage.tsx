@@ -19,7 +19,7 @@ function PersonalTeamTasks(): JSX.Element {
     useCrux.getState().openTask(null)
     useCrux.getState().setCreateTaskOpen(false)
   }, [])
-  if (loadError) return <div className="flex flex-col items-center"><EmptyState title={loadError} /><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button></div>
+  if (loadError) return <EmptyState title={loadError} action={<Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>} />
   if (!snapshot) return <div role="status" className="grid h-full place-items-center text-my-sm text-my-tertiary">正在加载团队任务…</div>
   return <>
     <TaskWorkspace scope="mine" />
@@ -56,7 +56,7 @@ export function PersonalTasksPage(): JSX.Element {
       {source === 'team' && hasIpc && <div className="ml-auto shrink-0"><ConnectionPanel /></div>}
     </PageToolbar>
     <div className="min-h-0 min-w-0 flex-1 flex flex-col overflow-hidden">
-      {source === 'team' ? <PersonalTeamTasks /> : root ? <WorkItemsPage key={root} /> : <div className="flex flex-col items-center"><EmptyState title="先打开本机项目" /><Button variant="outline" disabled={!hasIpc} onClick={() => void useApp.getState().pickAndOpen()}>打开项目</Button></div>}
+      {source === 'team' ? <PersonalTeamTasks /> : root ? <WorkItemsPage key={root} /> : <EmptyState title="先打开本机项目" action={<Button variant="outline" disabled={!hasIpc} onClick={() => void useApp.getState().pickAndOpen()}>打开项目</Button>} />}
     </div>
   </div>
 }

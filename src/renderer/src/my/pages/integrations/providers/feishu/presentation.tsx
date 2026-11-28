@@ -1,8 +1,8 @@
 import { X } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
 import type { FeishuConnection } from '@shared/feishu-integration'
-import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../../../../FeedbackNotice'
-import { Button, Modal } from '../../../../ui'
+import { FeedbackNotice } from '../../../../FeedbackNotice'
+import { Modal } from '../../../../ui'
 import { IntegrationProductIcon } from '../../IntegrationProductIcon'
 
 const connectionStates: Record<FeishuConnection['state'], string> = {
@@ -32,17 +32,17 @@ export function FeishuDialog({ title, subtitle, onClose, children, footer }: {
   children: ReactNode
   footer: ReactNode
 }): JSX.Element {
-  return <Modal open ariaLabel={title} width={448} onClose={onClose}>
+  return <Modal open placement="center" ariaLabel={title} width={448} onClose={onClose}>
     <div className="flex max-h-[var(--my-modal-max-height)] flex-col">
       <header className="flex shrink-0 items-center gap-3 border-b border-my-line px-5 py-4">
         <IntegrationProductIcon provider="feishu" />
         <div className="min-w-0 flex-1">
-          <h2 className="text-my-lg font-semibold">{title}</h2>
+          <h2 className="text-my-lg font-medium">{title}</h2>
           {subtitle && <p className="my-item-description mt-1 break-words">{subtitle}</p>}
         </div>
-        <Button size="sm" variant="ghost" onClick={onClose} aria-label={`关闭${title}`}>
+        <button type="button" className="my-icon-control" onClick={onClose} aria-label={`关闭${title}`}>
           <X size={16} aria-hidden="true" />
-        </Button>
+        </button>
       </header>
       <div className="my-scrollbar min-h-0 space-y-4 overflow-y-auto px-5 py-4">{children}</div>
       <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-my-line px-5 py-3">{footer}</footer>
@@ -56,8 +56,5 @@ export function FeishuError({ title, message, actions }: {
   actions?: ReactNode
 }): JSX.Element | null {
   if (!message) return null
-  const diagnostic = normalizeFeedbackDiagnostic(message)
-  const disclosure = diagnostic.length > 240 || diagnostic.includes('\n')
-  return <FeedbackNotice variant="inline" tone="error" title={title}
-    description={disclosure ? undefined : diagnostic} diagnostic={disclosure ? diagnostic : undefined} actions={actions} />
+  return <FeedbackNotice variant="bar" tone="error" title={title} description={message} actions={actions} />
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { Button, Modal } from '../my/ui'
 
@@ -116,6 +116,9 @@ export function promptDialog(opts: PromptDialogOptions): Promise<string | null> 
 /** 全局对话框宿主：在 App 顶层挂载一次即可 */
 export function DialogHost(): JSX.Element | null {
   const [req, setReq] = useState<DialogRequest | null>(current)
+  const lastReqRef = useRef<DialogRequest | null>(null)
+  if (req) lastReqRef.current = req
+  const displayReq = req ?? lastReqRef.current
 
   useEffect(() => {
     const sync = (): void => setReq(current)
@@ -133,17 +136,17 @@ export function DialogHost(): JSX.Element | null {
     }
   }, [])
 
-  if (!req) return null
+  if (!displayReq) return null
 
   const cancel = (): void => {
-    cancelIfCurrent(req)
+    if (req) cancelIfCurrent(req)
   }
 
   return (
     // A successor needs its own Modal registration: Escape consumes the old layer.
-    <Modal key={req.id} open onClose={cancel} width={420} ariaLabel={req.opts.title} placement="center">
+    <Modal key={displayReq.id} open={Boolean(req)} onClose={cancel} width={420} ariaLabel={displayReq.opts.title} placement="center">
       <div className="my-scrollbar max-h-[var(--my-modal-max-height)] overflow-y-auto p-5">
-        {req.kind === 'confirm' ? <ConfirmPanel key={req.id} req={req} onCancel={cancel} /> : <PromptPanel key={req.id} req={req} onCancel={cancel} />}
+        {displayReq.kind === 'confirm' ? <ConfirmPanel key={displayReq.id} req={displayReq} onCancel={cancel} /> : <PromptPanel key={displayReq.id} req={displayReq} onCancel={cancel} />}
       </div>
     </Modal>
   )
@@ -153,7 +156,7 @@ function ConfirmPanel({ req, onCancel }: { req: ConfirmRequest; onCancel: () => 
   const { title, message, confirmText, danger } = req.opts
   return (
     <>
-      <div className="my-text-balance text-my-md font-semibold text-my-primary">{title}</div>
+      <div className="my-text-balance text-my-md font-medium text-my-primary">{title}</div>
       {message && <div className="mt-2 whitespace-pre-line text-my-xs leading-5 text-my-secondary">{message}</div>}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="outline" autoFocus={danger} onClick={onCancel}>
@@ -201,7 +204,7 @@ function PromptPanel({ req, onCancel }: { req: PromptRequest; onCancel: () => vo
 
   return (
     <>
-      <div className="my-text-balance text-my-md font-semibold text-my-primary">{title}</div>
+      <div className="my-text-balance text-my-md font-medium text-my-primary">{title}</div>
       {label && <label htmlFor={fieldId} className="my-item-title mt-3 mb-1.5 block">{label}</label>}
       {multiline ? (
         <textarea

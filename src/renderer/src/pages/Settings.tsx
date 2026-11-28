@@ -11,7 +11,9 @@ import { DaemonSettings } from '../daemon/DaemonSettings'
 import { AppearancePreferences, ThemePreferences } from '../my/AppearancePreferences'
 import { EffortFaderPreferences } from '../components/effort/EffortDetentFader'
 import { PreferenceRow, PreferenceSection } from './settings/PreferenceSection'
+import { ProfileSettings } from './settings/ProfileSettings'
 import { StorageSettings } from './settings/StorageSettings'
+import { VoiceSettings } from './settings/VoiceSettings'
 import type { SettingsView } from '../my/navigation'
 import type { JSX } from 'react'
 import type { AcpAgentStatus, McpInfo, Settings } from '../../../shared/types'
@@ -31,6 +33,8 @@ export function SettingsPage(): JSX.Element {
     return () => media.removeEventListener('change', update)
   }, [settingsView, previewTheme, setTheme])
   const settings = useApp((s) => s.settings)
+  if (settingsView === 'profile') return <ProfileSettings />
+  if (settingsView === 'voice') return <VoiceSettings />
   if (settingsView === 'engines') return <AcpAgentsSection />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
   if (settingsView === 'storage') return <StorageSettings />
@@ -166,7 +170,23 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
         </PreferenceRow>
       </PreferenceSection>}
 
-      {view === 'daemon' && <DaemonSettings />}
+      {view === 'daemon' && <>
+        <DaemonSettings />
+        <PreferenceSection id="daemon-recovery" title="会话恢复">
+          <PreferenceRow label="重启后自动继续对话" hint="应用退出、更新或异常重启后，自动接着运行未完成的对话回合。">
+            <Switch
+              label="重启后自动继续对话"
+              checked={settings.desktop.continueThreadsAfterRestart ?? true}
+              disabled={pending['desktop-restart-continue']}
+              onChange={(continueThreadsAfterRestart) =>
+                void perform('desktop-restart-continue', () =>
+                  saveSettings({ desktop: { ...settings.desktop, continueThreadsAfterRestart } }),
+                )
+              }
+            />
+          </PreferenceRow>
+        </PreferenceSection>
+      </>}
 
       {view === 'network' && <PreferenceSection id="preferences-services" title="本地服务">
         <PreferenceRow label="Web 看板">

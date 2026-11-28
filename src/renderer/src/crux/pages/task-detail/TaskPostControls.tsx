@@ -5,7 +5,7 @@ import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } fro
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { api } from '../../../api'
 import { Button, Dropdown, DropdownItem } from '../../../my/ui'
-import { memberOf, PRIORITY_LABEL, statusOf } from '../../store'
+import { memberOf, PRIORITY_LABEL, statusDisplayName, statusOf } from '../../store'
 import type { TaskMutation } from './use-task-source'
 
 export function updatePostAssignmentOrStatus(task: CruxTask, patch: { statusId: string } | { assigneeIds: string[] }) {
@@ -28,7 +28,7 @@ export function TaskPostControls({ snapshot, task, actor, disabled, mutate, onPr
     (flow.canRestore || actor === task.creatorId || handler === actor ||
       (getCruxTaskActions(task).includes('reassign') || triage) && isCruxTriageManager(snapshot, task.spaceId, actor)))
   const canChooseStatus = !disabled && (flow.canEditStatus || flow.canRestore)
-  const stage = task.triagePending ? '待分拣' : !simple && task.workflow && !closed ? getCruxTaskStageMetadata(task.workflow.stage).label : state?.name ?? '状态'
+  const stage = task.triagePending ? '待分拣' : !simple && task.workflow && !closed ? getCruxTaskStageMetadata(task.workflow.stage).label : state ? statusDisplayName(state) : '状态'
   return <>
     <Dropdown disabled={!canAssign} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" disabled={!canAssign}
       aria-label="分配负责人" aria-expanded={open} onClick={toggle}><UserRound size={14} />{memberOf(snapshot, handler)?.name ?? '待分配'}</Button>}>
@@ -48,7 +48,7 @@ export function TaskPostControls({ snapshot, task, actor, disabled, mutate, onPr
       {close => flow.statusOptions.map(status => <DropdownItem key={status.id} selected={status.id === task.statusId} onClick={() => {
         close()
         if (status.id !== task.statusId) void mutate('更新任务状态', () => updatePostAssignmentOrStatus(task, { statusId: status.id }))
-      }}>{status.name}</DropdownItem>)}
+      }}>{statusDisplayName(status)}</DropdownItem>)}
     </Dropdown> : <Button size="sm" variant="ghost" onClick={onWorkflow}><CircleDot size={14} />{stage}</Button>}
     <Dropdown disabled={disabled} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" disabled={disabled}
       aria-label="更改优先级" aria-expanded={open} onClick={toggle}><ListFilter size={14} />{task.priority === 'none' ? '优先级' : PRIORITY_LABEL[task.priority]}</Button>}>

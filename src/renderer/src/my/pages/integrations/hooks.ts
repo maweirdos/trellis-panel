@@ -4,8 +4,11 @@ import { useApp } from '../../../store'
 import { projectRootKey } from '../../navigation'
 import type { IntegrationResult, IntegrationSnapshot } from '../../../../../shared/integrations'
 import { integrationBridgeMessage, integrationBridgeState, missingIntegrationHandler } from './bridge'
-import { useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
 import type { IntegrationResource } from './IntegrationSections'
+
+const snapshotCacheByRoot = new Map<string, IntegrationSnapshot>()
+const snapshotCacheKey = (root: string | null): string => projectRootKey(root) ?? '__none__'
 
 /** UI liveness only; never cancels admitted commands or native permission requests. */
 export function useIntegrationOwner(key = '') {
@@ -63,13 +66,24 @@ export function useAlive(): MutableRefObject<boolean> {
 }
 export function useIntegrationSnapshot() {
   const { root, current } = useIntegrationOwner()
-  const [data, setData] = useState<IntegrationSnapshot | null>(null)
-  const dataOwner = useRef<(() => boolean) | null>(null)
+  const active = useInteractionActive()
+  const cacheKey = snapshotCacheKey(root)
+  const [data, setData] = useState<IntegrationSnapshot | null>(() => snapshotCacheByRoot.get(cacheKey) ?? null)
+  const dataOwner = useRef<(() => boolean) | null>(snapshotCacheByRoot.has(cacheKey) ? current : null)
   const [error, setError] = useState('')
   const errorOwner = useRef<(() => boolean) | null>(null)
   const [loading, setLoading] = useState(false)
   const [mainOutdated, setMainOutdated] = useState(false)
   const sequence = useRef(0)
+
+  useLayoutEffect(() => {
+    const cached = snapshotCacheByRoot.get(cacheKey) ?? null
+    if (cached) {
+      dataOwner.current = current
+      setData(cached)
+    }
+  }, [cacheKey, current])
+
   const refresh = useCallback(async (requireSuccess = false): Promise<void> => {
     if (!current()) return
     const token = ++sequence.current
@@ -82,7 +96,12 @@ export function useIntegrationSnapshot() {
       if (token !== sequence.current || !current()) return
       errorOwner.current = current
       setMainOutdated(false)
-      if (result.ok) { dataOwner.current = current; setData(result.data); setError('') } else setError(result.error)
+      if (result.ok) {
+        snapshotCacheByRoot.set(snapshotCacheKey(result.data.root ?? root), result.data)
+        dataOwner.current = current
+        setData(result.data)
+        setError('')
+      } else setError(result.error)
     } catch (error) {
       if (token === sequence.current && current()) {
         errorOwner.current = current
@@ -93,13 +112,22 @@ export function useIntegrationSnapshot() {
       if (requireSuccess) throw error
     }
     finally { if (token === sequence.current && current()) setLoading(false) }
-  }, [current])
-  useEffect(() => { setData(null); void refresh(); return () => { sequence.current++ } }, [refresh])
+  }, [current, root])
+
   useEffect(() => {
-    if (integrationBridgeState() !== 'ready') return
+    if (!active) return
+    void refresh()
+    return () => { sequence.current++ }
+  }, [active, refresh])
+
+  useEffect(() => {
+    if (!active || integrationBridgeState() !== 'ready') return
     return api.integrations.onChanged(() => { void refresh() })
-  }, [refresh])
-  const visibleData = dataOwner.current === current && current() && projectRootKey(data?.root) === projectRootKey(root) ? data : null
+  }, [active, refresh])
+
+  const cachedFallback = snapshotCacheByRoot.get(cacheKey) ?? null
+  const candidate = dataOwner.current === current && projectRootKey(data?.root) === projectRootKey(root) ? data : cachedFallback
+  const visibleData = current() && candidate && projectRootKey(candidate.root) === projectRootKey(root) ? candidate : null
   const ownsError = errorOwner.current === current
   return { root, data: visibleData, error: ownsError ? error : '', loading, mainOutdated: ownsError && mainOutdated, refresh }
 }

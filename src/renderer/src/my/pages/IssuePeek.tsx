@@ -1,8 +1,9 @@
 // peek-over 工作项详情浮层：backdrop 点击关闭，中央面板（标题/描述/子工作项/评论/活动 + 右侧属性栏），Esc 关闭。
-import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { Calendar, Check, ChevronDown, Copy, Plus, Star, X, FileText, Maximize2, ExternalLink } from 'lucide-react'
 import { useMy } from '../store'
+import { MOTION_EXIT_MS, usePresence } from '../motion'
 import { IssueDetailLayout } from './work-items/IssueDetailLayout'
 import { useApp } from '../../store'
 import { api } from '../../api'
@@ -23,7 +24,7 @@ const PRIORITY_LABELS: Record<Priority, string> = {
 
 /** 属性栏右侧触发框样式 */
 const BOX =
-  'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-my-md border border-my-line bg-my-layer-1 px-2 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
+  'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
 
 interface PropRowProps {
   label: string
@@ -60,7 +61,7 @@ interface PeekBodyProps {
 }
 
 /** 面板主体（拥有本地输入态；issue.id 变化时重置） */
-function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
+function PeekBody({ issue, ident, presenceState }: PeekBodyProps & { presenceState: 'open' | 'closing' }): JSX.Element {
   const store = useMy()
   const { data, updateIssue, openIssue, closeIssue } = store
   const [name, setName] = useState(issue.name)
@@ -226,7 +227,9 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
       role="dialog"
       aria-modal="true"
       aria-label="工作项快速预览"
-      className="my-peek-in flex max-h-[84vh] w-[880px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-my-xl border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-overlay-200)]"
+      data-placement="center"
+      data-state={presenceState}
+      className="my-modal-panel flex max-h-[84vh] w-[880px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-my-base border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-overlay-200)]"
       onMouseDown={(e) => e.stopPropagation()}
     >
       <IssueDetailLayout
@@ -252,7 +255,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
               const first = docs.find((d) => d.name.toLowerCase() === 'prd.md') ?? docs[0]
               openFullDetail(first ? docPath(first.name) : undefined)
             }}
-            className="flex h-7 w-7 items-center justify-center rounded text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
           >
             <FileText size={14} />
           </button>
@@ -260,7 +263,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
             type="button"
             title={store.favorites.includes(issue.id) ? '取消收藏' : '收藏'}
             onClick={() => store.toggleFavorite(issue.id)}
-            className="flex h-7 w-7 items-center justify-center rounded text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
           >
             <Star size={14} className={store.favorites.includes(issue.id) ? 'fill-current text-my-warning' : ''} />
           </button>
@@ -268,7 +271,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
             type="button"
             title="复制 ID"
             onClick={copyId}
-            className="flex h-7 w-7 items-center justify-center rounded text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
           >
             {copied ? <Check size={14} className="text-my-success-text" /> : <Copy size={14} />}
           </button>
@@ -276,7 +279,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
             type="button"
             title="关闭"
             onClick={() => closeIssue()}
-            className="flex h-7 w-7 items-center justify-center rounded text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
+            className="flex h-7 w-7 items-center justify-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
           >
             <X size={15} />
           </button>
@@ -289,7 +292,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {docs.map((d) => (
-                  <span key={d.name} className="inline-flex overflow-hidden rounded-my-sm border border-my-line bg-my-layer-1">
+                  <span key={d.name} className="inline-flex overflow-hidden rounded-my-base border border-my-line bg-my-layer-1">
                     <button type="button" title={`在中央工作区阅读 ${d.name}`} onClick={() => openFullDetail(docPath(d.name))} className="flex items-center gap-1 px-1.5 py-1 text-my-xs text-my-secondary hover:bg-my-layer-1-hover hover:text-my-accent-text">
                       <FileText size={11} /> {d.label}
                     </button>
@@ -301,7 +304,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                 <button
                   type="button"
                   onClick={() => openFullDetail()}
-                  className="flex items-center gap-1 rounded-my-sm px-1 py-1 text-my-xs text-my-tertiary hover:text-my-accent-text"
+                  className="flex items-center gap-1 rounded-my-base px-1 py-1 text-my-xs text-my-tertiary hover:text-my-accent-text"
                 >
                   全部 ›
                 </button>
@@ -325,7 +328,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                   <button
                     type="button"
                     onClick={confirmAttach}
-                    className="rounded-my-sm bg-my-accent-subtle px-2 py-1 text-my-xs text-my-accent-text hover:bg-my-layer-1-hover"
+                    className="rounded-my-base bg-my-accent-subtle px-2 py-1 text-my-xs text-my-accent-text hover:bg-my-layer-1-hover"
                   >
                     复制到任务资料
                   </button>
@@ -345,7 +348,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
               <button
                 type="button"
                 onClick={() => setAttachOpen(true)}
-                className="flex items-center gap-1 rounded-my-sm px-1 py-1 text-my-xs text-my-tertiary hover:text-my-accent-text"
+                className="flex items-center gap-1 rounded-my-base px-1 py-1 text-my-xs text-my-tertiary hover:text-my-accent-text"
               >
                 <Plus size={11} /> 添加项目资料
               </button>
@@ -483,7 +486,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                   ) : (
                     <>
                       <span
-                        className="h-2 w-2 shrink-0 rounded-my-sm"
+                        className="h-2 w-2 shrink-0 rounded-my-base"
                         style={{ background: `var(--my-label-${issueLabels[0].color}-icon)` }}
                       />
                       <span className="min-w-0 flex-1 truncate text-left">{issueLabels[0].name}</span>
@@ -505,7 +508,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                       selected={issue.labelIds.includes(lb.id)}
                       icon={
                         <span
-                          className="h-2 w-2 rounded-my-sm"
+                          className="h-2 w-2 rounded-my-base"
                           style={{ background: `var(--my-label-${lb.color}-icon)` }}
                         />
                       }
@@ -616,7 +619,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur()
               }}
-              className="w-full bg-transparent text-my-lg font-semibold text-my-primary outline-none placeholder:text-my-placeholder"
+              className="w-full bg-transparent text-my-lg font-medium text-my-primary outline-none placeholder:text-my-placeholder"
               placeholder="工作项标题"
             />
             <textarea
@@ -640,7 +643,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                       key={sub.id}
                       type="button"
                       onClick={() => openIssue(sub.id)}
-                      className="flex h-9 w-full items-center gap-2 rounded-my-md px-2 text-left hover:bg-my-layer-1"
+                      className="flex h-9 w-full items-center gap-2 rounded-my-base px-2 text-left hover:bg-my-layer-1"
                     >
                       {subState && <StateGroupIcon stateGroup={subState.group} color={subState.color} size={12} />}
                       <span className="w-16 shrink-0 text-my-xs text-my-tertiary">
@@ -651,7 +654,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                     </button>
                   )
                 })}
-                <div className="mt-1 flex items-center gap-2 rounded-my-md px-2 py-1 hover:bg-my-layer-1">
+                <div className="mt-1 flex items-center gap-2 rounded-my-base px-2 py-1 hover:bg-my-layer-1">
                   <Plus size={13} className="shrink-0 text-my-icon-tertiary" />
                   <input
                     value={subName}
@@ -686,7 +689,7 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
                     </div>
                   )
                 })}
-                <div className="mt-1 flex items-center gap-2 rounded-my-md px-2 py-1 hover:bg-my-layer-1">
+                <div className="mt-1 flex items-center gap-2 rounded-my-base px-2 py-1 hover:bg-my-layer-1">
                   <Avatar
                     name={memberOf(data.workspace.memberId)?.name ?? '我'}
                     color={memberOf(data.workspace.memberId)?.avatarColor ?? 'var(--my-avatar-bg)'}
@@ -734,12 +737,16 @@ function PeekBody({ issue, ident }: PeekBodyProps): JSX.Element {
   )
 }
 
-/** peek 浮层入口：无 peek 目标时不渲染 */
+/** peek 浮层入口：无 peek 目标时不渲染，关闭时保留 115ms 退场过渡 */
 export function IssuePeek(): JSX.Element | null {
   const peekIssueId = useMy((s) => s.peekIssueId)
   const issue = useMy((s) => (s.peekIssueId ? s.data.issues.find((i) => i.id === s.peekIssueId) : undefined))
   const projects = useMy((s) => s.data.projects)
   const closeIssue = useMy((s) => s.closeIssue)
+  const presence = usePresence(Boolean(issue), MOTION_EXIT_MS)
+  const lastIssueRef = useRef<Issue | null>(null)
+  if (issue) lastIssueRef.current = issue
+  const renderedIssue = issue ?? lastIssueRef.current
 
   useEscLayer(Boolean(peekIssueId), {
     kind: 'preview',
@@ -748,15 +755,16 @@ export function IssuePeek(): JSX.Element | null {
     onClose: closeIssue
   })
 
-  if (!issue) return null
-  const project = projects.find((p) => p.id === issue.projectId)
+  if (!presence.mounted || !renderedIssue) return null
+  const project = projects.find((p) => p.id === renderedIssue.projectId)
   const ident = (project?.id ?? 'p-x').replace(/^p-/, '').toUpperCase()
   return (
     <div
-      className="my-fade fixed inset-0 z-[60] flex items-center justify-center bg-my-backdrop"
-      onMouseDown={() => closeIssue()}
+      data-state={presence.state}
+      className="my-modal-backdrop fixed inset-0 z-[60] flex items-center justify-center"
+      onMouseDown={() => { if (presence.state === 'open') closeIssue() }}
     >
-      <PeekBody issue={issue} ident={ident} />
+      <PeekBody issue={renderedIssue} ident={ident} presenceState={presence.state} />
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Link2, LoaderCircle, MoreHorizontal, Plus } from 'lucide-react'
+import { ChevronRight, Link2, LoaderCircle, MoreHorizontal, Plus } from 'lucide-react'
 import { hasFeishuApi, type FeishuApi, type FeishuConnection, type FeishuOutput } from '@shared/feishu-integration'
 import type { CruxAgent, CruxSpace } from '@shared/crux'
 import { cleanModelDisplayName, defaultConfiguredModelId } from '@shared/model-selection'
@@ -14,7 +14,7 @@ import { useInteractionActive, useInteractionSignal } from '../../../../../utils
 import { projectRootKey } from '../../../../navigation'
 import { FeedbackNotice } from '../../../../FeedbackNotice'
 import { useMy } from '../../../../store'
-import { Button, Dropdown, DropdownItem } from '../../../../ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence } from '../../../../ui'
 import type { IntegrationResource } from '../../IntegrationSections'
 import { useIntegrationAction, useIntegrationOwner, useIntegrationRead } from '../../hooks'
 import type { ProviderWorkspaceProps } from '../../provider-workspace'
@@ -27,6 +27,19 @@ type Snapshot = FeishuOutput<'snapshot'>
 type Runtime = NonNullable<Snapshot['runtimes']>[number]
 const STATUS_INTERVAL = 5000
 const TEAM_SCOPE_KEY = /^[a-f0-9]{64}$/
+
+function FeishuDisclosure({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="integration-disclosure">
+      <button type="button" aria-expanded={open} aria-label={ariaLabel} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
+        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <span>{label}</span>
+      </button>
+      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    </div>
+  )
+}
 
 export function FeishuWorkspaceContent({ root }: ProviderWorkspaceProps): JSX.Element {
   const bridge = desktop?.feishuWorkspace
@@ -145,16 +158,16 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
     </PreferenceRow>
     <ReadStatus status={status} title="组织应用与账号状态读取失败" retryLabel="重试读取应用" />
     {action.error && <div className="py-3"><FeishuError title="解除账号绑定失败" message={action.error} /></div>}
-    {activeDialog === 'organization' && !organization && <OrganizationSetup api={api} available={available}
+    <ModalPresence value={activeDialog === 'organization' && !organization}>{() => <OrganizationSetup api={api} available={available}
       onClose={() => setDialog(null)} onSaved={refresh}>
       <ReadStatus status={status} title="组织应用状态读取失败" retryLabel="重试读取应用" />
-    </OrganizationSetup>}
-    {activeDialog === 'account' && data?.accountAvailable && <FeishuAuthorizationDialog title="绑定我的飞书账号"
+    </OrganizationSetup>}</ModalPresence>
+    <ModalPresence value={activeDialog === 'account' && Boolean(data?.accountAvailable)}>{() => <FeishuAuthorizationDialog title="绑定我的飞书账号"
       ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}`} canStart={available && !account}
       begin={() => api.beginAccount({ expectedRoot: null })} read={readAccount} cancel={cancelAccount}
       onClose={() => setDialog(null)} onConnected={refresh}>
       <p className="my-item-description">使用组织应用在飞书授权你的个人账号。</p>
-    </FeishuAuthorizationDialog>}
+    </FeishuAuthorizationDialog>}</ModalPresence>
   </PreferenceSection>
 }
 
@@ -287,9 +300,9 @@ function SpaceConnections({ api, root, authorityKey, registration }: {
     </div>}
     {canRead && <ReadStatus status={status} title="飞书助手状态读取失败" retryLabel="重试读取助手" />}
     {teamOpen && <TeamConnectionPanel hideTrigger open initialStep={context.state === 'local' ? 'auth' : 'accounts'} onOpenChange={setTeamOpen} />}
-    {dialog?.kind === 'configure' && initial && currentConfig && <ConnectionSetup key={`${initial.id}:${initial.revision}`} api={api} root={root}
-      connection={initial} available={canWrite} models={models} defaultModel={defaultModel}
-      openModels={openModels} onClose={() => setDialog(null)} onSaved={refresh} />}
+    <ModalPresence value={dialog?.kind === 'configure' && initial && currentConfig ? initial : null}>{(activeInitial) => <ConnectionSetup key={`${activeInitial.id}:${activeInitial.revision}`} api={api} root={root}
+      connection={activeInitial} available={canWrite} models={models} defaultModel={defaultModel}
+      openModels={openModels} onClose={() => setDialog(null)} onSaved={refresh} />}</ModalPresence>
     {scopeValid && space && registrationKind && <RegisterTarget key={space.id} kind={registrationKind}
       api={api} root={root} scopeKey={context.key} authorityKey={authorityKey} space={space} available={canWrite} runtimes={data?.runtimes}
       defaultModel={defaultModel} agents={agents} boundAgents={boundAgents} registration={registration}
@@ -411,21 +424,18 @@ function ConnectionRow({ api, root, entry, label, available, refresh, configure 
   }
   return <PreferenceRow label={label} hint={<span role="status">{entry.kind === 'organization' && `${entry.name} · `}{feishuConnectionStatus(entry)}</span>}
     detail={entry.detail || action.error || operation || remaining.length || memberSetupAvailable ? <div className="space-y-2">
-      {memberSetupAvailable && <details className="integration-disclosure">
-        <summary>成员如何使用</summary>
+      {memberSetupAvailable && <FeishuDisclosure label="成员如何使用">
         <p className="my-item-description mt-2 break-words">在 Crux 网页版打开对应空间，从「飞书账号」生成绑定码。私聊此机器人，发送 <code>绑定 &lt;绑定码&gt;</code>，然后就能在允许的群里 @ 助手。</p>
-      </details>}
-      {entry.detail && (connectionIssue ? <FeishuError title="请核对飞书连接" message={entry.detail} /> : <details className="integration-disclosure">
-        <summary aria-label={`${label}的连接详情`}>连接详情</summary>
+      </FeishuDisclosure>}
+      {entry.detail && (connectionIssue ? <FeishuError title="请核对飞书连接" message={entry.detail} /> : <FeishuDisclosure label="连接详情" ariaLabel={`${label}的连接详情`}>
         <p className="my-item-description mt-2 break-words">{entry.detail}</p>
-      </details>)}
+      </FeishuDisclosure>)}
       {operation && <OperationStatus key={operation.commandId} api={api} root={root} entry={entry} operation={operation}
         available={available} refresh={refresh} />}
-      {remaining.length > 0 && <details className="integration-disclosure">
-        <summary>更早的待核对记录</summary>
+      {remaining.length > 0 && <FeishuDisclosure label="更早的待核对记录">
         <div className="mt-2 space-y-2">{remaining.map((item) => <OperationStatus key={item.commandId} api={api} root={root} entry={entry}
           operation={item} available={available} refresh={refresh} showTime />)}</div>
-      </details>}
+      </FeishuDisclosure>}
       <FeishuError title="操作未完成" message={action.error} />
     </div> : undefined}>
     {configure && <Button size="sm" disabled={!available || action.busy} onClick={() => configure(entry)}>设置</Button>}
@@ -476,9 +486,9 @@ function OperationStatus({ api, root, entry, operation, available, refresh, show
     })
   }
   return <>
-    {label && <FeedbackNotice variant="inline" tone={warning ? 'warning' : 'error'} title={label}
+    {label && <FeedbackNotice variant="bar" tone={warning ? 'warning' : 'error'} title={label}
       description={checked && !checked.confirmed ? checked.detail : showTime ? new Date(operation.at).toLocaleString() : undefined}
-      actions={entry.kind === 'assistant' && uncertain ? <Button size="sm" disabled={!available || action.busy} onClick={reconcile}>
+      actions={entry.kind === 'assistant' && uncertain ? <Button size="sm" variant="outline" disabled={!available || action.busy} onClick={reconcile}>
         {action.busy ? '核对中…' : '核对原任务结果'}
       </Button> : undefined} />}
     {checked?.confirmed && <p role="status" className="my-item-description">{checked.detail}</p>}

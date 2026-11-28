@@ -2,6 +2,7 @@ import { useState, type JSX } from 'react'
 import type { CruxAgent, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
 import { api } from '../../api'
 import { Button, Modal } from '../../my/ui'
+import { AgentAvatarPicker } from '../AgentAvatar'
 import { RUNTIME_KIND_OPTIONS, WORKDIR_MODE_OPTIONS } from '../local-execution-slot'
 import { useCrux } from '../store'
 import { Field, inputClass, Select, textareaClass } from '../ui'
@@ -26,6 +27,7 @@ export function AgentEditor({
   const busy = useCrux((state) => state.busy)
   const [name, setName] = useState(agent?.name ?? '')
   const [description, setDescription] = useState(agent?.description ?? '')
+  const [avatarId, setAvatarId] = useState(agent?.avatarId)
   const [runtimeKind, setRuntimeKind] = useState<CruxRuntimeKind>(agent?.runtimeKind ?? 'codex')
   const [workingDirectory, setWorkingDirectory] = useState<CruxWorkingDirectoryMode>(agent?.workingDirectory ?? 'repo')
   const [instructions, setInstructions] = useState(agent?.instructions ?? '')
@@ -38,6 +40,7 @@ export function AgentEditor({
         spaceId: agent?.spaceId ?? spaceId,
         name: name.trim(),
         description: description.trim() || undefined,
+        avatarId,
         instructions: instructions.trim(),
         skillIds: agent?.skillIds ?? [],
         repositories: agent?.repositories ?? [],
@@ -51,10 +54,11 @@ export function AgentEditor({
   }
 
   return (
-    <Modal open onClose={() => { if (!busy) onClose() }} width={520} ariaLabel={agent ? '编辑 Agent' : '创建 Agent'}>
+    <Modal open placement="center" onClose={() => { if (!busy) onClose() }} width={520} ariaLabel={agent ? '编辑 Agent' : '创建 Agent'}>
       <div className="flex flex-col gap-3 p-4">
-        <h2 className="text-my-md font-semibold text-my-primary">{agent ? `编辑 ${agent.name}` : '创建 Agent'}</h2>
+        <h2 className="text-my-md font-medium text-my-primary">{agent ? `编辑 ${agent.name}` : '创建 Agent'}</h2>
         <Field label="名称"><input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <AgentAvatarPicker value={avatarId} onChange={setAvatarId} disabled={busy} />
         <Field label="描述"><input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Runtime"><Select className="w-full" value={runtimeKind} onChange={(v) => setRuntimeKind(v as CruxRuntimeKind)} options={[...RUNTIME_KIND_OPTIONS]} /></Field>

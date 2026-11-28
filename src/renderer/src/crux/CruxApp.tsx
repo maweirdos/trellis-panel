@@ -79,7 +79,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : undefined)
   if (automationsOnly) {
     if (!space || space.archived || !actorId || !space.memberIds.includes(actorId) || workspaceContext.state === 'access-revoked') {
-      return <div className="space-y-3"><h1 className="text-my-lg font-semibold">Agent 自动化</h1><p className="my-item-description">请从顶栏选择已加入的团队空间。</p><Button variant="outline" onClick={() => { useCrux.getState().setModule('spaces'); useApp.getState().setPage('crux') }}>管理空间</Button></div>
+      return <div className="space-y-3"><h1 className="text-my-lg font-medium">Agent 自动化</h1><p className="my-item-description">请从顶栏选择已加入的团队空间。</p><Button variant="outline" onClick={() => { useCrux.getState().setModule('spaces'); useApp.getState().setPage('crux') }}>管理空间</Button></div>
     }
     const readOnly = workspaceContext.state !== 'local' && (workspaceContext.state !== 'connected' || !workspaceContext.canManage)
     return <fieldset key={`${workspaceContext.key}:${actorId}:${space.id}:${readOnly}`} className="min-w-0 border-0 p-0" disabled={readOnly} aria-label={`${space.name}的自动化`}>
@@ -102,7 +102,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
           <SidebarResizeHandle />
           {host === 'web' && webSpaceAction && (
             <header className="flex items-center justify-between gap-2 border-b border-my-line px-3 py-2">
-              <span className="text-my-sm font-semibold text-my-primary">{workspaceContext.projectName ?? '团队协作'}</span>
+              <span className="text-my-sm font-medium text-my-primary">{workspaceContext.projectName ?? '团队协作'}</span>
               {webSpaceAction}
             </header>
           )}
@@ -120,8 +120,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills', 'automations'].includes(module)}
       >
         <div className="collab-main-content" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
-          {separateReader && <EmbeddedTaskPost taskId={useCrux.getState().openTaskId!} onClose={() => useCrux.getState().openTask(null)} />}
-          <div hidden={separateReader} className={separateReader ? undefined : 'contents'}>
+          {separateReader && <div className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col"><EmbeddedTaskPost taskId={useCrux.getState().openTaskId!} onClose={() => useCrux.getState().openTask(null)} /></div>}
+          <div hidden={separateReader} className={separateReader ? undefined : 'my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col'}>
             {module === 'overview' && <OverviewPage />}
             {module === 'chat' && <CruxChatPage />}
             {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
@@ -161,7 +161,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         />
       </fieldset>
 
-      <Modal open={needsSpaceInit} onClose={() => {}} width={760} ariaLabel="初始化默认空间">
+      <Modal open={needsSpaceInit} placement="center" onClose={() => {}} width={760} ariaLabel="初始化默认空间">
         {needsSpaceInit && space && (
           <SpaceSetupWizard
             mode="initialize"

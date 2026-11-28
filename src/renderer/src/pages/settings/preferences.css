@@ -197,6 +197,23 @@
 .my-root .appearance-theme:disabled { cursor: wait; opacity: 0.6; }
 .my-root .appearance-theme-label { display: flex; align-items: center; justify-content: space-between; gap: var(--my-space-4); width: 100%; }
 .my-root .appearance-theme-label > svg { flex-shrink: 0; }
+.my-root .profile-avatar-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--my-space-64)), 1fr));
+  gap: var(--my-space-8);
+}
+.my-root .profile-avatar-choice {
+  position: relative;
+  align-items: center;
+  padding: var(--my-space-8) var(--my-space-4);
+  text-align: center;
+}
+.my-root .profile-avatar-choice > img { max-width: 100%; object-fit: contain; }
+.my-root .profile-avatar-choice > svg {
+  position: absolute;
+  top: var(--my-space-4);
+  right: var(--my-space-4);
+}
 .my-root .appearance-theme-preview {
   display: flex;
   width: 100%;

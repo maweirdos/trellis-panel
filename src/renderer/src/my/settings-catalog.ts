@@ -1,4 +1,4 @@
-import { Blocks, Bot, Cpu, Database, Globe, Info, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
+import { Blocks, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
 import type { Page } from '../store'
 import type { SettingsView } from './navigation'
 
@@ -29,6 +29,16 @@ const GENERAL_SETTINGS: SettingsDestination = {
 export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   GENERAL_SETTINGS,
   {
+    id: 'profile',
+    title: '个人资料',
+    description: '设置这台设备上显示的个人头像。',
+    icon: CircleUser,
+    page: 'settings',
+    view: 'profile',
+    group: '偏好设置',
+    keywords: ['头像', '用户', '账号', 'profile', 'avatar', 'account']
+  },
+  {
     id: 'appearance',
     title: '外观',
     description: '调整主题、界面密度与显示偏好。',
@@ -37,6 +47,16 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     view: 'appearance',
     group: '偏好设置',
     keywords: ['主题', '密度', '紧凑', '标准', '舒适', '放大', '字号', '字体', '深色', '浅色', '亮色', 'appearance', 'theme', 'density', 'font']
+  },
+  {
+    id: 'voice',
+    title: '语音',
+    description: '配置麦克风、本地转写模型、个人词典与转写整理。',
+    icon: Mic,
+    page: 'settings',
+    view: 'voice',
+    group: '偏好设置',
+    keywords: ['语音', '听写', '麦克风', '转写', '模型', 'Whisper', '词典', '静音', 'voice', 'speech', 'dictation', 'microphone', 'whisper']
   },
   {
     id: 'models',
@@ -92,7 +112,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     page: 'settings',
     view: 'daemon',
     group: '应用管理',
-    keywords: ['后台', '守护进程', '常驻', '退出', 'daemon', 'background']
+    keywords: ['后台', '守护进程', '常驻', '退出', '重启', '续接', '会话恢复', 'daemon', 'background']
   },
   {
     id: 'network',
