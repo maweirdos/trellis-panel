@@ -29,7 +29,8 @@ const ids = z.array(id)
 const record = z.object({ id }).passthrough()
 export const cruxAgentAvatarIdSchema = z.enum([
   'assistant', 'research', 'design', 'engineering', 'quality', 'coordination',
-  'documentation', 'data', 'automation', 'operations'
+  'documentation', 'data', 'automation', 'operations', 'sky-cloud', 'orbit-ring',
+  'sprout-pot', 'paper-plane', 'cream-cassette', 'rose-shell'
 ])
 export const cruxAgentAvatarPatchSchema = z.object({
   id: id.max(256), avatarId: cruxAgentAvatarIdSchema.nullable()

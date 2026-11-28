@@ -1,0 +1,3 @@
+interface:
+  display_name: "Crux 头像素材"
+  short_description: "为 Crux 生成并验收透明用户头像与 Agent 头像素材"

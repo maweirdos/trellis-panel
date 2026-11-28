@@ -158,8 +158,8 @@ export function createSpace(input: {
       draft.taskTypes.push({ id: nextId('tt'), spaceId: space.id, name, requiredHints: requiredHintsForTaskType(name), isDefault: name === defaultType ? true : undefined })
     }
     const statuses: Array<[string, CruxStatusCategory]> = [
-      ['Backlog', 'backlog'], ['Todo', 'todo'], ['In Progress', 'in_progress'],
-      ['In Review', 'in_review'], ['Done', 'done'], ['Blocked', 'blocked'], ['Cancelled', 'cancelled']
+      ['待规划', 'backlog'], ['待开始', 'todo'], ['进行中', 'in_progress'],
+      ['待评审', 'in_review'], ['已完成', 'done'], ['受阻', 'blocked'], ['已取消', 'cancelled']
     ]
     statuses.forEach(([name, category], index) => {
       draft.taskStatuses.push({ id: nextId('st'), spaceId: space.id, name, category, order: index + 1 })

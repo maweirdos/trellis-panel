@@ -1,11 +1,11 @@
 /** Agent、技能与小队配置；执行保持在 Runtime 边界之外。 */
 import { z } from 'zod'
 import type {
-  CruxAgent, CruxAgentInput, CruxCrew, CruxCrewInput,
+  CruxAgent, CruxSaveAgentInput, CruxCrew, CruxCrewInput,
   CruxCrewMemberRef, CruxID, CruxSnapshot
 } from '../crux'
 import { mutate, nextId, nowIso } from './store'
-import { cruxCrewInputSchema } from '../crux-schema'
+import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxCrewInputSchema } from '../crux-schema'
 import { refreshTaskDispatch } from './planning'
 
 export class CruxError extends Error {}
@@ -19,6 +19,7 @@ const agentInputSchema = z.object({
   id: idSchema.optional(), spaceId: idSchema,
   name: z.string().trim().min(1, 'Agent 名称不能为空'),
   description: z.string().optional(),
+  avatarId: cruxAgentAvatarIdSchema.optional(),
   instructions: z.string().trim().min(1, 'Agent 指令不能为空'),
   skillIds: z.array(idSchema).optional(),
   repositories: z.array(z.object({ name: z.string().trim().min(1), url: z.string().optional() })).optional(),
@@ -67,9 +68,15 @@ function syncExecutorName(draft: CruxSnapshot, kind: 'agent' | 'crew', id: CruxI
   }
 }
 
-export function saveAgent(raw: CruxAgentInput & { id?: CruxID }): CruxSnapshot {
-  const input = parse(agentInputSchema, raw)
+export function saveAgent(raw: CruxSaveAgentInput): CruxSnapshot {
+  const input = parse(z.union([agentInputSchema, cruxAgentAvatarPatchSchema]), raw)
   return mutate((draft) => {
+    if (!('spaceId' in input)) {
+      const agent = draft.agents.find((item) => item.id === input.id) ?? fail('Agent 不存在')
+      if (input.avatarId === null) delete agent.avatarId
+      else agent.avatarId = input.avatarId
+      return
+    }
     if (!draft.spaces.some((space) => space.id === input.spaceId)) fail('空间不存在')
     const existing = input.id ? draft.agents.find((agent) => agent.id === input.id) ?? fail('Agent 不存在') : undefined
     if (existing && existing.spaceId !== input.spaceId) fail('不能更改 Agent 所属空间')
@@ -87,6 +94,7 @@ export function saveAgent(raw: CruxAgentInput & { id?: CruxID }): CruxSnapshot {
     const agent: CruxAgent = {
       id: existing?.id ?? nextId('ag'), spaceId: input.spaceId,
       name: input.name, description: input.description?.trim() || undefined,
+      avatarId: input.avatarId ?? existing?.avatarId,
       instructions: input.instructions, skillIds,
       repositories: input.repositories ?? existing?.repositories ?? [],
       runtimeKind: input.runtimeKind ?? existing?.runtimeKind ?? 'claude-code',

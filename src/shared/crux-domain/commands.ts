@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { cruxConversationLinkSchema, cruxFeishuSourceSchema, cruxTaskOutputReviewPatchSchema, cruxTaskSharedMaterialSchema } from '../crux-schema'
+import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxConversationLinkSchema, cruxFeishuSourceSchema, cruxTaskOutputReviewPatchSchema, cruxTaskSharedMaterialSchema } from '../crux-schema'
 import { taskSourceFiles } from '../task-source-files'
 import type { CruxSnapshot, CruxSpace } from '../crux'
 import { withCruxDomainSnapshot } from './store'
@@ -25,7 +25,7 @@ const taskPatch = z.object({ ...taskFields, expectedTitle: text.optional(), expe
   clarification: z.object({ commentId: id, action: z.enum(['confirm', 'withdraw']), expectedCount: z.number().int().nonnegative(), reason: z.string().trim().max(500).optional() }).strict().optional(),
   sharedMaterial: cruxTaskSharedMaterialSchema.optional(), outputReview: cruxTaskOutputReviewPatchSchema.optional()
 }).strict()
-const agentFields = { spaceId: id, name, description: text.optional(), instructions: text.min(1), skillIds: ids.optional(), repositories: z.array(z.object({ name, url: z.string().max(2048).optional() }).strict()).max(128).optional(), runtimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(), workingDirectory: z.enum(['repo', 'temp']).optional(), enabled: z.boolean().optional(), archived: z.boolean().optional() }
+const agentFields = { spaceId: id, name, description: text.optional(), avatarId: cruxAgentAvatarIdSchema.optional(), instructions: text.min(1), skillIds: ids.optional(), repositories: z.array(z.object({ name, url: z.string().max(2048).optional() }).strict()).max(128).optional(), runtimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(), workingDirectory: z.enum(['repo', 'temp']).optional(), enabled: z.boolean().optional(), archived: z.boolean().optional() }
 const inboxSelection = { ids: ids.optional(), all: z.boolean().optional(), section: z.enum(['important', 'other']).optional() }
 
 export const cruxMutationInputSchemas = {
@@ -73,7 +73,7 @@ export const cruxMutationInputSchemas = {
   snoozeInbox: z.object({ id, option: z.enum(['20m', '2h', 'tomorrow', 'nextweek']) }).strict(),
   clearInbox: z.object(inboxSelection).strict(),
   restoreInbox: z.object({ id }).strict(),
-  saveAgent: z.object({ id: id.optional(), ...agentFields }).strict(),
+  saveAgent: z.union([z.object({ id: id.optional(), ...agentFields }).strict(), cruxAgentAvatarPatchSchema]),
   removeAgent: z.object({ id }).strict(),
   saveSkill: z.object({ id: id.optional(), spaceId: id.optional(), name, description: text.optional(), content: text.min(1) }).strict(),
   removeSkill: z.object({ id }).strict(),

@@ -64,13 +64,13 @@ export function buildSeedSnapshot(): CruxSnapshot {
   const mkStatus = (id: string, spaceId: string, name: string, category: CruxTaskStatus['category'], order: number): CruxTaskStatus =>
     ({ id, spaceId, name, category, order })
   const engStatuses: CruxTaskStatus[] = [
-    mkStatus('st-backlog', 'sp-eng', 'Backlog', 'backlog', 1),
-    mkStatus('st-todo', 'sp-eng', 'Todo', 'todo', 2),
-    mkStatus('st-progress', 'sp-eng', 'In Progress', 'in_progress', 3),
-    mkStatus('st-review', 'sp-eng', 'In Review', 'in_review', 4),
-    mkStatus('st-done', 'sp-eng', 'Done', 'done', 5),
-    mkStatus('st-blocked', 'sp-eng', 'Blocked', 'blocked', 6),
-    mkStatus('st-cancelled', 'sp-eng', 'Cancelled', 'cancelled', 7)
+    mkStatus('st-backlog', 'sp-eng', '待规划', 'backlog', 1),
+    mkStatus('st-todo', 'sp-eng', '待开始', 'todo', 2),
+    mkStatus('st-progress', 'sp-eng', '进行中', 'in_progress', 3),
+    mkStatus('st-review', 'sp-eng', '待评审', 'in_review', 4),
+    mkStatus('st-done', 'sp-eng', '已完成', 'done', 5),
+    mkStatus('st-blocked', 'sp-eng', '受阻', 'blocked', 6),
+    mkStatus('st-cancelled', 'sp-eng', '已取消', 'cancelled', 7)
   ]
   const taskStatuses: CruxTaskStatus[] = [
     ...engStatuses,

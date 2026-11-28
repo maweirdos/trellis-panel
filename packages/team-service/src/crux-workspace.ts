@@ -480,7 +480,9 @@ export class TeamCruxWorkspace {
     const source = privateInbox.has(input.operation) ? this.personal(projectId, principal.person.userId, workspace.snapshot) : workspace.snapshot
     if (input.operation === 'saveAgent') {
       const agent = cruxMutationInputSchemas.saveAgent.parse(input.input)
-      for (const repository of agent.repositories ?? []) if (repository.url) repositoryReference(repository.url)
+      if ('repositories' in agent) {
+        for (const repository of agent.repositories ?? []) if (repository.url) repositoryReference(repository.url)
+      }
     }
     if (input.operation === 'restoreLightweightTask') {
       const restore = cruxMutationInputSchemas.restoreLightweightTask.parse(input.input)

@@ -113,7 +113,8 @@ for component signatures, spacing and scroll alignment.
 - `my-tokens.css` is hand-maintained and owns every visual value: dark/light
   colors, platform font stacks, text/line/weight scales, spaces, radii, dimensions,
   shadows, motion and stacking. Change a visual value there, not in a late page
-  override. `my.css` imports tokens, shared components and shell composition.
+  override. `my.css` imports tokens, shared components, feedback, shell composition
+  and `my-motion.css`.
 - Tailwind `colors.my.*` maps variables and does not support alpha suffixes. Use
   semantic subtle/hover roles, never `bg-my-accent/20`.
 - Accent is neutral inversion: dark mode white fill with dark ink, light mode dark
@@ -126,8 +127,9 @@ for component signatures, spacing and scroll alignment.
   locally bundled Inter for Latin/numerals and Source Han Sans SC for Chinese,
   followed by platform fallbacks; code and diagrams use their global mono roles.
 - Type/radius classes are `text-my-*` and `rounded-my-*`. All ordinary rectangular
-  controls and surfaces use `--my-radius-base` at10px, including cards, menus,
-  composer containers, dialogs and badges. Density does not override this value;
+  controls and surfaces use `--my-radius-base` at 10px, including cards, menus,
+  dialogs and badges; the Hero Composer outer tray uses `--my-radius-composer`
+  at 16px (with 10px inner controls). Density does not override these values;
   functional circles/tracks and zero-radius joins retain their geometry.
 - Existing Tailwind spacing steps consume global `--my-space-*`. Headers use the
   shared density metrics; icon controls use26/28/30px. Add
@@ -150,12 +152,15 @@ custom accent editor. Invalid/missing font size normalizes to standard; explicit
 small/large and cross-window storage synchronization remain supported.
 
 Use `my/ui.tsx` Button/Dropdown/Modal/Checkbox/Tabs/SearchInput/Avatar/Tooltip/
-EmptyState. `Avatar tone="accent"` is mandatory for a neutral accent background;
-user-colored identities retain on-color text. Work-item layout controls have
-accessible names and pressed state. Use `my-control`, `my-input`, `my-chip`,
-`my-kbd`, `my-scrollbar`, `my-pop`, `my-fade`, `my-peek-in` and shared component
-classes instead of copying visual values. Keep visible neutral keyboard focus,
-text selection for documents/input, reduced motion and disabled/error states.
+EmptyState, `my/motion.ts` (`usePresence`, window motion orchestration), and
+`my/layout/page-registry.ts` (central lazy loaders and prefetch). `Avatar tone="accent"`
+is mandatory for a neutral accent background; user-colored identities retain on-color
+text. Work-item layout controls have accessible names and pressed state. Use
+`my-control`, `my-input`, `my-chip`, `my-kbd`, `my-scrollbar`, `my-route-stage`,
+`my-subview-stage`, `my-tabs-track`, `my-pop`, `my-fade`, `my-peek-in` and shared
+component/motion classes (`my-motion.css`) instead of copying visual values. Keep
+visible neutral keyboard focus, text selection for documents/input, reduced motion
+and disabled/error states.
 
 Dropdown measures actual menu dimensions, clamps to the viewport and closes on
 outside click/Escape/outer scroll. Menu-internal scrolling stays usable. Near a
@@ -181,16 +186,17 @@ geometry/focus, six theme/font cases and same-source image assets.
 Do not treat a synthetic/no-IPC preview as proof of vendor/native behavior.
 The old ink/mist/leaf and private pixel font/radius classes are forbidden.
 
-## Navigation and project scope contract (2026-10-16)
+## Navigation and project scope contract
 
 ### 1. Scope / trigger
 
-The ordinary window has one real project selector in the shared TitleBar, a fixed module
-rail and a collapsible contextual sidebar. Its five primary modules, in order, are
-首页 (home), 智能体 (agents), 任务 (tasks), 团队 (team), 知识 (knowledge); 设置
-(settings) remains at the bottom. Iterations/intake/tools belong to tasks; analytics
-and reports belong to team. Home has no context sidebar. The former task-parent tree and
-`ProjectSidebar` are retired. Preserve the frontend and ACP contracts below.
+The ordinary window has one real project/organization switcher in the shared TitleBar,
+a fixed module rail and a collapsible contextual sidebar. The current rail navigation is
+defined by `PRIMARY_NAVIGATION` in `my/navigation.ts` (top primary modules: 工作台 `crux`,
+对话 `chat`, 资料空间 `knowledge`; footer entries: 机器与 Runtime `machines`, 应用集成
+`integrations`, 帮助, 设置 `settings`, 账号), superseding the earlier 2026-10-16 five-module
+rail list while keeping the route, project-scope, overlay and ACP contracts below. The
+former task-parent tree and `ProjectSidebar` remain retired.
 
 ### 2. Signatures
 
@@ -261,8 +267,9 @@ and reports belong to team. Home has no context sidebar. The former task-parent 
   component Escape listeners with global task dismissal.
 - Retain the shared design language and canonical tokens. Use canvas for periphery, layers for
   context and surface-1 for the central task workspace. The desktop rail uses global
-  geometry tokens: 48/52/54px module rail, 32/34/36px targets, 18/20/21px icons
-  with1.7 stroke. The 44/48/50px header chrome keeps
+  geometry tokens: 48/52/54px module rail, 32/34/36px targets, 16/17/18px icons
+  with 1.55 resting / 1.75 active stroke, and never adds a left vertical indicator bar
+  or left border. The 44/48/50px header chrome keeps
   `--my-shell-chrome-size`; rail width uses its own `--my-module-rail-width` so a
   spacing adjustment does not increase every page header.
   The header brand slot shares the rail width. All module buttons inherit the shared

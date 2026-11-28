@@ -11,6 +11,12 @@ import documentation from '@/assets/avatars/agent/documentation.webp'
 import data from '@/assets/avatars/agent/data.webp'
 import automation from '@/assets/avatars/agent/automation.webp'
 import operations from '@/assets/avatars/agent/operations.webp'
+import skyCloud from '@/assets/avatars/agent/sky-cloud.webp'
+import orbitRing from '@/assets/avatars/agent/orbit-ring.webp'
+import sproutPot from '@/assets/avatars/agent/sprout-pot.webp'
+import paperPlane from '@/assets/avatars/agent/paper-plane.webp'
+import creamCassette from '@/assets/avatars/agent/cream-cassette.webp'
+import roseShell from '@/assets/avatars/agent/rose-shell.webp'
 import { Dropdown, DropdownItem } from '../my/ui'
 
 const AVATARS = {
@@ -23,7 +29,13 @@ const AVATARS = {
   documentation: { description: '深蓝书本', src: documentation },
   data: { description: '浅蓝阶梯', src: data },
   automation: { description: '橙色齿轮', src: automation },
-  operations: { description: '紫色灯塔', src: operations }
+  operations: { description: '紫色灯塔', src: operations },
+  'sky-cloud': { description: '天蓝云朵', src: skyCloud },
+  'orbit-ring': { description: '星环', src: orbitRing },
+  'sprout-pot': { description: '奶油芽盆', src: sproutPot },
+  'paper-plane': { description: '靛蓝折翼', src: paperPlane },
+  'cream-cassette': { description: '奶油磁带', src: creamCassette },
+  'rose-shell': { description: '玫红海螺', src: roseShell }
 } satisfies Record<CruxAgentAvatarId, { description: string; src: string }>
 
 export function AgentAvatar({ avatarId = 'assistant', size }: { avatarId?: CruxAgentAvatarId; size: number }): JSX.Element {
@@ -31,7 +43,7 @@ export function AgentAvatar({ avatarId = 'assistant', size }: { avatarId?: CruxA
 }
 
 const AVATAR_IDS = Object.keys(AVATARS) as CruxAgentAvatarId[]
-const ARROW_OFFSET: Partial<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -5, ArrowDown: 5 }
+const ARROW_OFFSET: Partial<Record<string, number>> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }
 
 function moveAvatarFocus(event: KeyboardEvent<HTMLDivElement>): void {
   const offset = ARROW_OFFSET[event.key]
