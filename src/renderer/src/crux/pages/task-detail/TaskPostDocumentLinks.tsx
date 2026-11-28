@@ -6,7 +6,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { X } from 'lucide-react'
 import type { CruxTask } from '@shared/crux'
 import { MarkdownView } from '../../../components/MarkdownView'
-import { Button, Modal } from '../../../my/ui'
+import { Button, Modal, ModalPresence } from '../../../my/ui'
 import { useInteractionGuard } from '../../../utils/interaction-scope'
 import { useCrux } from '../../store'
 import { readTaskHandoffSource } from './task-handoff-source'
@@ -105,19 +105,18 @@ export function TaskPostDocumentLinks({ editor, task, body }: { editor: Editor |
       if (!editor.isDestroyed) editor.unregisterPlugin(documentLinks)
     }
   }, [editor, sources, actor, conversations, paths, canInteract])
-  if (!preview) return null
   const close = () => { serial.current++; setPreview(null) }
-  return <Modal open placement="center" ariaLabel={preview.entry.title} onClose={close} width={760}>
+  return <ModalPresence value={preview}>{(activePreview) => <Modal open placement="center" ariaLabel={activePreview.entry.title} onClose={close} width={760}>
     <section className="flex max-h-[var(--my-modal-max-height)] flex-col">
     <header className="flex shrink-0 items-center gap-2 border-b border-my-line px-4 py-2">
-      <h2 className="min-w-0 flex-1 break-words text-my-title font-medium">{preview.entry.title}</h2>
-      <span className="text-my-xs text-my-secondary">{preview.entry.source}</span>
+      <h2 className="min-w-0 flex-1 break-words text-my-title font-medium">{activePreview.entry.title}</h2>
+      <span className="text-my-xs text-my-secondary">{activePreview.entry.source}</span>
       <button type="button" className="my-icon-control" aria-label="关闭文档" onClick={close}><X size={16} /></button>
     </header>
     <div className="my-scrollbar my-chat-prose min-h-0 overflow-y-auto p-4">
-      {preview.error ? <p role="alert">{preview.error}</p> : preview.text === undefined ? <p role="status">读取中…</p> :
-        <MarkdownView content={preview.text} onOpenDocumentLink={async () => { throw Error('请在原会话中打开此文档的本机引用。') }} />}
+      {activePreview.error ? <p role="alert">{activePreview.error}</p> : activePreview.text === undefined ? <p role="status">读取中…</p> :
+        <MarkdownView content={activePreview.text} onOpenDocumentLink={async () => { throw Error('请在原会话中打开此文档的本机引用。') }} />}
     </div>
     </section>
-  </Modal>
+  </Modal>}</ModalPresence>
 }

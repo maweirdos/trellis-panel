@@ -6,7 +6,7 @@ import { cruxProgressReportSchema } from '@shared/crux-task-progress'
 import type { TeamTaskProgressState } from '@shared/team-task-progress'
 import { api } from '../../../api'
 import { confirmDialog } from '../../../components/Dialogs'
-import { Button, Modal, Tooltip } from '../../../my/ui'
+import { Button, Modal, ModalPresence, Tooltip } from '../../../my/ui'
 import { useInteractionActive } from '../../../utils/interaction-scope'
 import { memberOf, statusOf, useCrux } from '../../store'
 import { Field, inputClass, MemberChip, Select } from '../../ui'
@@ -155,11 +155,11 @@ function SharedTaskProgressPanel({ snapshot, task }: { snapshot: CruxSnapshot; t
       {pending && !cleanupRequired && <Button size="sm" variant="outline" disabled={busy || !writable} onClick={() => void act(() => client.retry(query))}><RefreshCw size={13} />重试未同步</Button>}
       {remote?.binding && <Button size="sm" variant="ghost" disabled={!writable || busy || pending || !ownsBinding} onClick={() => void detach()}><Unlink size={13} />解除绑定</Button>}
     </div>}
-    {editor && currentValue && client && <ProgressEditor snapshot={snapshot} task={task} value={currentValue} busy={busy} error={error}
+    <ModalPresence value={editor && currentValue && client ? { value: currentValue, client } : null}>{({ value: activeValue, client: activeClient }) => <ProgressEditor snapshot={snapshot} task={task} value={activeValue} busy={busy} error={error}
       onClose={() => { setEditor(false); setTakeover(undefined) }} onSubmit={async (input, acknowledge) => {
-        const ok = await act(() => client.report({ ...query, ...input, ...(takeover ? { takeover } : {}) }))
+        const ok = await act(() => activeClient.report({ ...query, ...input, ...(takeover ? { takeover } : {}) }))
         if (ok) { acknowledge(); setEditor(false); setTakeover(undefined) }
-      }} />}
+      }} />}</ModalPresence>
   </section>
 }
 

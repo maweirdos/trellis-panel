@@ -55,8 +55,8 @@ export function ArtifactDelivery({ conversation, file, onClose }: {
       onClose()
       openCreation({ workspaceKey: live.key, actorId: live.actorId, creationId, scope: 'personal' })
     }} />
-  return <Modal open ariaLabel="整理会话产物" width={480} onClose={onClose}>
-    <div className="space-y-4 p-5"><div className="flex items-center gap-3"><h2 className="my-item-title flex-1">整理为个人创作</h2><Button variant="ghost" size="sm" aria-label="关闭" onClick={onClose}><X size={15} /></Button></div>
+  return <Modal open placement="center" ariaLabel="整理会话产物" width={480} onClose={onClose}>
+    <div className="space-y-4 p-5"><div className="flex items-center gap-3"><h2 className="my-item-title flex-1">整理为个人创作</h2><button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}><X size={15} /></button></div>
       <p className="my-item-description break-all">{file.name}</p>
       {loading && !changed ? <p className="my-item-description flex items-center gap-2" role="status"><Loader2 size={14} className="animate-spin" />正在读取所选文件…</p> : <p role="alert" className="text-my-sm text-my-danger-text">{changed ? '账户或工作区已改变，请关闭后重新选择文件。' : error}</p>}
       <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>关闭</Button>{!loading && !changed && <Button onClick={() => setAttempt(value => value + 1)}><RotateCw size={14} />重新载入</Button>}</div>

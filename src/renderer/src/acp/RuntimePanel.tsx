@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type Rea
 import { Bot, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleX, Download, ExternalLink, FolderOpen, Loader2, MoreHorizontal, PlugZap, RefreshCw, Settings2, Terminal, X } from 'lucide-react'
 import { api, hasIpc } from '../api'
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { Button, DisclosureGrid, Dropdown, DropdownItem } from '../my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence } from '../my/ui'
 
 function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, children }: { header: ReactNode; open?: boolean; onToggle?: () => void; children: ReactNode }): JSX.Element {
   const [localOpen, setLocalOpen] = useState(false)
@@ -662,6 +662,6 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
   return <section ref={panelRef} tabIndex={-1} className="acp-engine-panel runtime-panel" aria-label="Agent 执行引擎">
     {heading ? <PreferenceSection id={sectionId} title="本机引擎" action={actions}>{content}</PreferenceSection>
       : <>{(!runtimeId || visibleAgents.length === 0) && <div className="mb-3">{actions}</div>}{content}</>}
-    {configuring && <div onFocusCapture={event => { modalFocusRef.current = event.target }}><RuntimeDefaultsEditor key={configuring.id} runtimeId={configuring.id} launchKind={configuring.launchKind} name={configuring.name} initial={settings?.acp?.runtimeDefaults?.[configuring.id]} targetAvailable={!configTargetRemoved && configTargetAvailable} isCurrent={isCurrent} onClose={() => closeConfiguring()} onSaved={() => closeConfiguring(true)} /></div>}
+    <ModalPresence value={configuring}>{(activeConfig) => <div onFocusCapture={event => { modalFocusRef.current = event.target }}><RuntimeDefaultsEditor key={activeConfig.id} runtimeId={activeConfig.id} launchKind={activeConfig.launchKind} name={activeConfig.name} initial={settings?.acp?.runtimeDefaults?.[activeConfig.id]} targetAvailable={!configTargetRemoved && configTargetAvailable} isCurrent={isCurrent} onClose={() => closeConfiguring()} onSaved={() => closeConfiguring(true)} /></div>}</ModalPresence>
   </section>
 }

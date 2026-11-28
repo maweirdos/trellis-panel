@@ -69,7 +69,7 @@ function Avatar({ name, size = 7 }: { name: string; size?: number }): JSX.Elemen
   return (
     <span
       className={clsx(
-        'grid shrink-0 place-items-center rounded-full font-bold',
+        'grid shrink-0 place-items-center rounded-full font-medium',
         avatarStyle(name),
         size === 7 ? 'h-7 w-7 text-my-xs' : 'h-5 w-5 text-my-2xs'
       )}

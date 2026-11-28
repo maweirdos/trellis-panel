@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../store'
 import { api, hasIpc } from '../api'
-import { Button, Dropdown, DropdownItem, Modal, SignalMeter, Tooltip } from '../my/ui'
+import { Button, Dropdown, DropdownItem, Modal, ModalPresence, SignalMeter, Tooltip } from '../my/ui'
 import type { ModelItem, ModelProvider, ModelTestResult, AiApiFormat, AiConfig } from '../../../shared/types'
 import { errorMessage } from '../../../shared/errors'
 import { CopyableError } from '../components/CopyableError'
@@ -1160,7 +1160,7 @@ export function ModelsPage(): JSX.Element {
                                       </div>
 
                                       {showErrorDrawer && result && result.error && (
-                                        <div className="px-3 py-2 bg-my-layer-2 rounded-md border border-my-border-subtle">
+                                        <div className="px-3 py-2 bg-my-layer-2 rounded-my-base border border-my-line">
                                           <CopyableError message={result.error} summary={modelErrorSummary(result.error)} />
                                         </div>
                                       )}
@@ -1254,51 +1254,54 @@ export function ModelsPage(): JSX.Element {
       </Modal>
 
       {/* 供应商编辑/新建弹窗 */}
-      {providerEditor && (
-        <ModelProviderEditor
-          key={providerEditor.provider.id}
-          provider={providerEditor.provider}
-          isNew={!providerEditor.source}
-          onClose={() => setProviderEditor(null)}
-          onSave={handleSaveProvider}
-          onTestConnection={async (baseUrl) => {
-            const editor = providerEditor
-            const viewGeneration = viewOwner.current.generation
-            const ownsEditor = (): boolean =>
-              mounted.current && viewOwner.current.generation === viewGeneration &&
-              (editor.source ? ownsSource(editor.source) : !latestProviders().some((item) => item.id === editor.provider.id))
-            if (!ownsEditor()) throw new Error('供应商连接配置已更改，请重新打开配置窗口')
-            const result = await api.aiTestConnection(baseUrl)
-            if (!ownsEditor()) throw new Error('供应商连接配置已更改，请重新打开配置窗口')
-            return result
-          }}
-        />
-      )}
+      <ModalPresence value={providerEditor}>
+        {(editor) => (
+          <ModelProviderEditor
+            key={editor.provider.id}
+            provider={editor.provider}
+            isNew={!editor.source}
+            onClose={() => setProviderEditor(null)}
+            onSave={handleSaveProvider}
+            onTestConnection={async (baseUrl) => {
+              const viewGeneration = viewOwner.current.generation
+              const ownsEditor = (): boolean =>
+                mounted.current && viewOwner.current.generation === viewGeneration &&
+                (editor.source ? ownsSource(editor.source) : !latestProviders().some((item) => item.id === editor.provider.id))
+              if (!ownsEditor()) throw new Error('供应商连接配置已更改，请重新打开配置窗口')
+              const result = await api.aiTestConnection(baseUrl)
+              if (!ownsEditor()) throw new Error('供应商连接配置已更改，请重新打开配置窗口')
+              return result
+            }}
+          />
+        )}
+      </ModalPresence>
 
       {/* 单个模型编辑/新建弹窗 */}
-      {modelEditor && (
-        <ModelItemEditor
-          key={JSON.stringify([modelEditor.provider.id, modelEditor.model.id, modelEditor.isNew])}
-          providerName={modelEditor.provider.name}
-          model={modelEditor.model}
-          isNew={modelEditor.isNew}
-          onClose={() => setModelEditor(null)}
-          onSave={async (model) => {
-            await patchModels(modelEditor.source, (models) => {
-              if (modelEditor.isNew) {
-                if (models.some((item) => item.id === model.id)) throw new Error('该模型 ID 已存在')
-                return [...models, model]
-              }
-              if (!models.some((item) => item.id === model.id)) throw new Error('该模型已被删除，请重新添加')
-              return models.map((item) =>
-                item.id === model.id
-                  ? { ...item, name: model.name, contextWindow: model.contextWindow, tags: model.tags }
-                  : item
-              )
-            })
-          }}
-        />
-      )}
+      <ModalPresence value={modelEditor}>
+        {(editor) => (
+          <ModelItemEditor
+            key={JSON.stringify([editor.provider.id, editor.model.id, editor.isNew])}
+            providerName={editor.provider.name}
+            model={editor.model}
+            isNew={editor.isNew}
+            onClose={() => setModelEditor(null)}
+            onSave={async (model) => {
+              await patchModels(editor.source, (models) => {
+                if (editor.isNew) {
+                  if (models.some((item) => item.id === model.id)) throw new Error('该模型 ID 已存在')
+                  return [...models, model]
+                }
+                if (!models.some((item) => item.id === model.id)) throw new Error('该模型已被删除，请重新添加')
+                return models.map((item) =>
+                  item.id === model.id
+                    ? { ...item, name: model.name, contextWindow: model.contextWindow, tags: model.tags }
+                    : item
+                )
+              })
+            }}
+          />
+        )}
+      </ModalPresence>
     </div>
   )
 }

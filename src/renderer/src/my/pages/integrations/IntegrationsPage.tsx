@@ -4,7 +4,7 @@ import { INTEGRATION_CATALOG, type DeliveryReceipt, type IntegrationBinding, typ
 import { INTEGRATION_DIRECTORY, INTEGRATION_DIRECTORY_GROUPS, type IntegrationDirectoryId } from '../../../../../shared/integration-directory'
 import { InteractionScope, useInteractionActive, useInteractionGuard } from '../../../utils/interaction-scope'
 import { useEscLayer } from '../../../utils/use-esc-layer'
-import { Button, DisclosureGrid } from '../../ui'
+import { Button, DisclosureGrid, ModalPresence } from '../../ui'
 
 function IntegrationDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -141,8 +141,8 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
           </div>
         </IntegrationDisclosure>}
         {sharedConnection && !isFeishu && !flowActive && context.entry.kind === 'messaging' && connection && <NotificationReceipts receipts={receipts} />}
-        {currentDialog && currentDialog.kind !== 'binding' && <ConnectionEditor key={`${selectionOwner}:${currentDialog.kind}`} provider={context.provider} connection={currentDialog.connection} connections={connections} authorizationAvailable={authorizationAvailable} onClose={() => { if (editorSavedId.current) setConnectionId(editorSavedId.current); setDialog(null); editorSavedId.current = null }} onSaved={async (value) => { await refresh(context.provider.id === 'jira'); if (value && dialogRef.current === currentDialog) editorSavedId.current = value.id }} />}
-        {currentDialog?.kind === 'binding' && root && connection && <BindingEditor key={`${owner}:${currentDialog.binding?.id ?? 'new'}:${currentDialog.binding?.revision ?? 0}`} root={root} connection={connection} provider={context.provider} binding={currentDialog.binding} onClose={() => setDialog(null)} onSaved={refresh} />}
+        <ModalPresence value={currentDialog && currentDialog.kind !== 'binding' ? currentDialog : null}>{(activeDialog) => <ConnectionEditor key={`${selectionOwner}:${activeDialog.kind}`} provider={context.provider} connection={activeDialog.connection} connections={connections} authorizationAvailable={authorizationAvailable} onClose={() => { if (editorSavedId.current) setConnectionId(editorSavedId.current); setDialog(null); editorSavedId.current = null }} onSaved={async (value) => { await refresh(context.provider.id === 'jira'); if (value && dialogRef.current === activeDialog) editorSavedId.current = value.id }} />}</ModalPresence>
+        <ModalPresence value={currentDialog?.kind === 'binding' && root && connection ? { binding: currentDialog.binding, root, connection } : null}>{(activeBinding) => <BindingEditor key={`${owner}:${activeBinding.binding?.id ?? 'new'}:${activeBinding.binding?.revision ?? 0}`} root={activeBinding.root} connection={activeBinding.connection} provider={context.provider} binding={activeBinding.binding} onClose={() => setDialog(null)} onSaved={refresh} />}</ModalPresence>
       </InteractionScope>
     </IntegrationProviderFrame> : <div ref={directory} className="preferences-page" data-integration-directory>
       <section aria-label="集成三层归属说明" className="mb-5 grid gap-3 rounded-my-base border border-my-line bg-my-panel p-4 md:grid-cols-3">

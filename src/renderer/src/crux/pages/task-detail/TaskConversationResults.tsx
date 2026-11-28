@@ -5,7 +5,7 @@ import { canRestoreLightweightTask } from '@shared/crux-domain/lightweight'
 import type { DesignConversationSummary } from '@shared/design-workspace'
 import { CREATION_MAX_BODY_BYTES, type CreationCommand } from '@shared/creations'
 import { buildDesignPrototype } from '@shared/design-prototype'
-import { Button, Modal } from '../../../my/ui'
+import { Button, Modal, ModalPresence } from '../../../my/ui'
 import { useCrux } from '../../store'
 import { conversationError, conversationValue } from '../../../conversations/client'
 import { designClient } from '../../../designs/client'
@@ -235,28 +235,28 @@ export function TaskConversationResults({ task, actorId, embedded = false }: Tas
       <TaskOutputReviewInlineActions task={task} actorId={actorId} output={creation} source={source} />
     </article>)}
     {creations.error && <p role="alert" className="task-conversation-results-error">{creations.error.error}</p>}
-    {developmentDesign && <Modal open width={520} ariaLabel="按此设计开发" onClose={() => setDevelopmentDesign(undefined)}>
+    <ModalPresence value={developmentDesign}>{(design) => <Modal open placement="center" width={520} ariaLabel="按此设计开发" onClose={() => setDevelopmentDesign(undefined)}>
       <section className="space-y-3 p-4">
         <h2 className="my-item-title">按此设计开发</h2>
-        <p className="my-item-description break-all">{developmentDesign.title} · {developmentDesign.revision.slice(0, 12)}</p>
+        <p className="my-item-description break-all">{design.title} · {design.revision.slice(0, 12)}</p>
         <p className="my-item-description">当前任务入口还不能直接采用本机画布版本并启动开发。可以先把这个固定版本共享到任务。</p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button size="sm" variant="ghost" onClick={() => setDevelopmentDesign(undefined)}>返回</Button>
           {context.state === 'connected' && context.actorId && <Button size="sm" variant="primary" onClick={() => {
             setDevelopmentDesign(undefined)
-            void prepareShare(developmentDesign)
+            void prepareShare(design)
           }}>准备共享此版本</Button>}
         </div>
       </section>
-    </Modal>}
-    {shareDraft && context.actorId && <Modal open width={520} ariaLabel="共享设计版本" onClose={() => { if (shareDraft.state !== 'running') setShareDraft(null) }}>
+    </Modal>}</ModalPresence>
+    <ModalPresence value={context.actorId ? shareDraft : null}>{(draft) => <Modal open placement="center" width={520} ariaLabel="共享设计版本" onClose={() => { if (draft.state !== 'running') setShareDraft(null) }}>
       <div className="space-y-4 p-4">
-        <header className="flex items-center gap-2"><h2 className="my-item-title min-w-0 flex-1 break-words">共享此版本</h2><Button size="sm" variant="ghost" aria-label="关闭共享设计" disabled={shareDraft.state === 'running'} onClick={() => setShareDraft(null)}><X size={15} /></Button></header>
-        <p className="my-item-description">有权查看此任务的成员将能打开「{shareDraft.document.title}」的这个版本。</p>
+        <header className="flex items-center gap-2"><h2 className="my-item-title min-w-0 flex-1 break-words">共享此版本</h2><button type="button" className="my-icon-control shrink-0" aria-label="关闭共享设计" disabled={draft.state === 'running'} onClick={() => setShareDraft(null)}><X size={15} /></button></header>
+        <p className="my-item-description">有权查看此任务的成员将能打开「{draft.document.title}」的这个版本。</p>
         {shareError && <p role="alert" className="collab-inline-error">{shareError}</p>}
-        {shareDraft.state === 'running' && <p role="status" className="my-item-description">{shareDraft.stage}</p>}
-        {shareDraft.state === 'confirm' && <div className="flex flex-wrap justify-end gap-2"><Button variant={canRequestReview ? 'ghost' : 'primary'} onClick={() => void share(false)}>{canRequestReview ? '仅共享' : '确认共享'}</Button>{canRequestReview && <Button variant="primary" onClick={() => void share(true)}>共享并请审阅</Button>}</div>}
+        {draft.state === 'running' && <p role="status" className="my-item-description">{draft.stage}</p>}
+        {draft.state === 'confirm' && <div className="flex flex-wrap justify-end gap-2"><Button variant={canRequestReview ? 'ghost' : 'primary'} onClick={() => void share(false)}>{canRequestReview ? '仅共享' : '确认共享'}</Button>{canRequestReview && <Button variant="primary" onClick={() => void share(true)}>共享并请审阅</Button>}</div>}
       </div>
-    </Modal>}
+    </Modal>}</ModalPresence>
   </section>
 }

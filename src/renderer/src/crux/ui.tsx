@@ -99,13 +99,13 @@ export function DispatchNote({ dispatch }: { dispatch?: { status: string; since:
 /** Task details share the canonical modal's focus, Escape and viewport ownership. */
 export function Drawer({ open, title, onClose, children, width = 520 }: { open: boolean; title: string; onClose: () => void; children: ReactNode; width?: number }): JSX.Element | null {
   return (
-    <Modal open={open} onClose={onClose} width={width} ariaLabel={title}>
+    <Modal open={open} placement="center" onClose={onClose} width={width} ariaLabel={title}>
       <div className="relative flex max-h-[var(--my-modal-max-height)] flex-col bg-my-canvas">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-my-line px-5">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-my-primary">{title}</h2>
-          <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭详情">
+          <h2 className="min-w-0 flex-1 truncate text-my-md font-medium text-my-primary">{title}</h2>
+          <button type="button" className="my-icon-control" onClick={onClose} aria-label="关闭详情">
             <X size={16} />
-          </Button>
+          </button>
         </header>
         <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
       </div>

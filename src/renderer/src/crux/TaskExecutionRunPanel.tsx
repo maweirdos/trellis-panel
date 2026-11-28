@@ -9,7 +9,7 @@ import type { AcpAgentStatus } from '../../../shared/types'
 import { api } from '../api'
 import { runtimeHealthLabel } from '../acp/runtime-status'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../acp/useRuntimeInventoryRefresh'
-import { Button, Modal } from '../my/ui'
+import { Button, Modal, ModalPresence } from '../my/ui'
 import { useAgentChatBridge } from './agent-chat-bridge'
 import { useCollaborationPlatform, type AiTaskAction } from './collaboration-platform-store'
 import { matchDetectedRuntime, runtimeKindLabel, useLocalExecutionSlot } from './local-execution-slot'
@@ -480,15 +480,17 @@ export function TaskExecutionRunPanel({
         )}
       </section>
 
-      {actionModalOpen && (
-        <AiTaskActionManagerModal
-          spaceId={task.spaceId}
-          actions={visibleActions}
-          onClose={() => setActionModalOpen(false)}
-          onSave={saveAiTaskAction}
-          onRemove={removeAiTaskAction}
-        />
-      )}
+      <ModalPresence value={actionModalOpen}>
+        {() => (
+          <AiTaskActionManagerModal
+            spaceId={task.spaceId}
+            actions={visibleActions}
+            onClose={() => setActionModalOpen(false)}
+            onSave={saveAiTaskAction}
+            onRemove={removeAiTaskAction}
+          />
+        )}
+      </ModalPresence>
     </div>
   )
 }

@@ -92,7 +92,7 @@ export const AsciiDiagramBlock = React.memo(function AsciiDiagramBlock({ chart }
 
       {/* 线框图画布主体：消除行高断缝，确保字符连续拼接（使用 div 彻底规避 .md pre 全局注入边框） */}
       <div
-        className="m-0 max-w-full overflow-x-auto p-3.5 font-mono select-text transition-all leading-[1.18] text-my-xs text-my-secondary"
+        className="m-0 max-w-full overflow-x-auto p-3.5 font-mono select-text transition-colors leading-[1.18] text-my-xs text-my-secondary"
         style={{
           fontFamily: 'var(--my-font-diagram)',
           fontVariantLigatures: 'none'

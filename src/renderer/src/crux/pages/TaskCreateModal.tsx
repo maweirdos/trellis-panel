@@ -142,7 +142,7 @@ export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
           </div>
         </div>
     return <>
-      {activeProps.handoff.draftId && activeProps.triagePending ? (props.open && !connectionOpen && content) : <Modal open={props.open && !connectionOpen} onClose={activeProps.onClose} ariaLabel="创建团队任务">{content}</Modal>}
+      {activeProps.handoff.draftId && activeProps.triagePending ? (props.open && !connectionOpen && content) : <Modal open={props.open && !connectionOpen} placement="center" onClose={activeProps.onClose} ariaLabel="创建团队任务">{content}</Modal>}
       <ConnectionPanel open={connectionOpen} hideTrigger onOpenChange={open => { setConnectionOpen(open); if (!open) void refresh() }} />
     </>
   }
@@ -491,7 +491,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const submitTooltip = submitBlockedReason && !submitting
     ? submitBlockedReason
     : explicitTriage === true ? '先进入分拣，接纳后可安排版本' : 'Ctrl+Enter 或 Command+Enter 创建'
-  return <Modal open={open} onClose={close} ariaLabel={heading}>
+  return <Modal open={open} placement="center" onClose={close} ariaLabel={heading}>
     <div className="flex max-h-[var(--my-modal-max-height)] flex-col bg-my-panel">
       <header className="flex h-my-header shrink-0 items-center gap-3 border-b border-my-line px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2">

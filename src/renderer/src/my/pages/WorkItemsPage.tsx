@@ -405,7 +405,7 @@ interface SelectStyle {
 }
 
 const BARE_TRIGGER: SelectStyle = {
-  trigger: 'flex h-6 min-w-0 items-center gap-1 rounded px-1.5 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
+  trigger: 'flex h-6 min-w-0 items-center gap-1 rounded-my-base px-1.5 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
 }
 const BOX_TRIGGER: SelectStyle = {
   trigger:
@@ -957,7 +957,7 @@ function BoardLayout({
               <button
                 type="button"
                 onClick={() => onToggleGroup(g.key)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded text-left hover:bg-my-layer-1-hover"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-my-base text-left hover:bg-my-layer-1-hover"
               >
                 <ChevronRight
                   size={12}
@@ -1024,7 +1024,7 @@ function BoardLayout({
 
 /* ---------------- Spreadsheet 布局 ---------------- */
 
-const CELL_BARE = 'flex h-6 min-w-0 items-center gap-1 rounded px-1 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
+const CELL_BARE = 'flex h-6 min-w-0 items-center gap-1 rounded-my-base px-1 text-my-sm text-my-secondary hover:bg-my-layer-1-hover'
 
 function SpreadsheetRow({
   issue,
@@ -1369,14 +1369,14 @@ function CalendarLayout({ issues }: { issues: Issue[] }): JSX.Element {
         <button
           type="button"
           onClick={() => goMonth(-1)}
-          className="flex h-6 w-6 items-center justify-center rounded text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
+          className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
         >
           <ChevronLeft size={14} />
         </button>
         <button
           type="button"
           onClick={() => goMonth(1)}
-          className="flex h-6 w-6 items-center justify-center rounded text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
+          className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
         >
           <ChevronRight size={14} />
         </button>
@@ -1629,7 +1629,7 @@ function WorkItemsPageInner(): JSX.Element {
                 <div key={d.iso} className="flex flex-col items-center gap-0.5">
                   <div
                     style={{ height: 4 + (d.count / maxDay) * 16 }}
-                    className={clsx('w-3 rounded-sm', d.count > 0 ? 'bg-my-success' : 'bg-my-layer-3')}
+                    className={clsx('w-3 rounded-my-base', d.count > 0 ? 'bg-my-success' : 'bg-my-layer-3')}
                   />
                   <span className="text-my-2xs leading-none text-my-disabled">{d.label}</span>
                 </div>

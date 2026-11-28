@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Bot, ChevronDown, Plus, Settings2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Bot, ChevronDown, ChevronRight, Plus, Settings2 } from 'lucide-react'
 import type { AcpAgentProfile, AcpAgentStatus } from '../../../shared/types'
 import { conversationRoleRevisionText, type ConversationProjectRole } from '../../../shared/conversation/project-role'
 import { api, hasIpc } from '../api'
@@ -8,7 +8,7 @@ import { FeedbackNotice } from '../my/FeedbackNotice'
 import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { PageContent } from '../my/layout/PageLayout'
 import { useMy } from '../my/store'
-import { Button, Dropdown, SearchInput } from '../my/ui'
+import { Button, DisclosureGrid, Dropdown, ModalPresence, SearchInput } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { ProfileEditor } from './ProfileEditor'
@@ -111,16 +111,16 @@ export function ConversationRoles({ root, onStart }: {
       <div className="acp-catalogue-tools">
         <SearchInput value={query} onChange={setQuery} size="sm" placeholder="搜索角色" />
       </div>
-      {error && <FeedbackNotice variant="inline" title={error}
-        actions={<Button size="sm" variant="ghost" onClick={() => setRevision(value => value + 1)}>重试</Button>} />}
+      {error && <FeedbackNotice variant="bar" title="无法读取角色" description={error}
+        actions={<Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>重试</Button>} />}
       <div className="acp-agent-grid">{custom.map(renderRole)}</div>
       {!visible.length && !error && <p className="my-item-description" role="status">
         {loading ? '正在读取角色…' : filter ? '没有符合条件的角色' : '暂无角色'}
       </p>}
-      {starter.length > 0 && <details className="acp-starter-roles" open={!custom.length}>
-        <summary>预置角色</summary><div className="acp-agent-grid">{starter.map(renderRole)}</div>
-      </details>}
-      {editor && <ProfileEditor key={editor.id} initial={editor} isNew={!profiles.some(role => role.id === editor.id)}
+      {starter.length > 0 && <StarterRolesDisclosure defaultOpen={!custom.length}>
+        <div className="acp-agent-grid">{starter.map(renderRole)}</div>
+      </StarterRolesDisclosure>}
+      <ModalPresence value={editor}>{(activeEditor) => <ProfileEditor key={activeEditor.id} initial={activeEditor} isNew={!profiles.some(role => role.id === activeEditor.id)}
         agents={agents} root={root} isCurrent={isCurrent} onAgentsChange={setAgents} onClose={() => setEditor(undefined)}
         onSaved={saved => {
           setProfiles(current => [...current.filter(role => role.id !== saved.id), saved])
@@ -130,7 +130,20 @@ export function ConversationRoles({ root, onStart }: {
         onDeleted={id => {
           setProfiles(current => current.filter(role => role.id !== id))
           setEditor(undefined)
-        }} />}
+        }} />}</ModalPresence>
     </PageContent>
   </section>
+}
+
+function StarterRolesDisclosure({ defaultOpen, children }: { defaultOpen: boolean; children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="acp-starter-roles">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
+        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <span>预置角色</span>
+      </button>
+      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    </div>
+  )
 }

@@ -224,7 +224,7 @@ Example:
 ```tsx
 <Button variant="primary" onClick={save}>保存</Button>
 <input className="my-input" aria-label="名称" />
-<div className="rounded-my-lg bg-my-layer-2 p-4 text-my-sm text-my-secondary" />
+<div className="rounded-my-base bg-my-layer-2 p-4 text-my-sm text-my-secondary" />
 ```
 
 ## Selection, hover and result presentation

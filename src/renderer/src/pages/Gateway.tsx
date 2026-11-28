@@ -15,7 +15,7 @@ import {
 import { useApp } from '../store'
 import { api, hasIpc } from '../api'
 import { clsx } from 'clsx'
-import { Button, Checkbox, DisclosureGrid, Modal } from '../my/ui'
+import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
 import { relTime } from '../utils/format'
 import { errorMessage } from '../../../shared/errors'
 import { knowledgeStatusLabel, useProjectKnowledge } from '../knowledge/bridge'
@@ -440,14 +440,15 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
       </>}
 
       {/* 模态框 1: 在线调试器 (Tool Debugger Drawer/Modal) */}
-      {selectedTool && (
-        <Modal open onClose={closeDebugger} ariaLabel={`在线工具调试: ${selectedTool.name}`} width="42rem" placement="center">
+      <ModalPresence value={selectedTool}>
+        {(tool) => (
+        <Modal open onClose={closeDebugger} ariaLabel={`在线工具调试: ${tool.name}`} width="42rem" placement="center">
           <div className="flex max-h-[inherit] flex-col">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line px-5 py-3">
               <div className="flex items-center gap-2">
                 <Play size={16} className="text-my-accent-text" />
                 <h3 className="text-my-sm font-medium text-my-primary">
-                  在线工具调试: <span className="font-mono text-my-accent-text">{selectedTool.name}</span>
+                  在线工具调试: <span className="font-mono text-my-accent-text">{tool.name}</span>
                 </h3>
               </div>
               <button type="button" className="my-icon-control shrink-0" aria-label="关闭调试器" onClick={closeDebugger}>
@@ -456,18 +457,18 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
             </div>
 
             <div className="my-scrollbar min-h-0 overflow-y-auto p-5 space-y-4" style={{ scrollbarGutter: 'stable' }}>
-              <p className="my-item-description">{selectedTool.description}</p>
-              {selectedTool.securityRule && <p className="text-my-xs text-my-warning-text">{selectedTool.securityRule}</p>}
+              <p className="my-item-description">{tool.description}</p>
+              {tool.securityRule && <p className="text-my-xs text-my-warning-text">{tool.securityRule}</p>}
 
               {/* 参数输入 */}
               <div className="space-y-3">
                 <h4 className="text-my-xs font-medium text-my-primary">调用参数</h4>
-                {Object.keys(selectedTool.parameters).length === 0 ? (
+                {Object.keys(tool.parameters).length === 0 ? (
                   <div className="rounded-my-base border border-my-line bg-my-canvas p-3 text-my-xs text-my-tertiary">
                     该工具为无参工具，直接点击下方“执行调用”即可。
                   </div>
                 ) : (
-                  Object.entries(selectedTool.parameters).map(([pName, pMeta]) => (
+                  Object.entries(tool.parameters).map(([pName, pMeta]) => (
                     <div key={pName} className="space-y-1">
                       <label htmlFor={`gateway-tool-${pName}`} className="flex items-center justify-between">
                         <span className="my-item-title">
@@ -503,7 +504,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               </div>
 
               {/* 快捷测试按钮提示 */}
-              {selectedTool.name === 'kb_search' && (
+              {tool.name === 'kb_search' && (
                 <div className="flex items-center gap-2 text-my-xs text-my-tertiary">
                   <span>快捷填入:</span>
                   <button
@@ -566,10 +567,12 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
             </div>
           </div>
         </Modal>
-      )}
+        )}
+      </ModalPresence>
 
       {/* 模态框 2: 网关安全策略设置 (Security Guardrails Modal) */}
-      {showSecurityModal && (
+      <ModalPresence value={showSecurityModal}>
+        {() => (
         <Modal open onClose={closeSecurity} ariaLabel="网关安全防线与熔断策略" width="28rem" placement="center">
           <div className="flex max-h-[inherit] flex-col">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line px-5 py-3">
@@ -634,10 +637,12 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
             </div>
           </div>
         </Modal>
-      )}
+        )}
+      </ModalPresence>
 
       {/* 模态框 3: 接入 AI 编辑器 (Mount Config Modal) */}
-      {showMountModal && mcpInstallResult && (
+      <ModalPresence value={showMountModal ? mcpInstallResult : null}>
+        {(mountResult) => (
         <Modal open onClose={() => setShowMountModal(false)} ariaLabel="接入 AI 编程编辑器" width="36rem" placement="center">
           <div className="flex max-h-[inherit] flex-col">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line px-5 py-3">
@@ -653,7 +658,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
             <div className="my-scrollbar min-h-0 overflow-y-auto p-5 space-y-4 text-my-xs" style={{ scrollbarGutter: 'stable' }}>
               <div className="rounded-my-base border border-my-line-success bg-my-success-subtle p-3 text-my-success-text leading-relaxed">
                 网关脚本已就绪：<br />
-                <code className="font-mono text-my-xs break-all">{mcpInstallResult.scriptPath}</code>
+                <code className="font-mono text-my-xs break-all">{mountResult.scriptPath}</code>
               </div>
 
               {/* Claude Code */}
@@ -672,7 +677,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                             mcpServers: {
                               'trellis-gateway': {
                                 command: 'node',
-                                args: [mcpInstallResult.scriptPath, '--root', snapshot?.meta.root || '.']
+                                args: [mountResult.scriptPath, '--root', snapshot?.meta.root || '.']
                               }
                             }
                           },
@@ -691,7 +696,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
   "mcpServers": {
     "trellis-gateway": {
       "command": "node",
-      "args": ["${mcpInstallResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]
+      "args": ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]
     }
   }
 }`}
@@ -709,7 +714,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                     onClick={() =>
                       copySnippet(
                         'codex',
-                        `[mcp_servers.trellis-gateway]\ncommand = "node"\nargs = ["${mcpInstallResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
+                        `[mcp_servers.trellis-gateway]\ncommand = "node"\nargs = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
                       )
                     }
                   >
@@ -720,7 +725,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                 <pre className="mt-2 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-2 font-mono text-my-xs text-my-secondary">
 {`[mcp_servers.trellis-gateway]
 command = "node"
-args = ["${mcpInstallResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`}
+args = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`}
                 </pre>
               </div>
             </div>
@@ -733,7 +738,8 @@ args = ["${mcpInstallResult.scriptPath}", "--root", "${snapshot?.meta.root || '.
             </div>
           </div>
         </Modal>
-      )}
+        )}
+      </ModalPresence>
     </div>
   )
 }

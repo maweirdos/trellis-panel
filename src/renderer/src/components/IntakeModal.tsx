@@ -52,9 +52,7 @@ function IntakeForm({ open, projectRoot }: { open: boolean; projectRoot: string 
     }
   }, [])
 
-  if (!open) return null
-
-  if (planSeed) {
+  if (open && planSeed) {
     return (
       <PlanningModal
         seed={planSeed}
@@ -123,7 +121,7 @@ function IntakeForm({ open, projectRoot }: { open: boolean; projectRoot: string 
   }
 
   return (
-    <Modal open onClose={close} width={520} ariaLabel="新建待办" placement="center">
+    <Modal open={open && !planSeed} onClose={close} width={520} ariaLabel="新建待办" placement="center">
       <div className="flex max-h-[var(--my-modal-max-height)] flex-col overflow-hidden">
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-my-line px-5 py-3.5">
           <Sparkles size={15} className="text-my-icon-accent" />

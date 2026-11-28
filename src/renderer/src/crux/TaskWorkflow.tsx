@@ -7,7 +7,7 @@ import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import { taskInputCanonical, taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-inputs'
 import { currentTaskTestSubmission, getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
 import { api, hasIpc } from '../api'
-import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, Tooltip } from '../my/ui'
+import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, ModalPresence, Tooltip } from '../my/ui'
 import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 import { TeamMarkdown } from '../team/TeamMarkdown'
 import { availableExecutionTargets, useCrux } from './store'
@@ -346,13 +346,13 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
       </DisclosureGrid>
     </div>
     {error && <div className="collab-inline-error" role="alert">{error}</div>}
-    {dialog && <WorkflowActionDialog key={`${scopeKey}:${actor}:${task.id}:${dialog.action}${dialog.plan ? `:${taskInputCanonical(dialog.plan)}` : ''}`} source={source} snapshot={snapshot} task={task} workflowInputs={dialog.inputs ?? workflowInputs} action={dialog.action} expectedStage={dialog.stage} initialBody={dialog.body} initialPlan={dialog.plan} onEditPlan={plan => {
+    <ModalPresence value={dialog}>{(activeDialog) => <WorkflowActionDialog key={`${scopeKey}:${actor}:${task.id}:${activeDialog.action}${activeDialog.plan ? `:${taskInputCanonical(activeDialog.plan)}` : ''}`} source={source} snapshot={snapshot} task={task} workflowInputs={activeDialog.inputs ?? workflowInputs} action={activeDialog.action} expectedStage={activeDialog.stage} initialBody={activeDialog.body} initialPlan={activeDialog.plan} onEditPlan={plan => {
       if (!source.owns()) return
       setMaterialsOpen(true)
       setDialog(null)
       setMaterialEntry(current => ({ kind: 'implement', mode: 'work', requestId: (current?.requestId ?? 0) + 1, documentId: plan.documentId }))
       requestAnimationFrame(() => { if (source.owns()) materials.current?.scrollIntoView({ block: 'nearest' }) })
-    }} onClose={() => setDialog(null)} onCompleted={(updated) => completed(dialog.action, updated)} />}
+    }} onClose={() => setDialog(null)} onCompleted={(updated) => completed(activeDialog.action, updated)} />}</ModalPresence>
   </section>
 }
 

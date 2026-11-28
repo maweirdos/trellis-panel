@@ -33,7 +33,7 @@ import { useCrux } from '../crux/store'
 import { isActiveRunStatus, useTaskRuns } from '../crux/task-run-store'
 import { EffortDetentFader, EffortStylePickerPopover } from '../components/effort/EffortDetentFader'
 import { EFFORT_TRACK_TONES, findEffortStyleOption, useIsDarkTheme } from '../components/effort/effort-catalog'
-import { Button, Dropdown, EmptyState, Modal, Switch } from '../my/ui'
+import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch } from '../my/ui'
 import { useApp } from '../store'
 import './machines.css'
 
@@ -3287,7 +3287,8 @@ export function MachineRuntimeConsole({
       </div>
 
       {/* 本机运维弹窗：守护进程、保持唤醒、自动清理、团队通道心跳、全局 Node */}
-      {opsModalOpen && (
+      <ModalPresence value={opsModalOpen}>
+        {() => (
         <Modal open placement="center" onClose={() => setOpsModalOpen(false)} width={560} ariaLabel="本机运维与设备通道">
           <div className="mc-modal-shell">
             <header className="mc-modal-head">
@@ -3416,21 +3417,24 @@ export function MachineRuntimeConsole({
             </footer>
           </div>
         </Modal>
-      )}
+        )}
+      </ModalPresence>
 
       {/* 新建 / 编辑自定义 Runtime 弹窗 */}
-      {customModal && (
-        <CustomRuntimeDialog
-          existing={customModal === 'new' ? null : customModal}
-          onClose={() => setCustomModal(null)}
-          onSave={(data) => {
-            const saved = upsertCustomRuntime(data)
-            setCustomModal(null)
-            setSelectedId(saved.id)
-            pushToast({ kind: 'success', title: data.id ? '自定义 Runtime 已更新' : '已接入自定义 Runtime' })
-          }}
-        />
-      )}
+      <ModalPresence value={customModal}>
+        {(activeCustom) => (
+          <CustomRuntimeDialog
+            existing={activeCustom === 'new' ? null : activeCustom}
+            onClose={() => setCustomModal(null)}
+            onSave={(data) => {
+              const saved = upsertCustomRuntime(data)
+              setCustomModal(null)
+              setSelectedId(saved.id)
+              pushToast({ kind: 'success', title: data.id ? '自定义 Runtime 已更新' : '已接入自定义 Runtime' })
+            }}
+          />
+        )}
+      </ModalPresence>
     </div>
   )
 }

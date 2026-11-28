@@ -9,7 +9,7 @@ import { useMy } from '../my/store'
 import { projectRootKey } from '../my/navigation'
 import { computeInlineLineDiffs, InlineDiffText } from '../my/git/inline-diff'
 import { patchRows } from '../my/git/patch'
-import { Button, Checkbox, Dropdown, Modal, Tooltip } from '../my/ui'
+import { Button, Checkbox, Dropdown, Modal, ModalPresence, Tooltip } from '../my/ui'
 import { Select } from '../components/Select'
 import { useEscLayer } from '../utils/use-esc-layer'
 import { closeGitWorkspace, gitActionScope, gitWorkspaceGeneration, hasGitWorkspace, openGitWorkspace, refreshGitWorkspace, runGitMutation, useGitWorkspace, type GitActionScope } from './useGitWorkspace'
@@ -63,48 +63,50 @@ function BranchForms({ dialog, onClose }: { dialog: BranchDialog | null; onClose
     setRemoteBranch(defaults.branch)
     setSetUpstream(!defaults.hasUpstream)
   }, [dialog])
-  if (!dialog || !snapshot || dialog.scope.generation !== state.generation) return null
-  const stale = dialog.scope.revision !== snapshot.revision
+  const activeContext = dialog && snapshot && dialog.scope.generation === state.generation ? { dialog, snapshot } : null
+  return <ModalPresence value={activeContext}>{({ dialog: activeDialog, snapshot: activeSnapshot }) => {
+  const stale = activeDialog.scope.revision !== activeSnapshot.revision
   const blocked = Boolean(state.busy) || stale
-  const title = dialog.kind === 'create' ? '创建分支' : dialog.kind === 'switch' ? '切换分支' : '推送'
+  const title = activeDialog.kind === 'create' ? '创建分支' : activeDialog.kind === 'switch' ? '切换分支' : '推送'
   const submit = async (): Promise<void> => {
     setError(null)
     if (stale) { setError('Git 状态已变化，请关闭后重新操作。'); return }
-    const success = dialog.kind === 'create'
-      ? await runGitMutation(dialog.scope, '正在创建分支…', (bridge, input) => bridge.createBranch({ ...input, name: name.trim(), switchAfter }))
-      : dialog.kind === 'switch'
-        ? await runGitMutation(dialog.scope, '正在切换分支…', (bridge, input) => bridge.switchBranch({ ...input, name: dialog.branch.name }))
-        : await runGitMutation(dialog.scope, '正在推送…', (bridge, input) => bridge.push({ ...input, remote, branch: snapshot.branch ?? '', remoteBranch: remoteBranch.trim(), setUpstream }))
-    if (success && dialog.scope.generation === gitWorkspaceGeneration()) onClose()
+    const success = activeDialog.kind === 'create'
+      ? await runGitMutation(activeDialog.scope, '正在创建分支…', (bridge, input) => bridge.createBranch({ ...input, name: name.trim(), switchAfter }))
+      : activeDialog.kind === 'switch'
+        ? await runGitMutation(activeDialog.scope, '正在切换分支…', (bridge, input) => bridge.switchBranch({ ...input, name: activeDialog.branch.name }))
+        : await runGitMutation(activeDialog.scope, '正在推送…', (bridge, input) => bridge.push({ ...input, remote, branch: activeSnapshot.branch ?? '', remoteBranch: remoteBranch.trim(), setUpstream }))
+    if (success && activeDialog.scope.generation === gitWorkspaceGeneration()) onClose()
   }
   return <Modal open placement="center" onClose={onClose} ariaLabel={title}>
     <div className="my-git-workspace-form my-scrollbar">
       <header className="flex items-center gap-3"><h2 className="min-w-0 flex-1 text-my-lg font-medium text-my-primary">{title}</h2><button type="button" className="my-icon-control" aria-label={`关闭${title}`} onClick={onClose}><X size={16} /></button></header>
-      {dialog.kind === 'create' && <>
+      {activeDialog.kind === 'create' && <>
         <label className="my-git-workspace-field"><span>分支名称</span><input className="my-input" aria-label="分支名称" value={name} onChange={(event) => setName(event.target.value)} disabled={Boolean(state.busy)} placeholder="例如 feature/search" /></label>
-        <p className="break-words text-my-xs text-my-secondary">基于当前提交 {snapshot.head?.slice(0, 12) ?? '尚无提交'} 创建。</p>
-        <label className="flex items-center gap-2 text-my-sm text-my-secondary"><Checkbox checked={switchAfter} onChange={(checked) => setSwitchAfter(checked)} disabled={!snapshot.clean || Boolean(state.busy)} />创建后切换</label>
-        {!snapshot.clean && <p className="text-my-xs text-my-tertiary">工作区有未提交更改，可先创建分支，处理更改后再切换。</p>}
+        <p className="break-words text-my-xs text-my-secondary">基于当前提交 {activeSnapshot.head?.slice(0, 12) ?? '尚无提交'} 创建。</p>
+        <label className="flex items-center gap-2 text-my-sm text-my-secondary"><Checkbox checked={switchAfter} onChange={(checked) => setSwitchAfter(checked)} disabled={!activeSnapshot.clean || Boolean(state.busy)} />创建后切换</label>
+        {!activeSnapshot.clean && <p className="text-my-xs text-my-tertiary">工作区有未提交更改，可先创建分支，处理更改后再切换。</p>}
       </>}
-      {dialog.kind === 'switch' && <>
-        <p className="break-words text-my-sm text-my-primary">切换到 <strong>{dialog.branch.name}</strong>？</p>
-        <p className="text-my-xs text-my-secondary">当前分支：{snapshot.branch ?? '分离 HEAD'}</p>
-        {!snapshot.clean && <p role="alert" className="text-my-xs text-my-warning-text">工作区存在未提交更改，请先处理更改。</p>}
+      {activeDialog.kind === 'switch' && <>
+        <p className="break-words text-my-sm text-my-primary">切换到 <strong>{activeDialog.branch.name}</strong>？</p>
+        <p className="text-my-xs text-my-secondary">当前分支：{activeSnapshot.branch ?? '分离 HEAD'}</p>
+        {!activeSnapshot.clean && <p role="alert" className="text-my-xs text-my-warning-text">工作区存在未提交更改，请先处理更改。</p>}
       </>}
-      {dialog.kind === 'push' && <>
-        <p className="break-words text-my-sm text-my-secondary">本地分支：{snapshot.branch ?? '分离 HEAD'}</p>
-        <p className="break-words text-my-xs text-my-tertiary">上游：{snapshot.branches.find((branch) => branch.current)?.upstream ?? '未配置'}</p>
-        <label className="my-git-workspace-field"><span>远端</span><Select ariaLabel="推送远端" value={remote} onChange={setRemote} options={snapshot.remotes.map((item) => ({ value: item.name, label: item.name }))} className="w-full" disabled={Boolean(state.busy)} /></label>
-        <p className="break-words font-mono text-my-xs text-my-tertiary">{snapshot.remotes.find((item) => item.name === remote)?.pushUrl || '尚未配置远端'}</p>
+      {activeDialog.kind === 'push' && <>
+        <p className="break-words text-my-sm text-my-secondary">本地分支：{activeSnapshot.branch ?? '分离 HEAD'}</p>
+        <p className="break-words text-my-xs text-my-tertiary">上游：{activeSnapshot.branches.find((branch) => branch.current)?.upstream ?? '未配置'}</p>
+        <label className="my-git-workspace-field"><span>远端</span><Select ariaLabel="推送远端" value={remote} onChange={setRemote} options={activeSnapshot.remotes.map((item) => ({ value: item.name, label: item.name }))} className="w-full" disabled={Boolean(state.busy)} /></label>
+        <p className="break-words font-mono text-my-xs text-my-tertiary">{activeSnapshot.remotes.find((item) => item.name === remote)?.pushUrl || '尚未配置远端'}</p>
         <label className="my-git-workspace-field"><span>远端分支</span><input className="my-input" aria-label="远端分支" value={remoteBranch} onChange={(event) => setRemoteBranch(event.target.value)} disabled={Boolean(state.busy)} /></label>
         <label className="flex items-center gap-2 text-my-sm text-my-secondary"><Checkbox checked={setUpstream} onChange={(checked) => setSetUpstream(checked)} disabled={Boolean(state.busy)} />设置为当前分支的上游</label>
       </>}
       {stale && <p role="alert" className="text-my-xs text-my-warning-text">Git 状态已变化，请关闭后重新查看。</p>}
       {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}</p>}
       <GitFeedback />
-      <footer className="flex flex-wrap justify-end gap-2"><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" disabled={blocked || (dialog.kind === 'create' && (!name.trim() || !snapshot.head)) || (dialog.kind === 'switch' && !snapshot.clean) || (dialog.kind === 'push' && (!remote || !remoteBranch.trim() || !snapshot.branch))} onClick={() => void submit()}>{state.busy ? <Loader2 size={14} className="animate-spin" /> : null}{title}</Button></footer>
+      <footer className="flex flex-wrap justify-end gap-2"><Button variant="ghost" onClick={onClose}>取消</Button><Button variant="primary" disabled={blocked || (activeDialog.kind === 'create' && (!name.trim() || !activeSnapshot.head)) || (activeDialog.kind === 'switch' && !activeSnapshot.clean) || (activeDialog.kind === 'push' && (!remote || !remoteBranch.trim() || !activeSnapshot.branch))} onClick={() => void submit()}>{state.busy ? <Loader2 size={14} className="animate-spin" /> : null}{title}</Button></footer>
     </div>
   </Modal>
+  }}</ModalPresence>
 }
 
 type SelectedFile = { path: string; staged: boolean; untracked?: boolean }

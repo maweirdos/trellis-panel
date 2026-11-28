@@ -6,7 +6,7 @@ import { useInteractionActive, useInteractionGuard, useInteractionSignal } from 
 import { useEscLayer } from '../../../../../utils/use-esc-layer'
 import { Select } from '../../../../../components/Select'
 import { confirmDialog } from '../../../../../components/Dialogs'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, Tooltip } from '../../../../ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence, Tooltip } from '../../../../ui'
 import type { ProviderWorkspaceProps } from '../../provider-workspace'
 import { IntegrationJobHistory, IntegrationResourceState, IntegrationSection, type IntegrationResource, type IntegrationSectionAction } from '../../IntegrationSections'
 import { IntegrationProductIcon } from '../../IntegrationProductIcon'
@@ -303,8 +303,8 @@ function GitlabWorkspace({ api, context: ownerContext, refresh: refreshConnectio
       {!jobs.items.length && <p className="text-my-xs text-my-tertiary">{after ? '本页没有作业记录。' : '暂无导入或同步记录。'}</p>}
       {(jobs.items.length > 0 || after) && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => openPanel('history')}>查看全部记录</Button>}
     </IntegrationSection>
-    {editor && <GitlabDialog title="编辑项目同步" subtitle={editor.project.path} busy={busy} error={error} close={() => void requestCloseEditor()} drawer>{editorContent}</GitlabDialog>}
-    {panel === 'permissions' && <GitlabDialog title="权限与连接恢复" busy={busy} error={error} close={closePanel}>
+    <ModalPresence value={editor}>{(activeEditor) => <GitlabDialog title="编辑项目同步" subtitle={activeEditor.project.path} busy={busy} error={error} close={() => void requestCloseEditor()} drawer>{editorContent}</GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'permissions'}>{() => <GitlabDialog title="权限与连接恢复" busy={busy} error={error} close={closePanel}>
       <p className="text-my-sm text-my-secondary">{snapshot.permission?.evidence ?? '尚未验证连接权限。'}</p>
       {snapshot.permission && <dl className="grid grid-cols-2 gap-2 text-my-sm"><dt>读取</dt><dd>{snapshot.permission.read}</dd><dt>写入</dt><dd>{snapshot.permission.write}</dd><dt>Webhook</dt><dd>{snapshot.permission.hooks}</dd></dl>}
       <Button size="sm" disabled={disabled} onClick={() => void perform(() => api.inspect({ ...context, ...(binding ? { projectId: binding.project.id } : {}) }))}>重新验证权限</Button>
@@ -325,26 +325,26 @@ function GitlabWorkspace({ api, context: ownerContext, refresh: refreshConnectio
         {authorizing && <div role="status" className="flex flex-wrap items-center gap-3 text-my-sm"><span>等待浏览器完成授权</span><Button size="sm" onClick={() => { const requestId = authorization.current; if (requestId) void api.cancelAuthorization({ requestId }).catch(() => {}) }}>取消授权</Button></div>}
       </div>
       <GitlabDisclosure label="验证详情"><p>{snapshot.permission?.scopes.join('、') || '未返回授权范围'}</p>{snapshot.permission && <p>{new Date(snapshot.permission.checkedAt).toLocaleString()}</p>}</GitlabDisclosure>
-    </GitlabDialog>}
+    </GitlabDialog>}</ModalPresence>
     {authorizing && panel !== 'permissions' && <div role="status" className="flex items-center justify-between gap-3 rounded-my-base border border-my-line p-3 text-my-sm"><span>等待浏览器完成授权</span><Button size="sm" onClick={() => { const requestId = authorization.current; if (requestId) void api.cancelAuthorization({ requestId }).catch(() => {}) }}>取消授权</Button></div>}
-    {panel === 'binding' && binding && <GitlabDialog title="同步详情" subtitle={binding.project.path} busy={busy} error={error} close={closePanel}>
-      <p className="text-my-sm">{planStates[binding.plan.state]} · {binding.plan.direction === 'inbound' ? 'GitLab → 当前项目' : '双向同步'}</p>
+    <ModalPresence value={panel === 'binding' ? binding : null}>{(activeBinding) => <GitlabDialog title="同步详情" subtitle={activeBinding.project.path} busy={busy} error={error} close={closePanel}>
+      <p className="text-my-sm">{planStates[activeBinding.plan.state]} · {activeBinding.plan.direction === 'inbound' ? 'GitLab → 当前项目' : '双向同步'}</p>
       {!currentBinding && <p role="status" className="text-my-sm text-my-warning-text">连接已更新。请编辑并保存同步以重新确认来源和权限。</p>}
-      <p className="text-my-sm text-my-secondary">上次完整同步：{binding.lastSuccessAt ? new Date(binding.lastSuccessAt).toLocaleString() : '尚未完成'}<br />下次同步：{binding.plan.state === 'paused' ? '已暂停' : new Date(binding.nextPollAt).toLocaleString()}</p>
-      {binding.lastError && <p className="text-my-sm text-my-warning-text">{binding.lastError}</p>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={disabled} onClick={() => openEditor(binding)}>编辑同步</Button><Button size="sm" disabled={disabled || !currentBinding || binding.plan.state === 'paused'} onClick={() => runBinding(binding, 'catchUp')}>立即同步 / 继续分页</Button><Button size="sm" disabled={disabled || !currentBinding} onClick={() => openPanel('import', binding)}>导入已有 Issue</Button></div>
+      <p className="text-my-sm text-my-secondary">上次完整同步：{activeBinding.lastSuccessAt ? new Date(activeBinding.lastSuccessAt).toLocaleString() : '尚未完成'}<br />下次同步：{activeBinding.plan.state === 'paused' ? '已暂停' : new Date(activeBinding.nextPollAt).toLocaleString()}</p>
+      {activeBinding.lastError && <p className="text-my-sm text-my-warning-text">{activeBinding.lastError}</p>}
+      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={disabled} onClick={() => openEditor(activeBinding)}>编辑同步</Button><Button size="sm" disabled={disabled || !currentBinding || activeBinding.plan.state === 'paused'} onClick={() => runBinding(activeBinding, 'catchUp')}>立即同步 / 继续分页</Button><Button size="sm" disabled={disabled || !currentBinding} onClick={() => openPanel('import', activeBinding)}>导入已有 Issue</Button></div>
       <div className="space-y-3 border-t border-my-line pt-4">
         <h4 className="text-my-sm font-medium">Webhook</h4>
-        <p className="text-my-sm text-my-secondary">{binding.hook.state} · {binding.hook.detail}</p>
-        {binding.plan.transport === 'webhook' && <>
+        <p className="text-my-sm text-my-secondary">{activeBinding.hook.state} · {activeBinding.hook.detail}</p>
+        {activeBinding.plan.transport === 'webhook' && <>
           <p className="text-my-xs text-my-tertiary">此操作会在 GitLab 项目中注册或恢复 Webhook。</p>
-          <Button size="sm" disabled={disabled || !currentBinding || !snapshot.receiverAvailable || binding.hook.state === 'unknown'} onClick={() => runBinding(binding, 'recoverHook')}>确认注册 / 恢复 Webhook</Button>
+          <Button size="sm" disabled={disabled || !currentBinding || !snapshot.receiverAvailable || activeBinding.hook.state === 'unknown'} onClick={() => runBinding(activeBinding, 'recoverHook')}>确认注册 / 恢复 Webhook</Button>
           {!snapshot.receiverAvailable && <p role="status" className="text-my-xs text-my-warning-text">接收端不可用，可编辑为定时同步。</p>}
         </>}
       </div>
-      <GitlabDisclosure label="来源与版本详情" className="break-words"><p>实例：{binding.plan.source.instanceId}<br />项目：{binding.project.id}<br />绑定修订：{binding.plan.source.bindingRevision}<br />连接修订：{binding.plan.source.connectionRevision}<br />目标：{context.expectedRoot}</p></GitlabDisclosure>
-    </GitlabDialog>}
-    {panel === 'import' && <GitlabDialog title="导入已有 Issue" subtitle={importSubmission?.projectPath ?? binding?.project.path} busy={busy} error={error} close={closePanel}>
+      <GitlabDisclosure label="来源与版本详情" className="break-words"><p>实例：{activeBinding.plan.source.instanceId}<br />项目：{activeBinding.project.id}<br />绑定修订：{activeBinding.plan.source.bindingRevision}<br />连接修订：{activeBinding.plan.source.connectionRevision}<br />目标：{context.expectedRoot}</p></GitlabDisclosure>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'import'}>{() => <GitlabDialog title="导入已有 Issue" subtitle={importSubmission?.projectPath ?? binding?.project.path} busy={busy} error={error} close={closePanel}>
       {importSubmission ? importRecovery : <>
         <label className="block space-y-2"><span className="my-item-title">来源项目</span><Select ariaLabel="导入来源项目" className="w-full" value={selected} disabled={disabled} onChange={(value) => { viewRevision.current++; setSelected(value); setPreview(null); setPreviewPage(1) }} options={[{ value: '', label: '选择项目同步' }, ...importBindings.map((b) => ({ value: b.plan.id, label: b.project.path }))]} /></label>
         <Button size="sm" disabled={disabled || !bound || !currentBinding} onClick={() => { if (bound) void perform(() => api.previewImport({ ...bound, page: previewPage, state: 'all' }), setPreview) }}>预览 Issue</Button>
@@ -360,33 +360,33 @@ function GitlabWorkspace({ api, context: ownerContext, refresh: refreshConnectio
           </div>
         </>}
       </>}
-    </GitlabDialog>}
-    {panel === 'history' && <GitlabDialog title="导入与同步记录" busy={busy} error={error} close={closePanel}>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'history'}>{() => <GitlabDialog title="导入与同步记录" busy={busy} error={error} close={closePanel}>
       <IntegrationJobHistory resource={{ state: 'ready', data: historyRows(jobs.items) }} jobActions={(job) => [action('查看详情', () => { setSelectedJob(job); openPanel('job') }), ...jobActions(job)]} pagination={{ hasMore: Boolean(jobs.next), previous: after ? action('返回最新记录', () => setAfter(null)) : undefined, next: jobs.next ? action('更早记录', () => setAfter(jobs.next)) : undefined }} />
-    </GitlabDialog>}
-    {panel === 'job' && job && <GitlabDialog title="作业详情" busy={busy} error={error} close={closePanel}>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'job' ? job : null}>{(activeJob) => <GitlabDialog title="作业详情" busy={busy} error={error} close={closePanel}>
       <Button size="sm" variant="ghost" disabled={disabled} onClick={() => openPanel('history')}><ChevronLeft size={14} />返回记录</Button>
-      <IntegrationJobHistory resource={{ state: 'ready', data: historyRows([job]) }} jobActions={jobActions} />
-      {jobs.failures.filter((failure) => failure.jobId === job.id).map((failure, index) => <p key={`${failure.issueId}:${index}`} className="text-my-sm text-my-warning-text">Issue ID {failure.issueId} · {failure.detail} · {new Date(failure.at).toLocaleString()}</p>)}
+      <IntegrationJobHistory resource={{ state: 'ready', data: historyRows([activeJob]) }} jobActions={jobActions} />
+      {jobs.failures.filter((failure) => failure.jobId === activeJob.id).map((failure, index) => <p key={`${failure.issueId}:${index}`} className="text-my-sm text-my-warning-text">Issue ID {failure.issueId} · {failure.detail} · {new Date(failure.at).toLocaleString()}</p>)}
       {jobs.hasMoreFailures && <p className="text-my-xs text-my-tertiary">当前页只返回部分失败证据，其余记录保留在后台。</p>}
-      <GitlabDisclosure label="原始作业与来源" className="break-words"><p>作业：{job.id}<br />命令：{job.commandId}<br />连接：{job.source.connectionId}<br />实例：{job.source.instanceId}<br />项目：{job.source.remoteProjectId}<br />绑定修订：{job.source.bindingRevision}<br />作业修订：{job.revision}<br />目标：{context.expectedRoot}<br />证据：{job.evidenceRef || '尚无证据引用'}</p></GitlabDisclosure>
-    </GitlabDialog>}
-    {panel === 'issue' && bound && <GitlabDialog title="Issue 与评论" subtitle={binding?.project.path} busy={busy} error={error} close={closePanel}>
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!/^[1-9]\d*$/.test(iid) || !Number.isSafeInteger(Number(iid))) return; setNotePage(1); setDetail(null); void perform(() => api.issueDetail({ ...bound, iid: Number(iid), notesPage: 1 }), setDetail) }}><input className="my-input min-w-0 flex-1" aria-label="Issue IID" placeholder="Issue 编号，例如 42" inputMode="numeric" value={iid} disabled={disabled} onChange={(e) => setIid(e.target.value)} /><Button size="sm" onClick={(event) => event.currentTarget.form?.requestSubmit()} disabled={disabled || !currentBinding}>读取 Issue</Button></form>
-      {detail && <><h4 className="text-my-sm font-medium">#{detail.issue.iid} · {detail.issue.fields.title}</h4><p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{detail.issue.fields.description}</p>{detail.notes.map((note) => <article key={note.id} className="space-y-2 border-t border-my-line pt-3"><p className="text-my-xs text-my-tertiary">用户 {note.authorId}{note.system ? ' · 系统记录' : ''} · {new Date(note.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap break-words text-my-sm">{note.body}</p></article>)}{detail.hasMore && <Button size="sm" disabled={disabled || !currentBinding} onClick={() => void perform(() => api.issueDetail({ ...bound, iid: detail.issue.iid, notesPage: notePage + 1 }), (data) => { setDetail(data); setNotePage((p) => p + 1) })}>下一页评论</Button>}
-        <label className="block space-y-2"><span className="my-item-title">发布评论</span><textarea className="my-input w-full" aria-label="新增 Issue 评论" placeholder="输入要发布到 GitLab 的评论" maxLength={10000} value={comment} disabled={disabled} onChange={(e) => setComment(e.target.value)} /></label><p className="text-my-xs text-my-warning-text">评论将以当前连接的 GitLab 用户发布到远端。</p><Button size="sm" disabled={disabled || !currentBinding || !comment.trim() || binding?.plan.direction !== 'bidirectional' || binding?.plan.state === 'paused' || snapshot.permission?.write !== 'granted'} onClick={() => { const key = `note:${detail.issue.id}:${comment}`; void perform(() => api.addComment({ ...bound, issueId: detail.issue.id, body: comment, commandId: commandFor(key), acknowledgeWrite: true }), () => { setComment(''); setNotice('评论已提交，可在历史记录中查看结果。') }, key) }}>确认发布评论</Button>
+      <GitlabDisclosure label="原始作业与来源" className="break-words"><p>作业：{activeJob.id}<br />命令：{activeJob.commandId}<br />连接：{activeJob.source.connectionId}<br />实例：{activeJob.source.instanceId}<br />项目：{activeJob.source.remoteProjectId}<br />绑定修订：{activeJob.source.bindingRevision}<br />作业修订：{activeJob.revision}<br />目标：{context.expectedRoot}<br />证据：{activeJob.evidenceRef || '尚无证据引用'}</p></GitlabDisclosure>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'issue' ? bound : null}>{(activeBound) => <GitlabDialog title="Issue 与评论" subtitle={binding?.project.path} busy={busy} error={error} close={closePanel}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (!/^[1-9]\d*$/.test(iid) || !Number.isSafeInteger(Number(iid))) return; setNotePage(1); setDetail(null); void perform(() => api.issueDetail({ ...activeBound, iid: Number(iid), notesPage: 1 }), setDetail) }}><input className="my-input min-w-0 flex-1" aria-label="Issue IID" placeholder="Issue 编号，例如 42" inputMode="numeric" value={iid} disabled={disabled} onChange={(e) => setIid(e.target.value)} /><Button size="sm" onClick={(event) => event.currentTarget.form?.requestSubmit()} disabled={disabled || !currentBinding}>读取 Issue</Button></form>
+      {detail && <><h4 className="text-my-sm font-medium">#{detail.issue.iid} · {detail.issue.fields.title}</h4><p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{detail.issue.fields.description}</p>{detail.notes.map((note) => <article key={note.id} className="space-y-2 border-t border-my-line pt-3"><p className="text-my-xs text-my-tertiary">用户 {note.authorId}{note.system ? ' · 系统记录' : ''} · {new Date(note.createdAt).toLocaleString()}</p><p className="whitespace-pre-wrap break-words text-my-sm">{note.body}</p></article>)}{detail.hasMore && <Button size="sm" disabled={disabled || !currentBinding} onClick={() => void perform(() => api.issueDetail({ ...activeBound, iid: detail.issue.iid, notesPage: notePage + 1 }), (data) => { setDetail(data); setNotePage((p) => p + 1) })}>下一页评论</Button>}
+        <label className="block space-y-2"><span className="my-item-title">发布评论</span><textarea className="my-input w-full" aria-label="新增 Issue 评论" placeholder="输入要发布到 GitLab 的评论" maxLength={10000} value={comment} disabled={disabled} onChange={(e) => setComment(e.target.value)} /></label><p className="text-my-xs text-my-warning-text">评论将以当前连接的 GitLab 用户发布到远端。</p><Button size="sm" disabled={disabled || !currentBinding || !comment.trim() || binding?.plan.direction !== 'bidirectional' || binding?.plan.state === 'paused' || snapshot.permission?.write !== 'granted'} onClick={() => { const key = `note:${detail.issue.id}:${comment}`; void perform(() => api.addComment({ ...activeBound, issueId: detail.issue.id, body: comment, commandId: commandFor(key), acknowledgeWrite: true }), () => { setComment(''); setNotice('评论已提交，可在历史记录中查看结果。') }, key) }}>确认发布评论</Button>
         <GitlabDisclosure label="Issue 来源详情"><p>数字 Issue ID：{detail.issue.id} · {detail.issue.fields.state} · {detail.issue.updatedAt}</p></GitlabDisclosure>
       </>}
-    </GitlabDialog>}
-    {panel === 'create' && bound && binding?.plan.direction === 'bidirectional' && <GitlabDialog title="从本地任务创建 Issue" subtitle={binding.project.path} busy={busy} error={error} close={closePanel}>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'create' && bound && binding?.plan.direction === 'bidirectional' ? { bound, binding } : null}>{(activeCreate) => <GitlabDialog title="从本地任务创建 Issue" subtitle={activeCreate.binding.project.path} busy={busy} error={error} close={closePanel}>
       <div className="flex flex-wrap gap-2"><Button size="sm" disabled={disabled} onClick={() => { setLocalPage(1); setLocalSelection(''); void perform(() => api.localTasks({ ...context, page: 1 }), setLocalTasks) }}>读取本地任务</Button>{localTasks.hasMore && <Button size="sm" disabled={disabled} onClick={() => void perform(() => api.localTasks({ ...context, page: localPage + 1 }), (data) => { setLocalPage((p) => p + 1); setLocalTasks(data); setLocalSelection('') })}>下一页任务</Button>}</div>
       <Select ariaLabel="新建 Issue 的本地任务" className="w-full" value={localSelection} disabled={disabled} onChange={setLocalSelection} options={[{ value: '', label: '选择尚无业务来源的本地任务' }, ...localTasks.items.filter((task) => !task.hasSource).map((task) => ({ value: task.taskRef, label: task.title }))]} />
       <p className="text-my-sm text-my-warning-text">所选任务会按当前映射创建为 GitLab Issue，内容将写入远端项目。</p>
-      <Button size="sm" variant="primary" disabled={disabled || !currentBinding || !localSelection || snapshot.permission?.write !== 'granted' || binding.plan.state === 'paused'} onClick={() => { const task = localTasks.items.find((v) => v.taskRef === localSelection); if (!task) return; const key = `create:${binding.plan.id}:${task.taskRef}:${task.revision}`; void perform(() => api.createIssue({ ...bound, taskRef: task.taskRef, localRevision: task.revision, commandId: commandFor(key), acknowledgeWrite: true }), (job) => { setLocalSelection(''); setLocalTasks({ items: [], hasMore: false }); setSelectedJob(job); setPanel('job') }, key) }}>确认创建 GitLab Issue</Button>
-    </GitlabDialog>}
-    {panel === 'conflicts' && <GitlabDialog title="字段冲突" busy={busy} error={error} close={closePanel}>
+      <Button size="sm" variant="primary" disabled={disabled || !currentBinding || !localSelection || snapshot.permission?.write !== 'granted' || activeCreate.binding.plan.state === 'paused'} onClick={() => { const task = localTasks.items.find((v) => v.taskRef === localSelection); if (!task) return; const key = `create:${activeCreate.binding.plan.id}:${task.taskRef}:${task.revision}`; void perform(() => api.createIssue({ ...activeCreate.bound, taskRef: task.taskRef, localRevision: task.revision, commandId: commandFor(key), acknowledgeWrite: true }), (job) => { setLocalSelection(''); setLocalTasks({ items: [], hasMore: false }); setSelectedJob(job); setPanel('job') }, key) }}>确认创建 GitLab Issue</Button>
+    </GitlabDialog>}</ModalPresence>
+    <ModalPresence value={panel === 'conflicts'}>{() => <GitlabDialog title="字段冲突" busy={busy} error={error} close={closePanel}>
       {!snapshot.conflicts.length && <p className="text-my-sm text-my-tertiary">当前没有待处理冲突。</p>}
       {snapshot.conflicts.map((conflict) => { const b = snapshot.bindings.find((v) => v.plan.id === conflict.bindingId); return <article key={conflict.id} className="space-y-3 border-b border-my-line pb-4"><p className="text-my-sm">{b?.project.path} · Issue #{conflict.issue.iid} · {conflict.field}</p><p className="break-words text-my-xs text-my-secondary">本地：{JSON.stringify(conflict.local)}<br />GitLab：{JSON.stringify(conflict.remote)}</p><div className="flex flex-wrap gap-2"><Button size="sm" disabled={disabled || !b} onClick={() => { if (b) void perform(() => api.resolveConflict({ ...context, bindingId: b.plan.id, bindingRevision: b.plan.source.bindingRevision, conflictId: conflict.id, resolution: 'remote' })) }}>采用 GitLab 值</Button>{b?.plan.direction === 'bidirectional' && <Button size="sm" disabled={disabled} onClick={() => void perform(() => api.resolveConflict({ ...context, bindingId: b.plan.id, bindingRevision: b.plan.source.bindingRevision, conflictId: conflict.id, resolution: 'local' }))}>采用本地值（下次同步写回）</Button>}</div></article> })}
-    </GitlabDialog>}
+    </GitlabDialog>}</ModalPresence>
   </>
 }

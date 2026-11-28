@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, ChevronDown, Loader2, PackagePlus, Play, Plus, Ref
 import { hasIpc } from '../api'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
-import { Button, Dropdown, Modal, Tooltip } from '../my/ui'
+import { Button, Dropdown, Modal, ModalPresence, Tooltip } from '../my/ui'
 import { ApplicationConfigDialog } from './ApplicationConfigDialog'
 import { ApplicationList } from './ApplicationList'
 import { closeApplicationEditor, openApplicationEditor, refreshApplications, removeApplication, runApplication, selectApplication, useApplications } from './useApplications'
@@ -25,21 +25,25 @@ function ApplicationDialogs(): JSX.Element | null {
   const editor = state.editor
   const request = useRef(0)
   useEffect(() => { request.current += 1; setError(null); setRemoving(false); return () => { request.current += 1 } }, [editor])
-  if (!editor || !state.root) return null
   const close = (): void => { request.current += 1; setError(null); closeApplicationEditor() }
-  if (editor.kind !== 'remove') return <ApplicationConfigDialog key={`${state.generation}:${editor.kind === 'edit' ? editor.definition.id : 'new'}`} root={state.root} definition={editor.kind === 'edit' ? editor.definition : undefined} npm={editor.kind === 'new' ? editor.npm : undefined} onClose={close} />
-  return <Modal open onClose={close} placement="center" ariaLabel="删除应用配置">
-    <div className="p-5">
-      <h2 className="text-my-lg font-medium text-my-primary">删除应用配置</h2>
-      <p className="mt-3 break-words text-my-sm text-my-secondary">删除“{editor.definition.name}”的本机启动配置？</p>
-      {error && <p role="alert" className="my-application-message mt-3 text-my-danger-text">{error}</p>}
-      <div className="mt-5 flex justify-end gap-2"><Button variant="ghost" onClick={close}>取消</Button><Button variant="danger" disabled={removing} onClick={() => {
-        setRemoving(true)
-        const operation = ++request.current
-        void removeApplication(editor.definition).then((failure) => { if (operation !== request.current) return; if (failure) setError(failure); else close() }).finally(() => { if (operation === request.current) setRemoving(false) })
-      }}>{removing && <Loader2 size={14} className="animate-spin" />}删除</Button></div>
-    </div>
-  </Modal>
+  return <ModalPresence value={editor && state.root ? { editor, root: state.root } : null}>
+    {({ editor: activeEditor, root: activeRoot }) => (
+      activeEditor.kind !== 'remove'
+        ? <ApplicationConfigDialog key={`${state.generation}:${activeEditor.kind === 'edit' ? activeEditor.definition.id : 'new'}`} root={activeRoot} definition={activeEditor.kind === 'edit' ? activeEditor.definition : undefined} npm={activeEditor.kind === 'new' ? activeEditor.npm : undefined} onClose={close} />
+        : <Modal open onClose={close} placement="center" ariaLabel="删除应用配置">
+          <div className="p-5">
+            <h2 className="text-my-lg font-medium text-my-primary">删除应用配置</h2>
+            <p className="mt-3 break-words text-my-sm text-my-secondary">删除“{activeEditor.definition.name}”的本机启动配置？</p>
+            {error && <p role="alert" className="my-application-message mt-3 text-my-danger-text">{error}</p>}
+            <div className="mt-5 flex justify-end gap-2"><Button variant="ghost" onClick={close}>取消</Button><Button variant="danger" disabled={removing} onClick={() => {
+              setRemoving(true)
+              const operation = ++request.current
+              void removeApplication(activeEditor.definition).then((failure) => { if (operation !== request.current) return; if (failure) setError(failure); else close() }).finally(() => { if (operation === request.current) setRemoving(false) })
+            }}>{removing && <Loader2 size={14} className="animate-spin" />}删除</Button></div>
+          </div>
+        </Modal>
+    )}
+  </ModalPresence>
 }
 
 function CloseMenuForEditor({ active, close }: { active: boolean; close: () => void }): null {

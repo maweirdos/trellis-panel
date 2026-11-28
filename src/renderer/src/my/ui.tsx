@@ -830,6 +830,35 @@ function registerModal(root: HTMLElement, layer: ModalLayer): () => void {
   }
 }
 
+const ModalPresenceContext = createContext<boolean | undefined>(undefined)
+
+/** 保留关闭退场动画期间的最后一份非空数据，避免条件卸载打断 Modal 退出过渡。 */
+export function useRetainedValue<T>(value: T | null | undefined): T | undefined {
+  const ref = useRef<T | undefined>(undefined)
+  if (value !== null && value !== undefined) ref.current = value
+  return value ?? ref.current
+}
+
+/** 为条件渲染的独立弹窗子组件托管退场周期，让关闭时平滑播放 closing 动画后再卸载重置表单状态。 */
+export function ModalPresence<T>({
+  value,
+  children
+}: {
+  value: T | null | undefined | false
+  children: (retained: Exclude<T, null | undefined | false>) => ReactNode
+}): JSX.Element | null {
+  const active = value !== null && value !== undefined && value !== false
+  const ref = useRef<Exclude<T, null | undefined | false> | undefined>(undefined)
+  if (active) ref.current = value as Exclude<T, null | undefined | false>
+  const presence = usePresence(active, MOTION_EXIT_MS + 30)
+  if (!presence.mounted || ref.current === undefined) return null
+  return (
+    <ModalPresenceContext.Provider value={active}>
+      {children(ref.current)}
+    </ModalPresenceContext.Provider>
+  )
+}
+
 export function Modal({
   open,
   onClose,
@@ -852,8 +881,10 @@ export function Modal({
 }): JSX.Element | null {
   const escId = useId()
   const parentScope = useContext(OverlayScope)
+  const presenceOpen = useContext(ModalPresenceContext)
+  const effectiveOpen = presenceOpen === undefined ? open : open && presenceOpen
   const interactive = useInteractionActive()
-  const activeOpen = open && interactive
+  const activeOpen = effectiveOpen && interactive
   const presence = usePresence(activeOpen, MOTION_EXIT_MS)
   const anchorRef = useRef<HTMLSpanElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -863,17 +894,17 @@ export function Modal({
   const lastRootRef = useRef<HTMLElement | null>(null)
   if (portalRoot) lastRootRef.current = portalRoot
   const renderedRoot = activeOpen ? portalRoot : lastRootRef.current
-  useEscLayer(open, { kind: 'modal', id: `modal-${escId}`, onClose, retainUntilInactive: true })
+  useEscLayer(effectiveOpen, { kind: 'modal', id: `modal-${escId}`, onClose, retainUntilInactive: true })
 
   useLayoutEffect(() => {
     // Stay inside the owning theme root, but outside page animations, clipping
     // and stacking contexts. React context (including InteractionScope) survives.
-    if (open && interactive) returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setPortalRoot(open && interactive ? anchorRef.current?.closest<HTMLElement>('.my-root') ?? null : null)
-  }, [open, interactive])
+    if (effectiveOpen && interactive) returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPortalRoot(effectiveOpen && interactive ? anchorRef.current?.closest<HTMLElement>('.my-root') ?? null : null)
+  }, [effectiveOpen, interactive])
 
   useLayoutEffect(() => {
-    if (!open || !interactive || !portalRoot) return
+    if (!effectiveOpen || !interactive || !portalRoot) return
     const panel = panelRef.current
     if (!panel) return
     const unregister = registerModal(portalRoot, { panel, id: escId })
@@ -895,7 +926,7 @@ export function Modal({
         (!remaining || ownsOverlay(remaining.panel, previousFocus, remaining.id)) &&
         (ownsOverlay(panel, document.activeElement, escId) || document.activeElement === document.body)) previousFocus.focus({ preventScroll: true })
     }
-  }, [open, interactive, portalRoot, canInteract])
+  }, [effectiveOpen, interactive, portalRoot, canInteract])
 
   return (
     <>

@@ -193,7 +193,7 @@ function MyNextStepsSource({ spaceId, iterationId }: { spaceId?: string; iterati
                   <span
                     key={g.id}
                     className={clsx(
-                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-my-2xs font-medium',
+                      'inline-flex items-center gap-1 rounded-my-base px-1.5 py-0.5 text-my-2xs font-medium',
                       GROUP_CONFIG[g.id].badgeClass
                     )}
                   >
@@ -207,7 +207,7 @@ function MyNextStepsSource({ spaceId, iterationId }: { spaceId?: string; iterati
 
           <div className="flex shrink-0 items-center gap-2">
             {workspaceContext.state === 'offline' && (
-              <span className="rounded bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs text-my-warning-text select-none">
+              <span className="rounded-my-base bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs text-my-warning-text select-none">
                 离线缓存
               </span>
             )}
@@ -254,7 +254,7 @@ function MyNextStepsSource({ spaceId, iterationId }: { spaceId?: string; iterati
                         {item.group && (
                           <span
                             className={clsx(
-                              'shrink-0 select-none rounded px-1.5 py-0.5 text-my-2xs font-medium',
+                              'shrink-0 select-none rounded-my-base px-1.5 py-0.5 text-my-2xs font-medium',
                               GROUP_CONFIG[item.group].badgeClass
                             )}
                           >
@@ -279,7 +279,7 @@ function MyNextStepsSource({ spaceId, iterationId }: { spaceId?: string; iterati
                         </button>
                         {warnings.length > 0 && (
                           <span
-                            className="inline-flex shrink-0 items-center rounded bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs font-medium text-my-warning-text"
+                            className="inline-flex shrink-0 items-center rounded-my-base bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs font-medium text-my-warning-text"
                             title={warnings.join(' · ')}
                           >
                             {warnings[0]}

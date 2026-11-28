@@ -723,7 +723,7 @@ function WorkflowSection({
         <div className="mt-3 grid gap-2 md:grid-cols-4">
           <div className="rounded-my-base border border-my-line bg-my-layer-1 p-3">
             <div className="my-item-title">1 · 任务 Pin</div>
-            <div className="mt-1 text-my-lg font-bold text-my-primary">{totalPins}</div>
+            <div className="mt-1 text-my-lg font-medium tabular-nums text-my-primary">{totalPins}</div>
             <div className="text-my-xs leading-4 text-my-tertiary">task.json 的 workflow 字段（随仓库提交）</div>
           </div>
           <div className="rounded-my-base border border-my-line bg-my-layer-1 p-3">

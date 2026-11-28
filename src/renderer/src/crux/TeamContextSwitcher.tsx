@@ -207,7 +207,7 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
         onOpenChange={(open) => setOrgDialog((prev) => ({ ...prev, open }))}
       />
     )}
-    <Modal open={createSpaceOpen} onClose={() => setCreateSpaceOpen(false)} width={760} ariaLabel="新建空间">
+    <Modal open={createSpaceOpen} placement="center" onClose={() => setCreateSpaceOpen(false)} width={760} ariaLabel="新建空间">
       <SpaceSetupWizard
         mode="create"
         organizationName={orgTitle}
