@@ -1,13 +1,18 @@
 import { SPEECH_MAX_BYTES, SPEECH_MAX_SECONDS } from '@shared/speech'
+import { requestMicrophone } from './browserMicrophones'
 import workletUrl from './pcmWorklet.ts?worker&url'
 
-export async function startPcmCapture(signal: AbortSignal, callbacks: {
-  level(value: number): void
-  limit(): void
-  error(message: string): void
-}): Promise<{ stop(): Promise<ArrayBuffer> }> {
+export async function startPcmCapture(
+  signal: AbortSignal,
+  callbacks: {
+    microphoneId?: string
+    level(value: number): void
+    limit(): void
+    error(message: string): void
+  },
+): Promise<{ stop(): Promise<ArrayBuffer> }> {
   signal.throwIfAborted()
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+  const stream = await requestMicrophone(callbacks.microphoneId ?? '', signal)
   let context: AudioContext | undefined
   let worklet: AudioWorkletNode | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -65,7 +70,9 @@ export async function startPcmCapture(signal: AbortSignal, callbacks: {
   return {
     async stop() {
       signal.throwIfAborted()
-      const stopped = new Promise<void>(resolve => { settle = resolve })
+      const stopped = new Promise<void>((resolve) => {
+        settle = resolve
+      })
       const timeout = AbortSignal.timeout(5_000)
       const abort = (): void => cleanup()
       timeout.addEventListener('abort', abort, { once: true })
@@ -86,6 +93,6 @@ export async function startPcmCapture(signal: AbortSignal, callbacks: {
         cleanup()
         chunks.length = 0
       }
-    }
+    },
   }
 }
