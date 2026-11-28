@@ -9,7 +9,7 @@ import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import { ConversationComposer } from './ConversationComposer'
 import { useComposerSend } from './useComposerSend'
 import type { ConversationModelCatalog } from './useConversationModelCatalog'
-import { isActiveRun, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
+import { canResumeThread, deriveResumableRunId, isActiveRun, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 
 export function sideThreadDraftScope(scopeKey: string, root: string, hostThreadId: string): string {
   return JSON.stringify([scopeKey, root, hostThreadId])
@@ -22,8 +22,8 @@ export function ConversationSideThreadComposer({ root, task, scopeKey, threadId,
   onOpenCitation?: OpenAssistantCitation
 }): JSX.Element {
   const projection = controller.active?.projection
-  const activeRun = projection?.activeRun
-  const running = Boolean(activeRun && isActiveRun(activeRun))
+  const activeRun = projection?.runs.slice().reverse().find(item => item.status !== 'queued' && isActiveRun(item))
+  const running = Boolean(activeRun)
   const selection = projection?.thread.modelSelection
   const instance = catalog.instances.find(item => item.instanceId === selection?.instanceId)
   const descriptor = instance?.read?.status === 'ready' ? instance.read.descriptor : undefined
@@ -43,17 +43,37 @@ export function ConversationSideThreadComposer({ root, task, scopeKey, threadId,
       ?? selection.model,
   } : null)
   const [issue, setIssue] = useState<Extract<ConversationApplyResult, { ok: false }>>()
+  const [resuming, setResuming] = useState(false)
   const settle = (result: ConversationApplyResult): void => setIssue(result.ok ? undefined : result)
+  const resumableRunId = deriveResumableRunId(projection)
+  const hasHeldQueuedRuns = Boolean(projection?.queuePaused && projection.queuedRuns.length > 0)
+  const canResume = canResumeThread(projection, resumableRunId) && !issue?.uncertain && (resumableRunId === null || Boolean(selected))
+  const resumeLabel = resumableRunId !== null ? '继续对话' : '继续排队消息'
+  const handleResume = (): void => {
+    if (!canResume || resuming) return
+    setResuming(true)
+    const operation = resumableRunId !== null && selected
+      ? controller.resume({
+        sourceRunId: resumableRunId,
+        instanceId: selected.instanceId,
+        model: selected.id,
+        options: selected.options,
+      })
+      : controller.resume()
+    void operation.then(settle).finally(() => setResuming(false))
+  }
   return <>
-    {issue && <FeedbackNotice variant="inline" tone={issue.uncertain ? 'warning' : 'error'}
+    {issue && <FeedbackNotice variant="bar" tone={issue.uncertain ? 'warning' : 'error'}
       title={issue.uncertain ? '侧聊操作结果待核对' : '侧聊操作未完成'} description={issue.reason}
-      actions={issue.uncertain && <Button size="sm" variant="ghost" disabled={controller.pendingCommands.has(issue.commandId)}
+      actions={issue.uncertain && <Button size="sm" variant="outline" disabled={controller.pendingCommands.has(issue.commandId)}
         onClick={() => void controller.checkCommand(issue.commandId).then(settle)}>查询回执</Button>} />}
     <ConversationComposer interactive={writable} root={root} send={send} catalog={catalog} model={selected}
       editorRef={editorRef} onOpenCitation={onOpenCitation}
-      onModelChange={send.setModel} lockedInstanceId={selection?.instanceId} running={running}
+      onModelChange={send.setModel} lockedInstanceId={selection?.instanceId} running={running} activeRunId={activeRun?.id ?? null}
       canStop={running && descriptor?.actions.cancel.state !== 'unsupported' && !issue?.uncertain}
       onStop={() => { if (activeRun) void controller.stop(activeRun.id).then(settle) }}
+      canResume={canResume} resuming={resuming} resumeLabel={resumeLabel}
+      onResume={hasHeldQueuedRuns || resumableRunId !== null ? handleResume : undefined}
       queuePaused={Boolean(projection?.queuePaused)} canSteer={canSteer && activeRun?.modelSelection.model === selected?.id} />
   </>
 }

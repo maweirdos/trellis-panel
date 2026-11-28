@@ -1,14 +1,45 @@
-.conversation-right-panel {
-  display: flex;
-  flex: 0 0 min(var(--my-inspector-width-wide), 40%);
+.conversation-right-region {
+  --conversation-right-width: min(var(--my-inspector-width-wide), 40vw);
+  display: grid;
+  flex: none;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
+  grid-template-columns: var(--conversation-right-width);
+  grid-template-rows: minmax(0, 1fr);
+  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-out);
+}
+.conversation-right-region[data-expanded='true'] {
+  --conversation-right-width: min(56vw, 760px);
+}
+.conversation-right-region.is-collapsed {
+  grid-template-columns: 0px;
+}
+
+.conversation-right-panel {
+  display: flex;
+  width: var(--conversation-right-width);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
   border-inline-start: 1px solid var(--my-border-subtle);
   background: var(--my-bg-panel);
-  transition: flex-basis var(--my-motion-normal) var(--my-ease-out);
+  opacity: 1;
+  transition:
+    width var(--my-motion-normal) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
 }
-.conversation-right-panel[data-expanded='true'] {
-  flex: 0 0 min(56%, 760px);
+.conversation-right-region.is-collapsed > .conversation-right-panel {
+  opacity: 0;
+  border-inline-start-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-right-region,
+  .conversation-right-panel {
+    transition: none;
+  }
 }
 
 .conversation-right-surface {
@@ -127,6 +158,12 @@
 
 .conversation-right-body[hidden] {
   display: none;
+}
+
+.conversation-right-body[data-surface-kind='artifact']:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .conversation-project-code-line {

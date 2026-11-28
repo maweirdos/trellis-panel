@@ -1,15 +1,17 @@
 import { Extension, Node, type Editor, type JSONContent } from '@tiptap/core'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { Plugin, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { FileText } from 'lucide-react'
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEventHandler, type RefObject } from 'react'
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEventHandler, type ReactNode, type RefObject } from 'react'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from '../../../shared/conversation/assistantCitationText'
+import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { formatProviderSkillDisplayName } from './inlineSkills'
@@ -17,6 +19,8 @@ import './composer-prompt-editor.css'
 
 const COMPOSER_UNDO_GROUP_DELAY = 1000
 const CLIPBOARD_EDIT_META = 'composerClipboardEdit'
+const SLASH_DECORATION_PLUGIN_KEY = new PluginKey<ComposerSlashStorage>('composerSlashCommand')
+const INLINE_SKILL_RE = /(?<!\S)\$([a-zA-Z0-9][a-zA-Z0-9:_-]{0,127})(?=\s|$)/gu
 
 export interface ComposerPromptSelection {
   readonly start: number
@@ -41,8 +45,10 @@ interface ComposerPromptEditorProps {
   readonly draftKey: string
   readonly value: string
   readonly skills: readonly ConversationDriverSkill[]
+  readonly allowSideChat?: boolean
   readonly disabled: boolean
   readonly placeholder: string
+  readonly placeholderSuffix?: ReactNode
   readonly describedBy?: string
   readonly invalid?: boolean
   readonly suggestionListId?: string
@@ -157,11 +163,11 @@ const ComposerCitationExtension = Node.create({
 
 function ComposerFileNodeView({ node }: NodeViewProps) {
   const links = useContext(ChatProjectFileLinks)
-  const file = links && resolveChatProjectFile(node.attrs.href, links.root)
+  const file = links?.root ? resolveChatProjectFile(node.attrs.href, links.root) : null
   const label = <><FileText size={14} aria-hidden="true" /><span data-slot="context-chip-label">{node.attrs.label}</span></>
   return <NodeViewWrapper as="span" contentEditable={false} data-slot="context-chip" data-kind="file">
-    {links && file ? <button className="conversation-composer-file-chip" type="button" title={file.path}
-      onMouseDown={event => event.preventDefault()} onClick={() => links.open(file)}>{label}</button>
+    {links?.open && file ? <button className="conversation-composer-file-chip" type="button" title={file.path}
+      onMouseDown={event => event.preventDefault()} onClick={() => links.open?.(file)}>{label}</button>
       : <span className="conversation-composer-file-chip">{label}</span>}
   </NodeViewWrapper>
 }
@@ -178,6 +184,90 @@ const ComposerFileExtension = Node.create({
   renderHTML({ node }) { return ['span', { contenteditable: 'false' }, node.attrs.source] },
   renderText({ node }) { return node.attrs.source },
   addNodeView() { return ReactNodeViewRenderer(ComposerFileNodeView) },
+})
+
+interface ComposerSlashStorage {
+  allowSideChat: boolean
+  skillNames: Set<string>
+}
+
+function buildComposerCommandDecorations(
+  doc: ProseMirrorNode,
+  storage: ComposerSlashStorage,
+): DecorationSet {
+  const decorations: Decoration[] = []
+  let foundFirstContentLine = false
+
+  doc.forEach((paragraph, blockOffset) => {
+    if (!foundFirstContentLine) {
+      let hasNonTextChild = false
+      let leadingText = ''
+      for (let index = 0; index < paragraph.childCount; index++) {
+        const child = paragraph.child(index)
+        if (!child.isText) {
+          hasNonTextChild = true
+          break
+        }
+        leadingText += child.text ?? ''
+      }
+      if (hasNonTextChild || leadingText.trim().length > 0) {
+        foundFirstContentLine = true
+        if (leadingText) {
+          const command = parseLeadingSlashCommand(leadingText, {
+            allowSideChat: storage.allowSideChat,
+          })
+          if (command) {
+            const lineStart = blockOffset + 1
+            decorations.push(Decoration.inline(lineStart + command.start, lineStart + command.end, {
+              class: 'composer-slash-command',
+              'data-command-kind': command.kind,
+              'data-command-icon': command.icon,
+              title: command.description,
+            }))
+          }
+        }
+      }
+    }
+
+    if (storage.skillNames.size === 0) return
+    paragraph.forEach((child, childOffset) => {
+      if (!child.isText || !child.text) return
+      const textStart = blockOffset + 1 + childOffset
+      for (const match of child.text.matchAll(INLINE_SKILL_RE)) {
+        if (!storage.skillNames.has(match[1])) continue
+        const from = textStart + match.index
+        decorations.push(Decoration.inline(from, from + match[0].length, {
+          class: 'composer-inline-skill',
+          'data-slot': 'context-chip',
+          'data-kind': 'skill',
+        }))
+      }
+    })
+  })
+
+  return decorations.length ? DecorationSet.create(doc, decorations) : DecorationSet.empty
+}
+
+const ComposerSlashCommandExtension = Extension.create({
+  name: 'composerSlashCommand',
+  addProseMirrorPlugins() {
+    return [new Plugin<ComposerSlashStorage>({
+      key: SLASH_DECORATION_PLUGIN_KEY,
+      state: {
+        init: () => ({ allowSideChat: false, skillNames: new Set<string>() }),
+        apply(transaction, previous) {
+          const next = transaction.getMeta(SLASH_DECORATION_PLUGIN_KEY) as ComposerSlashStorage | undefined
+          return next ?? previous
+        },
+      },
+      props: {
+        decorations(state) {
+          const config = SLASH_DECORATION_PLUGIN_KEY.getState(state)
+          return config ? buildComposerCommandDecorations(state.doc, config) : DecorationSet.empty
+        },
+      },
+    })]
+  },
 })
 
 const PLAIN_TEXT_EXTENSIONS = [
@@ -202,6 +292,7 @@ const PLAIN_TEXT_EXTENSIONS = [
     strike: false,
   }),
   ComposerUndoGroupingExtension,
+  ComposerSlashCommandExtension,
   ComposerSkillExtension,
   ComposerCitationExtension,
   ComposerFileExtension,
@@ -357,6 +448,22 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
         return value.slice(pmToSource(runs, view.state.selection.from), pmToSource(runs, view.state.selection.to))
       },
     },
+    onCreate: ({ editor: created }) => {
+      if (created.isDestroyed) return
+      applying.current = true
+      try {
+        created.view.dispatch(
+          created.state.tr
+            .setMeta(SLASH_DECORATION_PLUGIN_KEY, {
+              allowSideChat: Boolean(latest.current.allowSideChat),
+              skillNames: new Set(latest.current.skills.map(skill => skill.name)),
+            } satisfies ComposerSlashStorage)
+            .setMeta('addToHistory', false),
+        )
+      } finally {
+        applying.current = false
+      }
+    },
     onUpdate: ({ editor: updated }) => {
       if (!applying.current) latest.current.onChange(readSnapshot(updated), true)
     },
@@ -375,6 +482,23 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   useLayoutEffect(() => {
     if (editor && editor.isEditable === props.disabled) editor.setEditable(!props.disabled, false)
   }, [editor, props.disabled])
+
+  useLayoutEffect(() => {
+    if (!editor || !editor.isInitialized || editor.isDestroyed) return
+    applying.current = true
+    try {
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta(SLASH_DECORATION_PLUGIN_KEY, {
+            allowSideChat: Boolean(props.allowSideChat),
+            skillNames: new Set(props.skills.map(skill => skill.name)),
+          } satisfies ComposerSlashStorage)
+          .setMeta('addToHistory', false),
+      )
+    } finally {
+      applying.current = false
+    }
+  }, [editor, props.allowSideChat, props.skills])
 
   useLayoutEffect(() => {
     if (!editor) return
@@ -429,7 +553,12 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
     <CitationSourceContext.Provider value={props.onOpenCitation}>
       <div ref={props.anchorRef} className="conversation-composer-prompt">
         <EditorContent editor={editor} className="conversation-composer-editor" onPasteCapture={props.onPaste} />
-        {!props.value && <div className="conversation-composer-placeholder" aria-hidden="true">{props.placeholder}</div>}
+        {!props.value && (
+          <div className="conversation-composer-placeholder" aria-hidden="true">
+            <span>{props.placeholder}</span>
+            {props.placeholderSuffix}
+          </div>
+        )}
       </div>
     </CitationSourceContext.Provider>
   )

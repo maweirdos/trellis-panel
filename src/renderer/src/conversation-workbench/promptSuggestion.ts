@@ -36,12 +36,9 @@ export function deriveNextPromptSuggestion(input: DerivePromptSuggestionInput): 
 
   const key = `${threadId}:${latestSettled.id}:${latestSettled.status}`
 
+  // 最近一轮报错时上方已有专属恢复提示卡片，避免在输入框中给出无关的通用修复占位提示。
   if (latestSettled.status === 'failed') {
-    return {
-      key,
-      text: '定位上述报错根因并直接修复。',
-      reason: '上次执行出错',
-    }
+    return null
   }
   if (latestSettled.status === 'interrupted' || latestSettled.status === 'cancelled') {
     return {

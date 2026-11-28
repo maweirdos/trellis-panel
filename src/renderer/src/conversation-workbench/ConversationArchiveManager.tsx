@@ -126,7 +126,7 @@ export function ConversationArchiveManager({ open, onClose }: { open: boolean; o
   if (!open) return null
   const reading = Boolean(selected && selected.root === root)
   const waiting = pending.current?.root === root ? pending.current : undefined
-  return <Modal open={open} onClose={onClose} ariaLabel="归档会话" width={760}>
+  return <Modal open={open} placement="center" onClose={onClose} ariaLabel="归档会话" width={760}>
     <section className="space-y-3 p-4">
       <header className="flex items-center gap-2">
         {reading && <Button variant="ghost" size="sm" aria-label="返回归档列表" onClick={() => setSelected(undefined)}><ArrowLeft size={16} /></Button>}
@@ -142,8 +142,8 @@ export function ConversationArchiveManager({ open, onClose }: { open: boolean; o
         </div>
         <SearchInput value={query} onChange={value => setQuery(value.slice(0, 160))} size="sm" placeholder="搜索归档" />
       </div>}
-      {issue && <FeedbackNotice variant="inline" title={waiting ? '恢复结果待核对' : '无法读取归档会话'} diagnostic={issue}
-        actions={waiting && !reading && <Button variant="ghost" size="sm" onClick={() => void restore(waiting.threadId)}>查询回执</Button>} />}
+      {issue && <FeedbackNotice variant="bar" tone={waiting ? 'warning' : 'error'} title={waiting ? '恢复结果待核对' : '无法读取归档会话'} description={issue}
+        actions={waiting && !reading && <Button variant="outline" size="sm" onClick={() => void restore(waiting.threadId)}>查询回执</Button>} />}
       <div className="my-scrollbar max-h-[55vh] overflow-y-auto" aria-busy={reading ? !snapshot && !issue : !threads && !issue}>
         {reading ? <>
           {snapshot?.historyCursor && <Button size="sm" variant="ghost" disabled={readingEarlier}

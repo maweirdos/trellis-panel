@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutE
 import { LegendList, type LegendListRef } from '@legendapp/list/react'
 import { flushSync } from 'react-dom'
 import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, Info, ListChecks, LoaderCircle, RotateCw } from 'lucide-react'
-import { Button } from '../my/ui'
+import { Button, DisclosureGrid } from '../my/ui'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
@@ -50,6 +50,47 @@ const PLAN_STATUS = {
   running: WORK_STATUS.running,
   completed: WORK_STATUS.done,
 } as const
+
+function TimelinePlanDisclosure({
+  label,
+  explanation,
+  steps,
+}: {
+  label: string
+  explanation?: string
+  steps: readonly { readonly id: string; readonly text: string; readonly status: keyof typeof PLAN_STATUS }[]
+}): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="conversation-timeline-plan" data-open={open ? 'true' : undefined}>
+      <button
+        type="button"
+        data-disclosure-trigger=""
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="conversation-timeline-plan-trigger my-item-title text-left"
+      >
+        <ListChecks size={14} aria-hidden="true" />
+        <span>{label}</span>
+        <ChevronRight className="conversation-timeline-plan-arrow" size={13} aria-hidden="true" />
+      </button>
+      <DisclosureGrid open={open}>
+        <div className="conversation-timeline-plan-content">
+          {explanation && <p className="my-item-description">{explanation}</p>}
+          <ol className="conversation-timeline-plan-steps">
+            {steps.map((step) => {
+              const { label: statusLabel, icon: Icon } = PLAN_STATUS[step.status]
+              return <li key={step.id}>
+                <Icon size={14} aria-hidden="true" className={step.status === 'running' ? 'animate-spin' : undefined} />
+                <span className="sr-only">{statusLabel}，</span>{step.text}
+              </li>
+            })}
+          </ol>
+        </div>
+      </DisclosureGrid>
+    </div>
+  )
+}
 
 export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly threadId: string
@@ -806,25 +847,11 @@ function ConversationRow({
     const completedSteps = item.steps.filter(step => step.status === 'completed').length
     const planLabel = item.steps.length > 0 ? `任务 ${completedSteps}/${item.steps.length}` : '计划'
     return (
-      <details className="conversation-timeline-plan">
-        <summary className="my-item-title">
-          <ListChecks size={14} aria-hidden="true" />
-          <span>{planLabel}</span>
-          <ChevronRight className="conversation-timeline-plan-arrow" size={13} aria-hidden="true" />
-        </summary>
-        <div className="conversation-timeline-plan-content">
-          {item.explanation && <p className="my-item-description">{item.explanation}</p>}
-          <ol className="conversation-timeline-plan-steps">
-            {item.steps.map((step) => {
-              const { label, icon: Icon } = PLAN_STATUS[step.status]
-              return <li key={step.id}>
-                <Icon size={14} aria-hidden="true" className={step.status === 'running' ? 'animate-spin' : undefined} />
-                <span className="sr-only">{label}，</span>{step.text}
-              </li>
-            })}
-          </ol>
-        </div>
-      </details>
+      <TimelinePlanDisclosure
+        label={planLabel}
+        explanation={item.explanation}
+        steps={item.steps}
+      />
     )
   }
   if (row.message.role === 'user') {

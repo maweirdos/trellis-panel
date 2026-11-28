@@ -1,9 +1,10 @@
 import { Autocomplete } from '@base-ui/react/autocomplete'
-import { Tooltip } from '@base-ui/react/tooltip'
 import { Blocks, FileText, Folder, MessagesSquare, Package, Paperclip, Settings, UserRound, type LucideIcon } from 'lucide-react'
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react'
 import type { ConversationDriverSkillSource } from '../../../shared/conversation/driverCatalog'
+import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { ComposerCommandMenuLayer } from './ComposerCommandMenuLayer'
+import { resolveSlashMenuCommandIcon } from './SlashCommandChip'
 import type { ComposerMenuItem, ComposerTrigger } from './useComposerMenuItems'
 import './conversation-composer-menu.css'
 
@@ -41,6 +42,36 @@ const EMPTY_STATE_BY_TRIGGER: Record<TriggerKind, string> = {
   path: '没有匹配的来源。',
   'slash-command': '没有匹配的命令。',
   skill: '没有找到技能。输入 / 可浏览可用命令。',
+}
+
+type CommandGroupKey = 'artifacts' | 'actions' | 'skills' | 'files' | 'threads' | 'attach'
+
+const GROUP_TITLE: Record<CommandGroupKey, string> = {
+  artifacts: '交互产物',
+  actions: '对话操作',
+  skills: '技能',
+  files: '工程文件',
+  threads: '引用会话',
+  attach: '附件',
+}
+
+function groupKeyOf(item: ComposerMenuItem): CommandGroupKey {
+  if (item.type === 'artifacts') return 'artifacts'
+  if (item.type === 'model' || item.type === 'side') return 'actions'
+  if (item.type === 'skill') return 'skills'
+  if (item.type === 'file') return 'files'
+  if (item.type === 'thread') return 'threads'
+  return 'attach'
+}
+
+function iconToneOf(item: ComposerMenuItem): string | undefined {
+  if (item.type === 'artifacts') {
+    const parsed = parseLeadingSlashCommand(item.commandText)
+    return parsed?.icon ?? 'artifacts'
+  }
+  if (item.type === 'side') return 'side'
+  if (item.type === 'skill') return 'skill'
+  return undefined
 }
 
 export function composerSuggestionOptionId(listId: string, itemId: string): string {
@@ -87,7 +118,24 @@ const ComposerMenuList = memo(function ComposerMenuList({
   id, items, activeIndex, triggerKind, onHighlight, onSelect, children,
 }: ComposerMenuListProps) {
   const listRef = useRef<HTMLDivElement>(null)
-  const activeItemId = items[activeIndex]?.id
+  const activeItem = items[activeIndex]
+  const activeItemId = activeItem?.id
+
+  const sections = useMemo(() => {
+    const grouped: Array<{ key: CommandGroupKey; title: string; entries: Array<{ item: ComposerMenuItem; index: number }> }> = []
+    items.forEach((item, index) => {
+      const key = groupKeyOf(item)
+      const last = grouped[grouped.length - 1]
+      if (last && last.key === key) {
+        last.entries.push({ item, index })
+      } else {
+        grouped.push({ key, title: GROUP_TITLE[key], entries: [{ item, index }] })
+      }
+    })
+    return grouped
+  }, [items])
+
+  const showGroupHeaders = sections.length > 1 || triggerKind === 'slash-command'
 
   useLayoutEffect(() => {
     if (!activeItemId) return
@@ -98,32 +146,63 @@ const ComposerMenuList = memo(function ComposerMenuList({
     if (!list || !option) return
     const viewport = list.getBoundingClientRect()
     const row = option.getBoundingClientRect()
-    if (row.top < viewport.top) list.scrollTop += row.top - viewport.top
-    else if (row.bottom > viewport.bottom) list.scrollTop += row.bottom - viewport.bottom
+    if (row.top < viewport.top + 8) list.scrollTop += row.top - viewport.top - 8
+    else if (row.bottom > viewport.bottom - 8) list.scrollTop += row.bottom - viewport.bottom + 8
   }, [activeItemId, items])
 
+  const activeDescription = activeItem?.description?.trim()
+
   return (
-    <div ref={listRef} data-composer-banner-surface="attached" data-composer-command-drawer="true">
+    <div ref={listRef} data-composer-banner-surface="floating" data-composer-command-drawer="true">
       {items.length > 0 && (
         <Autocomplete.List data-slot="command-list" id={id}
           aria-label={triggerKind ? LISTBOX_LABEL_BY_TRIGGER[triggerKind] : '输入建议'}
           className="my-scrollbar">
-          <Autocomplete.Group data-slot="command-group">
-            {items.map((item, index) => (
-              <ComposerCommandMenuItem
-                key={item.id}
-                optionId={composerSuggestionOptionId(id, item.id)}
-                item={item}
-                triggerKind={triggerKind}
-                isActive={index === activeIndex}
-                onHighlight={() => onHighlight(index)}
-                onSelect={onSelect}
-              />
-            ))}
-          </Autocomplete.Group>
+          {sections.map((section, sectionIndex) => (
+            <Autocomplete.Group
+              key={`${section.key}-${sectionIndex}`}
+              data-slot="command-group"
+              className="conversation-command-section"
+            >
+              {showGroupHeaders && (
+                <div className="conversation-command-section-header" aria-hidden="true">
+                  {section.title}
+                </div>
+              )}
+              <div className="conversation-command-section-items">
+                {section.entries.map(({ item, index }) => (
+                  <ComposerCommandMenuItem
+                    key={item.id}
+                    optionId={composerSuggestionOptionId(id, item.id)}
+                    item={item}
+                    triggerKind={triggerKind}
+                    isActive={index === activeIndex}
+                    onHighlight={() => onHighlight(index)}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </div>
+            </Autocomplete.Group>
+          ))}
         </Autocomplete.List>
       )}
       {children}
+      {items.length > 0 && (
+        <div className="conversation-command-footer">
+          <div className="conversation-command-footer-preview">
+            {activeDescription ? (
+              <span className="conversation-command-footer-text">{activeDescription}</span>
+            ) : (
+              <span className="conversation-command-footer-text">选择一项插入到输入框</span>
+            )}
+          </div>
+          <div className="conversation-command-footer-keys" aria-hidden="true">
+            <span className="my-kbd">↑↓</span>
+            <span className="my-kbd">↵</span>
+            <span className="my-kbd">Esc</span>
+          </div>
+        </div>
+      )}
     </div>
   )
 })
@@ -136,62 +215,45 @@ function ComposerCommandMenuItem({ optionId, item, triggerKind, isActive, onHigh
   readonly onHighlight: () => void
   readonly onSelect: (item: ComposerMenuItem) => void
 }) {
-  const Icon = item.type === 'thread' ? MessagesSquare : item.type === 'attachment' ? Paperclip
-    : item.type === 'file' ? (item.kind === 'directory' ? Folder : FileText) : null
+  const Icon = item.type === 'thread' ? MessagesSquare
+    : item.type === 'attachment' ? Paperclip
+    : item.type === 'file' ? (item.kind === 'directory' ? Folder : FileText)
+    : resolveSlashMenuCommandIcon(item.type, item.type === 'artifacts' ? item.commandText : undefined)
   const skillSource = item.type === 'skill' ? item.source : undefined
+  const iconTone = iconToneOf(item)
+  const artifactSplitIndex = item.type === 'artifacts' ? item.label.indexOf(' ') : -1
+  const isPrefixedSkill = item.type === 'skill' && item.label.startsWith('/skill:')
+
   return (
     <Autocomplete.Item
       render={<div id={optionId} />}
       value={item.id}
       data-slot="command-item"
       data-composer-item-id={item.id}
+      data-icon-tone={iconTone}
       data-active={isActive || undefined}
       aria-selected={isActive}
       onMouseMove={() => { if (!isActive) onHighlight() }}
       onMouseDown={event => event.preventDefault()}
       onClick={() => onSelect(item)}
     >
-      {Icon && <Icon aria-hidden="true" />}
+      <span className="conversation-command-icon-tile" aria-hidden="true">
+        {Icon && <Icon size={14} strokeWidth={1.85} aria-hidden="true" />}
+      </span>
       <span className="conversation-command-item-copy">
-        <span className="conversation-command-label" title={item.label}>
-          {item.type === 'skill' && item.label.startsWith('/skill:')
-            ? <><span>/skill:</span>{item.label.slice('/skill:'.length)}</>
-            : item.label}
+        <span className="conversation-command-label">
+          {isPrefixedSkill
+            ? <><span className="conversation-command-prefix">/skill:</span>{item.label.slice('/skill:'.length)}</>
+            : artifactSplitIndex > 0
+              ? <>{item.label.slice(0, artifactSplitIndex)}<span className="conversation-command-label-arg">{item.label.slice(artifactSplitIndex + 1)}</span></>
+              : item.label}
         </span>
-        <ComposerCommandDescription text={item.description} active={isActive} />
+        {item.description && (
+          <span className="conversation-command-description">{item.description}</span>
+        )}
         {skillSource && <SkillSourceBadge source={skillSource} showSkillSuffix={triggerKind === 'skill'} />}
       </span>
     </Autocomplete.Item>
-  )
-}
-
-function ComposerCommandDescription({ text, active }: { readonly text?: string; readonly active: boolean }) {
-  const descriptionRef = useRef<HTMLSpanElement>(null)
-  const [truncated, setTruncated] = useState(false)
-  useLayoutEffect(() => {
-    const description = descriptionRef.current
-    if (!active || !description) {
-      setTruncated(false)
-      return
-    }
-    const measure = () => setTruncated(description.scrollWidth > description.clientWidth)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(description)
-    return () => observer.disconnect()
-  }, [active, text])
-  const portalRoot = descriptionRef.current?.closest<HTMLElement>('.my-root')
-  return (
-    <Tooltip.Root open={active && truncated && Boolean(portalRoot)}>
-      <Tooltip.Trigger tabIndex={-1} render={<span ref={descriptionRef} className="conversation-command-description" />}>
-        {text}
-      </Tooltip.Trigger>
-      {portalRoot && <Tooltip.Portal container={portalRoot}>
-        <Tooltip.Positioner side="top" sideOffset={4} className="conversation-command-tooltip-positioner">
-          <Tooltip.Popup className="my-tooltip conversation-command-tooltip">{text}</Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>}
-    </Tooltip.Root>
   )
 }
 
@@ -209,7 +271,7 @@ function SkillSourceBadge({ source, showSkillSuffix }: {
 }) {
   const { icon: Icon, label } = SKILL_SOURCE_LABELS[source]
   return <span className="my-chip conversation-command-skill-source">
-    <Icon size={12} aria-hidden="true" />
+    <Icon size={11} aria-hidden="true" />
     {showSkillSuffix ? `${label}技能` : label}
   </span>
 }

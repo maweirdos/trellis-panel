@@ -62,8 +62,12 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
 
   if (root) return <><ThreadRouteView root={root} source="work" target={taskThread} embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
   if (!hasIpc) return <><EmptyState title="请在 Crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
-  if (issue) return <><FeedbackNotice variant="inline" title="无法打开 Work 对话" diagnostic={issue}
-    actions={<Button size="sm" variant="ghost" onClick={() => setRetry(value => value + 1)}>重新打开</Button>} /><StartupContentCommit active={active} /></>
+  if (issue) return <><section className="flex h-full min-h-0 flex-col items-center justify-center p-6">
+    <div className="w-full max-w-2xl">
+      <FeedbackNotice variant="bar" title="无法打开 Work 对话" description={issue}
+        actions={<Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>重新打开</Button>} />
+    </div>
+  </section><StartupContentCommit active={active} /></>
   return <PageLoading />
 }
 
@@ -96,7 +100,9 @@ function CodeProjectPrompt(): JSX.Element {
         使用托管默认目录
       </Button>
     </div>
-    {(issue || openError) && <FeedbackNotice variant="inline" title="工程打开失败" diagnostic={issue || openError || undefined} />}
+    {(issue || openError) && <div className="w-full max-w-xl">
+      <FeedbackNotice variant="bar" title="工程打开失败" description={issue || openError || undefined} />
+    </div>}
   </section>
 }
 

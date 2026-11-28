@@ -1,11 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { Paperclip, ShieldAlert, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { ArrowRight, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
 import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
 import { Button } from '../my/ui'
 import type { ConversationApplyResult, ConversationThreadController } from './useConversationThread'
+
+function splitChoiceLabel(raw: string): { readonly text: string; readonly recommended: boolean } {
+  const match = raw.match(/^(.*?)\s*[（(]\s*(?:recommended|推荐)\s*[)）]\s*$/i)
+  if (!match || !match[1].trim()) return { text: raw, recommended: false }
+  return { text: match[1].trim(), recommended: true }
+}
 
 export interface ConversationRuntimeRequestsProps {
   readonly controller: ConversationThreadController
@@ -19,10 +25,6 @@ export interface ConversationRuntimeRequestsProps {
 
 type CommandFailure = Extract<ConversationApplyResult, { ok: false }>
 
-/**
- * The daemon rejects any decision the original request did not offer, so only
- * `payload.options` is rendered. A request without options has no answer here.
- */
 const PRIMARY_DECISIONS: readonly string[] = ['decline', 'accept']
 
 export function ConversationRuntimeRequests(props: ConversationRuntimeRequestsProps): JSX.Element {
@@ -93,25 +95,44 @@ function ScopedRuntimeRequests({
 
   const responseDisabled = disabled || (activeKey !== undefined &&
     (responding.has(activeKey) || failures.get(activeKey)?.uncertain === true))
+  const isApproval = active?.payload.kind === 'approval'
 
   return (
-    <section className="conversation-request" aria-labelledby={headingId}>
-      <h2 id={headingId} className="my-item-title">
-        <ShieldAlert size={14} aria-hidden="true" />
-        {active?.payload.kind === 'approval' ? '等待你的批准'
-          : active ? '模型需要你的回答' : '请求结果待核对'}
-      </h2>
-      {pending.length > 1 && (
-        <p className="my-item-description conversation-request-count">还有 {pending.length - 1} 个请求</p>
-      )}
-      {active && (active.payload.kind === 'approval' ? (
-        <ApprovalRequest request={active} disabled={responseDisabled} onRespond={respond} />
+    <section
+      className="conversation-request"
+      data-request-kind={isApproval ? 'approval' : 'user-input'}
+      data-response-mode={active?.payload.kind === 'user-input' ? (active.payload.responseMode ?? 'live') : undefined}
+      aria-labelledby={headingId}
+    >
+      {active ? (
+        active.payload.kind === 'approval' ? (
+          <ApprovalRequest
+            headingId={headingId}
+            request={active}
+            pendingCount={pending.length}
+            disabled={responseDisabled}
+            onRespond={respond}
+          />
+        ) : (
+          <UserInputRequest
+            key={activeKey}
+            headingId={headingId}
+            request={active}
+            pendingCount={pending.length}
+            disabled={responseDisabled}
+            onRespond={respond}
+            cwd={cwd}
+            threadId={threadId}
+            task={task}
+          />
+        )
       ) : (
-        <UserInputRequest key={activeKey} request={active} disabled={responseDisabled} onRespond={respond}
-          cwd={cwd} threadId={threadId} task={task} />
-      ))}
+        <div className="conversation-request-header">
+          <span id={headingId} className="conversation-request-eyebrow">请求结果待核对</span>
+        </div>
+      )}
       {failuresToShow.map(([key, failure]) => (
-        <div key={key} className="conversation-request-actions">
+        <div key={key} className="conversation-request-footer-note">
           <p className="conversation-request-failure" role="status">
             {failure.uncertain ? '提交结果待核对。' : failure.reason}
           </p>
@@ -132,11 +153,15 @@ function requestKey(request: ConversationRuntimeRequest): string {
 }
 
 function ApprovalRequest({
+  headingId,
   request,
+  pendingCount,
   disabled,
   onRespond,
 }: {
+  readonly headingId: string
   readonly request: ConversationRuntimeRequest
+  readonly pendingCount: number
   readonly disabled: boolean
   readonly onRespond: (
     request: ConversationRuntimeRequest,
@@ -149,26 +174,33 @@ function ApprovalRequest({
   const primary = options.filter((option) => (PRIMARY_DECISIONS as readonly string[]).includes(option.decision))
   const more = options.filter((option) => !(PRIMARY_DECISIONS as readonly string[]).includes(option.decision))
   return (
-    <div className="conversation-request-body" role="group" aria-label={payload.title}>
-      {payload.title && <p className="conversation-request-title">{payload.title}</p>}
+    <div className="conversation-request-card" role="group" aria-label={payload.title}>
+      <div className="conversation-request-header">
+        <span className="conversation-request-eyebrow">
+          <ShieldAlert size={14} className="conversation-request-approval-icon" aria-hidden="true" />
+          <span id={headingId}>等待批准</span>
+        </span>
+        {pendingCount > 1 && <span className="conversation-request-count">+{pendingCount - 1}</span>}
+      </div>
+      {payload.title && <p className="conversation-request-prompt">{payload.title}</p>}
       {payload.details && <pre className="conversation-request-detail my-scrollbar">{payload.details}</pre>}
       <div className="conversation-request-actions">
-        {primary.map((option) => (
+        {more.map((option) => (
           <Button
             key={option.decision}
             size="sm"
-            variant={option.decision === 'accept' ? 'primary' : 'outline'}
+            variant="ghost"
             disabled={disabled}
             onClick={() => void onRespond(request, { decision: option.decision })}
           >
             {option.label}
           </Button>
         ))}
-        {more.map((option) => (
+        {primary.map((option) => (
           <Button
             key={option.decision}
             size="sm"
-            variant="ghost"
+            variant={option.decision === 'accept' ? 'primary' : 'outline'}
             disabled={disabled}
             onClick={() => void onRespond(request, { decision: option.decision })}
           >
@@ -181,14 +213,18 @@ function ApprovalRequest({
 }
 
 function UserInputRequest({
+  headingId,
   request,
+  pendingCount,
   disabled,
   onRespond,
   cwd,
   threadId,
   task,
 }: {
+  readonly headingId: string
   readonly request: ConversationRuntimeRequest
+  readonly pendingCount: number
   readonly disabled: boolean
   readonly cwd: string
   readonly threadId: string
@@ -200,13 +236,27 @@ function UserInputRequest({
 }): JSX.Element {
   const payload = request.payload
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({})
+  const [customByQuestion, setCustomByQuestion] = useState<Record<string, string>>({})
   const [position, setPosition] = useState(0)
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1)
+  const [collapsed, setCollapsed] = useState(false)
   const formId = useId()
   const [filesByQuestion, setFilesByQuestion] = useState<ReadonlyMap<string, readonly StagedConversationAttachment[]>>(new Map())
   const [attachmentError, setAttachmentError] = useState('')
   const [loadingFiles, setLoadingFiles] = useState(false)
   const editingFiles = useRef(false)
   const [busyFiles, setBusyFiles] = useState(false)
+  const advanceTimerRef = useRef<number | null>(null)
+
+  const clearAdvanceTimer = useCallback((): void => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current)
+      advanceTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearAdvanceTimer, [clearAdvanceTimer])
+
   const targets = useMemo(() => payload.kind === 'user-input'
     ? new Map(payload.questions.flatMap((question, index) => question.acceptsTextAttachments && !question.choices?.length
       ? [[question.id, { cwd, threadId, requestId: request.requestId, generation: request.generation,
@@ -227,6 +277,92 @@ function UserInputRequest({
       .finally(() => { if (current) setLoadingFiles(false) })
     return () => { current = false }
   }, [targets])
+
+  const questions = payload.kind === 'user-input' ? payload.questions : []
+  const question = questions[position]
+  const canAdvance = position < questions.length - 1
+  const attachmentQuestion = [...filesByQuestion].find(([, items]) => items.length > 0)
+  const attachmentTarget = attachmentQuestion && targets.get(attachmentQuestion[0])
+
+  useEffect(() => {
+    setHighlightedIndex(-1)
+  }, [position])
+
+  const submitWith = useCallback((nextAnswers: Record<string, string | string[]>, nextCustom: Record<string, string>): void => {
+    if (disabled || loadingFiles || editingFiles.current || !question) return
+    const merged: Record<string, string | string[]> = { ...nextAnswers }
+    for (const item of questions) {
+      const custom = nextCustom[item.id]?.trim()
+      if (custom) merged[item.id] = custom
+    }
+    const currentValue = merged[question.id]
+    const currentAnswered = Array.isArray(currentValue) ? currentValue.length > 0 : Boolean(currentValue?.trim())
+    if (!currentAnswered) return
+    if (canAdvance) {
+      setPosition((value) => value + 1)
+    } else {
+      void onRespond(request, {
+        answers: merged,
+        ...(attachmentTarget && attachmentQuestion && {
+          draftId: attachmentTarget.draftId, attachmentQuestionId: attachmentQuestion[0],
+          attachmentIds: attachmentQuestion[1].map(file => file.id),
+        }),
+      })
+    }
+  }, [attachmentQuestion, attachmentTarget, canAdvance, disabled, loadingFiles, onRespond, question, questions, request])
+
+  const selectChoice = useCallback((value: string): void => {
+    if (disabled || !question) return
+    clearAdvanceTimer()
+    const nextCustom = { ...customByQuestion, [question.id]: '' }
+    const nextAnswers = { ...answers, [question.id]: value }
+    setCustomByQuestion(nextCustom)
+    setAnswers(nextAnswers)
+    advanceTimerRef.current = window.setTimeout(() => {
+      advanceTimerRef.current = null
+      submitWith(nextAnswers, nextCustom)
+    }, 150)
+  }, [answers, clearAdvanceTimer, customByQuestion, disabled, question, submitWith])
+
+  useEffect(() => {
+    if (disabled || collapsed || !question || !question.choices?.length) return
+    const choices = question.choices
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        return
+      }
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"]'))
+      ) {
+        return
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setHighlightedIndex((current) => (current + 1) % choices.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setHighlightedIndex((current) => (current <= 0 ? choices.length - 1 : current - 1))
+        return
+      }
+      if (event.key === 'Enter' && highlightedIndex >= 0 && highlightedIndex < choices.length) {
+        event.preventDefault()
+        selectChoice(choices[highlightedIndex].value)
+        return
+      }
+      if (!/^[1-9]$/.test(event.key)) return
+      const choice = choices[Number(event.key) - 1]
+      if (!choice) return
+      event.preventDefault()
+      selectChoice(choice.value)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [collapsed, disabled, highlightedIndex, question, selectChoice])
 
   async function editFiles(questionId: string, attachmentId?: string): Promise<void> {
     const target = targets.get(questionId)
@@ -254,98 +390,251 @@ function UserInputRequest({
     }
   }
 
-  if (payload.kind !== 'user-input') return <></>
-  const question = payload.questions[position]
-  if (!question) return <></>
+  if (payload.kind !== 'user-input' || !question) return <></>
   const files = filesByQuestion.get(question.id) ?? []
-  const attachmentQuestion = [...filesByQuestion].find(([, items]) => items.length > 0)
-  const attachmentTarget = attachmentQuestion && targets.get(attachmentQuestion[0])
   const attachmentsAvailable = targets.has(question.id)
   const attachmentInOtherQuestion = attachmentQuestion && attachmentQuestion[0] !== question.id
-  const selected = answers[question.id]
-  const canAdvance = position < payload.questions.length - 1
+  const customDraft = customByQuestion[question.id] ?? ''
+  const selected = customDraft.trim() ? customDraft.trim() : answers[question.id]
   const answered = Array.isArray(selected) ? selected.length > 0 : Boolean(selected?.trim())
-  const submit = (): void => {
-    if (!answered || loadingFiles || editingFiles.current) return
-    if (canAdvance) setPosition((value) => value + 1)
-    else void onRespond(request, {
-      answers,
-      ...(attachmentTarget && attachmentQuestion && {
-        draftId: attachmentTarget.draftId, attachmentQuestionId: attachmentQuestion[0],
-        attachmentIds: attachmentQuestion[1].map(file => file.id),
-      }),
-    })
+  const isDismissible = payload.responseMode === 'message'
+  const headerLabel = question.header && question.header.toLowerCase() !== 'question'
+    ? question.header
+    : '问题'
+
+  const editCustom = (value: string): void => {
+    clearAdvanceTimer()
+    setCustomByQuestion((current) => ({ ...current, [question.id]: value }))
+    if (value.trim()) {
+      setAnswers((current) => ({ ...current, [question.id]: value }))
+    } else if (question.choices?.length) {
+      setAnswers((current) => {
+        const next = { ...current }
+        delete next[question.id]
+        return next
+      })
+    } else {
+      setAnswers((current) => ({ ...current, [question.id]: value }))
+    }
   }
-  const choose = (value: string): void => {
-    setAnswers((current) => ({ ...current, [question.id]: value }))
+
+  const goBack = (): void => {
+    clearAdvanceTimer()
+    setPosition((value) => Math.max(0, value - 1))
   }
+
+  const dismissOrCollapse = (): void => {
+    clearAdvanceTimer()
+    if (isDismissible) {
+      void onRespond(request, { decision: 'cancel' })
+    } else {
+      setCollapsed((value) => !value)
+    }
+  }
+
+  if (collapsed) {
+    return (
+      <div className="conversation-request-collapsed" role="group" aria-label={question.prompt}>
+        <button
+          type="button"
+          className="conversation-request-collapsed-btn"
+          onClick={() => setCollapsed(false)}
+        >
+          <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
+          <span id={headingId} className="conversation-request-collapsed-tag">{headerLabel}</span>
+          <span className="conversation-request-collapsed-text">{question.prompt}</span>
+          {questions.length > 1 && (
+            <span className="conversation-request-count">{position + 1}/{questions.length}</span>
+          )}
+          <span className="conversation-request-collapsed-action">展开</span>
+        </button>
+      </div>
+    )
+  }
+
+  const hasChoices = Boolean(question.choices && question.choices.length > 0)
+  const showFooterRow = hasChoices && (Boolean(question.allowCustom) || isDismissible)
+
   return (
-    <div className="conversation-request-body" role="group" aria-label={payload.title}>
-      {payload.title && <p className="conversation-request-title">{payload.title}</p>}
+    <div className="conversation-request-card" role="group" aria-label={question.prompt}>
+      <div className="conversation-request-header">
+        <span className="conversation-request-eyebrow">
+          <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
+          <span id={headingId}>{headerLabel}</span>
+        </span>
+        <div className="conversation-request-header-actions">
+          {position > 0 && (
+            <button
+              type="button"
+              className="conversation-request-icon-btn"
+              title="上一题"
+              aria-label="上一题"
+              disabled={disabled}
+              onClick={goBack}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+            </button>
+          )}
+          {questions.length > 1 && (
+            <span className="conversation-request-count">
+              {position + 1}/{questions.length}
+            </span>
+          )}
+          {pendingCount > 1 && (
+            <span className="conversation-request-count">+{pendingCount - 1}</span>
+          )}
+          <button
+            type="button"
+            className="conversation-request-icon-btn"
+            title={isDismissible ? '关闭问题卡片' : '收起问题卡片'}
+            aria-label={isDismissible ? '关闭问题卡片' : '收起问题卡片'}
+            disabled={disabled}
+            onClick={dismissOrCollapse}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
       <fieldset className="conversation-request-question" disabled={disabled}>
-        <legend className="my-item-title">
-          {question.prompt}
-          <span className="my-item-description conversation-request-progress">
-            {position + 1} / {payload.questions.length}
-          </span>
-        </legend>
-        {question.choices && question.choices.length > 0 ? (
+        <legend className="conversation-request-prompt">{question.prompt}</legend>
+        {hasChoices ? (
           <div className="conversation-request-choices" id={`${formId}-choices`}>
-            {question.choices.map((choice) => {
-              const activeChoice = selected === choice.value || (Array.isArray(selected) && selected.includes(choice.value))
+            {question.choices!.map((choice, index) => {
+              const activeChoice = !customDraft.trim() &&
+                (answers[question.id] === choice.value || (Array.isArray(answers[question.id]) && answers[question.id].includes(choice.value)))
+              const parsedLabel = splitChoiceLabel(choice.label)
               return (
                 <button
                   key={choice.value}
                   type="button"
                   className="conversation-request-choice"
                   aria-pressed={activeChoice}
-                  onClick={() => choose(choice.value)}
+                  data-highlighted={highlightedIndex === index ? 'true' : undefined}
+                  onMouseEnter={() => setHighlightedIndex(index)}
+                  onMouseLeave={() => setHighlightedIndex((current) => (current === index ? -1 : current))}
+                  onClick={() => selectChoice(choice.value)}
                 >
-                  {choice.label}
+                  <span className="conversation-request-choice-num" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <span className="conversation-request-choice-copy">
+                    <span className="conversation-request-choice-title-row">
+                      <span className="conversation-request-choice-label">{parsedLabel.text}</span>
+                      {parsedLabel.recommended && (
+                        <span className="conversation-request-choice-recommended">推荐</span>
+                      )}
+                    </span>
+                    {choice.description && (
+                      <span className="conversation-request-choice-desc">{choice.description}</span>
+                    )}
+                  </span>
+                  <ArrowRight size={15} className="conversation-request-choice-arrow" aria-hidden="true" />
                 </button>
               )
             })}
           </div>
         ) : (
-          <textarea
-            className="my-scrollbar conversation-request-answer"
-            rows={3}
-            value={Array.isArray(selected) ? selected.join('\n') : selected ?? ''}
-            placeholder="输入回答…"
-            aria-label={question.prompt}
-            onChange={(event) => choose(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault()
-                submit()
-              }
-            }}
-          />
+          <div className="conversation-request-freeform">
+            <textarea
+              className="my-scrollbar conversation-request-answer"
+              rows={2}
+              value={Array.isArray(answers[question.id]) ? (answers[question.id] as string[]).join('\n') : (answers[question.id] as string | undefined) ?? ''}
+              placeholder="输入回答…"
+              aria-label={question.prompt}
+              onChange={(event) => editCustom(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault()
+                  submitWith(answers, customByQuestion)
+                }
+              }}
+            />
+            <div className="conversation-request-freeform-actions">
+              {attachmentsAvailable && (
+                <button type="button" className="my-icon-control" title="添加回答附件" aria-label="添加回答附件"
+                  disabled={disabled || loadingFiles || busyFiles || Boolean(attachmentInOtherQuestion)}
+                  onClick={() => void editFiles(question.id)}><Paperclip size={14} aria-hidden="true" /></button>
+              )}
+              <button
+                type="button"
+                className="conversation-request-pill-primary"
+                disabled={disabled || !answered || loadingFiles || busyFiles}
+                onClick={() => submitWith(answers, customByQuestion)}
+              >
+                {canAdvance ? '下一步' : '发送'}
+              </button>
+            </div>
+          </div>
         )}
       </fieldset>
-      {attachmentsAvailable && <div className="acp-source-references">
-        {files.map(file => <div className="acp-source-chip" key={file.id}>
-          <span title={file.name}>{file.name}</span>
-          <button type="button" className="my-icon-control" aria-label={`移除提问附件 ${file.name}`}
-            disabled={disabled || loadingFiles || busyFiles} onClick={() => void editFiles(question.id, file.id)}>
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>)}
-        <button type="button" className="my-icon-control" title="添加回答附件" aria-label="添加回答附件"
-          disabled={disabled || loadingFiles || busyFiles || Boolean(attachmentInOtherQuestion)}
-          onClick={() => void editFiles(question.id)}><Paperclip size={14} aria-hidden="true" /></button>
-      </div>}
+
+      {showFooterRow && (
+        <div className="conversation-request-compose">
+          {question.allowCustom ? (
+            <label className="conversation-request-compose-field">
+              <PenLine size={14} className="conversation-request-compose-icon" aria-hidden="true" />
+              <input
+                type="text"
+                className="conversation-request-compose-input"
+                value={customDraft}
+                placeholder="或自行撰写回复"
+                aria-label={`${question.prompt}（自定义回答）`}
+                disabled={disabled}
+                onChange={(event) => editCustom(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && customDraft.trim()) {
+                    event.preventDefault()
+                    submitWith(answers, customByQuestion)
+                  }
+                }}
+              />
+            </label>
+          ) : (
+            <span className="conversation-request-compose-spacer" aria-hidden="true" />
+          )}
+          <div className="conversation-request-compose-actions">
+            {isDismissible && (
+              <button
+                type="button"
+                className="conversation-request-pill-ghost"
+                disabled={disabled}
+                onClick={() => {
+                  clearAdvanceTimer()
+                  void onRespond(request, { decision: 'cancel' })
+                }}
+              >
+                跳过
+              </button>
+            )}
+            {question.allowCustom && (
+              <button
+                type="button"
+                className="conversation-request-pill-primary"
+                disabled={disabled || !customDraft.trim() || loadingFiles || busyFiles}
+                onClick={() => submitWith(answers, customByQuestion)}
+              >
+                {canAdvance ? '下一步' : '发送'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {attachmentsAvailable && files.length > 0 && (
+        <div className="acp-source-references">
+          {files.map(file => (
+            <div className="acp-source-chip" key={file.id}>
+              <span title={file.name}>{file.name}</span>
+              <button type="button" className="my-icon-control" aria-label={`移除提问附件 ${file.name}`}
+                disabled={disabled || loadingFiles || busyFiles} onClick={() => void editFiles(question.id, file.id)}>
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {attachmentError && <p className="conversation-request-failure" role="alert">{attachmentError}</p>}
-      <div className="conversation-request-actions">
-        {position > 0 && (
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setPosition((value) => value - 1)}>
-            上一步
-          </Button>
-        )}
-        <Button size="sm" variant="primary" disabled={disabled || !answered || loadingFiles || busyFiles} onClick={submit}>
-          {canAdvance ? '下一步' : '提交回答'}
-        </Button>
-      </div>
     </div>
   )
 }

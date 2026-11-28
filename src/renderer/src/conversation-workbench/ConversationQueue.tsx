@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { ArrowUp, ChevronDown, ChevronUp, CornerDownRight, Pencil, X } from 'lucide-react'
+import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { Button } from '../my/ui'
+import { SlashCommandChip } from './SlashCommandChip'
 import type {
   ConversationApplyResult,
   ConversationRun,
@@ -50,7 +52,7 @@ function ScopedConversationQueue({
     }
   }, [])
 
-  if (queued.length === 0 && !queuePaused && !failure) return null
+  if (queued.length === 0 && !failure) return null
   const collapsible = queued.length > VISIBLE_ROWS
   const visible = collapsible && !expanded ? queued.slice(0, VISIBLE_ROWS - 1) : queued
   const actionsDisabled = disabled || busy || failure?.uncertain === true
@@ -78,6 +80,7 @@ function ScopedConversationQueue({
       <ol className="conversation-queue-list" id={listId}>
         {visible.map(({ run: queuedRun, text }, position) => {
           const isLast = position === queued.length - 1
+          const command = parseLeadingSlashCommand(text)
           return (
             <li
               key={queuedRun.id}
@@ -87,7 +90,14 @@ function ScopedConversationQueue({
               aria-label={`第 ${position + 1} 条排队消息，尚未发送`}
             >
               <div className="conversation-queue-bubble">
-                <span className="conversation-queue-text">{text}</span>
+                {command ? (
+                  <>
+                    <SlashCommandChip command={command} variant="queued" />
+                    {command.body && <span className="conversation-queue-text">{command.body}</span>}
+                  </>
+                ) : (
+                  <span className="conversation-queue-text">{text}</span>
+                )}
               </div>
               <div className="conversation-queue-actions">
                 {activeRunId && canSteer && (
@@ -174,7 +184,7 @@ function ScopedConversationQueue({
           {expanded ? '收起' : `展开全部 ${queued.length} 条`}
         </button>
       )}
-      {queuePaused && (
+      {queuePaused && queued.length > 0 && (
         <div className="conversation-queue-paused" role="status">
           <span className="my-item-description">队列已暂停</span>
           <Button

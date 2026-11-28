@@ -3,7 +3,7 @@ import { ArrowUpRight, Bot, Check, ChevronRight, CircleAlert, CircleHelp, GitBra
 import type { ConversationThreadRelation, ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
 import { getToolBrand } from '../../../shared/tool-brands'
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { Button, Modal } from '../my/ui'
+import { Button, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { formatDayAwareTimestamp } from './chatTimestamp'
 import './conversation-relations.css'
@@ -39,7 +39,7 @@ function RelatedWorkDetails({ item, onClose }: {
   readonly item: ConversationThreadRelation
   readonly onClose: () => void
 }): JSX.Element {
-  return <Modal open onClose={onClose} ariaLabel={item.title} width={440}>
+  return <Modal open placement="center" onClose={onClose} ariaLabel={item.title} width={440}>
     <div className="conversation-related-details">
       <div className="conversation-related-details-heading">
         <h2 className="my-item-title">{item.title}</h2>
@@ -106,7 +106,7 @@ export function ConversationLifecycleCard({ item, onOpenRelatedThread, onStopSub
       </button>}
     </div>
     {!compact && note && <p className="my-item-description conversation-related-note">{note}</p>}
-    {details && <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}
+    <ModalPresence value={details}>{() => <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}</ModalPresence>
   </div>
 }
 
@@ -155,7 +155,7 @@ export function ConversationTimelineRelationRow({ item, onOpenRelatedThread, onS
             : <Square size={11} aria-hidden="true" />}
         </button>}
       </div>
-      {details && <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}
+      <ModalPresence value={details}>{() => <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}</ModalPresence>
     </div>
   }
   return <div className="conversation-work-row conversation-related-row" data-related-work-id={item.id}
@@ -172,7 +172,7 @@ export function ConversationTimelineRelationRow({ item, onOpenRelatedThread, onS
       {elapsed && <span className="conversation-message-time conversation-related-row-time">{elapsed}</span>}
       {canOpen ? <ArrowUpRight size={14} className="conversation-related-row-open" aria-hidden="true" /> : null}
     </button>
-    {details && <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}
+    <ModalPresence value={details}>{() => <RelatedWorkDetails item={item} onClose={() => setDetails(false)} />}</ModalPresence>
   </div>
 }
 
@@ -206,18 +206,21 @@ export function ConversationRelations({ relations, onOpenRelatedThread, onStopSu
         onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
     </li>)}
   </ul>
+  const [historyOpen, setHistoryOpen] = useState(false)
   return <section aria-label="会话关系" className="conversation-relations">
     {current.length > 0 && list(current)}
-    {previous.length > 0 && <details className="conversation-related-history">
-      <summary aria-controls={historyId}>
-        <ChevronRight size={14} aria-hidden="true" />
+    {previous.length > 0 && <div className="conversation-related-history">
+      <button type="button" aria-expanded={historyOpen} aria-controls={historyId} onClick={() => setHistoryOpen((v) => !v)} className="inline-flex w-full cursor-pointer items-center gap-1.5 text-left">
+        <ChevronRight size={14} aria-hidden="true" className={`shrink-0 transition-transform duration-150 ${historyOpen ? 'rotate-90' : ''}`} />
         <span className="my-item-title">之前的智能体</span>
         {failures > 0 && <span className="conversation-related-state" data-state="failed">
           <CircleAlert size={13} aria-hidden="true" />{failures} 项失败
         </span>}
-      </summary>
-      <div id={historyId}>{list(previous)}</div>
-    </details>}
+      </button>
+      <DisclosureGrid open={historyOpen}>
+        <div id={historyId}>{list(previous)}</div>
+      </DisclosureGrid>
+    </div>}
     {threads.length > 0 && list(threads)}
   </section>
 }

@@ -2,6 +2,15 @@ import { useCallback, useRef, useSyncExternalStore } from 'react'
 import { projectRootKey } from '../my/navigation'
 
 export type ConversationThreadSurface = { readonly id: `thread:${string}`; readonly kind: 'thread'; readonly threadId: string }
+export type ConversationArtifactSurface = {
+  readonly id: `artifact:${string}`
+  readonly kind: 'artifact'
+  readonly artifactId: string
+  readonly url: string
+  readonly title: string
+  readonly viewUrl: string
+  readonly artifactType?: string
+}
 export type ConversationCheckpointsSurface = {
   readonly id: 'checkpoints'
   readonly kind: 'checkpoints'
@@ -9,6 +18,7 @@ export type ConversationCheckpointsSurface = {
 }
 export type ConversationRightPanelSurface =
   | ConversationThreadSurface
+  | ConversationArtifactSurface
   | ConversationCheckpointsSurface
   | { readonly id: 'project' | 'files' | 'diff' | 'scripts' | 'terminal' | 'changes'; readonly kind: 'project' | 'files' | 'diff' | 'scripts' | 'terminal' | 'changes' }
   | { readonly id: `file:${string}`; readonly kind: 'file'; readonly path: string; readonly line?: number }
@@ -50,6 +60,24 @@ export function conversationCheckpointsSurface(focusRunId?: string): Conversatio
   return { id: 'checkpoints', kind: 'checkpoints', ...(focusRunId ? { focusRunId } : {}) }
 }
 
+export function conversationArtifactSurface(input: {
+  readonly artifactId: string
+  readonly url: string
+  readonly title: string
+  readonly viewUrl: string
+  readonly artifactType?: string
+}): ConversationArtifactSurface {
+  return {
+    id: `artifact:${input.artifactId}`,
+    kind: 'artifact',
+    artifactId: input.artifactId,
+    url: input.url,
+    title: input.title || input.artifactId,
+    viewUrl: input.viewUrl,
+    ...(input.artifactType ? { artifactType: input.artifactType } : {})
+  }
+}
+
 function decodeSurface(value: unknown): ConversationRightPanelSurface | undefined {
   if (!value || typeof value !== 'object' || !('kind' in value)) return undefined
   switch (value.kind) {
@@ -64,6 +92,17 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
     case 'thread':
       return 'threadId' in value && typeof value.threadId === 'string' && /^[\w.-]{1,200}$/u.test(value.threadId)
         ? conversationThreadSurface(value.threadId) : undefined
+    case 'artifact':
+      return 'artifactId' in value && typeof value.artifactId === 'string' && value.artifactId.length <= 200
+        && 'url' in value && typeof value.url === 'string' && value.url.length <= 2048
+        && 'viewUrl' in value && typeof value.viewUrl === 'string' && /^http:\/\/127\.0\.0\.1:\d+\//u.test(value.viewUrl)
+        ? conversationArtifactSurface({
+            artifactId: value.artifactId,
+            url: value.url,
+            title: 'title' in value && typeof value.title === 'string' ? value.title.slice(0, 200) : value.artifactId,
+            viewUrl: value.viewUrl,
+            artifactType: 'artifactType' in value && typeof value.artifactType === 'string' ? value.artifactType.slice(0, 64) : undefined
+          }) : undefined
     case 'file':
       return 'path' in value && typeof value.path === 'string' && value.path.length <= 8192 &&
         !/[\0:]/u.test(value.path) && value.path.split(/[\\/]/u).every(part => part && part !== '.' && part !== '..')
@@ -102,8 +141,18 @@ function write(ownerKey: string, update: (state: ConversationRightPanelState) =>
 
 export function openConversationSurface(state: ConversationRightPanelState, surface: ConversationRightPanelSurface): ConversationRightPanelState {
   const existing = state.surfaces.find(item => item.id === surface.id)
+  const shouldReplace = Boolean(existing && (
+    (surface.kind === 'file' && existing.kind === 'file' && existing.line !== surface.line)
+    || (surface.kind === 'checkpoints' && existing.kind === 'checkpoints' && existing.focusRunId !== surface.focusRunId)
+    || (surface.kind === 'artifact' && existing.kind === 'artifact' && (
+      existing.viewUrl !== surface.viewUrl
+      || existing.title !== surface.title
+      || existing.url !== surface.url
+      || existing.artifactType !== surface.artifactType
+    ))
+  ))
   const surfaces = !existing ? [...state.surfaces.slice(-(MAX_SURFACES - 1)), surface]
-    : (surface.kind === 'file' && existing.kind === 'file' && existing.line !== surface.line) || (surface.kind === 'checkpoints' && existing.kind === 'checkpoints' && existing.focusRunId !== surface.focusRunId)
+    : shouldReplace
       ? state.surfaces.map(item => item.id === surface.id ? surface : item)
       : state.surfaces
   return { surfaces, activeSurfaceId: surface.id, isOpen: true }

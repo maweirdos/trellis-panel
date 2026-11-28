@@ -342,38 +342,22 @@
   font-variant-numeric: tabular-nums;
 }
 
-.conversation-prompt-suggestion {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-  padding: var(--my-space-6) var(--my-space-12);
-  border-block-start: 1px solid var(--my-border-subtle);
-  background: var(--my-bg-layer-1);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-}
-
-.conversation-prompt-suggestion-accept {
+.conversation-placeholder-tab {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: var(--my-space-6);
-  min-width: 0;
-  flex: 1;
-  text-align: start;
-  color: var(--my-txt-secondary);
-  transition: color var(--my-motion-fast) var(--my-ease-out);
+  margin-inline-start: var(--my-space-6);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  vertical-align: 1px;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
-.conversation-prompt-suggestion-accept:hover {
-  color: var(--my-txt-primary);
-}
-
-.conversation-prompt-suggestion-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.conversation-placeholder-tab:hover {
+  opacity: 1;
 }
 
 /* 阶段 7B：账号配额与本机用量监控 */

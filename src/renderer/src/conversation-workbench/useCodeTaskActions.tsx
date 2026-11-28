@@ -5,7 +5,7 @@ import { Select } from '../components/Select'
 import { projectRootKey } from '../my/navigation'
 import { useApp } from '../store'
 import { FeedbackNotice } from '../my/FeedbackNotice'
-import { Button, Modal } from '../my/ui'
+import { Button, Modal, ModalPresence } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import type { ComposerTaskSection } from './ComposerAddMenu'
 
@@ -206,21 +206,23 @@ export function useCodeTaskActions({
     }
   }, [bindReason, bridge, bridgeReason, clearPending, current, linkedTask, pendingReceipt, pendingSelection, root, scopeKey, statusIssue, threadId])
 
-  const dialog = opened?.key === scopeKey && enabled ? <CodeTaskDialog
-    key={scopeKey}
-    root={root}
-    threadId={threadId ?? undefined}
-    draftSelection={pendingSelection}
-    canPreselect={canPreselect && !threadId}
-    onClose={() => setOpened(undefined)}
-    onPreselect={selection => {
-      if (!current() || !canPreselect || threadId) return
-      onPreselect?.(selection)
-      setOpened(undefined)
-    }}
-    onBound={value => setLinked({ key: scopeKey, value })}
-    onIssue={detail => setLinkedIssue({ key: scopeKey, detail })}
-  /> : null
+  const dialog = <ModalPresence value={opened?.key === scopeKey && enabled}>
+    {() => <CodeTaskDialog
+      key={scopeKey}
+      root={root}
+      threadId={threadId ?? undefined}
+      draftSelection={pendingSelection}
+      canPreselect={canPreselect && !threadId}
+      onClose={() => setOpened(undefined)}
+      onPreselect={selection => {
+        if (!current() || !canPreselect || threadId) return
+        onPreselect?.(selection)
+        setOpened(undefined)
+      }}
+      onBound={value => setLinked({ key: scopeKey, value })}
+      onIssue={detail => setLinkedIssue({ key: scopeKey, detail })}
+    />}
+  </ModalPresence>
 
   return {
     taskSection,
@@ -341,7 +343,7 @@ function CodeTaskDialog({
     void invoke(selection)
   }
   const title = threadId ? '关联本地工程任务' : '发送后关联本地任务'
-  return <Modal open ariaLabel={title} onClose={onClose} width={480}>
+  return <Modal open placement="center" ariaLabel={title} onClose={onClose} width={480}>
     <div className="space-y-4 p-4">
       <h2 className="my-item-title">{title}</h2>
       {value?.state === 'bound' ? <p role="status">已关联任务 {value.title}</p>
@@ -360,11 +362,11 @@ function CodeTaskDialog({
             {threadId ? '确认关联' : '发送后关联'}
           </Button>
           {value && (value.state === 'conflict' || value.state === 'failed') && <FeedbackNotice
-            variant="inline" title="无法完成关联" description={value.detail} />}
+            variant="bar" title="无法完成关联" description={value.detail}
+            actions={attempt && !busy && <Button size="sm" variant="outline" onClick={() => void invoke(attempt, true)}>核对原回执</Button>} />}
         </>}
-      {error && value?.state !== 'bound' && <FeedbackNotice variant="inline" title="关联结果待核对" description={error} />}
-      {attempt && value?.state !== 'bound' && !busy && <Button size="sm" variant="ghost"
-        onClick={() => void invoke(attempt, true)}>核对原回执</Button>}
+      {error && value?.state !== 'bound' && <FeedbackNotice variant="bar" tone="warning" title="关联结果待核对" description={error}
+        actions={attempt && !busy && <Button size="sm" variant="outline" onClick={() => void invoke(attempt, true)}>核对原回执</Button>} />}
       <div className="flex justify-end">
         <Button variant="ghost" onClick={onClose}>关闭</Button>
       </div>

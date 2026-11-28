@@ -31,7 +31,7 @@ import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '../my/navigation'
 import { useMy } from '../my/store'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Tooltip } from '../my/ui'
+import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Tooltip, useRetainedValue } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { useEscLayer } from '../utils/use-esc-layer'
@@ -333,6 +333,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [queueEdit, setQueueEdit] = useState<{ threadId: string; runId: string; text: string }>()
   const [tagsSnoozeOpen, setTagsSnoozeOpen] = useState(false)
   const [dismissedRollbackUnrestoredId, setDismissedRollbackUnrestoredId] = useState<string | null>(null)
+  const [dismissedFailedRunId, setDismissedFailedRunId] = useState<string | null>(null)
   const [implementingPlan, setImplementingPlan] = useState(false)
   const [rollbackDialog, setRollbackDialog] = useState<{
     readonly threadId: string
@@ -620,6 +621,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     setEditRerunDialog(undefined)
     setTagsSnoozeOpen(false)
     setDismissedRollbackUnrestoredId(null)
+    setDismissedFailedRunId(null)
     const pendingFind = pendingJumpFindRef.current
     if (pendingFind && next?.threadId === pendingFind.threadId) {
       pendingJumpFindRef.current = null
@@ -1530,6 +1532,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       : null
   ), [fileLinks, openArtifact.artifactLinkHandler])
 
+  const retainedQueueEdit = useRetainedValue(queueEdit)
+  const retainedRollbackDialog = useRetainedValue(rollbackDialog)
+  const retainedEditRerunDialog = useRetainedValue(editRerunDialog)
+  const retainedManagement = useRetainedValue(management)
+
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
@@ -1586,10 +1593,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }}
       />
     )}
-    <Modal open={Boolean(queueEdit)} onClose={() => setQueueEdit(undefined)} ariaLabel="编辑排队消息" width={500}>
-      {queueEdit && <form className="space-y-4 p-4" onSubmit={event => {
+    <Modal open={Boolean(queueEdit)} placement="center" onClose={() => setQueueEdit(undefined)} ariaLabel="编辑排队消息" width={500}>
+      {retainedQueueEdit && <form className="space-y-4 p-4" onSubmit={event => {
         event.preventDefault()
-        if (!queueEdit.text.trim() || targetRef.current?.threadId !== queueEdit.threadId || controller.pendingCommands.size || controlFailure?.uncertain) return
+        if (!queueEdit || !queueEdit.text.trim() || targetRef.current?.threadId !== queueEdit.threadId || controller.pendingCommands.size || controlFailure?.uncertain) return
         const edit = queueEdit
         applyControl(queue.edit(edit.runId, edit.text).then(result => {
           if (result.ok && mounted.current) setQueueEdit(current => current === edit ? undefined : current)
@@ -1597,26 +1604,26 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }))
       }}>
         <h2 className="text-my-lg font-medium">编辑排队消息</h2>
-        <textarea className="my-input w-full" rows={5} aria-label="排队消息" maxLength={CONVERSATION_TEXT_LIMIT} value={queueEdit.text}
-          onChange={event => setQueueEdit({ ...queueEdit, text: event.target.value })} />
+        <textarea className="my-input w-full" rows={5} aria-label="排队消息" maxLength={CONVERSATION_TEXT_LIMIT} value={retainedQueueEdit.text}
+          onChange={event => setQueueEdit(current => current ? { ...current, text: event.target.value } : undefined)} />
         {controlNotice}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setQueueEdit(undefined)}>取消</Button>
           <Button type="submit" variant="primary"
-            disabled={!queueEdit.text.trim() || Boolean(controller.pendingCommands.size) || controlFailure?.uncertain}>保存</Button>
+            disabled={!retainedQueueEdit.text.trim() || Boolean(controller.pendingCommands.size) || controlFailure?.uncertain}>保存</Button>
         </div>
       </form>}
     </Modal>
-    <Modal open={Boolean(rollbackDialog)} onClose={() => { if (!rollbackDialog?.pending) setRollbackDialog(undefined) }}
+    <Modal open={Boolean(rollbackDialog)} placement="center" onClose={() => { if (!rollbackDialog?.pending) setRollbackDialog(undefined) }}
       ariaLabel="回滚会话到指定轮次" width={480}>
-      {rollbackDialog && (() => {
+      {retainedRollbackDialog && (() => {
         const matchedCheckpoint = projection?.checkpoints.find(
-          item => item.runId === rollbackDialog.targetRunId && item.phase === rollbackDialog.boundary && item.status === 'captured',
+          item => item.runId === retainedRollbackDialog.targetRunId && item.phase === retainedRollbackDialog.boundary && item.status === 'captured',
         )
         const changeCount = (matchedCheckpoint?.dirtyFileCount ?? 0) + (matchedCheckpoint?.untrackedCount ?? 0)
         return <form className="space-y-4 p-4" onSubmit={event => {
           event.preventDefault()
-          if (rollbackDialog.pending || targetRef.current?.threadId !== rollbackDialog.threadId) return
+          if (!rollbackDialog || rollbackDialog.pending || targetRef.current?.threadId !== rollbackDialog.threadId) return
           const snapshotDialog = rollbackDialog
           setRollbackDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
           void controller.rollbackCheckpoint({
@@ -1633,17 +1640,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             }
           })
         }}>
-          <h2 className="text-my-lg font-medium">{rollbackDialog.boundary === 'before' ? '回滚到此消息之前' : '回滚到此回合结果'}</h2>
+          <h2 className="text-my-lg font-medium">{retainedRollbackDialog.boundary === 'before' ? '回滚到此消息之前' : '回滚到此回合结果'}</h2>
           <p className="my-item-description">
-            {rollbackDialog.boundary === 'before'
+            {retainedRollbackDialog.boundary === 'before'
               ? '将移除这条消息及其之后的所有对话轮次、工具记录与工作项，操作不可撤销。'
               : '将保留这一回合的回复，并移除其之后的所有对话轮次、工具记录与工作项，操作不可撤销。'}
           </p>
           {matchedCheckpoint ? (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
-              <input type="checkbox" className="mt-0.5" checked={rollbackDialog.restoreFiles}
-                disabled={rollbackDialog.pending}
-                onChange={event => setRollbackDialog(current => current ? { ...current, restoreFiles: event.target.checked } : undefined)} />
+              <Checkbox checked={retainedRollbackDialog.restoreFiles} disabled={retainedRollbackDialog.pending}
+                ariaLabel="同时还原工作区文件到此检查点"
+                onChange={restoreFiles => setRollbackDialog(current => current ? { ...current, restoreFiles } : undefined)} />
               <span className="min-w-0 flex-1 space-y-1">
                 <span className="block font-normal">同时还原工作区文件到此检查点</span>
                 <span className="block text-my-xs text-my-tertiary tabular-nums">
@@ -1656,21 +1663,21 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               此回合未捕获可用的 Git 文件检查点，本次仅回退对话历史，不改动磁盘文件。
             </p>
           )}
-          {rollbackDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法完成回滚" description={rollbackDialog.error} />}
+          {retainedRollbackDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法完成回滚" description={retainedRollbackDialog.error} />}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={rollbackDialog.pending} onClick={() => setRollbackDialog(undefined)}>取消</Button>
-            <Button type="submit" variant="danger" disabled={rollbackDialog.pending}>
-              {rollbackDialog.pending ? '正在回滚…' : '确认回滚'}
+            <Button type="button" variant="ghost" disabled={retainedRollbackDialog.pending} onClick={() => setRollbackDialog(undefined)}>取消</Button>
+            <Button type="submit" variant="danger" disabled={retainedRollbackDialog.pending}>
+              {retainedRollbackDialog.pending ? '正在回滚…' : '确认回滚'}
             </Button>
           </div>
         </form>
       })()}
     </Modal>
-    <Modal open={Boolean(editRerunDialog)} onClose={() => { if (!editRerunDialog?.pending) setEditRerunDialog(undefined) }}
+    <Modal open={Boolean(editRerunDialog)} placement="center" onClose={() => { if (!editRerunDialog?.pending) setEditRerunDialog(undefined) }}
       ariaLabel="编辑历史消息并重跑" width={540}>
-      {editRerunDialog && (() => {
+      {retainedEditRerunDialog && (() => {
         const matchedCheckpoint = projection?.checkpoints.find(
-          item => item.runId === editRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
+          item => item.runId === retainedEditRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
         )
         const targetModel = selectedModel ?? (projection ? {
           instanceId: projection.thread.modelSelection.instanceId,
@@ -1680,7 +1687,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         } : null)
         return <form className="space-y-4 p-4" onSubmit={event => {
           event.preventDefault()
-          if (editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel || targetRef.current?.threadId !== editRerunDialog.threadId) return
+          if (!editRerunDialog || editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel || targetRef.current?.threadId !== editRerunDialog.threadId) return
           const snapshotDialog = editRerunDialog
           setEditRerunDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
           void controller.editAndRerun({
@@ -1704,13 +1711,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           <h2 className="text-my-lg font-medium">编辑历史消息并重跑</h2>
           <p className="my-item-description">将从这条消息起重新生成回复，原后续对话轮次将被替换。</p>
           <textarea className="my-input w-full" rows={5} aria-label="编辑后的消息内容" maxLength={CONVERSATION_TEXT_LIMIT}
-            disabled={editRerunDialog.pending} value={editRerunDialog.text}
+            disabled={retainedEditRerunDialog.pending} value={retainedEditRerunDialog.text}
             onChange={event => setEditRerunDialog(current => current ? { ...current, text: event.target.value } : undefined)} />
           {matchedCheckpoint ? (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
-              <input type="checkbox" className="mt-0.5" checked={editRerunDialog.restoreFiles}
-                disabled={editRerunDialog.pending}
-                onChange={event => setEditRerunDialog(current => current ? { ...current, restoreFiles: event.target.checked } : undefined)} />
+              <Checkbox checked={retainedEditRerunDialog.restoreFiles} disabled={retainedEditRerunDialog.pending}
+                ariaLabel="同时还原工作区文件到此轮执行前"
+                onChange={restoreFiles => setEditRerunDialog(current => current ? { ...current, restoreFiles } : undefined)} />
               <span className="min-w-0 flex-1 space-y-1">
                 <span className="block font-normal">同时还原工作区文件到此轮执行前</span>
                 <span className="block text-my-xs text-my-tertiary">取消勾选则保留当前工作区文件，仅修改提示词重跑对话。</span>
@@ -1721,34 +1728,35 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               此轮未记录执行前 Git 检查点，将保留当前文件并重跑对话。
             </p>
           )}
-          {editRerunDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法重跑" description={editRerunDialog.error} />}
+          {retainedEditRerunDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法重跑" description={retainedEditRerunDialog.error} />}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={editRerunDialog.pending} onClick={() => setEditRerunDialog(undefined)}>取消</Button>
+            <Button type="button" variant="ghost" disabled={retainedEditRerunDialog.pending} onClick={() => setEditRerunDialog(undefined)}>取消</Button>
             <Button type="submit" variant="primary"
-              disabled={editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel}>
-              {editRerunDialog.pending ? '正在重跑…' : '保存并重跑'}
+              disabled={retainedEditRerunDialog.pending || !retainedEditRerunDialog.text.trim() || !targetModel}>
+              {retainedEditRerunDialog.pending ? '正在重跑…' : '保存并重跑'}
             </Button>
           </div>
         </form>
       })()}
     </Modal>
-    <Modal open={Boolean(management)} onClose={() => setManagement(undefined)} ariaLabel={management?.action === 'delete' ? '删除会话' : '重命名会话'} width={420}>
-      {management && <form className="space-y-4 p-4" onSubmit={event => {
+    <Modal open={Boolean(management)} placement="center" onClose={() => setManagement(undefined)} ariaLabel={retainedManagement?.action === 'delete' ? '删除会话' : '重命名会话'} width={420}>
+      {retainedManagement && <form className="space-y-4 p-4" onSubmit={event => {
         event.preventDefault()
+        if (!management) return
         const threadId = management.thread.id
         if (management.action === 'rename') {
           if (management.title.trim()) void changeThread({ type: 'thread.rename', threadId, title: management.title }, management.cwd)
         } else void changeThread({ type: 'thread.delete', threadId }, management.cwd)
       }}>
-        <h2 className="text-my-lg font-medium">{management.action === 'delete' ? '删除会话' : '重命名会话'}</h2>
-        {management.action === 'rename' ? <input className="my-input w-full" aria-label="会话名称" maxLength={500} value={management.title}
-          onChange={event => setManagement({ ...management, title: event.target.value })} />
-          : <p className="my-item-description">删除「{management.title}」及其消息记录。</p>}
+        <h2 className="text-my-lg font-medium">{retainedManagement.action === 'delete' ? '删除会话' : '重命名会话'}</h2>
+        {retainedManagement.action === 'rename' ? <input className="my-input w-full" aria-label="会话名称" maxLength={500} value={retainedManagement.title}
+          onChange={event => setManagement(current => current ? { ...current, title: event.target.value } : undefined)} />
+          : <p className="my-item-description">删除「{retainedManagement.title}」及其消息记录。</p>}
         {managementError && <ConversationIssue title={pendingChange ? '操作结果待核对' : '未能更新会话'} reason={managementError}
           actions={pendingChange
             ? threadChangeActions
-            : management.action === 'delete' && <Button type="button" size="sm" variant="outline" onClick={() => {
-              const threadId = management.thread.id
+            : retainedManagement.action === 'delete' && <Button type="button" size="sm" variant="outline" onClick={() => {
+              const threadId = retainedManagement.thread.id
               setManagement(undefined)
               if (targetRef.current?.threadId !== threadId) {
                 const matched = sidebarAggregatedItems.find((entry) => entry.thread.id === threadId)
@@ -1759,8 +1767,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             }}>{deleteRun ? '停止原回合' : '查看原会话'}</Button>} />}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setManagement(undefined)}>取消</Button>
-          <Button type="submit" variant={management.action === 'delete' ? 'danger' : 'primary'}
-            disabled={Boolean(pendingChange) || management.action === 'rename' && !management.title.trim()}>{management.action === 'delete' ? '删除' : '保存'}</Button>
+          <Button type="submit" variant={retainedManagement.action === 'delete' ? 'danger' : 'primary'}
+            disabled={Boolean(pendingChange) || retainedManagement.action === 'rename' && !retainedManagement.title.trim()}>{retainedManagement.action === 'delete' ? '删除' : '保存'}</Button>
         </div>
       </form>}
     </Modal>
@@ -2325,19 +2333,29 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 取消自动重试
               </Button>
             </>} />}
-          {run && failedRunIssue && <ConversationIssue
+          {run && failedRunIssue && dismissedFailedRunId !== run.id && <FeedbackNotice
+            variant="bar"
+            tone={failedRunIssue.tone ?? (failedRunIssue.uncertain ? 'warning' : 'error')}
             title={failedRunIssue.title}
-            reason={failedRunIssue.reason}
-            uncertain={failedRunIssue.uncertain}
-            actions={failedRunIssue.actionKind !== 'none' && failedRunIssue.actionLabel && <Button
-              size="sm"
-              variant="outline"
-              disabled={recoveringRunId === run.id}
-              onClick={() => handleFailedRunAction(run.id)}>
-              {recoveringRunId === run.id
-                ? (failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
-                : failedRunIssue.actionLabel}
-            </Button>} />}
+            description={failedRunIssue.reason}
+            actions={<>
+              {failedRunIssue.actionKind !== 'none' && failedRunIssue.actionLabel && <Button
+                size="sm"
+                variant="outline"
+                disabled={recoveringRunId === run.id}
+                onClick={() => handleFailedRunAction(run.id)}>
+                {recoveringRunId === run.id
+                  ? (failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
+                  : failedRunIssue.actionLabel}
+              </Button>}
+              {!failedRunIssue.uncertain && <Button
+                size="sm"
+                variant="ghost"
+                disabled={recoveringRunId === run.id}
+                onClick={() => setDismissedFailedRunId(run.id)}>
+                忽略
+              </Button>}
+            </>} />}
           {sideChat.failure && <ConversationIssue title={sideChat.failure.uncertain ? '侧聊结果待核对' : '无法开启侧聊'}
             reason={sideChat.failure.reason} uncertain={sideChat.failure.uncertain}
             actions={sideChat.failure.uncertain && <Button size="sm" variant="outline" disabled={sideChat.pending}

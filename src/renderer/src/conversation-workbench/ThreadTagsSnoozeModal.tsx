@@ -125,7 +125,7 @@ export function ThreadTagsSnoozeModal({
   const activeSnoozeLabel = formatSnoozeLabel(snoozedUntil)
 
   return (
-    <Modal open={open} onClose={onClose} ariaLabel="标签与置后提醒" width={440}>
+    <Modal open={open} placement="center" onClose={onClose} ariaLabel="标签与置后提醒" width={440}>
       <div className="space-y-4 p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-my-lg font-medium">标签与置后提醒</h2>

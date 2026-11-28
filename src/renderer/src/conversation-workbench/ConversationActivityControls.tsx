@@ -1,12 +1,30 @@
-import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowRightLeft, ChevronRight, Columns2, Minimize2, Pause, Play, RefreshCw, Target, X } from 'lucide-react'
 import type { ConversationThreadCommand, ConversationThreadCommandState, ConversationTurnUsage } from '../../../shared/conversation/command-runtime'
 import { Select } from '../components/Select'
-import { Button, Checkbox, Dropdown } from '../my/ui'
+import { Button, Checkbox, DisclosureGrid, Dropdown } from '../my/ui'
 import type { ComposerModel } from './useComposerSend'
 import type { CompareModelsInput } from './useSideChat'
 import { isActiveRun, type ConversationApplyResult, type ConversationThreadController, type ConversationThreadProjection } from './useConversationThread'
 import './conversation-relations.css'
+
+function HandoffHistoryDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="conversation-handoff-history">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="my-item-title inline-flex cursor-pointer items-center gap-1.5 py-1 text-left"
+      >
+        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
+        <span>{label}</span>
+      </button>
+      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    </div>
+  )
+}
 
 type Handoff = Extract<ConversationThreadCommand, { type: 'thread.handoff' }>
 type ProviderSwitch = Extract<ConversationThreadCommand, { type: 'provider.switch' }>
@@ -482,8 +500,7 @@ function ScopedActivityControls({
                     }}>
                       <Select ariaLabel="接力模型" value={handoffModel} placeholder="选择接力模型" onChange={setHandoffModel} disabled={blocked}
                         options={handoffModels.map(model => ({ value: modelKey(model), label: model.displayName }))} />
-                      {handoffCandidates.length > 0 && <details className="conversation-handoff-history">
-                        <summary className="my-item-title">{messageIds.length ? `已选 ${messageIds.length} 条消息` : '带入原会话近期正文'}</summary>
+                      {handoffCandidates.length > 0 && <HandoffHistoryDisclosure label={messageIds.length ? `已选 ${messageIds.length} 条消息` : '带入原会话近期正文'}>
                         <fieldset className="conversation-handoff-options" disabled={blocked} aria-label="选择要带入的消息">
                           <ul className="conversation-related-list">
                             {handoffCandidates.map(message => <li key={message.id}>
@@ -502,7 +519,7 @@ function ScopedActivityControls({
                             </li>)}
                           </ul>
                         </fieldset>
-                      </details>}
+                      </HandoffHistoryDisclosure>}
                       <label className="sr-only" htmlFor={handoffId}>接力后的第一条消息</label>
                       <textarea className="my-input" id={handoffId} value={handoffText} maxLength={120_000} rows={3}
                         placeholder="输入接力后的第一条消息…"

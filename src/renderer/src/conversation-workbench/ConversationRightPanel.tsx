@@ -1,6 +1,9 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore, type JSX, type KeyboardEvent, type ReactNode } from 'react'
-import { FileCode, FolderOpen, GitCompare, History, ListTree, Maximize2, MessageSquare, Minimize2, PanelRightClose, Play, Plus, Terminal, X } from 'lucide-react'
+import { clsx } from 'clsx'
+import { FileCode, FolderOpen, GitCompare, History, Layers, ListTree, Maximize2, MessageSquare, Minimize2, PanelRightClose, Play, Plus, Terminal, X } from 'lucide-react'
 import { Dropdown, DropdownItem, Modal } from '../my/ui'
+import { usePresence } from '../my/motion'
+import { InteractionScope } from '../utils/interaction-scope'
 import type { ConversationRightPanelSurface, useConversationRightPanel } from './conversationRightPanelStore'
 import './conversation-right-panel.css'
 
@@ -21,6 +24,7 @@ const surfaceTypes = {
   scripts: { label: '脚本', icon: Play },
   terminal: { label: '终端', icon: Terminal },
   thread: { label: '子会话', icon: MessageSquare },
+  artifact: { label: '产物', icon: Layers },
   checkpoints: { label: '检查点', icon: History },
 }
 
@@ -42,6 +46,7 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
   children(surface: ConversationRightPanelSurface, selected: boolean): ReactNode
 }): JSX.Element | null {
   const id = useId()
+  const regionRef = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLButtonElement>())
   const focusTabs = useRef(true)
   const previousActive = useRef<string>()
@@ -49,8 +54,24 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
   const body = useRef<HTMLDivElement>(null)
   const positions = useRef(new Map<string, number>())
   const { state, active } = panel
+  const isOpen = Boolean(active)
+  const presence = usePresence(isOpen, 210)
+  const lastSnapshotRef = useRef<{ active: ConversationRightPanelSurface; surfaces: readonly ConversationRightPanelSurface[] } | null>(null)
+  if (active) lastSnapshotRef.current = { active, surfaces: state.surfaces }
+  const renderedActive = active ?? lastSnapshotRef.current?.active
+  const renderedSurfaces = active ? state.surfaces : (lastSnapshotRef.current?.surfaces ?? state.surfaces)
 
   useLayoutEffect(() => {
+    const region = regionRef.current
+    if (!region) return
+    region.toggleAttribute('inert', !isOpen)
+  }, [isOpen])
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      focusTabs.current = true
+      return
+    }
     if (!active) return
     const tab = tabs.current.get(active.id)
     const changed = previousActive.current !== active.id
@@ -68,7 +89,7 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
       }
     }
     tab?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-  }, [active, narrow, state.surfaces])
+  }, [isOpen, active, narrow, state.surfaces])
 
   useLayoutEffect(() => {
     if (!active) return
@@ -77,11 +98,9 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
     if (destination && saved !== undefined) destination.scrollTop = saved
   }, [active, narrow])
 
-  if (!active) return null
-
   const tabId = (surface: ConversationRightPanelSurface): string => `${id}-${encodeURIComponent(surface.id)}`
   const activate = (surfaceId: string): void => {
-    if (surfaceId === active.id) {
+    if (surfaceId === renderedActive?.id) {
       tabs.current.get(surfaceId)?.focus({ preventScroll: true })
       return
     }
@@ -90,13 +109,13 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
   }
   const close = (surface: ConversationRightPanelSurface): void => {
     if (state.surfaces.length === 1) onHide()
-    else if (surface.id === active.id) focusTabs.current = true
+    else if (surface.id === active?.id) focusTabs.current = true
     panel.close(surface.id)
     positions.current.delete(surface.id)
     onCloseTab?.(surface)
   }
   const onKey = (event: KeyboardEvent<HTMLButtonElement>, surface: ConversationRightPanelSurface, index: number): void => {
-    const last = state.surfaces.length - 1
+    const last = renderedSurfaces.length - 1
     const next = event.key === 'ArrowRight' ? (index + 1) % (last + 1)
       : event.key === 'ArrowLeft' ? (index + last) % (last + 1)
         : event.key === 'Home' ? 0 : event.key === 'End' ? last : null
@@ -108,17 +127,19 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
       if (event.altKey && event.shiftKey && next !== index) {
         focusTabs.current = true
         panel.move(surface.id, next)
-      } else if (!event.altKey && next !== index) activate(state.surfaces[next].id)
+      } else if (!event.altKey && next !== index) activate(renderedSurfaces[next].id)
     }
   }
 
-  const content = <div className="conversation-right-surface">
+  const content = renderedActive ? <div className="conversation-right-surface">
     <div className="conversation-right-toolbar">
       <div className="conversation-right-tabs" role="tablist" aria-label="工作台标签">
-        {state.surfaces.map((surface, index) => {
+        {renderedSurfaces.map((surface, index) => {
           const { label, icon: Icon } = surfaceTypes[surface.kind]
-          const title = surface.kind === 'file' ? surface.path : surface.kind === 'thread' ? threadTitle(surface.threadId) ?? label : label
-          const selected = surface.id === active.id
+          const title = surface.kind === 'file' ? surface.path
+            : surface.kind === 'artifact' ? surface.title
+              : surface.kind === 'thread' ? threadTitle(surface.threadId) ?? label : label
+          const selected = surface.id === renderedActive.id
           return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
             onDragStart={event => {
               movingTab.current = surface.id
@@ -149,8 +170,11 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
         {dismiss => (['project', 'files', 'changes', 'diff', 'checkpoints', 'scripts', 'terminal'] as const).map(kind =>
           <DropdownItem key={kind} onClick={() => {
             dismiss()
-            if (active.id === kind) activate(kind)
-            else { focusTabs.current = true; panel.open(kind === 'checkpoints' ? { id: 'checkpoints', kind: 'checkpoints' } : { id: kind, kind }) }
+            if (renderedActive.id === kind) activate(kind)
+            else {
+              focusTabs.current = true
+              panel.open(kind === 'checkpoints' ? { id: 'checkpoints', kind: 'checkpoints' } : { id: kind, kind })
+            }
           }}>{surfaceTypes[kind].label}</DropdownItem>)}
       </Dropdown>}
       <button type="button" className="my-icon-control" title="收起工作台" aria-label="收起工作台" onClick={onHide}>
@@ -164,16 +188,37 @@ export function ConversationRightPanel({ panel, narrow, projectAvailable, expand
         {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
       </button>}
     </div>
-    {state.surfaces.map(surface => {
-      const selected = surface.id === active.id
+    {renderedSurfaces.map(surface => {
+      const selected = surface.id === renderedActive.id
       return <div key={surface.id} ref={selected ? body : undefined} id={`${tabId(surface)}-body`}
         role="tabpanel" aria-labelledby={tabId(surface)} data-surface-kind={surface.kind} hidden={!selected}
         onScroll={event => { if (selected) positions.current.set(surface.id, event.currentTarget.scrollTop) }}
         className="conversation-right-body my-scrollbar" tabIndex={selected ? 0 : -1}>{children(surface, selected)}</div>
     })}
-  </div>
+  </div> : null
 
-  return narrow ? <Modal open onClose={onHide} ariaLabel="会话工作台" placement="center" width="min(100%, var(--my-inspector-width-wide))">
-    {content}
-  </Modal> : <aside className="conversation-right-panel" data-expanded={expanded ? 'true' : undefined} aria-label="会话工作台">{content}</aside>
+  if (narrow) {
+    return (
+      <Modal open={isOpen} onClose={onHide} ariaLabel="会话工作台" placement="center" width="min(100%, var(--my-inspector-width-wide))">
+        {content}
+      </Modal>
+    )
+  }
+
+  return (
+    <div
+      ref={regionRef}
+      data-expanded={expanded ? 'true' : undefined}
+      aria-hidden={!isOpen || undefined}
+      className={clsx('conversation-right-region', !isOpen && 'is-collapsed')}
+    >
+      <InteractionScope active={isOpen}>
+        {presence.mounted && content && (
+          <aside className="conversation-right-panel" data-expanded={expanded ? 'true' : undefined} aria-label="会话工作台">
+            {content}
+          </aside>
+        )}
+      </InteractionScope>
+    </div>
+  )
 }

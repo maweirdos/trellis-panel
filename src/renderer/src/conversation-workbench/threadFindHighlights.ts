@@ -85,12 +85,15 @@ export function applyThreadFindHighlights(
   return allRanges.length + activeRanges.length
 }
 
-/** 自动展开命中的折叠 `<details>` 容器，让查找跳转后的命中词立即可见。 */
+/** 自动展开命中的折叠容器，让查找跳转后的命中词立即可见。 */
 export function unfoldRowDetails(container: HTMLElement | null, rowId: string | null): void {
   if (!container || !rowId) return
   const row = container.querySelector<HTMLElement>(`[data-conversation-row-id="${CSS.escape(rowId)}"]`)
   if (!row) return
   for (const details of row.querySelectorAll<HTMLDetailsElement>('details:not([open])')) {
     details.open = true
+  }
+  for (const trigger of row.querySelectorAll<HTMLButtonElement>('button[data-disclosure-trigger][aria-expanded="false"]')) {
+    trigger.click()
   }
 }

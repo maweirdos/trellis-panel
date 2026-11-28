@@ -30,24 +30,20 @@ export function ComposerCommandMenuLayer({ anchor, children }: {
       const form = anchor.closest<HTMLElement>('[data-chat-composer-form="true"]')
       const mainSurface = form?.querySelector<HTMLElement>('[data-chat-composer-main-surface="true"]')
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect()
-      const rootFontSizePx = Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16
-      const drawerInsetRem = Number.parseFloat(
-        window.getComputedStyle(form ?? anchor).getPropertyValue('--chat-composer-drawer-inset'),
-      )
-      const drawerInset = drawerInsetRem * rootFontSizePx
-      const width = rect.width - drawerInset * 2
+      const gap = 8
+      const viewportGutter = 12
+      const width = Math.min(rect.width, window.innerWidth - viewportGutter * 2)
       if (!Number.isFinite(width) || width <= 0) {
         setPosition(null)
         return
       }
-      const composerOverlap = rootFontSizePx + 1
-      const spaceAbove = rect.top + composerOverlap
+      const spaceAbove = rect.top - gap
       const bottom = window.innerHeight - spaceAbove
-      const floorHeight = Math.max(96, spaceAbove - 24)
-      const maxHeight = Math.min(floorHeight, window.innerHeight)
+      const maxHeight = Math.max(120, Math.min(spaceAbove - viewportGutter, 380))
+      const left = Math.max(viewportGutter, Math.min(rect.left, window.innerWidth - width - viewportGutter))
       const next = {
-        bottom: Math.min(bottom, window.innerHeight - maxHeight),
-        left: rect.left + drawerInset,
+        bottom: Math.max(viewportGutter, Math.min(bottom, window.innerHeight - maxHeight - viewportGutter)),
+        left,
         maxHeight,
         width,
       }

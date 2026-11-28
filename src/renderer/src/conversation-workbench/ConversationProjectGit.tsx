@@ -1,10 +1,10 @@
 import { useState, type JSX, type ReactNode } from 'react'
-import { GitBranch, RefreshCw } from 'lucide-react'
+import { ChevronRight, GitBranch, RefreshCw } from 'lucide-react'
 import type { ProjectWorkbenchAction, ProjectWorkbenchProject, ProjectWorkbenchResult } from '../../../shared/conversation/project-workbench'
 import type { GitLabTaskStatus } from '../../../shared/types'
 import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
 import { Select } from '../components/Select'
-import { Button } from '../my/ui'
+import { Button, DisclosureGrid } from '../my/ui'
 
 export type ExecuteProjectAction = (action: ProjectWorkbenchAction) => Promise<ProjectWorkbenchResult | undefined>
 type DiffAction = Extract<ProjectWorkbenchAction, { kind: 'diff' }>
@@ -18,6 +18,7 @@ function GitRemoteControls({ snapshot, pending, disabled, execute }: {
   const [title, setTitle] = useState('')
   const [issue, setIssue] = useState('')
   const [status, setStatus] = useState<{ remote: string; read: GitLabTaskStatus }>()
+  const [mrOpen, setMrOpen] = useState(false)
   const branch = snapshot.branch
   const remote = snapshot.remotes.find(item => item.name === remoteName)
   const statusForRemote = status?.remote === remote?.name ? status?.read : undefined
@@ -36,32 +37,37 @@ function GitRemoteControls({ snapshot, pending, disabled, execute }: {
           if (branch) void execute({ kind: 'git.push', revision: snapshot.revision, remote: remote.name,
             branch, remoteBranch: remoteBranch.trim() })
         }}>推送</Button>
-      <details className="conversation-project-disclosure">
-        <summary>合并请求与工单</summary>
-        <div className="conversation-project-fields">
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => {
-            void execute({ kind: 'gitlab.status', remote: remote.name }).then(result => {
-              if (result?.ok && result.kind === 'gitlab.status') setStatus({ remote: remote.name, read: result.status })
-            })
-          }}>查看远端状态</Button>
-          {statusForRemote && <p className="my-item-description" role="status">{statusForRemote.ok
-            ? [statusForRemote.mr?.title, statusForRemote.pipeline?.status].filter(Boolean).join(' · ') || '当前分支暂无合并请求或流水线。'
-            : statusForRemote.error ?? '远端状态不可用。'}</p>}
-          <label className="conversation-project-field">目标分支<input className="my-input" value={targetBranch}
-            onChange={event => setTargetBranch(event.target.value)} maxLength={250} /></label>
-          <label className="conversation-project-field">合并请求标题<input className="my-input" value={title}
-            onChange={event => setTitle(event.target.value)} maxLength={500} /></label>
-          <Button size="sm" variant="neutral" disabled={disabled || !branch || !targetBranch.trim() || targetBranch.trim() === branch || !title.trim()}
-            onClick={() => {
-              if (branch) void execute({ kind: 'gitlab.pr.create', revision: snapshot.revision, remote: remote.name, sourceBranch: branch,
-                targetBranch: targetBranch.trim(), title: title.trim() })
-            }}>创建合并请求</Button>
-          <label className="conversation-project-field">工单编号<input className="my-input" inputMode="numeric"
-            value={issue} onChange={event => setIssue(event.target.value)} /></label>
-          <Button size="sm" variant="ghost" disabled={pending || issueNumber < 1 || !Number.isSafeInteger(issueNumber)}
-            onClick={() => void execute({ kind: 'gitlab.issue.open', remote: remote.name, iid: issueNumber })}>打开工单</Button>
-        </div>
-      </details>
+      <div className="conversation-project-disclosure">
+        <button type="button" aria-expanded={mrOpen} onClick={() => setMrOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left text-my-xs font-medium text-my-secondary transition-colors hover:text-my-primary">
+          <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${mrOpen ? 'rotate-90' : ''}`} />
+          <span>合并请求与工单</span>
+        </button>
+        <DisclosureGrid open={mrOpen}>
+          <div className="conversation-project-fields">
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => {
+              void execute({ kind: 'gitlab.status', remote: remote.name }).then(result => {
+                if (result?.ok && result.kind === 'gitlab.status') setStatus({ remote: remote.name, read: result.status })
+              })
+            }}>查看远端状态</Button>
+            {statusForRemote && <p className="my-item-description" role="status">{statusForRemote.ok
+              ? [statusForRemote.mr?.title, statusForRemote.pipeline?.status].filter(Boolean).join(' · ') || '当前分支暂无合并请求或流水线。'
+              : statusForRemote.error ?? '远端状态不可用。'}</p>}
+            <label className="conversation-project-field">目标分支<input className="my-input" value={targetBranch}
+              onChange={event => setTargetBranch(event.target.value)} maxLength={250} /></label>
+            <label className="conversation-project-field">合并请求标题<input className="my-input" value={title}
+              onChange={event => setTitle(event.target.value)} maxLength={500} /></label>
+            <Button size="sm" variant="neutral" disabled={disabled || !branch || !targetBranch.trim() || targetBranch.trim() === branch || !title.trim()}
+              onClick={() => {
+                if (branch) void execute({ kind: 'gitlab.pr.create', revision: snapshot.revision, remote: remote.name, sourceBranch: branch,
+                  targetBranch: targetBranch.trim(), title: title.trim() })
+              }}>创建合并请求</Button>
+            <label className="conversation-project-field">工单编号<input className="my-input" inputMode="numeric"
+              value={issue} onChange={event => setIssue(event.target.value)} /></label>
+            <Button size="sm" variant="ghost" disabled={pending || issueNumber < 1 || !Number.isSafeInteger(issueNumber)}
+              onClick={() => void execute({ kind: 'gitlab.issue.open', remote: remote.name, iid: issueNumber })}>打开工单</Button>
+          </div>
+        </DisclosureGrid>
+      </div>
     </>}
   </section>
 }

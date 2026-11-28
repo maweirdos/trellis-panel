@@ -136,6 +136,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
       failure: latestRun.failure,
       failureClass: latestRun.failureClass,
       outcomeUnknown: latestRun.outcomeUnknown,
+      bindingCompatibility: projection?.bindingCompatibility,
       canHandoff: canHandoffFailedRun,
       canRetry: canRetryFailedRun,
     })

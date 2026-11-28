@@ -141,6 +141,7 @@ export interface ConversationThreadProjection {
   readonly goal: ConversationGoal | null
   readonly usageLimitRecovery: ConversationUsageLimitRecovery | null
   readonly checkpoints: readonly ConversationCheckpointSummary[]
+  readonly bindingCompatibility?: ConversationThreadSnapshot['bindingCompatibility']
 }
 
 export interface ThreadReadTarget {
@@ -631,6 +632,7 @@ export function snapshotProjection(snapshot: ConversationThreadSnapshot): Conver
     goal: snapshot.goal ?? null,
     usageLimitRecovery: snapshot.usageLimitRecovery ?? null,
     checkpoints: snapshot.checkpoints ?? [],
+    bindingCompatibility: snapshot.bindingCompatibility,
     queuePaused: snapshot.queuePaused,
     runtimeRequests: snapshot.runtimeRequests,
     queuedRuns: runs.filter((run) => isQueuedRun(run)),

@@ -19,6 +19,8 @@ export interface ConversationListRowProps {
   busy?: boolean
   time?: number
   previewId?: string
+  leading?: ReactNode
+  badge?: string
   status?: ReactNode
   actions?: ReactNode
   error?: string
@@ -61,6 +63,8 @@ export function ConversationListRow({
   busy,
   time,
   previewId,
+  leading,
+  badge,
   status,
   actions,
   error,
@@ -109,8 +113,9 @@ export function ConversationListRow({
           onSelect()
         }}
       >
+        {leading && <span className="acp-recent-leading">{leading}</span>}
         {unread && !selected && <span className="acp-recent-unread-dot" aria-label="未读" />}
-        <span className="acp-recent-title my-item-title" title={title}>
+        <span className="acp-recent-title my-item-title" title={badge ? `${title} · ${badge}` : title}>
           {title}
         </span>
 
@@ -119,6 +124,7 @@ export function ConversationListRow({
           {busy && <ConversationActivityIndicator />}
           {pinned && <Pin size={12} className="acp-recent-pin shrink-0" aria-label="已置顶" />}
           {tags && tags.slice(0, 2).map(tag => <span key={tag} className="acp-recent-tag-badge" title={tag}>{tag}</span>)}
+          {badge && <span className="acp-recent-dir-badge" title={badge}>{badge}</span>}
           {relativeTime && <time className="acp-recent-time">{relativeTime}</time>}
           {status}
         </span>

@@ -42,8 +42,8 @@ function useProjectRead(target: ProjectTarget, action: ProjectWorkbenchAction | 
 
 function ProjectReadStatus({ read, retry }: { read: ReadState; retry(): void }): JSX.Element {
   const error = read.error ?? (read.result && !read.result.ok ? read.result.error : undefined)
-  return error ? <FeedbackNotice variant="inline" tone="error" title="读取失败" description={error}
-    actions={<Button size="sm" variant="ghost" onClick={retry}>重试</Button>} />
+  return error ? <FeedbackNotice variant="bar-compact" tone="error" title="读取失败" description={error}
+    actions={<Button size="sm" variant="outline" onClick={retry}>重试</Button>} />
     : <p className="my-item-description" role="status">正在读取…</p>
 }
 
@@ -297,7 +297,7 @@ export function ConversationProjectSurfaces({ target, surface, selected, open, w
   return <ProjectTabActive.Provider value={selected}><div className="conversation-project-content">
     {notice && (notice.tone === 'success'
       ? <p role="status" className="my-item-description">{notice.title}{notice.detail && ` · ${notice.detail}`}</p>
-      : <FeedbackNotice variant="inline" title={notice.title} description={notice.detail} tone={notice.tone} />)}
+      : <FeedbackNotice variant="bar-compact" title={notice.title} description={notice.detail} tone={notice.tone} />)}
     {body}
   </div></ProjectTabActive.Provider>
 }

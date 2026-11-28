@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
-import { ArrowUp, Check, ChevronDown, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, Square, X } from 'lucide-react'
 import { Button, Dropdown, DropdownItem } from '../my/ui'
 import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
@@ -465,7 +465,19 @@ export function ConversationComposer({
       </div>}
       <ComposerPromptEditorTiptap editorRef={promptRef} anchorRef={menuAnchorRef} draftKey={send.draftKey}
         value={send.draft} skills={skills} allowSideChat={interactive && send.sideChatAvailable} disabled={!interactive}
-        placeholder={placeholder ?? '想问什么都可以。@ 引用来源，$ 使用技能，/ 输入命令'}
+        placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : '想问什么都可以。@ 引用来源，$ 使用技能，/ 输入命令')}
+        placeholderSuffix={!placeholder && visibleSuggestion ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            className="conversation-placeholder-tab"
+            title={`${visibleSuggestion.reason}：按 Tab 或点击补全，按 Esc 恢复默认提示`}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={acceptPromptSuggestion}
+          >
+            <kbd className="my-kbd">Tab</kbd>
+          </button>
+        ) : undefined}
         describedBy={reason ? diagnosticId : undefined} invalid={overLimit}
         onOpenCitation={onOpenCitation}
         suggestionListId={menuOpen && menuItems.length ? menuId : undefined}
@@ -582,29 +594,6 @@ export function ConversationComposer({
         onHighlight={index => { if (index !== activeIndex) setHighlight({ triggerKey, itemId: menuItems[index].id }) }}
         onSelect={item => void pickMenuItem(item)} />}
       {reason && <div id={diagnosticId} className="px-4 pb-2 text-my-xs text-my-secondary break-words" role="status">{reason}</div>}
-      {visibleSuggestion && (
-        <div className="conversation-prompt-suggestion" role="region" aria-label="下一步续问建议">
-          <button
-            type="button"
-            className="conversation-prompt-suggestion-accept"
-            title={`${visibleSuggestion.reason}：按 Tab 或点击采纳`}
-            onClick={acceptPromptSuggestion}
-          >
-            <Sparkles size={13} className="shrink-0" aria-hidden="true" />
-            <span className="conversation-prompt-suggestion-text">{visibleSuggestion.text}</span>
-            <kbd className="my-kbd shrink-0">Tab</kbd>
-          </button>
-          <button
-            type="button"
-            className="my-icon-control"
-            title="忽略此建议 (Esc)"
-            aria-label="忽略此建议"
-            onClick={() => setDismissedSuggestionKey(visibleSuggestion.key)}
-          >
-            <X size={12} aria-hidden="true" />
-          </button>
-        </div>
-      )}
       <div className="acp-composer-toolbar conversation-composer-toolbar" ref={toolbar}>
         <ComposerAddMenu interactive={interactive}
           attachment={{

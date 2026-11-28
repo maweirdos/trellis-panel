@@ -6,10 +6,35 @@ export interface ChatProjectFile {
   readonly line?: number
 }
 
+export interface ChatArtifactLinkHandler {
+  readonly match: (href: string) => boolean
+  readonly open: (href: string, label?: string) => Promise<boolean> | boolean
+}
+
 export const ChatProjectFileLinks = createContext<{
-  readonly root: string
-  readonly open: (file: ChatProjectFile) => void
+  readonly root?: string
+  readonly open?: (file: ChatProjectFile) => void
+  readonly artifact?: ChatArtifactLinkHandler
 } | null>(null)
+
+const LOOPBACK_ARTIFACT_PATH = /^\/(?:a|artifact|artifacts|v|view)(?:\/|$)/i
+
+/** 识别聊天消息中的 Open Artifact 链接（协议地址或本机画布地址），优先在右侧内置侧栏打开。 */
+export function isOpenArtifactUrl(href: string, daemonOrigin?: string | null): boolean {
+  const trimmed = href.trim()
+  if (!trimmed) return false
+  if (/^open-artifact:\/\//i.test(trimmed)) return true
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (daemonOrigin && parsed.origin === daemonOrigin) return true
+    const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost'
+    if (!isLoopback) return false
+    return LOOPBACK_ARTIFACT_PATH.test(parsed.pathname) || parsed.searchParams.has('ticket')
+  } catch {
+    return false
+  }
+}
 
 export function formatComposerFileLink(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).replace(/[\\[\]]/gu, '\\$&')

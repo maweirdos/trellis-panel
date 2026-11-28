@@ -6,7 +6,7 @@ import { useCrux } from '../crux/store'
 import { useApp } from '../store'
 import { canReadTaskSpace } from '../crux/pages/task-detail/use-task-source'
 import { Select } from '../components/Select'
-import { Button, Modal } from '../my/ui'
+import { Button, Modal, ModalPresence } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { updateComposerDraft } from './useComposerDraft'
 import type { ComposerSendState, ComposerWorkTaskSelection } from './useComposerSend'
@@ -175,7 +175,7 @@ export function useWorkTaskActions({ root, threadId, enabled, isWork, draftKey, 
       crux.openTask(linkedTask.id)
       useApp.getState().setPage('crux')
     },
-    dialog: mode ? <WorkTaskActionDialog key={JSON.stringify([key, mode])} mode={mode} scopeKey={key} root={root} threadId={threadId ?? undefined}
+    dialog: <ModalPresence value={mode}>{(activeMode) => <WorkTaskActionDialog key={JSON.stringify([key, activeMode])} mode={activeMode} scopeKey={key} root={root} threadId={threadId ?? undefined}
       spaces={spaces} selectedSpace={selectedSpace} current={current} preselection={pending}
       onPreselect={(spaceId, target) => {
         if (!current() || !canPreselect || threadId || context.authorizationRevision === undefined) return
@@ -184,7 +184,7 @@ export function useWorkTaskActions({ root, threadId, enabled, isWork, draftKey, 
         const draft = updateComposerDraft(draftKey, currentDraft =>
           canEditSelection(currentDraft.state) ? { ...currentDraft, workTask: selection } : currentDraft)
         if (draft.workTask?.commandId === selection.commandId) setOpened(undefined)
-      }} close={() => setOpened(undefined)} /> : null,
+      }} close={() => setOpened(undefined)} />}</ModalPresence>,
   }
 }
 
@@ -264,7 +264,7 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
     setError('')
   }
   const title = mode === 'create' ? '从此对话创建任务' : '关联已有团队任务'
-  return <Modal open ariaLabel={title} onClose={close}>
+  return <Modal open placement="center" ariaLabel={title} onClose={close}>
     <div className="space-y-4">
       <h2 className="my-item-title">{title}</h2>
       {!value || value.state === 'idle' ? <>

@@ -20,6 +20,7 @@ export interface ComposerTrigger {
 export type ComposerMenuItem =
   | { type: 'model'; id: string; name: string; label: string; description?: string }
   | { type: 'side'; id: string; name: string; label: string; description?: string }
+  | { type: 'artifacts'; id: string; name: string; label: string; description?: string; commandText: string }
   | { type: 'attachment'; id: string; name: string; label: string; description?: string }
   | { type: 'skill'; id: string; name: string; label: string; description?: string; source?: ConversationDriverSkillSource }
   | { type: 'thread'; id: string; threadId: string; label: string; description?: string }
@@ -80,6 +81,11 @@ export function useComposerMenuItems(
       source: skill.source,
     }))
     const builtIn = [
+      { type: 'artifacts' as const, id: 'slash:artifacts', name: 'artifacts', label: '/artifacts', description: '创建或编辑交互产物（文档 / PPT / 白板 / 网页设计）', commandText: '/artifacts ' },
+      { type: 'artifacts' as const, id: 'slash:artifacts-design', name: 'artifacts design', label: '/artifacts design', description: '创建网页与 UI 交互设计原型画布', commandText: '/artifacts design ' },
+      { type: 'artifacts' as const, id: 'slash:artifacts-slides', name: 'artifacts slides', label: '/artifacts slides', description: '创建可翻页演示文稿（Slides / PPT）', commandText: '/artifacts slides ' },
+      { type: 'artifacts' as const, id: 'slash:artifacts-whiteboard', name: 'artifacts whiteboard', label: '/artifacts whiteboard', description: '创建无限协同白板与流程图', commandText: '/artifacts whiteboard ' },
+      { type: 'artifacts' as const, id: 'slash:artifacts-docs', name: 'artifacts docs', label: '/artifacts docs', description: '创建多标签富文本活文档（支持 DOCX/PDF 导出）', commandText: '/artifacts docs ' },
       { type: 'model' as const, id: 'slash:model', name: 'model', label: '/model', description: '切换本会话的回复模型' },
       ...(sideChat.available ? [
         { type: 'side' as const, id: 'slash:side', name: 'side', label: '/side', description: sideChat.disabledReason ?? '在新的侧聊里问一个旁支问题' },
