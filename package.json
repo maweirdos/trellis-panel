@@ -18,12 +18,13 @@
     "check:ui": "node scripts/check-design-system.mjs",
     "generate:brand": "node scripts/generate-brand-assets.mjs",
     "generate:collaboration": "node scripts/generate-collaboration-icons.mjs",
-    "dist:dir": "electron-vite build && node scripts/prepare-pi-runtime.mjs && node scripts/prepare-speech-runtime.mjs && node scripts/package-desktop.mjs --dir",
-    "dist": "electron-vite build && node scripts/prepare-pi-runtime.mjs && node scripts/prepare-speech-runtime.mjs && node scripts/package-desktop.mjs",
+    "dist:dir": "electron-vite build && node scripts/prepare-pi-runtime.mjs && node scripts/prepare-speech-runtime.mjs && node scripts/prepare-open-artifact-runtime.mjs && node scripts/package-desktop.mjs --dir",
+    "dist": "electron-vite build && node scripts/prepare-pi-runtime.mjs && node scripts/prepare-speech-runtime.mjs && node scripts/prepare-open-artifact-runtime.mjs && node scripts/package-desktop.mjs",
+    "prepare:open-artifact": "node scripts/prepare-open-artifact-runtime.mjs",
     "postinstall": "npm run check:acpx && node scripts/prepare-pi-tools.mjs",
     "check:acpx": "node scripts/check-acp-v2.mjs",
-    "predev": "npm run check:acpx && node scripts/prepare-pi-tools.mjs",
-    "prebuild": "npm run check:acpx && node scripts/prepare-pi-tools.mjs && node scripts/prepare-team-trellis.mjs",
+    "predev": "npm run check:acpx && node scripts/prepare-pi-tools.mjs && node scripts/prepare-open-artifact-runtime.mjs",
+    "prebuild": "npm run check:acpx && node scripts/prepare-pi-tools.mjs && node scripts/prepare-team-trellis.mjs && node scripts/prepare-open-artifact-runtime.mjs",
     "predist:dir": "npm run check:acpx && node scripts/prepare-node-runtime.mjs",
     "predist": "npm run check:acpx && node scripts/prepare-node-runtime.mjs",
     "prepare:pi-tools": "node scripts/prepare-pi-tools.mjs",
@@ -60,6 +61,8 @@
     "@legendapp/list": "3.7.3",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/rest": "22.0.1",
+    "@open-artifact/cli": "0.17.0",
+    "@open-artifact/harness-kit": "0.17.0",
     "@opencode/client": "2.0.28",
     "@opencode/protocol": "2.0.28",
     "@opencode/schema": "2.0.28",
@@ -73,7 +76,6 @@
     "@tiptap/starter-kit": "3.32.2",
     "@xyflow/react": "12.12.0",
     "@zip.js/zip.js": "2.24.0",
-    "effect": "4.1.5",
     "chokidar": "^3.6.0",
     "clsx": "^2.1.1",
     "css-tree": "3.1.0",
@@ -81,6 +83,7 @@
     "diff": "^9.0.0",
     "dingtalk-stream": "2.1.5",
     "dompurify": "3.4.17",
+    "effect": "4.1.5",
     "electron-updater": "^6.8.9",
     "fflate": "0.8.3",
     "https-proxy-agent": "7.0.6",
@@ -106,9 +109,15 @@
     "zustand": "^4.5.5"
   },
   "overrides": {
-    "@opencode/client@2.0.28": { "effect": "$effect" },
-    "@opencode/protocol@2.0.28": { "effect": "$effect" },
-    "@opencode/schema@2.0.28": { "effect": "$effect" },
+    "@opencode/client@2.0.28": {
+      "effect": "$effect"
+    },
+    "@opencode/protocol@2.0.28": {
+      "effect": "$effect"
+    },
+    "@opencode/schema@2.0.28": {
+      "effect": "$effect"
+    },
     "shiki": "4.2.0"
   }
 }

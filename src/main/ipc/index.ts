@@ -22,6 +22,7 @@ import { registerCruxProgressIpc } from './crux-progress'
 import { registerProductTaskEntryIpc } from './product-task-entry'
 import { registerCreationsIpc } from './creations'
 import { registerWhiteboardV2Ipc } from './whiteboard-v2'
+import { registerOpenArtifactIpc } from './open-artifact'
 import { taskCreationReferences, taskCreationFiles } from '../services/creations'
 import { getProjectGeneration, getProjectRoot } from '../state'
 import { registerFilesIpc } from './files'
@@ -92,6 +93,7 @@ export function registerIpc(deps: WindowDeps): void {
   })
   registerCreationsIpc()
   registerWhiteboardV2Ipc()
+  registerOpenArtifactIpc()
   registerFilesIpc()
   registerDocumentsIpc()
   registerObservationIpc()

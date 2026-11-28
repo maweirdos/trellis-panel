@@ -8,6 +8,8 @@ files:
   - "!out/worker-only/**"
   - "!out/pi-engine/**"
   - "!out/speech/**"
+  - "!out/open-artifact/**"
+  - "!node_modules/@open-artifact/cli/**"
   - "!node_modules/transcribe-cpp/**"
   - "!node_modules/@transcribe-cpp/**"
   - "!node_modules/koffi/**"
@@ -47,6 +49,10 @@ extraResources:
       - worker.mjs
   - from: out/speech/node_modules
     to: speech/node_modules
+    filter:
+      - "**/*"
+  - from: out/open-artifact
+    to: open-artifact
     filter:
       - "**/*"
   - from: node_modules/.cache/trellis-node/dist/node-v24.12.0-win-x64

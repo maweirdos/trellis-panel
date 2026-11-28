@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, Search, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, Search, X } from 'lucide-react'
 import { creationTargetSchema, type CreationComment, type CreationSummary, type CreationView } from '@shared/creations'
 import { WHITEBOARD_V2_CAPABILITIES } from '@shared/creation-whiteboard-v2'
 import { creationTargetToPreviewTarget, previewTargetToCreationTarget, type PreviewAnchorStatus, type PreviewTarget } from '@shared/creation-preview'
-import { Button, Dropdown, DropdownHeader, DropdownItem, EmptyState, Tabs } from '../my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownHeader, DropdownItem, EmptyState, ModalPresence, Tabs } from '../my/ui'
 import { Select } from '../components/Select'
 import { CreationSource } from './CreationSource'
 import { PageBody, PageHeader, PageLayout, PageToolbar } from '../my/layout/PageLayout'
@@ -25,6 +25,25 @@ import { useDesignLibrary } from '../designs/hooks'
 import { closeDesign, openDesign, useDesignNavigation } from '../designs/navigation'
 import { designClient } from '../designs/client'
 import { DesignTurnDialog, type DesignMedium } from '../designs/DesignTurnDialog'
+import { OpenArtifactCard } from '../open-artifact/OpenArtifactCard'
+import { OpenArtifactCreateModal } from '../open-artifact/OpenArtifactCreateModal'
+import { OpenArtifactFrame } from '../open-artifact/OpenArtifactFrame'
+import { OpenArtifactDeleteModal, OpenArtifactRenameModal } from '../open-artifact/OpenArtifactManageModals'
+import { useOpenArtifacts } from '../open-artifact/useOpenArtifacts'
+
+function CreationDisclosure({ label, className = '', children }: { label: ReactNode; className?: string; children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={className}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1.5 text-left text-my-xs font-medium text-my-secondary transition-colors hover:text-my-primary">
+        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <span className="inline-flex items-center gap-1">{label}</span>
+      </button>
+      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    </div>
+  )
+}
+import type { OpenArtifactBuiltinTypeId, OpenArtifactSummary, OpenArtifactViewTarget } from '../../../shared/open-artifact'
 import './creation-workspace.css'
 
 type WorkspaceTab = 'edit' | 'preview' | 'review'
@@ -222,7 +241,7 @@ function CreationDetail({ location, onBack, onRevision }: { location: CreationLo
             <label>标题<input className="my-input" aria-label="创作标题" value={draft.title} maxLength={200} onChange={(event) => changeDraft({ title: event.target.value })} /></label>
             <div className="creation-section-heading"><h2><Code2 size={15} />{view.summary.kind === 'prototype' ? 'HTML 源码' : '文档正文'}</h2><span className="creation-meta">{bodySize(draft.body)}</span><Button size="sm" variant="ghost" onClick={() => setPreviewBody(draft.body)}><RefreshCw size={13} />刷新预览</Button></div>
             <textarea className={`my-input creation-source ${view.summary.kind === 'prototype' ? 'creation-code' : ''}`} aria-label={view.summary.kind === 'prototype' ? 'HTML 源码' : '文档正文'} spellCheck={view.summary.kind !== 'prototype'} value={draft.body} onChange={(event) => changeDraft({ body: event.target.value })} />
-            {noteOwner && <details className="creation-private-notes"><summary><LockKeyhole size={12} />私人备注</summary><textarea className="my-input" aria-label="私人备注，仅自己可见" placeholder="仅自己可见" value={draft.privateNotes ?? ''} maxLength={4000} rows={3} onChange={(event) => changeDraft({ privateNotes: event.target.value })} /></details>}
+            {noteOwner && <CreationDisclosure className="creation-private-notes" label={<><LockKeyhole size={12} />私人备注</>}><textarea className="my-input mt-2" aria-label="私人备注，仅自己可见" placeholder="仅自己可见" value={draft.privateNotes ?? ''} maxLength={4000} rows={3} onChange={(event) => changeDraft({ privateNotes: event.target.value })} /></CreationDisclosure>}
           </div>}
           <div className="creation-preview-caption"><span><Monitor size={13} />{tab === 'edit' ? '草稿预览' : view.selected.published ? `评审版 R${view.selected.number}` : '草稿预览'}</span><span><MousePointer2 size={12} />{tab === 'review' && canAnnotate ? view.summary.kind === 'prototype' ? '批注模式' : '选择文字添加批注' : view.summary.kind === 'prototype' ? '可交互预览' : '文档'}</span></div>
           <div className="creation-preview-frame">{view.summary.kind === 'prototype' ? <PrototypePreview body={body} mode={tab === 'review' && canAnnotate ? 'annotate' : 'browse'} selectedTarget={selectedTarget ? creationTargetToPreviewTarget(selectedTarget) : null}
@@ -230,7 +249,7 @@ function CreationDetail({ location, onBack, onRevision }: { location: CreationLo
             : <TextPreview body={body} annotate={tab === 'review' && canAnnotate} onSelect={selectTarget} />}</div>
           <ScenarioEditor scenarios={tab === 'edit' && draft && editable ? draft.scenarios : view.selected.scenarios} editable={tab === 'edit' && editable} onChange={(scenarios) => changeDraft({ scenarios })} onAnnotate={canAnnotate ? (scenarioId) => { setTab('review'); selectTarget({ kind: 'scenario', scenarioId }) } : undefined} />
         </>}
-        {view.summary.adoptions.length > 0 && <details className="creation-adoptions"><summary><Link2 size={13} />已被 {new Set(view.summary.adoptions.map((entry) => entry.taskId)).size} 个任务采用</summary>{view.summary.adoptions.map((adoption) => <div className="creation-row" key={adoption.adoptionId}><Button size="sm" variant="ghost" onClick={() => { useCrux.getState().setModule('tasks'); useCrux.getState().openTask(adoption.taskId); useApp.getState().setPage('crux') }}>{useCrux.getState().snapshot?.tasks.find((task) => task.id === adoption.taskId)?.title ?? adoption.taskId}</Button><span className="my-chip">R{adoption.revisionNumber}</span><span className="creation-meta">{adoption.confirmedRules.length} 条规则</span></div>)}</details>}
+        {view.summary.adoptions.length > 0 && <CreationDisclosure className="creation-adoptions" label={<><Link2 size={13} />已被 {new Set(view.summary.adoptions.map((entry) => entry.taskId)).size} 个任务采用</>}><div className="mt-2 space-y-1">{view.summary.adoptions.map((adoption) => <div className="creation-row" key={adoption.adoptionId}><Button size="sm" variant="ghost" onClick={() => { useCrux.getState().setModule('tasks'); useCrux.getState().openTask(adoption.taskId); useApp.getState().setPage('crux') }}>{useCrux.getState().snapshot?.tasks.find((task) => task.id === adoption.taskId)?.title ?? adoption.taskId}</Button><span className="my-chip">R{adoption.revisionNumber}</span><span className="creation-meta">{adoption.confirmedRules.length} 条规则</span></div>)}</div></CreationDisclosure>}
       </main>
       <div className="creation-review-column">
         <ReviewPanel key={`review:${view.selected.revisionId}`} view={view} target={annotationTarget} activeCommentId={activeCommentId} missingAnchors={missingAnchors} canAnnotate={canAnnotate && !query.changed} busy={blocked || query.changed} selectedIds={selectedIds} loadingMore={query.loadingMore}
@@ -238,8 +257,8 @@ function CreationDetail({ location, onBack, onRevision }: { location: CreationLo
         {view.summary.canEdit && <GenerationPanel key={`generation:${view.selected.revisionId}`} view={view} selectedIds={selectedIds} dirty={dirty || query.changed} commands={commands} onUpdated={reload} onCompare={() => setComparing(true)} onBusyChange={setGenerating} />}
       </div>
     </div></PageBody>
-    {publishOpen && <PublishCreationDialog view={view} commands={commands} onClose={() => setPublishOpen(false)} onPublished={(revisionId) => { setPublishOpen(false); setTab('review'); onRevision(revisionId) }} onRefresh={() => { commands.clearError(); void query.refresh() }} />}
-    {adoptOpen && <AdoptCreationDialog view={view} commands={commands} onClose={() => setAdoptOpen(false)} onAdopted={() => { setAdoptOpen(false); void query.refresh() }} onLoadMore={query.loadMore} loadingMore={query.loadingMore} onRefresh={() => { commands.clearError(); void query.refresh() }} />}
+    <ModalPresence value={publishOpen}>{() => <PublishCreationDialog view={view} commands={commands} onClose={() => setPublishOpen(false)} onPublished={(revisionId) => { setPublishOpen(false); setTab('review'); onRevision(revisionId) }} onRefresh={() => { commands.clearError(); void query.refresh() }} />}</ModalPresence>
+    <ModalPresence value={adoptOpen}>{() => <AdoptCreationDialog view={view} commands={commands} onClose={() => setAdoptOpen(false)} onAdopted={() => { setAdoptOpen(false); void query.refresh() }} onLoadMore={query.loadMore} loadingMore={query.loadingMore} onRefresh={() => { commands.clearError(); void query.refresh() }} />}</ModalPresence>
   </PageLayout>
 }
 
@@ -374,17 +393,24 @@ export function CreationWorkspace({
   const [showWhiteboard, setShowWhiteboard] = useState(false)
   const [accessDenied, setAccessDenied] = useState(false)
   const [newDesign, setNewDesign] = useState<DesignMedium>()
+  const [activeArtifact, setActiveArtifact] = useState<OpenArtifactViewTarget | null>(null)
+  const [createArtifactType, setCreateArtifactType] = useState<OpenArtifactBuiltinTypeId | null>(null)
+  const [openingArtifactError, setOpeningArtifactError] = useState<string | null>(null)
+  const [renamingArtifact, setRenamingArtifact] = useState<{ id: string; title: string } | null>(null)
+  const [deletingArtifact, setDeletingArtifact] = useState<{ id: string; title: string; root?: string } | null>(null)
   const designDocumentId = useDesignNavigation(state => state.documentId)
   const designVersion = useDesignNavigation(state => state.versionRequest)
-  const designs = useDesignLibrary(scope === 'personal' && !designDocumentId)
+  const designs = useDesignLibrary(scope === 'personal' && !designDocumentId && !activeArtifact)
+  const hasOpenArtifact = hasIpc && Boolean(api.openArtifact)
+  const openArtifacts = useOpenArtifacts(activeScope === 'personal' && !matching && !designDocumentId && !activeArtifact)
   const listScroll = useRef(0)
   const listMarker = useRef<HTMLDivElement>(null)
   const identity = JSON.stringify([context.key, context.actorId, context.epoch, context.authorizationRevision, context.state, activeScope, spaceId])
   const showingDesign = scope === 'personal' && Boolean(designDocumentId)
-  const query = useCreationList({ scope: activeScope, spaceId, query: searchQuery, sort, enabled: !matching && !showingDesign })
+  const query = useCreationList({ scope: activeScope, spaceId, query: searchQuery, sort, enabled: !matching && !showingDesign && !activeArtifact })
   useEffect(() => { if (!showingDesign && !useCrux.getState().snapshot) void bootstrap() }, [bootstrap, showingDesign])
   useEffect(() => { const timer = setTimeout(() => setSearchQuery(search.trim()), 250); return () => clearTimeout(timer) }, [search])
-  useLayoutEffect(() => { setCreating(false); setResuming(null); setSearch(''); setSearchQuery(''); setCategory('all'); setSort('updated'); setAccessDenied(false); setShowWhiteboard(false); listScroll.current = 0 }, [identity])
+  useLayoutEffect(() => { setCreating(false); setResuming(null); setSearch(''); setSearchQuery(''); setCategory('all'); setSort('updated'); setAccessDenied(false); setShowWhiteboard(false); setActiveArtifact(null); setCreateArtifactType(null); setOpeningArtifactError(null); setRenamingArtifact(null); setDeletingArtifact(null); listScroll.current = 0 }, [identity])
   useLayoutEffect(() => { if (!matching && !showWhiteboard && listMarker.current?.parentElement) listMarker.current.parentElement.scrollTop = listScroll.current }, [Boolean(matching), showWhiteboard])
   const deniedByQuery = Boolean(query.error && /FORBIDDEN|REVOKED|UNAUTHORIZED/.test(query.error.code))
   useEffect(() => {
@@ -402,6 +428,71 @@ export function CreationWorkspace({
     if (!context.actorId) return
     openCreation({ workspaceKey: context.key, actorId: context.actorId, creationId: item.creationId, ...(item.canEdit ? {} : { revisionId: item.latestPublished?.revisionId }), scope: activeScope, ...(spaceId ? { spaceId } : {}) })
   }
+  const openArtifactItem = async (item: OpenArtifactSummary): Promise<void> => {
+    if (!api.openArtifact) return
+    setOpeningArtifactError(null)
+    const res = await api.openArtifact.open({ urlOrId: item.url })
+    if (res.ok) {
+      setActiveArtifact(res.artifact)
+    } else {
+      setOpeningArtifactError(res.error)
+    }
+  }
+  const openArtifactExternal = async (item: OpenArtifactSummary): Promise<void> => {
+    if (!api.openArtifact) return
+    setOpeningArtifactError(null)
+    const res = await api.openArtifact.open({ urlOrId: item.url })
+    if (!res.ok) {
+      setOpeningArtifactError(res.error)
+      return
+    }
+    if (api.openExternal) void api.openExternal(res.artifact.viewUrl)
+    else window.open(res.artifact.viewUrl, '_blank', 'noopener,noreferrer')
+  }
+  if (activeArtifact) {
+    const matchedSummary = openArtifacts.items.find((entry) => entry.id === activeArtifact.id)
+    return (
+      <PageLayout variant="full" className="creation-workspace" data-artifact-id={activeArtifact.id}>
+        <OpenArtifactFrame
+          artifactId={activeArtifact.id}
+          title={activeArtifact.title}
+          artifactType={activeArtifact.type}
+          viewUrl={activeArtifact.viewUrl}
+          showBack
+          onBack={() => {
+            setActiveArtifact(null)
+            void openArtifacts.refresh(true)
+          }}
+          onRenamed={(nextTitle) => {
+            setActiveArtifact((current) => (current ? { ...current, title: nextTitle } : current))
+            void openArtifacts.refresh(false)
+          }}
+          onRequestDelete={() => {
+            setDeletingArtifact({
+              id: activeArtifact.id,
+              title: activeArtifact.title,
+              ...(matchedSummary?.root ? { root: matchedSummary.root } : {})
+            })
+          }}
+        />
+        <ModalPresence value={deletingArtifact}>
+          {(deleting) => (
+            <OpenArtifactDeleteModal
+              artifactId={deleting.id}
+              title={deleting.title}
+              rootPath={deleting.root}
+              onClose={() => setDeletingArtifact(null)}
+              onDeleted={() => {
+                setDeletingArtifact(null)
+                setActiveArtifact(null)
+                void openArtifacts.refresh(true)
+              }}
+            />
+          )}
+        </ModalPresence>
+      </PageLayout>
+    )
+  }
   if (scope === 'personal' && designDocumentId) return <DesignWorkspace key={designDocumentId} documentId={designDocumentId} versionRequest={designVersion} onClose={closeDesign} />
   if (matching) return <CreationDetail key={`${identity}:${matching.creationId}`} location={matching} onBack={clearCreationTarget} onRevision={(revisionId) => useCreationNavigation.setState({ target: { ...matching, revisionId } })} />
   const whiteboardAvailable = Boolean(WHITEBOARD_V2_CAPABILITIES.read && WHITEBOARD_V2_CAPABILITIES.create && hasIpc && api?.whiteboardV2 && activeScope === 'personal' && context.state === 'local' && context.actorId && snapshot)
@@ -414,13 +505,29 @@ export function CreationWorkspace({
       .sort((a, b) => sort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') || b.updatedAt - a.updatedAt : b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, 'zh-CN'))
     : loaded
   const filtered = Boolean(searchQuery || category !== 'all')
+  const artifactCategoryOf = (artifactType: string): CreationCategory => {
+    if (artifactType === 'docs') return 'document'
+    if (artifactType === 'design' || artifactType === 'design-system') return 'design'
+    if (artifactType === 'slides' || artifactType === 'motion') return 'slides'
+    if (artifactType === 'whiteboard') return 'whiteboard'
+    return 'chart'
+  }
   const designItems = activeScope === 'personal' && !pendingSearch ? designs.items.filter(item => item.title.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase())) : []
-  const combined = [...items.map(item => ({ type: 'creation' as const, item })), ...designItems.map(item => ({ type: 'design' as const, item }))]
-    .sort((a, b) => sort === 'name' ? a.item.title.localeCompare(b.item.title, 'zh-CN') || b.item.updatedAt - a.item.updatedAt : b.item.updatedAt - a.item.updatedAt || a.item.title.localeCompare(b.item.title, 'zh-CN'))
+  const artifactItems = activeScope === 'personal' && !pendingSearch
+    ? openArtifacts.items.filter(item => item.title.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()))
+    : []
+  const combined = [
+    ...artifactItems.map(item => ({ type: 'artifact' as const, item, sortTime: Date.parse(item.updatedAt) || 0 })),
+    ...items.map(item => ({ type: 'creation' as const, item, sortTime: item.updatedAt })),
+    ...designItems.map(item => ({ type: 'design' as const, item, sortTime: item.updatedAt }))
+  ].sort((a, b) => sort === 'name'
+    ? a.item.title.localeCompare(b.item.title, 'zh-CN') || b.sortTime - a.sortTime
+    : b.sortTime - a.sortTime || a.item.title.localeCompare(b.item.title, 'zh-CN'))
 
   // Filter according to selected category
   const displayedCombined = combined.filter((entry) => {
     if (category === 'all') return true
+    if (entry.type === 'artifact') return artifactCategoryOf(entry.item.type) === category
     if (category === 'design') return entry.type === 'design'
     if (category === 'document') return entry.type === 'creation' && entry.item.kind === 'document'
     if (category === 'chart') return entry.type === 'creation' && entry.item.kind === 'prototype'
@@ -428,17 +535,21 @@ export function CreationWorkspace({
   })
 
   // Dynamic counts for real category pills (only show categories backed by real data)
-  const countAll = loaded.length + designItems.length
-  const countDesign = designItems.length
-  const countDoc = loaded.filter((i) => i.kind === 'document').length
-  const countChart = loaded.filter((i) => i.kind === 'prototype').length
-  const hasDesignSupport = activeScope === 'personal' && Boolean(designClient())
+  const countAll = loaded.length + designItems.length + artifactItems.length
+  const countDesign = designItems.length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'design').length
+  const countDoc = loaded.filter((i) => i.kind === 'document').length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'document').length
+  const countSlides = artifactItems.filter((i) => artifactCategoryOf(i.type) === 'slides').length
+  const countWhiteboard = artifactItems.filter((i) => artifactCategoryOf(i.type) === 'whiteboard').length
+  const countChart = loaded.filter((i) => i.kind === 'prototype').length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'chart').length
+  const hasDesignSupport = activeScope === 'personal' && (hasOpenArtifact || Boolean(designClient()))
 
   const categoryTabs: { id: CreationCategory; label: string; count: number }[] = [
     { id: 'all', label: '全部', count: countAll },
     { id: 'document', label: '文档', count: countDoc },
-    { id: 'chart', label: '交互原型', count: countChart },
-    ...(hasDesignSupport ? [{ id: 'design' as const, label: '设计稿', count: countDesign }] : [])
+    ...(hasDesignSupport ? [{ id: 'design' as const, label: '设计稿', count: countDesign }] : []),
+    ...(activeScope === 'personal' && (hasOpenArtifact || countSlides > 0) ? [{ id: 'slides' as const, label: '幻灯片', count: countSlides }] : []),
+    ...(activeScope === 'personal' && (hasOpenArtifact || countWhiteboard > 0) ? [{ id: 'whiteboard' as const, label: '白板', count: countWhiteboard }] : []),
+    { id: 'chart', label: '图表与交互', count: countChart }
   ]
 
   const initiallyLoading = pendingSearch || (!combined.length && ((query.busy && !data) || (activeScope === 'personal' && designs.busy && !designs.items.length)))
@@ -466,7 +577,12 @@ export function CreationWorkspace({
         <PageHeader>
           <span className="my-item-title">{pageTitle}</span>
           <span className="creation-grow" />
-          {canCreate && (
+          {(activeScope === 'personal' && hasOpenArtifact) ? (
+            <Button size="sm" variant="primary" onClick={() => setCreateArtifactType('docs')}>
+              <Plus size={14} />
+              新建交互产物
+            </Button>
+          ) : canCreate && (
             <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
               <Plus size={14} />
               {activeScope === 'team' ? '新建空间文档' : '新建文档'}
@@ -476,10 +592,11 @@ export function CreationWorkspace({
             size="sm"
             variant="ghost"
             aria-label="刷新产物列表"
-            disabled={query.busy || designs.busy}
+            disabled={query.busy || designs.busy || openArtifacts.busy}
             onClick={() => {
               void query.refresh()
               void designs.refresh()
+              if (activeScope === 'personal' && hasOpenArtifact) void openArtifacts.refresh(true)
             }}
           >
             <RefreshCw size={14} />
@@ -578,16 +695,31 @@ export function CreationWorkspace({
             )}
           </div>
 
-          {/* New types 5-card row */}
-          {activeScope === 'personal' && designClient() && (
+          {/* New types 5-card row (D1: unified on /artifacts with legacy read-only compatibility) */}
+          {activeScope === 'personal' && (hasOpenArtifact || designClient()) && (
             <DesignNewTypes
               busy={Boolean(newDesign)}
-              onStartDesign={() => setNewDesign('web')}
-              onDocument={() => setCreating(true)}
-              onSlides={() => setCreating(true)}
-              onChart={() => setCreating(true)}
-              onWhiteboard={() => setShowWhiteboard(true)}
-              documentDisabled={!canCreate}
+              onStartDesign={() => {
+                if (hasOpenArtifact) setCreateArtifactType('design')
+                else setNewDesign('web')
+              }}
+              onDocument={() => {
+                if (hasOpenArtifact) setCreateArtifactType('docs')
+                else setCreating(true)
+              }}
+              onSlides={() => {
+                if (hasOpenArtifact) setCreateArtifactType('slides')
+                else setCreating(true)
+              }}
+              onChart={() => {
+                if (hasOpenArtifact) setCreateArtifactType('data')
+                else setCreating(true)
+              }}
+              onWhiteboard={() => {
+                if (hasOpenArtifact) setCreateArtifactType('whiteboard')
+                else setShowWhiteboard(true)
+              }}
+              documentDisabled={!hasOpenArtifact && !canCreate}
             />
           )}
 
@@ -602,8 +734,7 @@ export function CreationWorkspace({
           </div>
 
           {retainedForms.length > 0 && (
-            <details className="mb-4">
-              <summary>继续未完成 · {retainedForms.length}</summary>
+            <CreationDisclosure className="mb-4" label={`继续未完成 · ${retainedForms.length}`}>
               <div className="creation-list creation-list--list">
                 {retainedForms.map((form) => (
                   <button
@@ -630,7 +761,7 @@ export function CreationWorkspace({
                   </button>
                 ))}
               </div>
-            </details>
+            </CreationDisclosure>
           )}
 
           {!context.actorId && (
@@ -654,6 +785,20 @@ export function CreationWorkspace({
                   : `${query.error.error}${data ? ' · 显示上次已加载的结果' : ''}`}
               </span>
               <Button size="sm" onClick={() => void query.refresh()}>重试</Button>
+            </div>
+          )}
+
+          {activeScope === 'personal' && hasOpenArtifact && !openArtifacts.status?.running && openArtifacts.items.length === 0 && !openArtifacts.busy && (
+            <div className="creation-notice" role="status">
+              <span className="creation-grow">本机 Open Artifact 引擎按需休眠中，可随时加载已有 /artifacts 交互产物，或直接新建启动。</span>
+              <Button size="sm" variant="outline" onClick={() => void openArtifacts.refresh(true)}>加载本机产物</Button>
+            </div>
+          )}
+
+          {activeScope === 'personal' && (openArtifacts.error || openingArtifactError) && (
+            <div className="creation-error" role="alert">
+              <span className="creation-grow">{openingArtifactError ?? openArtifacts.error}</span>
+              <Button size="sm" onClick={() => { setOpeningArtifactError(null); void openArtifacts.refresh(true) }}>重试</Button>
             </div>
           )}
 
@@ -686,7 +831,12 @@ export function CreationWorkspace({
                           : '从新建文档、交互原型或设计稿开始，整理就绪后可随时发布到任意空间。'
                     }
                     action={
-                      !filtered && canCreate ? (
+                      !filtered && activeScope === 'personal' && hasOpenArtifact ? (
+                        <Button variant="primary" size="sm" onClick={() => setCreateArtifactType('docs')}>
+                          <Plus size={14} />
+                          新建交互产物
+                        </Button>
+                      ) : !filtered && canCreate ? (
                         <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                           <Plus size={14} />
                           {activeScope === 'team' ? '新建空间文档' : '新建文档'}
@@ -698,7 +848,17 @@ export function CreationWorkspace({
                 {displayedCombined.length > 0 && (
                   <div className={`creation-list creation-list--${layout}`}>
                     {displayedCombined.map((entry) =>
-                      entry.type === 'design' ? (
+                      entry.type === 'artifact' ? (
+                        <OpenArtifactCard
+                          key={`oa:${entry.item.id}`}
+                          item={entry.item}
+                          layout={layout}
+                          onOpen={() => { void openArtifactItem(entry.item) }}
+                          onRename={() => setRenamingArtifact({ id: entry.item.id, title: entry.item.title })}
+                          onOpenExternal={() => { void openArtifactExternal(entry.item) }}
+                          onDelete={() => setDeletingArtifact({ id: entry.item.id, title: entry.item.title, root: entry.item.root })}
+                        />
+                      ) : entry.type === 'design' ? (
                         <DesignLibraryCard
                           key={entry.item.id}
                           item={entry.item}
@@ -740,33 +900,79 @@ export function CreationWorkspace({
         </div>
       </PageBody>
 
-      {newDesign && <DesignTurnDialog medium={newDesign} onClose={() => setNewDesign(undefined)} />}
-      {creating && (
-        <CreateCreationDialog
-          key={identity}
-          scope={activeScope}
-          spaceId={spaceId}
-          onClose={() => setCreating(false)}
-          onCreated={(creationId) => {
-            setCreating(false)
-            open({ creationId, canEdit: true, latestPublished: null })
-          }}
-        />
-      )}
+      <ModalPresence value={createArtifactType}>
+        {(artifactType) => (
+          <OpenArtifactCreateModal
+            initialType={artifactType}
+            onClose={() => setCreateArtifactType(null)}
+            onCreated={(artifact) => {
+              setCreateArtifactType(null)
+              setActiveArtifact(artifact)
+              void openArtifacts.refresh(false)
+            }}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={renamingArtifact}>
+        {(renaming) => (
+          <OpenArtifactRenameModal
+            artifactId={renaming.id}
+            currentTitle={renaming.title}
+            onClose={() => setRenamingArtifact(null)}
+            onRenamed={() => {
+              setRenamingArtifact(null)
+              void openArtifacts.refresh(true)
+            }}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={deletingArtifact}>
+        {(deleting) => (
+          <OpenArtifactDeleteModal
+            artifactId={deleting.id}
+            title={deleting.title}
+            rootPath={deleting.root}
+            onClose={() => setDeletingArtifact(null)}
+            onDeleted={() => {
+              setDeletingArtifact(null)
+              void openArtifacts.refresh(true)
+            }}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={newDesign}>
+        {(medium) => <DesignTurnDialog medium={medium} onClose={() => setNewDesign(undefined)} />}
+      </ModalPresence>
+      <ModalPresence value={creating}>
+        {() => (
+          <CreateCreationDialog
+            key={identity}
+            scope={activeScope}
+            spaceId={spaceId}
+            onClose={() => setCreating(false)}
+            onCreated={(creationId) => {
+              setCreating(false)
+              open({ creationId, canEdit: true, latestPublished: null })
+            }}
+          />
+        )}
+      </ModalPresence>
 
-      {resuming && canResume && (
-        <CreateCreationDialog
-          key={`resume:${resuming.creationId}:${identity}`}
-          scope={activeScope}
-          spaceId={spaceId}
-          resume={resuming}
-          onClose={() => setResuming(null)}
-          onCreated={(creationId) => {
-            setResuming(null)
-            open({ creationId, canEdit: true, latestPublished: null })
-          }}
-        />
-      )}
+      <ModalPresence value={canResume ? resuming : null}>
+        {(target) => (
+          <CreateCreationDialog
+            key={`resume:${target.creationId}:${identity}`}
+            scope={activeScope}
+            spaceId={spaceId}
+            resume={target}
+            onClose={() => setResuming(null)}
+            onCreated={(creationId) => {
+              setResuming(null)
+              open({ creationId, canEdit: true, latestPublished: null })
+            }}
+          />
+        )}
+      </ModalPresence>
     </PageLayout>
   )
 }

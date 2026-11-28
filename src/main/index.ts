@@ -604,6 +604,7 @@ if (!gotLock) {
       for (const close of closeSources) { try { close() } catch (error) { errors.push(error) } }
       const results = deps ? await Promise.allSettled([
         deps.closeCreationService(),
+        deps.disposeOpenArtifactService(),
         deps.closeCruxWorkspace(),
         deps.closeDesktopTeamService(),
         ...(guiApplicationsStarted ? [deps.appRuntime.shutdown()] : [])
@@ -704,7 +705,7 @@ if (!gotLock) {
       stopGuiWork: async () => { await Promise.all([deps.appRuntime.shutdown(), deps.closeDesktopTeamService()]) },
       detach: async () => {
         deps.detachRuntimeObservers()
-        await Promise.all([deps.closeCreationService(), deps.closeCruxWorkspace(), disposeGuiLifecycle?.()])
+        await Promise.all([deps.closeCreationService(), deps.disposeOpenArtifactService(), deps.closeCruxWorkspace(), disposeGuiLifecycle?.()])
       },
       finalize: () => {
         disposeDaemonTray()
