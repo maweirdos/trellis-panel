@@ -18,6 +18,7 @@ export { appRuntime } from './services/app-runtime'
 export { createDaemonQuitGate } from './services/daemon-quit-gate'
 export { createDaemonTray } from './services/daemon-tray'
 export { closeCreationService } from './services/creations'
+export { disposeOpenArtifactService } from './services/open-artifact/service'
 export { ownedDirectory } from './services/private-conversations/files'
 export {
   setUiHooks,

@@ -39,7 +39,7 @@ const DEFAULTS: Settings = {
   httpApi: { enabled: false, port: 39573, lanAccess: false, webBoard: true },
   access: { enabled: false, port: 39580 },
   proxy: { enabled: false, url: '' },
-  desktop: { autoStart: false, globalShortcut: 'Alt+Shift+T', autoUpdate: false, quickTodoShortcut: 'Alt+N', explorerContextMenu: false }
+  desktop: { autoStart: false, globalShortcut: 'Alt+Shift+T', autoUpdate: false, quickTodoShortcut: 'Alt+N', explorerContextMenu: false, continueThreadsAfterRestart: true }
   ,dispatch: { codexModel: '' }
 }
 

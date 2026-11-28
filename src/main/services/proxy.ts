@@ -52,7 +52,11 @@ export async function applyChromiumProxy(): Promise<void> {
     }
     const rules = chromiumProxyRules(p.url)
     if (!rules) return
-    await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: rules })
+    await session.defaultSession.setProxy({
+      mode: 'fixed_servers',
+      proxyRules: rules,
+      proxyBypassRules: '<local>;localhost;127.0.0.1;*.localhost'
+    })
   } catch {
     // 代理应用失败不影响主流程（直连回退）
   }

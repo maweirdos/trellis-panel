@@ -48,7 +48,7 @@ export class ThreadContinuation {
 
   latestForCompaction(threadId: string): ThreadRunRow {
     const blocked = this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
-      WHERE thread_id = ? AND status IN ('pending', 'running')
+      WHERE thread_id = ? AND status IN ('pending', 'running') AND effect_type <> 'provider-runtime.continue'
       UNION ALL SELECT 1 FROM conversation_v2_projection_runtime_requests
       WHERE thread_id = ? AND status IN ('pending', 'responding', 'pending-reconciliation') LIMIT 1`).get(threadId, threadId)
     if (blocked) throw new DaemonError('E_BUSY', '请先处理当前回合、待答请求和队列。')
@@ -57,6 +57,22 @@ export class ThreadContinuation {
         AND binding.instance_id = run.provider_instance_id AND binding.native_thread_id = run.provider_thread_id
       WHERE run.thread_id = ? AND run.status = 'completed' ORDER BY run.ordinal DESC LIMIT 1`).get(threadId) as ThreadRunRow | undefined
     if (!run) throw new DaemonError('E_UNAVAILABLE', '会话需要先完成一个原生回合。')
+    return run
+  }
+
+  latestForHandoff(threadId: string): ThreadRunRow {
+    const blocked = this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
+      WHERE thread_id = ? AND status IN ('pending', 'running') AND effect_type <> 'provider-runtime.continue'
+      UNION ALL SELECT 1 FROM conversation_v2_projection_runtime_requests
+      WHERE thread_id = ? AND status IN ('pending', 'responding', 'pending-reconciliation') LIMIT 1`).get(threadId, threadId)
+    if (blocked) throw new DaemonError('E_BUSY', '请先处理当前回合、待答请求和队列。')
+    const run = this.database.prepare(`SELECT run.* FROM conversation_v2_projection_runs run
+      JOIN conversation_v2_native_bindings binding ON binding.thread_id = run.thread_id
+        AND binding.instance_id = run.provider_instance_id AND binding.native_thread_id = run.provider_thread_id
+      WHERE run.thread_id = ? AND run.status IN ('completed', 'cancelled', 'interrupted')
+        AND json_extract(run.payload_json, '$.outcomeUnknown') IS NOT 1
+      ORDER BY run.ordinal DESC LIMIT 1`).get(threadId) as ThreadRunRow | undefined
+    if (!run) throw new DaemonError('E_UNAVAILABLE', '当前会话缺少可接力的原生历史回合。')
     return run
   }
 

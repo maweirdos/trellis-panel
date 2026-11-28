@@ -7,6 +7,7 @@ import { desktopConversationTaskFields, runtimeBodies } from '../../shared/daemo
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode, noProject, type IpcFail } from '../../shared/ipc-errors'
 import { modelSelectionIdSchema } from '../../shared/model-selection'
+import type { ConversationAggregatedThread } from '../../shared/conversation/agent-binding'
 import type { ConversationAggregatedSearchMatch } from '../../shared/conversation/desktop'
 import { ConversationAttachmentBytesInputSchema } from '../../shared/conversation/attachments'
 import { conversationKnowledgeReferenceSchema } from '../../shared/conversation/knowledge-reference'
@@ -27,10 +28,12 @@ import { captureDesktopConversationTask, conversationTaskDirectoryName } from '.
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../services/private-conversations/files'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import { registerProjectWorkbenchIpc } from './project-workbench'
+import { openArtifactService } from '../services/open-artifact/service'
+import { parseArtifactsSlashCommand } from '../services/open-artifact/intent'
 import { handle } from './registry'
 
 const rootSchema = workspaceGrantSchema.shape.root.regex(/^[^\u0000-\u001f\u007f]+$/u)
-const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true })
+const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true, artifactMcp: true })
 const createSchema = createBody.extend({
   ...desktopConversationTaskFields,
   cwd: rootSchema,
@@ -41,11 +44,12 @@ const threadIdSchema = runtimeBodies['runtime.conversationRead'].shape.threadId.
 const commandIdSchema = runtimeBodies['runtime.conversationCommand'].shape.commandId
 const desktopTaskScope = { cwd: rootSchema, ...desktopConversationTaskFields }
 const eventsSchema = runtimeBodies['runtime.conversationEvents'].extend({ ...desktopTaskScope, threadId: threadIdSchema })
-const applySchema = runtimeBodies['runtime.conversationApply'].omit({ knowledgePageId: true }).extend(desktopTaskScope)
+const applySchema = runtimeBodies['runtime.conversationApply'].omit({ knowledgePageId: true, artifactMcp: true }).extend(desktopTaskScope)
 const threadCommandSchema = runtimeBodies['runtime.conversationThreadCommand'].extend(desktopTaskScope)
 const deltaSchema = runtimeBodies['runtime.conversationEventDelta'].extend(desktopTaskScope)
 const historySchema = runtimeBodies['runtime.conversationHistory'].extend(desktopTaskScope)
 const listSchema = runtimeBodies['runtime.conversationList'].extend(desktopConversationTaskFields)
+const listAllSchema = z.object({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }).strict()
 const searchSchema = runtimeBodies['runtime.conversationSearch'].extend(desktopTaskScope)
 const checkpointDiffSchema = runtimeBodies['runtime.conversationCheckpointDiff'].extend(desktopTaskScope)
 const searchAllSchema = z.object({
@@ -53,12 +57,32 @@ const searchAllSchema = z.object({
   archived: z.boolean().optional(),
   limit: z.number().int().min(1).max(50).optional(),
 }).strict()
+const recentMetadataCommands = new Set([
+  'thread.pin', 'thread.archive', 'thread.rename', 'thread.delete',
+  'thread.visit', 'thread.mark-unread', 'thread.tag.set', 'thread.snooze', 'thread.title.regenerate',
+])
 const MAX_RECENT_AGGREGATE_ROOTS = 24
+const MAX_AGGREGATED_THREADS = 150
 
 function isInsideTaskWorkspace(userData: string, candidate: string): boolean {
   const taskRoot = pathKey(join(userData, conversationTaskDirectoryName))
   const rel = relative(taskRoot, pathKey(candidate))
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
+}
+
+function findRegisteredRecentProject(userData: string, requestedRoot: string): string | null {
+  const requestedKey = pathKey(requestedRoot)
+  const recents = getSettings().recentProjects ?? []
+  for (const recent of recents) {
+    if (!recent || isInsideTaskWorkspace(userData, recent)) continue
+    try {
+      const checked = checkedDirectory(recent)
+      if (pathKey(recent) === requestedKey || pathKey(checked) === requestedKey) return checked
+    } catch {
+      continue
+    }
+  }
+  return null
 }
 
 function threadTimestampMs(value: unknown): number {
@@ -124,7 +148,14 @@ const taskScopeFailure = (error: unknown): IpcFail => {
   return ipcFail(code ?? IpcErrorCode.Unavailable, error instanceof DaemonError ? error.message : '无法核实原团队任务。', { outcome: 'not-admitted' })
 }
 
-function captureScope(window: BrowserWindow | null, event: IpcMainInvokeEvent, getMain: () => BrowserWindow | null, requestedRoot: unknown, requestedTask: unknown): ConversationScope | IpcFail {
+function captureScope(
+  window: BrowserWindow | null,
+  event: IpcMainInvokeEvent,
+  getMain: () => BrowserWindow | null,
+  requestedRoot: unknown,
+  requestedTask: unknown,
+  allowRecentPersonal = false,
+): ConversationScope | IpcFail {
   const isDocumentCurrent = window && captureAppWindowDocument(window, event)
   if (!isDocumentCurrent) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。', { outcome: 'not-admitted' })
   const userData = app.getPath('userData')
@@ -135,7 +166,9 @@ function captureScope(window: BrowserWindow | null, event: IpcMainInvokeEvent, g
   const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
   const isWork = pathKey(requested.data) === pathKey(managed)
   const generation = getProjectGeneration()
-  let selected = isWork ? managed : getProjectRoot()
+  const activeProjectRoot = getProjectRoot()
+  let selected = isWork ? managed : activeProjectRoot
+  let isRecentProject = false
   let taskGrant: DesktopTaskGrant | undefined
   if (task.data) {
     taskGrant = window && task.data.scopeKey ? taskGrants.get(window)?.get(task.data.scopeKey) : undefined
@@ -144,6 +177,12 @@ function captureScope(window: BrowserWindow | null, event: IpcMainInvokeEvent, g
       return ipcFail(IpcErrorCode.Conflict, '任务或原工程目录发生了变化。', { outcome: 'not-admitted' })
     }
     selected = taskGrant.root
+  } else if (!isWork && allowRecentPersonal && (!selected || pathKey(selected) !== pathKey(requested.data))) {
+    const matchedRecent = findRegisteredRecentProject(userData, requested.data)
+    if (matchedRecent) {
+      selected = matchedRecent
+      isRecentProject = true
+    }
   }
   if (!selected) return noProject()
   try {
@@ -154,10 +193,10 @@ function captureScope(window: BrowserWindow | null, event: IpcMainInvokeEvent, g
     }
     const isCurrent = (): boolean => {
       if (!sameDocument()) return false
-      if (!task.data && !isWork && (getProjectRoot() !== selected || getProjectGeneration() !== generation)) return false
+      if (!task.data && !isWork && !isRecentProject && (getProjectRoot() !== selected || getProjectGeneration() !== generation)) return false
       try { return (taskGrant?.isCurrent() ?? true) && directoryIdentity(selected) === identity } catch { return false }
     }
-    const isProject = !isWork && !taskGrant && pathKey(root) !== pathKey(managed)
+    const isProject = !isWork && !taskGrant && !isRecentProject && pathKey(root) !== pathKey(managed)
     let knowledgePage: ConversationScope['knowledgePage']
     if (window && isProject && [selected, root].some(candidate => pathKey(candidate) === pathKey(requested.data))) {
       knowledgePage = knowledgePages.get(window)
@@ -234,6 +273,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
   const register = <T>(
     channel: string, action: (scope: ConversationScope, args: unknown[]) => T,
     rootIndex = 0, taskIndex = rootIndex, taskField = true,
+    allowRecentPersonal?: (args: unknown[]) => boolean,
   ): void => {
     handle(channel, (event, ...args: unknown[]) => {
       const argument = args[rootIndex]
@@ -241,7 +281,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
       const requestedRoot = argument && typeof argument === 'object' && 'cwd' in argument ? argument.cwd : argument
       const requestedTask = !taskField ? taskArgument
         : taskArgument && typeof taskArgument === 'object' && 'task' in taskArgument ? taskArgument.task : undefined
-      const scope = captureScope(getMain(), event, getMain, requestedRoot, requestedTask)
+      const scope = captureScope(getMain(), event, getMain, requestedRoot, requestedTask, allowRecentPersonal?.(args) ?? false)
       return 'ok' in scope ? scope : action(scope, args)
     })
   }
@@ -266,7 +306,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           identity,
         })
       } catch {
-        /* 跳过已删除或不可访问的历史目录 */
+        /* 跳过已删除或不可访问的历史目录，不影响其余有效目录的会话聚合 */
       }
     }
     try {
@@ -296,6 +336,65 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationCheckpointDiff(scope.root, withTask(scope, body), scope.isCurrent))
+  })
+
+  handle(ipcInvoke.conversation.listAll, async (event, rawFilter: unknown, ...extra: unknown[]) => {
+    const window = getMain()
+    const isDocumentCurrent = window && captureAppWindowDocument(window, event)
+    if (!window || !isDocumentCurrent) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。', { outcome: 'not-admitted' })
+    const parsed = listAllSchema.safeParse(rawFilter ?? {})
+    if (extra.length || !parsed.success) return invalid()
+    const userData = app.getPath('userData')
+    const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
+
+    const targets = collectAggregateTargets(userData)
+    if (targets.length === 0) return { ok: true as const, items: [] }
+
+    const results = await Promise.allSettled(
+      targets.map(async (target) => {
+        const isCurrent = (): boolean => {
+          if (!sameDocument()) return false
+          try { return directoryIdentity(target.root) === target.identity } catch { return false }
+        }
+        const res = await listConversationThreads(target.root, isCurrent, parsed.data)
+        return { target, res }
+      }),
+    )
+
+    if (!sameDocument()) return changed()
+    const deduped = new Map<string, ConversationAggregatedThread>()
+    let firstFailure: IpcFail | null = null
+    let succeededCount = 0
+
+    for (const settled of results) {
+      if (settled.status !== 'fulfilled') continue
+      const { target, res } = settled.value
+      if (!res.ok) {
+        if (!firstFailure) firstFailure = res
+        continue
+      }
+      succeededCount += 1
+      for (const thread of res.threads) {
+        if (!deduped.has(thread.id)) {
+          deduped.set(thread.id, {
+            thread,
+            cwd: target.root,
+            source: target.source,
+            projectName: target.projectName,
+          })
+        }
+      }
+    }
+
+    if (succeededCount === 0 && firstFailure) return firstFailure
+    const items = [...deduped.values()]
+      .sort((a, b) => {
+        const pinDiff = threadTimestampMs(b.thread.pinnedAt) - threadTimestampMs(a.thread.pinnedAt)
+        if (pinDiff !== 0) return pinDiff
+        return threadTimestampMs(b.thread.updatedAt) - threadTimestampMs(a.thread.updatedAt)
+      })
+      .slice(0, MAX_AGGREGATED_THREADS)
+    return { ok: true as const, items }
   })
 
   handle(ipcInvoke.conversation.searchAll, async (event, rawInput: unknown, ...extra: unknown[]) => {
@@ -370,9 +469,34 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (body.role && !scope.isProject) {
       return ipcFail(IpcErrorCode.Denied, '项目角色只能从当前工程开始对话。', { commandId: body.commandId, outcome: 'not-admitted' })
     }
-    return inScope(scope, () => createConversationThread(scope.root, withTask(scope, {
-      ...body, knowledgePageId: scope.knowledgePage?.id,
-    }), scope.isCurrent), body.commandId)
+    return inScope(scope, async () => {
+      const slash = parseArtifactsSlashCommand(body.text)
+      let artifactMcp
+      if (slash) {
+        try {
+          const enabled = await openArtifactService().enableThread({
+            threadId: body.commandId,
+            cwd: scope.root,
+            ...(slash.type ? { preferredType: slash.type } : {}),
+            source: 'slash'
+          })
+          artifactMcp = enabled.descriptor
+        } catch { /* fall back to normal dialogue if daemon fails */ }
+      }
+      const result = await createConversationThread(scope.root, withTask(scope, {
+        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}),
+      }), scope.isCurrent)
+      if (result.ok && result.threadId && slash) {
+        openArtifactService().bindSessionAlias(body.commandId, result.threadId)
+        void openArtifactService().enableThread({
+          threadId: result.threadId,
+          cwd: scope.root,
+          ...(slash.type ? { preferredType: slash.type } : {}),
+          source: 'slash'
+        }).catch(() => undefined)
+      }
+      return result
+    }, body.commandId)
   })
   register(ipcInvoke.conversation.list, (scope, [root, filter, ...extra]) => {
     const parsed = listSchema.safeParse(filter ?? {})
@@ -385,7 +509,35 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const locator = conversationTaskLocatorSchema.optional().safeParse(task)
     if (!locator.success || extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
     if (!scope.matchesRoot(root)) return changed()
-    return inScope(scope, () => readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task))
+    return inScope(scope, async () => {
+      const service = openArtifactService()
+      let artifactMcp
+      if (service.isThreadEnabled(parsed.data)) {
+        try {
+          artifactMcp = (await service.getThreadMcpDescriptor(parsed.data, scope.root)) ?? undefined
+        } catch { /* fall back to reading without artifact MCP */ }
+      }
+      const first = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, artifactMcp)
+      if (!first.ok || artifactMcp || service.isThreadEnabled(parsed.data)) return first
+      // 重启后若原会话使用过 /artifacts 命令，自动恢复线程的 Open Artifact 绑定并重新触发待激活的续接。
+      const slash = first.messages
+        .map(message => (message.role === 'user' ? parseArtifactsSlashCommand(message.text) : null))
+        .find((entry): entry is NonNullable<typeof entry> => entry !== null)
+      if (!slash) return first
+      try {
+        const enabled = await service.enableThread({
+          threadId: parsed.data,
+          cwd: scope.root,
+          ...(slash.type ? { preferredType: slash.type } : {}),
+          source: 'slash',
+        })
+        if (!scope.isCurrent()) return first
+        const refreshed = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, enabled.descriptor)
+        return refreshed.ok ? refreshed : first
+      } catch {
+        return first
+      }
+    })
   }, 1, 2, false)
   register(ipcInvoke.conversation.events, (scope, [input, ...extra]) => {
     const parsed = eventsSchema.safeParse(input)
@@ -406,9 +558,36 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (extra.length || !parsed.success || !commandIdSchema.safeParse(parsed.data.command.commandId).success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
-    return inScope(scope, () => applyConversationCommand(scope.root, withTask(scope, {
-      ...body, knowledgePageId: scope.knowledgePage?.id,
-    }), scope.isCurrent), body.command.commandId)
+    return inScope(scope, async () => {
+      let artifactMcp
+      if (body.command.type === 'message.dispatch') {
+        const threadId = body.command.threadId
+        const slash = parseArtifactsSlashCommand(body.command.text)
+        const service = openArtifactService()
+        if (slash) {
+          try {
+            const enabled = await service.enableThread({
+              threadId,
+              cwd: scope.root,
+              ...(slash.type ? { preferredType: slash.type } : {}),
+              source: 'slash'
+            })
+            artifactMcp = enabled.descriptor
+          } catch { /* keep ordinary dialogue working */ }
+        } else if (service.isThreadEnabled(threadId)) {
+          try {
+            artifactMcp = (await service.getThreadMcpDescriptor(threadId, scope.root)) ?? undefined
+          } catch { /* keep ordinary dialogue working */ }
+        }
+      }
+      return applyConversationCommand(scope.root, withTask(scope, {
+        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}),
+      }), scope.isCurrent)
+    }, body.command.commandId)
+  }, 0, 0, true, ([input]) => {
+    if (!input || typeof input !== 'object' || ('task' in input && input.task !== undefined)) return false
+    const command = 'command' in input ? input.command : undefined
+    return Boolean(command && typeof command === 'object' && 'type' in command && typeof command.type === 'string' && recentMetadataCommands.has(command.type))
   })
   register(ipcInvoke.conversation.threadCommand, (scope, [input, ...extra]) => {
     const parsed = threadCommandSchema.safeParse(input)
@@ -416,7 +595,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationThreadCommand(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.eventDelta, (scope, [input, ...extra]) => {
     const parsed = deltaSchema.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
@@ -505,16 +684,16 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
   handle(ipcInvoke.conversation.usageLimits, (event, raw?: unknown, ...extra: unknown[]) => {
     const window = getMain()
     if (!window || !captureAppWindowDocument(window, event)) {
-      return ipcFail(IpcErrorCode.Denied, '\u8bf7\u4ece\u5e94\u7528\u4e3b\u9875\u9762\u8bbf\u95ee\u4f1a\u8bdd\u7528\u91cf\u3002')
+      return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话用量。')
     }
-    if (extra.length) return ipcFail(IpcErrorCode.InvalidArg, '\u4f1a\u8bdd\u7528\u91cf\u8bf7\u6c42\u53c2\u6570\u65e0\u6548\u3002')
+    if (extra.length) return ipcFail(IpcErrorCode.InvalidArg, '会话用量请求参数无效。')
     const parsed = z.object({ refresh: z.boolean().optional() }).optional().safeParse(raw)
-    if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '\u4f1a\u8bdd\u7528\u91cf\u8bf7\u6c42\u53c2\u6570\u65e0\u6548\u3002')
+    if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '会话用量请求参数无效。')
     try {
       const report = readConversationUsageLimits({ bypassCache: parsed.data?.refresh === true })
       return { ok: true as const, report }
     } catch {
-      return ipcFail(IpcErrorCode.Io, '\u65e0\u6cd5\u8bfb\u53d6\u672c\u5730\u8d26\u53f7\u7528\u91cf\u8bb0\u5f55\u3002')
+      return ipcFail(IpcErrorCode.Io, '无法读取本地账号用量记录。')
     }
   })
 }

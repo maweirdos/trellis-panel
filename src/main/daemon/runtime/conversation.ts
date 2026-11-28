@@ -2433,7 +2433,19 @@ export class ConversationRuntime {
       goal: this.continuation.readGoal(threadId),
       usageLimitRecovery: this.usageLimitRecovery.readScheduled(threadId),
       checkpoints: this.projections.listCheckpoints(threadId),
+      bindingCompatibility: this.readBindingCompatibility(threadId),
     }
+  }
+
+  private readBindingCompatibility(threadId: string): 'compatible' | 'legacy-upgradable' | 'mismatch' {
+    const stored = this.projections.readNativeBindingOrRunFallback(threadId)
+    if (!stored?.configuration_fingerprint) return 'compatible'
+    const registration = this.driverRegistry.get(stored.instance_id)
+    if (!registration) return 'compatible'
+    if (!stored.configuration_fingerprint.startsWith('v2:')) return 'legacy-upgradable'
+    return this.bindingFingerprintMatches(stored.configuration_fingerprint, this.bindingFingerprint(registration))
+      ? 'compatible'
+      : 'mismatch'
   }
 
   private hasThread(threadId: string, ownerId: string, spaceId: string, projectId: string): boolean {

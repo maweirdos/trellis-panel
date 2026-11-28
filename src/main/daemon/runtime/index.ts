@@ -68,6 +68,7 @@ export interface DaemonRuntimePorts {
   assertAdmission?(): void
   assertWorkspaceAdmission?(root: string, method: RuntimeBodyMethod): void
   assertWorkspaceGrant?(grant: WorkspaceGrant): void
+  shouldContinueThreadsAfterRestart?(): boolean
 }
 
 export interface DaemonRuntime {
@@ -157,6 +158,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     assertOwner: () => ports.assertOwner(),
     driverRegistry: conversationDrivers,
     workcopies,
+    shouldContinueThreadsAfterRestart: ports.shouldContinueThreadsAfterRestart,
   })
   const managedConversation = managedTaskConversationPort({
     kernel: conversation, drivers: conversationDrivers, adapterVersion: BUILTINS.codex.version,
@@ -494,13 +496,14 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     }
     if (method === 'runtime.conversationList') {
       const filter = runtimeBodies[method].parse(raw)
-      const { ownerId, spaceId, projectId } = await scopedConversation()
-      return conversation.listThreads(ownerId, spaceId, projectId, filter)
+      const authority = await scopedConversation()
+      if (authority.binding.kind === 'personal') conversation.activateRestartContinuations(authority)
+      return conversation.listThreads(authority.ownerId, authority.spaceId, authority.projectId, filter)
     }
     if (method === 'runtime.conversationSearch') {
       const filter = runtimeBodies[method].parse(raw)
-      const { ownerId, spaceId, projectId } = await scopedConversation()
-      return conversation.searchThreads(ownerId, spaceId, projectId, filter)
+      const authority = await scopedConversation()
+      return conversation.searchThreads(authority.ownerId, authority.spaceId, authority.projectId, filter)
     }
     if (method === 'runtime.conversationCheckpointDiff') {
       const input = runtimeBodies[method].parse(raw)
@@ -508,8 +511,11 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     }
     if (method === 'runtime.conversationRead') {
       const input = runtimeBodies[method].parse(raw)
-      const { ownerId, spaceId, projectId } = await scopedConversation()
-      return conversation.readThread(input.threadId, ownerId, spaceId, projectId)
+      const authority = await scopedConversation()
+      if (authority.taskWritable !== false) {
+        conversation.activateRestartContinuations(authority, { threadId: input.threadId, artifactMcp: input.artifactMcp })
+      }
+      return conversation.readThread(input.threadId, authority.ownerId, authority.spaceId, authority.projectId)
     }
     if (method === 'runtime.conversationCommand') {
       const input = runtimeBodies[method].parse(raw)
@@ -521,15 +527,20 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       return conversation.readEvents(input, await scopedConversation())
     }
     if (method === 'runtime.conversationApply') {
-      const { command, knowledgePageId } = runtimeBodies[method].parse(raw)
+      const { command, knowledgePageId, artifactMcp } = runtimeBodies[method].parse(raw)
       if (context.commandId !== command.commandId) throw new DaemonError('E_DENIED', 'The conversation command ID does not match its admitted dispatch.', 'not-admitted')
-      return conversation.command(command, { ...await scopedConversation(), knowledgePageId })
+      return conversation.command(command, { ...await scopedConversation(), knowledgePageId }, artifactMcp)
     }
     if (method === 'runtime.conversationThreadCommand') {
       return conversation.readThreadCommand(runtimeBodies[method].parse(raw), await scopedConversation())
     }
     if (method === 'runtime.conversationEventDelta') {
-      return conversation.readEventDelta(runtimeBodies[method].parse(raw), await scopedConversation())
+      const input = runtimeBodies[method].parse(raw)
+      const authority = await scopedConversation()
+      if (authority.taskWritable !== false) {
+        conversation.activateRestartContinuations(authority, { threadId: input.threadId, allowWithoutArtifactMcp: true })
+      }
+      return conversation.readEventDelta(input, authority)
     }
     if (method === 'runtime.conversationHistory') {
       return conversation.readHistory(runtimeBodies[method].parse(raw), await scopedConversation())

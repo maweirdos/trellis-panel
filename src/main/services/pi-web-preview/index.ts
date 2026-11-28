@@ -191,6 +191,14 @@ export class PiWebPreviewService {
     return null
   }
 
+  /** Checks whether a loopback `host:port` belongs to any active static preview server. */
+  isPreviewHost(host: string): boolean {
+    for (const lease of this.leases.values()) {
+      if (!lease.closed && lease.host === host) return true
+    }
+    return false
+  }
+
   dispose(): void {
     this.disposed = true
     clearInterval(this.sweep)

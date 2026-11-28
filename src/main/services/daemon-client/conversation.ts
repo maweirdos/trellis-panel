@@ -8,6 +8,7 @@ import type { OrchestrationV2AppThread } from '../../../shared/conversation/cont
 import type { ConversationKnowledgeAttachment } from '../../../shared/conversation/knowledge-reference'
 import { conversationTaskScopeSchema } from '../../../shared/conversation/task-scope'
 import type { NativeConversationTask } from '../../../shared/conversation/task-native'
+import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
 import type { RuntimeBody } from '../../../shared/daemon-runtime'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { runtimeCall } from './runtime'
@@ -83,9 +84,21 @@ export const readConversationCheckpointDiff = async (
   } catch (error) { return failure(error) }
 }
 
-export const readConversationThread = async (root: string, threadId: string, isCurrent?: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<TrellisApi['conversationRead']>>> => {
+export const readConversationThread = async (
+  root: string,
+  threadId: string,
+  isCurrent?: () => boolean,
+  task?: NativeConversationTask,
+  artifactMcp?: OpenArtifactMcpGrant,
+): Promise<Awaited<ReturnType<TrellisApi['conversationRead']>>> => {
   try {
-    const snapshot = await runtimeCall<ConversationThreadSnapshot | null, 'runtime.conversationRead'>(root, 'runtime.conversationRead', { threadId, ...(task && { task }) }, undefined, isCurrent)
+    const snapshot = await runtimeCall<ConversationThreadSnapshot | null, 'runtime.conversationRead'>(
+      root,
+      'runtime.conversationRead',
+      { threadId, ...(task && { task }), ...(artifactMcp && { artifactMcp }) },
+      undefined,
+      isCurrent,
+    )
     if (snapshot === null) return ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程')
     const { asOfSequence } = snapshot
     if (!Number.isSafeInteger(asOfSequence) || asOfSequence < 0) return ipcFail(IpcErrorCode.Io, '会话快照游标无效，请重新加载')

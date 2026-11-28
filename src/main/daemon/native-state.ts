@@ -21,7 +21,7 @@ const uiPreferencesSchema = z.object({
   version: z.literal(1), revision: z.number().int().positive().safe(),
   recentProjects: z.array(z.string().max(4096)).max(10).optional(),
   theme: z.enum(['dark', 'light', 'system']).optional(),
-  desktop: z.object({ autoStart: z.boolean(), globalShortcut: z.string().max(200), autoUpdate: z.boolean(), quickTodoShortcut: z.string().max(200), explorerContextMenu: z.boolean().optional() }).optional()
+  desktop: z.object({ autoStart: z.boolean(), globalShortcut: z.string().max(200), autoUpdate: z.boolean(), quickTodoShortcut: z.string().max(200), explorerContextMenu: z.boolean().optional(), continueThreadsAfterRestart: z.boolean().optional() }).optional()
 }).strict()
 const emptyIntegrations = (): IntegrationState => ({ version: 2, connections: [], bindings: [], receipts: [], legacyImports: {} })
 const comparable = (value: unknown): string => canonicalWorkflowJson(JSON.parse(JSON.stringify(value ?? null)))

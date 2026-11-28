@@ -77,10 +77,11 @@ export function managedTaskConversationPort(input: {
         throw new DaemonError('E_UNAVAILABLE', '所选实例没有原工作副本的托管执行能力。')
       }
       const identity = directoryIdentity(cwd)
-      const configuration = registration.configurationKey?.()
+      const configuration = registration.bindingKey?.() ?? registration.configurationKey?.()
       const assertRouteCurrent = (): void => {
         input.assertOwner()
-        if (directoryIdentity(cwd) !== identity || drivers.get(selection.instanceId)?.configurationKey?.() !== configuration) {
+        const current = drivers.get(selection.instanceId)
+        if (directoryIdentity(cwd) !== identity || (current?.bindingKey?.() ?? current?.configurationKey?.()) !== configuration) {
           throw new DaemonError('E_CONFLICT', '原工作副本或引擎配置已变化。')
         }
       }

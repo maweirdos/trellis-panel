@@ -34,13 +34,13 @@ export function planThreadDeletion(
     EXISTS (
       SELECT 1 FROM conversation_v2_effect_outbox effect
       LEFT JOIN conversation_v2_dispatch_attempts attempt ON attempt.effect_id = effect.effect_id
-      WHERE effect.thread_id = ? AND effect.status = 'running' AND (attempt.phase IS NULL OR attempt.phase = 'unknown')
+      WHERE effect.thread_id = ? AND effect.status = 'running' AND effect.effect_type <> 'provider-runtime.continue' AND (attempt.phase IS NULL OR attempt.phase = 'unknown')
     ) OR EXISTS (
       SELECT 1 FROM conversation_v2_projection_runtime_requests
       WHERE thread_id = ? AND status = 'pending-reconciliation'
     ) AS uncertain,
     EXISTS (
-      SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ? AND status = 'running'
+      SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ? AND status = 'running' AND effect_type <> 'provider-runtime.continue'
     ) OR EXISTS (
       SELECT 1 FROM conversation_v2_projection_runs
       WHERE thread_id = ? AND status IN ('preparing', 'starting', 'running', 'waiting')
@@ -48,7 +48,7 @@ export function planThreadDeletion(
       SELECT 1 FROM conversation_v2_projection_runtime_requests WHERE thread_id = ? AND status = 'responding'
     ) AS running,
     EXISTS (
-      SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ? AND status = 'pending'
+      SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ? AND status = 'pending' AND effect_type <> 'provider-runtime.continue'
     ) OR EXISTS (
       SELECT 1 FROM conversation_v2_projection_runs WHERE thread_id = ? AND status = 'queued'
     ) AS queued`).get(threadId, threadId, threadId, threadId, threadId, threadId, threadId) as {
@@ -71,6 +71,10 @@ export function planThreadDeletion(
         SET deleted_at = ?, updated_at = ?, payload_json = ? WHERE thread_id = ? AND deleted_at IS NULL`)
         .run(occurredAt, occurredAt, JSON.stringify(payload), threadId)
       if (updated.changes !== 1) throw new DaemonError('E_CONFLICT', '原会话已删除。')
+      database.prepare(`UPDATE conversation_v2_effect_outbox
+        SET status = 'cancelled', last_error = '会话已删除，取消自动续接。', updated_at = ?, completed_at = ?
+        WHERE thread_id = ? AND effect_type = 'provider-runtime.continue' AND status IN ('pending', 'running')`)
+        .run(occurredAt, occurredAt, threadId)
     },
   }
 }
