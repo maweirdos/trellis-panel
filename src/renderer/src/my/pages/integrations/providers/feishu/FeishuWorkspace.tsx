@@ -361,8 +361,7 @@ function RegisterTarget({ kind, api, root, scopeKey, authorityKey, space, agents
     })
   } : null
   const openEngines = (): void => {
-    useMy.getState().setSettingsView('engines')
-    useApp.getState().setPage('settings')
+    useApp.getState().setPage('machines')
   }
   return <FeishuRegistrationDialog title={assistant ? '添加任务助手' : '绑定 Agent'} subtitle={space.name}
     controller={registration} target={target} open={open}

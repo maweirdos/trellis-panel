@@ -10,8 +10,9 @@ import { DevelopmentContextBar } from '../../crux/development/DevelopmentContext
 import { useMy } from '../store'
 import { rememberVisit } from '../personal-history'
 import { loadStartupNavigationLocation, saveNavigationLocation } from '../navigation-preferences'
-import { activeModule, getPageNavigation, hasContextNavigation, hasShellContext, projectRootKey, usesSettingsLayout } from '../navigation'
-import { WorkspaceSidebar } from './WorkspaceSidebar'
+import { activeModule, getPageNavigation, hasContextNavigation, isSettingsRoute, projectRootKey } from '../navigation'
+import { LegacyContextSidebar, WorkspaceSidebar } from './WorkspaceSidebar'
+import { SettingsWorkspace, type SettingsRoutePage } from './SettingsWorkspace'
 import { CommandPalette } from '../CommandPalette'
 import { Button, Modal } from '../ui'
 import { IssuePeek } from '../pages/IssuePeek'
@@ -36,7 +37,6 @@ import {
   CreationWorkspace,
   CruxApp,
   DevToolsPage,
-  GatewayPage,
   InboxPage,
   IntegrationsPage,
   isPageReady,
@@ -44,10 +44,8 @@ import {
   KnowledgePage,
   MachinesPage,
   markPageResolved,
-  ModelsPage,
   PersonalTasksPage,
   scheduleCorePagePreload,
-  SettingsPage,
   StudioPage,
   TaskDetail,
   TeamPage,
@@ -83,38 +81,42 @@ const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
   jira: <JiraPage />,
   architecture: <ArchitecturePage />,
   studio: <StudioPage />,
-  models: <ModelsPage />,
-  gateway: <GatewayPage />,
   devtools: <DevToolsPage />,
   machines: <MachinesPage />,
-  settings: <SettingsPage />,
   integrations: <IntegrationsPage />
+}
+
+/** 左侧六大一级模块中由统一槽位保活的工作区：首次访问后常驻保活隐藏，消除二次切换重挂与掉帧。 */
+const KEEP_ALIVE_SLOTS = ['crux', 'knowledge', 'machines', 'integrations', 'settings'] as const
+type KeepAliveSlot = (typeof KEEP_ALIVE_SLOTS)[number]
+type PrimaryStageSlot = 'chat' | KeepAliveSlot
+
+function keepAliveSlotFor(page: Page): KeepAliveSlot | null {
+  if (isSettingsRoute(page)) return 'settings'
+  return (KEEP_ALIVE_SLOTS as readonly string[]).includes(page) ? (page as KeepAliveSlot) : null
+}
+
+function primarySlotFor(page: Page): PrimaryStageSlot | null {
+  return page === 'chat' ? 'chat' : keepAliveSlotFor(page)
+}
+
+function hasLegacyContextSidebar(page: Page): boolean {
+  const domain = activeModule(page)
+  return domain === 'home' || (domain === 'team' && page !== 'crux')
 }
 
 interface RouteStage {
   page: Page
-  exitingPage: Page | null
+  exitingSlot: PrimaryStageSlot | null
   transitioning: boolean
   epoch: number
-}
-
-/** 左侧高频一级模块页：首次访问后常驻保活隐藏，彻底消灭二次切换时的整页重挂与掉帧。 */
-const KEEP_ALIVE_FRAMED_PAGES = ['crux', 'knowledge', 'machines', 'integrations', 'settings'] as const
-type KeepAliveFramedPage = (typeof KEEP_ALIVE_FRAMED_PAGES)[number]
-
-function isKeepAliveFramedPage(page: Page): page is KeepAliveFramedPage {
-  return (KEEP_ALIVE_FRAMED_PAGES as readonly string[]).includes(page)
-}
-
-function canOverlapExit(page: Page): boolean {
-  return page === 'chat' || isKeepAliveFramedPage(page)
 }
 
 function useCommittedRouteStage(enabled = true): { stage: RouteStage; showPendingBar: boolean } {
   const routePage = useApp((s) => (enabled ? s.page : null))
   const [stage, setStage] = useState<RouteStage>(() => ({
     page: routePage ?? useApp.getState().page,
-    exitingPage: null,
+    exitingSlot: null,
     transitioning: false,
     epoch: 0
   }))
@@ -127,10 +129,22 @@ function useCommittedRouteStage(enabled = true): { stage: RouteStage; showPendin
       const reduced = prefersReducedMotion()
       setStage((current) => {
         if (current.page === routePage) return current
-        const overlap = !reduced && canOverlapExit(current.page) && hasShellContext(current.page) === hasShellContext(routePage)
+        const fromSlot = primarySlotFor(current.page)
+        const toSlot = primarySlotFor(routePage)
+        // 同槽位子路由切换（例如设置内 settings ↔ models ↔ gateway）由内部工作区局部切换，不触发外层整页叠化
+        if (fromSlot !== null && fromSlot === toSlot) {
+          return {
+            page: routePage,
+            exitingSlot: null,
+            transitioning: false,
+            epoch: current.epoch
+          }
+        }
+        // 全站六大一级模块全部在主工作区内部同构分栏，任意切换均走纯净双页光学叠化
+        const overlap = !reduced && fromSlot !== null && toSlot !== null
         return {
           page: routePage,
-          exitingPage: overlap ? current.page : null,
+          exitingSlot: overlap ? fromSlot : null,
           transitioning: !reduced,
           epoch: current.epoch + 1
         }
@@ -142,14 +156,14 @@ function useCommittedRouteStage(enabled = true): { stage: RouteStage; showPendin
   }, [enabled, routePage, stage.page])
 
   useEffect(() => {
-    if (!enabled || (!stage.transitioning && stage.exitingPage === null)) return
+    if (!enabled || (!stage.transitioning && stage.exitingSlot === null)) return
     const timer = window.setTimeout(() => {
-      setStage((current) => (current.transitioning || current.exitingPage !== null
-        ? { ...current, exitingPage: null, transitioning: false }
+      setStage((current) => (current.transitioning || current.exitingSlot !== null
+        ? { ...current, exitingSlot: null, transitioning: false }
         : current))
     }, MOTION_PAGE_CROSSFADE_MS + 16)
     return () => window.clearTimeout(timer)
-  }, [enabled, stage.epoch, stage.transitioning, stage.exitingPage])
+  }, [enabled, stage.epoch, stage.transitioning, stage.exitingSlot])
 
   useEffect(() => {
     if (!enabled) return
@@ -178,6 +192,7 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
   const showPendingBar = externalPendingBar ?? fallbackRoute.showPendingBar
 
   const page = stage.page
+  const activeKeepAliveSlot = keepAliveSlotFor(page)
   const root = useApp((s) => projectRootKey(s.snapshot?.meta.root))
   const scope = getPageNavigation(page).scope
   const contentKey = scope === 'project' || scope === 'mixed' ? `${page}:${root ?? 'preview'}` : page
@@ -187,10 +202,13 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
   const sequence = useRef(0)
   const [acpSource, setAcpSource] = useState<{ root: string | null; generation: number; owner: number } | null>(() => page === 'acp' ? { root, generation: rootGeneration, owner: ++sequence.current } : null)
   const [chatOwner, setChatOwner] = useState<number | null>(() => page === 'chat' ? ++sequence.current : null)
-  const [visitedKeepAlive, setVisitedKeepAlive] = useState<KeepAliveFramedPage[]>(() => (isKeepAliveFramedPage(page) ? [page] : []))
-  if (isKeepAliveFramedPage(page) && !visitedKeepAlive.includes(page)) {
-    setVisitedKeepAlive((prev) => (prev.includes(page) ? prev : [...prev, page]))
+  const [visitedKeepAlive, setVisitedKeepAlive] = useState<KeepAliveSlot[]>(() => (activeKeepAliveSlot ? [activeKeepAliveSlot] : []))
+  if (activeKeepAliveSlot && !visitedKeepAlive.includes(activeKeepAliveSlot)) {
+    setVisitedKeepAlive((prev) => (prev.includes(activeKeepAliveSlot) ? prev : [...prev, activeKeepAliveSlot]))
   }
+  const lastSettingsPageRef = useRef<SettingsRoutePage>(isSettingsRoute(page) ? page : 'settings')
+  if (isSettingsRoute(page)) lastSettingsPageRef.current = page
+  const effectiveSettingsPage: SettingsRoutePage = isSettingsRoute(page) ? page : lastSettingsPageRef.current
   const chatRef = useRef<HTMLDivElement | null>(null)
   const chatFocus = useRef<HTMLElement | null>(null)
   const chatScroll = useRef<Array<{ element: HTMLElement; top: number; left: number }>>([])
@@ -292,11 +310,18 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
     wasDetour.current = retained && !acpActive
   }, [acpActive, outerInteractive, retained, acpSource?.owner, page, discussion])
 
-  const isTransientPage = page !== 'acp' && page !== 'chat' && !isKeepAliveFramedPage(page)
-  const enterState = stage.transitioning ? (stage.exitingPage ? 'entering' : 'entering-solo') : undefined
-  const chatExiting = stage.exitingPage === 'chat'
+  const isTransientPage = page !== 'acp' && page !== 'chat' && activeKeepAliveSlot === null
+  const enterState = stage.transitioning ? (stage.exitingSlot ? 'entering' : 'entering-solo') : undefined
+  const chatExiting = stage.exitingSlot === 'chat'
   const chatVisible = chatActive || chatExiting
   const chatRouteState = chatExiting ? 'exiting' : (chatActive ? enterState : undefined)
+  const transientBody = (
+    <div key={`${contentKey}:${stage.epoch}`} className="my-route-stage" data-route-state={enterState}>
+      {page === 'dashboard' && <YourWorkPage />}
+      {page === 'tasks' && <PersonalTasksPage />}
+      {framed && <PageFrame page={page}>{framed}</PageFrame>}
+    </div>
+  )
 
   return (
     <div className="knowledge-discussion-container">
@@ -325,21 +350,25 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
       </InteractionScope>
       </Suspense>
       </StartupContentRegion>
-      {visitedKeepAlive.map((slotPage) => {
-        const slotScope = getPageNavigation(slotPage).scope
-        const slotKey = slotScope === 'project' || slotScope === 'mixed' ? `${slotPage}:${root ?? 'preview'}` : slotPage
-        const isActive = page === slotPage
-        const isExiting = stage.exitingPage === slotPage
+      {visitedKeepAlive.map((slot) => {
+        const isSettingsSlot = slot === 'settings'
+        const slotScope = getPageNavigation(slot).scope
+        const slotKey = isSettingsSlot
+          ? 'settings'
+          : (slotScope === 'project' || slotScope === 'mixed' ? `${slot}:${root ?? 'preview'}` : slot)
+        const regionIdentity = isSettingsSlot ? `${effectiveSettingsPage}:${root ?? 'preview'}` : slotKey
+        const isActive = activeKeepAliveSlot === slot
+        const isExiting = stage.exitingSlot === slot
         const isVisible = isActive || isExiting
         const slotRouteState = isExiting ? 'exiting' : (isActive ? enterState : undefined)
-        const slotContent = FRAMED_PAGES[slotPage]
+        const slotContent = isSettingsSlot ? null : FRAMED_PAGES[slot]
         return (
-          <StartupContentRegion key={slotPage} identity={slotKey} active={outerInteractive && isActive}>
+          <StartupContentRegion key={slot} identity={regionIdentity} active={outerInteractive && isActive}>
             <Suspense fallback={isActive && outerInteractive ? <PageLoading /> : null}>
               <InteractionScope active={isActive}>
                 <div
                   ref={(element) => {
-                    if (slotPage === 'knowledge') knowledgeContent.current = element
+                    if (slot === 'knowledge') knowledgeContent.current = element
                     if (element) element.inert = !isActive || !outerInteractive
                   }}
                   hidden={!isVisible}
@@ -348,7 +377,9 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
                   className="knowledge-discussion-content my-route-stage"
                 >
                   <ErrorBoundary key={slotKey}>
-                    {slotContent && <PageFrame page={slotPage}>{slotContent}</PageFrame>}
+                    {isSettingsSlot
+                      ? <SettingsWorkspace activePage={effectiveSettingsPage} />
+                      : (slotContent && <PageFrame page={slot}>{slotContent}</PageFrame>)}
                     <StartupContentCommit active={isActive} />
                   </ErrorBoundary>
                 </div>
@@ -359,11 +390,12 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
       })}
       {/* 其余低频页面按需挂载，不常驻占用内存 */}
       {isTransientPage && <div className="knowledge-discussion-content"><StartupContentRegion identity={contentKey} active={outerInteractive}><Suspense fallback={<PageLoading />}><ErrorBoundary key={contentKey}>
-        <div key={`${contentKey}:${stage.epoch}`} className="my-route-stage" data-route-state={enterState}>
-          {page === 'dashboard' && <YourWorkPage />}
-          {page === 'tasks' && <PersonalTasksPage />}
-          {framed && <PageFrame page={page}>{framed}</PageFrame>}
-        </div>
+        {hasLegacyContextSidebar(page) ? (
+          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-row">
+            <LegacyContextSidebar layoutPage={page} />
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{transientBody}</div>
+          </div>
+        ) : transientBody}
         <StartupContentCommit />
       </ErrorBoundary></Suspense></StartupContentRegion></div>}
     </div></div>
@@ -537,7 +569,7 @@ export function MyApp(): JSX.Element {
 
   return (
     <div className="my-shell-layout flex h-full min-h-0 min-w-0 flex-1">
-      <WorkspaceSidebar layoutPage={committedStage.page} />
+      <WorkspaceSidebar />
       <main className="my-workspace-center relative flex min-w-0 flex-1 flex-col overflow-hidden bg-my-surface-1">
         <DevelopmentContextBar />
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

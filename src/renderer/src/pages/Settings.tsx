@@ -4,9 +4,7 @@ import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { api, hasIpc } from '../api'
 import { Button, EmptyState, Switch } from '../my/ui'
-import { RuntimePanel } from '../acp/RuntimePanel'
 import { ProviderEcosystemPanel } from '../acp/ProviderEcosystemPanel'
-import { getRuntimeInventorySnapshot } from '../acp/useRuntimeInventoryRefresh'
 import { DaemonSettings } from '../daemon/DaemonSettings'
 import { AppearancePreferences, ThemePreferences } from '../my/AppearancePreferences'
 import { EffortFaderPreferences } from '../components/effort/EffortDetentFader'
@@ -16,7 +14,7 @@ import { StorageSettings } from './settings/StorageSettings'
 import { VoiceSettings } from './settings/VoiceSettings'
 import type { SettingsView } from '../my/navigation'
 import type { JSX } from 'react'
-import type { AcpAgentStatus, McpInfo, Settings } from '../../../shared/types'
+import type { McpInfo, Settings } from '../../../shared/types'
 import { version as appVersion, license as appLicense } from '../../../../package.json'
 
 export function SettingsPage(): JSX.Element {
@@ -35,7 +33,6 @@ export function SettingsPage(): JSX.Element {
   const settings = useApp((s) => s.settings)
   if (settingsView === 'profile') return <ProfileSettings />
   if (settingsView === 'voice') return <VoiceSettings />
-  if (settingsView === 'engines') return <AcpAgentsSection />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
   if (settingsView === 'storage') return <StorageSettings />
   // 浏览器预览（?my=1）无 IPC 桥、settings 恒为 null：渲染空态而非在渲染期解引用崩溃（真机 bootstrap 后恒非空）
@@ -278,21 +275,4 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
       </PreferenceSection>}
     </div>
   )
-}
-
-
-/* ---------------- ACP runtime setup ---------------- */
-
-function AcpAgentsSection(): JSX.Element {
-  const [agents, setAgents] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
-  const live = useRef(true)
-  useEffect(() => {
-    live.current = true
-    return () => { live.current = false }
-  }, [])
-  return <div className="preferences-page">
-    <RuntimePanel agents={agents} onChange={setAgents} isCurrent={() => live.current} autoRefresh
-      onConfigureModels={() => useApp.getState().setPage('models')}
-      onManageAgents={() => { useMy.getState().requestAgentView('roles'); useApp.getState().setPage('acp') }} />
-  </div>
 }

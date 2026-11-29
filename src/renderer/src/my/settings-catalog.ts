@@ -1,4 +1,4 @@
-import { Blocks, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
+import { Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
 import type { Page } from '../store'
 import type { SettingsView } from './navigation'
 
@@ -68,15 +68,6 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     keywords: ['模型', '供应商', '凭据', '密钥', 'API', 'provider', 'model', 'token']
   },
   {
-    id: 'engines',
-    title: '机器与 Runtime',
-    description: '在独立机器中心管理本机执行引擎、算力可见性与默认执行槽。',
-    icon: Bot,
-    page: 'machines',
-    group: '智能与连接',
-    keywords: ['Agent', 'ACP', 'acpx', 'CLI', '安装', '运行时', 'runtime', 'engine', '机器']
-  },
-  {
     id: 'providers',
     title: 'Provider',
     description: '读取官方目录并管理本机 ACP provider。',
@@ -85,15 +76,6 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     view: 'providers',
     group: '智能与连接',
     keywords: ['Agent', 'ACP', 'Registry', 'provider', '本地', '目录', '能力']
-  },
-  {
-    id: 'integrations',
-    title: '应用集成',
-    description: '连接外部应用，管理账号、同步与通知。',
-    icon: Blocks,
-    page: 'integrations',
-    group: '智能与连接',
-    keywords: ['Jira', 'GitHub', 'GitLab', 'Gitee', '钉钉', '飞书', 'WeKnora', '连接', '账号', '同步', '导入', '仓库', '通知', 'integration']
   },
   {
     id: 'gateway',

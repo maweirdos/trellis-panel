@@ -162,11 +162,6 @@
   border-bottom-left-radius: 0;
 }
 
-.my-root.my-app-window[data-window-maximized='true'] .my-shell-layout > .my-context-region > .my-context-sidebar {
-  border-bottom-width: 0;
-  border-bottom-left-radius: 0;
-}
-
 .my-root.my-app-window .my-shell-layout {
   transition: padding var(--my-motion-fast) var(--my-ease-out);
 }

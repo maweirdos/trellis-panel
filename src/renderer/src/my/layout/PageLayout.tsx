@@ -23,11 +23,11 @@ export const PAGE_LAYOUTS = {
   chat: 'full',
   architecture: 'full',
   studio: 'full',
-  models: 'centered',
+  models: 'full',
   machines: 'full',
-  settings: 'centered',
-  integrations: 'centered',
-  gateway: 'centered',
+  settings: 'full',
+  integrations: 'full',
+  gateway: 'full',
   devtools: 'full'
 } satisfies Record<Page, PageLayoutVariant>
 

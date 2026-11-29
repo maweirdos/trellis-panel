@@ -17,12 +17,6 @@
 .my-root .my-context-region.is-collapsed { grid-template-columns: 0px; }
 .my-root .my-context-region:has(.my-sidebar-resize-handle:active),
 .my-root .my-context-region:has(.my-sidebar-resize-handle.is-resizing) { transition: none; }
-.my-root .my-shell-layout > .my-context-region > .my-context-sidebar {
-  border: 1px solid var(--my-border-shell);
-  border-right: 0;
-  border-radius: var(--my-shell-radius) 0 0 var(--my-shell-radius);
-}
-.my-root .my-context-region:not(.is-collapsed) + .my-workspace-center { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 @media (prefers-reduced-motion: reduce) {
   .my-root .my-context-region { transition: none; }
 }
@@ -142,6 +136,7 @@
   width: min(var(--my-sidebar-width), max(220px, calc(100vw - 360px)));
   min-width: 0;
   background: var(--my-bg-sidebar);
+  container-type: inline-size;
 }
 .my-root .my-sidebar-resize-handle {
   position: absolute;

@@ -33,6 +33,7 @@ import { useCrux } from '../crux/store'
 import { isActiveRunStatus, useTaskRuns } from '../crux/task-run-store'
 import { EffortDetentFader, EffortStylePickerPopover } from '../components/effort/EffortDetentFader'
 import { EFFORT_TRACK_TONES, findEffortStyleOption, useIsDarkTheme } from '../components/effort/effort-catalog'
+import { ContextSidebarPane } from '../my/layout/ContextRegion'
 import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch } from '../my/ui'
 import { useApp } from '../store'
 import './machines.css'
@@ -1642,17 +1643,16 @@ export function MachineRuntimeConsole({
 
   return (
     <div className="mc-page">
-      <div className="mc-monolith">
-        {/* 左栏：与全站对齐的顶天立地 240px Runtime 侧边栏 */}
-        <aside className="mc-rack" aria-label="本机 Runtime 列表">
-          <div className="mc-rack-brand">
-            <div className="mc-rack-brand-left">
-              <h1 className="mc-rack-title">机器与 Runtime</h1>
-            </div>
-            <span className={`mc-ratio-pill${readyCount === 0 ? ' is-warn' : ''}`}>
-              {readyCount}/{Math.max(unifiedRuntimes.length, 1)}
-            </span>
+      {/* 左栏：复用全局统一 ContextSidebarPane（与工作台/对话/资料空间/应用集成/设置同宽、同拖拽、同折叠） */}
+      <ContextSidebarPane ariaLabel="本机 Runtime 列表" resizeLabel="调整 Runtime 侧栏宽度" className="mc-rack">
+        <header className="mc-rack-brand">
+          <div className="mc-rack-brand-left">
+            <h1 className="mc-rack-title my-sidebar-heading">机器与 Runtime</h1>
           </div>
+          <span className={`mc-ratio-pill${readyCount === 0 ? ' is-warn' : ''}`}>
+            {readyCount}/{Math.max(unifiedRuntimes.length, 1)}
+          </span>
+        </header>
 
           <div className="mc-rack-inner">
             <div className="mc-rack-tools">
@@ -1886,7 +1886,7 @@ export function MachineRuntimeConsole({
               </button>
             )}
           </div>
-        </aside>
+        </ContextSidebarPane>
 
         {/* 右栏：顶天立地主工作区 */}
         <div className="mc-main-pane">
@@ -3284,7 +3284,6 @@ export function MachineRuntimeConsole({
             </section>
           </div>
         </div>
-      </div>
 
       {/* 本机运维弹窗：守护进程、保持唤醒、自动清理、团队通道心跳、全局 Node */}
       <ModalPresence value={opsModalOpen}>

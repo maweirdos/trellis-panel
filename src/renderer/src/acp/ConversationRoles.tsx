@@ -104,8 +104,7 @@ export function ConversationRoles({ root, onStart }: {
       {showEngines && <section className="acp-library-engines">
         <RuntimePanel agents={agents} onChange={setAgents} isCurrent={isCurrent} />
         <Button size="sm" variant="ghost" className="mt-3" onClick={() => {
-          useMy.getState().setSettingsView('engines')
-          useApp.getState().setPage('settings')
+          useApp.getState().setPage('machines')
         }}>管理自定义执行命令</Button>
       </section>}
       <div className="acp-catalogue-tools">
