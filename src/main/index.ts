@@ -316,10 +316,17 @@ function toggleQuickTodo(): void {
 function createTray(): void {
   if (tray) return
   const deps = requireDesktop()
-  const icon = nativeImage.createFromPath(join(BRAND_RESOURCES, 'icon-16.png'))
-  for (const size of [20, 24, 32, 40, 48, 64]) {
-    icon.addRepresentation({ scaleFactor: size / 16, buffer: readFileSync(join(BRAND_RESOURCES, `icon-${size}.png`)) })
-  }
+  // On Windows, passing the multi-frame .ico path directly lets Shell load the exact
+  // native DPI frame (16/20/24/32px) instead of scaling up the 1x PNG representation.
+  const icon = process.platform === 'win32'
+    ? join(BRAND_RESOURCES, 'icon.ico')
+    : (() => {
+        const img = nativeImage.createFromPath(join(BRAND_RESOURCES, 'icon-16.png'))
+        for (const size of [20, 24, 32, 40, 48, 64]) {
+          img.addRepresentation({ scaleFactor: size / 16, buffer: readFileSync(join(BRAND_RESOURCES, `icon-${size}.png`)) })
+        }
+        return img
+      })()
   tray = new Tray(icon)
   tray.setToolTip(brandIdentity.name)
   daemonTray = deps.createDaemonTray({

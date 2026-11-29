@@ -31,14 +31,14 @@ export function validateBrandGeometry(geometry) {
   }
 }
 
-function rectangles(geometry, size, optical) {
+function rectangles(geometry, size, optical, { boxSize = geometry.size, radiusSize = geometry.rx } = {}) {
   const scale = size / geometry.viewBox[2]
   return geometry.pixels.map(pixel => {
-    let x = (pixel.x - geometry.size / 2) * scale
-    let y = (pixel.y - geometry.size / 2) * scale
-    let width = geometry.size * scale
+    let x = (pixel.x - boxSize / 2) * scale
+    let y = (pixel.y - boxSize / 2) * scale
+    let width = boxSize * scale
     let height = width
-    let radius = geometry.rx * scale
+    let radius = radiusSize * scale
     if (optical) {
       // One uniform square and a half-pixel pitch retain the internal gaps.
       // Independent edge rounding would merge modules into uneven bars.
@@ -65,5 +65,8 @@ export function brandMarkSvg(geometry, { size = 112, optical = false, color = '#
 
 export function brandTileSvg(geometry, size = 112) {
   const background = `<rect width="${size}" height="${size}" rx="${number(size / 4)}" fill="#1a1c1f"/>`
-  return svg(`${background}<g fill="currentColor">${rectangles(geometry, size, size <= 32)}</g>`, size, '#ffffff', 'Crux')
+  const rects = size <= 24
+    ? rectangles(geometry, size, false, { boxSize: 8.5, radiusSize: 1.2 })
+    : rectangles(geometry, size, size === 32)
+  return svg(`${background}<g fill="currentColor">${rects}</g>`, size, '#ffffff', 'Crux')
 }

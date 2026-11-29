@@ -8,6 +8,7 @@
   aspect-ratio: 241.55 / 76.7;
   max-width: 100%;
   background: currentColor;
+  opacity: 0.85;
   mask-repeat: no-repeat;
   mask-position: center;
   mask-size: contain;

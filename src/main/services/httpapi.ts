@@ -62,7 +62,7 @@ function renderBoard(snap: ProjectSnapshot): string {
   header{display:flex;align-items:center;gap:10px;padding:12px 20px;border-bottom:1px solid #202633;background:#12151c}
   h1{display:flex;align-items:center;gap:10px;font-size:15px;margin:0} .meta{color:#6b7691;font-size:11px}
   .brand-mark,.brand-wordmark{display:inline-block;flex-shrink:0;background:currentColor;mask:var(--brand) center/contain no-repeat;-webkit-mask:var(--brand) center/contain no-repeat}
-  .brand-mark{width:24px;height:24px;--brand:url('/brand/mark.svg')}.brand-wordmark{width:68px;height:22px;--brand:url('/brand/wordmark.svg')}
+  .brand-mark{width:24px;height:24px;--brand:url('/brand/mark.svg')}.brand-wordmark{width:58px;height:19px;opacity:.85;--brand:url('/brand/wordmark.svg')}
   .board{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px 20px}
   .col{background:#12151c;border:1px solid #202633;border-radius:12px;min-height:60vh}
   .col-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid #202633;font-weight:600}

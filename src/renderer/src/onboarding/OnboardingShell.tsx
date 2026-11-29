@@ -38,7 +38,7 @@ export function OnboardingShell({
         <aside className="onboarding-shell__sidebar">
           <div className="onboarding-shell__brand" role="img" aria-label="Crux">
             <BrandMark size={28} />
-            <BrandWordmark width={88} />
+            <BrandWordmark width={68} />
           </div>
           <nav className="onboarding-shell__progress" aria-label={progressLabel}>
             <ol className="onboarding-shell__steps">
