@@ -57,8 +57,12 @@ export function AgentEditor({
     <Modal open placement="center" onClose={() => { if (!busy) onClose() }} width={520} ariaLabel={agent ? '编辑 Agent' : '创建 Agent'}>
       <div className="flex flex-col gap-3 p-4">
         <h2 className="text-my-md font-medium text-my-primary">{agent ? `编辑 ${agent.name}` : '创建 Agent'}</h2>
-        <Field label="名称"><input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <AgentAvatarPicker value={avatarId} onChange={setAvatarId} disabled={busy} />
+        <div className="flex items-end gap-3">
+          <AgentAvatarPicker size="md" value={avatarId} onChange={setAvatarId} disabled={busy} />
+          <div className="min-w-0 flex-1">
+            <Field label="名称"><input autoFocus className={inputClass} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          </div>
+        </div>
         <Field label="描述"><input className={inputClass} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label="Runtime"><Select className="w-full" value={runtimeKind} onChange={(v) => setRuntimeKind(v as CruxRuntimeKind)} options={[...RUNTIME_KIND_OPTIONS]} /></Field>

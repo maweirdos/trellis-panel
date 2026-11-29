@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import {
   Archive, AtSign, Bot, ChevronDown, ChevronRight, Copy, Cpu, FileText,
   FolderGit2, GitBranch, Globe, History, Lock, Maximize2, MessageCircle,
-  Minimize2, Monitor, MoreHorizontal, PauseCircle, PlayCircle, Plug, Plus,
+  Minimize2, Monitor, MoreHorizontal, PauseCircle, Pencil, PlayCircle, Plug, Plus,
   RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles,
   Star, Trash2, Users2, Wifi, Workflow, Wrench, X, Zap
 } from 'lucide-react'
@@ -12,10 +12,10 @@ import { api, hasIpc } from '../../api'
 import { runtimeHealthLabel } from '../../acp/runtime-status'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { ToolBrandIcon } from '../../components/ToolBrandIcon'
-import { Button, Checkbox, EmptyState, Switch } from '../../my/ui'
+import { Button, Checkbox, EmptyState, Switch, Tooltip } from '../../my/ui'
 import { useApp } from '../../store'
 import { ActionMenu } from '../ActionMenu'
-import { AgentAvatar, AgentAvatarPicker } from '../AgentAvatar'
+import { AgentAvatar, AgentAvatarPicker, getAgentAvatarLabel } from '../AgentAvatar'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { AppBrandIcon, inferAppBrandFromName, type AppBrandId } from '../AppBrandIcon'
 import { identityTone } from '../identity-tone'
@@ -57,14 +57,14 @@ type DrawerSelection =
   | { kind: 'crew'; id: string }
   | null
 
-const SECTION_NAV_ITEMS: ReadonlyArray<{ id: AccordionSectionId; shortLabel: string }> = [
-  { id: 'instructions', shortLabel: '指令' },
-  { id: 'triggers', shortLabel: '触发器与消息' },
-  { id: 'mcp', shortLabel: '工具·知识库·MCP' },
-  { id: 'runtime', shortLabel: '机器、Runtime 与工作目录' },
-  { id: 'git', shortLabel: 'Git 仓库' },
-  { id: 'skills', shortLabel: '技能' },
-  { id: 'automations', shortLabel: '自动化' }
+const SECTION_NAV_ITEMS: ReadonlyArray<{ id: AccordionSectionId; shortLabel: string; fullLabel: string }> = [
+  { id: 'instructions', shortLabel: '指令', fullLabel: '指令' },
+  { id: 'triggers', shortLabel: '触发器', fullLabel: '触发器与消息' },
+  { id: 'mcp', shortLabel: '工具', fullLabel: '工具 · 知识库 · MCP' },
+  { id: 'runtime', shortLabel: '引擎', fullLabel: '机器、Runtime 与工作目录' },
+  { id: 'git', shortLabel: 'Git', fullLabel: 'Git 仓库与设置' },
+  { id: 'skills', shortLabel: '技能', fullLabel: '技能 (Skills)' },
+  { id: 'automations', shortLabel: '自动化', fullLabel: '自动化' }
 ]
 
 const IM_PLATFORMS: ReadonlyArray<{ id: AppBrandId; label: string }> = [
@@ -465,10 +465,10 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                             </span>
 
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate text-my-sm font-medium text-my-primary">{agent.name}</span>
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="max-w-[60%] shrink-0 truncate text-my-sm font-medium text-my-primary">{agent.name}</span>
                                 {distinctRole && (
-                                  <span className="truncate text-my-xs text-my-tertiary">- {distinctRole}</span>
+                                  <span className="min-w-0 flex-1 truncate text-my-xs text-my-tertiary">- {distinctRole}</span>
                                 )}
                                 {!agent.enabled && <span className="my-chip shrink-0">已停用</span>}
                               </div>
@@ -789,16 +789,16 @@ function AgentInspectorDrawer({
   const updateAgentMeta = useCollaborationPlatform((s) => s.updateAgentMeta)
 
   const scrollBodyRef = useRef<HTMLDivElement>(null)
+  const avatarTriggerRef = useRef<HTMLButtonElement>(null)
   const sectionRefs = useRef<Partial<Record<AccordionSectionId, HTMLDivElement | null>>>({})
+  const stickyTabRefs = useRef<Partial<Record<AccordionSectionId, HTMLButtonElement | null>>>({})
   const [stickyVisible, setStickyVisible] = useState(false)
   const [activeAnchor, setActiveAnchor] = useState<AccordionSectionId>('instructions')
   const [openSections, setOpenSections] = useState<Partial<Record<AccordionSectionId, boolean>>>({})
 
   // 零抖动就地单字段编辑
-  const [editingField, setEditingField] = useState<'name' | 'role' | 'bio' | null>(null)
+  const [editingField, setEditingField] = useState<'name' | 'bio' | null>(null)
   const [fieldDraft, setFieldDraft] = useState('')
-  const avatarPickerId = useId()
-  const [avatarUndo, setAvatarUndo] = useState<{ previous: CruxAgentAvatarId | null; current: CruxAgentAvatarId } | null>(null)
 
   const [instDraft, setInstDraft] = useState(agent.instructions)
   const [addingQr, setAddingQr] = useState(false)
@@ -841,6 +841,11 @@ function AgentInspectorDrawer({
     void refreshLocalMcp()
   }, [refreshLocalMcp])
 
+  useEffect(() => {
+    if (!stickyVisible) return
+    stickyTabRefs.current[activeAnchor]?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' })
+  }, [stickyVisible, activeAnchor])
+
   if (!snapshot) return null
   const space = snapshot.spaces.find((s) => s.id === agent.spaceId)
   const slot = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
@@ -855,6 +860,8 @@ function AgentInspectorDrawer({
   const agentAutomations = snapshot.automations.filter((a) => a.target.kind === 'agent' && a.target.id === agent.id)
   const availableSkills = snapshot.skills.filter((sk) => !sk.spaceId || sk.spaceId === agent.spaceId)
   const distinctRole = agent.description && agent.description.trim() !== agent.name.trim() ? agent.description.trim() : ''
+  const presence = computeAgentPresence(agent.id, runs, agent.enabled && !agent.archived && (matchedRuntime ? runtimeHealthy : true))
+  const runtimeLabel = slot.model === 'follow-runtime' ? runtimeName : slot.model
 
   const saveAgentPatch = async (patch: Partial<CruxAgentInput>): Promise<void> => {
     await run('保存 Agent', () => api.crux.saveAgent({ ...buildAgentInput(agent), ...patch }))
@@ -862,20 +869,25 @@ function AgentInspectorDrawer({
 
   const changeAvatar = async (avatarId: CruxAgentAvatarId): Promise<void> => {
     if (busy || avatarId === (agent.avatarId ?? 'assistant')) return
+    const previousAvatarId = agent.avatarId ?? null
     const saved = await run('更换头像', () => api.crux.saveAgent({ id: agent.id, avatarId }))
-    if (saved?.ok) setAvatarUndo({ previous: agent.avatarId ?? null, current: avatarId })
-  }
-
-  const undoAvatarChange = async (): Promise<void> => {
-    if (busy || !avatarUndo || agent.avatarId !== avatarUndo.current) return
-    const saved = await run('撤销换头像', () => api.crux.saveAgent({ id: agent.id, avatarId: avatarUndo.previous }))
     if (saved?.ok) {
-      setAvatarUndo(null)
-      window.requestAnimationFrame(() => document.getElementById(avatarPickerId)?.focus())
+      useApp.getState().pushToast({
+        kind: 'info',
+        title: `已更换「${agent.name}」的头像`,
+        body: `已切换为${getAgentAvatarLabel(avatarId)}`,
+        durationMs: 6000,
+        action: {
+          label: '撤销',
+          onClick: () => {
+            void run('撤销换头像', () => api.crux.saveAgent({ id: agent.id, avatarId: previousAvatarId }))
+          }
+        }
+      })
     }
   }
 
-  const startInlineEdit = (field: 'name' | 'role' | 'bio', initial: string): void => {
+  const startInlineEdit = (field: 'name' | 'bio', initial: string): void => {
     setEditingField(field)
     setFieldDraft(initial)
   }
@@ -964,30 +976,46 @@ function AgentInspectorDrawer({
     <div className="flex h-full min-h-0 flex-col">
       {stickyVisible ? (
         <div className="collab-drawer-sticky-nav shrink-0" role="navigation" aria-label="设置分区快速定位">
-          <button
-            type="button"
-            aria-label="关闭抽屉"
-            onClick={onClose}
-            className="grid h-7 w-7 shrink-0 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
-          >
-            <X size={15} />
-          </button>
-          <AgentAvatar avatarId={agent.avatarId} size={24} />
-          {SECTION_NAV_ITEMS.map((item) => (
+          <div className="collab-drawer-sticky-leading">
             <button
-              key={item.id}
               type="button"
-              data-active={activeAnchor === item.id || undefined}
-              onClick={() => jumpToSection(item.id)}
-              className="collab-drawer-anchor-pill"
+              aria-label="关闭抽屉"
+              onClick={onClose}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
             >
-              {item.shortLabel}
+              <X size={15} />
             </button>
-          ))}
+            <Tooltip label={`回到「${agent.name}」顶部`}>
+              <button
+                type="button"
+                aria-label="回到顶部"
+                onClick={() => scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-my-base hover:bg-my-layer-1"
+              >
+                <AgentAvatar avatarId={agent.avatarId} size={22} />
+              </button>
+            </Tooltip>
+            <span className="h-3.5 w-px shrink-0 bg-my-line" aria-hidden="true" />
+          </div>
+          <div className="collab-drawer-sticky-tabs">
+            {SECTION_NAV_ITEMS.map((item) => (
+              <button
+                key={item.id}
+                ref={(el) => { stickyTabRefs.current[item.id] = el }}
+                type="button"
+                title={item.fullLabel}
+                data-active={activeAnchor === item.id || undefined}
+                onClick={() => jumpToSection(item.id)}
+                className="collab-drawer-anchor-pill"
+              >
+                {item.shortLabel}
+              </button>
+            ))}
+          </div>
         </div>
       ) : (
-        <header className="flex shrink-0 items-center justify-between px-4 pt-3 pb-1">
-          <div className="flex items-center gap-1">
+        <header className="flex h-10 shrink-0 items-center justify-between px-5">
+          <div className="-ml-1.5 flex items-center gap-1">
             <button
               type="button"
               aria-label="关闭抽屉"
@@ -1005,192 +1033,43 @@ function AgentInspectorDrawer({
               {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             </button>
           </div>
-          {agent.archived && <span className="my-chip">已归档</span>}
-        </header>
-      )}
-
-      <div
-        ref={scrollBodyRef}
-        onScroll={handleScroll}
-        className="collab-scroll flex min-h-0 flex-1 flex-col"
-      >
-        {/* Hero 头部（严格固定高度编辑槽：点击切换输入框周边 0px 抖动！） */}
-        <div className="flex flex-col gap-2.5 px-5 pt-2 pb-3">
-          <div className="flex items-start gap-3.5">
-            <AgentAvatar avatarId={agent.avatarId} size={48} />
-            <div className="min-w-0 flex-1">
-              {/* 名字 + 职位行：固定 28px 高度，零上下抖动 */}
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="collab-inline-slot-title">
-                  {editingField === 'name' ? (
-                    <input
-                      autoFocus
-                      className="collab-inline-input w-32 text-my-md font-medium"
-                      value={fieldDraft}
-                      onChange={(e) => setFieldDraft(e.target.value)}
-                      onBlur={() => void commitInlineEdit()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitInlineEdit()
-                        if (e.key === 'Escape') setEditingField(null)
-                      }}
-                      aria-label="编辑 Agent 名称"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => startInlineEdit('name', agent.name)}
-                      className="collab-inline-trigger max-w-[180px] truncate text-left text-my-md font-medium text-my-primary"
-                      title="点击直接修改名称"
-                    >
-                      {agent.name}
-                    </button>
-                  )}
-                </div>
-
-                <div className="collab-inline-slot-title">
-                  {editingField === 'role' ? (
-                    <input
-                      autoFocus
-                      className="collab-inline-input w-32 text-my-sm font-medium"
-                      value={fieldDraft}
-                      onChange={(e) => setFieldDraft(e.target.value)}
-                      onBlur={() => void commitInlineEdit()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') void commitInlineEdit()
-                        if (e.key === 'Escape') setEditingField(null)
-                      }}
-                      placeholder="职位或角色"
-                      aria-label="编辑职位或角色"
-                    />
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => startInlineEdit('role', distinctRole)}
-                      className="collab-inline-trigger max-w-[150px] truncate text-left text-my-sm text-my-tertiary hover:text-my-primary"
-                      title="点击直接修改职位或角色"
-                    >
-                      {distinctRole ? `- ${distinctRole}` : '+ 职位'}
-                    </button>
-                  )}
-                </div>
-
-                {!agent.enabled && <span className="my-chip">已停用</span>}
-              </div>
-
-              {/* 第二行：实时对应当前选中引擎的官方品牌图标 */}
-              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-my-2xs text-my-tertiary">
-                <ToolBrandIcon brand={runtimeBrandId} size={14} />
-                <span className="text-my-secondary">
-                  {slot.model === 'follow-runtime' ? runtimeName : slot.model}
-                </span>
-                <span>·</span>
-                <span>{machineName}</span>
-                {matchedRuntime && (
-                  <span
-                    className={`inline-flex items-center ${runtimeHealthy ? 'text-my-success-text' : 'text-my-warning-text'}`}
-                    title={runtimeHealthLabel(matchedRuntime)}
-                  >
-                    <Wifi size={11} />
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {tab === 'settings' && (
-            <div className="flex items-center gap-2">
-              <AgentAvatarPicker id={avatarPickerId} value={agent.avatarId} onChange={(value) => void changeAvatar(value)} disabled={busy} />
-              {avatarUndo && agent.avatarId === avatarUndo.current && (
-                <Button size="sm" variant="ghost" disabled={busy} aria-label="撤销换头像" onClick={() => void undoAvatarChange()}>撤销</Button>
-              )}
-            </div>
-          )}
-
-          {/* 描述行：固定 24px 高度，点击编辑 0px 抖动 */}
-          <div className="collab-inline-slot-bio">
-            {editingField === 'bio' ? (
-              <input
-                autoFocus
-                className="collab-inline-input w-full text-my-xs"
-                value={fieldDraft}
-                onChange={(e) => setFieldDraft(e.target.value)}
-                onBlur={() => void commitInlineEdit()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void commitInlineEdit()
-                  if (e.key === 'Escape') setEditingField(null)
-                }}
-                placeholder="一句话描述此 Agent 的职责…"
-                aria-label="编辑职责描述"
-              />
-            ) : (
+          <div className="-mr-1.5 flex items-center gap-1">
+            {agent.archived && <span className="my-chip">已归档</span>}
+            {!agent.archived && !agent.enabled && <span className="my-chip">已停用</span>}
+            <Tooltip label={starred ? '取消收藏' : '收藏 Agent'}>
               <button
                 type="button"
-                onClick={() => startInlineEdit('bio', agent.description ?? '')}
-                className="collab-inline-trigger w-full truncate text-left text-my-xs text-my-tertiary hover:text-my-secondary"
-                title="点击直接编辑描述"
+                aria-label={starred ? '取消收藏' : '添加到收藏'}
+                onClick={onToggleStar}
+                className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
               >
-                {distinctRole || '暂无描述'}
+                <Star size={14} className={starred ? 'fill-current text-my-warning-text' : ''} />
               </button>
-            )}
-          </div>
-
-          {/* 空间 · 可见性 · 机器 行 */}
-          <div className="flex flex-wrap items-center gap-1.5 text-my-xs text-my-secondary">
-            <FlowIcon name="projects" size={13} />
-            <span>{space?.name ?? '默认空间'}</span>
-            <span className="text-my-tertiary">·</span>
-            <button
-              type="button"
-              onClick={() => updateAgentMeta(agent.id, { visibility: meta.visibility === 'space' ? 'personal' : 'space' })}
-              className="inline-flex items-center gap-1 rounded-my-base px-1 py-0.5 text-my-secondary hover:bg-my-layer-1 hover:text-my-primary"
-              title="点击切换公开 / 私有可见性"
-            >
-              {meta.visibility === 'personal' ? <Lock size={11} /> : <Globe size={11} />}
-              <span>{meta.visibility === 'personal' ? '私有' : '公开'}</span>
-            </button>
-            <span className="text-my-tertiary">·</span>
-            <button
-              type="button"
-              onClick={() => jumpToSection('runtime')}
-              className="inline-flex items-center gap-1 text-my-secondary hover:text-my-primary"
-            >
-              <span>{machineName}</span>
-              <ChevronRight size={12} className="text-my-tertiary" />
-            </button>
-          </div>
-
-          {/* 核心操作行（使用统一公共 ActionMenu） */}
-          <div className="flex items-center gap-2 pt-1">
-            <Button
-              size="sm"
-              variant="primary"
-              className="flex-1 justify-center"
-              disabled={!agent.enabled || agent.archived}
-              onClick={onOpenAssignModal}
-            >
-              <Plus size={14} />创建或指派任务
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="flex-1 justify-center"
-              disabled={!agent.enabled || agent.archived}
-              onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
-            >
-              <MessageCircle size={14} />对话
-            </Button>
-            <Button size="sm" variant="ghost" aria-label={starred ? '取消收藏' : '添加到收藏'} onClick={onToggleStar} className="px-2">
-              <Star size={15} className={starred ? 'fill-current text-my-warning-text' : ''} />
-            </Button>
+            </Tooltip>
             <ActionMenu
               width={168}
               ariaLabel="Agent 更多操作"
               trigger={({ toggle, open }) => (
-                <Button size="sm" variant="ghost" aria-label="更多操作" aria-expanded={open} onClick={toggle} className="px-2">
+                <button
+                  type="button"
+                  aria-label="更多操作"
+                  aria-expanded={open}
+                  onClick={toggle}
+                  className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
+                >
                   <MoreHorizontal size={15} />
-                </Button>
+                </button>
               )}
               items={[
+                {
+                  kind: 'item',
+                  id: 'avatar',
+                  label: '更换头像',
+                  icon: <Pencil size={14} />,
+                  onSelect: () => {
+                    window.requestAnimationFrame(() => avatarTriggerRef.current?.click())
+                  }
+                },
                 {
                   kind: 'item',
                   id: 'history',
@@ -1223,6 +1102,156 @@ function AgentInspectorDrawer({
                 }
               ]}
             />
+          </div>
+        </header>
+      )}
+
+      <div
+        ref={scrollBodyRef}
+        onScroll={handleScroll}
+        className="collab-scroll flex min-h-0 flex-1 flex-col scroll-pt-3"
+      >
+        {/* 紧凑左对齐身份头部：与下方标签页及卡片统一左对齐轴线，无多余边框与左右死留白 */}
+        <div className="flex flex-col px-5 pt-0.5 pb-3.5">
+          {/* 第 1 行：纯净 52px 头像 + 右侧「名称与状态 / 轻量元数据」两行紧实排布 */}
+          <div className="flex items-center gap-3.5">
+            <AgentAvatarPicker
+              triggerRef={avatarTriggerRef}
+              value={agent.avatarId}
+              onChange={(value) => void changeAvatar(value)}
+              disabled={busy}
+              size="lg"
+            />
+
+            <div className="min-w-0 flex-1">
+              {/* 名称 + 轻量在线状态紧贴排布（固定 28px 高度零抖动，编辑态输入框自动撑开） */}
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className={`collab-inline-slot-title min-w-0 ${editingField === 'name' ? 'flex-1' : 'max-w-full'}`}>
+                  {editingField === 'name' ? (
+                    <input
+                      autoFocus
+                      className="collab-inline-input w-full text-my-lg font-medium"
+                      value={fieldDraft}
+                      onChange={(e) => setFieldDraft(e.target.value)}
+                      onBlur={() => void commitInlineEdit()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) void commitInlineEdit()
+                        if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) setEditingField(null)
+                      }}
+                      aria-label="编辑 Agent 名称"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startInlineEdit('name', agent.name)}
+                      className="collab-inline-trigger text-my-lg font-medium text-my-primary"
+                      title="点击直接修改名称"
+                    >
+                      <span className="truncate">{agent.name}</span>
+                    </button>
+                  )}
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-my-xs text-my-tertiary">
+                  <span className="collab-presence-dot" data-state={presence.state} aria-hidden="true" />
+                  <span>{AGENT_PRESENCE_META[presence.state].label}</span>
+                </span>
+              </div>
+
+              {/* 轻量无框元数据：引擎 · 机器 | 空间 | 可见范围（与头像下半部齐平） */}
+              <div className="collab-agent-meta-inline mt-0.5">
+                <Tooltip label={matchedRuntime ? `${runtimeHealthLabel(matchedRuntime)} · 点击配置引擎与机器` : '点击配置执行引擎与模型'}>
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection('runtime')}
+                    className="collab-agent-meta-item"
+                  >
+                    <ToolBrandIcon brand={runtimeBrandId} size={13} />
+                    <span className="truncate">{runtimeLabel}</span>
+                    <span className="text-my-tertiary">·</span>
+                    <span className="truncate text-my-tertiary">{machineName}</span>
+                    {matchedRuntime && !runtimeHealthy && (
+                      <Wifi size={11} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+                    )}
+                  </button>
+                </Tooltip>
+
+                <span className="collab-agent-meta-sep" aria-hidden="true" />
+
+                <span className="collab-agent-meta-item" data-static="true" title={space?.name ?? '默认空间'}>
+                  <FlowIcon name="projects" size={12} />
+                  <span className="truncate">{space?.name ?? '默认空间'}</span>
+                </span>
+
+                <span className="collab-agent-meta-sep" aria-hidden="true" />
+
+                <Tooltip label={meta.visibility === 'personal' ? '仅自己可见 · 点击切换为公开' : '空间成员可见 · 点击切换为私有'}>
+                  <button
+                    type="button"
+                    onClick={() => updateAgentMeta(agent.id, { visibility: meta.visibility === 'space' ? 'personal' : 'space' })}
+                    className="collab-agent-meta-item shrink-0"
+                  >
+                    {meta.visibility === 'personal'
+                      ? <Lock size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      : <Globe size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />}
+                    <span>{meta.visibility === 'personal' ? '私有' : '公开'}</span>
+                  </button>
+                </Tooltip>
+              </div>
+            </div>
+          </div>
+
+          {/* 第 2 行：全宽左对齐简介（最多优雅展示 2 行，点击就地编辑） */}
+          <div className="mt-1.5 w-full">
+            {editingField === 'bio' ? (
+              <textarea
+                autoFocus
+                rows={2}
+                className="collab-inline-bio-input text-my-xs"
+                value={fieldDraft}
+                onChange={(e) => setFieldDraft(e.target.value)}
+                onBlur={() => void commitInlineEdit()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    void commitInlineEdit()
+                  }
+                  if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) setEditingField(null)
+                }}
+                placeholder="填写职责或一句话描述…"
+                aria-label="编辑职责描述"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => startInlineEdit('bio', distinctRole)}
+                className={`collab-inline-bio-trigger text-my-xs ${distinctRole ? 'text-my-secondary hover:text-my-primary' : 'text-my-placeholder hover:text-my-secondary'}`}
+                title={distinctRole ? `${distinctRole}（点击编辑）` : '点击添加职责或描述'}
+              >
+                <span className="collab-inline-bio-text">{distinctRole || '添加职责或一句话描述…'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* 第 3 行：均分 50/50 核心操作行 */}
+          <div className="mt-2.5 flex w-full items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              className="flex-1 justify-center"
+              disabled={!agent.enabled || agent.archived}
+              onClick={onOpenAssignModal}
+            >
+              <Plus size={14} />创建或指派任务
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="flex-1 justify-center"
+              disabled={!agent.enabled || agent.archived}
+              onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
+            >
+              <MessageCircle size={14} />对话
+            </Button>
           </div>
         </div>
 
