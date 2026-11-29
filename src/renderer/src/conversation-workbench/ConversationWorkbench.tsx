@@ -2078,7 +2078,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         actions={<>
           {interactive && code && !compact && !taskScope && <><GitBranchControl /><ApplicationPanel /></>}
           {interactive && code && !compact && <ManagedWorkflowRecovery key={rootKey} root={root} />}
-          {selectedThread && <span className="my-item-description conversation-model-name" title={selectedThread.modelSelection.model}>{modelLabel(selectedThread.modelSelection.model)}</span>}
           {projection && writable && !archivedThread && <button type="button" className="my-icon-control"
             title="标签与置后提醒" aria-label="标签与置后提醒"
             onClick={() => setTagsSnoozeOpen(true)}><Tag size={15} aria-hidden="true" /></button>}

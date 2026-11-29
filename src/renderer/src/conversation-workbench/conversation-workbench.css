@@ -13,13 +13,6 @@
   overflow-wrap: anywhere;
 }
 
-.conversation-model-name {
-  max-width: min(26cqw, var(--my-space-224));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .conversation-composer-toolbar {
   justify-content: flex-end;
 }
