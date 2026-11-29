@@ -20,7 +20,7 @@ import type {
 } from '@shared/crux'
 
 export type CruxModule =
-  | 'overview' | 'tasks' | 'board' | 'inbox' | 'triage' | 'creations' | 'cockpit' | 'chat'
+  | 'overview' | 'tasks' | 'board' | 'inbox' | 'triage' | 'creations' | 'chat'
   | 'projects' | 'iterations' | 'members' | 'spaces' | 'runtimes' | 'analytics' | 'marketplace'
   | 'agents' | 'skills' | 'crews' | 'automations' | 'views' | 'all-agents' | 'my-tasks'
   | 'task-types' | 'task-statuses' | 'task-labels'
@@ -42,8 +42,6 @@ interface CruxState {
   workspaceContext: CruxWorkspaceContext
   module: CruxModule
   currentSpaceId: CruxID | null
-  cockpitScope: { iterationId?: string; projectId?: string }
-  openCockpit: (spaceId: string, scope?: { iterationId?: string; projectId?: string }) => void
   openTaskId: CruxID | null
   createTaskOpen: boolean
   taskFilter: CruxTaskFilterState
@@ -93,12 +91,6 @@ export const useCrux = create<CruxState>()((set, get) => ({
   workspaceContext: { key: 'local', connectionId: null, projectId: null, projectName: null, actorId: null, canManage: true, revision: 0, state: 'local', pendingCount: 0 },
   module: 'tasks',
   currentSpaceId: null,
-  cockpitScope: {},
-  openCockpit: (spaceId, scope = {}) => {
-    const state = get()
-    if (!state.snapshot?.spaces.some((space) => space.id === spaceId)) return
-    set({ currentSpaceId: spaceId, cockpitScope: scope, module: 'cockpit', openTaskId: null, createTaskOpen: false })
-  },
   openTaskId: null,
   createTaskOpen: false,
   taskFilter: {},
@@ -131,7 +123,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
         const changed = context.key !== get().workspaceContext.key
         if (changed) workspaceTicket++
         set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null,
-          ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null, cockpitScope: {} } : {}) })
+          ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null } : {}) })
       }
       else set({ loadError: result.error, ...(result.context ? { workspaceContext: result.context, ...(result.context.state === 'access-revoked' ? { snapshot: null, openTaskId: null, createTaskOpen: false } : {}) } : {}) })
     } catch (error) {
@@ -150,7 +142,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
       if (ticket !== snapshotTicket && (!result.ok || !result.context || !sameAuthority(result.context, get().workspaceContext))) return false
       if (!result.ok) { useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: result.error }); return false }
       set({ ...acceptSnapshot(result.data, null), workspaceContext: result.context ?? get().workspaceContext, loadError: null,
-        openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null, cockpitScope: {} })
+        openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null })
       return true
     } catch (error) {
       useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: error instanceof Error ? error.message : String(error) })
@@ -159,7 +151,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
   },
 
   setModule: (module) => set({ module, openTaskId: null, createTaskOpen: false }),
-  setCurrentSpace: (id) => set({ currentSpaceId: id, activeViewId: null, taskFilter: {}, cockpitScope: {}, openTaskId: null, createTaskOpen: false }),
+  setCurrentSpace: (id) => set({ currentSpaceId: id, activeViewId: null, taskFilter: {}, openTaskId: null, createTaskOpen: false }),
   setCreateTaskOpen: (createTaskOpen) => set({ createTaskOpen, createTaskContext: null }),
   beginCreateTask: (context) => set({ createTaskOpen: true, createTaskContext: context ?? null }),
   openTask: (id) => {

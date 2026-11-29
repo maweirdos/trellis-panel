@@ -246,7 +246,23 @@ export const cruxSnapshotSchema = z.object({
     target: z.object({ kind: z.enum(['agent', 'crew', 'member', 'none']), id: id.optional(), name: z.string().optional() }),
     runs: z.array(record.extend({ at: z.string(), trigger: z.string(), outcome: z.enum(['done', 'waiting_runtime', 'skipped']), detail: z.string().optional() }))
   })),
-  inbox: z.array(record.extend({ section: z.enum(['important', 'other']), kind: z.enum(['assign', 'mention', 'status', 'dispatch', 'automation', 'triage']), title: z.string(), body: z.string().optional(), taskId: id.optional(), spaceId: id.optional(), at: z.string(), read: z.boolean(), recipientIds: ids.optional(), snoozedUntil: z.string().optional(), cleared: z.boolean().optional() })),
+  inbox: z.array(record.extend({
+    section: z.enum(['important', 'other']),
+    kind: z.enum(['assign', 'mention', 'status', 'dispatch', 'automation', 'triage']),
+    title: z.string(),
+    body: z.string().optional(),
+    taskId: id.optional(),
+    spaceId: id.optional(),
+    actorId: id.optional(),
+    commentId: id.optional(),
+    targetTab: z.enum(['activity', 'workflow', 'runs']).optional(),
+    actionKind: z.enum(['review', 'decision', 'handoff', 'mention', 'fyi']).optional(),
+    at: z.string(),
+    read: z.boolean(),
+    recipientIds: ids.optional(),
+    snoozedUntil: z.string().optional(),
+    cleared: z.boolean().optional()
+  })),
   agents: z.array(record.extend({ spaceId: id, name: z.string(), description: z.string().optional(), avatarId: cruxAgentAvatarIdSchema.optional(), instructions: z.string(), skillIds: ids, repositories: z.array(z.object({ name: z.string(), url: z.string().optional() })), runtimeKind: z.enum(['claude-code', 'codex', 'custom']), workingDirectory: z.enum(['repo', 'temp']), enabled: z.boolean(), archived: z.boolean().optional(), exclusiveCrewId: id.optional(), createdAt: z.string() })),
   skills: z.array(record.extend({ spaceId: id.optional(), name: z.string(), description: z.string().optional(), content: z.string(), createdAt: z.string() })),
   crews: z.array(record.extend({ spaceId: id, name: z.string(), description: z.string().optional(), instructions: z.string().optional(), ownerId: id.optional(), archived: z.boolean().optional(), captain: z.object({ kind: z.enum(['agent', 'member']), id, name: z.string() }), members: z.array(z.object({ kind: z.enum(['agent', 'member']), id, name: z.string() })), createdAt: z.string() }))

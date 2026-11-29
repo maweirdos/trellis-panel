@@ -1,26 +1,35 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { Bot, Calendar, ChevronDown, Folder, Tag } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Plus, RotateCcw, Tag } from 'lucide-react'
 import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { api, hasIpc } from '../api'
 import { useMy } from '../my/store'
 import { useApp } from '../store'
 import { WorkItemsPage } from '../my/pages/WorkItemsPage'
-import type { WorkItemsSource, WorkItemsStore } from '../my/pages/work-items/work-items-context'
+import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '../my/pages/work-items/work-items-context'
 import type { GroupBy, Issue, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '../my/types'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, LabelPill, SearchInput } from '../my/ui'
-import { PageToolbar } from '../my/layout/PageLayout'
+import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, Tabs, useNow } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
-import { applyTaskFilter, statusDisplayName, useCrux, type CruxTaskFilterState } from './store'
+import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterState } from './store'
 import { isActiveRunStatus, RUN_STATUS_META, useTaskRuns } from './task-run-store'
 import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
 import { TaskOutputReviewBoardBadge } from './task-output-review/task-output-review'
 import { deriveTaskWorkspaceDataset, CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
-import { MyNextSteps } from './cockpit/MyNextSteps'
-import { EmbeddedTaskPost } from './pages/TaskDetailDrawer'
+import { computeCrossSpaceInboxSummary } from './inbox-model'
+import {
+  isExternalTriageTask,
+  isPendingMyConfirmation,
+  taskCategory,
+  taskInsightMap,
+  taskIsDone,
+  type TaskInsight
+} from './cockpit/model'
+import { workflowActionLabel } from './TaskWorkflow'
+import { hasLocalWorkBridge } from './local-work'
+import { EmbeddedTaskPost, type TaskFocusTarget } from './pages/TaskDetailDrawer'
 import { taskSourceKey } from './pages/task-detail/use-task-source'
 import { captureScrollPositions, restoreScrollPositions } from './development/context'
 import type { TaskListLocation } from './development/types'
@@ -35,27 +44,36 @@ export interface TaskWorkspaceProps {
 const TASK_LAYOUT_SOURCE_KEYS = new Set(['mine', 'space', 'triage'])
 
 export type PersonalTaskRelation = 'assigned' | 'created' | 'involved' | 'followed'
+export type PersonalStatusScope = 'open' | 'completed' | 'all'
+export type PersonalAttentionFilter = 'all' | 'confirm' | 'blocked'
 
 const PERSONAL_RELATIONS: ReadonlyArray<{ id: PersonalTaskRelation; label: string }> = [
-  { id: 'assigned', label: '我负责' }, { id: 'created', label: '我发起' },
-  { id: 'involved', label: '我参与' }, { id: 'followed', label: '我关注' }
+  { id: 'assigned', label: '我负责' },
+  { id: 'created', label: '我发起' },
+  { id: 'involved', label: '我参与' },
+  { id: 'followed', label: '我关注' }
 ]
 
-const PERSONAL_STATUSES: ReadonlyArray<{ id: string; label: string; groups: StateGroup[] }> = [
-  { id: 'all', label: '全部状态', groups: [] },
-  { id: 'open', label: '未完成', groups: ['backlog', 'unstarted', 'started'] },
-  { id: 'completed', label: '已完成', groups: ['completed'] }
+const PERSONAL_STATUSES: ReadonlyArray<{ id: PersonalStatusScope; label: string }> = [
+  { id: 'open', label: '未完成' },
+  { id: 'completed', label: '已完成' },
+  { id: 'all', label: '全部状态' }
 ]
 
-/** Relations describe actual task facts, independently of completion or scheduling. */
+/**
+ * 关系描述真实任务职责事实，与排期解耦：
+ * - 别人提进空间分拣台、尚未落到我名下的待分拣草稿归属「分拣台」，避免污染个人任务台账；
+ * - 「我负责」同时覆盖当前处理人与流程明确待我确认/评审/验收（testOwnerId / acceptanceOwnerId）的节点，杜绝漏单。
+ */
 export function matchesPersonalTaskRelation(snapshot: CruxSnapshot, task: CruxTask, actorId: string | null, relation: PersonalTaskRelation): boolean {
-  if (!actorId) return false
+  if (!actorId || isExternalTriageTask(task, actorId)) return false
   const handling = task.workflow?.handlerId ? task.workflow.handlerId === actorId : task.assigneeIds.includes(actorId)
-  if (relation === 'assigned') return handling
+  const pendingConfirm = isPendingMyConfirmation(snapshot, task, actorId)
+  if (relation === 'assigned') return handling || pendingConfirm
   if (relation === 'created') return task.creatorId === actorId
   if (relation === 'followed') return task.followerIds.includes(actorId)
   const crew = task.executor?.kind === 'crew' ? snapshot.crews.find((item) => item.id === task.executor?.id && item.spaceId === task.spaceId) : undefined
-  return handling || task.assigneeIds.includes(actorId) || task.creatorId === actorId ||
+  return handling || pendingConfirm || task.assigneeIds.includes(actorId) || task.creatorId === actorId ||
     Boolean(crew && [crew.captain, ...crew.members].some((member) => member.kind === 'member' && member.id === actorId)) ||
     Boolean(task.workflow?.history.some((event) => event.actorId === actorId || event.assigneeId === actorId)) ||
     snapshot.comments.some((comment) => comment.taskId === task.id && comment.authorId === actorId)
@@ -63,6 +81,66 @@ export function matchesPersonalTaskRelation(snapshot: CruxSnapshot, task: CruxTa
 
 function toggleValue<T>(values: readonly T[], value: T): T[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
+}
+
+function matchesPersonalStatusScope(snapshot: CruxSnapshot, task: CruxTask, statusScope: PersonalStatusScope): boolean {
+  if (statusScope === 'all') return true
+  const category = taskCategory(snapshot, task)
+  if (statusScope === 'completed') return category === 'done'
+  return category !== 'done' && category !== 'cancelled' && !taskIsDone(snapshot, task)
+}
+
+function deriveInsightHint(insight: TaskInsight): {
+  tone: 'warning' | 'danger' | 'neutral'
+  badge: string
+  detail: string | null
+  tooltip: string
+} | null {
+  const desktopRequired = insight.action === 'begin_development' && !hasLocalWorkBridge()
+  const actionLabel = insight.action && insight.canAct && !desktopRequired
+    ? workflowActionLabel(insight.action, insight.task)
+    : null
+  const notes = [
+    insight.waiting,
+    ...insight.missing,
+    desktopRequired ? '技术规划需在桌面端准备本机任务' : null
+  ].filter(Boolean) as string[]
+
+  if (insight.group === 'confirm') {
+    const detail = notes[0] ?? actionLabel
+    return {
+      tone: 'warning',
+      badge: '待确认',
+      detail,
+      tooltip: [detail, actionLabel && actionLabel !== detail ? `打开任务以${actionLabel}` : null].filter(Boolean).join(' · ') || '等待你确认推进'
+    }
+  }
+  if (insight.group === 'blocked') {
+    const detail = notes[0] ?? '任务受阻'
+    return {
+      tone: 'danger',
+      badge: '受阻',
+      detail,
+      tooltip: notes.join(' · ') || '任务处于受阻状态'
+    }
+  }
+  if (desktopRequired) {
+    return {
+      tone: 'neutral',
+      badge: '需桌面端',
+      detail: '技术规划需在桌面端准备本机任务',
+      tooltip: '技术规划需在桌面端准备本机任务'
+    }
+  }
+  if (insight.task.dispatch?.status === 'waiting_runtime') {
+    return {
+      tone: 'neutral',
+      badge: '等运行环境',
+      detail: null,
+      tooltip: '等待运行环境接入 · 尚未报告执行'
+    }
+  }
+  return null
 }
 
 /** All five layouts, filters, display controls and bulk selection come from WorkItemsPage. */
@@ -93,6 +171,7 @@ export function TaskWorkspace({ scope, layout, iterationId, taskIds }: TaskWorks
 function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationId, taskIds, ownsSurface }: TaskWorkspaceProps & { ownsSurface: () => boolean }): JSX.Element {
   const state = useCrux()
   const { snapshot, workspaceContext, currentSpaceId, busy, activeViewId } = state
+  const now = useNow()
   const typeWorkflows = useCollaborationPlatform((platform) => platform.typeWorkflows)
   const platformFavorites = useCollaborationPlatform((platform) => platform.favorites)
   const togglePlatformFavorite = useCollaborationPlatform((platform) => platform.toggleFavorite)
@@ -107,7 +186,8 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const [orderBy, setOrderBy] = useState<OrderBy>(savedLocation?.orderBy ?? 'priority')
   const [display, setDisplay] = useState(savedLocation?.display ?? { showEmptyGroups: false, showSubIssues: true })
   const [tab, setTab] = useState<WorkItemsStore['workItemsTab']>(savedLocation?.tab ?? 'all')
-  const [stateGroups, setStateGroups] = useState<StateGroup[]>(() => savedLocation?.stateGroups ?? (scope === 'mine' ? ['backlog', 'unstarted', 'started'] : []))
+  // mine 作用域的状态范围由 personalStatusScope 一等管理，不再滥用 stateGroups 默认值制造「筛选 3」假计数
+  const [stateGroups, setStateGroups] = useState<StateGroup[]>(() => (scope === 'mine' ? [] : (savedLocation?.stateGroups ?? [])))
   const [sourceFilter, setSourceFilter] = useState<CruxTaskFilterState>(savedLocation?.sourceFilter ?? {})
   const favorites = useMemo(
     () => platformFavorites.filter((item) => item.kind === 'task').map((item) => item.id),
@@ -115,6 +195,9 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   )
   const [relation, setRelation] = useState<PersonalTaskRelation>(savedLocation?.relation ?? 'assigned')
   const [personalSpaceId, setPersonalSpaceId] = useState<string | null>(savedLocation?.personalSpaceId ?? null)
+  const [personalStatusScope, setPersonalStatusScope] = useState<PersonalStatusScope>(() => savedLocation?.personalStatusScope ?? 'open')
+  const [attentionFilter, setAttentionFilter] = useState<PersonalAttentionFilter>(() => savedLocation?.attentionFilter ?? 'all')
+  const [openTaskFocus, setOpenTaskFocus] = useState<TaskFocusTarget | undefined>(undefined)
   const mounted = useRef(true)
   const canInteract = useInteractionGuard()
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -128,7 +211,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     setStateGroups([])
   }, [activeViewId, usesGlobalFilter])
 
-  const location: TaskListLocation = { layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId, scrollPositions: [] }
+  const location: TaskListLocation = {
+    layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites,
+    relation, personalSpaceId, personalStatusScope, attentionFilter, scrollPositions: []
+  }
   const latestLocation = useRef(location); latestLocation.current = location
   const persistLocation = (): void => {
     const current = useCrux.getState()
@@ -140,7 +226,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     restoreScrollPositions(locationRoot.current, savedLocation?.scrollPositions ?? [])
     return () => { persistLocation() }
   }, [locationKey])
-  useLayoutEffect(() => { persistLocation() }, [layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId])
+  useLayoutEffect(() => { persistLocation() }, [layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId, personalStatusScope, attentionFilter])
 
   const splitSidebarRestore = useRef<boolean | null>(null)
   const taskSplitActive = Boolean(
@@ -170,24 +256,97 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const spaceId = scope === 'mine' ? null : currentSpaceId
   const filterSpaceId = scope === 'mine' ? personalSpaceId : spaceId
   const createSpaceId = filterSpaceId ?? currentSpaceId
-  const personalStatus = PERSONAL_STATUSES.find((item) => item.groups.length === stateGroups.length && item.groups.every((group) => stateGroups.includes(group)))
   const filter = usesGlobalFilter ? state.taskFilter : sourceFilter
   const setFilter = (patch: Partial<CruxTaskFilterState>): void => {
     if (!ownsSource()) return
     if (usesGlobalFilter) state.setTaskFilter(patch)
     else setSourceFilter((previous) => ({ ...previous, ...patch }))
   }
+  const insightMap = taskInsightMap(snapshot, workspaceContext)
+  const inboxSummary = scope === 'mine' ? computeCrossSpaceInboxSummary(snapshot, currentSpaceId, now) : null
   const taskById = new Map(snapshot.tasks.map((task) => [task.id, task]))
   const isUnversioned = (task: CruxTask): boolean => {
     const category = snapshot.taskStatuses.find((status) => status.id === task.statusId)?.category
     return task.triagePending !== true && task.iterationIds.length === 0 && category !== 'done' && category !== 'cancelled'
   }
-  const scoped = snapshot.tasks.filter((task) => (scope === 'mine'
-    ? matchesPersonalTaskRelation(snapshot, task, actorId, relation) && (!personalSpaceId || task.spaceId === personalSpaceId)
-    : Boolean(spaceId && task.spaceId === spaceId)) && (!iterationId || task.iterationIds.includes(iterationId)) && (!taskIds || taskIds.includes(task.id)))
-  const tasks = applyTaskFilter(scoped, snapshot, filter).filter((task) => scope === 'triage'
-    ? task.triagePending === true || isUnversioned(task)
-    : scope === 'mine' || task.triagePending !== true)
+
+  const visibleSpaces = snapshot.spaces.filter((space) => !space.archived && (workspaceContext.state === 'local' || Boolean(actorId && space.memberIds.includes(actorId))))
+  const activeTriageSpaceId = personalSpaceId ?? currentSpaceId
+  const spaceTriageCount = scope === 'mine' && activeTriageSpaceId
+    ? snapshot.tasks.filter((task) => task.spaceId === activeTriageSpaceId && isTriagePending(snapshot, task)).length
+    : 0
+
+  // mine 作用域的清晰管线：状态范围 + 空间 + 属性筛选 → 关系计数 → 当前关系 → 待确认/受阻聚焦
+  const mineBasePool = scope === 'mine'
+    ? applyTaskFilter(
+        snapshot.tasks.filter(
+          (task) =>
+            (!personalSpaceId || task.spaceId === personalSpaceId) &&
+            (!iterationId || task.iterationIds.includes(iterationId)) &&
+            (!taskIds || taskIds.includes(task.id)) &&
+            matchesPersonalStatusScope(snapshot, task, personalStatusScope)
+        ),
+        snapshot,
+        filter
+      )
+    : []
+
+  const relationCounts: Record<PersonalTaskRelation, number> = {
+    assigned: 0,
+    created: 0,
+    involved: 0,
+    followed: 0
+  }
+  if (scope === 'mine') {
+    for (const task of mineBasePool) {
+      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'assigned')) relationCounts.assigned++
+      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'created')) relationCounts.created++
+      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'involved')) relationCounts.involved++
+      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'followed')) relationCounts.followed++
+    }
+  }
+
+  const mineRelationTasks = scope === 'mine'
+    ? mineBasePool.filter((task) => matchesPersonalTaskRelation(snapshot, task, actorId, relation))
+    : []
+
+  let confirmCount = 0
+  let blockedCount = 0
+  if (scope === 'mine') {
+    for (const task of mineRelationTasks) {
+      const insight = insightMap.get(task.id)
+      if (!insight) continue
+      if (insight.group === 'confirm') confirmCount++
+      if (insight.group === 'blocked') blockedCount++
+    }
+  }
+
+  const completedInCurrentRelationCount = scope === 'mine' && personalStatusScope === 'open'
+    ? snapshot.tasks.filter(
+        (task) =>
+          (!personalSpaceId || task.spaceId === personalSpaceId) &&
+          taskCategory(snapshot, task) === 'done' &&
+          matchesPersonalTaskRelation(snapshot, task, actorId, relation)
+      ).length
+    : 0
+
+  const scoped = scope === 'mine'
+    ? mineRelationTasks.filter((task) => {
+        if (attentionFilter === 'all') return true
+        return insightMap.get(task.id)?.group === attentionFilter
+      })
+    : snapshot.tasks.filter(
+        (task) => Boolean(spaceId && task.spaceId === spaceId) &&
+          (!iterationId || task.iterationIds.includes(iterationId)) &&
+          (!taskIds || taskIds.includes(task.id))
+      )
+
+  const tasks = scope === 'mine'
+    ? scoped
+    : applyTaskFilter(scoped, snapshot, filter).filter((task) => scope === 'triage'
+        ? task.triagePending === true || isUnversioned(task)
+        : task.triagePending !== true)
+
   const data = deriveTaskWorkspaceDataset(snapshot, tasks, {
     spaceId, actorId, workspaceKey: workspaceContext.key, workspaceName: workspaceContext.projectName
   })
@@ -201,6 +360,15 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     return mounted.current && ownsSurface() && canInteract() && current.workspaceContext.key === workspaceContext.key && current.workspaceContext.actorId === workspaceContext.actorId &&
       current.workspaceContext.instanceId === workspaceContext.instanceId && current.workspaceContext.epoch === workspaceContext.epoch && current.workspaceContext.state !== 'access-revoked' &&
       (scope === 'mine' || current.currentSpaceId === spaceId)
+  }
+
+  // 兼容 Crux 主工作区与个人工作区「团队任务」页签的统一跨模块流转
+  const navigateToCruxModule = (target: CruxModule, targetSpaceId?: string): void => {
+    if (!ownsSource()) return
+    if (useApp.getState().page !== 'crux') useApp.getState().setPage('crux')
+    const crux = useCrux.getState()
+    if (targetSpaceId && crux.currentSpaceId !== targetSpaceId) crux.setCurrentSpace(targetSpaceId)
+    crux.setModule(target)
   }
 
   // Re-read original ownership at action time; a retained callback cannot adopt another workspace.
@@ -248,6 +416,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     if (!ownsSource()) return
     setStateGroups([])
     setPersonalSpaceId(null)
+    setAttentionFilter('all')
     setFilter({ keyword: undefined, typeIds: undefined, statusIds: undefined, priorities: undefined,
       assigneeIds: undefined, labelIds: undefined, projectId: undefined, iterationId: undefined })
   }
@@ -270,12 +439,333 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     }
     void state.run('保存视图', () => ownsSource() && canWriteSpace(spaceId) ? api.crux.saveView({ spaceId, name, filter: viewFilter, groupBy: saveGroup }) : Promise.resolve({ ok: false as const, error: '任务来源已变化，请重新保存视图。' }))
   }
+
+  const detailOpen = Boolean(state.openTaskId && snapshot.tasks.some((task) => task.id === state.openTaskId && (scope === 'mine' || task.spaceId === spaceId)))
+  const selectedSpace = personalSpaceId ? snapshot.spaces.find((space) => space.id === personalSpaceId) : undefined
+  const additionalFilterCount =
+    Number(Boolean(filter.keyword)) +
+    (filter.typeIds?.length ?? 0) +
+    (filter.statusIds?.length ?? 0) +
+    Number(Boolean(filter.projectId)) +
+    Number(Boolean(filter.iterationId)) +
+    Number(Boolean(personalSpaceId)) +
+    Number(scope === 'mine' && attentionFilter !== 'all')
+  const hasAnyActiveFilter =
+    additionalFilterCount > 0 ||
+    filters.priority.length > 0 ||
+    filters.stateGroup.length > 0 ||
+    filters.assigneeIds.length > 0 ||
+    filters.labelIds.length > 0
+
+  const renderInsightBadge = (issueId: string, compact: boolean): ReactNode => {
+    const insight = insightMap.get(issueId)
+    if (!insight) return null
+    const hint = deriveInsightHint(insight)
+    if (!hint) return null
+    const badgeClass =
+      hint.tone === 'warning'
+        ? 'bg-my-warning-subtle text-my-warning-text'
+        : hint.tone === 'danger'
+          ? 'bg-my-danger-subtle text-my-danger-text'
+          : 'bg-my-layer-2 text-my-secondary'
+    return (
+      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5" title={hint.tooltip}>
+        <span className={clsx('shrink-0 rounded-my-base px-1.5 py-0.5 text-my-2xs font-normal leading-none', badgeClass)}>
+          {hint.badge}
+        </span>
+        {!compact && hint.detail && (
+          <span className="hidden xl:inline-block max-w-[200px] truncate text-my-2xs text-my-tertiary">
+            {hint.detail}
+          </span>
+        )}
+      </span>
+    )
+  }
+
+  const mineHeaderTabsSlot = scope === 'mine' ? (
+    <Tabs<PersonalTaskRelation>
+      tabs={PERSONAL_RELATIONS.map((item) => ({
+        id: item.id,
+        label: item.label,
+        count: relationCounts[item.id]
+      }))}
+      active={relation}
+      onChange={(next) => {
+        if (!ownsSource()) return
+        setRelation(next)
+        setAttentionFilter('all')
+      }}
+    />
+  ) : undefined
+
+  const mineSubHeader = scope === 'mine' ? (
+    <div
+      aria-label="我的任务范围与快捷流转"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-my-line bg-my-surface-1 px-my-page py-1.5"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Dropdown trigger={({ open, toggle }) => (
+          <button
+            type="button"
+            aria-label="个人任务状态范围"
+            aria-expanded={open}
+            onClick={toggle}
+            className={clsx(
+              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
+              personalStatusScope !== 'open' ? 'my-button-surface' : 'my-button-ghost'
+            )}
+          >
+            <span>{PERSONAL_STATUSES.find((item) => item.id === personalStatusScope)?.label ?? '未完成'}</span>
+            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
+          </button>
+        )}>
+          {(close) => PERSONAL_STATUSES.map((item) => (
+            <DropdownItem
+              key={item.id}
+              selected={personalStatusScope === item.id}
+              onClick={() => {
+                if (ownsSource()) {
+                  setPersonalStatusScope(item.id)
+                  setAttentionFilter('all')
+                  setFilter({ statusIds: undefined })
+                }
+                close()
+              }}
+            >
+              {item.label}
+            </DropdownItem>
+          ))}
+        </Dropdown>
+
+        <Dropdown trigger={({ open, toggle }) => (
+          <button
+            type="button"
+            aria-label="按空间查看个人任务"
+            aria-expanded={open}
+            onClick={toggle}
+            className={clsx(
+              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
+              personalSpaceId ? 'my-button-surface' : 'my-button-ghost'
+            )}
+          >
+            <Building2 size={12} className="shrink-0 text-my-icon-tertiary" />
+            <span className="max-w-40 truncate">{selectedSpace?.name ?? '全部空间'}</span>
+            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
+          </button>
+        )}>
+          {(close) => (
+            <>
+              <DropdownItem
+                selected={!personalSpaceId}
+                onClick={() => {
+                  if (ownsSource()) {
+                    setPersonalSpaceId(null)
+                    setFilter({ typeIds: undefined, statusIds: undefined, iterationId: undefined, projectId: undefined })
+                  }
+                  close()
+                }}
+              >
+                全部空间
+              </DropdownItem>
+              {snapshot.spaces.map((space) => (
+                <DropdownItem
+                  key={space.id}
+                  selected={personalSpaceId === space.id}
+                  onClick={() => {
+                    if (ownsSource()) {
+                      setPersonalSpaceId(space.id)
+                      setFilter({ typeIds: undefined, statusIds: undefined, iterationId: undefined, projectId: undefined })
+                    }
+                    close()
+                  }}
+                >
+                  {space.name}
+                </DropdownItem>
+              ))}
+            </>
+          )}
+        </Dropdown>
+
+        {(confirmCount > 0 || blockedCount > 0 || attentionFilter !== 'all') && (
+          <span className="my-toolbar-divider mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+        )}
+
+        {(confirmCount > 0 || attentionFilter === 'confirm') && (
+          <button
+            type="button"
+            aria-pressed={attentionFilter === 'confirm'}
+            onClick={() => {
+              if (ownsSource()) setAttentionFilter((prev) => (prev === 'confirm' ? 'all' : 'confirm'))
+            }}
+            className={clsx(
+              'inline-flex h-6 items-center gap-1 rounded-my-base border px-2 text-my-xs font-normal transition-colors',
+              attentionFilter === 'confirm'
+                ? 'border-my-line-strong bg-my-warning-subtle text-my-warning-text'
+                : 'border-transparent bg-my-warning-subtle text-my-warning-text hover:border-my-line-strong'
+            )}
+          >
+            <span>待确认</span>
+            <span className="tabular-nums">{confirmCount}</span>
+          </button>
+        )}
+
+        {(blockedCount > 0 || attentionFilter === 'blocked') && (
+          <button
+            type="button"
+            aria-pressed={attentionFilter === 'blocked'}
+            onClick={() => {
+              if (ownsSource()) setAttentionFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))
+            }}
+            className={clsx(
+              'inline-flex h-6 items-center gap-1 rounded-my-base border px-2 text-my-xs font-normal transition-colors',
+              attentionFilter === 'blocked'
+                ? 'border-my-line-strong bg-my-danger-subtle text-my-danger-text'
+                : 'border-transparent bg-my-danger-subtle text-my-danger-text hover:border-my-line-strong'
+            )}
+          >
+            <AlertTriangle size={11} className="shrink-0" />
+            <span>受阻</span>
+            <span className="tabular-nums">{blockedCount}</span>
+          </button>
+        )}
+
+        {workspaceContext.state === 'offline' && (
+          <span className="rounded-my-base bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs text-my-warning-text">
+            离线缓存
+          </span>
+        )}
+      </div>
+
+      {!detailOpen && (
+        <div className="flex shrink-0 items-center gap-1">
+          {selectedSpace && !selectedSpace.archived && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => navigateToCruxModule('tasks', selectedSpace.id)}
+            >
+              <span className="text-my-xs text-my-secondary">进入「{selectedSpace.name}」</span>
+              <ArrowRight size={12} className="text-my-icon-tertiary" />
+            </Button>
+          )}
+          {inboxSummary && inboxSummary.totalUnread > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => navigateToCruxModule('inbox', personalSpaceId ?? undefined)}
+            >
+              <Inbox size={12} className="text-my-icon-secondary" />
+              <span className="text-my-xs text-my-secondary">收件箱未读</span>
+              <span className="rounded-full bg-my-info-subtle px-1.5 py-0.5 text-my-2xs tabular-nums text-my-info-text">
+                {inboxSummary.totalUnread > 99 ? '99+' : inboxSummary.totalUnread}
+              </span>
+              <ArrowRight size={12} className="text-my-icon-tertiary" />
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  ) : undefined
+
+  const canCreateInScope = Boolean(writable && canWriteSpace(createSpaceId) && (!iterationId || snapshot.iterations.find((item) => item.id === iterationId)?.status !== 'completed'))
+
+  const mineEmptyState = scope === 'mine' ? (() => {
+    const relationLabel = PERSONAL_RELATIONS.find((item) => item.id === relation)?.label ?? '我负责'
+    if (hasAnyActiveFilter) {
+      return (
+        <EmptyState
+          title="当前筛选条件下没有匹配任务"
+          description="可以清空筛选与聚焦条件，恢复查看当前关系下的全部任务。"
+          action={
+            <Button size="sm" variant="outline" onClick={clearFilters}>
+              <RotateCcw size={13} />
+              <span>重置筛选</span>
+            </Button>
+          }
+        />
+      )
+    }
+    const statusText = personalStatusScope === 'open' ? '未完成的' : personalStatusScope === 'completed' ? '已完成的' : ''
+    const title = relation === 'assigned' && personalStatusScope === 'open'
+      ? '手头没有未完成的负责任务'
+      : `暂无${statusText}${relationLabel}任务`
+    const description = relation === 'assigned' && personalStatusScope === 'open'
+      ? (completedInCurrentRelationCount > 0
+          ? `当前负责和待确认的任务已全部推进完成，另有 ${completedInCurrentRelationCount} 项已完成记录。`
+          : '分配给你或等待你评审、验收的跨空间任务会自动汇集到这里。')
+      : '你可以在所属空间认领工作、查看其他关系分组，或直接新建一项任务。'
+
+    return (
+      <EmptyState
+        icon={<CheckCircle2 size={24} />}
+        title={title}
+        description={description}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {completedInCurrentRelationCount > 0 && (
+              <Button size="sm" variant="outline" onClick={() => { if (ownsSource()) setPersonalStatusScope('completed') }}>
+                查看已完成（{completedInCurrentRelationCount}）
+              </Button>
+            )}
+            {inboxSummary && inboxSummary.totalUnread > 0 && (
+              <Button size="sm" variant="outline" onClick={() => navigateToCruxModule('inbox', personalSpaceId ?? undefined)}>
+                <Inbox size={13} />
+                <span>查看收件箱（{inboxSummary.totalUnread}）</span>
+              </Button>
+            )}
+            {spaceTriageCount > 0 && activeTriageSpaceId && (
+              <Button size="sm" variant="outline" onClick={() => navigateToCruxModule('triage', activeTriageSpaceId)}>
+                <span>前往分拣台（{spaceTriageCount}）</span>
+                <ArrowRight size={13} />
+              </Button>
+            )}
+            {visibleSpaces.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => navigateToCruxModule('tasks', personalSpaceId ?? currentSpaceId ?? visibleSpaces[0].id)}>
+                <span>查看空间任务</span>
+                <ArrowRight size={13} />
+              </Button>
+            )}
+            {canCreateInScope && (
+              <Button
+                size="sm"
+                variant="soft"
+                onClick={() => {
+                  if (ownsSource() && useCrux.getState().currentSpaceId === currentSpaceId) {
+                    state.beginCreateTask({ ...(createSpaceId ? { spaceId: createSpaceId } : {}) })
+                  }
+                }}
+              >
+                <Plus size={13} />
+                <span>新建任务</span>
+              </Button>
+            )}
+          </div>
+        }
+      />
+    )
+  })() : undefined
+
+  const openTaskWithSmartFocus = (id: string): void => {
+    const task = currentTask(id)
+    if (!task) return
+    const insight = insightMap.get(id)
+    const activeRun = runs.find((run) => run.taskId === id && isActiveRunStatus(run.status))
+    if (insight?.group === 'confirm' || (insight?.action && insight.canAct)) {
+      setOpenTaskFocus({ key: `${id}:workflow:${Date.now()}`, tab: 'workflow' })
+    } else if (activeRun || task.dispatch?.status === 'waiting_runtime') {
+      setOpenTaskFocus({ key: `${id}:runs:${Date.now()}`, tab: 'runs' })
+    } else {
+      setOpenTaskFocus(undefined)
+    }
+    state.openTask(id)
+  }
+
   const source: WorkItemsSource = {
     key: `${workspaceContext.key}:${workspaceContext.instanceId ?? ''}:${workspaceContext.epoch ?? ''}:${actorId ?? ''}:${scope}:${spaceId ?? ''}`,
     kind: 'collaboration', projectId: spaceId,
     capabilities: {
       editableFields: writable ? ['priority', 'assigneeId', 'stateId'] : [],
-      create: Boolean(writable && canWriteSpace(createSpaceId) && (!iterationId || snapshot.iterations.find((item) => item.id === iterationId)?.status !== 'completed')),
+      create: canCreateInScope,
       favorites: true, saveView: Boolean(canSaveScope && writable && spaceId && canWriteSpace(spaceId) && saveGroup)
     },
     canEditIssue: (id, field) => {
@@ -294,17 +784,24 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     },
     presentation: {
       title: scope === 'mine' ? '我的任务' : scope === 'triage' ? '分拣' : '任务',
+      headerTabsSlot: mineHeaderTabsSlot,
+      subHeader: mineSubHeader,
+      hideSaveView: scope !== 'space',
+      emptyState: mineEmptyState,
       identifier: (issue) => issue.id,
+      renderRowMeta: (issue) => renderInsightBadge(issue.id, detailOpen),
       renderBoardReview: issue => {
         const task = taskById.get(issue.id)
         if (!task) return null
+        const insightBadge = renderInsightBadge(issue.id, true)
         const taskRuns = runs.filter((run) => run.taskId === task.id)
         const activeRun = taskRuns.find((run) => isActiveRunStatus(run.status))
         const queuedCount = taskRuns.filter((run) => run.status === 'queued').length
         const showRunChip = Boolean(activeRun || queuedCount > 0 || task.executor)
-        if (!task.outputReview && !showRunChip) return null
+        if (!insightBadge && !task.outputReview && !showRunChip) return null
         return (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {insightBadge}
             {task.outputReview && <TaskOutputReviewBoardBadge task={task} />}
             {activeRun ? (
               <span className="inline-flex items-center gap-1 rounded-my-base bg-my-info-subtle px-1.5 py-0.5 text-my-2xs text-my-info-text">
@@ -348,75 +845,175 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           return Boolean(task && (selected === 'all' ? task.triagePending === true : isUnversioned(task)))
         }
       } : scope === 'mine' ? { tabs: [{ id: 'all' as const, label: '全部' }], matchesTab: () => true } : {}),
-      additionalFilterCount: Number(Boolean(filter.keyword)) + (filter.typeIds?.length ?? 0) + (filter.statusIds?.length ?? 0) + Number(Boolean(filter.projectId)) + Number(Boolean(filter.iterationId)) + Number(Boolean(personalSpaceId)),
-      detailOpen: Boolean(state.openTaskId && snapshot.tasks.some((task) => task.id === state.openTaskId && (scope === 'mine' || task.spaceId === spaceId))),
+      additionalFilterCount,
+      detailOpen,
       hideGenericStateGroupFilter: true,
-      filterSearch: (
-        <>
-          <div className="shrink-0 px-1 pt-0.5 pb-1">
-            <SearchInput size="sm" value={filter.keyword ?? ''} onChange={(keyword) => setFilter({ keyword })} placeholder="搜索任务编号或标题" />
-          </div>
-          <DropdownDivider />
-        </>
-      ),
-      filterHeader: (() => {
+      keywordFilter: {
+        value: filter.keyword ?? '',
+        placeholder: '搜索任务编号或标题',
+        onChange: (keyword) => setFilter({ keyword: keyword || undefined })
+      },
+      statusFilterFacet: (() => {
         const visibleStatuses = snapshot.taskStatuses.filter((status) => !filterSpaceId || status.spaceId === filterSpaceId)
-        if (visibleStatuses.length === 0) return null
-        return <>
-          <DropdownHeader>状态</DropdownHeader>
-          {visibleStatuses.map((status) => {
+        if (visibleStatuses.length === 0) return undefined
+        return {
+          id: 'status',
+          label: '状态',
+          icon: <CircleDot size={13} />,
+          onClear: () => setFilter({ statusIds: undefined }),
+          options: visibleStatuses.map((status) => {
             const stateGroup = CRUX_STATE_GROUPS[status.category]
             const stateColor = cruxStatusColor(status.category)
-            return (
-              <DropdownItem
-                key={status.id}
-                icon={<StateGroupIcon stateGroup={stateGroup} color={stateColor} size={13} />}
-                selected={filter.statusIds?.includes(status.id)}
-                onClick={() => setFilter({ statusIds: toggleValue(filter.statusIds ?? [], status.id) })}
-              >
-                {statusDisplayName(status)}
-              </DropdownItem>
-            )
-          })}
-        </>
+            const spaceKey = !filterSpaceId ? snapshot.spaces.find((item) => item.id === status.spaceId)?.key : undefined
+            return {
+              id: status.id,
+              label: spaceKey ? `${spaceKey} · ${statusDisplayName(status)}` : statusDisplayName(status),
+              icon: <StateGroupIcon stateGroup={stateGroup} color={stateColor} size={13} />,
+              selected: Boolean(filter.statusIds?.includes(status.id)),
+              onToggle: () => setFilter({ statusIds: toggleValue(filter.statusIds ?? [], status.id) })
+            }
+          })
+        }
       })(),
-      filterContent: (() => {
+      extraFilterFacets: (() => {
         const visibleTypes = snapshot.taskTypes.filter((type) => !filterSpaceId || type.spaceId === filterSpaceId)
         const visibleVersions = data.cycles.filter((version) => !filterSpaceId || version.projectId === filterSpaceId)
         const visibleProjects = data.modules.filter((project) => !filterSpaceId || project.projectId === filterSpaceId)
-        return <>
-          {visibleTypes.length > 0 && <>
-            <DropdownHeader>任务类型</DropdownHeader>
-            {visibleTypes.map((type) => (
-              <DropdownItem key={type.id} icon={<Tag size={12} />} selected={filter.typeIds?.includes(type.id)} onClick={() => setFilter({ typeIds: toggleValue(filter.typeIds ?? [], type.id) })}>
-                {type.name}
-              </DropdownItem>
-            ))}
-          </>}
-          {visibleVersions.length > 0 && <>
-            <DropdownHeader>版本</DropdownHeader>
-            {visibleVersions.map((version) => (
-              <DropdownItem key={version.id} icon={<Calendar size={12} />} selected={filter.iterationId === version.id} onClick={() => setFilter({ iterationId: filter.iterationId === version.id ? undefined : version.id })}>
-                {version.name}
-              </DropdownItem>
-            ))}
-          </>}
-          {visibleProjects.length > 0 && <>
-            <DropdownHeader>专项</DropdownHeader>
-            {visibleProjects.map((project) => (
-              <DropdownItem key={project.id} icon={<Folder size={12} />} selected={filter.projectId === project.id} onClick={() => setFilter({ projectId: filter.projectId === project.id ? undefined : project.id })}>
-                {project.name}
-              </DropdownItem>
-            ))}
-          </>}
-        </>
+        const facets: WorkItemFilterFacet[] = []
+        if (visibleTypes.length > 0) {
+          facets.push({
+            id: 'type',
+            label: '任务类型',
+            icon: <Tag size={13} />,
+            onClear: () => setFilter({ typeIds: undefined }),
+            options: visibleTypes.map((type) => ({
+              id: type.id,
+              label: type.name,
+              icon: <Tag size={12} />,
+              selected: Boolean(filter.typeIds?.includes(type.id)),
+              onToggle: () => setFilter({ typeIds: toggleValue(filter.typeIds ?? [], type.id) })
+            }))
+          })
+        }
+        if (visibleVersions.length > 0) {
+          facets.push({
+            id: 'version',
+            label: '版本',
+            icon: <Calendar size={13} />,
+            onClear: () => setFilter({ iterationId: undefined }),
+            options: visibleVersions.map((version) => {
+              const versionSpace = !filterSpaceId ? snapshot.spaces.find((item) => item.id === version.projectId)?.name : undefined
+              return {
+                id: version.id,
+                label: versionSpace ? `${versionSpace} · ${version.name}` : version.name,
+                icon: <Calendar size={12} />,
+                selected: filter.iterationId === version.id,
+                onToggle: () => setFilter({ iterationId: filter.iterationId === version.id ? undefined : version.id })
+              }
+            })
+          })
+        }
+        if (visibleProjects.length > 0) {
+          facets.push({
+            id: 'project',
+            label: '专项',
+            icon: <Folder size={13} />,
+            onClear: () => setFilter({ projectId: undefined }),
+            options: visibleProjects.map((project) => ({
+              id: project.id,
+              label: project.name,
+              icon: <Folder size={12} />,
+              selected: filter.projectId === project.id,
+              onToggle: () => setFilter({ projectId: filter.projectId === project.id ? undefined : project.id })
+            }))
+          })
+        }
+        return facets
+      })(),
+      extraActiveChips: (() => {
+        const chips: WorkItemActiveFilterChip[] = []
+        if (scope === 'mine' && personalSpaceId && selectedSpace) {
+          chips.push({
+            key: `space:${selectedSpace.id}`,
+            category: '空间',
+            label: selectedSpace.name,
+            icon: <Building2 size={11} className="text-my-icon-tertiary" />,
+            onRemove: () => {
+              setPersonalSpaceId(null)
+              setFilter({ typeIds: undefined, statusIds: undefined, iterationId: undefined, projectId: undefined })
+            }
+          })
+        }
+        if (scope === 'mine' && attentionFilter !== 'all') {
+          chips.push({
+            key: `attention:${attentionFilter}`,
+            category: '聚焦',
+            label: attentionFilter === 'confirm' ? '待确认' : '受阻',
+            onRemove: () => setAttentionFilter('all')
+          })
+        }
+        if (filter.keyword?.trim()) {
+          chips.push({
+            key: `keyword:${filter.keyword}`,
+            category: '关键词',
+            label: filter.keyword.trim(),
+            onRemove: () => setFilter({ keyword: undefined })
+          })
+        }
+        for (const statusId of filter.statusIds ?? []) {
+          const status = snapshot.taskStatuses.find((item) => item.id === statusId)
+          if (!status) continue
+          chips.push({
+            key: `status:${status.id}`,
+            category: '状态',
+            label: statusDisplayName(status),
+            icon: <StateGroupIcon stateGroup={CRUX_STATE_GROUPS[status.category]} color={cruxStatusColor(status.category)} size={12} />,
+            onRemove: () => setFilter({ statusIds: toggleValue(filter.statusIds ?? [], status.id) })
+          })
+        }
+        for (const typeId of filter.typeIds ?? []) {
+          const type = snapshot.taskTypes.find((item) => item.id === typeId)
+          if (!type) continue
+          chips.push({
+            key: `type:${type.id}`,
+            category: '类型',
+            label: type.name,
+            icon: <Tag size={11} className="text-my-icon-tertiary" />,
+            onRemove: () => setFilter({ typeIds: toggleValue(filter.typeIds ?? [], type.id) })
+          })
+        }
+        if (filter.iterationId) {
+          const version = data.cycles.find((item) => item.id === filter.iterationId)
+          if (version) {
+            chips.push({
+              key: `version:${version.id}`,
+              category: '版本',
+              label: version.name,
+              icon: <Calendar size={11} className="text-my-icon-tertiary" />,
+              onRemove: () => setFilter({ iterationId: undefined })
+            })
+          }
+        }
+        if (filter.projectId) {
+          const project = data.modules.find((item) => item.id === filter.projectId)
+          if (project) {
+            chips.push({
+              key: `project:${project.id}`,
+              category: '专项',
+              label: project.name,
+              icon: <Folder size={11} className="text-my-icon-tertiary" />,
+              onRemove: () => setFilter({ projectId: undefined })
+            })
+          }
+        }
+        return chips
       })()
     },
     store: {
       data, layout, groupBy, orderBy, filters, display, workItemsView: 'items', workItemsTab: tab,
       setLayout, setGroupBy, setOrderBy, setWorkItemsTab: setTab, toggleFilter, clearFilters,
       setDisplay: (patch) => setDisplay((previous) => ({ ...previous, ...patch })),
-      openIssue: (id) => { if (currentTask(id)) state.openTask(id) },
+      openIssue: openTaskWithSmartFocus,
       updateIssue: async (id, patch) => {
         if (Object.keys(patch).some((field) => field !== 'priority' && field !== 'assigneeId' && field !== 'stateId')) {
           useApp.getState().pushToast({ kind: 'info', title: '请在任务详情中操作' })
@@ -440,89 +1037,16 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const openTaskId = state.openTaskId
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
   return <div ref={locationRoot} onScrollCapture={persistLocation} className="flex h-full min-h-0 min-w-0 flex-col">
-    {scope === 'mine' && <MyNextSteps />}
-    {scope === 'mine' && <PageToolbar className="bg-my-surface-1 py-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <Dropdown trigger={({ open, toggle }) => (
-          <button
-            type="button"
-            aria-label="任务关系"
-            aria-expanded={open}
-            onClick={toggle}
-            className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              relation !== 'assigned' ? 'my-button-surface' : 'my-button-ghost'
-            )}
-          >
-            <span>{PERSONAL_RELATIONS.find((item) => item.id === relation)?.label}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
-          </button>
-        )}>
-          {(close) => PERSONAL_RELATIONS.map((item) => <DropdownItem key={item.id} selected={relation === item.id} onClick={() => { if (ownsSource()) setRelation(item.id); close() }}>{item.label}</DropdownItem>)}
-        </Dropdown>
-        <Dropdown trigger={({ open, toggle }) => (
-          <button
-            type="button"
-            aria-label="个人任务状态"
-            aria-expanded={open}
-            onClick={toggle}
-            className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              personalStatus?.id !== 'open' ? 'my-button-surface' : 'my-button-ghost'
-            )}
-          >
-            <span>{personalStatus?.label ?? '已筛选状态'}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
-          </button>
-        )}>
-          {(close) => PERSONAL_STATUSES.map((item) => <DropdownItem key={item.id} selected={personalStatus === item} onClick={() => { if (ownsSource()) { setStateGroups(item.groups); setTab('all'); setFilter({ statusIds: undefined }) } close() }}>{item.label}</DropdownItem>)}
-        </Dropdown>
-        <Dropdown trigger={({ open, toggle }) => (
-          <button
-            type="button"
-            aria-label="个人任务空间"
-            aria-expanded={open}
-            onClick={toggle}
-            className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              personalSpaceId ? 'my-button-surface' : 'my-button-ghost'
-            )}
-          >
-            <span className="max-w-40 truncate">{snapshot.spaces.find((space) => space.id === personalSpaceId)?.name ?? '全部空间'}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
-          </button>
-        )}>
-          {(close) => <>
-            <DropdownItem selected={!personalSpaceId} onClick={() => { if (ownsSource()) setPersonalSpaceId(null); close() }}>全部空间</DropdownItem>
-            {snapshot.spaces.map((space) => <DropdownItem key={space.id} selected={personalSpaceId === space.id} onClick={() => { if (ownsSource()) { setPersonalSpaceId(space.id); setFilter({ typeIds: undefined, statusIds: undefined, iterationId: undefined, projectId: undefined }) } close() }}>{space.name}</DropdownItem>)}
-          </>}
-        </Dropdown>
-        <Dropdown trigger={({ open, toggle }) => (
-          <button
-            type="button"
-            aria-label="个人任务版本"
-            aria-expanded={open}
-            onClick={toggle}
-            className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              filter.iterationId ? 'my-button-surface' : 'my-button-ghost'
-            )}
-          >
-            <span className="max-w-40 truncate">{snapshot.iterations.find((version) => version.id === filter.iterationId)?.name ?? '全部版本'}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
-          </button>
-        )}>
-          {(close) => <>
-            <DropdownItem selected={!filter.iterationId} onClick={() => { setFilter({ iterationId: undefined }); close() }}>全部版本</DropdownItem>
-            {snapshot.iterations.filter((version) => !personalSpaceId || version.spaceId === personalSpaceId).map((version) => <DropdownItem key={version.id} selected={filter.iterationId === version.id} onClick={() => { setFilter({ iterationId: version.id }); close() }}>{personalSpaceId ? version.name : `${snapshot.spaces.find((space) => space.id === version.spaceId)?.name ?? ''} · ${version.name}`}</DropdownItem>)}
-          </>}
-        </Dropdown>
-      </div>
-    </PageToolbar>}
     <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
       {openTask && TASK_LAYOUT_SOURCE_KEYS.has(scope)
         ? <section className="team-task-layout" aria-label="任务与列表">
-            <div className="team-task-reader"><EmbeddedTaskPost taskId={openTask.id} onClose={() => { if (ownsSource()) state.openTask(null) }} /></div>
+            <div className="team-task-reader">
+              <EmbeddedTaskPost
+                taskId={openTask.id}
+                focusTarget={openTaskFocus}
+                onClose={() => { if (ownsSource()) state.openTask(null) }}
+              />
+            </div>
             <div className="team-task-list" aria-label="来源工作视图"><WorkItemsPage source={source} /></div>
           </section>
         : <WorkItemsPage source={source} />}

@@ -3,7 +3,7 @@ import type {
   CruxTaskWorkflowArtifact, CruxTransitionTaskInput
 } from '../crux'
 import { cruxTransitionTaskInputSchema } from '../crux-schema'
-import { currentPostInput, fixedPostInput } from '../crux'
+import { currentPostInput, fixedPostInput, trimCruxInbox } from '../crux'
 import { taskInputCanonical } from '../team-canonical'
 import { CruxError, validateExecutor } from './core'
 import { evaluateAutomationsForStatus, refreshTaskDispatch, setTaskIterations, taskStatusForCategory } from './planning'
@@ -215,7 +215,25 @@ export function transitionTask(raw: CruxTransitionTaskInput, actorId: string, de
     const actionTitle = sameHandlerStageArrangement ? '阶段推进' : actionTitles[input.action]
     const handlerNote = sameHandlerStageArrangement ? '' : `，处理人：${recipient.name}`
     draft.activities.unshift({ id: nextId('ac'), taskId: task.id, kind: 'workflow', text: `${actor.name}：${cancelling ? '取消任务' : actionTitle} → ${label}${handlerNote}${executionNote}${input.body ? `\n${input.body}` : ''}`, at })
-    if (!sameHandlerStageArrangement) draft.inbox.unshift({ id: nextId('in'), section: 'important', kind: 'assign', taskId: task.id, spaceId: space.id, title: `${task.id} · ${input.action === 'reassign' ? '任务转交' : label}`, body: input.body || task.title, at, read: false, recipientIds: [handlerId] })
+    if (!sameHandlerStageArrangement && handlerId !== actorId) {
+      const actionKind = ['design_review', 'testing', 'acceptance', 'needs_info'].includes(toStage) ? 'decision' : 'handoff'
+      draft.inbox.unshift({
+        id: nextId('in'),
+        section: 'important',
+        kind: 'assign',
+        actionKind,
+        actorId,
+        targetTab: 'workflow',
+        taskId: task.id,
+        spaceId: space.id,
+        title: `${task.id} · ${input.action === 'reassign' ? '任务转交' : label}`,
+        body: input.body || task.title,
+        at,
+        read: false,
+        recipientIds: [handlerId]
+      })
+      draft.inbox = trimCruxInbox(draft.inbox)
+    }
     if ((input.action === 'accept' || input.action === 'decline') || (input.action === 'arrange' && !sameHandlerStageArrangement)) draft.triageDecisions.unshift({ taskId: task.id, disposition: input.action === 'decline' ? 'close' : input.iterationId ? 'iterate' : 'assign', actorId, note: input.body, at })
     refreshTaskDispatch(draft, task, '任务交接')
     if (statusId !== previousStatusId) {

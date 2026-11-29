@@ -13,6 +13,31 @@ export type WorkItemsStore = Pick<MyStore,
   | 'favorites' | 'toggleFavorite' | 'saveView'
 >
 
+export interface WorkItemFilterOption {
+  id: string
+  label: string
+  icon?: ReactNode
+  selected: boolean
+  onToggle: () => void
+}
+
+export interface WorkItemFilterFacet {
+  id: string
+  label: string
+  icon?: ReactNode
+  options: WorkItemFilterOption[]
+  onClear?: () => void
+  emptyText?: string
+}
+
+export interface WorkItemActiveFilterChip {
+  key: string
+  category: string
+  label: string
+  icon?: ReactNode
+  onRemove: () => void
+}
+
 export interface WorkItemsSource {
   key: string
   kind: 'native' | 'collaboration'
@@ -29,6 +54,10 @@ export interface WorkItemsSource {
     title?: string
     tabs?: Array<{ id: WorkItemsTab; label: string }>
     matchesTab?: (issue: Issue, tab: WorkItemsTab) => boolean
+    headerTabsSlot?: ReactNode
+    subHeader?: ReactNode
+    hideSaveView?: boolean
+    emptyState?: ReactNode
     identifier?: (issue: Issue) => string
     cycleMode?: 'week' | 'version'
     cycleIds?: (issue: Issue) => readonly string[]
@@ -38,7 +67,16 @@ export interface WorkItemsSource {
     stateIds?: (issueId: string) => readonly string[]
     labelColor?: (label: Label) => string
     renderLabel?: (label: Label) => ReactNode
+    renderRowMeta?: (issue: Issue) => ReactNode
     renderBoardReview?: (issue: Issue) => ReactNode
+    keywordFilter?: {
+      value: string
+      placeholder?: string
+      onChange: (value: string) => void
+    }
+    statusFilterFacet?: WorkItemFilterFacet
+    extraFilterFacets?: WorkItemFilterFacet[]
+    extraActiveChips?: WorkItemActiveFilterChip[]
     filterSearch?: ReactNode
     filterHeader?: ReactNode
     filterContent?: ReactNode

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { ArrowRight, Bell, Bot, Check, ChevronRight, Code2, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { currentPostInput, fixedPostInput } from '@shared/crux'
@@ -12,6 +12,7 @@ import { confirmDialog } from '../../components/Dialogs'
 import { PageContent, PageLayout } from '../../my/layout/PageLayout'
 import { StateGroupIcon } from '../../my/icons'
 import { Button, DisclosureGrid, Dropdown, DropdownItem, Tabs, Tooltip } from '../../my/ui'
+import { prefersReducedMotion } from '../../my/motion'
 import { InteractionScope } from '../../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from '../collaboration-platform-store'
 import { memberOf, statusDisplayName, useCrux } from '../store'
@@ -92,6 +93,13 @@ export function TaskDetailDrawer(): JSX.Element | null {
   </section>
 }
 
+export interface TaskFocusTarget {
+  key: string
+  tab?: 'activity' | 'workflow' | 'runs'
+  commentId?: string
+  focusComposer?: boolean
+}
+
 export interface EmbeddedTaskPostProps {
   taskId: string
   onClose(): void
@@ -100,23 +108,71 @@ export interface EmbeddedTaskPostProps {
   onPolish?(selection: TaskPostSelection): boolean | void
   reviewSlot?: ReactNode
   editorDecoration?: ReactNode
+  focusTarget?: TaskFocusTarget
+  headerLeading?: ReactNode
+  headerActions?: ReactNode
+  headerBanner?: ReactNode
+  hideCloseButton?: boolean
 }
 
-export function EmbeddedTaskPost({ taskId, onClose, onContinue, onQuote, onPolish, reviewSlot, editorDecoration }: EmbeddedTaskPostProps): JSX.Element | null {
+export function EmbeddedTaskPost({
+  taskId,
+  onClose,
+  onContinue,
+  onQuote,
+  onPolish,
+  reviewSlot,
+  editorDecoration,
+  focusTarget,
+  headerLeading,
+  headerActions,
+  headerBanner,
+  hideCloseButton
+}: EmbeddedTaskPostProps): JSX.Element | null {
   const snapshot = useCrux((state) => state.snapshot)
   const context = useCrux((state) => state.workspaceContext)
   const generation = useTaskSurfaceGeneration()
   const task = snapshot?.tasks.find((candidate) => candidate.id === taskId)
   if (!snapshot || !task || !canReadTaskSpace(snapshot, context, task.spaceId)) return null
   return <InteractionScope key={`embedded:${taskSourceKey(snapshot, context)}:${task.id}:${task.createdAt}:${generation}`} active>
-    <TaskDetails snapshot={snapshot} task={task} embedded onClose={onClose} onContinue={onContinue} onQuote={onQuote} onPolish={onPolish} reviewSlot={reviewSlot} editorDecoration={editorDecoration} />
+    <TaskDetails
+      snapshot={snapshot}
+      task={task}
+      embedded
+      onClose={onClose}
+      onContinue={onContinue}
+      onQuote={onQuote}
+      onPolish={onPolish}
+      reviewSlot={reviewSlot}
+      editorDecoration={editorDecoration}
+      focusTarget={focusTarget}
+      headerLeading={headerLeading}
+      headerActions={headerActions}
+      headerBanner={headerBanner}
+      hideCloseButton={hideCloseButton}
+    />
   </InteractionScope>
 }
 
 const postTabs = { activity: '动态', runs: '执行与 AI', conversations: '对话记录', workflow: '工作记录' } as const
 type PostTab = keyof typeof postTabs
 
-function TaskDetails({ snapshot, task, embedded = false, onClose, onContinue, onQuote, onPolish, reviewSlot, editorDecoration }: {
+function TaskDetails({
+  snapshot,
+  task,
+  embedded = false,
+  onClose,
+  onContinue,
+  onQuote,
+  onPolish,
+  reviewSlot,
+  editorDecoration,
+  focusTarget,
+  headerLeading,
+  headerActions,
+  headerBanner,
+  hideCloseButton = false
+}: {
   snapshot: CruxSnapshot
   task: CruxTask
   embedded?: boolean
@@ -126,6 +182,11 @@ function TaskDetails({ snapshot, task, embedded = false, onClose, onContinue, on
   onPolish?(selection: TaskPostSelection): boolean | void
   reviewSlot?: ReactNode
   editorDecoration?: ReactNode
+  focusTarget?: TaskFocusTarget
+  headerLeading?: ReactNode
+  headerActions?: ReactNode
+  headerBanner?: ReactNode
+  hideCloseButton?: boolean
 }): JSX.Element | null {
   const context = useCrux((state) => state.workspaceContext)
   const busy = useCrux((state) => state.busy)
@@ -157,6 +218,51 @@ function TaskDetails({ snapshot, task, embedded = false, onClose, onContinue, on
   const [inputsOpen, setInputsOpen] = useState(false)
   const inputsToggleRef = useRef<HTMLButtonElement>(null)
   const space = snapshot.spaces.find((candidate) => candidate.id === task.spaceId)
+
+  useEffect(() => {
+    if (!focusTarget || !source.available || !space) return
+    const nextTab: PostTab | undefined = (focusTarget.commentId || focusTarget.focusComposer)
+      ? 'activity'
+      : focusTarget.tab
+    if (nextTab) setSection(nextTab)
+    let rafA = 0
+    let rafB = 0
+    let highlightTimer: number | undefined
+    let highlightedNode: HTMLElement | null = null
+    const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    rafA = requestAnimationFrame(() => {
+      rafB = requestAnimationFrame(() => {
+        const container = tabBar.current?.parentElement
+        if (!container) return
+        if (focusTarget.commentId) {
+          const commentEl = container.querySelector<HTMLElement>(`#task-comment-${CSS.escape(focusTarget.commentId)}`)
+          if (commentEl) {
+            commentEl.scrollIntoView({ behavior, block: 'center' })
+            commentEl.focus({ preventScroll: true })
+            commentEl.classList.add('collab-comment-highlight')
+            highlightedNode = commentEl
+            highlightTimer = window.setTimeout(() => {
+              commentEl.classList.remove('collab-comment-highlight')
+            }, 1800)
+          }
+        }
+        if (focusTarget.focusComposer) {
+          const composer = container.querySelector<HTMLTextAreaElement>(`#task-comment-input-${CSS.escape(task.id)}`)
+          if (composer) {
+            composer.scrollIntoView({ behavior, block: 'nearest' })
+            composer.focus({ preventScroll: true })
+          }
+        }
+      })
+    })
+    return () => {
+      cancelAnimationFrame(rafA)
+      cancelAnimationFrame(rafB)
+      if (highlightTimer !== undefined) window.clearTimeout(highlightTimer)
+      highlightedNode?.classList.remove('collab-comment-highlight')
+    }
+  }, [focusTarget?.key, focusTarget?.tab, focusTarget?.commentId, focusTarget?.focusComposer, source.available, space, task.id])
+
   if (!source.available || !space) return null
   const identity = taskActorId(snapshot, context)
   const actorId = identity && space.memberIds.includes(identity) ? identity : undefined
@@ -227,9 +333,11 @@ function TaskDetails({ snapshot, task, embedded = false, onClose, onContinue, on
     <div className="collab-task-detail flex min-h-0 flex-1 flex-col bg-my-canvas">
       <PageLayout variant="full" className="collab-task-detail-layout" style={{ height: 'auto', background: 'inherit' }}>
         <header className="collab-task-detail-header flex shrink-0 flex-wrap items-center gap-2 border-b border-my-line px-4">
-        <span className="min-w-0 truncate text-my-xs text-my-tertiary">{space.name}</span><span className="shrink-0 text-my-sm text-my-secondary">{task.id}</span>
+        {headerLeading}
+        <span className="min-w-0 truncate text-my-xs text-my-tertiary">{space.name}</span><span className="shrink-0 font-mono text-my-sm text-my-secondary">{task.id}</span>
         <span className="collab-task-source-chip">{context.state === 'local' ? '本机任务' : '团队任务'}</span>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {headerActions}
           <Tooltip label={starred ? '从侧边栏取消收藏' : '收藏到侧边栏'}><Button size="sm" variant="ghost" aria-label={starred ? '取消收藏任务' : '收藏任务'} aria-pressed={starred} onClick={() => { setStarPopKey((v) => v + 1); toggleFavorite('task', task.id, task.spaceId) }}><Star key={starPopKey} size={15} className={starred ? 'my-star-pop fill-current text-my-warning-text' : ''} /></Button></Tooltip>
           <Tooltip label={following ? '取消关注动态' : '关注任务动态'}><Button size="sm" variant="ghost" disabled={disabled || !actorId} aria-label={following ? '取消关注任务' : '关注任务'} aria-pressed={following} onClick={() => { if (actorId) void mutate('更新任务关注', () => api.crux.updateTask({ id: task.id, patch: { followerToggle: actorId } })) }}><Bell size={15} className={following ? 'fill-current' : ''} /></Button></Tooltip>
           <Dropdown align="right" width={170} trigger={({ toggle, open }) => <Tooltip label="更多任务操作"><Button size="sm" variant="ghost" aria-label="更多任务操作" aria-expanded={open} aria-haspopup="true" onClick={toggle}><MoreHorizontal size={16} /></Button></Tooltip>}>
@@ -238,13 +346,14 @@ function TaskDetails({ snapshot, task, embedded = false, onClose, onContinue, on
               <DropdownItem danger disabled={disabled} icon={<Trash2 size={14} />} onClick={() => { dismiss(); void removeTask() }}>删除任务</DropdownItem>
             </>}
           </Dropdown>
-          <Tooltip label="关闭详情"><Button size="sm" variant="ghost" aria-label="关闭详情" onClick={close}><X size={16} /></Button></Tooltip>
+          {!hideCloseButton && <Tooltip label="关闭详情"><Button size="sm" variant="ghost" aria-label="关闭详情" onClick={close}><X size={16} /></Button></Tooltip>}
         </div>
         </header>
         <PageContent variant="full" className="collab-task-detail-frame" style={{ padding: 0 }}>
           <div className="collab-task-detail-body my-scrollbar" data-properties={Boolean(panel) || undefined}>
           <div className="collab-task-detail-content">
         {space.archived && <p role="status" className="border-b border-my-line px-4 py-2 text-my-xs text-my-tertiary">空间已停用 · 只读</p>}
+        {headerBanner}
         {conversationError && <p role="alert" className="collab-inline-error mx-4 mt-3">{conversationError}</p>}
         {error && <p role="alert" className="collab-inline-error mx-4 mt-3">{error}</p>}
         <div className="collab-task-detail-scroll my-scrollbar min-h-0 flex-1 overflow-y-auto p-4">

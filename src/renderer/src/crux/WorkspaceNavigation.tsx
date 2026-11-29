@@ -12,13 +12,16 @@ import { FlowIcon } from './icons'
 import { identityTone } from './identity-tone'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
 import { isTriagePending, useCrux, type CruxModule } from './store'
+import type { SpaceInboxSummary } from './inbox-model'
 import { AGENT_PRESENCE_META, computeAgentPresence, isActiveRunStatus, useTaskRuns } from './task-run-store'
 
 export function WorkspaceNavigation({
   unread,
+  unreadBySpace,
   onOpenAutomations
 }: {
   unread: number
+  unreadBySpace?: Record<string, SpaceInboxSummary>
   onOpenAutomations?: () => void
 }): JSX.Element | null {
   const { snapshot, module, currentSpaceId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux()
@@ -156,7 +159,7 @@ export function WorkspaceNavigation({
           aria-current={module === 'my-tasks' ? 'page' : undefined}
           className={`collab-nav-item ${module === 'my-tasks' ? 'is-selected' : ''}`}
         >
-          <FlowIcon name="members" size={17} />
+          <FlowIcon name="tasks" size={17} />
           <span className="min-w-0 flex-1 truncate">我的任务</span>
         </button>
 
@@ -302,6 +305,7 @@ export function WorkspaceNavigation({
           const open = expandedSpaceId === space.id
           const enabledModules = resolveSpaceModules(space)
           const starred = favorites.some((fav) => fav.kind === 'space' && fav.id === space.id)
+          const spaceUnread = unreadBySpace?.[space.id]?.unreadCount ?? 0
           const triageCount = snapshot.tasks.filter((task) => task.spaceId === space.id && isTriagePending(snapshot, task)).length
           const isTaskSelected = currentSpaceId === space.id && (module === 'tasks' || module === 'board')
           const moreExpanded = Boolean(taskMoreOpen[space.id]) || (currentSpaceId === space.id && ['triage', 'projects', 'analytics'].includes(module))
@@ -323,6 +327,20 @@ export function WorkspaceNavigation({
                     <ChevronRight size={11} className="collab-nav-space-chevron my-disclosure-chevron" data-open={open || undefined} />
                   </span>
                 </button>
+                {spaceUnread > 0 && (
+                  <button
+                    type="button"
+                    className="collab-nav-space-unread collab-stat"
+                    title={`${space.name}有 ${spaceUnread} 条未读提醒，点击进入收件箱`}
+                    aria-label={`${space.name} ${spaceUnread} 条未读提醒`}
+                    onClick={() => {
+                      if (space.id !== currentSpaceId) setCurrentSpace(space.id)
+                      setModule('inbox')
+                    }}
+                  >
+                    {spaceUnread > 99 ? '99+' : spaceUnread}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="my-icon-control collab-nav-space-create opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"

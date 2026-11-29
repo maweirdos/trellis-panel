@@ -132,7 +132,8 @@ export function CruxCommandPalette({
       })
     }
 
-    navAction('inbox', '打开收件箱', '查看任务提醒、分栏处理与审批回复', 'inbox', <Inbox size={14} />, 'inbox notification 通知 收件箱')
+    navAction('inbox', '打开收件箱', '查看并清理 @提及、材料评审、交接与自动化提醒', 'inbox', <Inbox size={14} />, 'inbox notification 通知 收件箱 提醒 审批')
+    navAction('my-tasks', '打开我的任务', '跨空间查看我负责、发起、参与与关注的全部任务', 'my-tasks', <ListTodo size={14} />, 'my tasks 我的任务 负责 参与 关注 待确认')
     navAction('triage', '打开分拣台', '集中接纳、指派、暂缓或关闭待分拣需求', 'triage', <FolderKanban size={14} />, 'triage 分拣 需求')
     navAction('runtimes', '管理电脑与 Runtime', '配置 CLI Runtime、模型探测、默认目录与守护进程', 'runtimes', <Cpu size={14} />, 'runtime computer daemon 电脑 运行环境')
     navAction('analytics', '查看空间统计分析', '任务分布、成员与 Agent 吞吐和 Run 健康度', 'analytics', <BarChart3 size={14} />, 'analytics dashboard stats 统计 仪表盘')

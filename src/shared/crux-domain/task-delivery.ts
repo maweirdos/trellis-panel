@@ -1,4 +1,4 @@
-import type { CruxSnapshot, CruxTask, CruxTaskWorkflow, CruxTransitionTaskInput } from '../crux'
+import { trimCruxInbox, type CruxSnapshot, type CruxTask, type CruxTaskWorkflow, type CruxTransitionTaskInput } from '../crux'
 import {
   recordTaskDeliveryInputSchema,
   type AdoptTaskDeliveryProtocol, type RecordTaskDeliveryInput, type RequirementBaselineInput,
@@ -204,7 +204,24 @@ function saveIssue(snapshot: CruxSnapshot, task: CruxTask, input: TaskDeliveryIs
   if (input.kind === 'defect' && !run?.results.find((entry) => entry.caseId === input.caseId)?.steps.some((step) => step.stepId === input.stepId && ['failed', 'blocked'].includes(step.outcome))) fail('缺陷必须关联已记录的失败或阻塞步骤')
   if (deps) verifyMaterials(task, actorId, input.evidence, deps, [input.assigneeId])
   state.issues.push({ ...structuredClone(input), id: nextId('di'), taskId: task.id, actorId, at, verification: deps ? 'verified' : 'pending' })
-  snapshot.inbox.unshift({ id: nextId('in'), section: 'important', kind: 'assign', taskId: task.id, spaceId: task.spaceId, title: `${task.id} · ${input.kind === 'defect' ? '缺陷' : '业务疑问'}`, body: input.title, at, read: false, recipientIds: [input.assigneeId] })
+  if (input.assigneeId !== actorId) {
+    snapshot.inbox.unshift({
+      id: nextId('in'),
+      section: 'important',
+      kind: 'assign',
+      actionKind: 'decision',
+      actorId,
+      targetTab: 'workflow',
+      taskId: task.id,
+      spaceId: task.spaceId,
+      title: `${task.id} · ${input.kind === 'defect' ? '缺陷' : '业务疑问'}`,
+      body: input.title,
+      at,
+      read: false,
+      recipientIds: [input.assigneeId]
+    })
+    snapshot.inbox = trimCruxInbox(snapshot.inbox)
+  }
 }
 function decideIssue(task: CruxTask, input: TaskDeliveryIssueDecisionInput, actorId: string, at: string, deps?: TaskDeliveryDependencies): void {
   const state = stateOf(task)

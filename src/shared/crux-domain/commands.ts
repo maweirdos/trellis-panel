@@ -26,7 +26,7 @@ const taskPatch = z.object({ ...taskFields, expectedTitle: text.optional(), expe
   sharedMaterial: cruxTaskSharedMaterialSchema.optional(), outputReview: cruxTaskOutputReviewPatchSchema.optional()
 }).strict()
 const agentFields = { spaceId: id, name, description: text.optional(), avatarId: cruxAgentAvatarIdSchema.optional(), instructions: text.min(1), skillIds: ids.optional(), repositories: z.array(z.object({ name, url: z.string().max(2048).optional() }).strict()).max(128).optional(), runtimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(), workingDirectory: z.enum(['repo', 'temp']).optional(), enabled: z.boolean().optional(), archived: z.boolean().optional() }
-const inboxSelection = { ids: ids.optional(), all: z.boolean().optional(), section: z.enum(['important', 'other']).optional() }
+const inboxSelection = { ids: ids.optional(), all: z.boolean().optional(), section: z.enum(['important', 'other']).optional(), spaceId: id.optional() }
 
 export const cruxMutationInputSchemas = {
   createSpace: z.object({ name, key: name, description: text.optional(), visibility: z.enum(['public', 'private']).optional(), initialTaskTypes: cruxInitialTaskTypesSchema.optional(), template: cruxSpaceTemplateSchema.optional(), enabledModules: cruxSpaceModulesPatchSchema.optional(), initialized: z.boolean().optional(), seedStarterTask: z.boolean().optional() }).strict(),
@@ -69,10 +69,10 @@ export const cruxMutationInputSchemas = {
   toggleAutomation: z.object({ id, enabled: z.boolean() }).strict(),
   removeAutomation: z.object({ id }).strict(),
   runAutomation: z.object({ id }).strict(),
-  markInboxRead: z.object(inboxSelection).strict(),
-  snoozeInbox: z.object({ id, option: z.enum(['20m', '2h', 'tomorrow', 'nextweek']) }).strict(),
-  clearInbox: z.object(inboxSelection).strict(),
-  restoreInbox: z.object({ id }).strict(),
+  markInboxRead: z.object({ ...inboxSelection, read: z.boolean().optional() }).strict(),
+  snoozeInbox: z.object({ id: id.optional(), ids: ids.optional(), option: z.enum(['20m', '2h', 'tomorrow', 'nextweek']) }).strict(),
+  clearInbox: z.object({ ...inboxSelection, onlyRead: z.boolean().optional() }).strict(),
+  restoreInbox: z.object({ id: id.optional(), ids: ids.optional() }).strict(),
   saveAgent: z.union([z.object({ id: id.optional(), ...agentFields }).strict(), cruxAgentAvatarPatchSchema]),
   removeAgent: z.object({ id }).strict(),
   saveSkill: z.object({ id: id.optional(), spaceId: id.optional(), name, description: text.optional(), content: text.min(1) }).strict(),
@@ -148,7 +148,7 @@ export function assertCruxSpaceMutation(snapshot: CruxSnapshot, operation: CruxM
     if (collection === 'spaces') gate(input.id, true, input.archived === false && Object.keys(input).every((key) => key === 'id' || key === 'archived'))
     else checkRecord(collection, input.id)
   }
-  if (typeof input.spaceId === 'string') gate(input.spaceId)
+  if (typeof input.spaceId === 'string' && !['markInboxRead', 'clearInbox'].includes(operation)) gate(input.spaceId)
   if (operation === 'setSpaceMembers' && actorId) {
     const space = snapshot.spaces.find((entry) => entry.id === input.spaceId)
     const actor = snapshot.members.find((member) => member.id === actorId)

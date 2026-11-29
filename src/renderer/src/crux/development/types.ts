@@ -17,6 +17,8 @@ export interface TaskListLocation {
   favorites: string[]
   relation: 'assigned' | 'created' | 'involved' | 'followed'
   personalSpaceId: string | null
+  personalStatusScope?: 'open' | 'completed' | 'all'
+  attentionFilter?: 'all' | 'confirm' | 'blocked'
   scrollPositions: ScrollPosition[]
 }
 export interface WorkPageSnapshot {

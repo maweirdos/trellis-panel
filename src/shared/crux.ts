@@ -366,6 +366,10 @@ export type CruxInboxKind =
 
 export type CruxInboxSection = 'important' | 'other'
 
+export type CruxInboxActionKind = 'review' | 'decision' | 'handoff' | 'mention' | 'fyi'
+
+export type CruxInboxTargetTab = 'activity' | 'workflow' | 'runs'
+
 export interface CruxInboxItem {
   id: CruxID
   section: CruxInboxSection
@@ -376,6 +380,14 @@ export interface CruxInboxItem {
   taskId?: CruxID
   /** Space scope also applies to automation reminders without a task. */
   spaceId?: CruxID
+  /** 触发通知的成员或 Agent（如 `agent:<id>`） */
+  actorId?: CruxID
+  /** 精确关联评论 ID，用于直达锚点高亮 */
+  commentId?: CruxID
+  /** 推荐跳转的详情标签页 */
+  targetTab?: CruxInboxTargetTab
+  /** 动作决策级别 */
+  actionKind?: CruxInboxActionKind
   at: string
   read: boolean
   recipientIds?: CruxID[]
@@ -383,6 +395,22 @@ export interface CruxInboxItem {
   snoozedUntil?: string
   /** 已清理：可恢复，清理不删除任务/评论/活动 */
   cleared?: boolean
+}
+
+export const CRUX_INBOX_CAPACITY = 600
+
+/** 保持收件箱总容量上限：优先保留未清理活跃项，淘汰最旧已清理项。 */
+export function trimCruxInbox(inbox: CruxInboxItem[]): CruxInboxItem[] {
+  if (inbox.length <= CRUX_INBOX_CAPACITY) return inbox
+  const active: CruxInboxItem[] = []
+  const cleared: CruxInboxItem[] = []
+  for (const item of inbox) {
+    if (item.cleared) cleared.push(item)
+    else active.push(item)
+  }
+  const keepCleared = Math.max(0, CRUX_INBOX_CAPACITY - active.length)
+  const kept = new Set([...active.slice(0, CRUX_INBOX_CAPACITY), ...cleared.slice(0, keepCleared)])
+  return inbox.filter((item) => kept.has(item))
 }
 
 /* ---------------- Agent / 技能 / 小队（配置层，PRD 2.1/2.9/2.10） ---------------- */
@@ -657,12 +685,12 @@ export interface CruxApi {
   /** 手动触发一次（用于验证规则；Agent 目标只登记等待 Runtime） */
   runAutomation: (input: { id: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
 
-  markInboxRead: (input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
+  markInboxRead: (input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection; spaceId?: CruxID; read?: boolean }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   /** 稍后处理（REA 实测选项：20 分钟 / 2 小时 / 明天 / 下周） */
-  snoozeInbox: (input: { id: CruxID; option: '20m' | '2h' | 'tomorrow' | 'nextweek' }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
+  snoozeInbox: (input: { id?: CruxID; ids?: CruxID[]; option: '20m' | '2h' | 'tomorrow' | 'nextweek' }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   /** 清理通知：移入「已清理」，可恢复；不删除任务/评论/活动 */
-  clearInbox: (input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
-  restoreInbox: (input: { id: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
+  clearInbox: (input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection; spaceId?: CruxID; onlyRead?: boolean }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
+  restoreInbox: (input: { id?: CruxID; ids?: CruxID[] }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
 
   saveAgent: (input: CruxSaveAgentInput) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   /** 归档 Agent，保留历史引用；saveAgent({ archived:false, ... }) 恢复。 */

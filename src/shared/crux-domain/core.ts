@@ -23,7 +23,7 @@ import type {
 } from '../crux'
 import { cruxInitialTaskTypesSchema, cruxSpaceModulesPatchSchema, cruxSpaceTemplateSchema } from '../crux-schema'
 import { DEFAULT_SPACE_MODULES, getSpaceTemplatePreset } from '../crux-space-presets'
-import { canConfirmTaskClarification } from '../crux'
+import { canConfirmTaskClarification, trimCruxInbox } from '../crux'
 import { mutate, nextId, nowIso } from './store'
 import { evaluateAutomationsForComment, evaluateAutomationsForStatus, evaluateAutomationsForTaskCreated, refreshTaskDispatch as refreshDispatch, setTaskIterations } from './planning'
 import { canRestoreLightweightTask, getCruxLightweightTaskCapabilities } from './lightweight'
@@ -56,6 +56,7 @@ function pushActivity(draft: CruxSnapshot, taskId: CruxID, kind: string, text: s
 function pushInbox(draft: CruxSnapshot, item: Omit<CruxInboxItem, 'id' | 'at' | 'read'> & { at?: string }): void {
   const inboxItem: CruxInboxItem = { id: nextId('in'), read: false, at: item.at ?? nowIso(), ...item }
   draft.inbox.unshift(inboxItem)
+  draft.inbox = trimCruxInbox(draft.inbox)
 }
 
 function memberName(draft: CruxSnapshot, id: CruxID): string {
@@ -616,7 +617,21 @@ export function createTask(input: CruxTaskInput): { snapshot: CruxSnapshot; task
     if (task.workflow?.handlerId && task.assigneeIds.length === 0) task.assigneeIds = [task.workflow.handlerId]
     validateParent(draft, task, task.parentTaskId)
     draft.tasks.unshift(task)
-    for (const assignee of task.assigneeIds) pushInbox(draft, { section: 'important', kind: 'assign', title: `${task.id} 已指派给 ${memberName(draft, assignee)}`, body: task.title, taskId: task.id, recipientIds: [assignee] })
+    for (const assignee of task.assigneeIds) {
+      if (assignee !== creator.id) {
+        pushInbox(draft, {
+          section: 'important',
+          kind: 'assign',
+          actionKind: 'handoff',
+          actorId: creator.id,
+          spaceId: space.id,
+          title: `${task.id} 已指派给 ${memberName(draft, assignee)}`,
+          body: task.title,
+          taskId: task.id,
+          recipientIds: [assignee]
+        })
+      }
+    }
     setTaskIterations(draft, task, input.iterationIds ?? [])
     pushActivity(draft, taskId, 'created', `${creator.name} 创建了任务`)
     refreshDispatch(draft, task, '指派执行槽')
@@ -779,12 +794,15 @@ export function updateTask(input: { id: CruxID; patch: CruxTaskPatchInput }, act
       const previous = new Set(task.assigneeIds)
       task.assigneeIds = validateAssignees(draft, space, patch.assigneeIds, task.assigneeIds)
       changes.push('处理人')
-      // 被指派 → 重要（REA 实测：任务指派给你属于强提醒）
+      // 被指派 → 重要（过滤自指派噪音）
       for (const id of task.assigneeIds) {
-        if (!previous.has(id)) {
+        if (!previous.has(id) && id !== actorId) {
           pushInbox(draft, {
             section: 'important',
             kind: 'assign',
+            actionKind: 'handoff',
+            actorId,
+            spaceId: space.id,
             title: `${task.id} 已指派给 ${memberName(draft, id)}`,
             body: task.title,
             taskId: task.id,
@@ -838,8 +856,21 @@ export function updateTask(input: { id: CruxID; patch: CruxTaskPatchInput }, act
       task.completedAt = nextStatus.category === 'done' ? nowIso() : undefined
       if (['done', 'cancelled'].includes(nextStatus.category)) task.triagePending = undefined
       pushActivity(draft, task.id, 'status', `状态从 ${prev?.name ?? '—'} 变更为 ${nextStatus.name}`)
-      // 状态流转通知 → 其他（REA 实测：状态变化/任务完成属于弱提醒，同一任务在 UI 聚合为一行）
-      pushInbox(draft, { section: 'other', kind: 'status', title: `${task.id} 进入 ${nextStatus.name}`, body: task.title, taskId: task.id, recipientIds: [...new Set([...task.assigneeIds, ...task.followerIds, task.creatorId])] })
+      // 状态流转通知 → 其他（过滤触发者本人，减少自操作噪音）
+      const statusRecipients = [...new Set([...task.assigneeIds, ...task.followerIds, task.creatorId])].filter((id) => id !== actorId)
+      if (statusRecipients.length > 0) {
+        pushInbox(draft, {
+          section: 'other',
+          kind: 'status',
+          actionKind: 'fyi',
+          actorId,
+          spaceId: space.id,
+          title: `${task.id} 进入 ${nextStatus.name}`,
+          body: task.title,
+          taskId: task.id,
+          recipientIds: statusRecipients
+        })
+      }
       evaluateAutomationsForStatus(draft, task, nextStatus.name)
     }
 
@@ -976,15 +1007,41 @@ export function addComment(input: { taskId: CruxID; body: string; authorId: stri
       ? `Agent「${draft.agents.find((a) => a.id === input.authorId.slice(6))?.name ?? 'Agent'}」`
       : memberName(draft, input.authorId)
     pushActivity(draft, task.id, 'comment', `${authorLabel} 评论：${input.body.trim().slice(0, 30)}${input.body.trim().length > 30 ? '……' : ''}`)
+    const mentionedSet = new Set(mentions)
     for (const mention of mentions) {
       if (mention !== input.authorId) {
-        // @提及 → 重要（REA 实测：直接 @ 你属于强提醒）
-        pushInbox(draft, { section: 'important', kind: 'mention', title: `${authorLabel} 在 ${task.id} 提及了 ${memberName(draft, mention)}`, body: input.body.trim().slice(0, 80), taskId: task.id, recipientIds: [mention] })
+        // @提及 → 重要（带精准评论锚点）
+        pushInbox(draft, {
+          section: 'important',
+          kind: 'mention',
+          actionKind: 'mention',
+          actorId: input.authorId,
+          commentId: comment.id,
+          targetTab: 'activity',
+          spaceId: task.spaceId,
+          title: `${authorLabel} 在 ${task.id} 提及了 ${memberName(draft, mention)}`,
+          body: input.body.trim().slice(0, 80),
+          taskId: task.id,
+          recipientIds: [mention]
+        })
       }
     }
-    // 关注任务的新评论 → 其他（PRD 2.6 事件清单：关注的任务有新评论）
-    if (task.followerIds.length > 0 && !task.followerIds.includes(input.authorId)) {
-      pushInbox(draft, { section: 'other', kind: 'status', title: `已关注任务 ${task.id} 有新评论`, body: `${authorLabel}：${input.body.trim().slice(0, 60)}`, taskId: task.id, recipientIds: task.followerIds.filter((id) => id !== input.authorId) })
+    // 关注任务的新评论 → 其他（已被同一条评论 @ 提及的成员不重复推关注提醒）
+    const followerRecipients = task.followerIds.filter((id) => id !== input.authorId && !mentionedSet.has(id))
+    if (followerRecipients.length > 0) {
+      pushInbox(draft, {
+        section: 'other',
+        kind: 'status',
+        actionKind: 'fyi',
+        actorId: input.authorId,
+        commentId: comment.id,
+        targetTab: 'activity',
+        spaceId: task.spaceId,
+        title: `已关注任务 ${task.id} 有新评论`,
+        body: `${authorLabel}：${input.body.trim().slice(0, 60)}`,
+        taskId: task.id,
+        recipientIds: followerRecipients
+      })
     }
     if (!input.sourceId) evaluateAutomationsForComment(draft, task, input.body)
     task.updatedAt = nowIso()
@@ -1003,21 +1060,61 @@ export function resolveComment(input: { id: CruxID; resolved: boolean }): CruxSn
 
 /* ---------------- 收件箱（PRD 2.6 + REA 实测校准） ---------------- */
 
-export function markInboxRead(input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection }): CruxSnapshot {
+function inboxItemSpaceId(draft: CruxSnapshot, item: CruxInboxItem): string | undefined {
+  if (item.spaceId) return item.spaceId
+  return item.taskId ? draft.tasks.find((task) => task.id === item.taskId)?.spaceId : undefined
+}
+
+function isActiveInboxItem(item: CruxInboxItem, nowMs: number): boolean {
+  if (item.cleared) return false
+  if (item.snoozedUntil && Date.parse(item.snoozedUntil) > nowMs) return false
+  return true
+}
+
+function matchesInboxSelection(
+  draft: CruxSnapshot,
+  item: CruxInboxItem,
+  input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection; spaceId?: CruxID },
+  nowMs: number
+): boolean {
+  if (input.ids?.length) return input.ids.includes(item.id)
+  if (!input.all && !input.section) return false
+  if (!isActiveInboxItem(item, nowMs)) return false
+  if (input.section && item.section !== input.section) return false
+  if (input.spaceId && inboxItemSpaceId(draft, item) !== input.spaceId) return false
+  return true
+}
+
+export function markInboxRead(input: {
+  ids?: CruxID[]
+  all?: boolean
+  section?: CruxInboxSection
+  spaceId?: CruxID
+  read?: boolean
+}): CruxSnapshot {
   return mutate((draft) => {
+    const nowMs = Date.now()
+    const nextRead = input.read ?? true
     for (const item of draft.inbox) {
-      if (input.all || (input.section && item.section === input.section) || (input.ids && input.ids.includes(item.id))) {
-        item.read = true
+      if (matchesInboxSelection(draft, item, input, nowMs)) {
+        item.read = nextRead
       }
     }
     return undefined
   }).snapshot
 }
 
-/** 稍后处理：同一任务的活跃通知一起进入稍后；到时回对应分区 */
-export function snoozeInbox(input: { id: CruxID; option: '20m' | '2h' | 'tomorrow' | 'nextweek' }): CruxSnapshot {
+/** 稍后处理：支持按 ids 精确操作，或按单条 id 将同任务活跃通知一并进入稍后 */
+export function snoozeInbox(input: {
+  id?: CruxID
+  ids?: CruxID[]
+  option: '20m' | '2h' | 'tomorrow' | 'nextweek'
+}): CruxSnapshot {
   return mutate((draft) => {
-    const item = draft.inbox.find((i) => i.id === input.id) ?? fail('收件箱条目不存在')
+    const targetIds = input.ids?.length ? new Set(input.ids) : null
+    if (!targetIds && !input.id) fail('收件箱条目不存在')
+    const anchorItem = input.id ? draft.inbox.find((i) => i.id === input.id) : undefined
+    if (!targetIds && !anchorItem) fail('收件箱条目不存在')
     const base = Date.now()
     let until: number
     if (input.option === '20m') until = base + 20 * 60 * 1000
@@ -1033,20 +1130,40 @@ export function snoozeInbox(input: { id: CruxID; option: '20m' | '2h' | 'tomorro
       next.setHours(9, 0, 0, 0)
       until = next.getTime()
     }
-    // 任务级稍后：该任务所有未清理通知一并进入稍后
-    const taskId = item.taskId
-    for (const other of draft.inbox) {
-      if (other.id === item.id || (taskId && other.taskId === taskId && !other.cleared)) other.snoozedUntil = new Date(until).toISOString()
+    const snoozedUntil = new Date(until).toISOString()
+    let matched = 0
+    if (targetIds) {
+      for (const other of draft.inbox) {
+        if (targetIds.has(other.id) && !other.cleared) {
+          other.snoozedUntil = snoozedUntil
+          matched++
+        }
+      }
+      if (matched === 0) fail('收件箱条目不存在')
+    } else if (anchorItem) {
+      const taskId = anchorItem.taskId
+      for (const other of draft.inbox) {
+        if (other.id === anchorItem.id || (taskId && other.taskId === taskId && !other.cleared)) {
+          other.snoozedUntil = snoozedUntil
+        }
+      }
     }
     return undefined
   }).snapshot
 }
 
-/** 清理：移入已清理，可恢复；不删除任务/评论/活动（REA 实测语义） */
-export function clearInbox(input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection }): CruxSnapshot {
+/** 清理：移入已清理，可恢复；严格按 section / spaceId / onlyRead 过滤不误伤其他分区 */
+export function clearInbox(input: {
+  ids?: CruxID[]
+  all?: boolean
+  section?: CruxInboxSection
+  spaceId?: CruxID
+  onlyRead?: boolean
+}): CruxSnapshot {
   return mutate((draft) => {
+    const nowMs = Date.now()
     for (const item of draft.inbox) {
-      if (input.all || (input.section && item.section === input.section) || (input.ids && input.ids.includes(item.id))) {
+      if (matchesInboxSelection(draft, item, input, nowMs) && (!input.onlyRead || item.read)) {
         item.cleared = true
         item.snoozedUntil = undefined
       }
@@ -1055,11 +1172,28 @@ export function clearInbox(input: { ids?: CruxID[]; all?: boolean; section?: Cru
   }).snapshot
 }
 
-export function restoreInbox(input: { id: CruxID }): CruxSnapshot {
+export function restoreInbox(input: { id?: CruxID; ids?: CruxID[] }): CruxSnapshot {
   return mutate((draft) => {
+    const targetIds = input.ids?.length ? new Set(input.ids) : null
+    if (!targetIds && !input.id) fail('收件箱条目不存在')
+    if (targetIds) {
+      let matched = 0
+      for (const other of draft.inbox) {
+        if (targetIds.has(other.id)) {
+          other.cleared = false
+          other.snoozedUntil = undefined
+          matched++
+        }
+      }
+      if (matched === 0) fail('收件箱条目不存在')
+      return undefined
+    }
     const item = draft.inbox.find((i) => i.id === input.id) ?? fail('收件箱条目不存在')
     for (const other of draft.inbox) {
-      if (other.id === item.id || (item.taskId && other.taskId === item.taskId && other.cleared)) other.cleared = false
+      if (other.id === item.id || (item.taskId && other.taskId === item.taskId && other.cleared)) {
+        other.cleared = false
+        other.snoozedUntil = undefined
+      }
     }
     return undefined
   }).snapshot

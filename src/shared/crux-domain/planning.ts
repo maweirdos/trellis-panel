@@ -23,6 +23,7 @@ import type {
   CruxViewFilter
 } from '../crux'
 import { loadSnapshot, mutate, nextId, nowIso } from './store'
+import { trimCruxInbox } from '../crux'
 import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
 
 export class CruxError extends Error {}
@@ -46,6 +47,7 @@ function memberName(draft: CruxSnapshot, id: CruxID): string {
 
 function pushInbox(draft: CruxSnapshot, item: Omit<CruxInboxItem, 'id' | 'at' | 'read'>): void {
   draft.inbox.unshift({ id: nextId('in'), read: false, at: nowIso(), ...item })
+  draft.inbox = trimCruxInbox(draft.inbox)
 }
 
 /** Resolve a category within the task type's workflow, never the space alone. */
@@ -520,14 +522,21 @@ export function triage(input: Omit<CruxTriageDecision, 'at'> & { assigneeIds?: C
       if (!space.multiAssignee && assigneeIds.length > 1 && task.assigneeIds.length <= 1) fail('该空间未开启多人处理人')
       task.assigneeIds = assigneeIds
       task.statusId = taskStatusForCategory(draft, task, 'todo')
-      for (const id of assigneeIds) pushInbox(draft, {
-        section: 'important',
-        kind: 'assign',
-        title: `${task.id} 已指派给 ${memberName(draft, id)}`,
-        body: task.title,
-        taskId: task.id,
-        recipientIds: [id]
-      })
+      for (const id of assigneeIds) {
+        if (id !== input.actorId) {
+          pushInbox(draft, {
+            section: 'important',
+            kind: 'assign',
+            actionKind: 'handoff',
+            actorId: input.actorId,
+            spaceId: space.id,
+            title: `${task.id} 已指派给 ${memberName(draft, id)}`,
+            body: task.title,
+            taskId: task.id,
+            recipientIds: [id]
+          })
+        }
+      }
       pushActivity(draft, task.id, 'triage', `分拣：指派给 ${assigneeIds.map((id) => draft.members.find((m) => m.id === id)?.name ?? id).join('、')}`)
     } else if (input.disposition === 'iterate') {
       if (!input.iterationId) fail('处置为放入版本时需选择版本')
@@ -666,13 +675,22 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
   automation.lastRunAt = at
   if (automation.runs.length > 20) automation.runs.length = 20
   // Waiting for runtime is not a completed run and sends no completion notification.
-  if (outcome !== 'waiting_runtime') draft.inbox.unshift({
-    id: nextId('in'), section: outcome === 'skipped' ? 'important' : 'other', kind: 'automation',
-    title: `自动化「${automation.name}」${outcome === 'skipped' ? '已跳过' : '提醒'}`,
-    body: outcome === 'done' ? automation.instruction || detail : detail,
-    taskId, spaceId: automation.spaceId, at, read: false,
-    recipientIds: automation.target.kind === 'member' && automation.target.id ? [automation.target.id] : automation.target.kind === 'crew' ? draft.crews.find((crew) => crew.id === automation.target.id)?.members.filter((member) => member.kind === 'member').map((member) => member.id) ?? [] : draft.spaces.find((space) => space.id === automation.spaceId)?.memberIds ?? []
-  })
+  if (outcome !== 'waiting_runtime') {
+    draft.inbox.unshift({
+      id: nextId('in'),
+      section: outcome === 'skipped' ? 'important' : 'other',
+      kind: 'automation',
+      actionKind: outcome === 'skipped' ? 'decision' : 'fyi',
+      title: `自动化「${automation.name}」${outcome === 'skipped' ? '已跳过' : '提醒'}`,
+      body: outcome === 'done' ? automation.instruction || detail : detail,
+      taskId,
+      spaceId: automation.spaceId,
+      at,
+      read: false,
+      recipientIds: automation.target.kind === 'member' && automation.target.id ? [automation.target.id] : automation.target.kind === 'crew' ? draft.crews.find((crew) => crew.id === automation.target.id)?.members.filter((member) => member.kind === 'member').map((member) => member.id) ?? [] : draft.spaces.find((space) => space.id === automation.spaceId)?.memberIds ?? []
+    })
+    draft.inbox = trimCruxInbox(draft.inbox)
+  }
 }
 
 /** Manual runs obey pause/target checks and retain an honest local receipt. */

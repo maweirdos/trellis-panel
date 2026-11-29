@@ -12,6 +12,38 @@ const confirmations = new Set<CruxTaskAction>(['accept', 'arrange', 'approve_des
 const secondary = new Set<CruxTaskAction>(['request_info', 'decline', 'return_design', 'return_development', 'return_delivery', 'reassign'])
 const priorities = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
+const insightCache = new WeakMap<CruxSnapshot, Map<string, { list: TaskInsight[]; map: Map<string, TaskInsight> }>>()
+
+function insightContextKey(context: CruxWorkspaceContext): string {
+  return `${context.key}:${context.actorId ?? ''}:${context.state}`
+}
+
+/** 别人提交到空间分拣台、尚未落到我个人名下的原始待分拣项，归属分拣台而非个人执行台账。 */
+export function isExternalTriageTask(task: CruxTask, actorId: string | null | undefined): boolean {
+  if (!task.triagePending) return false
+  if (!actorId) return true
+  return task.creatorId !== actorId && !task.assigneeIds.includes(actorId) && task.workflow?.handlerId !== actorId
+}
+
+/** 判断某任务当前是否明确等待我执行流程确认/评审/验收（覆盖 testOwnerId / acceptanceOwnerId 等非负责人角色）。 */
+export function isPendingMyConfirmation(snapshot: CruxSnapshot, task: CruxTask, actorId: string | null | undefined): boolean {
+  if (!actorId || isExternalTriageTask(task, actorId)) return false
+  const category = taskCategory(snapshot, task)
+  if (category === 'cancelled' || taskIsDone(snapshot, task)) return false
+  const handlerId = task.workflow?.handlerId ?? task.assigneeIds[0]
+  const roles = task.workflow?.deliveryState?.roles
+  const allowed = getCruxTaskActions(task).filter((action) => {
+    const reviewer = roles && (['pass_test', 'return_development'].includes(action)
+      ? roles.testOwnerId === actorId
+      : ['accept_delivery', 'return_delivery'].includes(action)
+        ? (task.workKind === 'general' ? roles.acceptanceOwnerId : roles.testOwnerId) === actorId
+        : false)
+    return handlerId === actorId || reviewer
+  })
+  const primary = allowed.find((candidate) => !secondary.has(candidate)) ?? null
+  return Boolean(primary && confirmations.has(primary))
+}
+
 export function cockpitActor(snapshot: CruxSnapshot, context: CruxWorkspaceContext): string | undefined {
   return context.actorId ?? (context.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : undefined)
 }
@@ -56,6 +88,31 @@ export interface TaskInsight {
 
 /** Only business facts determine responsibility and progress. Runtime presence is never a progress estimate. */
 export function taskInsights(snapshot: CruxSnapshot, context: CruxWorkspaceContext): TaskInsight[] {
+  return taskInsightIndex(snapshot, context).list
+}
+
+/** 按快照引用缓存 O(1) 查表，避免在列表/看板每行与收件箱摘要中重复构建依赖图。 */
+export function taskInsightMap(snapshot: CruxSnapshot, context: CruxWorkspaceContext): ReadonlyMap<string, TaskInsight> {
+  return taskInsightIndex(snapshot, context).map
+}
+
+function taskInsightIndex(snapshot: CruxSnapshot, context: CruxWorkspaceContext): { list: TaskInsight[]; map: Map<string, TaskInsight> } {
+  const key = insightContextKey(context)
+  let perSnapshot = insightCache.get(snapshot)
+  const cached = perSnapshot?.get(key)
+  if (cached) return cached
+  const list = computeTaskInsights(snapshot, context)
+  const map = new Map(list.map((entry) => [entry.task.id, entry]))
+  const result = { list, map }
+  if (!perSnapshot) {
+    perSnapshot = new Map()
+    insightCache.set(snapshot, perSnapshot)
+  }
+  perSnapshot.set(key, result)
+  return result
+}
+
+function computeTaskInsights(snapshot: CruxSnapshot, context: CruxWorkspaceContext): TaskInsight[] {
   const actor = cockpitActor(snapshot, context)
   const spaces = cockpitSpaces(snapshot, context)
   const tasks = snapshot.tasks.filter((task) => spaces.has(task.spaceId))
@@ -147,4 +204,43 @@ export function cockpitDataset(snapshot: CruxSnapshot, context: CruxWorkspaceCon
 
 export function localCalendarDate(now: Date = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+export interface PersonalTaskSummary {
+  openAssignedCount: number
+  confirmCount: number
+  blockedCount: number
+  openRelatedCount: number
+}
+
+/** 为「我的任务」与「收件箱」清零流转提供同源个人任务摘要（单一事实源，排除纯空间待分拣噪音）。 */
+export function summarizePersonalTasks(
+  snapshot: CruxSnapshot,
+  context: CruxWorkspaceContext,
+  spaceId?: string | 'all'
+): PersonalTaskSummary {
+  const actor = cockpitActor(snapshot, context)
+  if (!actor) return { openAssignedCount: 0, confirmCount: 0, blockedCount: 0, openRelatedCount: 0 }
+  const insights = taskInsights(snapshot, context)
+  let openAssignedCount = 0
+  let confirmCount = 0
+  let blockedCount = 0
+  let openRelatedCount = 0
+  for (const insight of insights) {
+    const { task } = insight
+    if (spaceId && spaceId !== 'all' && task.spaceId !== spaceId) continue
+    if (isExternalTriageTask(task, actor)) continue
+    const category = taskCategory(snapshot, task)
+    if (category === 'cancelled' || taskIsDone(snapshot, task)) continue
+    const isHandler = task.workflow?.handlerId ? task.workflow.handlerId === actor : task.assigneeIds.includes(actor)
+    const isConfirm = insight.group === 'confirm'
+    const isAssigned = isHandler || isConfirm
+    const isRelated = isAssigned || task.creatorId === actor || task.followerIds.includes(actor) || insight.group !== null
+    if (isRelated) openRelatedCount++
+    if (!isAssigned) continue
+    openAssignedCount++
+    if (isConfirm) confirmCount++
+    if (insight.group === 'blocked') blockedCount++
+  }
+  return { openAssignedCount, confirmCount, blockedCount, openRelatedCount }
 }

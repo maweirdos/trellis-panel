@@ -199,12 +199,12 @@ export class TeamCruxWorkspace {
       if (submission.status === 'pending') {
         // A project role or public-space read grant never makes someone an approver.
         if (space.archived || !space.memberIds.includes(userId) || !doc.approverIds.includes(userId) || doc.latestSubmission?.submissionId !== submission.submissionId || doc.latestSubmission.status !== 'pending') continue
-        items.push({ id: `${MATERIAL_REVIEW_PREFIX}${submission.submissionId}`, section: 'important', kind: 'status', taskId: task.id, spaceId: space.id,
+        items.push({ id: `${MATERIAL_REVIEW_PREFIX}${submission.submissionId}`, section: 'important', kind: 'status', actionKind: 'review', actorId: submission.submittedBy, targetTab: 'workflow', taskId: task.id, spaceId: space.id,
           title: `${task.id} · 请评审${label} v${version.number}`, body: `请在任务工作区阅读本次固定${label}并批准或退回；后续草稿不会替换此评审版本。`, at: new Date(submission.submittedAt).toISOString(), read: false, recipientIds: [userId] })
       } else {
         if (submission.submittedBy !== userId && doc.ownerId !== userId) continue
         const reviewer = authority.members.find((member) => member.id === submission.decidedBy)?.name ?? '原评审人'
-        items.push({ id: `${MATERIAL_REVIEW_PREFIX}${submission.submissionId}:decision`, section: 'important', kind: 'status', taskId: task.id, spaceId: space.id,
+        items.push({ id: `${MATERIAL_REVIEW_PREFIX}${submission.submissionId}:decision`, section: 'important', kind: 'status', actionKind: 'fyi', actorId: submission.decidedBy ?? undefined, targetTab: 'workflow', taskId: task.id, spaceId: space.id,
           title: `${task.id} · ${label} v${version.number}${submission.status === 'approved' ? ' 已批准' : ' 已退回'}`, body: `${reviewer}${submission.status === 'approved' ? ' 已批准本次固定版本。' : ` 退回了本次固定版本：${submission.reason ?? ''}`}`,
           at: new Date(submission.decidedAt ?? submission.submittedAt).toISOString(), read: false, recipientIds: [userId] })
       }
@@ -523,7 +523,8 @@ export class TeamCruxWorkspace {
       this.host.validateTaskTransitionInputs(principal, projectId, beforeTask, afterTask, transition)
       committedTransition = { transition, before: beforeTask, after: afterTask }
     }
-    if (privateInbox.has(input.operation)) {
+    const isPrivateInboxOp = privateInbox.has(input.operation)
+    if (isPrivateInboxOp) {
       for (const item of executed.snapshot.inbox) {
         this.host.run('INSERT INTO crux_inbox_preferences(projectId,userId,inboxId,read,cleared,snoozedUntil) VALUES(?,?,?,?,?,?) ON CONFLICT(projectId,userId,inboxId) DO UPDATE SET read=excluded.read,cleared=excluded.cleared,snoozedUntil=excluded.snoozedUntil', projectId, principal.person.userId, item.id, item.read ? 1 : 0, item.cleared ? 1 : 0, item.snoozedUntil ?? null)
       }
@@ -541,7 +542,12 @@ export class TeamCruxWorkspace {
     const taskId = executed.taskId ?? commandTaskId
     const result = feishuSpaceId ? this.feishuView(principal, projectId, workspace, { spaceId: feishuSpaceId, taskId: taskId ?? '' })
       : this.view(principal, projectId, workspace, taskId)
-    this.host.run('INSERT INTO crux_workspaces(projectId,revision,snapshotJson,updatedAt) VALUES(?,?,?,?) ON CONFLICT(projectId) DO UPDATE SET revision=excluded.revision,snapshotJson=excluded.snapshotJson,updatedAt=excluded.updatedAt', projectId, workspace.revision, JSON.stringify(workspace.snapshot), Date.now())
+    const now = Date.now()
+    if (isPrivateInboxOp && this.host.get('SELECT 1 FROM crux_workspaces WHERE projectId=?', projectId)) {
+      this.host.run('UPDATE crux_workspaces SET revision=?,updatedAt=? WHERE projectId=?', workspace.revision, now, projectId)
+    } else {
+      this.host.run('INSERT INTO crux_workspaces(projectId,revision,snapshotJson,updatedAt) VALUES(?,?,?,?) ON CONFLICT(projectId) DO UPDATE SET revision=excluded.revision,snapshotJson=excluded.snapshotJson,updatedAt=excluded.updatedAt', projectId, workspace.revision, JSON.stringify(workspace.snapshot), now)
+    }
     if (committedTransition) this.host.committedTaskTransition(principal, projectId, input.commandId, committedTransition.transition, committedTransition.before, committedTransition.after, workspace.revision)
     return result
   }

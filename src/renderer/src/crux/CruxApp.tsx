@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { inboxGroups, observeCollaborationWorkspace, useCrux } from './store'
+import { computeCrossSpaceInboxSummary } from './inbox-model'
+import { observeCollaborationWorkspace, useCrux } from './store'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
@@ -74,8 +75,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
 
   if (loadError) return <div className="grid h-full place-items-center p-6"><div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary"><p>{loadError}</p><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>{host === 'desktop' && <ConnectionPanel />}</div></div>
   if (!snapshot) return <div role="status" className="grid h-full place-items-center text-my-xs text-my-tertiary">{automationsOnly ? '正在加载自动化…' : '正在加载团队协作…'}</div>
-  const groups = inboxGroups(snapshot.inbox, now)
-  const unread = groups.unread.important + groups.unread.other
+  const inboxSummary = computeCrossSpaceInboxSummary(snapshot, currentSpaceId, now)
+  const unread = inboxSummary.totalUnread
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : undefined)
   if (automationsOnly) {
     if (!space || space.archived || !actorId || !space.memberIds.includes(actorId) || workspaceContext.state === 'access-revoked') {
@@ -88,7 +89,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   }
 
   const spaceAccess = space?.visibility === 'private' ? space.memberIds.includes(actorId ?? '') ? 'member' : 'metadata' : 'public'
-  const fullBleedModule = ['tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat'].includes(module)
+  const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat'].includes(module)
   const separateReader = Boolean(
     useCrux.getState().openTaskId
     && !['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module)
@@ -106,7 +107,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
               {webSpaceAction}
             </header>
           )}
-          <WorkspaceNavigation key={workspaceContext.key} unread={unread} />
+          <WorkspaceNavigation key={workspaceContext.key} unread={unread} unreadBySpace={inboxSummary.bySpace} />
           {host === 'desktop' && (
             <ConnectionPanel hideTrigger open={orgDialogOpen} onOpenChange={setOrgDialogOpen} />
           )}

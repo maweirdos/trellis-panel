@@ -1,23 +1,36 @@
 // 工作项页：顶栏（面包屑 + tabs + 布局切换器 + 筛选/显示 + 新建按钮）与 5 种布局（List/Board/Spreadsheet/Gantt/Calendar）。
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
-import { Bookmark, Calendar, Star } from 'lucide-react'
-import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '../isoWeek'
 import {
+  Bookmark,
+  Calendar,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleDot,
+  Columns3,
+  Eye,
+  EyeOff,
+  Flag,
   ListTree,
   Plus,
+  RotateCcw,
   Settings2,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Star,
+  Tag,
+  User,
+  X
 } from 'lucide-react'
+import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '../isoWeek'
 import { PRIORITY_ORDER, useMy } from '../store'
 import { useApp } from '../../store'
+import { Select } from '../../components/Select'
 import {
   WorkItemsProvider, canEditWorkItem, issueAssigneeIds, issueCycleIds, issueIdentifier,
-  useWorkItems, useWorkItemsSource, type WorkItemsSource
+  useWorkItems, useWorkItemsSource,
+  type WorkItemActiveFilterChip, type WorkItemFilterFacet, type WorkItemsSource
 } from './work-items/work-items-context'
 import {
   Avatar,
@@ -25,11 +38,14 @@ import {
   Checkbox,
   DisclosureGrid,
   Dropdown,
+  DropdownDivider,
   DropdownHeader,
   DropdownItem,
   EmptyState,
   LabelPill,
+  SearchInput,
   Segmented,
+  Switch,
   Tabs,
   Tooltip,
   formatDate
@@ -687,6 +703,7 @@ function ListRow({ issue, ident, focused, rowIdx }: { issue: Issue; ident: strin
         <PriorityIcon priority={issue.priority} size={12} />
       </span>
       <span className={clsx('my-item-title min-w-0 flex-1 truncate', done && 'opacity-60')}>{issue.name}</span>
+      {source.presentation?.renderRowMeta?.(issue)}
       {displayLabels.length > 0 && (
         <span className="flex shrink-0 items-center gap-1 overflow-hidden">
           {displayLabels.map((lb) => (
@@ -772,6 +789,7 @@ function ListLayout({
     }
   }
   if (shown.every((g) => g.issues.length === 0)) {
+    if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
     return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项，调整条件或新建一个。" />
   }
   return (
@@ -838,7 +856,6 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
   const source = useWorkItemsSource()
   const { data, openIssue } = useWorkItems()
   const state = data.states.find((s) => s.id === issue.stateId)
-  const assignee = data.members.find((m) => m.id === issue.assigneeId)
   const sub = subProgress(issue, data.issues, data.states)
   const labels = issue.labelIds
     .map((id) => data.labels.find((l) => l.id === id))
@@ -864,7 +881,7 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
           openIssue(issue.id)
         }
       }}
-      className={clsx('my-card mx-2.5 mb-1.5 p-2.5', draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')}
+      className={clsx('my-card shrink-0 p-2.5', draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')}
     >
       <div className="flex items-start gap-1.5">
         <span className="mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
@@ -874,7 +891,7 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
       </div>
       {source.presentation?.renderBoardReview?.(issue)}
       <div className="mt-2 flex min-h-[18px] items-center gap-1.5">
-        <span className="shrink-0 text-my-2xs text-my-disabled">{issueIdentifier(source, issue, ident)}</span>
+        <span className="shrink-0 font-mono text-my-2xs text-my-disabled">{issueIdentifier(source, issue, ident)}</span>
         {(labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 2).map((lb) => (
           <WorkItemLabel key={lb.id} label={lb} />
         ))}
@@ -893,7 +910,9 @@ function BoardLayout({
   groups,
   collapsed,
   onToggleGroup,
+  onCreate,
   showEmpty,
+  onShowAllEmpty,
   groupBy,
   onMoveToState,
   onMoveToCycle,
@@ -902,7 +921,9 @@ function BoardLayout({
   groups: IssueGroup[]
   collapsed: Set<string>
   onToggleGroup: (key: string) => void
+  onCreate: () => void
   showEmpty: boolean
+  onShowAllEmpty: () => void
   groupBy: GroupBy
   onMoveToState: (stateId: string, issueId: string) => void
   onMoveToCycle: (cycle: string, issueId: string) => void
@@ -912,111 +933,227 @@ function BoardLayout({
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [pinnedEmpty, setPinnedEmpty] = useState<string[]>([])
-  const canMove = (stateId: string): boolean => Boolean(dragging && canEditWorkItem(source, 'stateId', dragging) && source.presentation?.stateIds?.(dragging).includes(stateId))
-  const shown = groups.filter((g) => g.meta.kind === 'none' || showEmpty || g.issues.length > 0 || pinnedEmpty.includes(g.key) || g.meta.kind === 'state' && canMove(g.meta.state.id))
-  const collapsedEmpty = !showEmpty ? groups.filter((g) => g.meta.kind !== 'none' && g.issues.length === 0 && !pinnedEmpty.includes(g.key) && !(g.meta.kind === 'state' && canMove(g.meta.state.id))) : []
-  if (shown.every((g) => g.issues.length === 0) && pinnedEmpty.length === 0) {
-    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+
+  const canMoveToState = (stateId: string): boolean => {
+    if (!dragging) return false
+    if (source.kind === 'native') return true
+    return Boolean(canEditWorkItem(source, 'stateId', dragging) && source.presentation?.stateIds?.(dragging).includes(stateId))
   }
   const canDropTo = (g: IssueGroup): boolean =>
-    (groupBy === 'state' && g.meta.kind === 'state' && (source.kind === 'native' || canMove(g.meta.state.id))) ||
+    (groupBy === 'state' && g.meta.kind === 'state' && (source.kind === 'native' || canMoveToState(g.meta.state.id))) ||
     (source.kind === 'native' && groupBy === 'cycle' && g.meta.kind === 'cycle' && canEditWorkItem(source, 'cycle'))
+
+  const isEphemeralDropTarget = (g: IssueGroup): boolean => {
+    if (!dragging || showEmpty || g.issues.length > 0 || pinnedEmpty.includes(g.key)) return false
+    if (groupBy === 'state' && g.meta.kind === 'state') return canMoveToState(g.meta.state.id)
+    return source.kind === 'native' && groupBy === 'cycle' && g.meta.kind === 'cycle' && canEditWorkItem(source, 'cycle')
+  }
+
+  const shown = groups.filter((g) => g.meta.kind === 'none' || showEmpty || g.issues.length > 0 || pinnedEmpty.includes(g.key) || isEphemeralDropTarget(g))
+  const collapsedEmpty = !showEmpty
+    ? groups.filter((g) => g.meta.kind !== 'none' && g.issues.length === 0 && !pinnedEmpty.includes(g.key) && !isEphemeralDropTarget(g))
+    : []
+
+  const pinEmptyColumn = (key: string): void => {
+    setPinnedEmpty((prev) => (prev.includes(key) ? prev : [...prev, key]))
+  }
+  const unpinEmptyColumn = (key: string): void => {
+    setPinnedEmpty((prev) => prev.filter((item) => item !== key))
+  }
+
+  if (shown.every((g) => g.issues.length === 0) && pinnedEmpty.length === 0 && !showEmpty) {
+    if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
+    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+  }
+
   const handleDropTo = (g: IssueGroup, e: React.DragEvent): void => {
     e.preventDefault()
     setDragOver(null)
     const issueId = e.dataTransfer.getData('text/my-issue-id')
     if (!issueId || !source.store.data.issues.some((issue) => issue.id === issueId)) return
-    if (source.kind !== 'native' && (issueId !== dragging || e.dataTransfer.getData('application/x-crux-source') !== source.key || g.meta.kind !== 'state' || !canMove(g.meta.state.id))) return
+    if (source.kind !== 'native' && (issueId !== dragging || e.dataTransfer.getData('application/x-crux-source') !== source.key || g.meta.kind !== 'state' || !canMoveToState(g.meta.state.id))) return
     setDragging(null)
     if (groupBy === 'state' && g.meta.kind === 'state') onMoveToState(g.meta.state.id, issueId)
     else if (groupBy === 'cycle' && g.meta.kind === 'cycle') onMoveToCycle(g.meta.cycle || '', issueId)
   }
+
   return (
-    <div className="my-scrollbar flex h-full items-start overflow-x-auto">
+    <div className="my-scrollbar my-board-canvas">
       {shown.map((g) => {
         const isCollapsed = collapsed.has(g.key)
-        return (
-          <div
-            key={g.key}
-            onDragOver={(e) => {
-              if (!canDropTo(g)) return
-              e.preventDefault()
-              e.dataTransfer.dropEffect = 'move'
-              setDragOver(g.key)
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(null)
-            }}
-            onDrop={(e) => handleDropTo(g, e)}
-            className={clsx(
-              'flex w-[280px] min-w-[280px] shrink-0 flex-col',
-              dragOver === g.key && 'bg-my-accent-subtle ring-1 ring-inset ring-my-line-accent'
-            )}
-          >
-            <div className="flex h-9 items-center gap-1.5 border-b border-my-line px-3">
+        const ephemeral = isEphemeralDropTarget(g)
+        const isPinnedEmpty = !showEmpty && g.issues.length === 0 && pinnedEmpty.includes(g.key)
+        const bindDragHandlers = {
+          onDragOver: (e: React.DragEvent) => {
+            if (!canDropTo(g)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'move'
+            setDragOver(g.key)
+          },
+          onDragLeave: (e: React.DragEvent) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(null)
+          },
+          onDrop: (e: React.DragEvent) => handleDropTo(g, e)
+        }
+
+        if (isCollapsed && !ephemeral) {
+          return (
+            <Tooltip key={g.key} label={`展开「${g.title}」（${g.issues.length}）`} side="bottom">
               <button
                 type="button"
+                aria-label={`展开列 ${g.title}（${g.issues.length} 项）`}
+                data-drag-over={dragOver === g.key ? 'true' : undefined}
                 onClick={() => onToggleGroup(g.key)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-my-base text-left hover:bg-my-layer-1-hover"
+                {...bindDragHandlers}
+                className="my-board-column-collapsed"
               >
-                <ChevronRight
-                  size={12}
-                  className={clsx('shrink-0 text-my-icon-tertiary transition-transform', !isCollapsed && 'rotate-90')}
-                />
-                <GroupBadge meta={g.meta} />
-                <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
-                <span className="shrink-0 text-my-xs text-my-tertiary">{g.issues.length}</span>
+                <GroupBadge meta={g.meta} size={13} />
+                <span className="text-my-2xs tabular-nums text-my-tertiary">{g.issues.length}</span>
+                <span className="my-board-column-vertical-title">{g.title}</span>
               </button>
-            </div>
-            {!isCollapsed && (
-              <div className="min-h-[80px]">
-                {g.issues.map((i) => (
-                  <BoardCard key={i.id} issue={i} ident={ident} draggable={source.kind === 'native' || groupBy === 'state' && canEditWorkItem(source, 'stateId', i.id)} onDrag={setDragging} />
-                ))}
-                {g.issues.length === 0 && (
-                  <div className="mx-2.5 mt-2 rounded-my-base border border-dashed border-my-line py-5 text-center text-my-xs text-my-disabled">
-                    暂无工作项
-                  </div>
+            </Tooltip>
+          )
+        }
+
+        return (
+          <section
+            key={g.key}
+            aria-label={g.title}
+            data-drag-over={dragOver === g.key ? 'true' : undefined}
+            data-ephemeral={ephemeral ? 'true' : undefined}
+            {...bindDragHandlers}
+            className="my-board-column group"
+          >
+            <div className="my-board-column-header">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <GroupBadge meta={g.meta} size={13} />
+                <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
+                <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">{g.issues.length}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                {isPinnedEmpty && (
+                  <Tooltip label="收起此空列" side="bottom">
+                    <button
+                      type="button"
+                      aria-label={`收起空列 ${g.title}`}
+                      onClick={() => unpinEmptyColumn(g.key)}
+                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                    >
+                      <EyeOff size={12} />
+                    </button>
+                  </Tooltip>
+                )}
+                {!ephemeral && (
+                  <Tooltip label="折叠此列" side="bottom">
+                    <button
+                      type="button"
+                      aria-label={`折叠列 ${g.title}`}
+                      onClick={() => onToggleGroup(g.key)}
+                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                    >
+                      <ChevronLeft size={13} />
+                    </button>
+                  </Tooltip>
+                )}
+                {source.capabilities.create && !ephemeral && (
+                  <Tooltip label="新建任务" side="bottom">
+                    <button
+                      type="button"
+                      aria-label={`在${g.title}下新建任务`}
+                      onClick={onCreate}
+                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </Tooltip>
                 )}
               </div>
+            </div>
+
+            <div className="my-scrollbar my-board-column-body">
+              {g.issues.map((i) => (
+                <BoardCard
+                  key={i.id}
+                  issue={i}
+                  ident={ident}
+                  draggable={source.kind === 'native' || (groupBy === 'state' && canEditWorkItem(source, 'stateId', i.id))}
+                  onDrag={setDragging}
+                />
+              ))}
+              {g.issues.length === 0 && (
+                <div className="rounded-my-base border border-dashed border-my-line px-3 py-5 text-center text-my-xs text-my-tertiary">
+                  {ephemeral ? `拖放到此处移至「${g.title}」` : '暂无工作项'}
+                </div>
+              )}
+            </div>
+
+            {source.capabilities.create && !ephemeral && (
+              <div className="my-board-column-footer">
+                <button
+                  type="button"
+                  onClick={onCreate}
+                  className="flex h-7 w-full items-center gap-1.5 rounded-my-base px-2 text-my-xs text-my-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                >
+                  <Plus size={12} className="shrink-0" />
+                  <span>新建任务</span>
+                </button>
+              </div>
             )}
-          </div>
+          </section>
         )
       })}
+
       {collapsedEmpty.length > 0 && (
-        <aside className="collab-collapsed-columns" aria-label="折叠的列">
-          <div className="collab-collapsed-columns-header">
-            <h2 className="collab-collapsed-columns-title">折叠的列</h2>
-            <span className="collab-stat text-my-xs text-my-tertiary">{collapsedEmpty.length}</span>
-          </div>
-          <div className="collab-collapsed-columns-list">
-            {collapsedEmpty.map((g) => (
+        <div className="my-board-hidden-slot">
+          <Dropdown
+            width={224}
+            align="left"
+            trigger={({ toggle, open }) => (
               <button
-                key={g.key}
                 type="button"
-                data-drag-over={dragOver === g.key ? 'true' : undefined}
-                onClick={() => setPinnedEmpty((prev) => prev.includes(g.key) ? prev : [...prev, g.key])}
-                onDragOver={(e) => {
-                  if (!canDropTo(g)) return
-                  e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  setDragOver(g.key)
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(null)
-                }}
-                onDrop={(e) => handleDropTo(g, e)}
-                className="collab-collapsed-col"
-                title={`展开「${g.title}」空列`}
+                aria-expanded={open}
+                aria-label={`已隐藏 ${collapsedEmpty.length} 个空列，点击管理`}
+                onClick={toggle}
+                className="my-board-hidden-trigger"
               >
-                <GroupBadge meta={g.meta} />
-                <span className="min-w-0 flex-1 truncate">{g.title}</span>
-                <span className="collab-collapsed-col-count collab-stat">0</span>
-                <Plus size={12} className="collab-collapsed-col-expand shrink-0" aria-hidden="true" />
+                <Columns3 size={13} className="shrink-0" />
+                <span>已隐藏 {collapsedEmpty.length} 个空列</span>
+                <ChevronDown size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
               </button>
-            ))}
-          </div>
-        </aside>
+            )}
+          >
+            {(close) => (
+              <>
+                <DropdownItem
+                  icon={<Eye size={13} />}
+                  onClick={() => {
+                    onShowAllEmpty()
+                    close()
+                  }}
+                >
+                  显示全部空列
+                </DropdownItem>
+                <DropdownDivider />
+                <DropdownHeader>单独展开空列</DropdownHeader>
+                <div className="my-scrollbar flex max-h-60 min-h-0 flex-col gap-0.5">
+                  {collapsedEmpty.map((g) => (
+                    <DropdownItem
+                      key={g.key}
+                      icon={<GroupBadge meta={g.meta} size={13} />}
+                      trailing={<span className="text-my-xs tabular-nums text-my-tertiary">0</span>}
+                      onClick={() => {
+                        pinEmptyColumn(g.key)
+                        if (collapsedEmpty.length === 1) close()
+                      }}
+                    >
+                      {g.title}
+                    </DropdownItem>
+                  ))}
+                </div>
+              </>
+            )}
+          </Dropdown>
+        </div>
       )}
     </div>
   )
@@ -1156,6 +1293,7 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
     })
   }
   if (issues.length === 0) {
+    if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
     return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
   }
   const headCell = 'flex items-center px-1'
@@ -1236,6 +1374,7 @@ function GanttLayout({ issues }: { issues: Issue[] }): JSX.Element {
   const days = Array.from({ length: GANTT_DAYS }, (_, i) => addDays(monday, i))
   const todayIdx = diffDays(today, monday)
   if (issues.length === 0) {
+    if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
     return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
   }
   return (
@@ -1445,24 +1584,277 @@ function CalendarLayout({ issues }: { issues: Issue[] }): JSX.Element {
   )
 }
 
-/* ---------------- 顶栏 ---------------- */
+/* ---------------- 顶栏筛选与显示子面板 ---------------- */
 
-/** 筛选勾选行 */
-function FilterCheckRow({
-  checked,
-  onToggle,
-  label,
-  icon
+/** 二维双栏筛选面板：左栏选维度、右栏勾选项，杜绝条件无限向下堆叠 */
+function FacetFilterBody({
+  facets,
+  keywordFilter,
+  filterCount,
+  onClearAll
 }: {
-  checked: boolean
-  onToggle: () => void
+  facets: WorkItemFilterFacet[]
+  keywordFilter?: { value: string; placeholder?: string; onChange: (value: string) => void }
+  filterCount: number
+  onClearAll: () => void
+}): JSX.Element {
+  const initialFacetId = facets.find((f) => f.options.some((o) => o.selected))?.id ?? facets[0]?.id ?? ''
+  const [activeId, setActiveId] = useState(initialFacetId)
+  const [optionQuery, setOptionQuery] = useState('')
+  const activeFacet = facets.find((f) => f.id === activeId) ?? facets[0]
+  const normalizedQuery = optionQuery.trim().toLowerCase()
+  const showOptionSearch = Boolean(activeFacet && activeFacet.options.length > 8)
+  const visibleOptions = activeFacet
+    ? activeFacet.options.filter((o) => !normalizedQuery || o.label.toLowerCase().includes(normalizedQuery))
+    : []
+  const activeSelectedCount = activeFacet ? activeFacet.options.filter((o) => o.selected).length : 0
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {keywordFilter && (
+        <>
+          <div className="shrink-0 px-0.5 pt-0.5 pb-1">
+            <SearchInput
+              size="sm"
+              value={keywordFilter.value}
+              onChange={keywordFilter.onChange}
+              placeholder={keywordFilter.placeholder ?? '搜索任务编号或标题'}
+            />
+          </div>
+          <DropdownDivider />
+        </>
+      )}
+      {facets.length > 0 && activeFacet && (
+        <div className="my-filter-body">
+          <div className="my-filter-rail my-scrollbar" role="tablist" aria-label="筛选维度" aria-orientation="vertical">
+            {facets.map((facet) => {
+              const selectedCount = facet.options.filter((o) => o.selected).length
+              const isActive = facet.id === activeFacet.id
+              return (
+                <button
+                  key={facet.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  data-selected={isActive || undefined}
+                  onClick={() => {
+                    setActiveId(facet.id)
+                    setOptionQuery('')
+                  }}
+                  className="my-menu-item"
+                >
+                  {facet.icon && <span className="my-menu-icon" aria-hidden="true">{facet.icon}</span>}
+                  <span className="min-w-0 flex-1 truncate">{facet.label}</span>
+                  {selectedCount > 0 && <span className="my-filter-count-pill">{selectedCount}</span>}
+                </button>
+              )
+            })}
+          </div>
+          <div className="my-filter-pane" role="tabpanel" aria-label={activeFacet.label}>
+            {showOptionSearch && (
+              <div className="shrink-0">
+                <SearchInput
+                  size="sm"
+                  value={optionQuery}
+                  onChange={setOptionQuery}
+                  placeholder={`筛选${activeFacet.label}…`}
+                />
+              </div>
+            )}
+            <div className="my-filter-options my-scrollbar my-fade-scroll">
+              {visibleOptions.length > 0 ? (
+                visibleOptions.map((opt) => (
+                  <DropdownItem
+                    key={opt.id}
+                    selected={opt.selected}
+                    icon={opt.icon}
+                    onClick={opt.onToggle}
+                  >
+                    {opt.label}
+                  </DropdownItem>
+                ))
+              ) : (
+                <div className="flex flex-1 items-center justify-center px-2 py-6 text-center text-my-xs text-my-tertiary">
+                  {normalizedQuery ? '无匹配选项' : activeFacet.emptyText ?? '暂无可选项'}
+                </div>
+              )}
+            </div>
+            {activeSelectedCount > 0 && activeFacet.onClear && (
+              <div className="flex shrink-0 items-center justify-end border-t border-my-line pt-1">
+                <button
+                  type="button"
+                  onClick={activeFacet.onClear}
+                  className="rounded-my-base px-2 py-0.5 text-my-2xs text-my-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                >
+                  重置「{activeFacet.label}」
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+      {filterCount > 0 && (
+        <>
+          <DropdownDivider />
+          <div className="my-filter-footer">
+            <span className="text-my-xs tabular-nums text-my-tertiary">已应用 {filterCount} 项筛选</span>
+            <Button size="sm" variant="ghost" onClick={onClearAll}>
+              清除全部
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 激活筛选条件胶囊条：仅在存在筛选条件时出现，支持一目了然查看与单点移除 */
+function ActiveFiltersBar({
+  chips,
+  onClearAll
+}: {
+  chips: WorkItemActiveFilterChip[]
+  onClearAll: () => void
+}): JSX.Element | null {
+  if (chips.length === 0) return null
+  return (
+    <div className="my-active-filters-bar" aria-label="当前生效的筛选条件">
+      {chips.map((chip) => (
+        <span key={chip.key} className="my-filter-chip">
+          <span className="my-filter-chip-key">{chip.category}</span>
+          {chip.icon && <span className="inline-flex shrink-0 items-center">{chip.icon}</span>}
+          <span className="min-w-0 truncate">{chip.label}</span>
+          <button
+            type="button"
+            aria-label={`移除筛选：${chip.category} ${chip.label}`}
+            onClick={chip.onRemove}
+            className="my-filter-chip-remove"
+          >
+            <X size={11} />
+          </button>
+        </span>
+      ))}
+      <Button size="sm" variant="ghost" className="ml-auto" onClick={onClearAll}>
+        清除筛选
+      </Button>
+    </div>
+  )
+}
+
+/** 显示设置开关行 */
+function DisplayToggleRow({
+  label,
+  checked,
+  onChange
+}: {
   label: string
-  icon?: JSX.Element
+  checked: boolean
+  onChange: (value: boolean) => void
 }): JSX.Element {
   return (
-    <DropdownItem selected={checked} icon={icon} onClick={onToggle}>
-      {label}
-    </DropdownItem>
+    <div
+      className="my-display-toggle"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest('button')) return
+        onChange(!checked)
+      }}
+    >
+      <span>{label}</span>
+      <Switch checked={checked} onChange={onChange} label={label} />
+    </div>
+  )
+}
+
+/** 结构化显示设置浮层：按当前视图实际支持的能力呈现，移除与顶栏重复的布局列表 */
+function DisplaySettingsBody({
+  layout,
+  groupBy,
+  orderBy,
+  display,
+  groupOptions,
+  defaultGroupBy,
+  onGroupByChange,
+  onOrderByChange,
+  onDisplayChange,
+  onReset
+}: {
+  layout: WorkItemLayout
+  groupBy: GroupBy
+  orderBy: OrderBy
+  display: { showEmptyGroups: boolean; showSubIssues: boolean }
+  groupOptions: Array<{ value: GroupBy; label: string }>
+  defaultGroupBy: GroupBy
+  onGroupByChange: (value: GroupBy) => void
+  onOrderByChange: (value: OrderBy) => void
+  onDisplayChange: (patch: Partial<{ showEmptyGroups: boolean; showSubIssues: boolean }>) => void
+  onReset: () => void
+}): JSX.Element {
+  const supportsGrouping = layout === 'list' || layout === 'board'
+  const supportsOrdering = layout === 'list' || layout === 'board' || layout === 'spreadsheet'
+  const supportsEmptyToggle = supportsGrouping && groupBy !== 'none'
+  const emptyLabel = layout === 'board' ? '显示空列' : '显示空分组'
+  const hasNonDefault =
+    (supportsGrouping && groupBy !== defaultGroupBy) ||
+    (supportsOrdering && orderBy !== 'priority') ||
+    (supportsEmptyToggle && display.showEmptyGroups) ||
+    !display.showSubIssues
+
+  return (
+    <div className="my-display-popover">
+      {(supportsGrouping || supportsOrdering) && (
+        <div className="flex flex-col gap-1">
+          {supportsGrouping && (
+            <div className="my-display-row">
+              <span className="my-display-label">分组</span>
+              <Select
+                size="sm"
+                ariaLabel="分组方式"
+                className="w-[140px]"
+                value={groupBy}
+                onChange={(v) => onGroupByChange(v as GroupBy)}
+                options={groupOptions}
+              />
+            </div>
+          )}
+          {supportsOrdering && (
+            <div className="my-display-row">
+              <span className="my-display-label">排序</span>
+              <Select
+                size="sm"
+                ariaLabel="排序方式"
+                className="w-[140px]"
+                value={orderBy}
+                onChange={(v) => onOrderByChange(v as OrderBy)}
+                options={ORDER_BY_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {(supportsGrouping || supportsOrdering) && <DropdownDivider />}
+      <div className="flex flex-col gap-0.5">
+        {supportsEmptyToggle && (
+          <DisplayToggleRow
+            label={emptyLabel}
+            checked={display.showEmptyGroups}
+            onChange={(value) => onDisplayChange({ showEmptyGroups: value })}
+          />
+        )}
+        <DisplayToggleRow
+          label="显示子工作项"
+          checked={display.showSubIssues}
+          onChange={(value) => onDisplayChange({ showSubIssues: value })}
+        />
+      </div>
+      {hasNonDefault && (
+        <>
+          <DropdownDivider />
+          <DropdownItem icon={<RotateCcw size={13} />} onClick={onReset}>
+            恢复默认显示
+          </DropdownItem>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -1641,6 +2033,124 @@ function WorkItemsPageInner(): JSX.Element {
     )
   }
 
+  const filterFacets: WorkItemFilterFacet[] = []
+  if (source.presentation?.statusFilterFacet) {
+    filterFacets.push(source.presentation.statusFilterFacet)
+  } else if (!source.presentation?.hideGenericStateGroupFilter) {
+    filterFacets.push({
+      id: 'stateGroup',
+      label: '状态',
+      icon: <CircleDot size={13} />,
+      onClear: () => { for (const g of [...filters.stateGroup]) store.toggleFilter('stateGroup', g) },
+      options: STATE_GROUPS.map((g) => ({
+        id: g,
+        label: STATE_GROUP_LABELS[g],
+        icon: <StateGroupIcon stateGroup={g} size={13} />,
+        selected: filters.stateGroup.includes(g),
+        onToggle: () => store.toggleFilter('stateGroup', g)
+      }))
+    })
+  }
+  filterFacets.push({
+    id: 'priority',
+    label: '优先级',
+    icon: <Flag size={13} />,
+    onClear: () => { for (const pr of [...filters.priority]) store.toggleFilter('priority', pr) },
+    options: PRIORITIES.map((pr) => ({
+      id: pr,
+      label: PRIORITY_LABELS[pr],
+      icon: <PriorityIcon priority={pr} size={13} />,
+      selected: filters.priority.includes(pr),
+      onToggle: () => store.toggleFilter('priority', pr)
+    }))
+  })
+  if (data.members.length > 0) {
+    filterFacets.push({
+      id: 'assignee',
+      label: '负责人',
+      icon: <User size={13} />,
+      onClear: () => { for (const id of [...filters.assigneeIds]) store.toggleFilter('assigneeIds', id) },
+      options: data.members.map((m) => ({
+        id: m.id,
+        label: m.name,
+        icon: <Avatar name={m.name} color={m.avatarColor} size={16} />,
+        selected: filters.assigneeIds.includes(m.id),
+        onToggle: () => store.toggleFilter('assigneeIds', m.id)
+      }))
+    })
+  }
+  if (data.labels.length > 0) {
+    filterFacets.push({
+      id: 'label',
+      label: '标签',
+      icon: <Tag size={13} />,
+      onClear: () => { for (const id of [...filters.labelIds]) store.toggleFilter('labelIds', id) },
+      options: data.labels.map((lb) => ({
+        id: lb.id,
+        label: lb.name,
+        icon: <LabelDot label={lb} />,
+        selected: filters.labelIds.includes(lb.id),
+        onToggle: () => store.toggleFilter('labelIds', lb.id)
+      }))
+    })
+  }
+  if (source.presentation?.extraFilterFacets?.length) {
+    filterFacets.push(...source.presentation.extraFilterFacets)
+  }
+
+  const activeFilterChips: WorkItemActiveFilterChip[] = [...(source.presentation?.extraActiveChips ?? [])]
+  if (!source.presentation?.hideGenericStateGroupFilter) {
+    for (const g of filters.stateGroup) {
+      activeFilterChips.push({
+        key: `stateGroup:${g}`,
+        category: '状态',
+        label: STATE_GROUP_LABELS[g],
+        icon: <StateGroupIcon stateGroup={g} size={12} />,
+        onRemove: () => store.toggleFilter('stateGroup', g)
+      })
+    }
+  }
+  for (const pr of filters.priority) {
+    activeFilterChips.push({
+      key: `priority:${pr}`,
+      category: '优先级',
+      label: PRIORITY_LABELS[pr],
+      icon: <PriorityIcon priority={pr} size={12} />,
+      onRemove: () => store.toggleFilter('priority', pr)
+    })
+  }
+  for (const id of filters.assigneeIds) {
+    const member = data.members.find((m) => m.id === id)
+    if (!member) continue
+    activeFilterChips.push({
+      key: `assignee:${id}`,
+      category: '负责人',
+      label: member.name,
+      icon: <Avatar name={member.name} color={member.avatarColor} size={14} />,
+      onRemove: () => store.toggleFilter('assigneeIds', id)
+    })
+  }
+  for (const id of filters.labelIds) {
+    const label = data.labels.find((l) => l.id === id)
+    if (!label) continue
+    activeFilterChips.push({
+      key: `label:${id}`,
+      category: '标签',
+      label: label.name,
+      icon: <LabelDot label={label} />,
+      onRemove: () => store.toggleFilter('labelIds', id)
+    })
+  }
+
+  const groupOptions = GROUP_BY_OPTIONS
+    .filter((o) => (o.id !== 'labels' || data.labels.length > 0) && (workItemsView !== 'iterations' || o.id === 'cycle'))
+    .map((o) => ({
+      value: o.id,
+      label: o.id === 'cycle' && source.presentation?.cycleMode === 'version' ? '版本' : o.id === 'package' && source.kind === 'collaboration' ? '专项' : o.label
+    }))
+  const defaultGroupBy: GroupBy = workItemsView === 'iterations' ? 'cycle' : 'state'
+  const sortedTabbed = sortIssues(tabbed, orderBy)
+
   let body: JSX.Element
   if (layout === 'list') {
     body = (
@@ -1659,7 +2169,9 @@ function WorkItemsPageInner(): JSX.Element {
         groups={groups}
         collapsed={collapsed}
         onToggleGroup={toggleGroup}
+        onCreate={() => store.setCreateIssueOpen(true)}
         showEmpty={display.showEmptyGroups}
+        onShowAllEmpty={() => store.setDisplay({ showEmptyGroups: true })}
         groupBy={groupBy}
         ident={ident}
         onMoveToState={(stateId, issueId) => {
@@ -1683,7 +2195,7 @@ function WorkItemsPageInner(): JSX.Element {
       />
     )
   } else if (layout === 'spreadsheet') {
-    body = <SpreadsheetLayout issues={tabbed} ident={ident} />
+    body = <SpreadsheetLayout issues={sortedTabbed} ident={ident} />
   } else if (layout === 'gantt') {
     body = <GanttLayout issues={tabbed} />
   } else {
@@ -1717,7 +2229,7 @@ function WorkItemsPageInner(): JSX.Element {
     <PageLayout variant={PAGE_LAYOUTS.tasks}>
       <PageHeader className="my-work-items-header">
         <h1 className="shrink-0 text-my-md font-medium text-my-primary">{source.presentation?.title ?? (workItemsView === 'iterations' ? '迭代' : '全部')}</h1>
-        <Tabs tabs={tabs} active={tab} onChange={setTab} />
+        {source.presentation?.headerTabsSlot ?? <Tabs tabs={tabs} active={tab} onChange={setTab} />}
         <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
           {/* 布局切换器：保留原有 5 格切换布局，统一 28px 小号高度与弹簧滑动底托 */}
           <Segmented value={layout} size="sm" ariaLabel="工作项布局" className="mr-1">
@@ -1738,9 +2250,9 @@ function WorkItemsPageInner(): JSX.Element {
               </Tooltip>
             ))}
           </Segmented>
-          {/* Filters 下拉：顶部搜索/自定义状态 + 优先级/负责人/标签 */}
+          {/* 二维双栏筛选下拉：左栏切换维度、右栏独立滚动勾选，杜绝条件无限堆叠 */}
           <Dropdown
-            width={230}
+            width={388}
             align="right"
             trigger={({ toggle, open }) => (
               <Button variant={filterCount > 0 ? 'surface' : 'ghost'} size="sm" aria-expanded={open} onClick={toggle}>
@@ -1755,68 +2267,12 @@ function WorkItemsPageInner(): JSX.Element {
             )}
           >
             {() => (
-              <>
-                {source.presentation?.filterSearch}
-                <div className="my-scrollbar my-fade-scroll flex min-h-0 flex-1 flex-col gap-0.5">
-                  {source.presentation?.filterHeader}
-                  {!source.presentation?.hideGenericStateGroupFilter && (
-                    <>
-                      <DropdownHeader>状态</DropdownHeader>
-                      {STATE_GROUPS.map((g) => (
-                        <FilterCheckRow
-                          key={g}
-                          checked={filters.stateGroup.includes(g)}
-                          onToggle={() => store.toggleFilter('stateGroup', g)}
-                          label={STATE_GROUP_LABELS[g]}
-                          icon={<StateGroupIcon stateGroup={g} size={12} />}
-                        />
-                      ))}
-                    </>
-                  )}
-                  <DropdownHeader>优先级</DropdownHeader>
-                  {PRIORITIES.map((pr) => (
-                    <FilterCheckRow
-                      key={pr}
-                      checked={filters.priority.includes(pr)}
-                      onToggle={() => store.toggleFilter('priority', pr)}
-                      label={PRIORITY_LABELS[pr]}
-                      icon={<PriorityIcon priority={pr} size={12} />}
-                    />
-                  ))}
-                  <DropdownHeader>负责人</DropdownHeader>
-                  {data.members.map((m) => (
-                    <FilterCheckRow
-                      key={m.id}
-                      checked={filters.assigneeIds.includes(m.id)}
-                      onToggle={() => store.toggleFilter('assigneeIds', m.id)}
-                      label={m.name}
-                      icon={<Avatar name={m.name} color={m.avatarColor} size={16} />}
-                    />
-                  ))}
-                  {/* 无标签数据时隐藏该筛选段 */}
-                  {data.labels.length > 0 && (
-                    <>
-                      <DropdownHeader>标签</DropdownHeader>
-                      {data.labels.map((lb) => (
-                        <FilterCheckRow
-                          key={lb.id}
-                          checked={filters.labelIds.includes(lb.id)}
-                          onToggle={() => store.toggleFilter('labelIds', lb.id)}
-                          label={lb.name}
-                          icon={<LabelDot label={lb} />}
-                        />
-                      ))}
-                    </>
-                  )}
-                  {source.presentation?.filterContent}
-                </div>
-                {filterCount > 0 && (
-                  <>
-                    <div className="my-menu-divider" />
-                    <DropdownItem onClick={() => store.clearFilters()}>清除筛选</DropdownItem>
-                  </>
-                )}
-              </>
+              <FacetFilterBody
+                facets={filterFacets}
+                keywordFilter={source.presentation?.keywordFilter}
+                filterCount={filterCount}
+                onClearAll={() => store.clearFilters()}
+              />
             )}
           </Dropdown>
           {groupBy === 'cycle' && source.kind === 'native' && (
@@ -1826,37 +2282,39 @@ function WorkItemsPageInner(): JSX.Element {
               </Button>
             </Tooltip>
           )}
-          {/* 保存视图：保留原有位置与完整文字标签，统一全站文案为「保存视图」 */}
+          {/* 保存视图：仅在支持视图保存的作用域展示，统一全站文案为「保存视图」 */}
+          {!source.presentation?.hideSaveView && (
+            <Dropdown
+              width={230}
+              align="right"
+              trigger={({ toggle, open }) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={open}
+                  onClick={toggle}
+                  disabled={!source.capabilities.saveView}
+                  title={!source.capabilities.saveView ? '当前范围或分组不支持保存视图' : undefined}
+                >
+                  <Bookmark size={13} />
+                  保存视图
+                </Button>
+              )}
+            >
+              {(close) => (
+                <SaveViewBody
+                  suggestedName={suggestedViewName}
+                  onSave={(name) => {
+                    store.saveView(name, filters, groupBy)
+                    close()
+                  }}
+                />
+              )}
+            </Dropdown>
+          )}
+          {/* 结构化显示设置浮层：按当前布局能力展示真实生效的分组/排序/开关 */}
           <Dropdown
-            width={230}
-            align="right"
-            trigger={({ toggle, open }) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-expanded={open}
-                onClick={toggle}
-                disabled={!source.capabilities.saveView}
-                title={!source.capabilities.saveView ? '当前范围或分组不支持保存视图' : undefined}
-              >
-                <Bookmark size={13} />
-                保存视图
-              </Button>
-            )}
-          >
-            {(close) => (
-              <SaveViewBody
-                suggestedName={suggestedViewName}
-                onSave={(name) => {
-                  store.saveView(name, filters, groupBy)
-                  close()
-                }}
-              />
-            )}
-          </Dropdown>
-          {/* Display 下拉：保留原有 布局/分组/排序/显示 四段 */}
-          <Dropdown
-            width={210}
+            width={268}
             align="right"
             trigger={({ toggle, open }) => (
               <Button variant="ghost" size="sm" aria-expanded={open} onClick={toggle}>
@@ -1866,52 +2324,22 @@ function WorkItemsPageInner(): JSX.Element {
             )}
           >
             {() => (
-              <>
-                <DropdownHeader>布局</DropdownHeader>
-                {LAYOUTS.map((l) => (
-                  <DropdownItem
-                    key={l.id}
-                    selected={layout === l.id}
-                    onClick={() => store.setLayout(l.id)}
-                  >
-                    {l.label}
-                  </DropdownItem>
-                ))}
-                <DropdownHeader>分组</DropdownHeader>
-                {/* 无标签数据时不提供标签分组维度 */}
-                {GROUP_BY_OPTIONS.filter((o) => (o.id !== 'labels' || data.labels.length > 0) && (workItemsView !== 'iterations' || o.id === 'cycle')).map((o) => (
-                  <DropdownItem
-                    key={o.id}
-                    selected={groupBy === o.id}
-                    onClick={() => store.setGroupBy(o.id)}
-                  >
-                    {o.id === 'cycle' && source.presentation?.cycleMode === 'version' ? '版本' : o.id === 'package' && source.kind === 'collaboration' ? '专项' : o.label}
-                  </DropdownItem>
-                ))}
-                <DropdownHeader>排序</DropdownHeader>
-                {ORDER_BY_OPTIONS.map((o) => (
-                  <DropdownItem
-                    key={o.id}
-                    selected={orderBy === o.id}
-                    onClick={() => store.setOrderBy(o.id)}
-                  >
-                    {o.label}
-                  </DropdownItem>
-                ))}
-                <DropdownHeader>显示</DropdownHeader>
-                <DropdownItem
-                  selected={display.showEmptyGroups}
-                  onClick={() => store.setDisplay({ showEmptyGroups: !display.showEmptyGroups })}
-                >
-                  显示空分组
-                </DropdownItem>
-                <DropdownItem
-                  selected={display.showSubIssues}
-                  onClick={() => store.setDisplay({ showSubIssues: !display.showSubIssues })}
-                >
-                  显示子工作项
-                </DropdownItem>
-              </>
+              <DisplaySettingsBody
+                layout={layout}
+                groupBy={groupBy}
+                orderBy={orderBy}
+                display={display}
+                groupOptions={groupOptions}
+                defaultGroupBy={defaultGroupBy}
+                onGroupByChange={(value) => store.setGroupBy(value)}
+                onOrderByChange={(value) => store.setOrderBy(value)}
+                onDisplayChange={(patch) => store.setDisplay(patch)}
+                onReset={() => {
+                  store.setGroupBy(defaultGroupBy)
+                  store.setOrderBy('priority')
+                  store.setDisplay({ showEmptyGroups: false, showSubIssues: true })
+                }}
+              />
             )}
           </Dropdown>
           <span className="my-toolbar-divider hidden lg:block" aria-hidden="true" />
@@ -1927,6 +2355,8 @@ function WorkItemsPageInner(): JSX.Element {
           </Button>
         </div>
       </PageHeader>
+      {source.presentation?.subHeader}
+      <ActiveFiltersBar chips={activeFilterChips} onClearAll={() => store.clearFilters()} />
       {cycleOverview}
       {/* 布局主体：大布局视图切换使用 125ms 零位移轻叠化，筛选/页签保持零延迟直出 */}
       <div key={layout} className="my-subview-stage flex min-h-0 flex-1 flex-col bg-my-surface-1">{body}</div>
