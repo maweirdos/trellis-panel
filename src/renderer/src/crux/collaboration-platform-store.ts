@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CruxRuntimeKind, CruxSnapshot, CruxTask, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgentAvatarId, CruxRuntimeKind, CruxSnapshot, CruxTask, CruxWorkingDirectoryMode } from '@shared/crux'
 
 export type IsolationMode = 'worktree' | 'in_place'
 export type AgentVisibility = 'space' | 'personal'
@@ -304,6 +304,7 @@ export interface AgentMarketTemplate {
   id: string
   name: string
   category: string
+  avatarId: CruxAgentAvatarId
   description: string
   runtimeKind: CruxRuntimeKind
   workingDirectory: CruxWorkingDirectoryMode
@@ -317,6 +318,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     id: 'tpl-fullstack-dev',
     name: '研发实现工程师',
     category: '软件研发',
+    avatarId: 'engineering',
     description: '承接功能开发与缺陷修复，阅读任务上下文后给出改动、自检与验证结论。',
     runtimeKind: 'codex',
     workingDirectory: 'repo',
@@ -336,6 +338,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     id: 'tpl-code-reviewer',
     name: '代码审查专家',
     category: '质量保障',
+    avatarId: 'quality',
     description: '专注审查代码 diff、类型安全、边界条件与回归风险，输出结构化评审意见。',
     runtimeKind: 'claude-code',
     workingDirectory: 'repo',
@@ -354,6 +357,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     id: 'tpl-product-analyst',
     name: '产品需求分析师',
     category: '产品规划',
+    avatarId: 'research',
     description: '将模糊想法整理为结构化需求说明、验收标准与可拆分的子任务清单。',
     runtimeKind: 'claude-code',
     workingDirectory: 'temp',
@@ -372,6 +376,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     id: 'tpl-qa-verifier',
     name: '测试验收专家',
     category: '测试验证',
+    avatarId: 'operations',
     description: '根据需求与改动设计测试用例、执行回归核验并整理提测/验收证据。',
     runtimeKind: 'codex',
     workingDirectory: 'repo',
@@ -389,6 +394,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     id: 'tpl-doc-writer',
     name: '协作摘要与文档助手',
     category: '文档协作',
+    avatarId: 'documentation',
     description: '汇总任务讨论、执行进展与交付记录，整理面向团队同步的清晰简报。',
     runtimeKind: 'claude-code',
     workingDirectory: 'temp',

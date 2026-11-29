@@ -1,0 +1,646 @@
+/* ==================== 能力市场（全出血主从分栏 + 空间装配可视化 + 容器查询网格） ==================== */
+
+.collab-market-shell {
+  container: collab-market-shell / inline-size;
+  --market-inspector-w: 420px;
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) 0px;
+  overflow: hidden;
+  background: var(--my-bg-canvas);
+  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-out);
+}
+.collab-market-shell[data-inspector-open='true'] {
+  grid-template-columns: minmax(0, 1fr) var(--market-inspector-w);
+}
+.collab-market-shell[data-inspector-expanded='true'] {
+  --market-inspector-w: 520px;
+}
+
+.collab-market-canvas {
+  container: collab-market / inline-size;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--my-bg-canvas);
+}
+
+.collab-market-topbar {
+  display: flex;
+  flex-shrink: 0;
+  min-height: var(--my-workspace-header-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  padding: var(--my-space-6) var(--my-space-24);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.collab-market-scroll {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: var(--my-space-20) var(--my-space-24) var(--my-space-48);
+}
+
+.collab-market-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-20);
+  width: 100%;
+  max-width: var(--my-page-content-width);
+  margin-inline: auto;
+}
+
+/* 空间能力装配流水线总览条（三层递进可视化：Agent 岗位 → 技能手册 → MCP 连接器） */
+.collab-market-pipeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--my-space-8);
+}
+
+.collab-market-pipeline-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--my-txt-icon-tertiary);
+  opacity: 0.65;
+}
+
+.collab-market-stage-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  padding: var(--my-space-12) var(--my-space-14);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim);
+  text-align: left;
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-stage-card:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-panel-header);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+}
+.collab-market-stage-card:active {
+  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  transition-duration: var(--my-dur-micro);
+}
+.collab-market-stage-card[aria-pressed='true'] {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
+}
+
+.collab-market-stage-icon {
+  display: grid;
+  width: var(--my-space-28);
+  height: var(--my-space-28);
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-icon-secondary);
+}
+.collab-market-stage-card[aria-pressed='true'] .collab-market-stage-icon {
+  color: var(--my-txt-icon-primary);
+}
+
+/* 离散分段进度条：每一格对应真实市场条目，直观表达当前空间装配覆盖度 */
+.collab-market-segment-track {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-3);
+  width: 100%;
+  height: var(--my-space-5);
+}
+.collab-market-segment-bar {
+  flex: 1 1 0;
+  height: 100%;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+  transition: background-color var(--my-motion-normal) var(--my-ease-out);
+}
+.collab-market-segment-bar[data-filled='true'] {
+  background: var(--my-bg-success-primary);
+}
+
+/* 筛选条与领域标签 */
+.collab-market-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+}
+.collab-market-domain-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  overflow-x: auto;
+  scrollbar-gutter: auto;
+  padding-block: var(--my-space-2);
+}
+.collab-market-domain-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-26);
+  padding: 0 var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-domain-pill:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+.collab-market-domain-pill[aria-pressed='true'] {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-navigation-selected);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+/* 容器查询自适应卡片网格 */
+.collab-market-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--my-space-12);
+}
+@container collab-market (min-width: 580px) {
+  .collab-market-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container collab-market (min-width: 980px) {
+  .collab-market-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* 市场项目卡片：语义无嵌套按钮（拉伸主选择按钮 + 同级悬停快捷动作） */
+.collab-market-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  padding: var(--my-space-14) var(--my-space-14) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  overflow: hidden;
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-card:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-panel-header);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
+}
+.collab-market-card[data-selected='true'] {
+  border-color: var(--my-border-strong-1);
+  background: color-mix(in oklab, var(--my-txt-primary) 3%, var(--my-bg-panel));
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200), 0 0 0 1px var(--my-border-subtle-1);
+}
+[data-my-theme='dark'] .collab-market-card[data-selected='true'],
+.dark .collab-market-card[data-selected='true'] {
+  background: var(--my-bg-elevated);
+}
+.collab-market-card:has(.collab-market-card-trigger:active) {
+  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  transition-duration: var(--my-dur-micro);
+}
+.collab-market-card:has(.collab-market-card-trigger:focus-visible) {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.collab-market-card-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  cursor: pointer;
+}
+.collab-market-card-trigger:focus-visible {
+  outline: none;
+}
+
+.collab-market-card-head {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--my-space-12);
+}
+
+.collab-market-icon-tile {
+  display: grid;
+  width: var(--my-space-40);
+  height: var(--my-space-40);
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-icon-primary);
+}
+.collab-market-icon-tile[data-shape='round'] {
+  border-radius: var(--my-radius-full);
+}
+.collab-market-icon-tile[data-brand-plate='true'] {
+  background: var(--my-bg-brand-plate);
+  color: var(--my-txt-on-brand-plate);
+  border: 1px solid var(--my-border-brand-plate);
+}
+
+.collab-market-card-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: calc(var(--my-text-item-description) * var(--my-line-ui) * 2);
+}
+
+.collab-market-card-footer {
+  position: relative;
+  display: flex;
+  min-height: calc(var(--my-control-height-sm) + var(--my-space-8));
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.collab-market-card-actions {
+  position: absolute;
+  top: var(--my-space-8);
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding-left: var(--my-space-28);
+  background: linear-gradient(90deg, transparent, var(--my-bg-panel) 28%, var(--my-bg-panel));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-card:hover .collab-market-card-actions {
+  background: linear-gradient(90deg, transparent, var(--my-bg-panel-header) 28%, var(--my-bg-panel-header));
+  opacity: 1;
+  pointer-events: auto;
+}
+.collab-market-card[data-selected='true'] .collab-market-card-actions {
+  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--my-txt-primary) 3%, var(--my-bg-panel)) 28%, color-mix(in oklab, var(--my-txt-primary) 3%, var(--my-bg-panel)));
+}
+[data-my-theme='dark'] .collab-market-card[data-selected='true'] .collab-market-card-actions,
+.dark .collab-market-card[data-selected='true'] .collab-market-card-actions {
+  background: linear-gradient(90deg, transparent, var(--my-bg-elevated) 28%, var(--my-bg-elevated));
+}
+.collab-market-card:has(.collab-market-card-actions :focus-visible) .collab-market-card-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.collab-market-status-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+}
+
+.collab-market-step-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+}
+.collab-market-step-dot {
+  width: var(--my-space-5);
+  height: var(--my-space-5);
+  border-radius: var(--my-radius-full);
+  background: var(--my-border-strong-1);
+}
+.collab-market-step-dot[data-active='true'] {
+  background: var(--my-bg-success-primary);
+}
+
+/* 紧凑清单模式 */
+.collab-market-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  overflow: hidden;
+}
+.collab-market-list-row {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: var(--my-space-56);
+  align-items: center;
+  gap: var(--my-space-12);
+  padding: var(--my-space-10) var(--my-space-14);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: transparent;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-list-row:last-child {
+  border-bottom: 0;
+}
+.collab-market-list-row:hover {
+  background: var(--my-bg-navigation-hover);
+}
+.collab-market-list-row[data-selected='true'] {
+  background: var(--my-bg-layer-2-selected);
+}
+.collab-market-list-row:has(.collab-market-card-trigger:focus-visible) {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+/* 右侧可视化配置抽屉（常驻 CSS Grid 轨道推拉，零内容挤压） */
+.collab-market-inspector-slot {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border-left: 1px solid transparent;
+  background: var(--my-bg-sidebar);
+  transition: border-color var(--my-motion-normal) var(--my-ease-out);
+}
+.collab-market-shell[data-inspector-open='true'] .collab-market-inspector-slot {
+  border-left-color: var(--my-border-subtle);
+}
+.collab-market-inspector-inner {
+  display: flex;
+  flex-direction: column;
+  width: var(--market-inspector-w);
+  height: 100%;
+  min-height: 0;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-shell[data-inspector-open='true'] .collab-market-inspector-inner {
+  opacity: 1;
+}
+
+.collab-market-inspector-header {
+  display: flex;
+  flex-shrink: 0;
+  min-height: var(--my-workspace-header-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: 0 var(--my-space-14) 0 var(--my-space-16);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-sidebar);
+}
+
+.collab-market-inspector-stage {
+  animation: my-command-preview-focus 130ms var(--my-ease-out) backwards;
+}
+
+.collab-market-inspector-footer {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-12) var(--my-space-16);
+  border-top: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+}
+
+/* 详情内执行架构 / MCP 连接拓扑可视化图 */
+.collab-market-topology {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+}
+.collab-market-topology[data-cols='2'] {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.collab-market-topo-node {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: var(--my-space-8) var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  text-align: center;
+}
+.collab-market-topo-edge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-2);
+  color: var(--my-txt-icon-tertiary);
+}
+.collab-market-topo-line {
+  width: var(--my-space-20);
+  height: var(--my-space-1);
+  background: var(--my-border-strong-1);
+}
+
+/* 可视化工作流 / 检查步骤时间线（替代生硬的原始 pre 块） */
+.collab-market-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+}
+.collab-market-step-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--my-space-24) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--my-space-10);
+}
+.collab-market-step-item:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: var(--my-space-24);
+  bottom: calc(var(--my-space-8) * -1);
+  left: calc(var(--my-space-12) - 0.5px);
+  width: 1px;
+  background: var(--my-border-subtle);
+}
+.collab-market-step-badge {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+  place-items: center;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 快捷指令可交互预览芯片 */
+.collab-market-quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-height: var(--my-space-28);
+  padding: var(--my-space-4) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-quick-chip:hover {
+  border-color: var(--my-border-strong);
+  color: var(--my-txt-primary);
+}
+.collab-market-quick-chip[aria-pressed='true'] {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+/* 详情内 Agent 绑定 / MCP 挂载交互行 */
+.collab-market-mount-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-8) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-market-mount-row:hover {
+  border-color: var(--my-border-strong);
+}
+.collab-market-mount-row[data-mounted='true'] {
+  border-color: var(--my-border-success-subtle);
+  background: var(--my-bg-panel);
+}
+
+/* 窄容器自适应：保持流水线紧凑 3 列横排不浪费首屏高度，仅极窄时堆叠 */
+@container collab-market (max-width: 680px) {
+  .collab-market-topbar {
+    padding-inline: var(--my-space-16);
+  }
+  .collab-market-scroll {
+    padding: var(--my-space-16) var(--my-space-16) var(--my-space-32);
+  }
+  .collab-market-pipeline {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--my-space-8);
+  }
+  .collab-market-pipeline-arrow,
+  .collab-market-stage-subtitle {
+    display: none;
+  }
+  .collab-market-stage-card {
+    padding: var(--my-space-10) var(--my-space-12);
+    gap: var(--my-space-8);
+  }
+}
+
+@container collab-market (max-width: 440px) {
+  .collab-market-pipeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container collab-market-shell (max-width: 860px) {
+  .collab-market-shell,
+  .collab-market-shell[data-inspector-open='true'],
+  .collab-market-shell[data-inspector-expanded='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 0px;
+  }
+  .collab-market-shell[data-inspector-open='true'],
+  .collab-market-shell[data-inspector-expanded='true'] {
+    grid-template-rows: minmax(0, 1fr) minmax(280px, 56%);
+  }
+  .collab-market-inspector-slot {
+    border-left: 0;
+    border-top: 1px solid var(--my-border-subtle);
+  }
+  .collab-market-inspector-inner {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collab-market-shell,
+  .collab-market-inspector-inner,
+  .collab-market-stage-card,
+  .collab-market-card,
+  .collab-market-card-actions,
+  .collab-market-list-row,
+  .collab-market-segment-bar,
+  .collab-market-quick-chip,
+  .collab-market-mount-row,
+  .collab-market-inspector-stage {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
