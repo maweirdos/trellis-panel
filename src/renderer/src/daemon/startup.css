@@ -22,22 +22,26 @@
   flex-shrink: 0;
   justify-content: flex-end;
   height: var(--my-shell-chrome-size);
-  background: var(--my-bg-shell);
+  background: transparent;
 }
 
 .my-startup-window-controls { display: flex; height: 100%; }
 .my-startup-window-controls button {
   display: grid;
   place-items: center;
-  width: var(--my-space-48);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-lg);
+  width: var(--my-space-44);
+  color: var(--my-txt-icon-secondary);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
 }
 .my-startup-window-controls button:hover:not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
 }
 .my-startup-window-controls button:active:not(:disabled) { background: var(--my-bg-layer-transparent-active); }
+.my-startup-window-controls button.my-startup-window-close:hover:not(:disabled) {
+  background: var(--my-bg-danger-primary);
+  color: var(--my-txt-on-color);
+}
 .my-startup-window-controls button:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: calc(-1 * var(--my-space-2)); }
 .my-startup-window-controls button:disabled { opacity: .4; }
 
@@ -95,7 +99,7 @@
 }
 .my-startup-wordmark {
   display: flex;
-  margin: var(--my-space-20) 0 0;
+  margin: var(--my-space-14) 0 0;
 }
 
 .my-startup-recovery {
@@ -203,5 +207,6 @@
 @keyframes my-startup-appear { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .my-startup-overlay { transition: none; }
+  .my-startup-window-controls button { transition: none; }
   .my-startup-window .my-control:active:not(:disabled) { transform: none; }
 }

@@ -1,6 +1,6 @@
 // 应用级外壳状态。路由唯一事实是主 store 的 useApp.page，这里只管
 // 视图偏好（布局/分组/排序/筛选）、弹层（peek/命令面板/新建）与数据镜像。
-import { create } from 'zustand'
+import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { api } from '../api'
 import { rememberVisit } from './personal-history'
 import { useApp, type Page } from '../store'
@@ -143,7 +143,10 @@ function currentDataset(): ReturnType<typeof deriveDataset> {
   return deriveDataset(useApp.getState().snapshot)
 }
 
-export const useMy = create<MyStore>()((set, get) => ({
+type UseMyStore = UseBoundStore<StoreApi<MyStore>>
+const HMR_MY_STORE_KEY = '__trellis_useMy_hmr_store__'
+
+const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   taskConversationTarget: null,
   setTaskConversationTarget: (taskConversationTarget) => set({ taskConversationTarget }),
   chatWorkdirMode: prefs.chatWorkdirMode === 'directory' ? 'directory' : 'default',
@@ -399,6 +402,15 @@ export const useMy = create<MyStore>()((set, get) => ({
     }
   }
 }))
+
+function resolveMyStore(): UseMyStore {
+  if (!import.meta.hot) return createMyStore()
+  const host = globalThis as typeof globalThis & { [HMR_MY_STORE_KEY]?: UseMyStore }
+  host[HMR_MY_STORE_KEY] ??= createMyStore()
+  return host[HMR_MY_STORE_KEY]
+}
+
+export const useMy: UseMyStore = resolveMyStore()
 
 /* ------- 派生工具 ------- */
 

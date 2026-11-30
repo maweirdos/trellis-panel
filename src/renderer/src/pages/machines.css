@@ -530,6 +530,13 @@
   color: var(--my-txt-secondary);
 }
 
+.mc-daemon-banner-error {
+  margin-top: var(--my-space-4);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-danger-primary);
+  word-break: break-word;
+}
+
 /* 冲突提示带 */
 .mc-sub-band {
   display: flex;
@@ -547,6 +554,11 @@
 .mc-sub-band.is-notice {
   background: var(--my-bg-warning-subtle);
   color: var(--my-txt-warning-primary);
+}
+
+.mc-sub-band.is-error {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
 }
 
 .mc-rack-tools {

@@ -308,6 +308,15 @@ function isDaemonOutdatedMessage(message: string | undefined): boolean {
   return /daemon build is outdated|unverified|--trellis-role=control|daemon.*outdated/i.test(message)
 }
 
+function formatDaemonActionError(raw: string): string {
+  const text = raw.trim()
+  if (!text) return '守护进程未返回有效结果，请查看后台服务日志。'
+  if (/changed while hashing|changed during build verification|changed during owner startup|ENOENT.*daemon-host/i.test(text)) {
+    return `后台构建产物正在写入或变动，请等构建完成后再点重启。（${text}）`
+  }
+  return text
+}
+
 function classifyDriverModelSource(
   model: { id: string; displayName: string; providerId?: string; group?: string },
   fallbackLabel: string,
@@ -434,6 +443,7 @@ export function MachineRuntimeConsole({
   const [agents, setAgents] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
   const [daemon, setDaemon] = useState<DaemonSummary | null>(null)
   const [daemonBusy, setDaemonBusy] = useState(false)
+  const [daemonError, setDaemonError] = useState<string | null>(null)
   const [connections, setConnections] = useState<DesktopTeamConnection[]>([])
   const [checkingConnId, setCheckingConnId] = useState<string | null>(null)
   const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null)
@@ -1016,14 +1026,20 @@ export function MachineRuntimeConsole({
       if (!ok) return
     }
     setDaemonBusy(true)
+    setDaemonError(null)
     try {
       const reply = action === 'start'
         ? await api.daemon.start()
         : action === 'stop'
           ? await api.daemon.stop()
           : await api.daemon.restart()
-      if (reply && typeof reply === 'object' && 'ok' in reply && !reply.ok) {
-        pushToast({ kind: 'error', title: '守护进程操作失败', body: String((reply as { error?: string }).error ?? '请查看后台服务日志') })
+      const failed = !reply || typeof reply !== 'object' || ('ok' in reply && !reply.ok)
+      if (failed) {
+        const message = formatDaemonActionError(
+          reply && typeof reply === 'object' && 'error' in reply ? String(reply.error ?? '') : ''
+        )
+        if (liveRef.current) setDaemonError(message)
+        pushToast({ kind: 'error', title: '守护进程操作失败', body: message })
       } else {
         setRowError({})
         pushToast({
@@ -1039,8 +1055,12 @@ export function MachineRuntimeConsole({
           }
         }
       }
-      await loadInfrastructure()
+    } catch (error) {
+      const message = formatDaemonActionError(error instanceof Error ? error.message : String(error))
+      if (liveRef.current) setDaemonError(message)
+      pushToast({ kind: 'error', title: '守护进程操作失败', body: message })
     } finally {
+      await loadInfrastructure().catch(() => undefined)
       if (liveRef.current) setDaemonBusy(false)
     }
   }
@@ -2117,6 +2137,9 @@ export function MachineRuntimeConsole({
                     应用构建已变化，当前常驻进程仍运行旧版本，导致测速与最新多源模型识别受限。
                     {(daemon?.activeJobs ?? 0) > 0 ? ` 当前有 ${daemon?.activeJobs} 个运行中任务，重启前将再次确认。` : ''}
                   </div>
+                  {daemonError && (
+                    <div role="alert" className="mc-daemon-banner-error">操作未完成：{daemonError}</div>
+                  )}
                 </div>
               </div>
               <Button size="sm" variant="primary" disabled={daemonBusy} onClick={() => void handleDaemonAction('restart')}>
@@ -2135,12 +2158,22 @@ export function MachineRuntimeConsole({
                 <div className="min-w-0">
                   <div className="mc-daemon-banner-title">本机后台守护进程已停止</div>
                   <div className="mc-daemon-banner-desc">启动后台服务后即可正常探测引擎连接、读取实时模型目录并调度本机任务。</div>
+                  {daemonError && (
+                    <div role="alert" className="mc-daemon-banner-error">操作未完成：{daemonError}</div>
+                  )}
                 </div>
               </div>
               <Button size="sm" variant="primary" disabled={daemonBusy} onClick={() => void handleDaemonAction('start')}>
                 {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
                 立即启动
               </Button>
+            </div>
+          )}
+
+          {daemonError && !daemonNeedsRestart && !(daemon && !daemon.running) && (
+            <div role="alert" className="mc-sub-band is-error">
+              <span>后台服务操作未完成：{daemonError}</span>
+              <Button size="sm" variant="ghost" onClick={() => setDaemonError(null)}>知道了</Button>
             </div>
           )}
 

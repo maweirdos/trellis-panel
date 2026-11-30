@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, X } from 'lucide-react'
-import { useApp } from '../store'
+import { normalizeSettings, useApp } from '../store'
 import { useMy } from '../my/store'
 import { api, hasIpc } from '../api'
 import { Button, EmptyState, Switch } from '../my/ui'
@@ -31,21 +31,63 @@ export function SettingsPage(): JSX.Element {
     return () => media.removeEventListener('change', update)
   }, [settingsView, previewTheme, setTheme])
   const settings = useApp((s) => s.settings)
+  const [loadingSettings, setLoadingSettings] = useState(false)
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const autoRecoveredRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const reloadSettings = useCallback(async (): Promise<void> => {
+    if (!hasIpc || typeof api?.getSettings !== 'function') return
+    setLoadingSettings(true)
+    setSettingsLoadError(null)
+    try {
+      const loaded = normalizeSettings(await api.getSettings())
+      useApp.setState({ settings: loaded, starting: false })
+    } catch (error) {
+      if (mountedRef.current) setSettingsLoadError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (mountedRef.current) setLoadingSettings(false)
+    }
+  }, [])
+  useEffect(() => {
+    if (settings) {
+      autoRecoveredRef.current = false
+      setSettingsLoadError(null)
+      return
+    }
+    if (!hasIpc || autoRecoveredRef.current) return
+    autoRecoveredRef.current = true
+    void reloadSettings()
+  }, [settings, reloadSettings])
   if (settingsView === 'profile') return <ProfileSettings />
   if (settingsView === 'voice') return <VoiceSettings />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
   if (settingsView === 'storage') return <StorageSettings />
-  // 浏览器预览（?my=1）无 IPC 桥、settings 恒为 null：渲染空态而非在渲染期解引用崩溃（真机 bootstrap 后恒非空）
   if (!settings) return (
     <div className="preferences-page">
-      {settingsView === 'appearance' && <>
+      {!hasIpc && settingsView === 'appearance' && <>
         <PreferenceSection id="preferences-preview-appearance" title="界面显示">
           <ThemePreferences theme={previewTheme} onChange={(next) => { setPreviewTheme(next); if (next !== 'system') setTheme(next) }} />
           <AppearancePreferences />
         </PreferenceSection>
         <EffortFaderPreferences />
       </>}
-      <EmptyState title="设置未加载" description="连接桌面应用后可查看其余设置。" />
+      {hasIpc ? (
+        loadingSettings ? (
+          <EmptyState title="正在加载设置" description="正在从桌面端读取当前配置…" />
+        ) : (
+          <EmptyState
+            title="设置加载失败"
+            description={settingsLoadError ?? '未能读取桌面端配置，请重试。'}
+            action={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
+          />
+        )
+      ) : (
+        <EmptyState title="当前为浏览器预览模式" description="打开桌面应用后可查看和修改其余设置。" />
+      )}
     </div>
   )
   return <SettingsPageBody settings={settings} view={settingsView} />

@@ -1,5 +1,5 @@
 import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Minus, Square, X } from 'lucide-react'
 import type { BootstrapApi, BootstrapSnapshot, DaemonTakeoverDiagnostics, LegacyDaemonInspection, LegacyDaemonStopInput, WorkcopyOwner, WorkcopyRecoveryResult } from '@shared/bootstrap'
 import type { DaemonFailure } from '@shared/daemon'
 import { api, hasIpc } from '../api'
@@ -529,11 +529,11 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
     return <div data-my-theme={theme} className="my-root my-startup-window">
     <div className="my-startup-backdrop" aria-hidden="true" />
     <header className="drag-region my-startup-titlebar">
-      <div className="no-drag my-startup-window-controls">
-        <button disabled={!bridge} aria-label="最小化" onClick={() => void action('minimize')}><span aria-hidden="true">−</span></button>
-        <button disabled={!bridge} aria-label="切换最大化" onClick={() => void action('maximize')}><span aria-hidden="true">□</span></button>
-        <button disabled={!bridge} aria-label="退出桌面" onClick={() => void action('exit')}><span aria-hidden="true">×</span></button>
-      </div>
+      {failed && <div className="no-drag my-startup-window-controls">
+        <button type="button" disabled={!bridge} aria-label="最小化窗口" title="最小化窗口" onClick={() => void action('minimize')}><Minus size={14} aria-hidden="true" /></button>
+        <button type="button" disabled={!bridge} aria-label="切换最大化" title="切换最大化" onClick={() => void action('maximize')}><Square size={12} aria-hidden="true" /></button>
+        <button type="button" disabled={!bridge} aria-label="退出桌面" title="退出桌面" className="my-startup-window-close" onClick={() => void action('exit')}><X size={15} aria-hidden="true" /></button>
+      </div>}
     </header>
     <main className="my-startup-stage">
       {failed ? <section className="my-startup-recovery" aria-labelledby="startup-recovery-title">
