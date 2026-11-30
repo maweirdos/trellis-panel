@@ -40,7 +40,7 @@ import type { GitWorkspaceApi } from '../shared/git-workspace'
 import type { CruxApi } from '../shared/crux'
 import type { CruxWorkApi } from '../shared/crux-work'
 import type { ConversationApi } from '../shared/private-conversations'
-import type { DesignWorkspaceApi } from '../shared/design-workspace'
+import type { DesignWorkspaceApi, DesignWorkspacePushEvent } from '../shared/design-workspace'
 import type { OpenArtifactApi, OpenArtifactPushEvent } from '../shared/open-artifact'
 import { speech } from './speech'
 
@@ -139,6 +139,8 @@ const api = {
   designWorkspace: {
     list: () => ipcRenderer.invoke(ipcInvoke.designWorkspace.list),
     get: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.get, input),
+    thumbnail: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.thumbnail, input),
+    thumbnails: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.thumbnails, input),
     listConversation: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.listConversation, input),
     sync: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.sync, input),
     createConversation: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.createConversation, input),
@@ -148,7 +150,8 @@ const api = {
     respond: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.respond, input),
     adopt: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.adopt, input),
     discard: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.discard, input),
-    export: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.export, input)
+    export: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.export, input),
+    onEvent: (listener) => subscribe<DesignWorkspacePushEvent>(ipcEvent.designWorkspaceEvent, listener)
   } satisfies DesignWorkspaceApi,
   openArtifact: {
     status: () => ipcRenderer.invoke(ipcInvoke.openArtifact.status),
@@ -160,6 +163,8 @@ const api = {
     open: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.open, input),
     rename: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.rename, input),
     remove: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.remove, input),
+    thumbnail: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.thumbnail, input),
+    thumbnails: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.thumbnails, input),
     detectIntent: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.detectIntent, input),
     enableThread: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.enableThread, input),
     threadState: (input) => ipcRenderer.invoke(ipcInvoke.openArtifact.threadState, input),

@@ -1,11 +1,26 @@
+import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
-  parseArtifactsSlashCommand,
+  parseArtifactsSlashCommand as parseRawArtifactsSlashCommand,
   type OpenArtifactIntentInput,
-  type OpenArtifactIntentSuggestion
+  type OpenArtifactIntentSuggestion,
+  type ParsedArtifactsSlashCommand
 } from '../../../shared/open-artifact'
 
-export { parseArtifactsSlashCommand }
+export function parseArtifactsSlashCommand(text: string): ParsedArtifactsSlashCommand | null {
+  const { body, offset } = stripConversationAgentWirePrefix(text)
+  const parsed = parseRawArtifactsSlashCommand(body)
+  if (!parsed || offset === 0) return parsed
+  return {
+    ...parsed,
+    start: parsed.start + offset,
+    end: parsed.end + offset,
+    commandStart: parsed.commandStart + offset,
+    commandEnd: parsed.commandEnd + offset,
+    ...(parsed.subcommandStart !== undefined ? { subcommandStart: parsed.subcommandStart + offset } : {}),
+    ...(parsed.subcommandEnd !== undefined ? { subcommandEnd: parsed.subcommandEnd + offset } : {}),
+  }
+}
 
 interface IntentRule {
   readonly type: string

@@ -1,5 +1,7 @@
+import { EventEmitter } from 'node:events'
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { z } from 'zod'
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import * as dto from '../../../shared/design-workspace'
 import { buildDesignGenerationPrompt, DESIGN_PLACEHOLDER_BASE_REVISION, DESIGN_PLACEHOLDER_DOCUMENT_ID } from '../../../shared/design-generation'
 import type { TimelineEvent } from '../../../shared/types'
@@ -12,23 +14,101 @@ import { buildDesignPrototype } from '../../../shared/design-prototype'
 import { writeRevision } from '../private-conversations/requirement-files'
 import { DesignStorage, defaultFrames, makeSnapshot } from './storage'
 import { assertGenerationCurrent, assertPageHtml, generationEvents, readGeneration } from './source'
+import { DesignThumbnailManager } from './thumbnail'
 import {
   designIntentSchema, designRecordSchema, designRequestSchema, designScanSchema, DesignWorkspaceError,
   type DesignIntent, type DesignOwner, type DesignPorts, type DesignRecord, type DesignRequest, type DesignSnapshot
 } from './types'
 
 type Loaded = { record: DesignRecord; digest: string; owner: DesignOwner; current(): void }
+type CachedDesignSummary = { mtimeMs: number; size: number; creatorId: string; summary: dto.DesignSummary }
+const SUMMARY_INDEX_FILE = 'summary-index.json'
+const SUMMARY_INDEX_VERSION = 1
 const noop = (): void => {}
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 
 export class DesignWorkspace {
   private readonly storage: DesignStorage
+  private readonly events = new EventEmitter()
+  private readonly thumbnailManager: DesignThumbnailManager
+  private readonly summaryCache = new Map<string, CachedDesignSummary>()
+  private summaryIndexLoaded = false
+  private summaryIndexFlushTimer: ReturnType<typeof setTimeout> | null = null
+  private backgroundScanInFlight: Promise<void> | null = null
   private lane: Promise<void> = Promise.resolve()
   private closing = false
   private scanned = new Map<string, { at: number; updatedAt: number }>()
   constructor(private readonly ports: DesignPorts) {
     this.storage = new DesignStorage(ports.directory)
+    this.thumbnailManager = new DesignThumbnailManager({
+      getRootDir: () => this.storage.root(),
+      resolveFirstPage: (documentId, revision) => {
+        try {
+          const snapshot = this.storage.snapshot(documentId, revision)
+          return snapshot.pages[0] ?? null
+        } catch {
+          return null
+        }
+      },
+      onThumbnailReady: ({ documentId, revision, thumbnail }) => {
+        this.emit({ kind: 'thumbnail', documentId, revision, thumbnail })
+      }
+    })
     ports.conversations.setDesignHooks({ prepareSend: (id, input, current) => this.prepareSend(id, input, current), hasConversation: id => this.hasConversation(id) })
+  }
+  onEvent(listener: (event: dto.DesignWorkspacePushEvent) => void): () => void {
+    this.events.on('push', listener)
+    return () => { this.events.off('push', listener) }
+  }
+  private emit(event: dto.DesignWorkspacePushEvent): void {
+    if (!this.closing) this.events.emit('push', event)
+  }
+  private loadSummaryIndexOnce(): void {
+    if (this.summaryIndexLoaded) return
+    this.summaryIndexLoaded = true
+    try {
+      const filePath = join(this.storage.root(), SUMMARY_INDEX_FILE)
+      if (!existsSync(filePath)) return
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { version?: number; entries?: Record<string, CachedDesignSummary> }
+      if (parsed?.version !== SUMMARY_INDEX_VERSION || !parsed.entries || typeof parsed.entries !== 'object') return
+      for (const [id, entry] of Object.entries(parsed.entries)) {
+        if (!entry || typeof entry.mtimeMs !== 'number' || typeof entry.size !== 'number' || typeof entry.creatorId !== 'string') continue
+        const validSummary = dto.designSummarySchema.safeParse(entry.summary)
+        if (validSummary.success && validSummary.data.id === id) {
+          this.summaryCache.set(id, { mtimeMs: entry.mtimeMs, size: entry.size, creatorId: entry.creatorId, summary: validSummary.data })
+        }
+      }
+    } catch {
+      /* 索引损坏时忽略，自动回退原文件读取 */
+    }
+  }
+  private scheduleSummaryIndexFlush(): void {
+    if (this.closing || this.summaryIndexFlushTimer) return
+    this.summaryIndexFlushTimer = setTimeout(() => {
+      this.summaryIndexFlushTimer = null
+      if (this.closing) return
+      try {
+        const root = this.storage.root()
+        const filePath = join(root, SUMMARY_INDEX_FILE)
+        const tmpPath = join(root, `${SUMMARY_INDEX_FILE}.${process.pid}.${Date.now()}.tmp`)
+        const entries: Record<string, CachedDesignSummary> = {}
+        for (const [id, entry] of this.summaryCache.entries()) entries[id] = entry
+        writeFileSync(tmpPath, JSON.stringify({ version: SUMMARY_INDEX_VERSION, entries }), 'utf8')
+        renameSync(tmpPath, filePath)
+      } catch {
+        try { rmSync(join(this.storage.root(), `${SUMMARY_INDEX_FILE}.${process.pid}.tmp`), { force: true }) } catch { /* ignore */ }
+      }
+    }, 400)
+    this.summaryIndexFlushTimer.unref?.()
+  }
+  private updateSummaryCacheForDocument(documentId: string, creatorId: string, summary: dto.DesignSummary): void {
+    try {
+      const stat = statSync(join(this.storage.root(), 'documents', `${documentId}.json`))
+      this.summaryCache.set(documentId, { mtimeMs: stat.mtimeMs, size: stat.size, creatorId, summary })
+      this.scheduleSummaryIndexFlush()
+    } catch {
+      this.summaryCache.delete(documentId)
+    }
   }
   private async serial<T>(action: () => Promise<T>): Promise<T> {
     const previous = this.lane
@@ -40,7 +120,15 @@ export class DesignWorkspace {
       return await action()
     } finally { release() }
   }
-  async dispose(): Promise<void> { this.closing = true; await this.lane }
+  async dispose(): Promise<void> {
+    this.closing = true
+    if (this.summaryIndexFlushTimer) {
+      clearTimeout(this.summaryIndexFlushTimer)
+      this.summaryIndexFlushTimer = null
+    }
+    this.thumbnailManager.dispose()
+    await this.lane
+  }
   private async owner(conversationId: string, writable: boolean, current: () => void): Promise<DesignOwner> {
     current()
     const original = await this.ports.conversations.workspaceAccess(conversationId, writable)
@@ -103,6 +191,38 @@ export class DesignWorkspace {
     const status = await this.sourceStatus(loaded.record, current)
     const value = { ...this.view(loaded.record), ...status }; current(); return value
   }
+  async thumbnail(raw: unknown, current: () => void = noop): Promise<dto.DesignThumbnailResult> {
+    const input = dto.designThumbnailSchema.parse(raw)
+    const loaded = this.managed(input.documentId, current)
+    current()
+    return this.thumbnailManager.getThumbnail(loaded.record.id, loaded.record.currentRevision, Boolean(input.force))
+  }
+  async thumbnails(raw: unknown, current: () => void = noop): Promise<dto.DesignThumbnailsBatchResult> {
+    const input = dto.designThumbnailsBatchSchema.parse(raw)
+    current()
+    this.loadSummaryIndexOnce()
+    const creatorId = this.ports.conversations.creatorIdentity()
+    const root = this.storage.root()
+    const entries: { documentId: string; revision: string }[] = []
+    for (const documentId of input.documentIds) {
+      try {
+        const cached = this.summaryCache.get(documentId)
+        if (cached && cached.creatorId === creatorId) {
+          const stat = statSync(join(root, 'documents', `${documentId}.json`))
+          if (stat.mtimeMs === cached.mtimeMs && stat.size === cached.size) {
+            entries.push({ documentId, revision: cached.summary.revision })
+            continue
+          }
+        }
+        const loaded = this.managed(documentId, current)
+        entries.push({ documentId: loaded.record.id, revision: loaded.record.currentRevision })
+      } catch {
+        /* 跳过不可读或不属于当前创建者的设计 ID */
+      }
+    }
+    current()
+    return { items: this.thumbnailManager.getThumbnailsBatch(entries, input.captureMissing !== false) }
+  }
   /** Read verified saved cards without waiting for native history synchronization. */
   async listConversation(raw: unknown, current: () => void = noop): Promise<dto.DesignConversationSummary[]> {
     const input = dto.designSyncSchema.parse(raw), owner = await this.owner(input.conversationId, false, current)
@@ -119,35 +239,95 @@ export class DesignWorkspace {
     current(); owner.assertCurrent()
     return result
   }
-  async list(current: () => void = noop): Promise<dto.DesignLibrary> {
-    current()
-    const conversations = await this.ports.conversations.list({ archive: 'active' })
-    current()
-    let incomplete = false
-    const related = new Set<string>()
-    for (const id of this.storage.ids('documents')) {
-      try { const row = this.storage.read(`documents/${id}.json`, designRecordSchema); if (row?.value.creatorId === this.ports.conversations.creatorIdentity()) related.add(row.value.conversationId) }
-      catch (error) { current(); if (!recoverableSourceError(error)) throw error; incomplete = true }
-    }
-    // The authorized private catalog is the recovery inventory for completed output.
-    for (const conversation of conversations) {
-      if (conversation.nativeRef?.agentId !== 'pi') continue
-      const previous = this.scanned.get(conversation.id)
-      if (previous && previous.updatedAt === conversation.updatedAt && Date.now() - previous.at < 60_000) continue
-      try { await this.sync({ conversationId: conversation.id }, current, true); this.scanned.set(conversation.id, { at: Date.now(), updatedAt: conversation.updatedAt }) }
-      catch (error) {
-        current()
-        if (error instanceof z.ZodError) throw error
-        if (related.has(conversation.id) || this.hasConversation(conversation.id)) incomplete = true
+  private readCachedSummaryList(current: () => void): { items: dto.DesignSummary[]; incomplete: boolean } {
+    this.loadSummaryIndexOnce()
+    const creatorId = this.ports.conversations.creatorIdentity()
+    const root = this.storage.root()
+    const ids = this.storage.ids('documents')
+    const idSet = new Set(ids)
+    let indexDirty = false
+    for (const cachedId of this.summaryCache.keys()) {
+      if (!idSet.has(cachedId)) {
+        this.summaryCache.delete(cachedId)
+        indexDirty = true
       }
     }
+    let incomplete = false
     const result: dto.DesignSummary[] = []
-    for (const id of this.storage.ids('documents')) {
-      try { const loaded = this.managed(id, current); result.push({ ...this.summary(loaded.record), ...await this.sourceStatus(loaded.record, current) }); current() }
-      catch (error) { current(); if (!recoverableSourceError(error)) throw error; incomplete = true }
+    for (const id of ids) {
+      current()
+      const docPath = join(root, 'documents', `${id}.json`)
+      try {
+        const stat = statSync(docPath)
+        const cached = this.summaryCache.get(id)
+        if (cached && cached.creatorId === creatorId && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          result.push(cached.summary)
+          continue
+        }
+        const loaded = this.managed(id, current)
+        const summary = this.summary(loaded.record)
+        this.summaryCache.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, creatorId, summary })
+        indexDirty = true
+        result.push(summary)
+      } catch (error) {
+        current()
+        if (!recoverableSourceError(error)) throw error
+        incomplete = true
+      }
     }
+    if (indexDirty) this.scheduleSummaryIndexFlush()
+    return {
+      items: result.sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)),
+      incomplete
+    }
+  }
+  private scheduleBackgroundScan(): void {
+    if (this.closing || this.backgroundScanInFlight) return
+    this.backgroundScanInFlight = (async () => {
+      try {
+        const conversations = await this.ports.conversations.list({ archive: 'active' })
+        if (this.closing) return
+        const beforeSignature = Array.from(this.summaryCache.entries())
+          .map(([id, entry]) => `${id}:${entry.summary.revision}:${entry.summary.updatedAt}`)
+          .sort()
+          .join('|')
+        let syncedAny = false
+        for (const conversation of conversations) {
+          if (this.closing) return
+          if (conversation.nativeRef?.agentId !== 'pi') continue
+          const previous = this.scanned.get(conversation.id)
+          if (previous && previous.updatedAt === conversation.updatedAt && Date.now() - previous.at < 60_000) continue
+          try {
+            await this.sync({ conversationId: conversation.id }, noop, true)
+            this.scanned.set(conversation.id, { at: Date.now(), updatedAt: conversation.updatedAt })
+            syncedAny = true
+          } catch {
+            /* 单个会话同步异常不阻塞其余会话扫描 */
+          }
+        }
+        if (this.closing || !syncedAny) return
+        const fresh = this.readCachedSummaryList(noop)
+        const afterSignature = fresh.items
+          .map((item) => `${item.id}:${item.revision}:${item.updatedAt}`)
+          .sort()
+          .join('|')
+        if (afterSignature !== beforeSignature) {
+          this.emit({ kind: 'changed', reason: 'background-sync' })
+        }
+      } catch {
+        /* 后台增量扫描失败不影响已展示列表 */
+      }
+    })().finally(() => {
+      this.backgroundScanInFlight = null
+    })
+  }
+  async list(current: () => void = noop): Promise<dto.DesignLibrary> {
     current()
-    return { items: result.sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id)), incomplete }
+    const snapshot = this.readCachedSummaryList(current)
+    current()
+    // 后台非阻塞增量检查 Pi 会话，发现新稿件后通过事件静默通知渲染层刷新
+    this.scheduleBackgroundScan()
+    return snapshot
   }
   async sync(raw: unknown, current: () => void = noop, metadataOnly = false): Promise<dto.DesignDocument[]> {
     const input = dto.designTurnSyncSchema.parse(raw)
@@ -219,6 +399,11 @@ export class DesignWorkspace {
             history: [{ revision: snapshot.revision, createdAt: event.ts, reason: 'generated' }], candidates: [], sources: [generated.source], receipts: []
           }
           this.storage.write(path, designRecordSchema, record, null, assertCurrent)
+          this.updateSummaryCacheForDocument(documentId, record.creatorId, dto.designSummarySchema.parse({
+            id: record.id, title: snapshot.title, conversationId: record.conversationId, updatedAt: record.updatedAt, pageCount: snapshot.pages.length, revision: snapshot.revision
+          }))
+          this.thumbnailManager.scheduleCapture(documentId, snapshot.revision, 0)
+          this.emit({ kind: 'changed', reason: 'sync-create' })
           this.bindIntent(owner, documentId, assertCurrent)
           accept(); changed.add(documentId)
           continue
@@ -351,7 +536,13 @@ export class DesignWorkspace {
   private finishCommand(loaded: Loaded, commandId: string, digest: string): dto.DesignDocument {
     loaded.record.receipts.push({ commandId, digest, revision: loaded.record.currentRevision })
     this.persist(loaded)
-    return this.view(loaded.record)
+    const view = this.view(loaded.record)
+    this.updateSummaryCacheForDocument(loaded.record.id, loaded.record.creatorId, dto.designSummarySchema.parse({
+      id: loaded.record.id, title: view.title, conversationId: loaded.record.conversationId, updatedAt: loaded.record.updatedAt, pageCount: view.pageCount, revision: view.revision
+    }))
+    this.thumbnailManager.scheduleCapture(loaded.record.id, loaded.record.currentRevision, 0)
+    this.emit({ kind: 'changed', reason: 'command' })
+    return view
   }
   private async replayCommand(documentId: string, commandId: string, commandDigest: string, current: () => void): Promise<dto.DesignDocument | null> {
     const { record } = this.managed(documentId, current), revision = this.receipt(record, commandId, commandDigest)

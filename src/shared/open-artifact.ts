@@ -155,7 +155,8 @@ export type OpenArtifactRenameInput = z.infer<typeof openArtifactRenameInputSche
 export const openArtifactListInputSchema = z.object({
   type: openArtifactTypeIdSchema.optional(),
   query: z.string().trim().max(200).optional(),
-  cwd: z.string().trim().max(4096).optional()
+  cwd: z.string().trim().max(4096).optional(),
+  ensureDaemon: z.boolean().optional()
 }).strict()
 
 export type OpenArtifactListInput = z.infer<typeof openArtifactListInputSchema>
@@ -269,10 +270,32 @@ export interface OpenArtifactThreadState {
   readonly enabledAt?: number
 }
 
+export interface OpenArtifactThumbnailInput {
+  readonly urlOrId: string
+  readonly force?: boolean
+}
+
+export interface OpenArtifactThumbnailResult {
+  readonly thumbnail: string | null
+  readonly stamp: string | null
+  readonly empty?: boolean
+  readonly pending?: boolean
+}
+
+export interface OpenArtifactThumbnailsBatchInput {
+  readonly ids: readonly string[]
+  readonly captureMissing?: boolean
+}
+
+export interface OpenArtifactThumbnailsBatchResult {
+  readonly items: Readonly<Record<string, OpenArtifactThumbnailResult>>
+}
+
 export type OpenArtifactPushEvent =
   | { readonly kind: 'status'; readonly status: OpenArtifactStatus }
   | { readonly kind: 'open'; readonly target: OpenArtifactViewTarget }
-  | { readonly kind: 'artifact'; readonly change: 'created' | 'updated' | 'removed'; readonly sessionId: string | null; readonly artifact: OpenArtifactViewTarget }
+  | { readonly kind: 'artifact'; readonly change: 'created' | 'updated' | 'removed'; readonly sessionId: string | null; readonly artifact: OpenArtifactViewTarget; readonly reloaded?: boolean }
+  | { readonly kind: 'thumbnail'; readonly artifactId: string; readonly thumbnail: string | null; readonly stamp: string | null; readonly empty?: boolean }
   | {
       readonly kind: 'wake'
       readonly threadId: string
@@ -300,6 +323,8 @@ export interface OpenArtifactApi {
   open(input: { readonly urlOrId: string; readonly threadId?: string }): Promise<OpenArtifactResult<{ readonly artifact: OpenArtifactViewTarget }>>
   rename(input: OpenArtifactRenameInput): Promise<OpenArtifactResult<{ readonly artifact: OpenArtifactSummary }>>
   remove(input: { readonly urlOrId: string }): Promise<OpenArtifactResult<{ readonly removed: true }>>
+  thumbnail(input: OpenArtifactThumbnailInput): Promise<OpenArtifactResult<OpenArtifactThumbnailResult>>
+  thumbnails(input: OpenArtifactThumbnailsBatchInput): Promise<OpenArtifactResult<OpenArtifactThumbnailsBatchResult>>
   detectIntent(input: OpenArtifactIntentInput): Promise<OpenArtifactResult<{ readonly suggestion: OpenArtifactIntentSuggestion | null }>>
   enableThread(input: OpenArtifactThreadEnableInput): Promise<OpenArtifactResult<{ readonly thread: OpenArtifactThreadState; readonly status: OpenArtifactStatus }>>
   threadState(input: { readonly threadId: string }): Promise<OpenArtifactResult<{ readonly thread: OpenArtifactThreadState }>>

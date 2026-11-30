@@ -8,26 +8,122 @@ import type { WorkspaceEntry } from '../conversations/workspace'
 import { useInteractionActive } from '../utils/interaction-scope'
 import { designClient, notifyDesignChanged, requireDesignClient } from './client'
 
+interface DesignLibraryCache {
+  items: DesignSummary[]
+  loaded: boolean
+  updatedAt: number
+}
+
+const designLibraryCache: DesignLibraryCache = {
+  items: [],
+  loaded: false,
+  updatedAt: 0
+}
+
+let inFlightDesignLibrary: Promise<void> | null = null
+
+function sameDesignList(prev: readonly DesignSummary[], next: readonly DesignSummary[]): boolean {
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.title !== b.title ||
+      a.revision !== b.revision ||
+      a.updatedAt !== b.updatedAt ||
+      a.pageCount !== b.pageCount
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/** 在应用首屏空闲窗口或悬停入口时轻量预热设计稿索引（毫秒级本地缓存读取）。 */
+export function preloadDesignLibrary(): Promise<void> {
+  const client = designClient()
+  if (!client) return Promise.resolve()
+  if (designLibraryCache.loaded && Date.now() - designLibraryCache.updatedAt < 5_000) {
+    return Promise.resolve()
+  }
+  if (inFlightDesignLibrary) return inFlightDesignLibrary
+  inFlightDesignLibrary = client
+    .list()
+    .then(conversationValue)
+    .then((result) => {
+      if (!sameDesignList(designLibraryCache.items, result.items)) {
+        designLibraryCache.items = result.items
+      }
+      designLibraryCache.loaded = true
+      designLibraryCache.updatedAt = Date.now()
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      inFlightDesignLibrary = null
+    })
+  return inFlightDesignLibrary
+}
+
 export function useDesignLibrary(enabled: boolean) {
   const active = useInteractionActive(), serial = useRef(0), alive = useRef(false)
-  const [items, setItems] = useState<DesignSummary[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const refresh = useCallback(async (): Promise<void> => {
+  const [items, setItems] = useState<DesignSummary[]>(() => designLibraryCache.items)
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const refresh = useCallback(async (forceBusy = false): Promise<void> => {
     if (!enabled || !active || !designClient()) return
     const ticket = ++serial.current
-    setBusy(true)
-    try { const result = conversationValue(await requireDesignClient().list()); if (alive.current && serial.current === ticket) { setItems(result.items); setError(result.incomplete ? '部分设计暂未同步，请重新读取或打开原会话查看原因' : '') } }
+    if (!designLibraryCache.loaded || forceBusy) setBusy(true)
+    try {
+      const result = conversationValue(await requireDesignClient().list())
+      if (alive.current && serial.current === ticket) {
+        if (!sameDesignList(designLibraryCache.items, result.items)) {
+          designLibraryCache.items = result.items
+        }
+        designLibraryCache.loaded = true
+        designLibraryCache.updatedAt = Date.now()
+        setItems((prev) => (sameDesignList(prev, result.items) ? prev : result.items))
+        setError(result.incomplete ? '部分设计暂未同步，请重新读取或打开原会话查看原因' : '')
+      }
+    }
     catch (cause) { if (alive.current && serial.current === ticket) { setError(conversationError(cause)) } }
     finally { if (alive.current && serial.current === ticket) setBusy(false) }
   }, [enabled, active])
   useEffect(() => {
-    alive.current = true; void refresh()
+    alive.current = true
+    if (designLibraryCache.loaded) {
+      setItems((prev) => (sameDesignList(prev, designLibraryCache.items) ? prev : designLibraryCache.items))
+    }
+    void refresh(false)
     if (!enabled || !active) return () => { alive.current = false; serial.current++ }
-    const changed = (): void => { if (!document.hidden) void refresh() }
-    window.addEventListener('trellis-design-changed', changed); document.addEventListener('visibilitychange', changed)
-    const timer = setInterval(changed, 10_000)
-    return () => { alive.current = false; serial.current++; clearInterval(timer); window.removeEventListener('trellis-design-changed', changed); document.removeEventListener('visibilitychange', changed) }
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined
+    const scheduleRefresh = (): void => {
+      if (document.hidden) return
+      if (debounceTimer) clearTimeout(debounceTimer)
+      debounceTimer = setTimeout(() => { void refresh(false) }, 120)
+    }
+    const onVisibility = (): void => {
+      if (!document.hidden && Date.now() - designLibraryCache.updatedAt > 30_000) {
+        scheduleRefresh()
+      }
+    }
+    window.addEventListener('trellis-design-changed', scheduleRefresh)
+    document.addEventListener('visibilitychange', onVisibility)
+    const client = designClient()
+    const unsubscribe = typeof client?.onEvent === 'function'
+      ? client.onEvent((event) => {
+          if (event.kind === 'changed') scheduleRefresh()
+        })
+      : undefined
+    return () => {
+      alive.current = false
+      serial.current++
+      if (debounceTimer) clearTimeout(debounceTimer)
+      unsubscribe?.()
+      window.removeEventListener('trellis-design-changed', scheduleRefresh)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [refresh, enabled, active])
-  return { items: enabled ? items : [], busy: enabled && busy, error: enabled ? error : '', refresh }
+  return { items: enabled ? items : [], busy: enabled && busy, error: enabled ? error : '', refresh: useCallback(() => refresh(true), [refresh]) }
 }
 
 export function useDesignDocument(documentId: string) {

@@ -22,6 +22,16 @@ const removeSchema = z.object({
   urlOrId: z.string().trim().min(1).max(2048)
 }).strict()
 
+const thumbnailSchema = z.object({
+  urlOrId: z.string().trim().min(1).max(2048),
+  force: z.boolean().optional()
+}).strict()
+
+const thumbnailsBatchSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(200)).max(120),
+  captureMissing: z.boolean().optional()
+}).strict()
+
 const threadStateSchema = z.object({
   threadId: z.string().trim().min(1).max(200)
 }).strict()
@@ -96,6 +106,18 @@ export function registerOpenArtifactIpc(): void {
       await service.removeArtifact(input.urlOrId)
       return { removed: true as const }
     }, '删除 Open Artifact 产物失败'))
+
+  handle(ipcInvoke.openArtifact.thumbnail, (_event, raw) =>
+    wrap(async () => {
+      const input = thumbnailSchema.parse(raw)
+      return service.getArtifactThumbnail(input)
+    }, '获取 Open Artifact 缩略图失败'))
+
+  handle(ipcInvoke.openArtifact.thumbnails, (_event, raw) =>
+    wrap(async () => {
+      const input = thumbnailsBatchSchema.parse(raw)
+      return { items: await service.getArtifactThumbnailsBatch(input.ids, input.captureMissing) }
+    }, '批量获取 Open Artifact 缩略图失败'))
 
   handle(ipcInvoke.openArtifact.detectIntent, (_event, raw) =>
     wrap(async () => {

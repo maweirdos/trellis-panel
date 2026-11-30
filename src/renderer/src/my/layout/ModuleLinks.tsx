@@ -3,6 +3,7 @@ import { Bot, BookOpen, Cloud, FileText, FolderOpen, Hash, MessageSquare, Messag
 import { useApp, type Page } from '../../store'
 import { useMy } from '../store'
 import type { AgentView, KnowledgeView } from '../navigation'
+import { preloadPage } from './page-registry'
 
 export const contextButtonClass = (selected: boolean): string => `my-context-button my-nav-item flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm transition-colors ${selected ? 'is-selected font-medium text-my-primary' : 'text-my-secondary'}`
 
@@ -26,8 +27,8 @@ export function ModuleLinks({ domain, agentView }: {
     if (useMy.getState().knowledgeView !== view) setKnowledgeView(view)
     if (useApp.getState().page !== 'knowledge') setPage('knowledge')
   }
-  const row = (key: string, label: string, selected: boolean, icon: JSX.Element, action: () => void): JSX.Element => (
-    <button key={key} type="button" className={contextButtonClass(selected)} aria-current={selected ? 'page' : undefined} onClick={action}>{icon}{label}</button>
+  const row = (key: string, label: string, selected: boolean, icon: JSX.Element, action: () => void, onIntent?: () => void): JSX.Element => (
+    <button key={key} type="button" className={contextButtonClass(selected)} aria-current={selected ? 'page' : undefined} onMouseEnter={onIntent} onFocus={onIntent} onClick={action}>{icon}{label}</button>
   )
   const route = (target: Page, label: string, icon: JSX.Element): JSX.Element => row(target, label, page === target, icon, () => {
     const app = useApp.getState()
@@ -44,7 +45,7 @@ export function ModuleLinks({ domain, agentView }: {
       </>}
     </> : <>
       {row('team', '空间文档库', page === 'knowledge' && knowledgeView === 'team', <FileText size={16} />, () => knowledge('team'))}
-      {row('personal', '我的文档与产物', page === 'knowledge' && knowledgeView === 'personal', <PanelsTopLeft size={16} />, () => knowledge('personal'))}
+      {row('personal', '我的文档与产物', page === 'knowledge' && knowledgeView === 'personal', <PanelsTopLeft size={16} />, () => knowledge('personal'), () => preloadPage('creations'))}
       {row('company', '企业知识库', page === 'knowledge' && knowledgeView === 'company', <Cloud size={16} />, () => knowledge('company'))}
       {hasProject ? <>
         {row('project', '当前目录资料', page === 'knowledge' && knowledgeView === 'project', <FolderOpen size={16} />, () => knowledge('project'))}

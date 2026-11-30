@@ -15,6 +15,40 @@ export interface OpenArtifactResolvedInfo {
   readonly artifactType?: string
 }
 
+export interface OpenArtifactNativeComment {
+  readonly id: string
+  readonly index: number
+  readonly label: string
+  readonly text: string
+}
+
+export interface OpenArtifactFrameHandle {
+  readonly openRename: () => void
+  readonly reload: () => void
+  readonly openExternal: () => void
+  readonly setCommentMode: (active: boolean) => void
+  readonly markPendingCommentsSent: (threadIds?: readonly string[]) => void
+  readonly fitCanvas: () => void
+  readonly commentMode: boolean
+  readonly openCommentCount: number
+  readonly pendingComments: readonly OpenArtifactNativeComment[]
+  readonly canRename: boolean
+  readonly canOpenExternal: boolean
+  readonly typeLabel: string
+}
+
+export interface OpenArtifactViewportInsets {
+  readonly left: number
+  readonly right: number
+}
+
+export interface OpenArtifactAskSelection {
+  readonly artifactId: string
+  readonly artifactTitle: string
+  readonly editorType: string
+  readonly target: string
+}
+
 export interface OpenArtifactFrameProps {
   readonly artifactId: string
   readonly title: string
@@ -22,17 +56,25 @@ export interface OpenArtifactFrameProps {
   readonly viewUrl: string
   readonly threadId?: string
   readonly showBack?: boolean
+  readonly embeddedInTab?: boolean
   readonly allowRename?: boolean
   readonly onBack?: () => void
   readonly onRenamed?: (nextTitle: string) => void
   readonly onRequestDelete?: () => void
   readonly onResolved?: (info: OpenArtifactResolvedInfo) => void
   readonly onPromptFromPage?: (prompt: string) => void
+  readonly onSelectAskContext?: (selection: OpenArtifactAskSelection) => void
+  readonly onViewportInsetsChange?: (insets: OpenArtifactViewportInsets) => void
   readonly onOpenExternal?: (url: string) => void
+  readonly onActionsChange?: (handle: OpenArtifactFrameHandle | null) => void
 }
 
-function currentScheme(): 'dark' | 'light' {
-  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+function currentHostTheme(): { readonly scheme: 'dark' | 'light'; readonly accent: string } {
+  const dark = document.documentElement.classList.contains('dark')
+  return {
+    scheme: dark ? 'dark' : 'light',
+    accent: dark ? '#d8d8d8' : '#141414'
+  }
 }
 
 function typeShortLabel(typeId?: string): string {
@@ -44,6 +86,21 @@ function isLoopbackHttpUrl(url: string): boolean {
   return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+\//i.test(url)
 }
 
+function isLoopbackOrigin(origin: string): boolean {
+  return /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/i.test(origin)
+}
+
+function buildEmbeddedShellUrl(rawUrl: string, hideShellToolbar: boolean): string {
+  if (!rawUrl || !hideShellToolbar) return rawUrl
+  try {
+    const parsed = new URL(rawUrl)
+    parsed.searchParams.set('toolbar', '0')
+    return parsed.toString()
+  } catch {
+    return rawUrl
+  }
+}
+
 export function OpenArtifactFrame({
   artifactId,
   title,
@@ -51,22 +108,33 @@ export function OpenArtifactFrame({
   viewUrl,
   threadId,
   showBack = false,
+  embeddedInTab = false,
   allowRename = true,
   onBack,
   onRenamed,
   onRequestDelete,
   onResolved,
   onPromptFromPage,
-  onOpenExternal
+  onSelectAskContext,
+  onViewportInsetsChange,
+  onOpenExternal,
+  onActionsChange
 }: OpenArtifactFrameProps): JSX.Element {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const embeddedRef = useRef<EmbeddedArtifact | null>(null)
+  const editorOriginRef = useRef<string>('')
   const onPromptRef = useRef(onPromptFromPage)
   onPromptRef.current = onPromptFromPage
+  const onSelectAskContextRef = useRef(onSelectAskContext)
+  onSelectAskContextRef.current = onSelectAskContext
+  const onViewportInsetsRef = useRef(onViewportInsetsChange)
+  onViewportInsetsRef.current = onViewportInsetsChange
   const onOpenExternalRef = useRef(onOpenExternal)
   onOpenExternalRef.current = onOpenExternal
   const onResolvedRef = useRef(onResolved)
   onResolvedRef.current = onResolved
+  const onActionsChangeRef = useRef(onActionsChange)
+  onActionsChangeRef.current = onActionsChange
 
   const [reloadNonce, setReloadNonce] = useState(0)
   const [resolving, setResolving] = useState(Boolean(hasIpc && api.openArtifact && artifactId))
@@ -76,6 +144,9 @@ export function OpenArtifactFrame({
   const [liveType, setLiveType] = useState(artifactType)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const [commentMode, setCommentModeState] = useState(false)
+  const [openCommentCount, setOpenCommentCount] = useState(0)
+  const [pendingComments, setPendingComments] = useState<readonly OpenArtifactNativeComment[]>([])
 
   useEffect(() => {
     setLiveTitle(title)
@@ -136,18 +207,29 @@ export function OpenArtifactFrame({
     }
   }, [artifactId, threadId, reloadNonce])
 
+  const safeRawUrl = isLoopbackHttpUrl(resolvedUrl) ? resolvedUrl : ''
+  const safeIframeSrc = buildEmbeddedShellUrl(safeRawUrl, embeddedInTab)
+  const liveTitleRef = useRef(liveTitle)
+  liveTitleRef.current = liveTitle
+
   useEffect(() => {
     const iframe = iframeRef.current
-    if (!iframe || !resolvedUrl || !isLoopbackHttpUrl(resolvedUrl)) return
+    if (!iframe || !safeIframeSrc) return
     setReady(false)
     setError(null)
+    let shellOrigin = ''
+    try {
+      shellOrigin = new URL(safeIframeSrc).origin
+    } catch {
+      shellOrigin = ''
+    }
     const view = embedArtifact(iframe, {
-      url: resolvedUrl,
+      url: safeIframeSrc,
       agentName: 'Crux',
       harness: 'crux',
       toolbar: true,
       switcher: true,
-      theme: { scheme: currentScheme() },
+      theme: currentHostTheme(),
       onReady: (info) => {
         setReady(true)
         setError(null)
@@ -156,6 +238,9 @@ export function OpenArtifactFrame({
       },
       onNewSession: ({ prompt }) => {
         if (prompt.trim()) onPromptRef.current?.(prompt)
+      },
+      onCommentSent: ({ text }) => {
+        if (text.trim()) onPromptRef.current?.(text)
       },
       onOpenExternal: (externalUrl) => {
         if (onOpenExternalRef.current) onOpenExternalRef.current(externalUrl)
@@ -167,8 +252,84 @@ export function OpenArtifactFrame({
     })
     embeddedRef.current = view
 
+    const isFromThisFrame = (source: MessageEventSource | null): boolean => {
+      const frameWindow = iframe.contentWindow
+      if (!source || !frameWindow) return false
+      if (source === frameWindow) return true
+      try {
+        let cursor = source as Window | null
+        for (let depth = 0; depth < 4 && cursor; depth += 1) {
+          const parent = cursor.parent
+          if (!parent || parent === cursor) break
+          if (parent === frameWindow) return true
+          cursor = parent
+        }
+      } catch {
+        return false
+      }
+      return false
+    }
+
+    const onBridgeMessage = (event: MessageEvent): void => {
+      if (!isFromThisFrame(event.source)) return
+      const validOrigin = (shellOrigin && event.origin === shellOrigin) || isLoopbackOrigin(event.origin)
+      if (!validOrigin) return
+      const data = event.data as {
+        cruxArtifactBridge?: unknown
+        kind?: unknown
+        editorType?: unknown
+        target?: unknown
+        left?: unknown
+        right?: unknown
+        commentMode?: unknown
+        openCount?: unknown
+        pendingComments?: unknown
+      } | null
+      if (!data || data.cruxArtifactBridge !== true) return
+      if (event.origin && event.origin !== shellOrigin) {
+        editorOriginRef.current = event.origin
+      }
+      if (data.kind === 'ask_selection') {
+        const target = typeof data.target === 'string' && data.target.trim() ? data.target.trim().slice(0, 160) : '当前画布'
+        const editorType = typeof data.editorType === 'string' ? data.editorType : 'design'
+        onSelectAskContextRef.current?.({
+          artifactId,
+          artifactTitle: liveTitleRef.current || title,
+          editorType,
+          target,
+        })
+      } else if (data.kind === 'viewport_insets') {
+        const left = typeof data.left === 'number' && Number.isFinite(data.left) ? Math.max(0, Math.round(data.left)) : 0
+        const right = typeof data.right === 'number' && Number.isFinite(data.right) ? Math.max(0, Math.round(data.right)) : 0
+        onViewportInsetsRef.current?.({ left, right })
+      } else if (data.kind === 'native_comments_state') {
+        if (typeof data.commentMode === 'boolean') setCommentModeState(data.commentMode)
+        if (typeof data.openCount === 'number' && Number.isFinite(data.openCount)) {
+          setOpenCommentCount(Math.max(0, Math.round(data.openCount)))
+        }
+        if (Array.isArray(data.pendingComments)) {
+          const parsed: OpenArtifactNativeComment[] = []
+          for (const raw of data.pendingComments) {
+            if (!raw || typeof raw !== 'object') continue
+            const rec = raw as Record<string, unknown>
+            const id = typeof rec['id'] === 'string' ? rec['id'].trim() : ''
+            const text = typeof rec['text'] === 'string' ? rec['text'].trim() : ''
+            if (!id || !text) continue
+            parsed.push({
+              id,
+              index: typeof rec['index'] === 'number' ? rec['index'] : parsed.length + 1,
+              label: typeof rec['label'] === 'string' && rec['label'].trim() ? rec['label'].trim() : '画布区域',
+              text,
+            })
+          }
+          setPendingComments(parsed)
+        }
+      }
+    }
+    window.addEventListener('message', onBridgeMessage)
+
     const observer = new MutationObserver(() => {
-      view.setTheme({ scheme: currentScheme() })
+      view.setTheme(currentHostTheme())
     })
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-my-theme'] })
 
@@ -177,84 +338,185 @@ export function OpenArtifactFrame({
     }, 1500)
 
     return () => {
+      window.removeEventListener('message', onBridgeMessage)
       window.clearTimeout(fallbackTimer)
       observer.disconnect()
       view.destroy()
       embeddedRef.current = null
+      editorOriginRef.current = ''
+      setCommentModeState(false)
+      setOpenCommentCount(0)
+      setPendingComments([])
+      onViewportInsetsRef.current?.({ left: 0, right: 0 })
     }
-  }, [resolvedUrl, reloadNonce])
+  }, [artifactId, safeIframeSrc, reloadNonce, title])
+
+  const sendHostCommand = useCallback((payload: Record<string, unknown>) => {
+    const iframe = iframeRef.current
+    if (!iframe || !safeIframeSrc) return
+    let targetOrigin = ''
+    try {
+      targetOrigin = new URL(safeIframeSrc).origin
+    } catch {
+      return
+    }
+    const frameWindow = iframe.contentWindow
+    if (!frameWindow) return
+    const message = { cruxHostCommand: true, ...payload }
+    try {
+      frameWindow.postMessage(message, targetOrigin)
+    } catch {
+      // Ignore postMessage failures when iframe is navigating
+    }
+    const childOrigin = editorOriginRef.current || '*'
+    try {
+      for (let i = 0; i < frameWindow.frames.length; i += 1) {
+        try {
+          frameWindow.frames[i]?.postMessage(message, childOrigin)
+        } catch {
+          // Ignore individual nested frame messaging errors
+        }
+      }
+    } catch {
+      // Ignore cross-origin frame list errors
+    }
+  }, [safeIframeSrc])
+
+  const setCommentMode = useCallback((active: boolean) => {
+    setCommentModeState(active)
+    sendHostCommand({ kind: 'set_comment_mode', active })
+  }, [sendHostCommand])
+
+  const markPendingCommentsSent = useCallback((threadIds?: readonly string[]) => {
+    if (threadIds && threadIds.length > 0) {
+      const idSet = new Set(threadIds)
+      setPendingComments((current) => current.filter((item) => !idSet.has(item.id)))
+      sendHostCommand({ kind: 'mark_native_comments_sent', threadIds: [...threadIds] })
+    } else {
+      setPendingComments([])
+      sendHostCommand({ kind: 'mark_native_comments_sent' })
+    }
+  }, [sendHostCommand])
+
+  const fitCanvas = useCallback(() => {
+    sendHostCommand({ kind: 'fit_canvas' })
+  }, [sendHostCommand])
 
   const openExternal = useCallback(() => {
-    const targetUrl = resolvedUrl || viewUrl
+    const targetUrl = safeRawUrl || viewUrl
     if (!targetUrl) return
     if (onOpenExternalRef.current) onOpenExternalRef.current(targetUrl)
     else if (hasIpc && api.openExternal) void api.openExternal(targetUrl)
     else window.open(targetUrl, '_blank', 'noopener,noreferrer')
-  }, [resolvedUrl, viewUrl])
+  }, [safeRawUrl, viewUrl])
 
-  const safeIframeSrc = isLoopbackHttpUrl(resolvedUrl) ? resolvedUrl : ''
+  const reloadFrame = useCallback(() => {
+    setReloadNonce((n) => n + 1)
+  }, [])
+
+  const openRenameModal = useCallback(() => {
+    setRenaming(true)
+  }, [])
+
   const canRename = allowRename && hasIpc && Boolean(api.openArtifact?.rename) && Boolean(artifactId)
+  const canOpenExternal = Boolean(safeRawUrl)
+  const typeLabel = typeShortLabel(liveType)
+
+  useEffect(() => {
+    onActionsChangeRef.current?.({
+      openRename: openRenameModal,
+      reload: reloadFrame,
+      openExternal,
+      setCommentMode,
+      markPendingCommentsSent,
+      fitCanvas,
+      commentMode,
+      openCommentCount,
+      pendingComments,
+      canRename,
+      canOpenExternal,
+      typeLabel,
+    })
+    return () => {
+      onActionsChangeRef.current?.(null)
+    }
+  }, [
+    canOpenExternal,
+    canRename,
+    commentMode,
+    fitCanvas,
+    markPendingCommentsSent,
+    openCommentCount,
+    openExternal,
+    openRenameModal,
+    pendingComments,
+    reloadFrame,
+    setCommentMode,
+    typeLabel,
+  ])
 
   return (
     <div className="oa-frame-root" data-artifact-id={artifactId}>
-      <div className="oa-frame-header">
-        {showBack && onBack && (
-          <Button size="sm" variant="ghost" onClick={onBack} aria-label="返回列表">
-            <ArrowLeft size={14} aria-hidden="true" />
-            返回
-          </Button>
-        )}
-        <div className="oa-frame-title-group">
-          <span className="my-chip oa-frame-type-chip">
-            <Layers size={12} aria-hidden="true" />
-            <span>{typeShortLabel(liveType)}</span>
-          </span>
-          <span className="my-item-title oa-frame-title" title={liveTitle}>{liveTitle}</span>
-        </div>
-        <div className="oa-frame-actions">
-          {canRename && (
+      {!embeddedInTab && (
+        <div className="oa-frame-header">
+          {showBack && onBack && (
+            <Button size="sm" variant="ghost" onClick={onBack} aria-label="返回列表">
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回
+            </Button>
+          )}
+          <div className="oa-frame-title-group">
+            <span className="my-chip oa-frame-type-chip">
+              <Layers size={12} aria-hidden="true" />
+              <span>{typeLabel}</span>
+            </span>
+            <span className="my-item-title oa-frame-title" title={liveTitle}>{liveTitle}</span>
+          </div>
+          <div className="oa-frame-actions">
+            {canRename && (
+              <button
+                type="button"
+                className="my-icon-control"
+                title="重命名产物标题"
+                aria-label="重命名产物标题"
+                onClick={openRenameModal}
+              >
+                <Pencil size={14} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               className="my-icon-control"
-              title="重命名产物标题"
-              aria-label="重命名产物标题"
-              onClick={() => setRenaming(true)}
+              title="刷新产物画布"
+              aria-label="刷新产物画布"
+              onClick={reloadFrame}
             >
-              <Pencil size={14} aria-hidden="true" />
+              <RefreshCw size={14} aria-hidden="true" />
             </button>
-          )}
-          <button
-            type="button"
-            className="my-icon-control"
-            title="刷新产物画布"
-            aria-label="刷新产物画布"
-            onClick={() => setReloadNonce((n) => n + 1)}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="my-icon-control"
-            title="在系统浏览器中打开"
-            aria-label="在系统浏览器中打开"
-            disabled={!safeIframeSrc}
-            onClick={openExternal}
-          >
-            <ExternalLink size={14} aria-hidden="true" />
-          </button>
-          {onRequestDelete && (
             <button
               type="button"
               className="my-icon-control"
-              title="删除产物"
-              aria-label="删除产物"
-              onClick={onRequestDelete}
+              title="在系统浏览器中打开"
+              aria-label="在系统浏览器中打开"
+              disabled={!canOpenExternal}
+              onClick={openExternal}
             >
-              <Trash2 size={14} aria-hidden="true" />
+              <ExternalLink size={14} aria-hidden="true" />
             </button>
-          )}
+            {onRequestDelete && (
+              <button
+                type="button"
+                className="my-icon-control"
+                title="删除产物"
+                aria-label="删除产物"
+                onClick={onRequestDelete}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="oa-frame-stage">
         {safeIframeSrc && (
@@ -308,12 +570,12 @@ export function OpenArtifactFrame({
               setRenaming(false)
               setLiveTitle(nextTitle)
               onRenamed?.(nextTitle)
-              if (safeIframeSrc) {
+              if (safeRawUrl) {
                 onResolvedRef.current?.({
                   artifactId,
                   url: `open-artifact://artifact/${artifactId}`,
                   title: nextTitle,
-                  viewUrl: safeIframeSrc,
+                  viewUrl: safeRawUrl,
                   ...(liveType ? { artifactType: liveType } : {})
                 })
               }

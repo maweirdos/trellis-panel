@@ -38,7 +38,7 @@ export const ipcInvoke = {
     pickModelPath: 'speech:pickModelPath',
   },
   designWorkspace: {
-    list: 'designWorkspace:list', get: 'designWorkspace:get', listConversation: 'designWorkspace:listConversation', sync: 'designWorkspace:sync', createConversation: 'designWorkspace:createConversation',
+    list: 'designWorkspace:list', get: 'designWorkspace:get', thumbnail: 'designWorkspace:thumbnail', thumbnails: 'designWorkspace:thumbnails', listConversation: 'designWorkspace:listConversation', sync: 'designWorkspace:sync', createConversation: 'designWorkspace:createConversation',
     save: 'designWorkspace:save', send: 'designWorkspace:send', status: 'designWorkspace:status', respond: 'designWorkspace:respond',
     adopt: 'designWorkspace:adopt', discard: 'designWorkspace:discard', export: 'designWorkspace:export'
   },
@@ -93,6 +93,8 @@ export const ipcInvoke = {
     open: 'openArtifact:open',
     rename: 'openArtifact:rename',
     remove: 'openArtifact:remove',
+    thumbnail: 'openArtifact:thumbnail',
+    thumbnails: 'openArtifact:thumbnails',
     detectIntent: 'openArtifact:detectIntent',
     enableThread: 'openArtifact:enableThread',
     threadState: 'openArtifact:threadState'
@@ -617,6 +619,7 @@ export const ipcEvent = {
   teamDesktopChanged: 'teamDesktop:changed',
   cruxWorkspaceChanged: 'crux:workspaceChanged',
   creationsChanged: 'creations:changed',
+  designWorkspaceEvent: 'designWorkspace:event',
   openArtifactEvent: 'openArtifact:event',
   workflowDone: 'workflow:done',
   /** ACP 会话事件流（runId 关联，成对出现；TimelineEvent 双轨混排 + 权限请求） */

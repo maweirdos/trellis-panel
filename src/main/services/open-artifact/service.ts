@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
 import type { ArtifactView, SessionParams, ToolCallResult, TypeView } from '@open-artifact/protocol'
 import type { ArtifactReport, Harness, OpenRequest } from '@open-artifact/harness-kit'
 import {
@@ -13,11 +15,14 @@ import {
   type OpenArtifactSummary,
   type OpenArtifactThreadEnableInput,
   type OpenArtifactThreadState,
+  type OpenArtifactThumbnailInput,
+  type OpenArtifactThumbnailResult,
   type OpenArtifactTypeInfo,
   type OpenArtifactViewTarget
 } from '../../../shared/open-artifact'
 import { ArtifactMcpBridge, type ArtifactMcpDescriptor } from './mcp-bridge'
 import { detectLocalArtifactIntent } from './intent'
+import { OpenArtifactThumbnailManager } from './thumbnail'
 import {
   OPEN_ARTIFACT_CLI_VERSION,
   pickFreeLoopbackPort,
@@ -51,8 +56,63 @@ const ARTIFACT_TOOL_INSTRUCTIONS = [
   'Crux /artifacts tools are enabled for this session (powered by Open Artifact).',
   'Use Artifact(action="quickstart", intent=...) to pick the best artifact type (docs, slides, whiteboard, design, design-system, sheets, data, motion, page) and check reusable existing artifacts.',
   'Create or update artifacts with Artifact(action="publish", ...), structured stores with ArtifactData, and review threads with ArtifactComments.',
+  'For design artifacts, set project/canvas.json "launch" to {"view":"canvas"} by default so users open directly into the editable canvas rather than read-only focused presentation mode unless they explicitly request presentation-only launch.',
   'Do not expose local daemon tokens or escape the authorized workspace folder.'
 ].join(' ')
+
+const SAFE_ARTIFACT_ID_RE = /^[\w.-]{1,200}$/
+const THREAD_LINKS_FILE = 'crux-thread-artifacts.json'
+
+interface ThreadArtifactLinksFile {
+  readonly version: 1
+  readonly threads: Record<string, string[]>
+}
+
+function normalizePathKey(inputPath: string): string | null {
+  try {
+    const resolved = realpathSync.native(inputPath)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  } catch {
+    return null
+  }
+}
+
+function isSameOrAncestorPath(candidateAncestor: string, target: string): boolean {
+  if (candidateAncestor === target) return true
+  const rel = relative(candidateAncestor, target)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+function readThreadArtifactLinksFile(homeDir: string): ThreadArtifactLinksFile {
+  const filePath = join(homeDir, THREAD_LINKS_FILE)
+  if (!existsSync(filePath)) return { version: 1, threads: {} }
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { threads?: Record<string, unknown> }
+    const threads: Record<string, string[]> = {}
+    if (parsed?.threads && typeof parsed.threads === 'object') {
+      for (const [threadId, list] of Object.entries(parsed.threads)) {
+        if (!Array.isArray(list)) continue
+        const clean = list.filter((item): item is string => typeof item === 'string' && SAFE_ARTIFACT_ID_RE.test(item))
+        if (clean.length > 0) threads[threadId] = Array.from(new Set(clean))
+      }
+    }
+    return { version: 1, threads }
+  } catch {
+    return { version: 1, threads: {} }
+  }
+}
+
+function writeThreadArtifactLinksFile(homeDir: string, data: ThreadArtifactLinksFile): void {
+  try {
+    mkdirSync(homeDir, { recursive: true })
+    const filePath = join(homeDir, THREAD_LINKS_FILE)
+    const tmpPath = `${filePath}.${process.pid}.tmp`
+    writeFileSync(tmpPath, JSON.stringify(data), 'utf8')
+    renameSync(tmpPath, filePath)
+  } catch {
+    // 非关键索引写入失败不阻断产物操作
+  }
+}
 
 function artifactIdFromUrl(url: string): string {
   const prefix = 'open-artifact://artifact/'
@@ -115,12 +175,18 @@ interface EnabledThreadRecord {
   readonly enabledAt: number
 }
 
+const VIEW_CACHE_TTL_MS = 15_000
+
 export class OpenArtifactService {
   private readonly events = new EventEmitter()
   private readonly enabledThreads = new Map<string, EnabledThreadRecord>()
   private readonly sessionAliases = new Map<string, string>()
   private readonly artifactTypeById = new Map<string, string>()
+  private readonly viewCacheById = new Map<string, ArtifactView>()
+  private viewCacheAt = 0
+  private viewListInFlight?: Promise<readonly ArtifactView[]>
   private readonly bridge: ArtifactMcpBridge
+  private readonly thumbnails: OpenArtifactThumbnailManager
   private kitModule?: HarnessKitModule
   private harness?: Harness
   private harnessInit?: Promise<Harness>
@@ -135,6 +201,22 @@ export class OpenArtifactService {
     this.bridge = new ArtifactMcpBridge({
       callTool: (toolName, args, caller) => this.executeTool(toolName, args, caller),
       instructions: () => ARTIFACT_TOOL_INSTRUCTIONS
+    })
+    this.thumbnails = new OpenArtifactThumbnailManager({
+      getHomeDir: () => resolveOpenArtifactHomeDir(),
+      getDaemonState: async () => (await this.ensureHarness()).client.state,
+      isDaemonRunning: () => Boolean(this.harness?.connected && this.harness.client.state),
+      loadKit: () => this.loadKit(),
+      resolveView: (urlOrId, options) => this.resolveArtifactView(urlOrId, options),
+      onThumbnailReady: ({ artifactId, thumbnail, stamp, empty }) => {
+        this.emit({
+          kind: 'thumbnail',
+          artifactId,
+          thumbnail,
+          stamp,
+          empty
+        })
+      }
     })
   }
 
@@ -233,6 +315,39 @@ export class OpenArtifactService {
     if (existing && !this.enabledThreads.has(realThreadId)) {
       this.enabledThreads.set(realThreadId, { ...existing, threadId: realThreadId })
     }
+    const homeDir = resolveOpenArtifactHomeDir()
+    const links = readThreadArtifactLinksFile(homeDir)
+    const aliasArtifacts = links.threads[aliasThreadId]
+    if (aliasArtifacts && aliasArtifacts.length > 0) {
+      const merged = Array.from(new Set([...(links.threads[realThreadId] ?? []), ...aliasArtifacts]))
+      links.threads[realThreadId] = merged
+      delete links.threads[aliasThreadId]
+      writeThreadArtifactLinksFile(homeDir, links)
+    }
+  }
+
+  private recordThreadArtifactLink(threadId: string | null | undefined, artifactId: string | null | undefined): void {
+    const resolvedThread = this.resolveSessionId(threadId)
+    if (!resolvedThread || !artifactId || !SAFE_ARTIFACT_ID_RE.test(artifactId)) return
+    const homeDir = resolveOpenArtifactHomeDir()
+    const links = readThreadArtifactLinksFile(homeDir)
+    const current = links.threads[resolvedThread] ?? []
+    if (current.includes(artifactId)) return
+    links.threads[resolvedThread] = [...current, artifactId]
+    writeThreadArtifactLinksFile(homeDir, links)
+  }
+
+  private unlinkThreadArtifact(threadId: string | null | undefined, artifactId: string): void {
+    const resolvedThread = this.resolveSessionId(threadId)
+    if (!resolvedThread) return
+    const homeDir = resolveOpenArtifactHomeDir()
+    const links = readThreadArtifactLinksFile(homeDir)
+    const current = links.threads[resolvedThread]
+    if (!current || !current.includes(artifactId)) return
+    const next = current.filter(item => item !== artifactId)
+    if (next.length > 0) links.threads[resolvedThread] = next
+    else delete links.threads[resolvedThread]
+    writeThreadArtifactLinksFile(homeDir, links)
   }
 
   getThreadState(threadId: string): OpenArtifactThreadState {
@@ -408,6 +523,18 @@ export class OpenArtifactService {
         if (report.artifact.id && report.artifact.type) {
           this.artifactTypeById.set(report.artifact.id, report.artifact.type)
         }
+        if (resolvedSession && report.artifact.id && report.change !== 'removed') {
+          this.recordThreadArtifactLink(resolvedSession, report.artifact.id)
+        }
+        if (report.artifact.id) {
+          this.viewCacheAt = 0
+          if (report.change === 'removed') {
+            this.viewCacheById.delete(report.artifact.id)
+            this.thumbnails.deleteCache(report.artifact.id)
+          } else {
+            this.thumbnails.scheduleBackgroundRefresh(report.artifact.id)
+          }
+        }
         this.emit({
           kind: 'artifact',
           change: report.change,
@@ -492,27 +619,144 @@ export class OpenArtifactService {
     caller: SessionParams
   ): Promise<ToolCallResult> {
     const harness = await this.ensureHarness()
-    return harness.call(toolName, args, caller)
+    if (caller.session && typeof args.url === 'string' && args.url.trim()) {
+      this.recordThreadArtifactLink(caller.session, artifactIdFromUrl(args.url.trim()))
+    }
+    const result = await harness.call(toolName, args, caller)
+    if (caller.session && typeof result.url === 'string' && result.url.trim()) {
+      this.recordThreadArtifactLink(caller.session, artifactIdFromUrl(result.url.trim()))
+    }
+    return result
+  }
+
+  private readDiskArtifactView(homeDir: string, artifactId: string): ArtifactView | null {
+    if (!SAFE_ARTIFACT_ID_RE.test(artifactId)) return null
+    const filePath = join(homeDir, 'artifacts', `${artifactId}.json`)
+    if (!existsSync(filePath)) return null
+    try {
+      const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
+      const id = typeof raw.id === 'string' && SAFE_ARTIFACT_ID_RE.test(raw.id) ? raw.id : artifactId
+      const root = typeof raw.root === 'string' ? raw.root : ''
+      const type = typeof raw.type === 'string' && raw.type.trim() ? raw.type.trim() : 'artifact'
+      const typeLabel = OPEN_ARTIFACT_TYPE_CATALOG.find((item) => item.id === type)?.label ?? type
+      const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : '未命名产物'
+      const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date(0).toISOString()
+      const updatedAt = typeof raw.updatedAt === 'string' ? raw.updatedAt : createdAt
+      const ownerRaw = raw.owner && typeof raw.owner === 'object' ? raw.owner as Record<string, unknown> : null
+      const remoteRaw = raw.remote && typeof raw.remote === 'object' ? raw.remote as Record<string, unknown> : null
+      const cachedThumb = this.thumbnails.readCachedFast(id)
+      const folderMissing = root ? !existsSync(root) : true
+      return {
+        id,
+        url: `open-artifact://artifact/${id}`,
+        title,
+        type,
+        typeTitle: typeLabel,
+        typeMissing: false,
+        root,
+        folderMissing,
+        project: typeof raw.project === 'string' ? raw.project : null,
+        view_url: '',
+        page_url: '',
+        owner: ownerRaw && typeof ownerRaw.harness === 'string'
+          ? {
+              harness: ownerRaw.harness,
+              session: typeof ownerRaw.session === 'string' ? ownerRaw.session : '',
+              workspace: typeof ownerRaw.workspace === 'string' ? ownerRaw.workspace : '',
+              live: false,
+              status: 'offline'
+            }
+          : null,
+        pinned: Boolean(raw.pinnedAt),
+        createdAt,
+        updatedAt,
+        openedAt: typeof raw.openedAt === 'string' ? raw.openedAt : null,
+        contentAt: updatedAt,
+        thumbnail: cachedThumb?.stamp ?? null,
+        shared: false,
+        open: false,
+        remote: remoteRaw && typeof remoteRaw.url === 'string'
+          ? {
+              name: typeof remoteRaw.name === 'string' ? remoteRaw.name : '',
+              host: typeof remoteRaw.host === 'string' ? remoteRaw.host : '',
+              url: remoteRaw.url,
+              syncedAt: typeof remoteRaw.syncedAt === 'string' ? remoteRaw.syncedAt : null
+            }
+          : null
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private listArtifactsFromDisk(input?: OpenArtifactListInput): readonly OpenArtifactSummary[] {
+    const homeDir = resolveOpenArtifactHomeDir()
+    const dir = join(homeDir, 'artifacts')
+    if (!existsSync(dir)) return []
+    const queryLower = input?.query?.trim().toLowerCase() ?? ''
+    const results: OpenArtifactSummary[] = []
+    try {
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith('.json')) continue
+        const id = name.slice(0, -5)
+        const view = this.readDiskArtifactView(homeDir, id)
+        if (!view) continue
+        if (view.type) this.artifactTypeById.set(view.id, view.type)
+        const summary = toSummary(view)
+        if (input?.type && summary.type !== input.type) continue
+        if (queryLower && !summary.title.toLowerCase().includes(queryLower) && !summary.typeTitle.toLowerCase().includes(queryLower)) continue
+        results.push(summary)
+      }
+    } catch {
+      return []
+    }
+    return results.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+  }
+
+  private async fetchDaemonArtifactViews(forceRefresh = false): Promise<readonly ArtifactView[]> {
+    const now = Date.now()
+    if (!forceRefresh && this.viewCacheById.size > 0 && now - this.viewCacheAt < VIEW_CACHE_TTL_MS) {
+      return Array.from(this.viewCacheById.values())
+    }
+    if (this.viewListInFlight) {
+      return this.viewListInFlight
+    }
+    const request = (async (): Promise<readonly ArtifactView[]> => {
+      const harness = await this.ensureHarness()
+      const daemonState = harness.client.state
+      if (!daemonState) return []
+      const kit = await this.loadKit()
+      const response = await kit.api<{ artifacts?: ArtifactView[] } | ArtifactView[]>(
+        daemonState,
+        'artifacts',
+        undefined,
+        { method: 'GET' }
+      )
+      const rawList = Array.isArray(response) ? response : (response.artifacts ?? [])
+      this.viewCacheById.clear()
+      for (const view of rawList) {
+        if (view.id) {
+          this.viewCacheById.set(view.id, view)
+          if (view.type) this.artifactTypeById.set(view.id, view.type)
+        }
+      }
+      this.viewCacheAt = Date.now()
+      return rawList
+    })().finally(() => {
+      if (this.viewListInFlight === request) {
+        this.viewListInFlight = undefined
+      }
+    })
+    this.viewListInFlight = request
+    return request
   }
 
   async listArtifacts(input?: OpenArtifactListInput): Promise<readonly OpenArtifactSummary[]> {
-    const harness = await this.ensureHarness()
-    const daemonState = harness.client.state
-    if (!daemonState) return []
-    const kit = await this.loadKit()
-    const response = await kit.api<{ artifacts?: ArtifactView[] } | ArtifactView[]>(
-      daemonState,
-      'artifacts',
-      undefined,
-      {
-        method: 'GET',
-        query: {
-          ...(input?.type ? { type: input.type } : {}),
-          ...(input?.query ? { q: input.query } : {})
-        }
-      }
-    )
-    const rawList = Array.isArray(response) ? response : (response.artifacts ?? [])
+    const daemonReady = Boolean(this.harness?.connected && this.harness.client.state)
+    if (!daemonReady && !input?.ensureDaemon) {
+      return this.listArtifactsFromDisk(input)
+    }
+    const rawList = await this.fetchDaemonArtifactViews(Boolean(input?.ensureDaemon))
     const queryLower = input?.query?.trim().toLowerCase() ?? ''
     return rawList
       .map(toSummary)
@@ -592,6 +836,7 @@ export class OpenArtifactService {
       embedUrl: opened.embedUrl,
       sessionId: input.threadId ?? null
     }
+    if (input.threadId) this.recordThreadArtifactLink(input.threadId, target.id)
     this.emit({ kind: 'open', target })
     return target
   }
@@ -620,6 +865,7 @@ export class OpenArtifactService {
         resolvedType = this.artifactTypeById.get(id)
       } catch { /* keep fallback */ }
     }
+    if (threadId) this.recordThreadArtifactLink(threadId, id)
     const target: OpenArtifactViewTarget = {
       id,
       url: opened.url,
@@ -650,6 +896,8 @@ export class OpenArtifactService {
       { id, title: trimmed }
     )
     const summary = toSummary(updated)
+    this.viewCacheById.set(updated.id, updated)
+    this.viewCacheAt = Date.now()
     if (summary.id && summary.type) {
       this.artifactTypeById.set(summary.id, summary.type)
     }
@@ -670,7 +918,7 @@ export class OpenArtifactService {
     return summary
   }
 
-  async removeArtifact(urlOrId: string): Promise<void> {
+  async removeArtifact(urlOrId: string, sessionId?: string | null): Promise<void> {
     const harness = await this.ensureHarness()
     const daemonState = harness.client.state
     const trimmed = urlOrId.trim()
@@ -691,10 +939,14 @@ export class OpenArtifactService {
       }
     }
     this.artifactTypeById.delete(id)
+    this.viewCacheById.delete(id)
+    this.thumbnails.deleteCache(id)
+    const resolvedSession = this.resolveSessionId(sessionId)
+    if (resolvedSession) this.unlinkThreadArtifact(resolvedSession, id)
     this.emit({
       kind: 'artifact',
       change: 'removed',
-      sessionId: null,
+      sessionId: resolvedSession,
       artifact: {
         id,
         url: `open-artifact://artifact/${id}`,
@@ -702,9 +954,134 @@ export class OpenArtifactService {
         type: 'artifact',
         viewUrl: '',
         embedUrl: '',
-        sessionId: null
+        sessionId: resolvedSession
       }
     })
+  }
+
+  private readDiskArtifactRecord(homeDir: string, artifactId: string): {
+    readonly root: string
+    readonly ownerSessionId: string | null
+    readonly createdBySessionId: string | null
+  } | null {
+    if (!SAFE_ARTIFACT_ID_RE.test(artifactId)) return null
+    const filePath = join(homeDir, 'artifacts', `${artifactId}.json`)
+    if (!existsSync(filePath)) return null
+    try {
+      const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
+      const root = typeof raw.root === 'string' && raw.root.trim() ? raw.root.trim() : null
+      if (!root) return null
+      const owner = raw.owner && typeof raw.owner === 'object' ? raw.owner as Record<string, unknown> : null
+      const createdBy = raw.createdBy && typeof raw.createdBy === 'object' ? raw.createdBy as Record<string, unknown> : null
+      return {
+        root,
+        ownerSessionId: typeof owner?.session === 'string' ? owner.session : null,
+        createdBySessionId: typeof createdBy?.session === 'string' ? createdBy.session : null,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private isArtifactRootReferencedElsewhere(homeDir: string, excludeId: string, canonicalTargetRoot: string): boolean {
+    const dir = join(homeDir, 'artifacts')
+    if (!existsSync(dir)) return false
+    try {
+      for (const name of readdirSync(dir)) {
+        if (!name.endsWith('.json') || name === `${excludeId}.json`) continue
+        const other = this.readDiskArtifactRecord(homeDir, name.slice(0, -5))
+        if (!other) continue
+        const canonicalOther = normalizePathKey(other.root)
+        if (canonicalOther && canonicalOther === canonicalTargetRoot) return true
+      }
+    } catch {
+      return true
+    }
+    return false
+  }
+
+  private safelyRemoveArtifactFolder(homeDir: string, artifactId: string, recordRoot: string, cwd: string): void {
+    if (!recordRoot || !isAbsolute(recordRoot) || !existsSync(recordRoot)) return
+    const canonicalRoot = normalizePathKey(recordRoot)
+    const canonicalCwd = normalizePathKey(cwd)
+    if (!canonicalRoot) return
+    if (canonicalCwd && isSameOrAncestorPath(canonicalRoot, canonicalCwd)) return
+    const markerPath = join(recordRoot, '.artifact.json')
+    if (!existsSync(markerPath)) return
+    try {
+      const marker = JSON.parse(readFileSync(markerPath, 'utf8')) as { id?: unknown }
+      if (marker?.id !== artifactId) return
+    } catch {
+      return
+    }
+    if (this.isArtifactRootReferencedElsewhere(homeDir, artifactId, canonicalRoot)) return
+    try {
+      rmSync(recordRoot, { recursive: true, force: true })
+    } catch {
+      // 文件夹被外部进程占用时保留磁盘目录，库记录与面板标签已完成移除。
+    }
+  }
+
+  async syncAfterCheckpointRollback(input: {
+    readonly threadId: string
+    readonly cwd: string
+    readonly restoredIds: readonly string[]
+    readonly removedIds: readonly string[]
+  }): Promise<void> {
+    if (input.restoredIds.length === 0 && input.removedIds.length === 0) return
+    const homeDir = resolveOpenArtifactHomeDir()
+    const resolvedThread = this.resolveSessionId(input.threadId) ?? input.threadId
+
+    for (const id of input.removedIds) {
+      if (!SAFE_ARTIFACT_ID_RE.test(id)) continue
+      const record = this.readDiskArtifactRecord(homeDir, id)
+      try {
+        await this.removeArtifact(id, resolvedThread)
+      } catch {
+        this.unlinkThreadArtifact(resolvedThread, id)
+        this.emit({
+          kind: 'artifact',
+          change: 'removed',
+          sessionId: resolvedThread,
+          artifact: {
+            id,
+            url: `open-artifact://artifact/${id}`,
+            title: '',
+            type: this.artifactTypeById.get(id) ?? 'artifact',
+            viewUrl: '',
+            embedUrl: '',
+            sessionId: resolvedThread
+          }
+        })
+      }
+      if (record && (record.createdBySessionId === resolvedThread || record.ownerSessionId === resolvedThread)) {
+        this.safelyRemoveArtifactFolder(homeDir, id, record.root, input.cwd)
+      }
+    }
+
+    for (const id of input.restoredIds) {
+      if (!SAFE_ARTIFACT_ID_RE.test(id)) continue
+      try {
+        const harness = await this.ensureHarness()
+        const daemonState = harness.client.state
+        const activeRecordPath = join(homeDir, 'artifacts', `${id}.json`)
+        const trashRecordPath = join(homeDir, 'trash', `${id}.json`)
+        if (!existsSync(activeRecordPath) && existsSync(trashRecordPath) && daemonState) {
+          const kit = await this.loadKit()
+          await kit.api(daemonState, 'artifacts.restore', { id }).catch(() => undefined)
+        }
+        const target = await this.openArtifact(id, resolvedThread)
+        this.emit({
+          kind: 'artifact',
+          change: 'updated',
+          reloaded: true,
+          sessionId: resolvedThread,
+          artifact: target
+        })
+      } catch {
+        // Open Artifact 未运行或单条产物不可访问时，已还原的磁盘目录仍保持生效。
+      }
+    }
   }
 
   /**
@@ -751,8 +1128,46 @@ export class OpenArtifactService {
     return this.bridge.redactText(text)
   }
 
+  async getArtifactThumbnail(input: OpenArtifactThumbnailInput): Promise<OpenArtifactThumbnailResult> {
+    return this.thumbnails.getThumbnail(input)
+  }
+
+  async getArtifactThumbnailsBatch(
+    ids: readonly string[],
+    captureMissing = true
+  ): Promise<Record<string, OpenArtifactThumbnailResult>> {
+    return this.thumbnails.getThumbnailsBatch(ids, captureMissing)
+  }
+
+  private async resolveArtifactView(
+    urlOrId: string,
+    options?: { readonly allowDiskFallback?: boolean }
+  ): Promise<ArtifactView | null> {
+    const trimmed = urlOrId.trim()
+    const targetId = artifactIdFromUrl(trimmed)
+    const cached = this.viewCacheById.get(targetId) ?? this.viewCacheById.get(trimmed)
+    if (cached && Date.now() - this.viewCacheAt < VIEW_CACHE_TTL_MS) {
+      return cached
+    }
+    const daemonReady = Boolean(this.harness?.connected && this.harness.client.state)
+    if (!daemonReady && options?.allowDiskFallback) {
+      return this.readDiskArtifactView(resolveOpenArtifactHomeDir(), targetId)
+    }
+    const rawList = await this.fetchDaemonArtifactViews()
+    return (
+      this.viewCacheById.get(targetId) ??
+      rawList.find(
+        (view) => view.id === targetId || view.id === trimmed || view.url === trimmed
+      ) ??
+      (options?.allowDiskFallback ? this.readDiskArtifactView(resolveOpenArtifactHomeDir(), targetId) : null)
+    )
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true
+    this.thumbnails.dispose()
+    this.viewCacheById.clear()
+    this.viewCacheAt = 0
     await this.bridge.close().catch(() => undefined)
     if (this.harness) {
       try {

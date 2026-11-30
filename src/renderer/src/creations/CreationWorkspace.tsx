@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, Search, X } from 'lucide-react'
 import { creationTargetSchema, type CreationComment, type CreationSummary, type CreationView } from '@shared/creations'
 import { WHITEBOARD_V2_CAPABILITIES } from '@shared/creation-whiteboard-v2'
@@ -17,6 +17,7 @@ import { ReviewPanel } from './ReviewPanel'
 import { ScenarioEditor } from './ScenarioEditor'
 import { bodySize, draftFromView, readRetainedDraft, retainDraft, sameDraftContents, validateDraft, type CreationDraft, type CreationTarget } from './creation-state'
 import { canAccessCreationForms, creationFormsVersion, listCreationForms, subscribeCreationForms, type CreationFormIdentity } from './creation-form-memory'
+import { CreationCardShell, CreationStageSchematic } from './CreationCardShell'
 import { creationApi, useCreationCommands, useCreationList, useCreationOwner, useCreationView } from './hooks'
 import { clearCreationTarget, openCreation, useCreationNavigation, type CreationLocation } from './navigation'
 import { DesignWorkspace } from '../designs/DesignWorkspace'
@@ -262,7 +263,7 @@ function CreationDetail({ location, onBack, onRevision }: { location: CreationLo
   </PageLayout>
 }
 
-function CreationSummaryCard({
+const CreationSummaryCard = memo(function CreationSummaryCard({
   item,
   onOpen,
   workspaceName = 'local'
@@ -273,59 +274,21 @@ function CreationSummaryCard({
 }): JSX.Element {
   const relativeTime = formatRelativeTime(item.updatedAt)
   const isDoc = item.kind === 'document'
+  const tone = isDoc ? 'document' : 'chart'
 
   return (
-    <article
-      className="design-library-card"
-      onClick={onOpen}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onOpen()
-        }
-      }}
-    >
-      <div className="design-library-artboard-wrapper">
-        <div className="design-library-artboard-sheet">
-          <div className="design-card-placeholder" aria-hidden="true">
-            <div className="design-mock-wireframe">
-              <div className="design-mock-header">
-                <div className="design-mock-dot" />
-                <div className="design-mock-bar" />
-              </div>
-              <div className="design-mock-body">
-                <div className="design-mock-line design-mock-line--lg" />
-                <div className="design-mock-line design-mock-line--sm" />
-                <div className="design-mock-card-row">
-                  <div className="design-mock-box" />
-                  <div className="design-mock-box" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="design-library-caption">
-        <div
-          className={`creation-icon-badge ${
-            isDoc ? 'creation-icon-badge--document' : 'creation-icon-badge--chart'
-          }`}
-          aria-hidden="true"
-        >
-          {isDoc ? <FileText size={14} /> : <LineChart size={14} />}
-        </div>
-        <div className="design-library-caption-text">
-          <div className="my-item-title creation-truncate">{item.title}</div>
-          <div className="my-item-description creation-truncate">{`${workspaceName} · ${relativeTime}`}</div>
-        </div>
-      </div>
-    </article>
+    <CreationCardShell
+      title={item.title}
+      description={`${workspaceName} · ${relativeTime}`}
+      icon={isDoc ? <FileText size={15} /> : <LineChart size={15} />}
+      badgeTone={tone}
+      stage={<CreationStageSchematic kind={tone} tone={tone} />}
+      onOpen={onOpen}
+    />
   )
-}
+})
 
-function CreationListRow({
+const CreationListRow = memo(function CreationListRow({
   item,
   onOpen,
   workspaceName = 'local'
@@ -363,6 +326,17 @@ function CreationListRow({
       <ArrowUpRight className="creation-list-arrow" size={14} aria-hidden="true" />
     </button>
   )
+})
+
+const INITIAL_RENDER_BATCH = 24
+const RENDER_BATCH_STEP = 24
+
+function artifactCategoryOf(artifactType: string): CreationCategory {
+  if (artifactType === 'docs') return 'document'
+  if (artifactType === 'design' || artifactType === 'design-system') return 'design'
+  if (artifactType === 'slides' || artifactType === 'motion') return 'slides'
+  if (artifactType === 'whiteboard') return 'whiteboard'
+  return 'chart'
 }
 
 export function CreationWorkspace({
@@ -398,6 +372,8 @@ export function CreationWorkspace({
   const [openingArtifactError, setOpeningArtifactError] = useState<string | null>(null)
   const [renamingArtifact, setRenamingArtifact] = useState<{ id: string; title: string } | null>(null)
   const [deletingArtifact, setDeletingArtifact] = useState<{ id: string; title: string; root?: string } | null>(null)
+  const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_BATCH)
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null)
   const designDocumentId = useDesignNavigation(state => state.documentId)
   const designVersion = useDesignNavigation(state => state.versionRequest)
   const designs = useDesignLibrary(scope === 'personal' && !designDocumentId && !activeArtifact)
@@ -410,7 +386,8 @@ export function CreationWorkspace({
   const query = useCreationList({ scope: activeScope, spaceId, query: searchQuery, sort, enabled: !matching && !showingDesign && !activeArtifact })
   useEffect(() => { if (!showingDesign && !useCrux.getState().snapshot) void bootstrap() }, [bootstrap, showingDesign])
   useEffect(() => { const timer = setTimeout(() => setSearchQuery(search.trim()), 250); return () => clearTimeout(timer) }, [search])
-  useLayoutEffect(() => { setCreating(false); setResuming(null); setSearch(''); setSearchQuery(''); setCategory('all'); setSort('updated'); setAccessDenied(false); setShowWhiteboard(false); setActiveArtifact(null); setCreateArtifactType(null); setOpeningArtifactError(null); setRenamingArtifact(null); setDeletingArtifact(null); listScroll.current = 0 }, [identity])
+  useEffect(() => { setRenderLimit(INITIAL_RENDER_BATCH) }, [searchQuery, category, sort, layout, identity])
+  useLayoutEffect(() => { setCreating(false); setResuming(null); setSearch(''); setSearchQuery(''); setCategory('all'); setSort('updated'); setAccessDenied(false); setShowWhiteboard(false); setActiveArtifact(null); setCreateArtifactType(null); setOpeningArtifactError(null); setRenamingArtifact(null); setDeletingArtifact(null); setRenderLimit(INITIAL_RENDER_BATCH); listScroll.current = 0 }, [identity])
   useLayoutEffect(() => { if (!matching && !showWhiteboard && listMarker.current?.parentElement) listMarker.current.parentElement.scrollTop = listScroll.current }, [Boolean(matching), showWhiteboard])
   const deniedByQuery = Boolean(query.error && /FORBIDDEN|REVOKED|UNAUTHORIZED/.test(query.error.code))
   useEffect(() => {
@@ -419,6 +396,95 @@ export function CreationWorkspace({
   }, [deniedByQuery, query.busy, query.error, query.data])
   const selectedSpace = snapshot?.spaces.find((space) => space.id === spaceId)
   const accessLost = context.state === 'access-revoked' || deniedByQuery || accessDenied
+  const data = accessLost ? null : query.data
+  const pendingSearch = search.trim() !== searchQuery
+  const loaded = data?.items ?? []
+  const items = useMemo(() => {
+    if (pendingSearch) return []
+    if (query.mode !== 'fallback') return loaded
+    const needle = searchQuery.toLocaleLowerCase()
+    return loaded
+      .filter((item) => item.title.toLocaleLowerCase().includes(needle))
+      .sort((a, b) => sort === 'name'
+        ? a.title.localeCompare(b.title, 'zh-CN') || b.updatedAt - a.updatedAt
+        : b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, 'zh-CN'))
+  }, [pendingSearch, query.mode, loaded, searchQuery, sort])
+  const designItems = useMemo(() => {
+    if (activeScope !== 'personal' || pendingSearch) return []
+    if (!searchQuery) return designs.items
+    const needle = searchQuery.toLocaleLowerCase()
+    return designs.items.filter((item) => item.title.toLocaleLowerCase().includes(needle))
+  }, [activeScope, pendingSearch, designs.items, searchQuery])
+  const artifactItems = useMemo(() => {
+    if (activeScope !== 'personal' || pendingSearch) return []
+    if (!searchQuery) return openArtifacts.items
+    const needle = searchQuery.toLocaleLowerCase()
+    return openArtifacts.items.filter((item) => item.title.toLocaleLowerCase().includes(needle))
+  }, [activeScope, pendingSearch, openArtifacts.items, searchQuery])
+  const combined = useMemo(() => [
+    ...artifactItems.map((item) => ({ type: 'artifact' as const, item, sortTime: Date.parse(item.updatedAt) || 0 })),
+    ...items.map((item) => ({ type: 'creation' as const, item, sortTime: item.updatedAt })),
+    ...designItems.map((item) => ({ type: 'design' as const, item, sortTime: item.updatedAt }))
+  ].sort((a, b) => sort === 'name'
+    ? a.item.title.localeCompare(b.item.title, 'zh-CN') || b.sortTime - a.sortTime
+    : b.sortTime - a.sortTime || a.item.title.localeCompare(b.item.title, 'zh-CN')), [artifactItems, items, designItems, sort])
+  const displayedCombined = useMemo(() => {
+    if (category === 'all') return combined
+    return combined.filter((entry) => {
+      if (entry.type === 'artifact') return artifactCategoryOf(entry.item.type) === category
+      if (category === 'design') return entry.type === 'design'
+      if (category === 'document') return entry.type === 'creation' && entry.item.kind === 'document'
+      if (category === 'chart') return entry.type === 'creation' && entry.item.kind === 'prototype'
+      return false
+    })
+  }, [combined, category])
+  const visibleCombined = useMemo(
+    () => (displayedCombined.length <= renderLimit ? displayedCombined : displayedCombined.slice(0, renderLimit)),
+    [displayedCombined, renderLimit]
+  )
+  const hasMoreRendered = displayedCombined.length > renderLimit
+  useEffect(() => {
+    if (!hasMoreRendered || matching || showingDesign || activeArtifact || showWhiteboard) return
+    const sentinel = loadMoreSentinelRef.current
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setRenderLimit((prev) => Math.min(prev + RENDER_BATCH_STEP, displayedCombined.length))
+        }
+      },
+      { rootMargin: '360px' }
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMoreRendered, displayedCombined.length, matching, showingDesign, activeArtifact, showWhiteboard])
+  const categoryCounts = useMemo(() => {
+    let design = designItems.length
+    let doc = 0
+    let slides = 0
+    let whiteboard = 0
+    let chart = 0
+    for (const item of loaded) {
+      if (item.kind === 'document') doc++
+      else if (item.kind === 'prototype') chart++
+    }
+    for (const item of artifactItems) {
+      const cat = artifactCategoryOf(item.type)
+      if (cat === 'design') design++
+      else if (cat === 'document') doc++
+      else if (cat === 'slides') slides++
+      else if (cat === 'whiteboard') whiteboard++
+      else chart++
+    }
+    return {
+      all: loaded.length + designItems.length + artifactItems.length,
+      design,
+      doc,
+      slides,
+      whiteboard,
+      chart
+    }
+  }, [loaded, designItems, artifactItems])
   const canCreate = Boolean(context.actorId && creationApi() && !accessLost && (activeScope === 'personal' || (selectedSpace && !selectedSpace.archived && selectedSpace.memberIds.includes(context.actorId))))
   const canResume = canAccessCreationForms({ state: context.state, actorId: context.actorId, epoch: context.epoch, hasAccess: canCreate,
     listAuthorized: Boolean(query.data && (!query.error || (query.mode === 'fallback' && query.error.code === query.queryError?.code))) })
@@ -497,62 +563,19 @@ export function CreationWorkspace({
   if (matching) return <CreationDetail key={`${identity}:${matching.creationId}`} location={matching} onBack={clearCreationTarget} onRevision={(revisionId) => useCreationNavigation.setState({ target: { ...matching, revisionId } })} />
   const whiteboardAvailable = Boolean(WHITEBOARD_V2_CAPABILITIES.read && WHITEBOARD_V2_CAPABILITIES.create && hasIpc && api?.whiteboardV2 && activeScope === 'personal' && context.state === 'local' && context.actorId && snapshot)
   if (showWhiteboard && whiteboardAvailable) return <Suspense fallback={<Loading>正在加载白板…</Loading>}><WhiteboardEntry onBack={() => setShowWhiteboard(false)} /></Suspense>
-  const data = accessLost ? null : query.data
-  const pendingSearch = search.trim() !== searchQuery
-  const loaded = data?.items ?? []
-  const items = pendingSearch ? [] : query.mode === 'fallback'
-    ? loaded.filter((item) => item.title.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()))
-      .sort((a, b) => sort === 'name' ? a.title.localeCompare(b.title, 'zh-CN') || b.updatedAt - a.updatedAt : b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, 'zh-CN'))
-    : loaded
   const filtered = Boolean(searchQuery || category !== 'all')
-  const artifactCategoryOf = (artifactType: string): CreationCategory => {
-    if (artifactType === 'docs') return 'document'
-    if (artifactType === 'design' || artifactType === 'design-system') return 'design'
-    if (artifactType === 'slides' || artifactType === 'motion') return 'slides'
-    if (artifactType === 'whiteboard') return 'whiteboard'
-    return 'chart'
-  }
-  const designItems = activeScope === 'personal' && !pendingSearch ? designs.items.filter(item => item.title.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase())) : []
-  const artifactItems = activeScope === 'personal' && !pendingSearch
-    ? openArtifacts.items.filter(item => item.title.toLocaleLowerCase().includes(searchQuery.toLocaleLowerCase()))
-    : []
-  const combined = [
-    ...artifactItems.map(item => ({ type: 'artifact' as const, item, sortTime: Date.parse(item.updatedAt) || 0 })),
-    ...items.map(item => ({ type: 'creation' as const, item, sortTime: item.updatedAt })),
-    ...designItems.map(item => ({ type: 'design' as const, item, sortTime: item.updatedAt }))
-  ].sort((a, b) => sort === 'name'
-    ? a.item.title.localeCompare(b.item.title, 'zh-CN') || b.sortTime - a.sortTime
-    : b.sortTime - a.sortTime || a.item.title.localeCompare(b.item.title, 'zh-CN'))
-
-  // Filter according to selected category
-  const displayedCombined = combined.filter((entry) => {
-    if (category === 'all') return true
-    if (entry.type === 'artifact') return artifactCategoryOf(entry.item.type) === category
-    if (category === 'design') return entry.type === 'design'
-    if (category === 'document') return entry.type === 'creation' && entry.item.kind === 'document'
-    if (category === 'chart') return entry.type === 'creation' && entry.item.kind === 'prototype'
-    return false
-  })
-
-  // Dynamic counts for real category pills (only show categories backed by real data)
-  const countAll = loaded.length + designItems.length + artifactItems.length
-  const countDesign = designItems.length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'design').length
-  const countDoc = loaded.filter((i) => i.kind === 'document').length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'document').length
-  const countSlides = artifactItems.filter((i) => artifactCategoryOf(i.type) === 'slides').length
-  const countWhiteboard = artifactItems.filter((i) => artifactCategoryOf(i.type) === 'whiteboard').length
-  const countChart = loaded.filter((i) => i.kind === 'prototype').length + artifactItems.filter((i) => artifactCategoryOf(i.type) === 'chart').length
   const hasDesignSupport = activeScope === 'personal' && (hasOpenArtifact || Boolean(designClient()))
 
   const categoryTabs: { id: CreationCategory; label: string; count: number }[] = [
-    { id: 'all', label: '全部', count: countAll },
-    { id: 'document', label: '文档', count: countDoc },
-    ...(hasDesignSupport ? [{ id: 'design' as const, label: '设计稿', count: countDesign }] : []),
-    ...(activeScope === 'personal' && (hasOpenArtifact || countSlides > 0) ? [{ id: 'slides' as const, label: '幻灯片', count: countSlides }] : []),
-    ...(activeScope === 'personal' && (hasOpenArtifact || countWhiteboard > 0) ? [{ id: 'whiteboard' as const, label: '白板', count: countWhiteboard }] : []),
-    { id: 'chart', label: '图表与交互', count: countChart }
+    { id: 'all', label: '全部', count: categoryCounts.all },
+    { id: 'document', label: '文档', count: categoryCounts.doc },
+    ...(hasDesignSupport ? [{ id: 'design' as const, label: '设计稿', count: categoryCounts.design }] : []),
+    ...(activeScope === 'personal' && (hasOpenArtifact || categoryCounts.slides > 0) ? [{ id: 'slides' as const, label: '幻灯片', count: categoryCounts.slides }] : []),
+    ...(activeScope === 'personal' && (hasOpenArtifact || categoryCounts.whiteboard > 0) ? [{ id: 'whiteboard' as const, label: '白板', count: categoryCounts.whiteboard }] : []),
+    { id: 'chart', label: '图表与交互', count: categoryCounts.chart }
   ]
 
-  const initiallyLoading = pendingSearch || (!combined.length && ((query.busy && !data) || (activeScope === 'personal' && designs.busy && !designs.items.length)))
+  const initiallyLoading = pendingSearch || (!combined.length && ((query.busy && !data) || (activeScope === 'personal' && ((designs.busy && !designs.items.length) || (openArtifacts.busy && !openArtifacts.items.length)))))
   const accessibleSpaces = snapshot?.spaces.filter(
     (space) => !space.archived && (!context.actorId || space.memberIds.includes(context.actorId))
   ) ?? []
@@ -566,43 +589,171 @@ export function CreationWorkspace({
         ? `${selectedSpace.name} · 文档与产物`
         : '空间文档与产物'
       : '我的文档与产物'
-  const pageDescription =
-    activeScope === 'team'
-      ? '当前空间成员共享的文档、方案与交互原型，支持评审修订并直接采纳到空间任务。'
-      : '个人私密草稿、设计稿与交互原型；整理就绪后可一键发布评审版到任意空间。'
+
+  const startDesign = (): void => {
+    if (hasOpenArtifact) setCreateArtifactType('design')
+    else setNewDesign('web')
+  }
+  const startDocument = (): void => {
+    if (hasOpenArtifact) setCreateArtifactType('docs')
+    else setCreating(true)
+  }
+  const startSlides = (): void => {
+    if (hasOpenArtifact) setCreateArtifactType('slides')
+    else setCreating(true)
+  }
+  const startChart = (): void => {
+    if (hasOpenArtifact) setCreateArtifactType('data')
+    else setCreating(true)
+  }
+  const startWhiteboard = (): void => {
+    if (hasOpenArtifact) setCreateArtifactType('whiteboard')
+    else setShowWhiteboard(true)
+  }
+  const documentCreateDisabled = !hasOpenArtifact && !canCreate
+  const showQuickCreateCards = activeScope === 'personal' && (hasOpenArtifact || Boolean(designClient()))
+
+  const searchField = (
+    <label className="creation-search">
+      <Search size={14} aria-hidden="true" />
+      <input
+        className="my-input"
+        type="search"
+        maxLength={200}
+        aria-label="搜索文档或产物名称"
+        placeholder={activeScope === 'team' ? '搜索空间文档与产物' : '搜索文档与产物'}
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
+    </label>
+  )
 
   return (
     <PageLayout variant="full" className="creation-workspace">
       {!embedded && (
         <PageHeader>
-          <span className="my-item-title">{pageTitle}</span>
-          <span className="creation-grow" />
-          {(activeScope === 'personal' && hasOpenArtifact) ? (
-            <Button size="sm" variant="primary" onClick={() => setCreateArtifactType('docs')}>
-              <Plus size={14} />
-              新建交互产物
-            </Button>
-          ) : canCreate && (
-            <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-              <Plus size={14} />
-              {activeScope === 'team' ? '新建空间文档' : '新建文档'}
-            </Button>
+          <h1 className="creation-header-title">{pageTitle}</h1>
+          {activeScope === 'team' && accessibleSpaces.length > 0 && (
+            <Select
+              size="sm"
+              ariaLabel="切换空间"
+              value={spaceId ?? ''}
+              onChange={(nextSpaceId) => {
+                if (nextSpaceId) setCurrentSpace(nextSpaceId)
+              }}
+              options={accessibleSpaces.map((s) => ({ value: s.id, label: `${s.name} (${s.key})` }))}
+            />
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="刷新产物列表"
-            disabled={query.busy || designs.busy || openArtifacts.busy}
-            onClick={() => {
-              void query.refresh()
-              void designs.refresh()
-              if (activeScope === 'personal' && hasOpenArtifact) void openArtifacts.refresh(true)
-            }}
-          >
-            <RefreshCw size={14} />
-          </Button>
+          <div className="creation-header-actions">
+            {searchField}
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="刷新产物列表"
+              disabled={query.busy || designs.busy || openArtifacts.busy}
+              onClick={() => {
+                void query.refresh()
+                void designs.refresh()
+                if (activeScope === 'personal' && hasOpenArtifact) void openArtifacts.refresh(false)
+              }}
+            >
+              <RefreshCw size={14} />
+            </Button>
+            {!showQuickCreateCards && canCreate && (
+              <>
+                <span className="my-toolbar-divider" aria-hidden="true" />
+                <Button size="sm" variant="soft" onClick={() => setCreating(true)}>
+                  <Plus size={14} />
+                  {activeScope === 'team' ? '新建空间文档' : '新建文档'}
+                </Button>
+              </>
+            )}
+          </div>
         </PageHeader>
       )}
+
+      {/* Frozen upper band: 5 quick-create cards + category/sort/view controls stay pinned while cards scroll below */}
+      <div className="creation-frozen-band">
+        <div className="creation-container creation-frozen-inner">
+          {showQuickCreateCards && (
+            <DesignNewTypes
+              busy={Boolean(newDesign)}
+              onStartDesign={startDesign}
+              onDocument={startDocument}
+              onSlides={startSlides}
+              onChart={startChart}
+              onWhiteboard={startWhiteboard}
+              documentDisabled={documentCreateDisabled}
+            />
+          )}
+          <div className="creation-frozen-toolbar">
+            <div className="creation-toolbar-tabs my-fade-scroll-x">
+              <Tabs<CreationCategory>
+                tabs={categoryTabs}
+                active={category}
+                onChange={setCategory}
+                ariaLabel="产物分类筛选"
+              />
+            </div>
+            <div className="creation-toolbar-controls">
+              {embedded && searchField}
+              <Select
+                size="sm"
+                ariaLabel="排序方式"
+                value={sort}
+                onChange={setSort}
+                options={[
+                  { value: 'updated', label: '最近编辑' },
+                  { value: 'name', label: '名称' }
+                ]}
+              />
+              <div className="creation-view-switch" role="group" aria-label="视图切换">
+                <button
+                  type="button"
+                  aria-label="网格视图"
+                  aria-pressed={layout === 'grid'}
+                  onClick={() => setLayout('grid')}
+                >
+                  <Grid2X2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="列表视图"
+                  aria-pressed={layout === 'list'}
+                  onClick={() => setLayout('list')}
+                >
+                  <List size={14} />
+                </button>
+              </div>
+              {embedded && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="刷新列表"
+                    disabled={query.busy || designs.busy}
+                    onClick={() => {
+                      void query.refresh()
+                      void designs.refresh()
+                    }}
+                  >
+                    <RefreshCw size={14} />
+                  </Button>
+                  {canCreate && (
+                    <>
+                      <span className="my-toolbar-divider" aria-hidden="true" />
+                      <Button size="sm" variant="soft" onClick={() => setCreating(true)}>
+                        <Plus size={14} />
+                        新建空间文档
+                      </Button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
 
       <PageBody
         className="creation-list-body"
@@ -612,126 +763,6 @@ export function CreationWorkspace({
       >
         <div ref={listMarker} hidden />
         <div className="creation-container">
-          <div className="creation-hero">
-            <h1 className="creation-hero-title">{pageTitle}</h1>
-            <p className="creation-hero-description">{pageDescription}</p>
-          </div>
-
-          {/* Single-line compact toolbar */}
-          <div className="creation-list-toolbar">
-            <label className="creation-search">
-              <Search size={14} aria-hidden="true" />
-              <input
-                className="my-input"
-                type="search"
-                maxLength={200}
-                aria-label="搜索文档或产物名称"
-                placeholder={activeScope === 'team' ? '搜索空间文档与产物' : '搜索个人文档与产物'}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-            {activeScope === 'team' && !embedded && accessibleSpaces.length > 0 && (
-              <Select
-                size="sm"
-                ariaLabel="切换空间"
-                value={spaceId ?? ''}
-                onChange={(nextSpaceId) => {
-                  if (nextSpaceId) setCurrentSpace(nextSpaceId)
-                }}
-                options={accessibleSpaces.map((s) => ({ value: s.id, label: `${s.name} (${s.key})` }))}
-              />
-            )}
-            <Select
-              size="sm"
-              ariaLabel="排序方式"
-              value={sort}
-              onChange={setSort}
-              options={[
-                { value: 'updated', label: '最近编辑' },
-                { value: 'name', label: '名称' }
-              ]}
-            />
-            <div className="creation-view-switch" role="group" aria-label="视图切换">
-              <button
-                type="button"
-                aria-label="网格视图"
-                aria-pressed={layout === 'grid'}
-                onClick={() => setLayout('grid')}
-              >
-                <Grid2X2 size={14} />
-              </button>
-              <button
-                type="button"
-                aria-label="列表视图"
-                aria-pressed={layout === 'list'}
-                onClick={() => setLayout('list')}
-              >
-                <List size={14} />
-              </button>
-            </div>
-            <span className="creation-grow" />
-            {embedded && (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label="刷新列表"
-                  disabled={query.busy || designs.busy}
-                  onClick={() => {
-                    void query.refresh()
-                    void designs.refresh()
-                  }}
-                >
-                  <RefreshCw size={14} />
-                </Button>
-                {canCreate && (
-                  <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-                    <Plus size={14} />
-                    新建空间文档
-                  </Button>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* New types 5-card row (D1: unified on /artifacts with legacy read-only compatibility) */}
-          {activeScope === 'personal' && (hasOpenArtifact || designClient()) && (
-            <DesignNewTypes
-              busy={Boolean(newDesign)}
-              onStartDesign={() => {
-                if (hasOpenArtifact) setCreateArtifactType('design')
-                else setNewDesign('web')
-              }}
-              onDocument={() => {
-                if (hasOpenArtifact) setCreateArtifactType('docs')
-                else setCreating(true)
-              }}
-              onSlides={() => {
-                if (hasOpenArtifact) setCreateArtifactType('slides')
-                else setCreating(true)
-              }}
-              onChart={() => {
-                if (hasOpenArtifact) setCreateArtifactType('data')
-                else setCreating(true)
-              }}
-              onWhiteboard={() => {
-                if (hasOpenArtifact) setCreateArtifactType('whiteboard')
-                else setShowWhiteboard(true)
-              }}
-              documentDisabled={!hasOpenArtifact && !canCreate}
-            />
-          )}
-
-          {/* Category Tabs */}
-          <div className="creation-category-pills my-fade-scroll-x">
-            <Tabs<CreationCategory>
-              tabs={categoryTabs}
-              active={category}
-              onChange={setCategory}
-              ariaLabel="产物分类筛选"
-            />
-          </div>
 
           {retainedForms.length > 0 && (
             <CreationDisclosure className="mb-4" label={`继续未完成 · ${retainedForms.length}`}>
@@ -788,17 +819,10 @@ export function CreationWorkspace({
             </div>
           )}
 
-          {activeScope === 'personal' && hasOpenArtifact && !openArtifacts.status?.running && openArtifacts.items.length === 0 && !openArtifacts.busy && (
-            <div className="creation-notice" role="status">
-              <span className="creation-grow">本机 Open Artifact 引擎按需休眠中，可随时加载已有 /artifacts 交互产物，或直接新建启动。</span>
-              <Button size="sm" variant="outline" onClick={() => void openArtifacts.refresh(true)}>加载本机产物</Button>
-            </div>
-          )}
-
           {activeScope === 'personal' && (openArtifacts.error || openingArtifactError) && (
             <div className="creation-error" role="alert">
               <span className="creation-grow">{openingArtifactError ?? openArtifacts.error}</span>
-              <Button size="sm" onClick={() => { setOpeningArtifactError(null); void openArtifacts.refresh(true) }}>重试</Button>
+              <Button size="sm" onClick={() => { setOpeningArtifactError(null); void openArtifacts.refresh(false) }}>重试</Button>
             </div>
           )}
 
@@ -828,15 +852,10 @@ export function CreationWorkspace({
                         ? '试试调整关键词或切换分类筛选'
                         : activeScope === 'team'
                           ? '新建或导入 Markdown 文档与交互原型，供空间成员和 Agent 共同评审与采纳到任务。'
-                          : '从新建文档、交互原型或设计稿开始，整理就绪后可随时发布到任意空间。'
+                          : '点击上方新建卡片，即可创建设计稿、文档、幻灯片、图表或白板。'
                     }
                     action={
-                      !filtered && activeScope === 'personal' && hasOpenArtifact ? (
-                        <Button variant="primary" size="sm" onClick={() => setCreateArtifactType('docs')}>
-                          <Plus size={14} />
-                          新建交互产物
-                        </Button>
-                      ) : !filtered && canCreate ? (
+                      !filtered && !showQuickCreateCards && canCreate ? (
                         <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
                           <Plus size={14} />
                           {activeScope === 'team' ? '新建空间文档' : '新建文档'}
@@ -847,7 +866,7 @@ export function CreationWorkspace({
                 )}
                 {displayedCombined.length > 0 && (
                   <div className={`creation-list creation-list--${layout}`}>
-                    {displayedCombined.map((entry) =>
+                    {visibleCombined.map((entry) =>
                       entry.type === 'artifact' ? (
                         <OpenArtifactCard
                           key={`oa:${entry.item.id}`}
@@ -885,6 +904,17 @@ export function CreationWorkspace({
                         />
                       )
                     )}
+                  </div>
+                )}
+                {hasMoreRendered && (
+                  <div ref={loadMoreSentinelRef} className="creation-list-more">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setRenderLimit((prev) => Math.min(prev + RENDER_BATCH_STEP, displayedCombined.length))}
+                    >
+                      展开更多产物（已显示 {visibleCombined.length} / {displayedCombined.length}）
+                    </Button>
                   </div>
                 )}
                 {data?.hasMore && (

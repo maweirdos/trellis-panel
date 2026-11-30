@@ -132,57 +132,75 @@
   text-overflow: ellipsis;
 }
 
-/* Matted Artboard Cards (Linear / Figma Benchmark) */
+/* Unified Single-Frame Gallery Cards */
 .design-library-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 248px;
   border: var(--my-space-1) solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
-  cursor: pointer;
-  outline: none;
-  transition: transform var(--my-motion-normal) var(--my-ease-out),
+  transition: border-color var(--my-motion-fast) var(--my-ease-out),
     box-shadow var(--my-motion-normal) var(--my-ease-out),
-    border-color var(--my-motion-normal) var(--my-ease-out);
+    transform var(--my-motion-fast) var(--my-ease-out);
 }
 
 .design-library-card:hover {
-  transform: translateY(-2px);
   border-color: var(--my-border-strong);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
 }
 
-.design-library-card:focus-visible {
+.design-library-card:has(.creation-card-open-trigger:focus-visible) {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: var(--my-space-2);
 }
 
-.design-library-artboard-wrapper {
-  position: relative;
-  height: var(--my-space-176);
-  padding: var(--my-space-10) var(--my-space-12);
-  background: var(--my-bg-canvas);
-  border-bottom: var(--my-space-1) solid var(--my-border-subtle);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .design-library-card:has(.creation-card-open-trigger:active) {
+    transform: scale(0.994);
+    transition: transform var(--my-dur-micro) var(--my-ease-snappy);
+  }
 }
 
-.design-library-artboard-sheet {
+.creation-card-open-trigger {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.creation-card-open-trigger:focus-visible {
+  outline: none;
+}
+
+.creation-card-stage {
   position: relative;
   width: 100%;
-  height: 100%;
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
-  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
-  border: var(--my-space-1) solid var(--my-border-subtle);
+  aspect-ratio: 16 / 10;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--my-bg-layer-3);
+  border-bottom: var(--my-space-1) solid var(--my-border-subtle);
+}
+
+.design-library-thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  user-select: none;
+  transform-origin: center top;
+  transition: transform var(--my-motion-normal) var(--my-ease-out),
+    opacity var(--my-motion-normal) var(--my-ease-out);
 }
 
 .design-library-cover {
@@ -190,6 +208,8 @@
   height: 100%;
   position: relative;
   overflow: hidden;
+  transform-origin: center top;
+  transition: transform var(--my-motion-normal) var(--my-ease-out);
 }
 
 .design-library-cover > .design-preview {
@@ -199,79 +219,224 @@
   transform-origin: top left;
 }
 
-.design-card-placeholder {
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .design-library-card:hover .design-library-cover,
+  .design-library-card:hover .design-library-thumb {
+    transform: scale(1.015);
+  }
+}
+
+/* Tonal Schematic Fallback for Empty / Uncaptured Items */
+.creation-schematic {
+  position: relative;
   width: 100%;
   height: 100%;
+  padding: var(--my-space-16) var(--my-space-18);
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--my-bg-panel);
-  padding: var(--my-space-16);
+  box-sizing: border-box;
+  --creation-stage-tint: var(--my-txt-secondary);
 }
 
-.design-mock-wireframe {
+.creation-schematic--design {
+  --creation-stage-tint: var(--my-label-purple-icon);
+}
+
+.creation-schematic--document {
+  --creation-stage-tint: var(--my-txt-blue-secondary);
+}
+
+.creation-schematic--slides {
+  --creation-stage-tint: var(--my-label-orange-icon);
+}
+
+.creation-schematic--chart,
+.creation-schematic--prototype {
+  --creation-stage-tint: var(--my-label-indigo-icon);
+}
+
+.creation-schematic--whiteboard {
+  --creation-stage-tint: var(--my-label-emerald-icon);
+}
+
+.creation-schematic::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at 22% 18%,
+    color-mix(in oklab, var(--creation-stage-tint) 10%, transparent),
+    transparent 68%
+  );
+  pointer-events: none;
+}
+
+.creation-schematic-sheet {
+  position: relative;
   width: 100%;
   height: 100%;
+  padding: var(--my-space-12);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  box-sizing: border-box;
+  overflow: hidden;
+  opacity: 0.92;
+}
+
+.creation-schematic-web,
+.creation-schematic-slides,
+.creation-schematic-docs,
+.creation-schematic-data {
   display: flex;
   flex-direction: column;
   gap: var(--my-space-8);
-  opacity: 0.65;
+  height: 100%;
 }
 
-.design-mock-header {
+.creation-schematic-bar {
   display: flex;
   align-items: center;
   gap: var(--my-space-6);
-  padding-bottom: var(--my-space-6);
-  border-bottom: var(--my-space-1) dashed var(--my-border-subtle);
 }
 
-.design-mock-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--my-radius-round);
-  background: var(--my-border-strong);
+.creation-schematic-accent {
+  display: inline-block;
+  width: var(--my-space-18);
+  height: var(--my-space-4);
+  border-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--creation-stage-tint) 52%, transparent);
 }
 
-.design-mock-bar {
-  width: 40%;
-  height: 6px;
+.creation-schematic-pill {
+  width: 34%;
+  height: var(--my-space-4);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-hero {
+  flex: 1;
+  min-height: var(--my-space-24);
   border-radius: var(--my-radius-base);
-  background: var(--my-border-subtle);
+  background: color-mix(in oklab, var(--creation-stage-tint) 8%, var(--my-bg-layer-3));
 }
 
-.design-mock-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-6);
-}
-
-.design-mock-line {
-  height: 5px;
-  border-radius: var(--my-radius-base);
-  background: var(--my-border-subtle);
-}
-
-.design-mock-line--lg {
-  width: 70%;
-}
-
-.design-mock-line--sm {
-  width: 50%;
-}
-
-.design-mock-card-row {
+.creation-schematic-split {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--my-space-6);
-  margin-top: var(--my-space-4);
+  height: 28%;
 }
 
-.design-mock-box {
-  height: 36px;
+.creation-schematic-block {
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-canvas);
-  border: var(--my-space-1) solid var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-slide-title {
+  width: 62%;
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-slide-sub {
+  width: 40%;
+  height: var(--my-space-4);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-line {
+  width: 100%;
+  height: var(--my-space-4);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-line--lg {
+  width: 72%;
+  height: var(--my-space-6);
+}
+
+.creation-schematic-line--md {
+  width: 82%;
+}
+
+.creation-schematic-line--sm {
+  width: 48%;
+}
+
+.creation-schematic-bars {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--my-space-6);
+  padding-top: var(--my-space-6);
+}
+
+.creation-schematic-bars > span {
+  display: block;
+  width: 100%;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-bars > span.is-accent {
+  background: color-mix(in oklab, var(--creation-stage-tint) 42%, var(--my-bg-layer-3));
+}
+
+.creation-schematic-board {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.creation-schematic-node {
+  position: absolute;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+}
+
+.creation-schematic-node.is-accent {
+  background: color-mix(in oklab, var(--creation-stage-tint) 14%, var(--my-bg-layer-3));
+}
+
+.creation-schematic-node--a {
+  top: 8%;
+  left: 6%;
+  width: 42%;
+  height: 44%;
+}
+
+.creation-schematic-node--b {
+  top: 24%;
+  right: 6%;
+  width: 38%;
+  height: 40%;
+}
+
+.creation-schematic-node--c {
+  bottom: 6%;
+  left: 22%;
+  width: 46%;
+  height: 30%;
+}
+
+.creation-schematic-hint {
+  position: absolute;
+  right: var(--my-space-10);
+  bottom: var(--my-space-10);
+  padding: 2px var(--my-space-8);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+  box-shadow: var(--my-surface-rim);
 }
 
 /* Card Caption Footer */
@@ -279,9 +444,10 @@
   display: flex;
   align-items: center;
   gap: var(--my-space-10);
-  padding: var(--my-space-10) var(--my-space-14);
+  padding: var(--my-space-10) var(--my-space-12);
   background: var(--my-bg-panel);
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -296,7 +462,7 @@
 
 .design-library-caption-text .my-item-title {
   font-size: var(--my-text-item-title);
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
   color: var(--my-txt-item-title);
 }
 
@@ -305,18 +471,42 @@
   color: var(--my-txt-item-description);
 }
 
-/* Circular Tint Badges - strictly circular and never stretched */
+.creation-card-actions {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-inline-end: calc(var(--my-space-4) * -1);
+}
+
+.creation-card-menu-btn {
+  opacity: 0.62;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.design-library-card:hover .creation-card-menu-btn,
+.design-library-card:focus-within .creation-card-menu-btn,
+.design-library-card[data-menu-open='true'] .creation-card-menu-btn,
+.creation-card-menu-btn[aria-expanded='true'] {
+  opacity: 1;
+  color: var(--my-txt-icon-primary);
+}
+
+/* Unified 10px Rounded-Square Type Icon Tiles */
 .creation-icon-badge {
   display: inline-grid;
   place-items: center;
-  width: 28px !important;
-  height: 28px !important;
-  min-width: 28px !important;
-  max-width: 28px !important;
-  min-height: 28px !important;
-  max-height: 28px !important;
-  flex: 0 0 28px !important;
-  border-radius: var(--my-radius-round) !important;
+  width: var(--my-space-28);
+  height: var(--my-space-28);
+  min-width: var(--my-space-28);
+  max-width: var(--my-space-28);
+  min-height: var(--my-space-28);
+  max-height: var(--my-space-28);
+  flex: 0 0 var(--my-space-28);
+  border-radius: var(--my-radius-base);
   box-sizing: border-box;
   aspect-ratio: 1 / 1;
 }
@@ -331,6 +521,11 @@
   color: var(--my-txt-blue-secondary);
 }
 
+.creation-icon-badge--slides {
+  background: color-mix(in oklab, var(--my-label-orange-icon) 14%, transparent);
+  color: var(--my-label-orange-text);
+}
+
 .creation-icon-badge--chart,
 .creation-icon-badge--prototype {
   background: color-mix(in oklab, var(--my-label-indigo-icon) 14%, transparent);
@@ -342,9 +537,23 @@
   color: var(--my-label-emerald-text);
 }
 
+.creation-icon-badge--neutral {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+}
+
+@media (hover: none) {
+  .creation-card-menu-btn {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .design-new-card,
-  .design-library-card {
+  .design-library-card,
+  .design-library-cover,
+  .design-library-thumb,
+  .creation-card-menu-btn {
     transition: none;
   }
 }

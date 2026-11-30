@@ -105,9 +105,14 @@ export function KnowledgePage(): JSX.Element {
   const pickAndOpen = useApp((state) => state.pickAndOpen)
   const openError = useApp((state) => state.openError)
   const knowledgeView = useMy((state) => state.knowledgeView)
+  const [personalMounted, setPersonalMounted] = useState(() => knowledgeView === 'personal')
+  useEffect(() => {
+    if (knowledgeView === 'personal') setPersonalMounted(true)
+  }, [knowledgeView])
   if (hasProject && (knowledgeView === 'company' || knowledgeView === 'project')) {
     return <KnowledgePageContent />
   }
+  const showingPersonal = knowledgeView === 'personal'
   return <div className="flex h-full min-h-0 min-w-0 flex-row bg-my-surface-1">
     <ContextRegion collapsed={sidebarCollapsed}><div id="knowledge-browser" style={sidebarStyle} className="my-context-sidebar flex shrink-0 flex-col border-r border-my-line">
       <SidebarResizeHandle />
@@ -115,9 +120,12 @@ export function KnowledgePage(): JSX.Element {
       <ModuleLinks domain="knowledge" />
     </div></ContextRegion>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">
-      {knowledgeView === 'team' ? <SpaceKnowledgeHub host="desktop" showSpaceSwitcher /> : knowledgeView === 'personal' ? (
-        <Suspense fallback={<PageLoading />}><CreationWorkspace scope="personal" /></Suspense>
-      ) : knowledgeView === 'company' ? (
+      {personalMounted && (
+        <div className={showingPersonal ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'} aria-hidden={!showingPersonal}>
+          <Suspense fallback={<PageLoading />}><CreationWorkspace scope="personal" /></Suspense>
+        </div>
+      )}
+      {knowledgeView === 'team' ? <SpaceKnowledgeHub host="desktop" showSpaceSwitcher /> : showingPersonal ? null : knowledgeView === 'company' ? (
         <section className="m-auto flex max-w-md flex-col items-center gap-3 p-6 text-center" aria-label="企业知识库">
           <h2 className="my-item-title">企业知识库 (WeKnora)</h2>
           <p className="my-item-description">连接企业知识库即可跨项目检索组织沉淀；也可打开一个本机项目目录查看该项目绑定的企业库范围。</p>

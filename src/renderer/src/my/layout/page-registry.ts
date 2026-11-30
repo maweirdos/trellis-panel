@@ -55,8 +55,22 @@ export const TaskDetail = lazy(loaders.taskDetail)
 
 const preloaded = new Set<LoaderKey>()
 const resolved = new Set<LoaderKey>()
+let artifactsDataPreloaded = false
+
+/** 轻量预热个人产物本地磁盘索引（不唤醒重型 daemon，零窗口开销），让首次进入产物页秒加载。 */
+function preloadPersonalArtifactsData(): void {
+  if (artifactsDataPreloaded) return
+  artifactsDataPreloaded = true
+  void Promise.all([
+    import('../../open-artifact/useOpenArtifacts').then((m) => m.preloadOpenArtifacts()).catch(() => undefined),
+    import('../../designs/hooks').then((m) => m.preloadDesignLibrary()).catch(() => undefined)
+  ])
+}
 
 function preloadKey(key: LoaderKey): void {
+  if (key === 'knowledge' || key === 'creations') {
+    preloadPersonalArtifactsData()
+  }
   if (preloaded.has(key)) return
   preloaded.add(key)
   void loaders[key]().then(() => {

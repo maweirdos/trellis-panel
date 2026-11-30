@@ -52,16 +52,38 @@ export function useCreationOwner(suffix: string): {
   return { workspaceKey: context.key, actorId: context.actorId, identity, principalKey: JSON.stringify([context.key, context.actorId, context.epoch]), enabled: Boolean(context.actorId) && context.state !== 'access-revoked', capture }
 }
 
+const MAX_CREATION_LIST_CACHE = 24
+const creationListCache = new Map<string, { data: CreationList; mode: 'full' | 'fallback'; queryError: CreationFailure | null }>()
+
+function rememberCreationList(
+  key: string,
+  entry: { data: CreationList; mode: 'full' | 'fallback'; queryError: CreationFailure | null }
+): void {
+  if (creationListCache.has(key)) creationListCache.delete(key)
+  creationListCache.set(key, entry)
+  while (creationListCache.size > MAX_CREATION_LIST_CACHE) {
+    const oldest = creationListCache.keys().next().value
+    if (oldest === undefined) break
+    creationListCache.delete(oldest)
+  }
+}
+
 export function useCreationList(input: { scope: 'personal' | 'team'; spaceId?: string; taskId?: string; query?: string; kind?: 'document' | 'prototype'; sort?: 'name' | 'updated'; enabled?: boolean }): {
   data: CreationList | null; busy: boolean; error: CreationFailure | null; mode: 'full' | 'fallback'; queryError: CreationFailure | null; refresh: () => Promise<void>; loadMore: () => Promise<void>
 } {
   const query = JSON.stringify([input.scope, input.spaceId, input.taskId, input.query, input.kind, input.sort])
   const { workspaceKey, identity, enabled, capture } = useCreationOwner(`list:${query}`)
-  const [state, setState] = useState<{ key: string; data: CreationList | null; busy: boolean; error: CreationFailure | null; mode: 'full' | 'fallback'; queryError: CreationFailure | null }>({ key: '', data: null, busy: false, error: null, mode: 'full', queryError: null })
+  const stateKey = `${identity}:${query}`
+  const [state, setState] = useState<{ key: string; data: CreationList | null; busy: boolean; error: CreationFailure | null; mode: 'full' | 'fallback'; queryError: CreationFailure | null }>(() => {
+    const cached = creationListCache.get(stateKey)
+    if (cached) {
+      return { key: stateKey, data: cached.data, busy: false, error: cached.queryError, mode: cached.mode, queryError: cached.queryError }
+    }
+    return { key: '', data: null, busy: false, error: null, mode: 'full', queryError: null }
+  })
   const current = useRef(state)
   current.current = state
   const request = useRef(0)
-  const stateKey = `${identity}:${query}`
   const active = enabled && input.enabled !== false && (input.scope !== 'team' || Boolean(input.spaceId))
   const fetchPage = useCallback(async (append: boolean): Promise<void> => {
     if (!active) return
@@ -69,11 +91,19 @@ export function useCreationList(input: { scope: 'personal' | 'team'; spaceId?: s
     const valid = capture()
     if (!valid()) return
     const prior = current.current.key === stateKey ? current.current : null
-    const previous = prior?.data ?? null
+    const cached = !prior ? creationListCache.get(stateKey) : undefined
+    const previous = prior?.data ?? cached?.data ?? null
     if (append && (!previous?.nextCursor || prior?.busy)) return
     const fallback = append && prior?.mode === 'fallback'
     const ticket = ++request.current
-    setState({ key: stateKey, data: previous, busy: true, error: prior?.mode === 'fallback' ? prior.queryError : null, mode: prior?.mode ?? 'full', queryError: prior?.queryError ?? null })
+    setState({
+      key: stateKey,
+      data: previous,
+      busy: !previous || append,
+      error: prior?.mode === 'fallback' ? prior.queryError : null,
+      mode: prior?.mode ?? cached?.mode ?? 'full',
+      queryError: prior?.queryError ?? cached?.queryError ?? null
+    })
     let mode: 'full' | 'fallback' = fallback ? 'fallback' : 'full'
     let queryError = fallback ? prior?.queryError ?? null : null
     let restarted = false
@@ -89,10 +119,19 @@ export function useCreationList(input: { scope: 'personal' | 'team'; spaceId?: s
         reply = await bridge.list(firstPage)
         if (!valid() || ticket !== request.current) return
       }
-      if (reply.ok) setState({ key: stateKey, data: { ...reply.value, items: append && !restarted ? mergeSummaries(previous?.items ?? [], reply.value.items) : reply.value.items }, busy: false, error: queryError, mode, queryError })
-      else setState({ key: stateKey, data: /FORBIDDEN|REVOKED|UNAUTHORIZED|SOURCE_CHANGED/.test(reply.code) ? null : restarted ? null : previous, busy: false, error: reply, mode: restarted || fallback ? mode : prior?.mode ?? 'full', queryError: restarted || fallback ? queryError : prior?.queryError ?? null })
+      if (reply.ok) {
+        const nextData = { ...reply.value, items: append && !restarted ? mergeSummaries(previous?.items ?? [], reply.value.items) : reply.value.items }
+        rememberCreationList(stateKey, { data: nextData, mode, queryError })
+        setState({ key: stateKey, data: nextData, busy: false, error: queryError, mode, queryError })
+      } else {
+        if (/FORBIDDEN|REVOKED|UNAUTHORIZED|SOURCE_CHANGED/.test(reply.code)) creationListCache.delete(stateKey)
+        setState({ key: stateKey, data: /FORBIDDEN|REVOKED|UNAUTHORIZED|SOURCE_CHANGED/.test(reply.code) ? null : restarted ? null : previous, busy: false, error: reply, mode: restarted || fallback ? mode : prior?.mode ?? 'full', queryError: restarted || fallback ? queryError : prior?.queryError ?? null })
+      }
     } catch (error) {
-      if (valid() && ticket === request.current) setState({ key: stateKey, data: accessDenied(error) || restarted ? null : previous, busy: false, error: detailFailure(error), mode: restarted || fallback ? mode : prior?.mode ?? 'full', queryError: restarted || fallback ? queryError : prior?.queryError ?? null })
+      if (valid() && ticket === request.current) {
+        if (accessDenied(error)) creationListCache.delete(stateKey)
+        setState({ key: stateKey, data: accessDenied(error) || restarted ? null : previous, busy: false, error: detailFailure(error), mode: restarted || fallback ? mode : prior?.mode ?? 'full', queryError: restarted || fallback ? queryError : prior?.queryError ?? null })
+      }
     }
   }, [active, capture, stateKey, workspaceKey, input.scope, input.spaceId, input.taskId, input.query, input.kind, input.sort])
   const refresh = useCallback(() => fetchPage(false), [fetchPage])
@@ -109,7 +148,16 @@ export function useCreationList(input: { scope: 'personal' | 'team'; spaceId?: s
     })
     return () => { clearTimeout(timer); unsubscribe?.() }
   }, [active, workspaceKey, stateKey, refresh])
-  return { data: state.key === stateKey ? state.data : null, busy: active && (state.key !== stateKey || state.busy), error: state.key === stateKey ? state.error : null, mode: state.key === stateKey ? state.mode : 'full', queryError: state.key === stateKey ? state.queryError : null, refresh, loadMore: () => fetchPage(true) }
+  const resolvedCached = state.key === stateKey ? null : creationListCache.get(stateKey) ?? null
+  return {
+    data: state.key === stateKey ? state.data : resolvedCached?.data ?? null,
+    busy: active && (state.key !== stateKey ? !resolvedCached : state.busy),
+    error: state.key === stateKey ? state.error : resolvedCached?.queryError ?? null,
+    mode: state.key === stateKey ? state.mode : resolvedCached?.mode ?? 'full',
+    queryError: state.key === stateKey ? state.queryError : resolvedCached?.queryError ?? null,
+    refresh,
+    loadMore: () => fetchPage(true)
+  }
 }
 
 export function useCreationView(creationId: string, revisionId?: string): {

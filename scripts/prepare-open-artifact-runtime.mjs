@@ -152,13 +152,19 @@ function injectEditorLocalizationOverlay(root, outputDir, locale) {
     html = html.replace(/<html(\s[^>]*)?\blang=["'][^"']*["']/i, (match) =>
       match.replace(/\blang=["'][^"']*["']/i, `lang="${locale}"`)
     )
+    const scriptSrc = `./assets/${OVERLAY_SCRIPT_FILENAME}?v=${editorHash}`
     if (!html.includes(OVERLAY_TAG_MARKER)) {
-      const tag = `    <script ${OVERLAY_TAG_MARKER} src="./assets/${OVERLAY_SCRIPT_FILENAME}" defer></script>\n`
+      const tag = `    <script ${OVERLAY_TAG_MARKER} src="${scriptSrc}" defer></script>\n`
       if (/<\/head>/i.test(html)) {
         html = html.replace(/<\/head>/i, `${tag}  </head>`)
       } else {
         html = `${tag}${html}`
       }
+    } else {
+      html = html.replace(
+        new RegExp(`(<script\\s+[^>]*${OVERLAY_TAG_MARKER.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^>]*\\bsrc=)(["'])[^"']*\\2`, 'i'),
+        `$1$2${scriptSrc}$2`
+      )
     }
     writeFileSync(indexHtmlPath, html, 'utf8')
 
@@ -269,5 +275,13 @@ export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  prepareOpenArtifactRuntime()
+  if (process.argv.includes('--overlay-only')) {
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+    const output = join(root, 'out', 'open-artifact')
+    const locale = (process.env['CRUX_OPEN_ARTIFACT_LOCALE'] || DEFAULT_LOCALE).trim() || DEFAULT_LOCALE
+    const result = injectEditorLocalizationOverlay(root, output, locale)
+    console.log(`Updated Open Artifact overlay (${locale}, editors=${result.editors.length}, fp=${result.fingerprint})`)
+  } else {
+    prepareOpenArtifactRuntime()
+  }
 }

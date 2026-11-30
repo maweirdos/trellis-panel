@@ -1,8 +1,9 @@
 import { app, dialog, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
+import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import type { DesignResult } from '../../shared/design-workspace'
+import { broadcastToWindows } from '../services/bridge'
 import { DesignWorkspace } from '../services/design-workspace/service'
 import { DesignWorkspaceError } from '../services/design-workspace/types'
 import type { PrivateConversations } from '../services/private-conversations/service'
@@ -55,8 +56,13 @@ export function registerDesignWorkspaceIpc(deps: WindowDeps, conversations: Priv
     })
   }
   const channels = ipcInvoke.designWorkspace
+  service.onEvent((payload) => {
+    broadcastToWindows(ipcEvent.designWorkspaceEvent, payload)
+  })
   wrapped(channels.list, (_input, current) => service.list(current))
   wrapped(channels.get, (input, current) => service.get(input, current))
+  wrapped(channels.thumbnail, (input, current) => service.thumbnail(input, current))
+  wrapped(channels.thumbnails, (input, current) => service.thumbnails(input, current))
   wrapped(channels.listConversation, (input, current) => service.listConversation(input, current))
   wrapped(channels.sync, (input, current) => service.sync(input, current))
   wrapped(channels.createConversation, (input, current) => service.createConversation(input, current))

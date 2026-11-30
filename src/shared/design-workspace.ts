@@ -46,6 +46,8 @@ export const designDocumentSchema = designSummarySchema.extend({
   candidates: z.array(designCandidateSchema).max(16), history: z.array(designHistorySchema).max(64)
 }).strict()
 export const designGetSchema = z.object({ documentId: id }).strict()
+export const designThumbnailSchema = z.object({ documentId: id, force: z.boolean().optional() }).strict()
+export const designThumbnailsBatchSchema = z.object({ documentIds: z.array(id).max(120), captureMissing: z.boolean().optional() }).strict()
 export const designSyncSchema = z.object({ conversationId: id }).strict()
 export const designTurnSyncSchema = designSyncSchema.extend({ turnId: z.string().min(1).max(200).optional() })
 export const designCreateConversationSchema = z.object({ kind: z.enum(['web', 'app', 'prototype']).optional(), text: z.string().max(16_000).optional() }).strict()
@@ -89,9 +91,16 @@ export type DesignResult<T> = { ok: true; value: T } | DesignSendFailure
 export type DesignSendReceipt = { conversationId: string; requestId: string; session: AcpSessionRecord; turnId: string }
 export type DesignTurnLocator = z.infer<typeof designTurnStatusSchema>
 export type DesignTurnStatus = { permissions: AcpPermissionPayload[]; terminal?: 'completed' | 'failed' | 'cancelled' }
+export type DesignThumbnailResult = { thumbnail: string | null; revision: string | null; pending?: boolean }
+export type DesignThumbnailsBatchResult = { items: Record<string, DesignThumbnailResult> }
+export type DesignWorkspacePushEvent =
+  | { kind: 'changed'; reason?: string }
+  | { kind: 'thumbnail'; documentId: string; revision: string; thumbnail: string | null }
 export interface DesignWorkspaceApi {
   list(): Promise<DesignResult<DesignLibrary>>
   get(input: { documentId: string }): Promise<DesignResult<DesignDocument>>
+  thumbnail(input: { documentId: string; force?: boolean }): Promise<DesignResult<DesignThumbnailResult>>
+  thumbnails(input: { documentIds: readonly string[]; captureMissing?: boolean }): Promise<DesignResult<DesignThumbnailsBatchResult>>
   listConversation(input: { conversationId: string }): Promise<DesignResult<DesignConversationSummary[]>>
   sync(input: z.infer<typeof designTurnSyncSchema>): Promise<DesignResult<DesignDocument[]>>
   createConversation(input?: DesignCreateConversation): Promise<DesignResult<ConversationRead>>
@@ -102,4 +111,5 @@ export interface DesignWorkspaceApi {
   adopt(input: DesignAdopt): Promise<DesignResult<DesignDocument>>
   discard(input: DesignDiscard): Promise<DesignResult<DesignDocument>>
   export(input: DesignExport): Promise<DesignResult<{ cancelled: boolean }>>
+  onEvent(listener: (event: DesignWorkspacePushEvent) => void): () => void
 }

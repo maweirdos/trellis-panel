@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import {
   ArrowUpRight,
   FileText,
@@ -9,11 +9,11 @@ import {
   PanelsTopLeft,
   Presentation
 } from 'lucide-react'
-import type { DesignConversationSummary, DesignDocument, DesignSummary } from '@shared/design-workspace'
+import type { DesignConversationSummary, DesignSummary, DesignThumbnailResult } from '@shared/design-workspace'
 import { conversationValue } from '../conversations/client'
+import { CreationCardShell, CreationStageSchematic } from '../creations/CreationCardShell'
 import { Button } from '../my/ui'
 import { designClient } from './client'
-import { DesignPreview } from './DesignPreview'
 import './design-workspace.css'
 import './design-library.css'
 
@@ -125,8 +125,218 @@ export function DesignNewTypes({
   )
 }
 
-/** Cover bytes are read only when a real authorized document enters the viewport. */
-export function DesignLibraryCard({
+interface CachedDesignThumb {
+  readonly revision: string
+  readonly thumbnail: string | null
+  readonly error?: boolean
+}
+
+type DesignThumbState =
+  | { readonly status: 'loading'; readonly thumbnail: null }
+  | { readonly status: 'ready'; readonly thumbnail: string }
+  | { readonly status: 'empty'; readonly thumbnail: null }
+
+const MAX_DESIGN_THUMB_CACHE = 240
+const designThumbCache = new Map<string, CachedDesignThumb>()
+const designThumbListeners = new Map<string, Set<(entry: CachedDesignThumb) => void>>()
+let designThumbEventCleanup: (() => void) | null = null
+
+const pendingDesignBatch = new Map<string, string>()
+let designBatchTimer: ReturnType<typeof setTimeout> | null = null
+
+function rememberDesignThumb(documentId: string, entry: CachedDesignThumb): void {
+  if (designThumbCache.has(documentId)) {
+    designThumbCache.delete(documentId)
+  }
+  designThumbCache.set(documentId, entry)
+  while (designThumbCache.size > MAX_DESIGN_THUMB_CACHE) {
+    const oldest = designThumbCache.keys().next().value
+    if (oldest === undefined) break
+    designThumbCache.delete(oldest)
+  }
+}
+
+function notifyDesignThumb(documentId: string, entry: CachedDesignThumb): void {
+  const listeners = designThumbListeners.get(documentId)
+  if (!listeners) return
+  for (const listener of listeners) {
+    listener(entry)
+  }
+}
+
+function applyDesignThumbResult(documentId: string, expectedRevision: string, res: DesignThumbnailResult): void {
+  if (res.thumbnail) {
+    const entry: CachedDesignThumb = {
+      revision: res.revision || expectedRevision,
+      thumbnail: res.thumbnail
+    }
+    rememberDesignThumb(documentId, entry)
+    notifyDesignThumb(documentId, entry)
+    return
+  }
+  if (!res.pending) {
+    const existing = designThumbCache.get(documentId)
+    if (existing?.thumbnail) return
+    const entry: CachedDesignThumb = {
+      revision: res.revision || expectedRevision,
+      thumbnail: null,
+      error: true
+    }
+    rememberDesignThumb(documentId, entry)
+    notifyDesignThumb(documentId, entry)
+  }
+}
+
+function ensureGlobalDesignThumbListener(): void {
+  if (designThumbEventCleanup) return
+  const client = designClient()
+  if (!client || typeof client.onEvent !== 'function') return
+  designThumbEventCleanup = client.onEvent((event) => {
+    if (event.kind !== 'thumbnail') return
+    applyDesignThumbResult(event.documentId, event.revision, {
+      thumbnail: event.thumbnail,
+      revision: event.revision
+    })
+  })
+}
+
+function subscribeDesignThumb(documentId: string, listener: (entry: CachedDesignThumb) => void): () => void {
+  ensureGlobalDesignThumbListener()
+  let set = designThumbListeners.get(documentId)
+  if (!set) {
+    set = new Set()
+    designThumbListeners.set(documentId, set)
+  }
+  set.add(listener)
+  return () => {
+    const current = designThumbListeners.get(documentId)
+    if (!current) return
+    current.delete(listener)
+    if (current.size === 0) {
+      designThumbListeners.delete(documentId)
+    }
+  }
+}
+
+function requestDesignThumbBatched(documentId: string, revision: string): void {
+  const client = designClient()
+  if (!client) return
+  pendingDesignBatch.set(documentId, revision)
+  if (designBatchTimer) return
+  designBatchTimer = setTimeout(() => {
+    designBatchTimer = null
+    const batch = Array.from(pendingDesignBatch.entries())
+    pendingDesignBatch.clear()
+    if (batch.length === 0) return
+    const documentIds = batch.map(([id]) => id)
+    const revById = new Map(batch)
+
+    if (typeof client.thumbnails === 'function') {
+      void client
+        .thumbnails({ documentIds, captureMissing: true })
+        .then(conversationValue)
+        .then((res) => {
+          for (const id of documentIds) {
+            const item = res.items[id]
+            applyDesignThumbResult(id, revById.get(id) ?? '', item ?? { thumbnail: null, revision: revById.get(id) ?? null })
+          }
+        })
+        .catch(() => {
+          for (const id of documentIds) {
+            applyDesignThumbResult(id, revById.get(id) ?? '', { thumbnail: null, revision: revById.get(id) ?? null })
+          }
+        })
+      return
+    }
+
+    if (typeof client.thumbnail === 'function') {
+      for (const id of documentIds) {
+        void client
+          .thumbnail({ documentId: id })
+          .then(conversationValue)
+          .then((item) => applyDesignThumbResult(id, revById.get(id) ?? '', item))
+          .catch(() => applyDesignThumbResult(id, revById.get(id) ?? '', { thumbnail: null, revision: revById.get(id) ?? null }))
+      }
+    }
+  }, 16)
+}
+
+function designStateFromCache(entry: CachedDesignThumb | undefined): DesignThumbState {
+  if (!entry) return { status: 'loading', thumbnail: null }
+  if (entry.thumbnail) return { status: 'ready', thumbnail: entry.thumbnail }
+  if (entry.error) return { status: 'empty', thumbnail: null }
+  return { status: 'loading', thumbnail: null }
+}
+
+function useDesignThumbnail(
+  item: DesignSummary,
+  enabled: boolean,
+  cardRef: RefObject<HTMLElement>
+): DesignThumbState {
+  const [inView, setInView] = useState(() => {
+    const cached = designThumbCache.get(item.id)
+    return Boolean(cached && cached.revision === item.revision)
+  })
+  const [state, setState] = useState<DesignThumbState>(() => {
+    const cached = designThumbCache.get(item.id)
+    if (cached && cached.revision === item.revision) return designStateFromCache(cached)
+    if (cached?.thumbnail) return { status: 'ready', thumbnail: cached.thumbnail }
+    return { status: 'loading', thumbnail: null }
+  })
+
+  useEffect(() => {
+    const cached = designThumbCache.get(item.id)
+    if (cached && cached.revision === item.revision) {
+      setState(designStateFromCache(cached))
+    } else if (cached?.thumbnail) {
+      setState({ status: 'ready', thumbnail: cached.thumbnail })
+    }
+  }, [item.id, item.revision])
+
+  useEffect(() => {
+    if (!enabled || inView) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setInView(true)
+      return
+    }
+    const element = cardRef.current
+    if (!element) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '220px' }
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [enabled, inView, cardRef, item.id])
+
+  useEffect(() => {
+    if (!enabled || !inView || !designClient()) return
+    const unsubscribe = subscribeDesignThumb(item.id, (entry) => {
+      setState((prev) => {
+        if (entry.thumbnail) return { status: 'ready', thumbnail: entry.thumbnail }
+        if (prev.thumbnail) return prev
+        return { status: 'empty', thumbnail: null }
+      })
+    })
+    const cached = designThumbCache.get(item.id)
+    if (cached && cached.revision === item.revision && !cached.error) {
+      setState(designStateFromCache(cached))
+      return unsubscribe
+    }
+    requestDesignThumbBatched(item.id, item.revision)
+    return unsubscribe
+  }, [enabled, inView, item.id, item.revision])
+
+  return state
+}
+
+/** Static cached JPEG thumbnails render cards in milliseconds without mounting live iframes. */
+export const DesignLibraryCard = memo(function DesignLibraryCard({
   item,
   layout,
   onOpen,
@@ -137,53 +347,8 @@ export function DesignLibraryCard({
   onOpen(): void
   workspaceName?: string
 }): JSX.Element {
-  const [cover, setCover] = useState<{
-    document: Pick<DesignDocument, 'id' | 'revision'>
-    page: DesignDocument['pages'][number]
-    routes: { id: string; title: string }[]
-  } | null>(null)
   const node = useRef<HTMLElement>(null)
-
-  useEffect(() => {
-    setCover(null)
-    if (layout !== 'grid') return
-    let disposed = false
-    let generation = 0
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const next = entries.some((entry) => entry.isIntersecting)
-        if (!next) return
-        const ticket = ++generation
-        setCover(null)
-        const client = designClient()
-        if (client) {
-          void client
-            .get({ documentId: item.id })
-            .then(conversationValue)
-            .then((document) => {
-              if (!disposed && ticket === generation && document.revision === item.revision) {
-                setCover({
-                  document: { id: document.id, revision: document.revision },
-                  page: document.pages[0],
-                  routes: document.pages.map((page) => ({ id: page.id, title: page.title }))
-                })
-              }
-            })
-            .catch(() => {
-              if (!disposed && ticket === generation) setCover(null)
-            })
-        }
-      },
-      { rootMargin: '160px' }
-    )
-    if (node.current) observer.observe(node.current)
-    return () => {
-      disposed = true
-      generation++
-      observer.disconnect()
-    }
-  }, [item.id, item.revision, layout])
-
+  const thumb = useDesignThumbnail(item, layout === 'grid', node)
   const relativeTime = formatRelativeTime(item.updatedAt)
 
   if (layout === 'list') {
@@ -205,100 +370,30 @@ export function DesignLibraryCard({
   }
 
   return (
-    <article
-      ref={node}
-      className="design-library-card"
-      onClick={onOpen}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          onOpen()
-        }
-      }}
-    >
-      <div className="design-library-artboard-wrapper">
-        <div className="design-library-artboard-sheet">
-          {cover ? (
-            <DesignCover document={cover.document} page={cover.page} routes={cover.routes} />
-          ) : (
-            <div className="design-card-placeholder" aria-hidden="true">
-              <div className="design-mock-wireframe">
-                <div className="design-mock-header">
-                  <div className="design-mock-dot" />
-                  <div className="design-mock-bar" />
-                </div>
-                <div className="design-mock-body">
-                  <div className="design-mock-line design-mock-line--lg" />
-                  <div className="design-mock-line design-mock-line--sm" />
-                  <div className="design-mock-card-row">
-                    <div className="design-mock-box" />
-                    <div className="design-mock-box" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-      <div className="design-library-caption">
-        <div className="creation-icon-badge creation-icon-badge--design" aria-hidden="true">
-          <Palette size={14} />
-        </div>
-        <div className="design-library-caption-text">
-          <div className="my-item-title creation-truncate">{item.title}</div>
-          <div className="my-item-description creation-truncate">{`${workspaceName} · ${relativeTime}`}</div>
-        </div>
-      </div>
-    </article>
+    <CreationCardShell
+      cardRef={node}
+      title={item.title}
+      description={`${workspaceName} · ${relativeTime}`}
+      icon={<Palette size={15} />}
+      badgeTone="design"
+      stage={
+        thumb.status === 'ready' ? (
+          <img
+            src={thumb.thumbnail}
+            alt=""
+            className="design-library-thumb"
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+          />
+        ) : (
+          <CreationStageSchematic kind="design" tone="design" />
+        )
+      }
+      onOpen={onOpen}
+    />
   )
-}
-
-function DesignCover({
-  document,
-  page,
-  routes
-}: {
-  document: Pick<DesignDocument, 'id' | 'revision'>
-  page: DesignDocument['pages'][number]
-  routes: { id: string; title: string }[]
-}): JSX.Element {
-  const root = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(256)
-
-  useEffect(() => {
-    const element = root.current
-    if (!element) return
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
-  const scale = width / Math.max(page.width, 1)
-
-  return (
-    <div ref={root} className="design-library-cover" aria-hidden="true">
-      <div
-        className="design-preview"
-        style={{
-          width: page.width,
-          height: page.height,
-          transform: `scale(${scale})`
-        }}
-      >
-        <DesignPreview
-          documentId={document.id}
-          revision={document.revision}
-          frameId={`cover-${page.id}`}
-          page={page}
-          pages={routes}
-          mode="read"
-        />
-      </div>
-    </div>
-  )
-}
+})
 
 export function ConversationDesignCards({
   documents,
