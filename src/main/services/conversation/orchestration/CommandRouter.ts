@@ -4,6 +4,7 @@ import { DaemonError } from '../../../daemon/errors'
 import { ModelSelection } from '../../../../shared/conversation/contracts'
 import {
   conversationThreadCommandSchema,
+  type ConversationRollbackArtifactsReport,
   type ConversationRuntimeRequest,
   type ConversationThreadCommand,
   type ConversationThreadCommandState,
@@ -476,8 +477,16 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
       }
       const modelSelection = decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options })
+      let rollbackArtifacts: ConversationRollbackArtifactsReport | undefined
       if (command.restoreFiles) {
-        await this.p.checkpoints.restoreFiles({ threadId: command.threadId, runId: command.targetRunId, phase: 'before', cwd: authority.cwd })
+        const restoreResult = await this.p.checkpoints.restoreFiles({
+          threadId: command.threadId,
+          runId: command.targetRunId,
+          phase: 'before',
+          cwd: authority.cwd,
+          minOrdinalToRemove,
+        })
+        rollbackArtifacts = restoreResult.rollbackArtifacts
       }
       const keptHistory = !nativeRollbackApplied && minOrdinalToRemove > 1
         ? this.p.contextHandoff.capture({ threadId: command.threadId }, authority, minOrdinalToRemove - 1, false, true)
@@ -512,10 +521,18 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       this.p.resolvePendingAsyncUserInputs(command.threadId)
       this.p.authorizations.set(command.commandId, authority)
       this.p.scheduleNext(command.threadId, authority)
-      return receipt
+      return rollbackArtifacts ? { ...receipt, rollbackArtifacts } : receipt
     }
+    let rollbackArtifacts: ConversationRollbackArtifactsReport | undefined
     if (command.restoreFiles) {
-      await this.p.checkpoints.restoreFiles({ threadId: command.threadId, runId: command.targetRunId, phase: boundary, cwd: authority.cwd })
+      const restoreResult = await this.p.checkpoints.restoreFiles({
+        threadId: command.threadId,
+        runId: command.targetRunId,
+        phase: boundary,
+        cwd: authority.cwd,
+        minOrdinalToRemove,
+      })
+      rollbackArtifacts = restoreResult.rollbackArtifacts
     }
     const receipt = this.p.commands.commit(command, authority, {
       target: { run_id: command.targetRunId },
@@ -527,7 +544,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       },
     })
     if (!nativeRollbackApplied) this.p.sessions.loadedThreads.delete(command.threadId)
-    return receipt
+    return rollbackArtifacts ? { ...receipt, rollbackArtifacts } : receipt
   }
 
   private handlePromoteToSteer(

@@ -606,6 +606,9 @@
   position: relative;
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   height: var(--my-control-height-sm);
   min-height: var(--my-control-height-sm);
   padding: 0;
@@ -632,6 +635,8 @@
 .acp-split-trigger-left {
   display: inline-flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
   gap: var(--my-space-6);
   height: 100%;
   padding: 0 var(--my-space-6) 0 var(--my-space-8);

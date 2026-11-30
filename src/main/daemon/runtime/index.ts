@@ -155,6 +155,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
   )
   const conversation = new ConversationRuntime({
     directory: ports.directory,
+    openArtifactHomeDir: join(ports.userData ?? ports.directory, 'open-artifact'),
     assertOwner: () => ports.assertOwner(),
     driverRegistry: conversationDrivers,
     workcopies,

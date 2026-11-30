@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, Check, ChevronDown, Clock, Cpu, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { buildArtifactCommentsReference } from '../../../shared/conversation/artifactCommentMessage'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
 } from '../../../shared/conversation/agent-binding'
-import { conversationThreadCommandSchema, type ConversationThreadCommand } from '../../../shared/conversation/command-runtime'
+import {
+  conversationThreadCommandSchema,
+  type ConversationCheckpointSummary,
+  type ConversationThreadCommand,
+} from '../../../shared/conversation/command-runtime'
 import type { ComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
 import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
 import { conversationProjectRoleSchema, type ConversationProjectRole } from '../../../shared/conversation/project-role'
@@ -31,7 +36,7 @@ import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '../my/navigation'
 import { useMy } from '../my/store'
-import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Tooltip, useRetainedValue } from '../my/ui'
+import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { useEscLayer } from '../utils/use-esc-layer'
@@ -43,7 +48,7 @@ import {
 } from './optimisticUserMessages'
 import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
 import { ConversationComposer } from './ConversationComposer'
-import { OpenArtifactFrame } from '../open-artifact/OpenArtifactFrame'
+import { OpenArtifactFrame, type OpenArtifactAskSelection, type OpenArtifactFrameHandle, type OpenArtifactViewportInsets } from '../open-artifact/OpenArtifactFrame'
 import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
 import { ChatView } from './ChatView'
@@ -55,7 +60,8 @@ import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationQuickSearchModal } from './ConversationQuickSearchModal'
 import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
-import { ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
+import { ConversationFullscreenFloatingDock, type FloatingDockMode } from './ConversationFullscreenFloatingDock'
+import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
 import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type ConversationSidebarStatusFilter } from './ConversationSidebarList'
 import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
@@ -82,10 +88,67 @@ import { useCodeTaskActions } from './useCodeTaskActions'
 import { closeUnusedSideThread, useSideChat } from './useSideChat'
 import { useWorkTaskActions } from './useWorkTaskActions'
 import {
-  isActiveRun, prefetchConversationThread, queuedRunsWithText, runStartIso, useConversationThread,
-  type ConversationApplyResult, type ConversationTimelineRow, type ThreadReadTarget,
+  isActiveRun, partitionQueuedRuns, prefetchConversationThread, queuedRunsWithText, runStartIso, useConversationThread,
+  type ConversationApplyResult, type ConversationRun, type ConversationTimelineRow, type ThreadReadTarget,
 } from './useConversationThread'
 import { useThreadRecoveryActions } from './useThreadRecoveryActions'
+
+function summarizeRollbackArtifactImpact(
+  runs: readonly ConversationRun[],
+  checkpoints: readonly ConversationCheckpointSummary[],
+  targetRunId: string,
+  boundary: 'before' | 'after',
+): {
+  readonly restoreTitles: readonly string[]
+  readonly removeTitles: readonly string[]
+  readonly hasUserEdits: boolean
+} {
+  const targetRun = runs.find(item => item.id === targetRunId)
+  const matched = checkpoints.find(
+    item => item.runId === targetRunId && item.phase === boundary && item.status === 'captured',
+  )
+  if (!targetRun || !matched) return { restoreTitles: [], removeTitles: [], hasUserEdits: false }
+  const minOrdinal = boundary === 'before' ? targetRun.ordinal : targetRun.ordinal + 1
+  const removedRunIds = new Set<string>(runs.filter(item => item.ordinal >= minOrdinal).map(item => item.id))
+  const targetArtifacts = new Map((matched.artifacts ?? []).map(item => [item.artifactId, item]))
+  const laterArtifacts = new Map<string, {
+    readonly title: string
+    readonly ownedByThread: boolean
+    readonly gitTreeRef: string | null
+    readonly lastUserEditAt?: string | null
+  }>()
+  for (const ckpt of checkpoints) {
+    if (!removedRunIds.has(ckpt.runId)) continue
+    for (const art of ckpt.artifacts ?? []) {
+      laterArtifacts.set(art.artifactId, {
+        title: art.title,
+        ownedByThread: art.ownedByThread,
+        gitTreeRef: art.gitTreeRef,
+        lastUserEditAt: art.lastUserEditAt,
+      })
+    }
+  }
+  const restoreTitles: string[] = []
+  const removeTitles: string[] = []
+  let hasUserEdits = false
+  for (const [id, targetArt] of targetArtifacts) {
+    const later = laterArtifacts.get(id)
+    if (later && (later.gitTreeRef !== targetArt.gitTreeRef || targetArt.gitTreeRef === null)) {
+      restoreTitles.push(targetArt.title)
+    } else if (!later && targetArt.status === 'captured' && removedRunIds.size > 0) {
+      restoreTitles.push(targetArt.title)
+    }
+    if (later?.lastUserEditAt && later.lastUserEditAt !== targetArt.lastUserEditAt) {
+      hasUserEdits = true
+    }
+  }
+  for (const [id, later] of laterArtifacts) {
+    if (!targetArtifacts.has(id) && later.ownedByThread) {
+      removeTitles.push(later.title)
+    }
+  }
+  return { restoreTitles, removeTitles, hasUserEdits }
+}
 import '../acp/workspace.css'
 import './conversation-workbench.css'
 
@@ -379,7 +442,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelId = useId()
   const mounted = useRef(false)
   const [panelExpanded, setPanelExpanded] = useState(false)
-  const expandedSidebarRestore = useRef<boolean | null>(null)
+  const [fullscreenTab, setFullscreenTab] = useState<'conversation' | 'panel'>('panel')
+  const [floatingDockMode, setFloatingDockMode] = useState<FloatingDockMode>('compact')
+  const [artifactHandles, setArtifactHandles] = useState<Readonly<Record<string, OpenArtifactFrameHandle>>>({})
+  const artifactHandlesRef = useRef(artifactHandles)
+  artifactHandlesRef.current = artifactHandles
+  const [artifactInsetsBySurface, setArtifactInsetsBySurface] = useState<Readonly<Record<string, OpenArtifactViewportInsets>>>({})
+  const previousActiveSurfaceId = useRef<string | undefined>(undefined)
   const appRoot = useApp((state) => state.snapshot?.meta.root ?? null)
   const recentProjects = useApp((state) => state.settings?.recentProjects ?? [])
   const canOpenLocalProject = useMy((state) => state.canOpenLocalProject)
@@ -422,24 +491,94 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const narrowWindow = useNarrowConversationPanel()
   const narrowPanel = compact || narrowWindow
   const expandedActive = panelExpanded && Boolean(panel.active) && !narrowPanel
+  const activeSurfaceId = panel.active?.id
   useEffect(() => {
-    if (expandedActive) {
-      if (expandedSidebarRestore.current === null) expandedSidebarRestore.current = useMy.getState().sidebarCollapsed
-      useMy.getState().setSidebarCollapsed(true, false)
-    } else if (expandedSidebarRestore.current !== null) {
-      const restore = expandedSidebarRestore.current
-      expandedSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
+    if (!panel.active) {
+      setPanelExpanded(false)
+      setFullscreenTab('panel')
+      previousActiveSurfaceId.current = undefined
+      return
     }
-  }, [expandedActive])
-  useEffect(() => () => {
-    if (expandedSidebarRestore.current !== null) {
-      const restore = expandedSidebarRestore.current
-      expandedSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
+    if (previousActiveSurfaceId.current && previousActiveSurfaceId.current !== activeSurfaceId) {
+      setFullscreenTab('panel')
     }
+    previousActiveSurfaceId.current = activeSurfaceId
+  }, [activeSurfaceId, panel.active])
+  const updateArtifactHandle = useCallback((surfaceId: string, handle: OpenArtifactFrameHandle | null) => {
+    setArtifactHandles((current) => {
+      if (!handle) {
+        if (!(surfaceId in current)) return current
+        const next = { ...current }
+        delete next[surfaceId]
+        return next
+      }
+      const prev = current[surfaceId]
+      if (
+        prev &&
+        prev.canRename === handle.canRename &&
+        prev.canOpenExternal === handle.canOpenExternal &&
+        prev.typeLabel === handle.typeLabel &&
+        prev.commentMode === handle.commentMode &&
+        prev.openCommentCount === handle.openCommentCount &&
+        prev.pendingComments === handle.pendingComments &&
+        prev.openRename === handle.openRename &&
+        prev.reload === handle.reload &&
+        prev.openExternal === handle.openExternal &&
+        prev.setCommentMode === handle.setCommentMode &&
+        prev.markPendingCommentsSent === handle.markPendingCommentsSent &&
+        prev.fitCanvas === handle.fitCanvas
+      ) {
+        return current
+      }
+      return { ...current, [surfaceId]: handle }
+    })
   }, [])
-  useEffect(() => { if (!panel.active) setPanelExpanded(false) }, [panel.active])
+  const updateArtifactInsets = useCallback((surfaceId: string, insets: OpenArtifactViewportInsets) => {
+    setArtifactInsetsBySurface((current) => {
+      const prev = current[surfaceId]
+      if (prev && prev.left === insets.left && prev.right === insets.right) return current
+      return { ...current, [surfaceId]: insets }
+    })
+  }, [])
+  const renderPanelSurfaceActions = useCallback((surface: ConversationRightPanelSurface): ReactNode => {
+    if (surface.kind !== 'artifact') return null
+    const handle = artifactHandles[surface.id]
+    if (!handle) return null
+    return (
+      <>
+        {handle.canRename && (
+          <button
+            type="button"
+            className="my-icon-control"
+            title="重命名产物标题"
+            aria-label="重命名产物标题"
+            onClick={handle.openRename}
+          >
+            <Pencil size={14} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="my-icon-control"
+          title="刷新产物画布"
+          aria-label="刷新产物画布"
+          onClick={handle.reload}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="my-icon-control"
+          title="在系统浏览器中打开"
+          aria-label="在系统浏览器中打开"
+          disabled={!handle.canOpenExternal}
+          onClick={handle.openExternal}
+        >
+          <ExternalLink size={14} aria-hidden="true" />
+        </button>
+      </>
+    )
+  }, [artifactHandles])
   const projectAvailable = hasIpc && typeof api.conversationProjectWorkbench === 'function'
   const openPanel = panel.open
   const fileLinkRoot = projectAvailable && projection ? projection.thread.worktreePath ?? root : undefined
@@ -505,7 +644,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   useEscLayer(interactive && Boolean(projection && panel.active) && !narrowPanel, {
-    kind: 'overlay', id: panelId, onClose: hidePanel, deferWhenInputFocused: true,
+    kind: 'overlay',
+    id: panelId,
+    onClose: () => {
+      const currentHandle = panel.active?.kind === 'artifact' ? artifactHandles[panel.active.id] : undefined
+      if (currentHandle?.commentMode) {
+        currentHandle.setCommentMode(false)
+        return
+      }
+      if (expandedActive && fullscreenTab === 'panel' && floatingDockMode === 'expanded') {
+        setFloatingDockMode('compact')
+      } else if (expandedActive) {
+        setPanelExpanded(false)
+        setFullscreenTab('panel')
+        currentHandle?.fitCanvas()
+      } else {
+        hidePanel()
+      }
+    },
+    deferWhenInputFocused: true,
   })
 
   async function settleSideCleanup(threadId: string, commandId: string, check = false): Promise<void> {
@@ -815,8 +972,22 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         select({ threadId: receipt.threadId })
       }
     }
+    const sentArtifacts = submittedArtifactCommentsRef.current
+    submittedArtifactCommentsRef.current = []
+    for (const entry of sentArtifacts) {
+      const handle = artifactHandles[entry.surfaceId]
+      if (!handle) continue
+      if (entry.threadIds.length > 0) {
+        suppressArtifactWakeRef.current?.(3500)
+        handle.markPendingCommentsSent(entry.threadIds)
+      }
+      if (handle.commentMode) handle.setCommentMode(false)
+    }
     setListRevision((value) => value + 1)
   }
+
+  const suppressArtifactWakeRef = useRef<((durationMs?: number) => void) | null>(null)
+  const submittedArtifactCommentsRef = useRef<readonly { readonly surfaceId: string; readonly threadIds: readonly string[] }[]>([])
 
   useLayoutEffect(() => {
     if (!supportsProjectRole || !writable || !projectRoleRequest) return
@@ -854,6 +1025,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (panelKey) openPanel(surface)
     else setDraftArtifact(surface)
   }, [openPanel, panelKey])
+  const closeArtifactSurface = useCallback((artifactId: string): void => {
+    const surfaceId = `artifact:${artifactId}`
+    panel.close(surfaceId)
+    setDraftArtifact((current) => (current?.artifactId === artifactId ? null : current))
+  }, [panel])
+  const reloadArtifactSurface = useCallback((artifactId: string): void => {
+    artifactHandlesRef.current[`artifact:${artifactId}`]?.reload()
+  }, [])
   const focusComposerStable = useCallback((): void => {
     const threadId = targetRef.current?.threadId
     requestAnimationFrame(() => {
@@ -862,8 +1041,98 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [canInteract])
   const handlePromptFromArtifact = useCallback((prompt: string): void => {
     composer.setDraft(prompt)
+    setFloatingDockMode((current) => (current === 'minimized' ? 'compact' : current))
     focusComposerStable()
   }, [composer.setDraft, focusComposerStable])
+  const handleSelectArtifactAskContext = useCallback((selection: OpenArtifactAskSelection): void => {
+    if (!writable) return
+    const cleanTarget = selection.target.trim() || '当前画布'
+    composer.addReference({
+      id: `artifact-selection:${selection.artifactId}:${cleanTarget}`,
+      label: cleanTarget === '当前画布' ? `产物 · ${selection.artifactTitle}` : `选区 · ${cleanTarget}`,
+      text: cleanTarget === '当前画布'
+        ? `针对产物「${selection.artifactTitle}」当前画布：`
+        : `针对产物「${selection.artifactTitle}」中的 ${cleanTarget}：`,
+    })
+    setFloatingDockMode((current) => (current === 'minimized' ? 'compact' : current))
+    focusComposerStable()
+  }, [composer.addReference, focusComposerStable, writable])
+
+  const activeArtifactSurface = panel.active?.kind === 'artifact' ? panel.active : null
+  const activeArtifactHandle = activeArtifactSurface ? artifactHandles[activeArtifactSurface.id] : undefined
+  const activeArtifactPendingComments = activeArtifactHandle?.pendingComments
+  const activeArtifactRefId = activeArtifactSurface ? `artifact-annotations:${activeArtifactSurface.id}` : null
+  const isArtifactCommentsQuoted = Boolean(
+    activeArtifactRefId && composer.references.some((item) => item.id === activeArtifactRefId)
+  )
+
+  const buildActiveArtifactCommentsRef = useCallback(() => {
+    if (!activeArtifactSurface) return null
+    const items = activeArtifactPendingComments ?? []
+    if (items.length === 0) return null
+    return buildArtifactCommentsReference({
+      surfaceId: activeArtifactSurface.id,
+      title: activeArtifactSurface.title,
+      url: activeArtifactSurface.url,
+      items,
+    })
+  }, [activeArtifactPendingComments, activeArtifactSurface])
+
+  // Scheme A: never inject canvas comments into the composer automatically;
+  // only keep an already-quoted chip up-to-date (or prune it when pending comments drop to 0).
+  useEffect(() => {
+    if (!activeArtifactRefId) return
+    const nextRef = buildActiveArtifactCommentsRef()
+    updateComposerDraft(composer.draftKey, (current) => {
+      const existingIndex = current.references.findIndex((item) => item.id === activeArtifactRefId)
+      if (existingIndex < 0) return current
+      if (!nextRef) {
+        return { ...current, references: current.references.filter((item) => item.id !== activeArtifactRefId) }
+      }
+      const existing = current.references[existingIndex]
+      if (existing.label === nextRef.label && existing.text === nextRef.text) return current
+      const nextRefs = [...current.references]
+      nextRefs[existingIndex] = nextRef
+      return { ...current, references: nextRefs }
+    })
+  }, [activeArtifactRefId, buildActiveArtifactCommentsRef, composer.draftKey])
+
+  // Track only the artifact comment batches that were actually attached to the submitted turn.
+  useEffect(() => {
+    if (composer.state.phase !== 'submitting') return
+    const refs = composer.state.submission.source?.references ?? []
+    const matched: { readonly surfaceId: string; readonly threadIds: readonly string[] }[] = []
+    for (const ref of refs) {
+      if (!ref.id.startsWith('artifact-annotations:')) continue
+      const surfaceId = ref.id.slice('artifact-annotations:'.length)
+      const handle = artifactHandles[surfaceId]
+      if (handle && handle.pendingComments.length > 0) {
+        matched.push({ surfaceId, threadIds: handle.pendingComments.map((item) => item.id) })
+      }
+    }
+    submittedArtifactCommentsRef.current = matched
+  }, [artifactHandles, composer.state])
+
+  const handleToggleArtifactCommentsQuote = useCallback((): void => {
+    if (!writable || !activeArtifactRefId) return
+    if (isArtifactCommentsQuoted) {
+      composer.removeReference(activeArtifactRefId)
+      return
+    }
+    const nextRef = buildActiveArtifactCommentsRef()
+    if (!nextRef) return
+    updateComposerDraft(composer.draftKey, (current) => {
+      const idx = current.references.findIndex((item) => item.id === nextRef.id)
+      if (idx >= 0) {
+        const nextRefs = [...current.references]
+        nextRefs[idx] = nextRef
+        return { ...current, references: nextRefs }
+      }
+      return { ...current, references: [...current.references, nextRef] }
+    })
+    setFloatingDockMode((current) => (current === 'minimized' ? 'compact' : current))
+    focusComposerStable()
+  }, [activeArtifactRefId, buildActiveArtifactCommentsRef, composer, focusComposerStable, isArtifactCommentsQuoted, writable])
   const openArtifact = useConversationOpenArtifact({
     interactive,
     writable,
@@ -874,9 +1143,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     agentRole: activeAgentContext?.description ?? draftRole?.name,
     draft: composer.draft,
     onOpenArtifactSurface: openArtifactSurface,
+    onCloseArtifactSurface: closeArtifactSurface,
+    onReloadArtifactSurface: reloadArtifactSurface,
     onSetDraft: composer.setDraft,
     onFocusComposer: focusComposerStable
   })
+  suppressArtifactWakeRef.current = openArtifact.suppressNextWake
   const artifactBanner = (openArtifact.pendingWake || openArtifact.suggestion) ? (
     <div className="flex flex-col gap-2">
       {openArtifact.pendingWake && (
@@ -1023,7 +1295,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const reconciled = reconcileOptimisticUserMessages(optimistic, visibleThreadId, acknowledgedIds)
   if (reconciled !== optimistic) setOptimistic(reconciled)
 
-  const queued = projection ? queuedRunsWithText(projection.queuedRuns, projection.messages) : []
+  const { dispatchingRun, waitingQueuedRuns } = projection
+    ? partitionQueuedRuns(projection)
+    : { dispatchingRun: undefined, waitingQueuedRuns: [] }
+  const queued = projection ? queuedRunsWithText(waitingQueuedRuns, projection.messages) : []
   const queuedMessageIds = new Set<string>(queued.map(({ run }) => run.userMessageId))
   const rows: ConversationTimelineRow[] = (projection?.rows ?? []).filter(row => !queuedMessageIds.has(row.id))
   const optimisticMessages = [...reconciled.messages]
@@ -1093,7 +1368,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       setProjectRole(role)
     }
     select(null)
-    if (text) updateComposerDraft(composerDraftKey(root, null, rootKey), current => ({ ...current, text: current.text || text }))
+    updateComposerDraft(composerDraftKey(root, null, rootKey), current => {
+      const clearRejected = current.state.phase === 'rejected' && current.state.restored
+      const nextText = text ? (current.text || text) : current.text
+      if (!clearRejected && nextText === current.text) return current
+      return {
+        ...current,
+        text: nextText,
+        ...(clearRejected ? { state: { phase: 'idle' as const } } : {}),
+      }
+    })
     requestAnimationFrame(() => {
       if (!targetRef.current && canInteract()) composerRef.current?.focus()
     })
@@ -1160,7 +1444,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     void (async () => {
       try {
         if (supportsPersonalModes && effectiveInteractionMode === 'plan') {
-          await controller.setInteractionMode('default')
+          const modeResult = await controller.setInteractionMode('default')
+          if (!mounted.current || targetRef.current?.threadId !== threadId) return
+          if (!modeResult.ok) {
+            setControlFailure(modeResult)
+            return
+          }
         }
         const result = await controller.apply({
           type: 'message.dispatch',
@@ -1531,6 +1820,245 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const retainedEditRerunDialog = useRetainedValue(editRerunDialog)
   const retainedManagement = useRetainedValue(management)
 
+  const pendingRuntimeRequestCount = projection?.runtimeRequests.length ?? 0
+  const hasPendingRuntimeRequest = pendingRuntimeRequestCount > 0
+  const fullscreenConversationTitle = selectedThreadTitle ?? taskScope?.title ?? (target ? '当前对话' : draftRole?.name ?? '新建对话')
+  const openSideChatFromPanel = writable && projection && !archivedThread && !sideChat.pending && !sideChat.failure?.uncertain
+    ? () => {
+        setSideInputFailure(undefined)
+        void sideChat.open()
+      }
+    : undefined
+  const togglePanelFullscreen = (): void => {
+    setPanelExpanded((value) => {
+      const next = !value
+      if (next) {
+        setFullscreenTab('panel')
+        setFloatingDockMode('compact')
+      }
+      return next
+    })
+    activeArtifactHandle?.fitCanvas()
+  }
+  const canRenderRightPanel = Boolean(interactive && !read?.error && hostThreadId && projection?.thread.id === hostThreadId)
+  const showFullscreenChrome = expandedActive && canRenderRightPanel
+  const showFloatingComposer = showFullscreenChrome && fullscreenTab === 'panel'
+  const hasUnrelatedComposerDraft = !isArtifactCommentsQuoted && Boolean(
+    composer.draft.trim() || composer.attachments.length > 0 || composer.references.length > 0
+  )
+  const handleSendArtifactCommentsDirectly = useCallback((): void => {
+    if (!writable || !selectedModel || Boolean(read?.error) || !activeArtifactSurface) return
+    const nextRef = buildActiveArtifactCommentsRef()
+    if (!nextRef) return
+    const current = readComposerDraft(composer.draftKey)
+    const hasOtherDraft = !isArtifactCommentsQuoted && Boolean(
+      current.text.trim() || current.attachments.length > 0 || current.references.length > 0
+    )
+    updateComposerDraft(composer.draftKey, (draft) => {
+      const idx = draft.references.findIndex((item) => item.id === nextRef.id)
+      if (idx >= 0) {
+        const nextRefs = [...draft.references]
+        nextRefs[idx] = nextRef
+        return { ...draft, references: nextRefs }
+      }
+      return { ...draft, references: [...draft.references, nextRef] }
+    })
+    if (hasOtherDraft) {
+      setFloatingDockMode((mode) => (mode === 'minimized' ? 'compact' : mode))
+      focusComposerStable()
+      return
+    }
+    const items = activeArtifactPendingComments ?? []
+    submittedArtifactCommentsRef.current = [{
+      surfaceId: activeArtifactSurface.id,
+      threadIds: items.map((item) => item.id),
+    }]
+    void composer.send(selectedModel)
+  }, [
+    activeArtifactPendingComments,
+    activeArtifactSurface,
+    buildActiveArtifactCommentsRef,
+    composer,
+    focusComposerStable,
+    isArtifactCommentsQuoted,
+    read?.error,
+    selectedModel,
+    writable,
+  ])
+  const pendingCommentCount = activeArtifactHandle?.pendingComments.length ?? 0
+  const annotationBarNode = activeArtifactHandle && (activeArtifactHandle.commentMode || pendingCommentCount > 0) ? (
+    <div
+      className="conversation-annotation-bar"
+      data-quoted={isArtifactCommentsQuoted ? 'true' : undefined}
+      role="region"
+      aria-label="画布批注控制条"
+    >
+      <span className="conversation-annotation-bar-status">
+        <span className="conversation-annotation-bar-dot" aria-hidden="true" />
+        <span>
+          {pendingCommentCount === 0 ? (
+            '批注模式 · 点击画布元素或拖拽框选添加'
+          ) : isArtifactCommentsQuoted ? (
+            <>已引用 <strong>{pendingCommentCount}</strong> 条画布批注，将随本次输入一并发送</>
+          ) : activeArtifactHandle.commentMode ? (
+            <>批注模式 · <strong>{pendingCommentCount}</strong> 条待处理批注</>
+          ) : (
+            <>画布有 <strong>{pendingCommentCount}</strong> 条待处理批注</>
+          )}
+        </span>
+      </span>
+      <div className="conversation-annotation-bar-actions">
+        {pendingCommentCount > 0 && (
+          <Button
+            size="sm"
+            variant={isArtifactCommentsQuoted ? 'ghost' : 'soft'}
+            aria-pressed={isArtifactCommentsQuoted}
+            disabled={!writable || Boolean(read?.error)}
+            title={isArtifactCommentsQuoted
+              ? '仅从本次输入中移除引用，不删除画布上的批注'
+              : `将这 ${pendingCommentCount} 条画布批注带入输入框补充说明（移除引用不会删除画布批注）`}
+            onClick={handleToggleArtifactCommentsQuote}
+          >
+            {isArtifactCommentsQuoted ? '取消引用' : '引用到输入'}
+          </Button>
+        )}
+        {pendingCommentCount > 0 && !isArtifactCommentsQuoted && !hasUnrelatedComposerDraft && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!writable || !selectedModel || Boolean(read?.error)}
+            title="直接将这批画布批注发送给 Crux 处理"
+            onClick={handleSendArtifactCommentsDirectly}
+          >
+            直接发送
+          </Button>
+        )}
+        {activeArtifactHandle.commentMode && (
+          <button
+            type="button"
+            className="my-icon-control"
+            title="退出批注模式 (Esc)"
+            aria-label="退出批注模式 (Esc)"
+            onClick={() => activeArtifactHandle.setCommentMode(false)}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  ) : undefined
+  const activeViewportInsets: OpenArtifactViewportInsets = panel.active?.kind === 'artifact'
+    ? (artifactInsetsBySurface[panel.active.id] ?? { left: 0, right: 0 })
+    : { left: 0, right: 0 }
+  const isTimelineWorking = Boolean(submitting || loadingThread || (runPending && !read?.error))
+  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
+    : hasPendingRuntimeRequest ? '等待你确认后继续'
+      : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
+        : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
+          : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
+            : '正在连接并发送给模型…'
+  const workingStartedAtIso = runStartIso(activeRun ?? dispatchingRun)
+  const floatingRuntimeRequestsNode = projection && hasPendingRuntimeRequest ? (
+    <>
+      <ChildThreadApprovals
+        cwd={root}
+        relations={projection.relations}
+        task={task}
+        disabled={!writable}
+        onOpenRelatedThread={openRelatedThread}
+        onResponded={reload}
+      />
+      <ConversationRuntimeRequests
+        controller={controller}
+        requests={projection.runtimeRequests}
+        disabled={!writable}
+        cwd={root}
+        threadId={projection.thread.id}
+        task={task}
+      />
+    </>
+  ) : undefined
+  const composerNode = taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
+    <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
+  </div> : <ConversationComposer
+    interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
+    root={root}
+    onModelChange={composer.setModel} lockedInstanceId={instanceId}
+    running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
+    canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
+    onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
+    onForceStop={activeRun ? () => handleForceStop(activeRun.id) : undefined}
+    forceStopping={isForceStopping}
+    stopUnconfirmed={Boolean(activeRun?.lifecycle?.stopRequested)}
+    canResume={canResume} resuming={isResuming} resumeLabel={resumeLabel}
+    onResume={hasHeldQueuedRuns || resumableRunId !== null ? handleResume : undefined}
+    queuePaused={Boolean(projection?.queuePaused)}
+    canSteer={canSteer && activeRun?.modelSelection.model === selectedModel?.id}
+    leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
+      aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
+      onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
+    contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
+      compactAvailable={descriptor?.actions.compact.state === 'verified' ||
+        (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
+      modelOptions={catalog.models}
+      onHandoffAccepted={() => setListRevision(value => value + 1)}
+      onProviderSwitched={nextModel => {
+        composer.setModel(nextModel)
+        setListRevision(value => value + 1)
+      }}
+      comparisonModels={comparisonModels} onLoadComparisonModels={loadComparisonModels}
+      onCompareModels={sideChat.compare} /> : undefined}
+    taskSection={code ? codeTask.taskSection : source === 'work' ? {
+      label: workTask.linkedTask ? `查看关联任务 · ${workTask.linkedTask.title}` : '当前会话',
+      ...(workTask.linkedTask ? { onView: () => workTask.view() } : { actions: [
+        { label: '关联已有团队任务…', icon: 'link', onSelect: () => workTask.open('bind'), disabledReason: workTask.linkedReason ?? workTask.bindReason },
+        { label: '从此对话创建任务…', icon: 'create', onSelect: () => workTask.open('create'), disabledReason: workTask.linkedReason ?? workTask.createReason },
+        ...(workTask.pendingTitle ? [{
+          label: `取消待关联 · ${workTask.pendingTitle}`, icon: 'link' as const, onSelect: workTask.clearPending, disabledReason: workTask.bindReason,
+        }] : workTask.needsReselection ? [{
+          label: '清除原预选', icon: 'link' as const, onSelect: workTask.clearPending,
+          description: '团队授权或原任务有变化，需重新选择。',
+        }] : []),
+      ] }),
+    } : undefined}
+    placeholder={read?.error ? '当前会话暂不可用，请先处理上方提示' : undefined}
+    disabledReason={target && !projection && !read?.error ? '正在读取原会话…' : undefined}
+    editorRef={composerRef} previousPrompt={previousPrompt?.text}
+    promptHistoryMessages={projection?.messages}
+    promptSuggestion={projection && !archivedThread && !read?.error ? deriveNextPromptSuggestion({
+      threadId: projection.thread.id,
+      runs: projection.runs,
+      messages: projection.messages,
+      turnItems: projection.turnItems,
+      interactionMode: effectiveInteractionMode,
+    }) : null}
+    onOpenCitation={openAssistantCitation}
+    projectPaths={code && projectAvailable && projection ? { cwd: root, threadId: projection.thread.id, task } : undefined}
+    artifactBanner={artifactBanner}
+    mentionableThreads={(threads ?? []).filter(thread => thread.id !== visibleThreadId)
+      .map(({ id, title }) => ({ id, title }))}
+    runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
+    interactionMode={supportsPersonalModes ? effectiveInteractionMode : undefined}
+    onRuntimeModeChange={supportsPersonalModes ? (next) => {
+      if (projection) applyControl(controller.setRuntimeMode(next))
+      else setDraftRuntimeMode(next)
+    } : undefined}
+    onInteractionModeChange={supportsPersonalModes ? (next) => {
+      if (projection) applyControl(controller.setInteractionMode(next))
+      else setDraftInteractionMode(next)
+    } : undefined}
+    modesDisabled={!writable || Boolean(read?.error)}
+    multiModel={!target && !taskScope && writable ? {
+      selectedModels: multiModel.selectedModels,
+      sending: multiModel.sending,
+      issue: multiModel.issue,
+      onToggleModel: multiModel.toggleModel,
+      onClear: multiModel.clearSelection,
+      onDismissIssue: multiModel.dismissIssue,
+      onSend: multiModel.sendToSelected,
+    } : undefined}
+  />
+
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
@@ -1611,10 +2139,47 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     <Modal open={Boolean(rollbackDialog)} placement="center" onClose={() => { if (!rollbackDialog?.pending) setRollbackDialog(undefined) }}
       ariaLabel="回滚会话到指定轮次" width={480}>
       {retainedRollbackDialog && (() => {
+        const targetRun = projection?.runs.find(item => item.id === retainedRollbackDialog.targetRunId)
+        const maxOrdinal = projection?.runs.reduce((max, item) => Math.max(max, item.ordinal), 0) ?? 0
+        const isLatestRun = Boolean(targetRun && targetRun.ordinal >= maxOrdinal)
+        const hasAfterCaptured = Boolean(projection?.checkpoints.some(
+          item => item.runId === retainedRollbackDialog.targetRunId && item.phase === 'after' && item.status === 'captured',
+        ))
+        const canSwitchBoundary = !isLatestRun || hasAfterCaptured
         const matchedCheckpoint = projection?.checkpoints.find(
           item => item.runId === retainedRollbackDialog.targetRunId && item.phase === retainedRollbackDialog.boundary && item.status === 'captured',
         )
         const changeCount = (matchedCheckpoint?.dirtyFileCount ?? 0) + (matchedCheckpoint?.untrackedCount ?? 0)
+        const artifactImpact = projection
+          ? summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, retainedRollbackDialog.targetRunId, retainedRollbackDialog.boundary)
+          : { restoreTitles: [], removeTitles: [], hasUserEdits: false }
+        const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
+        const restoreLabel = hasArtifactImpact
+          ? '同时还原工作区文件与关联产物到此检查点'
+          : '同时还原工作区文件到此检查点'
+        const switchBoundary = (nextBoundary: 'before' | 'after'): void => {
+          if (retainedRollbackDialog.pending || retainedRollbackDialog.boundary === nextBoundary) return
+          const hasNextCaptured = Boolean(projection?.checkpoints.some(
+            item => item.runId === retainedRollbackDialog.targetRunId && item.phase === nextBoundary && item.status === 'captured',
+          ))
+          setRollbackDialog(current => current ? {
+            ...current,
+            boundary: nextBoundary,
+            restoreFiles: hasNextCaptured,
+            error: undefined,
+          } : undefined)
+        }
+        const ordinalText = targetRun ? `第 ${targetRun.ordinal} 轮` : '此回合'
+        const headingText = canSwitchBoundary
+          ? `回滚${ordinalText}`
+          : retainedRollbackDialog.boundary === 'before'
+            ? '回滚到此消息之前'
+            : '回滚到此回合结果'
+        const impactDescription = retainedRollbackDialog.boundary === 'before'
+          ? `将撤销${ordinalText}及其之后的所有对话轮次、工具记录与工作项，操作不可撤销。`
+          : isLatestRun
+            ? '保留当前对话内容，仅将工作区文件与关联产物还原到此轮结束时的快照状态。'
+            : `保留${ordinalText}的回复，移除其之后的所有对话轮次、工具记录与工作项，操作不可撤销。`
         return <form className="space-y-4 p-4" onSubmit={event => {
           event.preventDefault()
           if (!rollbackDialog || rollbackDialog.pending || targetRef.current?.threadId !== rollbackDialog.threadId) return
@@ -1634,27 +2199,62 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             }
           })
         }}>
-          <h2 className="text-my-lg font-medium">{retainedRollbackDialog.boundary === 'before' ? '回滚到此消息之前' : '回滚到此回合结果'}</h2>
-          <p className="my-item-description">
-            {retainedRollbackDialog.boundary === 'before'
-              ? '将移除这条消息及其之后的所有对话轮次、工具记录与工作项，操作不可撤销。'
-              : '将保留这一回合的回复，并移除其之后的所有对话轮次、工具记录与工作项，操作不可撤销。'}
-          </p>
+          <div className="space-y-3">
+            <h2 className="text-my-lg font-medium">{headingText}</h2>
+            {canSwitchBoundary && (
+              <Segmented value={retainedRollbackDialog.boundary} size="sm" ariaLabel="选择回滚范围" className="w-full">
+                <button
+                  type="button"
+                  className="my-segment my-segment-label flex-1"
+                  aria-pressed={retainedRollbackDialog.boundary === 'before'}
+                  disabled={retainedRollbackDialog.pending}
+                  onClick={() => switchBoundary('before')}
+                >
+                  回滚至此轮前
+                </button>
+                <button
+                  type="button"
+                  className="my-segment my-segment-label flex-1"
+                  aria-pressed={retainedRollbackDialog.boundary === 'after'}
+                  disabled={retainedRollbackDialog.pending}
+                  onClick={() => switchBoundary('after')}
+                >
+                  {isLatestRun ? '还原至此轮后' : '保留此轮结果'}
+                </button>
+              </Segmented>
+            )}
+            <p className="my-item-description">{impactDescription}</p>
+          </div>
           {matchedCheckpoint ? (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
               <Checkbox checked={retainedRollbackDialog.restoreFiles} disabled={retainedRollbackDialog.pending}
-                ariaLabel="同时还原工作区文件到此检查点"
+                ariaLabel={restoreLabel}
                 onChange={restoreFiles => setRollbackDialog(current => current ? { ...current, restoreFiles } : undefined)} />
               <span className="min-w-0 flex-1 space-y-1">
-                <span className="block font-normal">同时还原工作区文件到此检查点</span>
+                <span className="block font-normal">{restoreLabel}</span>
                 <span className="block text-my-xs text-my-tertiary tabular-nums">
                   {changeCount > 0 ? `快照当时记录 ${changeCount} 项工作区变更；还原会覆盖其后未提交修改。` : '快照当时工作区干净；还原将清除其后新建或修改的文件。'}
                 </span>
+                {artifactImpact.restoreTitles.length > 0 && (
+                  <span className="block text-my-xs text-my-secondary">
+                    还原产物内容：{artifactImpact.restoreTitles.join('、')}（画板将同步刷新）。
+                  </span>
+                )}
+                {artifactImpact.removeTitles.length > 0 && (
+                  <span className="block text-my-xs text-my-danger-text">
+                    移除此后新建产物：{artifactImpact.removeTitles.join('、')}（将关闭其工作台标签）。
+                  </span>
+                )}
+                {artifactImpact.hasUserEdits && (
+                  <span className="block text-my-xs text-my-warning-text">
+                    检测到画板内存在手动编辑，还原后将被此检查点版本覆盖。
+                  </span>
+                )}
               </span>
             </label>
           ) : (
             <p className="rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs text-my-tertiary">
-              此回合未捕获可用的 Git 文件检查点，本次仅回退对话历史，不改动磁盘文件。
+              此边界未捕获可用的文件检查点，本次仅回退对话历史，不改动磁盘文件与产物。
             </p>
           )}
           {retainedRollbackDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法完成回滚" description={retainedRollbackDialog.error} />}
@@ -1673,6 +2273,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         const matchedCheckpoint = projection?.checkpoints.find(
           item => item.runId === retainedEditRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
         )
+        const artifactImpact = projection
+          ? summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, retainedEditRerunDialog.targetRunId, 'before')
+          : { restoreTitles: [], removeTitles: [], hasUserEdits: false }
+        const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
+        const rerunRestoreLabel = hasArtifactImpact
+          ? '同时还原工作区文件与关联产物到此轮执行前'
+          : '同时还原工作区文件到此轮执行前'
         const targetModel = selectedModel ?? (projection ? {
           instanceId: projection.thread.modelSelection.instanceId,
           id: projection.thread.modelSelection.model,
@@ -1710,16 +2317,26 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {matchedCheckpoint ? (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
               <Checkbox checked={retainedEditRerunDialog.restoreFiles} disabled={retainedEditRerunDialog.pending}
-                ariaLabel="同时还原工作区文件到此轮执行前"
+                ariaLabel={rerunRestoreLabel}
                 onChange={restoreFiles => setEditRerunDialog(current => current ? { ...current, restoreFiles } : undefined)} />
               <span className="min-w-0 flex-1 space-y-1">
-                <span className="block font-normal">同时还原工作区文件到此轮执行前</span>
-                <span className="block text-my-xs text-my-tertiary">取消勾选则保留当前工作区文件，仅修改提示词重跑对话。</span>
+                <span className="block font-normal">{rerunRestoreLabel}</span>
+                <span className="block text-my-xs text-my-tertiary">取消勾选则保留当前工作区文件与产物，仅修改提示词重跑对话。</span>
+                {artifactImpact.restoreTitles.length > 0 && (
+                  <span className="block text-my-xs text-my-secondary">
+                    还原产物内容：{artifactImpact.restoreTitles.join('、')}。
+                  </span>
+                )}
+                {artifactImpact.removeTitles.length > 0 && (
+                  <span className="block text-my-xs text-my-danger-text">
+                    移除此后新建产物：{artifactImpact.removeTitles.join('、')}。
+                  </span>
+                )}
               </span>
             </label>
           ) : (
             <p className="rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs text-my-tertiary">
-              此轮未记录执行前 Git 检查点，将保留当前文件并重跑对话。
+              此轮未记录执行前检查点，将保留当前文件与产物并重跑对话。
             </p>
           )}
           {retainedEditRerunDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法重跑" description={retainedEditRerunDialog.error} />}
@@ -1936,8 +2553,42 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       )}
     </ConversationSidebar>
     </div></ContextRegion>}
+    <div
+      className="conversation-workbench-stage"
+      data-fullscreen={showFullscreenChrome ? 'true' : undefined}
+      data-fullscreen-tab={showFullscreenChrome ? fullscreenTab : undefined}
+    >
+      {showFullscreenChrome && projection && (
+        <ConversationFullscreenToolbar
+          panel={panel}
+          projectAvailable={projectAvailable}
+          conversationTitle={fullscreenConversationTitle}
+          conversationRunning={Boolean(activeRun)}
+          pendingApprovalCount={pendingRuntimeRequestCount}
+          activeTab={fullscreenTab}
+          onSelectConversation={() => setFullscreenTab('conversation')}
+          onSelectSurface={(surfaceId) => {
+            panel.activate(surfaceId)
+            setFullscreenTab('panel')
+          }}
+          onOpenSurfaceKind={(kind) => {
+            panel.open(kind === 'checkpoints' ? { id: 'checkpoints', kind: 'checkpoints' } : { id: kind, kind })
+            setFullscreenTab('panel')
+          }}
+          onCloseTab={closePanelTab}
+          onOpenSideChat={openSideChatFromPanel}
+          onExitFullscreen={() => {
+            setPanelExpanded(false)
+            setFullscreenTab('panel')
+            activeArtifactHandle?.fitCanvas()
+          }}
+          threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
+          surfaceActions={renderPanelSurfaceActions}
+        />
+      )}
+      <div className="conversation-workbench-panes">
     <ChatView label={workspaceLabel} draftHero={draftIsEmpty}
-      header={embeddedCrux ? <ConversationWorkspaceHeader
+      header={showFullscreenChrome ? null : embeddedCrux ? <ConversationWorkspaceHeader
         leading={<>
           <button type="button" className="my-icon-control" title="关闭对话" aria-label="关闭对话" onClick={embeddedCrux.onClose}>
             <X size={15} aria-hidden="true" />
@@ -2159,30 +2810,38 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           } : undefined}
           onRollbackRun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
             ? (runId, boundary) => {
-                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: false, pending: false })
+                const hasCaptured = projection.checkpoints.some(
+                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+                )
+                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
               }
             : undefined}
           onEditAndRerun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
             ? message => {
                 if (!message.runId) return
+                const hasCaptured = projection.checkpoints.some(
+                  item => item.runId === message.runId && item.phase === 'before' && item.status === 'captured',
+                )
                 setEditRerunDialog({
                   threadId: projection.thread.id,
                   targetRunId: message.runId,
                   messageId: message.id,
                   text: message.text,
-                  restoreFiles: false,
+                  restoreFiles: hasCaptured,
                   pending: false,
                 })
               }
             : undefined}
           working={submitting || loadingThread || runPending && !read?.error}
+          workingWaitingForUser={hasPendingRuntimeRequest}
           workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
-            : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
-              : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
-                : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
-                  : '正在连接并发送给模型…'}
-          workingStartedAt={runStartIso(activeRun)}
-          workingUserMessageId={activeRun?.userMessageId}
+            : hasPendingRuntimeRequest ? '等待你确认后继续'
+              : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
+                : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
+                  : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
+                    : '正在连接并发送给模型…'}
+          workingStartedAt={runStartIso(activeRun ?? dispatchingRun)}
+          workingUserMessageId={(activeRun ?? dispatchingRun)?.userMessageId ?? draftMessage?.id}
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
           onLoadEarlier={loadEarlier}
           onQuote={writable && projection ? (message, text) => {
@@ -2318,91 +2977,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             actions={<Button size="sm" variant="outline"
               onClick={() => void settleSideCleanup(currentCleanup.threadId, currentCleanup.commandId, true)}>查询回执</Button>} />}
           {!queueEdit && controlNotice}
+          {!showFloatingComposer && annotationBarNode}
         </div>
-        {taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
-          <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
-        </div> : <ConversationComposer
-          interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
-          root={root}
-          onModelChange={composer.setModel} lockedInstanceId={instanceId}
-          running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
-          canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
-          onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
-          onForceStop={activeRun ? () => handleForceStop(activeRun.id) : undefined}
-          forceStopping={isForceStopping}
-          stopUnconfirmed={Boolean(activeRun?.lifecycle?.stopRequested)}
-          canResume={canResume} resuming={isResuming} resumeLabel={resumeLabel}
-          onResume={hasHeldQueuedRuns || resumableRunId !== null ? handleResume : undefined}
-          queuePaused={Boolean(projection?.queuePaused)}
-          canSteer={canSteer && activeRun?.modelSelection.model === selectedModel?.id}
-          leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
-            aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
-            onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
-          contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
-            compactAvailable={descriptor?.actions.compact.state === 'verified' ||
-              (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
-            modelOptions={catalog.models}
-            onHandoffAccepted={() => setListRevision(value => value + 1)}
-            onProviderSwitched={nextModel => {
-              composer.setModel(nextModel)
-              setListRevision(value => value + 1)
-            }}
-            comparisonModels={comparisonModels} onLoadComparisonModels={loadComparisonModels}
-            onCompareModels={sideChat.compare} /> : undefined}
-          taskSection={code ? codeTask.taskSection : source === 'work' ? {
-            label: workTask.linkedTask ? `查看关联任务 · ${workTask.linkedTask.title}` : '当前会话',
-            ...(workTask.linkedTask ? { onView: () => workTask.view() } : { actions: [
-              { label: '关联已有团队任务…', icon: 'link', onSelect: () => workTask.open('bind'), disabledReason: workTask.linkedReason ?? workTask.bindReason },
-              { label: '从此对话创建任务…', icon: 'create', onSelect: () => workTask.open('create'), disabledReason: workTask.linkedReason ?? workTask.createReason },
-              ...(workTask.pendingTitle ? [{
-                label: `取消待关联 · ${workTask.pendingTitle}`, icon: 'link' as const, onSelect: workTask.clearPending, disabledReason: workTask.bindReason,
-              }] : workTask.needsReselection ? [{
-                label: '清除原预选', icon: 'link' as const, onSelect: workTask.clearPending,
-                description: '团队授权或原任务有变化，需重新选择。',
-              }] : []),
-            ] }),
-          } : undefined}
-          placeholder={read?.error ? '当前会话暂不可用，请先处理上方提示' : undefined}
-          disabledReason={target && !projection && !read?.error ? '正在读取原会话…' : undefined}
-          editorRef={composerRef} previousPrompt={previousPrompt?.text}
-          promptHistoryMessages={projection?.messages}
-          promptSuggestion={projection && !archivedThread && !read?.error ? deriveNextPromptSuggestion({
-            threadId: projection.thread.id,
-            runs: projection.runs,
-            messages: projection.messages,
-            turnItems: projection.turnItems,
-            interactionMode: effectiveInteractionMode,
-          }) : null}
-          onOpenCitation={openAssistantCitation}
-          projectPaths={code && projectAvailable && projection ? { cwd: root, threadId: projection.thread.id, task } : undefined}
-          artifactBanner={artifactBanner}
-          mentionableThreads={(threads ?? []).filter(thread => thread.id !== visibleThreadId)
-            .map(({ id, title }) => ({ id, title }))}
-          runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
-          interactionMode={supportsPersonalModes ? effectiveInteractionMode : undefined}
-          onRuntimeModeChange={supportsPersonalModes ? (next) => {
-            if (projection) applyControl(controller.setRuntimeMode(next))
-            else setDraftRuntimeMode(next)
-          } : undefined}
-          onInteractionModeChange={supportsPersonalModes ? (next) => {
-            if (projection) applyControl(controller.setInteractionMode(next))
-            else setDraftInteractionMode(next)
-          } : undefined}
-          modesDisabled={!writable || Boolean(read?.error)}
-          multiModel={!target && !taskScope && writable ? {
-            selectedModels: multiModel.selectedModels,
-            sending: multiModel.sending,
-            issue: multiModel.issue,
-            onToggleModel: multiModel.toggleModel,
-            onClear: multiModel.clearSelection,
-            onDismissIssue: multiModel.dismissIssue,
-            onSend: multiModel.sendToSelected,
-          } : undefined}
-        />}
+        {!showFloatingComposer && composerNode}
     </ChatView>
-    {interactive && !read?.error && hostThreadId && projection?.thread.id === hostThreadId &&
-      <ConversationRightPanel key={panelKey} panel={panel} narrow={narrowPanel} projectAvailable={projectAvailable} expanded={panelExpanded} onToggleExpand={() => setPanelExpanded((value) => !value)} onHide={hidePanel} onCloseTab={closePanelTab}
-        threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}>
+    {canRenderRightPanel && projection && hostThreadId &&
+      <ConversationRightPanel
+        key={panelKey}
+        panel={panel}
+        narrow={narrowPanel}
+        projectAvailable={projectAvailable}
+        expanded={showFullscreenChrome}
+        hideToolbar={showFullscreenChrome}
+        onToggleExpand={togglePanelFullscreen}
+        onHide={hidePanel}
+        onCloseTab={closePanelTab}
+        onOpenSideChat={openSideChatFromPanel}
+        surfaceActions={renderPanelSurfaceActions}
+        threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
+      >
         {(surface, selected) => surface.kind === 'checkpoints' ? (
           <ConversationCheckpointsPanel
             cwd={root}
@@ -2414,9 +3007,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             initialRunId={surface.focusRunId}
             projectAvailable={projectAvailable}
             canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
+            hasThreadArtifacts={openArtifact.threadEnabled || panel.state.surfaces.some(item => item.kind === 'artifact')}
             onOpenSurface={panel.open}
+            onOpenArtifact={(artifactId, title) => {
+              void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
+            }}
             onRollbackRun={(runId, boundary) => {
-              setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: false, pending: false })
+              const hasCaptured = projection.checkpoints.some(
+                item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+              )
+              setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
             }}
           />
         ) : surface.kind === 'artifact' ? <OpenArtifactFrame
@@ -2425,6 +3025,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           artifactType={surface.artifactType}
           viewUrl={surface.viewUrl}
           threadId={hostThreadId}
+          embeddedInTab
+          onActionsChange={(handle) => updateArtifactHandle(surface.id, handle)}
+          onViewportInsetsChange={(insets) => updateArtifactInsets(surface.id, insets)}
+          onSelectAskContext={handleSelectArtifactAskContext}
           onResolved={(info) => openArtifactSurface(conversationArtifactSurface(info))}
           onPromptFromPage={handlePromptFromArtifact}
         /> : surface.kind === 'thread' ? selected && <SideThreadPane
@@ -2469,10 +3073,45 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           viewUrl={draftArtifact.viewUrl}
           showBack
           onBack={() => setDraftArtifact(null)}
+          onSelectAskContext={handleSelectArtifactAskContext}
           onResolved={(info) => setDraftArtifact(conversationArtifactSurface(info))}
           onPromptFromPage={handlePromptFromArtifact}
         />
       </aside>
     )}
+      </div>
+      {showFloatingComposer && projection && (() => {
+        const currentAppThread = threads?.find((item) => item.id === projection.thread.id)
+          ?? sidebarAggregatedItems.find((entry) => entry.thread.id === projection.thread.id)?.thread
+        const isThreadPinned = Boolean(currentAppThread?.pinnedAt)
+        return (
+          <ConversationFullscreenFloatingDock
+            mode={floatingDockMode}
+            onModeChange={setFloatingDockMode}
+            title={fullscreenConversationTitle}
+            running={Boolean(activeRun)}
+            pinned={isThreadPinned}
+            archived={Boolean(projection.thread.archivedAt)}
+            writable={writable}
+            pendingApprovalCount={pendingRuntimeRequestCount}
+            viewportInsets={activeViewportInsets}
+            rows={rows}
+            working={isTimelineWorking}
+            workingLabel={workingLabelText}
+            workingStartedAt={workingStartedAtIso}
+            workingWaitingForUser={hasPendingRuntimeRequest}
+            runtimeRequestsNode={floatingRuntimeRequestsNode}
+            annotationBarNode={annotationBarNode}
+            composerNode={composerNode}
+            onSwitchToConversationTab={() => setFullscreenTab('conversation')}
+            onOpenSideChat={openSideChatFromPanel}
+            onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'rename', title: fullscreenConversationTitle }) : undefined}
+            onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !isThreadPinned }) : undefined}
+            onToggleArchive={writable ? () => void changeThread({ type: 'thread.archive', threadId: projection.thread.id, archived: !projection.thread.archivedAt }) : undefined}
+            onDelete={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'delete', title: fullscreenConversationTitle }) : undefined}
+          />
+        )
+      })()}
+    </div>
   </div></ChatProjectFileLinks.Provider>
 }

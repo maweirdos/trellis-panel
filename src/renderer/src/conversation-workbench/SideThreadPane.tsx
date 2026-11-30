@@ -10,7 +10,7 @@ import { ConversationTimeline, type ConversationCitationNavigation } from './Con
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
-import { isActiveRun, queuedRunsWithText, runStartIso, useConversationThread, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
+import { isActiveRun, partitionQueuedRuns, queuedRunsWithText, runStartIso, useConversationThread, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 
 export interface ParentDraftThreadReference {
   readonly threadId: string
@@ -61,7 +61,8 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
   const canOperate = writable && interactive && Boolean(childrenReady && !nativeChild && !projection.thread.archivedAt && !result?.error)
   const canCompose = canOperate && !delegated
   const title = childrenReady ? projection.thread.title : '侧边会话'
-  const queued = childrenReady ? queuedRunsWithText(projection.queuedRuns, projection.messages) : []
+  const { waitingQueuedRuns } = childrenReady ? partitionQueuedRuns(projection) : { waitingQueuedRuns: [] }
+  const queued = childrenReady ? queuedRunsWithText(waitingQueuedRuns, projection.messages) : []
   const queuedIds = new Set(queued.map(item => item.run.userMessageId as string))
   const rows = childrenReady ? projection.rows.filter(row => !queuedIds.has(row.id)) : []
   const canReference = canOperate && projection?.messages.some(message => message.role === 'user')

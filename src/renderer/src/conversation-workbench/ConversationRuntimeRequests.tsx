@@ -25,7 +25,50 @@ export interface ConversationRuntimeRequestsProps {
 
 type CommandFailure = Extract<ConversationApplyResult, { ok: false }>
 
-const PRIMARY_DECISIONS: readonly string[] = ['decline', 'accept']
+const APPROVAL_COMMAND_PREFIX_RE = /^(运行命令|执行命令|读取文件|修改文件|写入文件|删除文件|网络请求|访问文件|调用工具|Run command|Execute command|Read file|Edit file|Write file)\s*[:：]\s*([\s\S]+)$/i
+
+export function formatApprovalPresentation(
+  rawTitle?: string,
+  rawDetails?: string,
+): { readonly headline: string; readonly detailText?: string } {
+  const title = rawTitle?.trim() ?? ''
+  const details = rawDetails?.trim() ?? ''
+  if (!title) return { headline: '请求执行操作', detailText: details || undefined }
+  const matched = APPROVAL_COMMAND_PREFIX_RE.exec(title)
+  if (matched) {
+    const actionLabel = matched[1].trim()
+    const commandPart = matched[2].trim()
+    const combinedDetail = details && details !== commandPart
+      ? `${commandPart}\n\n${details}`
+      : commandPart
+    return { headline: actionLabel, detailText: combinedDetail }
+  }
+  return { headline: title, detailText: details || undefined }
+}
+
+type ApprovalOption = Extract<ConversationRuntimeRequest['payload'], { readonly kind: 'approval' }>['options'][number]
+
+export function partitionApprovalOptions(options: readonly ApprovalOption[]): {
+  readonly secondary: readonly ApprovalOption[]
+  readonly confirm: readonly ApprovalOption[]
+} {
+  const secondaryOrder: Readonly<Record<string, number>> = { cancel: 0, decline: 1 }
+  const confirmOrder: Readonly<Record<string, number>> = { acceptAlways: 0, acceptForSession: 1, accept: 2 }
+  const secondary = options
+    .filter((option) => option.decision === 'cancel' || option.decision === 'decline')
+    .sort((left, right) => (secondaryOrder[left.decision] ?? 9) - (secondaryOrder[right.decision] ?? 9))
+  const confirm = options
+    .filter((option) => option.decision !== 'cancel' && option.decision !== 'decline')
+    .sort((left, right) => (confirmOrder[left.decision] ?? 9) - (confirmOrder[right.decision] ?? 9))
+  return { secondary, confirm }
+}
+
+export function approvalButtonVariant(decision: ApprovalOption['decision']): 'primary' | 'soft' | 'outline' | 'ghost' {
+  if (decision === 'accept') return 'primary'
+  if (decision === 'acceptForSession' || decision === 'acceptAlways') return 'soft'
+  if (decision === 'decline') return 'outline'
+  return 'ghost'
+}
 
 export function ConversationRuntimeRequests(props: ConversationRuntimeRequestsProps): JSX.Element {
   return <ScopedRuntimeRequests key={props.controller.scope} {...props} />
@@ -170,43 +213,46 @@ function ApprovalRequest({
 }): JSX.Element {
   const payload = request.payload
   if (payload.kind !== 'approval') return <></>
-  const options = payload.options
-  const primary = options.filter((option) => (PRIMARY_DECISIONS as readonly string[]).includes(option.decision))
-  const more = options.filter((option) => !(PRIMARY_DECISIONS as readonly string[]).includes(option.decision))
+  const { headline, detailText } = formatApprovalPresentation(payload.title, payload.details)
+  const { secondary, confirm } = partitionApprovalOptions(payload.options)
   return (
-    <div className="conversation-request-card" role="group" aria-label={payload.title}>
+    <div className="conversation-request-card" role="group" aria-label={headline}>
       <div className="conversation-request-header">
         <span className="conversation-request-eyebrow">
           <ShieldAlert size={14} className="conversation-request-approval-icon" aria-hidden="true" />
           <span id={headingId}>等待批准</span>
         </span>
-        {pendingCount > 1 && <span className="conversation-request-count">+{pendingCount - 1}</span>}
+        {pendingCount > 1 && <span className="conversation-request-count">还有 {pendingCount - 1} 项待确认</span>}
       </div>
-      {payload.title && <p className="conversation-request-prompt">{payload.title}</p>}
-      {payload.details && <pre className="conversation-request-detail my-scrollbar">{payload.details}</pre>}
+      <p className="my-item-title conversation-request-approval-title">{headline}</p>
+      {detailText && <pre className="conversation-request-detail my-scrollbar">{detailText}</pre>}
       <div className="conversation-request-actions">
-        {more.map((option) => (
-          <Button
-            key={option.decision}
-            size="sm"
-            variant="ghost"
-            disabled={disabled}
-            onClick={() => void onRespond(request, { decision: option.decision })}
-          >
-            {option.label}
-          </Button>
-        ))}
-        {primary.map((option) => (
-          <Button
-            key={option.decision}
-            size="sm"
-            variant={option.decision === 'accept' ? 'primary' : 'outline'}
-            disabled={disabled}
-            onClick={() => void onRespond(request, { decision: option.decision })}
-          >
-            {option.label}
-          </Button>
-        ))}
+        <div className="conversation-request-actions-group">
+          {secondary.map((option) => (
+            <Button
+              key={option.decision}
+              size="sm"
+              variant={approvalButtonVariant(option.decision)}
+              disabled={disabled}
+              onClick={() => void onRespond(request, { decision: option.decision })}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+        <div className="conversation-request-actions-group">
+          {confirm.map((option) => (
+            <Button
+              key={option.decision}
+              size="sm"
+              variant={approvalButtonVariant(option.decision)}
+              disabled={disabled}
+              onClick={() => void onRespond(request, { decision: option.decision })}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
       </div>
     </div>
   )
@@ -556,14 +602,15 @@ function UserInputRequest({
                   disabled={disabled || loadingFiles || busyFiles || Boolean(attachmentInOtherQuestion)}
                   onClick={() => void editFiles(question.id)}><Paperclip size={14} aria-hidden="true" /></button>
               )}
-              <button
+              <Button
                 type="button"
-                className="conversation-request-pill-primary"
+                size="sm"
+                variant="primary"
                 disabled={disabled || !answered || loadingFiles || busyFiles}
                 onClick={() => submitWith(answers, customByQuestion)}
               >
                 {canAdvance ? '下一步' : '发送'}
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -595,9 +642,10 @@ function UserInputRequest({
           )}
           <div className="conversation-request-compose-actions">
             {isDismissible && (
-              <button
+              <Button
                 type="button"
-                className="conversation-request-pill-ghost"
+                size="sm"
+                variant="outline"
                 disabled={disabled}
                 onClick={() => {
                   clearAdvanceTimer()
@@ -605,17 +653,18 @@ function UserInputRequest({
                 }}
               >
                 跳过
-              </button>
+              </Button>
             )}
             {question.allowCustom && (
-              <button
+              <Button
                 type="button"
-                className="conversation-request-pill-primary"
+                size="sm"
+                variant="primary"
                 disabled={disabled || !customDraft.trim() || loadingFiles || busyFiles}
                 onClick={() => submitWith(answers, customByQuestion)}
               >
                 {canAdvance ? '下一步' : '发送'}
-              </button>
+              </Button>
             )}
           </div>
         </div>

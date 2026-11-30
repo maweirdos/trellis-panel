@@ -107,6 +107,20 @@ export interface ConversationCheckpointDiffFile {
   readonly status: 'added' | 'modified' | 'deleted' | 'renamed'
   readonly additions: number
   readonly deletions: number
+  readonly scope?: 'workspace' | 'artifact'
+  readonly artifactId?: string
+  readonly artifactTitle?: string
+  readonly artifactType?: string
+}
+
+export interface ConversationCheckpointArtifactDiffSummary {
+  readonly artifactId: string
+  readonly title: string
+  readonly type: string
+  readonly change: 'created' | 'modified' | 'removed' | 'unchanged'
+  readonly fileCount: number
+  readonly additions: number
+  readonly deletions: number
 }
 
 export interface ConversationCheckpointDiffResult {
@@ -117,6 +131,7 @@ export interface ConversationCheckpointDiffResult {
   readonly files: readonly ConversationCheckpointDiffFile[]
   readonly diff: string
   readonly truncated: boolean
+  readonly artifacts?: readonly ConversationCheckpointArtifactDiffSummary[]
 }
 
 export const CONVERSATION_READ_PAGE_LIMIT = 100

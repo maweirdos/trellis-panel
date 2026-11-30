@@ -56,6 +56,54 @@
   padding: 0 var(--my-space-8) var(--my-space-8);
   color: var(--my-txt-secondary);
   font-size: var(--my-text-xs);
+  min-width: 0;
+}
+
+.conversation-composer-toolbar > .relative:has(.acp-model-trigger) {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.conversation-composer-toolbar .spacer {
+  min-width: var(--my-space-4);
+}
+
+/* Container-adaptive chrome when chat column narrows beside the right panel: keep titles readable & zero button overlap */
+@container (max-width: 620px) {
+  .my-root .conversation-composer-toolbar {
+    gap: var(--my-space-4);
+  }
+
+  .my-root .conversation-composer-toolbar .acp-mode-trigger {
+    padding: 0 var(--my-space-6);
+    gap: var(--my-space-4);
+  }
+
+  .my-root .conversation-composer-toolbar .acp-mode-trigger > span {
+    display: none;
+  }
+
+  .my-root .conversation-composer-toolbar .acp-unified-pill-text {
+    max-width: 96px;
+  }
+}
+
+@container (max-width: 520px) {
+  .acp-workspace-header .acp-header-identity .my-chip > span {
+    display: none;
+  }
+
+  .my-root .conversation-composer-toolbar .acp-split-trigger-right > span:not(.acp-eff-glyph) {
+    display: none;
+  }
+
+  .my-root .conversation-composer-toolbar .acp-split-trigger-right {
+    padding: 0 var(--my-space-6);
+  }
+
+  .my-root .conversation-composer-toolbar .acp-unified-pill-text {
+    max-width: 76px;
+  }
 }
 
 /* Composer controls match the compact 12px/400 visual rhythm across the toolbar. */
@@ -314,6 +362,7 @@
 }
 
 .acp-transcript.conversation-timeline {
+  overflow-x: hidden;
   scroll-behavior: auto;
   overscroll-behavior-y: contain;
   overflow-anchor: none;
@@ -381,7 +430,7 @@
   gap: var(--my-space-5);
   padding: 0.5rem 0.75rem;
   border: 1px dashed color-mix(in srgb, var(--my-txt-secondary) 40%, transparent);
-  border-radius: var(--my-radius-composer);
+  border-radius: var(--my-radius-base);
   color: var(--my-txt-secondary);
   font-size: var(--my-text-ui);
   line-height: 1.625;
@@ -446,13 +495,13 @@
   overflow-wrap: anywhere;
 }
 
-/* Codex-style floating choice & approval card sitting cleanly above the composer. */
+/* Floating choice & approval card aligned with Crux base surface and 10px radius tokens. */
 .conversation-request {
   display: flex;
   flex-direction: column;
   width: 100%;
   border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-composer);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
   overflow: hidden;
@@ -461,7 +510,8 @@
 .conversation-request-card {
   display: flex;
   flex-direction: column;
-  padding: var(--my-space-14) var(--my-space-16) var(--my-space-12);
+  gap: var(--my-space-8);
+  padding: var(--my-space-12) var(--my-space-14);
   min-width: 0;
 }
 
@@ -591,16 +641,24 @@
   font-size: var(--my-text-xs);
 }
 
+.conversation-request-approval-title {
+  margin: 0;
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+  overflow-wrap: anywhere;
+}
+
 .conversation-request-detail {
   max-height: var(--my-space-160);
-  margin: 0 0 var(--my-space-10);
+  margin: 0;
   padding: var(--my-space-8) var(--my-space-10);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-1);
   color: var(--my-txt-secondary);
   font-family: var(--my-font-mono);
-  font-size: var(--my-text-activity);
+  font-size: var(--my-text-xs);
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -609,9 +667,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: var(--my-space-6);
+  justify-content: space-between;
+  gap: var(--my-space-8);
   padding-top: var(--my-space-4);
+}
+
+.conversation-request-actions-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
 }
 
 .conversation-request-footer-note {
@@ -689,7 +754,7 @@
   width: 1.375rem;
   height: 1.375rem;
   border: 1px solid var(--my-border-subtle-1);
-  border-radius: var(--my-radius-sm);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-1);
   color: var(--my-txt-tertiary);
   font-family: var(--my-font-sans);
@@ -840,9 +905,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 1.875rem;
-  padding: 0 var(--my-space-12);
-  border-radius: var(--my-radius-full);
+  height: var(--my-control-height-sm);
+  padding: 0 var(--my-space-10);
+  border-radius: var(--my-control-radius);
   font-family: var(--my-font-sans);
   font-size: var(--my-text-xs);
   font-weight: var(--my-weight-medium);

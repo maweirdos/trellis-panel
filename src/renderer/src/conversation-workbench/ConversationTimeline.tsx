@@ -97,6 +97,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly rows: readonly ConversationTimelineRow[]
   readonly working: boolean
   readonly workingLabel?: string
+  readonly workingWaitingForUser?: boolean
   /** Wall-clock start of the active run so the working line can count up like T3. */
   readonly workingStartedAt?: string | null
   readonly workingUserMessageId?: string
@@ -232,6 +233,7 @@ export function ConversationTimeline({
   rows,
   working,
   workingLabel = '模型正在回复…',
+  workingWaitingForUser = false,
   workingStartedAt,
   workingUserMessageId,
   hasOlderHistory,
@@ -265,10 +267,19 @@ export function ConversationTimeline({
 }: ConversationTimelineProps): JSX.Element {
   const workingIndex = working && workingUserMessageId ? rows.findIndex(row => row.id === workingUserMessageId) : -1
   const workingAnchor = rows[workingIndex]?.id
-  const showWorkingStatus = working && (workingIndex < 0 || !hasActivityAfter(rows, workingIndex))
+  const lastRow = rows.at(-1)
+  const hasVisibleTurnActivity = workingIndex >= 0
+    ? hasActivityAfter(rows, workingIndex)
+    : Boolean(lastRow && (lastRow.kind !== 'message' || lastRow.message.role === 'assistant'))
+  const showWorkingStatus = working && !hasVisibleTurnActivity
   const workingRow = useMemo(() => working ? (
-    <WorkingTimelineRow startedAt={workingStartedAt ?? undefined} label={workingLabel} showStatus={showWorkingStatus} />
-  ) : null, [working, workingStartedAt, workingLabel, showWorkingStatus])
+    <WorkingTimelineRow
+      startedAt={workingStartedAt ?? undefined}
+      label={workingLabel}
+      showStatus={showWorkingStatus}
+      waitingForUser={workingWaitingForUser}
+    />
+  ) : null, [working, workingStartedAt, workingLabel, showWorkingStatus, workingWaitingForUser])
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
   const [openWorkLogs, setOpenWorkLogs] = useState<ReadonlySet<string>>(() => new Set())
   const changedFilesByRun = useMemo(() => {

@@ -1,10 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type {
+  ConversationCheckpointArtifactSummary,
   ConversationCheckpointSummary,
   ConversationProjectedWorkItem,
   ConversationUsageLimitRecovery,
 } from '../../../../shared/conversation/command-runtime'
 import type { ThreadEffectRow } from '../orchestration/ThreadCommands'
+
+export interface StoredCheckpointArtifact {
+  readonly summary: ConversationCheckpointArtifactSummary
+  readonly shadowGitDir: string | null
+}
 
 export interface NativeBindingRow {
   readonly instance_id: string
@@ -370,7 +376,15 @@ export class ConversationProjectionStore {
       readonly gitRefName?: string | null
       readonly untrackedManifestJson?: string | null
     },
+    artifacts?: readonly StoredCheckpointArtifact[],
   ): void {
+    const existing = this.database.prepare(
+      'SELECT checkpoint_id FROM conversation_v2_checkpoints WHERE thread_id = ? AND run_id = ? AND phase = ?',
+    ).get(summary.threadId, summary.runId, summary.phase) as { checkpoint_id: string } | undefined
+    if (existing && existing.checkpoint_id !== summary.checkpointId) {
+      this.database.prepare('DELETE FROM conversation_v2_checkpoint_scopes WHERE checkpoint_id = ?').run(existing.checkpoint_id)
+      this.database.prepare('DELETE FROM conversation_v2_checkpoint_artifacts WHERE checkpoint_id = ?').run(existing.checkpoint_id)
+    }
     this.database.prepare(`INSERT INTO conversation_v2_checkpoints
       (checkpoint_id, thread_id, run_id, phase, cwd, git_tree_ref, head_ref, dirty_file_count, untracked_count, status, detail, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -415,6 +429,119 @@ export class ConversationProjectionStore {
           scope.untrackedManifestJson ?? null,
         )
     }
+    this.database.prepare('DELETE FROM conversation_v2_checkpoint_artifacts WHERE checkpoint_id = ?').run(summary.checkpointId)
+    if (artifacts && artifacts.length > 0) {
+      const insertArtifact = this.database.prepare(`INSERT INTO conversation_v2_checkpoint_artifacts
+        (checkpoint_id, artifact_id, title, artifact_type, artifact_root, git_tree_ref, shadow_git_dir,
+          owned_by_thread, last_user_edit_at, artifact_updated_at, status, detail)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      for (const entry of artifacts) {
+        const item = entry.summary
+        insertArtifact.run(
+          summary.checkpointId,
+          item.artifactId,
+          item.title,
+          item.type,
+          item.root,
+          item.gitTreeRef,
+          entry.shadowGitDir,
+          item.ownedByThread ? 1 : 0,
+          item.lastUserEditAt ?? null,
+          item.artifactUpdatedAt ?? null,
+          item.status,
+          item.detail ?? null,
+        )
+      }
+    }
+  }
+
+  private mapCheckpointArtifactRow(row: {
+    artifact_id: string
+    title: string
+    artifact_type: string
+    artifact_root: string
+    git_tree_ref: string | null
+    shadow_git_dir: string | null
+    owned_by_thread: number
+    last_user_edit_at: string | null
+    artifact_updated_at: string | null
+    status: 'captured' | 'skipped' | 'failed'
+    detail: string | null
+  }): StoredCheckpointArtifact {
+    return {
+      summary: {
+        artifactId: row.artifact_id,
+        title: row.title,
+        type: row.artifact_type,
+        root: row.artifact_root,
+        gitTreeRef: row.git_tree_ref,
+        ownedByThread: row.owned_by_thread === 1,
+        ...(row.last_user_edit_at !== null ? { lastUserEditAt: row.last_user_edit_at } : {}),
+        ...(row.artifact_updated_at !== null ? { artifactUpdatedAt: row.artifact_updated_at } : {}),
+        status: row.status,
+        ...(row.detail ? { detail: row.detail } : {}),
+      },
+      shadowGitDir: row.shadow_git_dir,
+    }
+  }
+
+  listCheckpointArtifactsByCheckpoint(checkpointId: string): readonly StoredCheckpointArtifact[] {
+    const rows = this.database.prepare(`SELECT artifact_id, title, artifact_type, artifact_root, git_tree_ref,
+      shadow_git_dir, owned_by_thread, last_user_edit_at, artifact_updated_at, status, detail
+      FROM conversation_v2_checkpoint_artifacts WHERE checkpoint_id = ?
+      ORDER BY title ASC, artifact_id ASC`).all(checkpointId) as Array<{
+      artifact_id: string
+      title: string
+      artifact_type: string
+      artifact_root: string
+      git_tree_ref: string | null
+      shadow_git_dir: string | null
+      owned_by_thread: number
+      last_user_edit_at: string | null
+      artifact_updated_at: string | null
+      status: 'captured' | 'skipped' | 'failed'
+      detail: string | null
+    }>
+    return rows.map(row => this.mapCheckpointArtifactRow(row))
+  }
+
+  listThreadCheckpointArtifactIds(threadId: string): readonly string[] {
+    const rows = this.database.prepare(`SELECT DISTINCT a.artifact_id
+      FROM conversation_v2_checkpoint_artifacts a
+      JOIN conversation_v2_checkpoints c ON c.checkpoint_id = a.checkpoint_id
+      WHERE c.thread_id = ?`).all(threadId) as Array<{ artifact_id: string }>
+    return rows.map(row => row.artifact_id)
+  }
+
+  listArtifactsInRunsFromOrdinal(
+    threadId: string,
+    minOrdinal: number,
+  ): readonly {
+    readonly artifactId: string
+    readonly title: string
+    readonly type: string
+    readonly root: string
+    readonly ownedByThread: boolean
+  }[] {
+    const rows = this.database.prepare(`SELECT a.artifact_id, a.title, a.artifact_type, a.artifact_root, MAX(a.owned_by_thread) AS owned_by_thread
+      FROM conversation_v2_checkpoint_artifacts a
+      JOIN conversation_v2_checkpoints c ON c.checkpoint_id = a.checkpoint_id
+      JOIN conversation_v2_projection_runs r ON r.thread_id = c.thread_id AND r.run_id = c.run_id
+      WHERE c.thread_id = ? AND r.ordinal >= ?
+      GROUP BY a.artifact_id`).all(threadId, minOrdinal) as Array<{
+      artifact_id: string
+      title: string
+      artifact_type: string
+      artifact_root: string
+      owned_by_thread: number
+    }>
+    return rows.map(row => ({
+      artifactId: row.artifact_id,
+      title: row.title,
+      type: row.artifact_type,
+      root: row.artifact_root,
+      ownedByThread: row.owned_by_thread === 1,
+    }))
   }
 
   listCheckpoints(threadId: string): readonly ConversationCheckpointSummary[] {
@@ -435,20 +562,50 @@ export class ConversationProjectionStore {
       detail: string | null
       created_at: string
     }>
-    return rows.map(row => ({
-      checkpointId: row.checkpoint_id,
-      threadId: row.thread_id,
-      runId: row.run_id,
-      phase: row.phase,
-      cwd: row.cwd,
-      gitTreeRef: row.git_tree_ref,
-      headRef: row.head_ref,
-      dirtyFileCount: row.dirty_file_count,
-      untrackedCount: row.untracked_count,
-      status: row.status,
-      ...(row.detail ? { detail: row.detail } : {}),
-      createdAt: row.created_at,
-    }))
+    if (rows.length === 0) return []
+    const artifactRows = this.database.prepare(`SELECT a.checkpoint_id, a.artifact_id, a.title, a.artifact_type, a.artifact_root,
+      a.git_tree_ref, a.shadow_git_dir, a.owned_by_thread, a.last_user_edit_at, a.artifact_updated_at, a.status, a.detail
+      FROM conversation_v2_checkpoint_artifacts a
+      JOIN conversation_v2_checkpoints c ON c.checkpoint_id = a.checkpoint_id
+      WHERE c.thread_id = ?
+      ORDER BY a.title ASC, a.artifact_id ASC`).all(threadId) as Array<{
+      checkpoint_id: string
+      artifact_id: string
+      title: string
+      artifact_type: string
+      artifact_root: string
+      git_tree_ref: string | null
+      shadow_git_dir: string | null
+      owned_by_thread: number
+      last_user_edit_at: string | null
+      artifact_updated_at: string | null
+      status: 'captured' | 'skipped' | 'failed'
+      detail: string | null
+    }>
+    const artifactsByCheckpoint = new Map<string, ConversationCheckpointArtifactSummary[]>()
+    for (const row of artifactRows) {
+      const list = artifactsByCheckpoint.get(row.checkpoint_id) ?? []
+      list.push(this.mapCheckpointArtifactRow(row).summary)
+      artifactsByCheckpoint.set(row.checkpoint_id, list)
+    }
+    return rows.map(row => {
+      const artifacts = artifactsByCheckpoint.get(row.checkpoint_id)
+      return {
+        checkpointId: row.checkpoint_id,
+        threadId: row.thread_id,
+        runId: row.run_id,
+        phase: row.phase,
+        cwd: row.cwd,
+        gitTreeRef: row.git_tree_ref,
+        headRef: row.head_ref,
+        dirtyFileCount: row.dirty_file_count,
+        untrackedCount: row.untracked_count,
+        status: row.status,
+        ...(row.detail ? { detail: row.detail } : {}),
+        createdAt: row.created_at,
+        ...(artifacts && artifacts.length > 0 ? { artifacts } : {}),
+      }
+    })
   }
 
   readCheckpointWithScope(
@@ -462,6 +619,7 @@ export class ConversationProjectionStore {
       readonly canonicalCwd: string
       readonly gitRefName: string | null
     } | null
+    readonly artifactSnapshots: readonly StoredCheckpointArtifact[]
   } | null {
     const row = this.database.prepare(`SELECT c.checkpoint_id, c.thread_id, c.run_id, c.phase, c.cwd, c.git_tree_ref, c.head_ref,
       c.dirty_file_count, c.untracked_count, c.status, c.detail, c.created_at,
@@ -487,6 +645,8 @@ export class ConversationProjectionStore {
       git_ref_name: string | null
     } | undefined
     if (!row) return null
+    const artifactSnapshots = this.listCheckpointArtifactsByCheckpoint(row.checkpoint_id)
+    const artifacts = artifactSnapshots.map(item => item.summary)
     return {
       checkpoint: {
         checkpointId: row.checkpoint_id,
@@ -501,10 +661,12 @@ export class ConversationProjectionStore {
         status: row.status,
         ...(row.detail ? { detail: row.detail } : {}),
         createdAt: row.created_at,
+        ...(artifacts.length > 0 ? { artifacts } : {}),
       },
       scope: row.repo_root && row.canonical_cwd
         ? { repoRoot: row.repo_root, canonicalCwd: row.canonical_cwd, gitRefName: row.git_ref_name }
         : null,
+      artifactSnapshots,
     }
   }
 

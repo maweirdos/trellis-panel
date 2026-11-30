@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { BellOff, Clock, Plus, Tag, X } from 'lucide-react'
+import { isSystemConversationTag } from '../../../shared/conversation/agent-binding'
 import { FeedbackNotice } from '../my/FeedbackNotice'
 import { Button, Modal } from '../my/ui'
 import './conversation-enhancements.css'
@@ -14,6 +15,7 @@ export interface ThreadTagsSnoozeModalProps {
 }
 
 const MAX_USER_TAGS = 12
+const MAX_TOTAL_TAGS = 16
 
 function computeSnoozePreset(preset: '1h' | 'tonight' | 'tomorrow' | 'nextWeek'): string {
   const now = new Date()
@@ -65,8 +67,8 @@ export function ThreadTagsSnoozeModal({
   onSaveTags,
   onSaveSnooze,
 }: ThreadTagsSnoozeModalProps): JSX.Element {
-  const systemTags = currentTags.filter((tag) => tag.startsWith('crux:'))
-  const initialUserTags = currentTags.filter((tag) => !tag.startsWith('crux:'))
+  const systemTags = currentTags.filter(isSystemConversationTag)
+  const initialUserTags = currentTags.filter((tag) => !isSystemConversationTag(tag))
   const [userTags, setUserTags] = useState<readonly string[]>(initialUserTags)
   const [draftTag, setDraftTag] = useState('')
   const [busy, setBusy] = useState(false)
@@ -74,7 +76,7 @@ export function ThreadTagsSnoozeModal({
 
   useEffect(() => {
     if (!open) return
-    setUserTags(currentTags.filter((tag) => !tag.startsWith('crux:')))
+    setUserTags(currentTags.filter((tag) => !isSystemConversationTag(tag)))
     setDraftTag('')
     setError('')
   }, [currentTags, open])
@@ -95,16 +97,17 @@ export function ThreadTagsSnoozeModal({
   const addTag = (): void => {
     const cleaned = draftTag.trim()
     if (!cleaned || busy) return
-    if (cleaned.startsWith('crux:')) {
-      setError('标签不能以系统保留前缀 crux: 开头。')
+    if (isSystemConversationTag(cleaned)) {
+      setError('标签不能使用系统保留前缀（crux: / crux-agent*）。')
       return
     }
     if (userTags.includes(cleaned)) {
       setDraftTag('')
       return
     }
-    if (userTags.length >= MAX_USER_TAGS) {
-      setError(`单个会话最多添加 ${MAX_USER_TAGS} 个自定义标签。`)
+    const maxAllowedUserTags = Math.min(MAX_USER_TAGS, Math.max(0, MAX_TOTAL_TAGS - systemTags.length))
+    if (userTags.length >= maxAllowedUserTags) {
+      setError(`单个会话最多添加 ${maxAllowedUserTags} 个自定义标签。`)
       return
     }
     setDraftTag('')

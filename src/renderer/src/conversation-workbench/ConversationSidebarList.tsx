@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Penci
 import type { CruxAgentAvatarId } from '../../../shared/crux'
 import {
   displayConversationThreadTitle,
+  isSystemConversationTag,
   resolveConversationThreadAgent,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
@@ -32,7 +33,7 @@ export function isThreadUnread(thread: {
 }
 
 export function visibleThreadTags(tags?: readonly string[]): readonly string[] {
-  return (tags ?? []).filter(tag => !tag.startsWith('crux:')).slice(0, 2)
+  return (tags ?? []).filter(tag => !isSystemConversationTag(tag)).slice(0, 2)
 }
 
 interface ResolvedThreadEntry {

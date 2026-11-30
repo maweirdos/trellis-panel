@@ -115,7 +115,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
   const attachmentIds = submittedContent(submission).attachments.map(attachment => attachment.id)
   const attachments = attachmentIds.length && submission.draftId ? { draftId: submission.draftId, attachmentIds } : {}
   const references = historyReferences(submittedContent(submission))
-  const options = model.options?.length ? [...model.options] : undefined
+  const options = model.options?.length ? model.options.map(option => ({ id: option.id, value: option.value })) : undefined
   const text = submission.wireText ?? message.text
   if (!threadId) {
     const trimmedSource = submission.sourceText.trim()
@@ -349,8 +349,19 @@ export function useComposerSend({
       if (!interactive || !canInteract() || currentKey.current !== key) return
       updateComposerDraft(key, (current) => {
         const text = typeof action === 'function' ? action(current.text) : action
-        return text === current.text ? current : { ...current, text }
+        if (text === current.text) return current
+        return {
+          ...current,
+          text,
+          ...(current.state.phase === 'rejected' && current.state.restored ? { state: { phase: 'idle' as const } } : {}),
+        }
       })
+    },
+    dismissRejected(): void {
+      updateComposerDraft(key, (current) =>
+        current.state.phase === 'rejected' && current.state.restored
+          ? { ...current, state: { phase: 'idle' } }
+          : current)
     },
     setModel(next: ComposerModel | null): void {
       updateComposerDraft(key, (current) => ({ ...current, model: next }))

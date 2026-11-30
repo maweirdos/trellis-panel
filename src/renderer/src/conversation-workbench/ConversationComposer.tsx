@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX,
 import { ArrowUp, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
 import { Button, Dropdown, DropdownHeader, DropdownItem } from '../my/ui'
 import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
+import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
@@ -411,7 +412,9 @@ export function ConversationComposer({
       </Button>} />}
     {state.phase === 'rejected' && <FeedbackNotice variant="bar" tone="error" title="消息未受理" description={summary}
       diagnostic={summary !== diagnostic ? diagnostic : undefined}
-      actions={!state.restored && <>
+      actions={state.restored ? (
+        <Button size="sm" variant="ghost" disabled={!interactive} onClick={() => send.dismissRejected()}>知道了</Button>
+      ) : <>
         <Button size="sm" variant="outline"
           disabled={!interactive || attachmentPending || Boolean(send.hasContent && send.stash)}
           onClick={() => { send.restore(send.hasContent); promptRef.current?.focus() }}>
@@ -454,12 +457,29 @@ export function ConversationComposer({
             disabled={!attachmentAvailable || attachmentPending}
             onClick={() => void intake.remove(attachment.id)}><X size={13} aria-hidden="true" /></button>
         </div>)}
-        {send.references.map(reference => <div className="acp-source-chip conversation-context-chip" data-kind="citation" key={reference.id}>
-          <Quote size={14} aria-hidden="true" />
-          <span title={reference.text}>{reference.label}</span>
-          <button type="button" className="my-icon-control" aria-label={`移除${reference.label}`} disabled={!interactive}
-            onClick={() => send.removeReference(reference.id)}><X size={13} aria-hidden="true" /></button>
-        </div>)}
+        {send.references.map(reference => {
+          const isArtifactComments = reference.id.startsWith('artifact-annotations:')
+          const previewTitle = reference.text ? formatArtifactCommentsTextForDisplay(reference.text) : reference.label
+          const removeLabel = isArtifactComments
+            ? `从本次发送中移除${reference.label}（不删除画布批注）`
+            : `移除${reference.label}`
+          return (
+            <div className="acp-source-chip conversation-context-chip" data-kind="citation" key={reference.id}>
+              <Quote size={14} aria-hidden="true" />
+              <span title={previewTitle}>{reference.label}</span>
+              <button
+                type="button"
+                className="my-icon-control"
+                title={removeLabel}
+                aria-label={removeLabel}
+                disabled={!interactive}
+                onClick={() => send.removeReference(reference.id)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          )
+        })}
       </div>}
       {attachmentPending && <p className="my-activity-note px-4 pt-2" role="status">
         <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在准备附件…

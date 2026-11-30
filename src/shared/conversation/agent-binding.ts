@@ -5,6 +5,27 @@ import { parseLeadingSlashCommand } from './slashCommands'
 export const CONVERSATION_AGENT_ID_TAG_PREFIX = 'crux-agent:'
 export const CONVERSATION_AGENT_NAME_TAG_PREFIX = 'crux-agent-name:'
 export const CONVERSATION_AGENT_SPACE_TAG_PREFIX = 'crux-agent-space:'
+export const CONVERSATION_AGENT_WIRE_PREFIX_HEADER = '[Agent 岗位上下文]'
+export const CONVERSATION_AGENT_WIRE_USER_MARKER = '\n---\n以下是用户本轮请求，请严格按上述岗位指令和技能规范执行与回复：\n'
+
+/** 判断标签是否属于系统保留标签（不应作为用户自定义标签展示或误删）。 */
+export function isSystemConversationTag(tag: string): boolean {
+  return tag.startsWith('crux:')
+    || tag.startsWith(CONVERSATION_AGENT_ID_TAG_PREFIX)
+    || tag.startsWith(CONVERSATION_AGENT_NAME_TAG_PREFIX)
+    || tag.startsWith(CONVERSATION_AGENT_SPACE_TAG_PREFIX)
+}
+
+/** 识别并剥离首轮发往 Runtime 的 Agent 岗位上下文前缀，返回正文与起始偏移。 */
+export function stripConversationAgentWirePrefix(text: string): { readonly body: string; readonly offset: number } {
+  if (!text.startsWith(CONVERSATION_AGENT_WIRE_PREFIX_HEADER)) {
+    return { body: text, offset: 0 }
+  }
+  const markerIndex = text.indexOf(CONVERSATION_AGENT_WIRE_USER_MARKER)
+  if (markerIndex < 0) return { body: text, offset: 0 }
+  const offset = markerIndex + CONVERSATION_AGENT_WIRE_USER_MARKER.length
+  return { body: text.slice(offset), offset }
+}
 
 const MAX_TAG_LENGTH = 64
 const CONTROL_CHARS = /[\p{Cc}]/gu

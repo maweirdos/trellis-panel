@@ -50,7 +50,7 @@ const deltaSchema = runtimeBodies['runtime.conversationEventDelta'].extend(deskt
 const historySchema = runtimeBodies['runtime.conversationHistory'].extend(desktopTaskScope)
 const listSchema = runtimeBodies['runtime.conversationList'].extend(desktopConversationTaskFields)
 const listAllSchema = z.object({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }).strict()
-const searchSchema = runtimeBodies['runtime.conversationSearch'].extend(desktopTaskScope)
+const searchSchema = runtimeBodies['runtime.conversationSearch'].extend(desktopConversationTaskFields)
 const checkpointDiffSchema = runtimeBodies['runtime.conversationCheckpointDiff'].extend(desktopTaskScope)
 const searchAllSchema = z.object({
   query: z.string().trim().min(1).max(160),
@@ -162,7 +162,15 @@ function captureScope(
   const managed = join(userData, workDirectoryName)
   const requested = rootSchema.safeParse(requestedRoot)
   const task = conversationTaskLocatorSchema.optional().safeParse(requestedTask)
-  if (!requested.success || !task.success) return ipcFail(IpcErrorCode.InvalidArg, '会话请求参数无效。', { outcome: 'not-admitted' })
+  if (!requested.success) {
+    const issue = requested.error.issues[0]
+    return ipcFail(IpcErrorCode.InvalidArg, `会话请求参数无效（cwd: ${issue?.message ?? '格式错误'}）。`, { outcome: 'not-admitted' })
+  }
+  if (!task.success) {
+    const issue = task.error.issues[0]
+    const field = `task${issue?.path?.length ? `.${issue.path.join('.')}` : ''}`
+    return ipcFail(IpcErrorCode.InvalidArg, `会话请求参数无效（${field}: ${issue?.message ?? '格式错误'}）。`, { outcome: 'not-admitted' })
+  }
   const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
   const isWork = pathKey(requested.data) === pathKey(managed)
   const generation = getProjectGeneration()
@@ -285,7 +293,17 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
       return 'ok' in scope ? scope : action(scope, args)
     })
   }
-  const invalid = (): IpcFail => ipcFail(IpcErrorCode.InvalidArg, '会话请求参数无效。', { outcome: 'not-admitted' })
+  const invalid = (error?: z.ZodError): IpcFail => {
+    const issue = error?.issues[0]
+    const field = issue?.path?.length ? issue.path.join('.') : undefined
+    const detail = issue ? `${field ? `${field}: ` : ''}${issue.message}` : undefined
+    if (error) console.warn('[conversation-ipc] invalid argument:', JSON.stringify(error.issues))
+    return ipcFail(
+      IpcErrorCode.InvalidArg,
+      detail ? `会话请求参数无效（${detail}）。` : '会话请求参数无效。',
+      { outcome: 'not-admitted' },
+    )
+  }
   const changed = (): IpcFail => ipcFail(IpcErrorCode.Conflict, '页面所属工程已变化，请重新打开会话。', { outcome: 'not-admitted' })
 
   const collectAggregateTargets = (userData: string): Array<{ root: string; source: 'work' | 'code'; projectName: string; identity: string }> => {
@@ -322,13 +340,12 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     return targets
   }
 
-  register(ipcInvoke.conversation.search, (scope, [input, ...extra]) => {
+  register(ipcInvoke.conversation.search, (scope, [root, input, ...extra]) => {
     const parsed = searchSchema.safeParse(input)
-    if (extra.length || !parsed.success) return invalid()
-    const { cwd, ...body } = parsed.data
-    if (!scope.matchesRoot(cwd)) return changed()
-    return inScope(scope, () => searchConversationThreads(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+    if (extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
+    if (!scope.matchesRoot(root)) return changed()
+    return inScope(scope, () => searchConversationThreads(scope.root, withTask(scope, parsed.data), scope.isCurrent))
+  }, 0, 1)
 
   register(ipcInvoke.conversation.checkpointDiff, (scope, [input, ...extra]) => {
     const parsed = checkpointDiffSchema.safeParse(input)
@@ -463,7 +480,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
   register(ipcInvoke.conversation.create, (scope, [input, ...extra]) => {
     if (extra.length) return invalid()
     const parsed = createSchema.safeParse(input)
-    if (!parsed.success) return invalid()
+    if (!parsed.success) return invalid(parsed.error)
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     if (body.role && !scope.isProject) {
@@ -555,7 +572,10 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
   }, 1, 2, false)
   register(ipcInvoke.conversation.apply, (scope, [input, ...extra]) => {
     const parsed = applySchema.safeParse(input)
-    if (extra.length || !parsed.success || !commandIdSchema.safeParse(parsed.data.command.commandId).success) return invalid()
+    if (extra.length) return invalid()
+    if (!parsed.success) return invalid(parsed.error)
+    const commandIdCheck = commandIdSchema.safeParse(parsed.data.command.commandId)
+    if (!commandIdCheck.success) return invalid(commandIdCheck.error)
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, async () => {
@@ -580,9 +600,22 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           } catch { /* keep ordinary dialogue working */ }
         }
       }
-      return applyConversationCommand(scope.root, withTask(scope, {
+      const result = await applyConversationCommand(scope.root, withTask(scope, {
         ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}),
       }), scope.isCurrent)
+      if (
+        result.ok
+        && result.receipt.rollbackArtifacts
+        && (body.command.type === 'checkpoint.rollback' || body.command.type === 'message.edit-and-rerun')
+      ) {
+        await openArtifactService().syncAfterCheckpointRollback({
+          threadId: body.command.threadId,
+          cwd: scope.root,
+          restoredIds: result.receipt.rollbackArtifacts.restoredIds,
+          removedIds: result.receipt.rollbackArtifacts.removedIds,
+        }).catch(() => undefined)
+      }
+      return result
     }, body.command.commandId)
   }, 0, 0, true, ([input]) => {
     if (!input || typeof input !== 'object' || ('task' in input && input.task !== undefined)) return false

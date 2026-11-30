@@ -23,6 +23,8 @@ interface UseConversationOpenArtifactInput {
   readonly agentRole?: string
   readonly draft: string
   readonly onOpenArtifactSurface: (surface: ConversationArtifactSurface) => void
+  readonly onCloseArtifactSurface?: (artifactId: string) => void
+  readonly onReloadArtifactSurface?: (artifactId: string) => void
   readonly onSetDraft: (text: string) => void
   readonly onFocusComposer: () => void
 }
@@ -37,6 +39,8 @@ export function useConversationOpenArtifact({
   agentRole,
   draft,
   onOpenArtifactSurface,
+  onCloseArtifactSurface,
+  onReloadArtifactSurface,
   onSetDraft,
   onFocusComposer
 }: UseConversationOpenArtifactInput) {
@@ -48,6 +52,12 @@ export function useConversationOpenArtifact({
   const [daemonOrigin, setDaemonOrigin] = useState<string | null>(null)
   const threadRef = useRef(threadId)
   threadRef.current = threadId
+  const wakeSuppressUntilRef = useRef(0)
+
+  const suppressNextWake = useCallback((durationMs = 3500): void => {
+    wakeSuppressUntilRef.current = Math.max(wakeSuppressUntilRef.current, Date.now() + durationMs)
+    setPendingWake(null)
+  }, [])
 
   useEffect(() => {
     if (!interactive || !hasIpc || !api.openArtifact) return
@@ -93,7 +103,21 @@ export function useConversationOpenArtifact({
         }
         return
       }
-      if (event.kind === 'artifact' && event.change !== 'removed' && event.artifact.viewUrl) {
+      if (event.kind === 'artifact' && event.change === 'removed') {
+        const currentThread = threadRef.current
+        if (!event.sessionId || !currentThread || event.sessionId === currentThread) {
+          onCloseArtifactSurface?.(event.artifact.id)
+        }
+        return
+      }
+      if (event.kind === 'artifact' && event.change === 'updated' && event.reloaded) {
+        const currentThread = threadRef.current
+        if (!event.sessionId || !currentThread || event.sessionId === currentThread) {
+          onReloadArtifactSurface?.(event.artifact.id)
+        }
+        return
+      }
+      if (event.kind === 'artifact' && event.change === 'updated' && event.artifact.viewUrl) {
         const currentThread = threadRef.current
         if (currentThread && event.sessionId === currentThread) {
           onOpenArtifactSurface(conversationArtifactSurface({
@@ -107,10 +131,11 @@ export function useConversationOpenArtifact({
         return
       }
       if (event.kind === 'wake' && event.threadId && event.threadId === threadRef.current) {
+        if (Date.now() < wakeSuppressUntilRef.current) return
         setPendingWake(event)
       }
     })
-  }, [interactive, onOpenArtifactSurface])
+  }, [interactive, onCloseArtifactSurface, onOpenArtifactSurface, onReloadArtifactSurface])
 
   useEffect(() => {
     if (!interactive || !writable || !hasIpc || !api.openArtifact) {
@@ -125,10 +150,10 @@ export function useConversationOpenArtifact({
     let cancelled = false
     const timer = window.setTimeout(() => {
       void api.openArtifact?.detectIntent({
-        text: trimmed,
+        text: trimmed.slice(0, 20_000),
         source,
-        ...(agentName ? { agentName } : {}),
-        ...(agentRole ? { agentRole } : {}),
+        ...(agentName ? { agentName: agentName.slice(0, 120) } : {}),
+        ...(agentRole ? { agentRole: agentRole.slice(0, 200) } : {}),
         cwd: root,
         ...(threadId ? { threadId } : {})
       }).then((res) => {
@@ -240,6 +265,7 @@ export function useConversationOpenArtifact({
     openArtifactUrl,
     artifactLinkHandler,
     applyWakeToDraft,
-    dismissWake
+    dismissWake,
+    suppressNextWake
   }
 }

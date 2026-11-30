@@ -89,8 +89,8 @@ export async function executeMultiModelFanout(input: {
   const outgoing = input.wireText ?? input.text
   const outcomes = await Promise.all<FanoutTargetOutcome>(dedupedModels.map(async (model) => {
     try {
-      const commandId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `fanout_${Date.now()}_${Math.random()}`
-      const messageId = typeof crypto !== 'undefined' && crypto.randomUUID ? `msg_${crypto.randomUUID()}` : `msg_${Date.now()}_${Math.random()}`
+      const commandId = crypto.randomUUID()
+      const messageId = crypto.randomUUID()
       const response = await createThread({
         cwd: input.cwd,
         commandId,

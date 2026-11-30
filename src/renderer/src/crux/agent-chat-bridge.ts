@@ -1,5 +1,9 @@
 import { create } from 'zustand'
 import type { CruxAgent, CruxRuntimeKind, CruxSnapshot } from '@shared/crux'
+import {
+  CONVERSATION_AGENT_WIRE_PREFIX_HEADER,
+  CONVERSATION_AGENT_WIRE_USER_MARKER,
+} from '../../../shared/conversation/agent-binding'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { useLocalExecutionSlot } from './local-execution-slot'
@@ -109,7 +113,7 @@ export function listChatEligibleAgents(snapshot: CruxSnapshot | null): Array<{ a
 /** 构造首轮发往真实 Runtime 的岗位指令与技能前缀；保留对话气泡为用户的原始提问。 */
 export function formatAgentWirePrefix(context: ConversationAgentContext): string {
   const lines: string[] = [
-    `[Agent 岗位上下文]`,
+    CONVERSATION_AGENT_WIRE_PREFIX_HEADER,
     `名称：${context.name}`,
     `所属空间：${context.spaceName} (${context.spaceKey})`,
     context.description ? `职责描述：${context.description}` : '',
@@ -127,8 +131,7 @@ export function formatAgentWirePrefix(context: ConversationAgentContext): string
   if (context.repositories.length > 0) {
     lines.push('', `### 关联代码库：${context.repositories.map((repo) => repo.name).join('、')}`)
   }
-  lines.push('', '---', '以下是用户本轮请求，请严格按上述岗位指令和技能规范执行与回复：', '')
-  return lines.join('\n')
+  return `${lines.join('\n')}\n${CONVERSATION_AGENT_WIRE_USER_MARKER}`
 }
 
 /** 根据 Agent 本机执行槽指定的 Runtime 与模型偏好，从真实可用模型目录中自动匹配最佳实例。 */

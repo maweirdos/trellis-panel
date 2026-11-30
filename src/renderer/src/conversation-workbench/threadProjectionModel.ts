@@ -602,6 +602,29 @@ export function deriveTimelineRows(
   return rows
 }
 
+export function partitionQueuedRuns(
+  projection: Pick<ConversationThreadProjection, 'runs' | 'queuedRuns' | 'queuePaused'>,
+): {
+  readonly dispatchingRun: ConversationRun | undefined
+  readonly waitingQueuedRuns: readonly ConversationRun[]
+} {
+  if (!projection.queuedRuns.length) {
+    return { dispatchingRun: undefined, waitingQueuedRuns: projection.queuedRuns }
+  }
+  const ordered = [...projection.queuedRuns].sort(
+    (left, right) =>
+      (left.queuePosition ?? Number.MAX_SAFE_INTEGER) - (right.queuePosition ?? Number.MAX_SAFE_INTEGER)
+      || left.ordinal - right.ordinal,
+  )
+  if (projection.queuePaused || hasActiveNonQueuedRun(projection.runs)) {
+    return { dispatchingRun: undefined, waitingQueuedRuns: ordered }
+  }
+  return {
+    dispatchingRun: ordered[0],
+    waitingQueuedRuns: ordered.slice(1),
+  }
+}
+
 export function queuedRunsWithText(
   runs: readonly ConversationRun[],
   messages: readonly ConversationMessage[],

@@ -18,6 +18,9 @@ const decision = z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline'
 const answers = z.record(z.string().min(1).max(200), z.union([z.string().max(32_000), z.array(z.string().max(32_000)).max(64)]))
 const model = modelSelectionIdSchema.refine(value => value === value.trim() && !/\p{Cc}/u.test(value), 'Invalid model ID.')
 const instanceId = z.string().min(1).max(64).regex(/^[\w.-]+$/)
+export const conversationRuntimeModeSchema = z.enum(['approval-required', 'auto-accept-edits', 'auto', 'full-access'])
+export const conversationInteractionModeSchema = z.enum(['default', 'plan'])
+
 export const conversationModelOptionsSchema = z.array(z.strictObject({
   id: z.string().min(1).max(200).refine(value => value === value.trim()),
   value: z.union([z.string().min(1).max(200).refine(value => value === value.trim()), z.boolean()]),
@@ -58,8 +61,8 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({ ...base, childThreadId: id, force: z.boolean().optional(), type: z.literal('subagent.stop') }).strict(),
   z.object({ ...base, type: z.literal('usage-limit-recovery.cancel') }).strict(),
   z.object({ ...base, type: z.literal('usage-limit-recovery.retry-now') }).strict(),
-  z.strictObject({ ...base, type: z.literal('thread.runtime-mode.set'), runtimeMode: z.enum(['approval-required', 'auto-accept-edits', 'auto', 'full-access']) }),
-  z.strictObject({ ...base, type: z.literal('thread.interaction-mode.set'), interactionMode: z.enum(['default', 'plan']) }),
+  z.strictObject({ ...base, type: z.literal('thread.runtime-mode.set'), runtimeMode: conversationRuntimeModeSchema }),
+  z.strictObject({ ...base, type: z.literal('thread.interaction-mode.set'), interactionMode: conversationInteractionModeSchema }),
   z.object({ ...base, type: z.literal('queued-message.promote-to-steer'), queuedRunId: id, targetRunId: id }).strict(),
   z.object({
     ...base, ...conversationAttachmentReferenceFields, type: z.literal('runtime-request.respond'), requestId: id, generation: z.number().int().positive().safe(),
@@ -129,6 +132,16 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
 export type ConversationThreadCommand = z.infer<typeof conversationThreadCommandSchema>
 export type ConversationRuntimeRequestResponse = { readonly decision: z.infer<typeof decision> } | { readonly answers: z.infer<typeof answers> }
 
+export interface ConversationRollbackArtifactsReport {
+  readonly restoredIds: readonly string[]
+  readonly removedIds: readonly string[]
+  readonly skipped?: readonly {
+    readonly id: string
+    readonly title: string
+    readonly reason: string
+  }[]
+}
+
 export interface ConversationThreadCommandState {
   readonly commandId: string
   readonly threadId: string
@@ -140,6 +153,7 @@ export interface ConversationThreadCommandState {
   readonly resultSequence: number
   readonly dispatch: 'accepted' | 'queued' | 'paused' | 'dispatching' | 'running' | 'completed' | 'failed' | 'cancelled' | 'pending-reconciliation'
   readonly detail?: string
+  readonly rollbackArtifacts?: ConversationRollbackArtifactsReport
 }
 
 export interface ConversationRuntimeRequest {
@@ -256,6 +270,19 @@ export interface ConversationUsageLimitRecovery {
   readonly updatedAt: string
 }
 
+export interface ConversationCheckpointArtifactSummary {
+  readonly artifactId: string
+  readonly title: string
+  readonly type: string
+  readonly root: string
+  readonly gitTreeRef: string | null
+  readonly ownedByThread: boolean
+  readonly lastUserEditAt?: string | null
+  readonly artifactUpdatedAt?: string | null
+  readonly status: 'captured' | 'skipped' | 'failed'
+  readonly detail?: string
+}
+
 export interface ConversationCheckpointSummary {
   readonly checkpointId: string
   readonly threadId: string
@@ -269,6 +296,7 @@ export interface ConversationCheckpointSummary {
   readonly status: 'captured' | 'skipped' | 'failed'
   readonly detail?: string
   readonly createdAt: string
+  readonly artifacts?: readonly ConversationCheckpointArtifactSummary[]
 }
 
 export interface ConversationThreadSnapshot {

@@ -94,10 +94,20 @@
 }
 
 .conversation-timeline-content {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0;
+  min-width: 0;
   padding-block: 0.25rem 1rem;
+}
+
+/* Override @legendapp/list monotonic inline min-width (outer + inner Containers wrapper) so rows always reflow cleanly when resizing. */
+.conversation-timeline-content > div,
+.conversation-timeline-content > div > div {
+  min-width: 0 !important;
+  max-width: 100%;
+  width: 100%;
 }
 
 .conversation-timeline-content > .my-feedback {
@@ -473,6 +483,8 @@
   color: var(--my-txt-chat);
   font-family: var(--my-font-mono);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Upstream MarkdownCodeBlock frame: secondary fill, border 70%, 8px radius, leading-snug. */
@@ -826,6 +838,19 @@
 
 .conversation-working-status > svg {
   flex: none;
+  color: var(--my-txt-secondary);
+}
+
+.conversation-working[data-waiting='true'] .conversation-working-status > svg {
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-working-paused-label {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--my-txt-secondary);
 }
 

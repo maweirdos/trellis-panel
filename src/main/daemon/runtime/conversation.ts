@@ -98,6 +98,7 @@ import {
 
 export interface ConversationRuntimePorts {
   directory: string
+  openArtifactHomeDir?: string
   driverRegistry?: ConversationDriverRegistry
   workcopies?: WorkcopyUseRegistry
   deadlines?: Partial<{ open: number; thread: number; turn: number; control: number; close: number; idleCompaction: number }>
@@ -319,6 +320,7 @@ export class ConversationRuntime {
       this.eventSink,
       () => [...this.activeTurns.values()].map(turn => ({ threadId: turn.row.thread_id, cwd: turn.executionRoot })),
       ports.directory,
+      ports.openArtifactHomeDir,
     )
     this.searchIndex = new ConversationSearchIndex(this.database)
     this.searchIndex.ensureBackfilled()

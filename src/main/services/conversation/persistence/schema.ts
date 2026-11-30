@@ -379,6 +379,24 @@ CREATE TABLE IF NOT EXISTS conversation_v2_checkpoint_scopes (
   untracked_manifest_json TEXT
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS conversation_v2_checkpoint_artifacts (
+  checkpoint_id TEXT NOT NULL REFERENCES conversation_v2_checkpoints(checkpoint_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  artifact_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  artifact_type TEXT NOT NULL,
+  artifact_root TEXT NOT NULL,
+  git_tree_ref TEXT,
+  shadow_git_dir TEXT,
+  owned_by_thread INTEGER NOT NULL DEFAULT 0 CHECK (owned_by_thread IN (0, 1)),
+  last_user_edit_at TEXT,
+  artifact_updated_at TEXT,
+  status TEXT NOT NULL CHECK (status IN ('captured', 'skipped', 'failed')),
+  detail TEXT,
+  PRIMARY KEY (checkpoint_id, artifact_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS conversation_v2_checkpoint_artifacts_checkpoint_idx
+  ON conversation_v2_checkpoint_artifacts(checkpoint_id);
+
 CREATE TABLE IF NOT EXISTS conversation_v2_session_approvals (
   thread_id TEXT NOT NULL REFERENCES conversation_v2_projection_threads(thread_id) ON DELETE CASCADE,
   scope_key TEXT NOT NULL,

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
-import { Check, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, TriangleAlert } from 'lucide-react'
+import { Check, Clock, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, TriangleAlert } from 'lucide-react'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
+import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
@@ -53,14 +54,14 @@ function selectedTextWithin(control: HTMLElement): string | undefined {
   return body && nodes.every(node => node && body.contains(node)) ? selection.toString().trim() || undefined : undefined
 }
 
-function MessageCopyButton({ message, user }: { message: ConversationMessage; user: boolean }) {
+function MessageCopyButton({ message, user, copyText }: { message: ConversationMessage; user: boolean; copyText?: string }) {
   const copy = useCopyFeedback(message)
   const label = user ? '复制这条消息' : '复制这段回复'
   const copying = copy.status === 'copying'
   return <>
     <button type="button" className="my-icon-control" title={label}
       aria-label={copy.status === 'error' ? `重试${label}` : label} aria-disabled={copying}
-      onClick={() => { if (!copying) void copy.copy(message.text) }}>
+      onClick={() => { if (!copying) void copy.copy(copyText ?? message.text) }}>
       {copy.status === 'copied' ? <Check size={13} aria-hidden="true" />
         : copy.status === 'error' ? <TriangleAlert size={13} aria-hidden="true" />
           : <Copy size={13} aria-hidden="true" />}
@@ -71,14 +72,15 @@ function MessageCopyButton({ message, user }: { message: ConversationMessage; us
   </>
 }
 
-function MessageReplyButton({ message, onQuote, label }: {
+function MessageReplyButton({ message, onQuote, label, displayText }: {
   message: ConversationMessage
   onQuote: NonNullable<TimelineMessageActions['onQuote']>
   label: string
+  displayText?: string
 }) {
   return <button type="button" className="my-icon-control" title={label} aria-label={label}
     onMouseDown={event => { if (selectedTextWithin(event.currentTarget)) event.preventDefault() }}
-    onClick={event => onQuote(message, selectedTextWithin(event.currentTarget) ?? message.text)}>
+    onClick={event => onQuote(message, selectedTextWithin(event.currentTarget) ?? displayText ?? message.text)}>
     <Reply size={13} aria-hidden="true" />
   </button>
 }
@@ -128,19 +130,20 @@ function UserMessageContextChips({ text, onOpenCitation }: { readonly text: stri
 
 export function UserMessageRow({ row, onQuote, onEdit, onEditAndRerun, onRollbackRun, onOpenCitation }: MessageRowProps) {
   const { message } = row
+  const displayText = formatArtifactCommentsTextForDisplay(message.text)
   return (
     <article className="conversation-message conversation-message-user" data-user-message-row>
       <div className="conversation-message-bubble" data-user-message-bubble>
         <MessageAuthorHeading>你的消息</MessageAuthorHeading>
         <MessageBody>
-          <UserMessageContextChips text={message.text} onOpenCitation={onOpenCitation} />
+          <UserMessageContextChips text={displayText} onOpenCitation={onOpenCitation} />
         </MessageBody>
       </div>
       <MessageActions>
         <TimelineRowTimestamp createdAt={message.createdAt} />
         <span className="conversation-action-group">
-          <MessageCopyButton message={message} user />
-          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" />}
+          <MessageCopyButton message={message} user copyText={displayText} />
+          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={displayText} />}
           {onEditAndRerun && message.runId ? (
             <button type="button" className="my-icon-control" title="编辑并重跑" aria-label="编辑并重跑"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>
@@ -206,19 +209,26 @@ export function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRu
  * Upstream WorkingTimelineRow: a muted 24px line with a live elapsed timer and a
  * sweeping focus band while the model runs. Reduced motion hides the band.
  */
-export function WorkingTimelineRow({ startedAt, label, showStatus }: {
+export function WorkingTimelineRow({ startedAt, label, showStatus, waitingForUser = false }: {
   readonly startedAt?: string
   readonly label?: string
   readonly showStatus: boolean
+  readonly waitingForUser?: boolean
 }) {
   const elapsed = useElapsedLabel(startedAt)
   const status = label ?? '正在思考与处理…'
-  const visibleStatus = showStatus || !startedAt ? status : '正在继续生成…'
+  const visibleStatus = waitingForUser ? status : showStatus || !startedAt ? status : '正在继续生成…'
   return (
-    <div className="conversation-working" role="status">
+    <div className="conversation-working" role="status" data-waiting={waitingForUser ? 'true' : undefined}>
       <div className="conversation-working-status">
-        <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
-        <span className="conversation-live-label">{visibleStatus}</span>
+        {waitingForUser ? (
+          <Clock size={13} aria-hidden="true" />
+        ) : (
+          <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+        )}
+        <span className={waitingForUser ? 'conversation-working-paused-label' : 'conversation-live-label'}>
+          {visibleStatus}
+        </span>
         {startedAt && <span className="conversation-working-time">· {elapsed}</span>}
       </div>
     </div>

@@ -218,6 +218,10 @@
   font-weight: var(--my-weight-normal);
 }
 
+.conversation-work-summary-trigger > .conversation-live-label {
+  flex: 0 0 auto;
+}
+
 .conversation-work-spinner {
   flex: none;
   color: var(--my-txt-secondary);
@@ -377,8 +381,8 @@
 }
 
 .conversation-work-text {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -386,18 +390,26 @@
   font-weight: var(--my-weight-medium);
 }
 
+.conversation-work-text:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .conversation-work-label-wrap .conversation-work-text {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 /* BeautifulUI inline tool argument chip: subtle field fill + hairline edge */
 .conversation-work-arg-chip {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: min(26rem, 100%);
   height: 1.375rem;
+  line-height: 1.375rem;
   padding: 0 var(--my-space-6);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-2);

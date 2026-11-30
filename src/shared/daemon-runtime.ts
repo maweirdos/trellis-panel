@@ -17,7 +17,12 @@ import { runRefSchema } from './workflow'
 import { nativeWorkflowCutoverRequestSchema } from './native-workflow-cutover'
 import { nativeTaskPreparationRequestSchema } from './native-task-preparation'
 import { nativeTaskExecutionRequestSchema, nativeTaskStartSchema } from './native-task-execution'
-import { conversationModelOptionsSchema, conversationThreadCommandSchema } from './conversation/command-runtime'
+import {
+  conversationInteractionModeSchema,
+  conversationModelOptionsSchema,
+  conversationRuntimeModeSchema,
+  conversationThreadCommandSchema,
+} from './conversation/command-runtime'
 import { CONVERSATION_READ_PAGE_LIMIT } from './conversation/desktop'
 import { conversationTaskLocatorSchema } from './conversation/task-scope'
 import { nativeConversationTaskSchema } from './conversation/task-native'
@@ -95,6 +100,8 @@ export const runtimeBodies = {
     title: z.string().max(500).optional(), text: z.string().max(120000),
     model: z.string().min(1).max(8192), instanceId: z.string().min(1).max(64),
     commandId: z.string().uuid(), messageId: z.string().uuid().optional(),
+    runtimeMode: conversationRuntimeModeSchema.optional(),
+    interactionMode: conversationInteractionModeSchema.optional(),
     options: conversationModelOptionsSchema.optional(),
     role: conversationProjectRoleSelectionSchema.optional(),
     tags: z.array(z.string().trim().min(1).max(64).refine(value => !/[\p{Cc}]/u.test(value), 'Invalid thread tag.')).max(16).optional(),

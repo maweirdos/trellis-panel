@@ -6,6 +6,7 @@ import type { ConversationThreadRelation, ConversationThreadRelations } from '..
 import { api } from '../api'
 import { Button } from '../my/ui'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { approvalButtonVariant, formatApprovalPresentation, partitionApprovalOptions } from './ConversationRuntimeRequests'
 import { conversationError } from './useComposerSend'
 import './conversation-enhancements.css'
 
@@ -142,6 +143,12 @@ export function ChildThreadApprovals({
         const busy = respondingKey === key
         const error = errorByKey[key]
         const childLabel = relation.title || '子会话'
+        const approvalPresentation = active.payload.kind === 'approval'
+          ? formatApprovalPresentation(active.payload.title, active.payload.details)
+          : null
+        const approvalGroups = active.payload.kind === 'approval'
+          ? partitionApprovalOptions(active.payload.options)
+          : null
         return (
           <section key={key} className="conversation-request" data-request-kind={active.payload.kind}>
             <div className="conversation-request-card">
@@ -152,7 +159,7 @@ export function ChildThreadApprovals({
                   <span className="conversation-child-approval-badge">{childLabel}</span>
                 </span>
                 <div className="conversation-child-approval-meta">
-                  {requests.length > 1 && <span className="tabular-nums">+{requests.length - 1}</span>}
+                  {requests.length > 1 && <span className="tabular-nums">还有 {requests.length - 1} 项</span>}
                   {onOpenRelatedThread && (
                     <button
                       type="button"
@@ -166,23 +173,42 @@ export function ChildThreadApprovals({
                   )}
                 </div>
               </div>
-              <p className="conversation-request-prompt">{active.payload.title}</p>
-              {active.payload.kind === 'approval' && active.payload.details && (
-                <pre className="conversation-request-detail my-scrollbar">{active.payload.details}</pre>
+              <p className="my-item-title conversation-request-approval-title">
+                {approvalPresentation ? approvalPresentation.headline : active.payload.title}
+              </p>
+              {approvalPresentation?.detailText && (
+                <pre className="conversation-request-detail my-scrollbar">{approvalPresentation.detailText}</pre>
               )}
               <div className="conversation-request-actions">
-                {active.payload.kind === 'approval' ? (
-                  active.payload.options.map((option) => (
-                    <Button
-                      key={option.decision}
-                      size="sm"
-                      variant={option.decision === 'accept' ? 'primary' : option.decision === 'decline' ? 'outline' : 'ghost'}
-                      disabled={disabled || busy}
-                      onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
-                    >
-                      {option.label}
-                    </Button>
-                  ))
+                {approvalGroups ? (
+                  <>
+                    <div className="conversation-request-actions-group">
+                      {approvalGroups.secondary.map((option) => (
+                        <Button
+                          key={option.decision}
+                          size="sm"
+                          variant={approvalButtonVariant(option.decision)}
+                          disabled={disabled || busy}
+                          onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
+                        >
+                          {option.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="conversation-request-actions-group">
+                      {approvalGroups.confirm.map((option) => (
+                        <Button
+                          key={option.decision}
+                          size="sm"
+                          variant={approvalButtonVariant(option.decision)}
+                          disabled={disabled || busy}
+                          onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
+                        >
+                          {option.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </>
                 ) : (
                   onOpenRelatedThread && (
                     <Button

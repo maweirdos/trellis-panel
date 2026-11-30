@@ -100,97 +100,563 @@
   display: inline-flex;
   align-items: center;
   padding: var(--my-space-1) var(--my-space-6);
-  border-radius: var(--my-radius-full);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-warning-subtle);
   color: var(--my-txt-warning-primary);
   font-size: var(--my-text-2xs);
   font-weight: var(--my-weight-medium);
 }
 
-/* 检查点与 Diff 面板（ConversationCheckpointsPanel） */
+/* 检查点时间轴面板（ConversationCheckpointsPanel — 贯通式轨道内联展开与键值规格卡） */
 .conversation-checkpoints-panel {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-10);
-  padding: var(--my-space-12);
   min-width: 0;
+  padding: var(--my-space-8) var(--my-space-8) var(--my-space-20);
 }
 
-.conversation-checkpoint-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.conversation-ckpt-empty {
+  padding: var(--my-space-12) var(--my-space-8);
 }
 
-.conversation-checkpoint-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-6);
-  padding: var(--my-space-10);
-  border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-layer-1);
-  transition: border-color var(--my-motion-fast) var(--my-ease-out),
-    background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.conversation-checkpoint-item[data-selected='true'] {
-  border-color: var(--my-border-strong);
-  background: var(--my-bg-panel);
-  box-shadow: var(--my-shadow-raised-100);
-}
-
-.conversation-checkpoint-item-head {
+.conversation-ckpt-meta-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
   min-width: 0;
+  padding: var(--my-space-2) var(--my-space-4) var(--my-space-6) var(--my-space-10);
 }
 
-.conversation-checkpoint-ordinal {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--my-space-1) var(--my-space-6);
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-layer-3);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--my-weight-medium);
-  flex-shrink: 0;
-}
-
-.conversation-checkpoint-status {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--my-space-1) var(--my-space-6);
-  border-radius: var(--my-radius-full);
-  font-size: var(--my-text-2xs);
-  font-weight: var(--my-weight-medium);
-  flex-shrink: 0;
-}
-
-.conversation-checkpoint-status[data-status='captured'] {
-  background: var(--my-bg-success-subtle);
-  color: var(--my-txt-success-primary);
-}
-
-.conversation-checkpoint-status[data-status='skipped'] {
-  background: var(--my-bg-layer-3);
+.conversation-ckpt-meta-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
   color: var(--my-txt-tertiary);
 }
 
-.conversation-checkpoint-status[data-status='failed'] {
+.conversation-ckpt-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+}
+
+.conversation-ckpt-branch-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-24);
+  padding-inline: var(--my-space-8);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-ckpt-branch-toggle:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-ckpt-branch-toggle[aria-pressed='true'] {
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-secondary);
+}
+
+.conversation-ckpt-branch-toggle:focus-visible {
+  outline: 1.5px solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-ckpt-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.conversation-ckpt-node {
+  position: relative;
+  min-width: 0;
+}
+
+.conversation-ckpt-node[data-last='true']:not([data-has-body='true']) {
+  padding-block-end: var(--my-space-20);
+}
+
+.conversation-ckpt-rail-up {
+  position: absolute;
+  inset-inline-start: 17.25px;
+  inset-block-start: 0;
+  width: 1.5px;
+  height: 8.5px;
+  border-end-start-radius: var(--my-radius-full);
+  border-end-end-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-label-indigo-text) 62%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.conversation-ckpt-rail-down {
+  position: absolute;
+  inset-inline-start: 17.25px;
+  inset-block-start: 27.5px;
+  inset-block-end: 0;
+  width: 1.5px;
+  border-start-start-radius: var(--my-radius-full);
+  border-start-end-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-label-indigo-text) 62%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.conversation-ckpt-rail-tail {
+  position: absolute;
+  inset-inline-start: 17.25px;
+  inset-block-start: 27.5px;
+  width: 1.5px;
+  height: 22px;
+  border-radius: var(--my-radius-full);
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--my-label-indigo-text) 62%, transparent),
+    transparent
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+.conversation-ckpt-rail-tail[data-extended='true'] {
+  inset-block-end: var(--my-space-10);
+  height: auto;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--my-label-indigo-text) 52%, transparent) 0%,
+    color-mix(in oklab, var(--my-label-indigo-text) 20%, transparent) 68%,
+    transparent 100%
+  );
+}
+
+.conversation-ckpt-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  width: 100%;
+  height: 36px;
+  min-width: 0;
+  padding: 0 var(--my-space-8) 0 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-ckpt-row:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.conversation-ckpt-row[data-expanded='true'] {
+  background: var(--my-bg-layer-transparent-selected);
+}
+
+.conversation-ckpt-row:focus-visible {
+  outline: 1.5px solid var(--my-focus-ring);
+  outline-offset: -1px;
+}
+
+.conversation-ckpt-dot-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
+.conversation-ckpt-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  flex: 1;
+}
+
+.conversation-ckpt-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-primary);
+}
+
+.conversation-ckpt-row[data-muted='true'] .conversation-ckpt-row-title {
+  color: var(--my-txt-secondary);
+}
+
+.conversation-ckpt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+  flex-shrink: 0;
+  max-width: 112px;
+  height: 19px;
+  padding-inline: var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-ckpt-pill[data-tone='orange'] {
+  background: var(--my-label-orange-bg);
+  color: var(--my-label-orange-text);
+}
+
+.conversation-ckpt-pill[data-tone='pink'] {
+  background: var(--my-label-pink-bg);
+  color: var(--my-label-pink-text);
+}
+
+.conversation-ckpt-pill[data-tone='purple'] {
+  background: var(--my-label-purple-bg);
+  color: var(--my-label-purple-text);
+}
+
+.conversation-ckpt-pill[data-tone='danger'] {
   background: var(--my-bg-danger-subtle);
   color: var(--my-txt-danger-primary);
 }
 
-.conversation-checkpoint-files {
+.conversation-ckpt-row-author {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  flex-shrink: 0;
+  max-width: 112px;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+.conversation-ckpt-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: 10px;
+  font-weight: var(--my-weight-medium);
+  flex-shrink: 0;
+}
+
+.conversation-ckpt-row-time {
+  flex-shrink: 0;
+  text-align: right;
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.conversation-ckpt-row-chevron {
+  flex-shrink: 0;
+  color: var(--my-txt-tertiary);
+  opacity: 0.45;
+  transition: transform var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-ckpt-row:hover .conversation-ckpt-row-chevron,
+.conversation-ckpt-row[data-expanded='true'] .conversation-ckpt-row-chevron {
+  opacity: 0.9;
+  color: var(--my-txt-secondary);
+}
+
+.conversation-ckpt-row-chevron[data-expanded='true'] {
+  transform: rotate(90deg);
+}
+
+/* S 弯产物分支子行 */
+.conversation-ckpt-branch-block {
+  position: relative;
+  min-width: 0;
+}
+
+.conversation-ckpt-branch-svg {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.conversation-ckpt-branch-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.conversation-ckpt-branch-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  width: 100%;
+  height: 32px;
+  min-width: 0;
+  padding-inline: 46px var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-ckpt-branch-row:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.conversation-ckpt-branch-row:focus-visible {
+  outline: 1.5px solid var(--my-focus-ring);
+  outline-offset: -1px;
+}
+
+.conversation-ckpt-branch-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+/* 轨道旁内联展开的键值检视卡 */
+.conversation-ckpt-inline-slot {
+  margin-inline-start: 36px;
+  margin-inline-end: var(--my-space-2);
+}
+
+.conversation-ckpt-inline-card {
+  margin-block: var(--my-space-4) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  overflow: hidden;
+}
+
+.conversation-ckpt-spec-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  margin: 0;
+  padding: var(--my-space-10) var(--my-space-12);
+}
+
+.conversation-ckpt-spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  min-width: 0;
+  font-size: var(--my-text-xs);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-ckpt-spec-row dt {
+  margin: 0;
+  flex-shrink: 0;
+  color: var(--my-txt-tertiary);
+  font-weight: var(--my-weight-normal);
+}
+
+.conversation-ckpt-spec-row dd {
+  margin: 0;
+  min-width: 0;
+  text-align: right;
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-ckpt-status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-txt-tertiary);
+  flex-shrink: 0;
+}
+
+.conversation-ckpt-status-dot[data-tone='success'] {
+  background: var(--my-txt-success-primary);
+}
+
+.conversation-ckpt-status-dot[data-tone='warning'] {
+  background: var(--my-txt-warning-primary);
+}
+
+.conversation-ckpt-status-dot[data-tone='danger'] {
+  background: var(--my-txt-danger-primary);
+}
+
+.conversation-ckpt-card-section {
+  padding: var(--my-space-10) var(--my-space-12);
+  border-block-start: 1px solid var(--my-border-subtle);
+  min-width: 0;
+}
+
+.conversation-ckpt-card-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  margin-bottom: var(--my-space-6);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-ckpt-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-10) var(--my-space-8) var(--my-space-12);
+  border-block-start: 1px solid var(--my-border-subtle);
+  background: color-mix(in oklab, var(--my-bg-panel) 55%, var(--my-bg-layer-1));
+}
+
+.conversation-ckpt-card-hint {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+/* 悬浮键值摘要卡（折叠行悬停速览） */
+.conversation-ckpt-popover {
+  position: fixed;
+  z-index: var(--my-z-tooltip);
+  width: 264px;
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  pointer-events: none;
+  overflow: hidden;
+  animation: conversation-ckpt-popover-in var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+@keyframes conversation-ckpt-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-ckpt-popover {
+    animation: none;
+  }
+
+  .conversation-ckpt-row-chevron {
+    transition: none;
+  }
+}
+
+.conversation-ckpt-popover-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-10) var(--my-space-12);
+  border-block-end: 1px solid var(--my-border-subtle);
+}
+
+.conversation-ckpt-popover-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--my-radius-round);
+  background: var(--my-label-indigo-bg);
+  color: var(--my-label-indigo-text);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  flex-shrink: 0;
+}
+
+.conversation-ckpt-popover-avatar[data-tone='orange'] {
+  background: var(--my-label-orange-bg);
+  color: var(--my-label-orange-text);
+}
+
+.conversation-ckpt-popover-avatar[data-tone='pink'] {
+  background: var(--my-label-pink-bg);
+  color: var(--my-label-pink-text);
+}
+
+.conversation-ckpt-popover-avatar[data-tone='purple'] {
+  background: var(--my-label-purple-bg);
+  color: var(--my-label-purple-text);
+}
+
+.conversation-ckpt-popover-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  row-gap: var(--my-space-6);
+  column-gap: var(--my-space-12);
+  padding: var(--my-space-10) var(--my-space-12);
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.conversation-ckpt-popover-key {
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.conversation-ckpt-popover-val {
+  color: var(--my-txt-primary);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-ckpt-artifact-list {
   display: flex;
   flex-direction: column;
   gap: var(--my-space-2);
@@ -199,21 +665,48 @@
   list-style: none;
 }
 
-.conversation-checkpoint-file-btn {
+.conversation-ckpt-artifact-row {
   display: flex;
   align-items: center;
   gap: var(--my-space-6);
-  width: 100%;
+  min-width: 0;
   padding: var(--my-space-4) var(--my-space-6);
   border-radius: var(--my-radius-base);
-  text-align: start;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
 }
 
-.conversation-checkpoint-file-btn:hover:not(:disabled) {
+.conversation-ckpt-artifact-row:hover {
   background: var(--my-bg-layer-transparent-hover);
-  color: var(--my-txt-primary);
+}
+
+.conversation-checkpoint-artifact-change {
+  flex-shrink: 0;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-checkpoint-artifact-change[data-change='created'] {
+  color: var(--my-txt-success-primary);
+}
+
+.conversation-checkpoint-artifact-change[data-change='modified'] {
+  color: var(--my-txt-warning-primary);
+}
+
+.conversation-checkpoint-artifact-change[data-change='removed'] {
+  color: var(--my-txt-danger-primary);
+}
+
+.conversation-checkpoint-diff-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--my-space-10);
+}
+
+.conversation-checkpoint-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-2);
+  min-width: 0;
 }
 
 .conversation-checkpoint-file-status {
@@ -238,6 +731,28 @@
   color: var(--my-txt-warning-primary);
 }
 
+@container (max-width: 390px) {
+  .conversation-ckpt-row-author {
+    display: none;
+  }
+}
+
+@container (max-width: 340px) {
+  .conversation-ckpt-card-hint {
+    display: none;
+  }
+
+  .conversation-ckpt-card-footer {
+    justify-content: flex-end;
+  }
+}
+
+@container (min-width: 680px) {
+  .conversation-checkpoint-diff-panes {
+    grid-template-columns: minmax(220px, 1fr) minmax(0, 2.2fr);
+  }
+}
+
 /* 标签与置后提醒（ThreadTagsSnoozeModal & Header Chip） */
 .conversation-tag-list {
   display: flex;
@@ -251,7 +766,7 @@
   gap: var(--my-space-4);
   padding: var(--my-space-2) var(--my-space-8);
   border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-full);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-1);
   color: var(--my-txt-primary);
   font-size: var(--my-text-xs);
@@ -263,7 +778,7 @@
   gap: var(--my-space-4);
   padding: var(--my-space-2) var(--my-space-8);
   border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-full);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-warning-subtle);
   color: var(--my-txt-warning-primary);
   font-size: var(--my-text-2xs);

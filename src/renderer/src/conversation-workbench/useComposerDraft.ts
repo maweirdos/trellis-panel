@@ -77,6 +77,9 @@ function readStoredDraft(serialized: string | null): ComposerDraft {
       },
       stash: typeof value.stash === 'string' ? { ...emptyDraftContent, text: value.stash } : value.stash,
     }
+    if (draft.state.phase === 'rejected' && draft.state.restored) {
+      return { ...draft, state: { phase: 'idle' } }
+    }
     if (draft.state.phase === 'submitting') {
       const reason = '窗口关闭前未取得受理回执。'
       return { ...draft, state: { phase: 'unknown', submission: draft.state.submission, reason, checking: false } }
@@ -152,10 +155,13 @@ export function updateComposerDraft(key: string, update: (current: ComposerDraft
     if (cached && cached !== current) notify(key)
     return current
   }
-  const serialized = hasComposerDraftContent(draft) || draft.workTask || draft.codeTask || draft.draftId || draft.model || draft.stash || draft.state.phase !== 'idle'
-    ? JSON.stringify(draft)
+  const persistedDraft: ComposerDraft = draft.state.phase === 'rejected' && draft.state.restored
+    ? { ...draft, state: { phase: 'idle' } }
+    : draft
+  const serialized = hasComposerDraftContent(persistedDraft) || persistedDraft.workTask || persistedDraft.codeTask || persistedDraft.draftId || persistedDraft.model || persistedDraft.stash || persistedDraft.state.phase !== 'idle'
+    ? JSON.stringify(persistedDraft)
     : null
-  if (serialized === null) entries.delete(key)
+  if (serialized === null && draft.state.phase === 'idle') entries.delete(key)
   else entries.set(key, { serialized, draft })
   if (!persistDraft(key, serialized)) entries.set(key, { serialized, draft, inMemory: true })
   notify(key)
