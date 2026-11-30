@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { Bot, ChevronRight, Loader2, PenLine, Sparkles, X } from 'lucide-react'
+import { ChevronRight, Loader2, PenLine, Sparkles, X } from 'lucide-react'
 import type { CruxID, CruxPriority, CruxSnapshot, CruxTaskInput, CruxTaskWorkKind } from '@shared/crux'
 import { cruxTaskWorkKindSchema } from '@shared/crux-schema'
 import type { TaskSourceFile } from '@shared/task-source-files'
@@ -199,6 +199,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const [discarding, setDiscarding] = useState(false)
   const [reconciliationRequired, setReconciliationRequired] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [aiArtifactOpen, setAiArtifactOpen] = useState(false)
   const [titleInvalid, setTitleInvalid] = useState(false)
   const [titleShaking, setTitleShaking] = useState(false)
   const titleInputRef = useRef<HTMLInputElement>(null)
@@ -470,40 +471,39 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
       {(handoffError || draftError || error) && <span role="alert" className="collab-inline-error">{handoffError || draftError || error}</span>}
     </section>
   }
-  if (!handoff && creationMode === 'ai' && actorId) {
-    if (!open) return null
-    return <div className="relative flex min-h-0 flex-1 flex-col bg-my-canvas">
-      <div className="z-10 flex shrink-0 items-center gap-2 border-b border-my-line bg-my-canvas px-4 py-2">
-        <span className="text-my-xs text-my-tertiary">创建方式</span>
-        <Button size="sm" variant="outline" aria-pressed={false} onClick={() => setCreationMode('manual')}><PenLine size={14} />手动创建</Button>
-        <Button size="sm" variant="neutral" aria-pressed><Bot size={14} />Agent 整理</Button>
-      </div>
-      <div className="relative min-h-0 flex-1"><RequirementIntake snapshot={snapshot} spaceId={spaceId} actorId={actorId} draft={draft} onClose={close} onManual={() => {
-        if (!source.canWrite()) return
-        if (!title.trim() && intakeOriginal.trim()) setTitle(intakeOriginal.trim().split('\n')[0].slice(0, 160))
-        if (!description.trim() && (intakeOriginal.trim() || intakeFiles.length)) setDescription(discussionInput(intakeOriginal, intakeFiles, '', ''))
-        setCreationMode('manual')
-      }} /></div>
-    </div>
+  const canUseAiMode = Boolean(!handoff && !initialParent && context.state !== 'local' && actorId)
+  const effectiveMode: 'manual' | 'ai' = canUseAiMode && creationMode === 'ai' ? 'ai' : 'manual'
+  useEffect(() => {
+    if (!open || effectiveMode !== 'ai') setAiArtifactOpen(false)
+  }, [open, effectiveMode])
+  const switchToManualFromAi = (): void => {
+    if (source.canWrite()) {
+      if (!title.trim() && intakeOriginal.trim()) setTitle(intakeOriginal.trim().split('\n')[0].slice(0, 160))
+      if (!description.trim() && (intakeOriginal.trim() || intakeFiles.length)) setDescription(discussionInput(intakeOriginal, intakeFiles, '', ''))
+    }
+    setCreationMode('manual')
   }
+  const modalWidth = effectiveMode === 'ai' && aiArtifactOpen
+    ? 'min(980px, calc(100vw - 48px))'
+    : undefined
   const submitting = pending || savingMaterial
   const submitDisabled = disabled || savingMaterial || discarding || reconciliationRequired || (!locked && (!title.trim() || needsFallback || requiresAssignee || !triagePending && !canAct))
   const submitTooltip = submitBlockedReason && !submitting
     ? submitBlockedReason
     : explicitTriage === true ? '先进入分拣，接纳后可安排版本' : 'Ctrl+Enter 或 Command+Enter 创建'
-  return <Modal open={open} placement="center" onClose={close} ariaLabel={heading}>
-    <div className="flex max-h-[var(--my-modal-max-height)] flex-col bg-my-panel">
+  return <Modal open={open} placement="center" width={modalWidth} onClose={close} ariaLabel={heading}>
+    <div className={clsx('flex max-h-[var(--my-modal-max-height)] flex-col bg-my-panel', effectiveMode === 'ai' && aiArtifactOpen && 'h-[var(--my-modal-max-height)]')}>
       <header className="flex h-my-header shrink-0 items-center gap-3 border-b border-my-line px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h2 className="truncate text-my-md font-medium text-my-primary">{heading}</h2>
           <span className="my-chip bg-my-layer-1 text-my-tertiary">{space.key}</span>
         </div>
-        {!handoff && !initialParent && context.state !== 'local' && (
-          <Segmented value={creationMode} size="sm" ariaLabel="创建方式">
+        {canUseAiMode && (
+          <Segmented value={effectiveMode} size="sm" ariaLabel="创建方式">
             <button
               type="button"
-              className={clsx('my-segment my-segment-label', creationMode === 'manual' ? 'text-my-primary' : 'text-my-secondary hover:text-my-primary')}
-              aria-pressed={creationMode === 'manual'}
+              className={clsx('my-segment my-segment-label', effectiveMode === 'manual' ? 'text-my-primary' : 'text-my-secondary hover:text-my-primary')}
+              aria-pressed={effectiveMode === 'manual'}
               onClick={() => setCreationMode('manual')}
             >
               <PenLine size={12} />
@@ -511,8 +511,8 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
             </button>
             <button
               type="button"
-              className={clsx('my-segment my-segment-label', creationMode === 'ai' ? 'text-my-primary' : 'text-my-secondary hover:text-my-primary')}
-              aria-pressed={creationMode === 'ai'}
+              className={clsx('my-segment my-segment-label', effectiveMode === 'ai' ? 'text-my-primary' : 'text-my-secondary hover:text-my-primary')}
+              aria-pressed={effectiveMode === 'ai'}
               onClick={() => setCreationMode('ai')}
             >
               <Sparkles size={12} />
@@ -526,6 +526,18 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           </button>
         </Tooltip>
       </header>
+      {effectiveMode === 'ai' && actorId ? (
+        <RequirementIntake
+          embedded
+          snapshot={snapshot}
+          spaceId={spaceId}
+          actorId={actorId}
+          draft={draft}
+          onClose={close}
+          onManual={switchToManualFromAi}
+          onArtifactVisibleChange={setAiArtifactOpen}
+        />
+      ) : (<>
       <div className="my-scrollbar min-h-0 overflow-y-auto px-6 py-5">
         {space.archived && <p role="alert" className="mb-3 text-my-sm text-my-secondary">空间已停用，恢复后才能创建任务。</p>}
         {!canAct && <p role="alert" className="mb-3 text-my-sm text-my-secondary">当前身份不是该空间成员，无法创建任务。</p>}
@@ -686,6 +698,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           </Button>
         </Tooltip>
       </footer>
+      </>)}
     </div>
   </Modal>
 }

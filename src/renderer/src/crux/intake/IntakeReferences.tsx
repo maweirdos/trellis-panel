@@ -40,17 +40,18 @@ export function IntakeReferences({ intake, disabled = false }: { intake: ReturnT
     } catch (reason) { if (intake.source.owns()) intake.setError(reason instanceof Error ? reason.message : '文件读取失败，请重新选择。') }
     finally { uploading.current = false }
   }
-  return <div className="intake-references">
-    <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={13} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-      <Paperclip size={14} />结合资料{intake.files.length + intake.references.length ? ` · 已选${intake.files.length + intake.references.length}份` : ''}
+  return <div className="intake-references" data-open={open || undefined}>
+    <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="intake-references-trigger">
+      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <Paperclip size={13} />
+      <span>结合资料{intake.files.length + intake.references.length ? ` · 已选 ${intake.files.length + intake.references.length} 份` : ''}</span>
     </button>
     <DisclosureGrid open={open}>
       <div className="intake-reference-body">
         <label className="intake-upload"><span>上传文本资料</span><input type="file" multiple accept=".md,.txt,.json,.csv" disabled={disabled || intake.running || intake.busy} onChange={event => { void upload(event.currentTarget.files); event.currentTarget.value = '' }} /></label>
         {intake.files.map((file, index) => <div className="intake-reference-row" key={`${file.name}:${index}`}><FileText size={13} /><span>{file.name}</span><Button size="sm" variant="ghost" disabled={disabled || intake.running || intake.busy} onClick={() => { if (canEdit()) intake.setFiles(previous => previous.filter((_, current) => current !== index)) }}>移除</Button></div>)}
         <Button size="sm" variant="outline" disabled={disabled || busy || intake.running || intake.busy} onClick={() => void load()}>{busy ? '正在读取资料…' : !loaded ? '选择团队已发布资料' : cursor ? '加载更多资料' : '刷新资料'}</Button>
-        {loaded && !items.length && <p>当前工作区没有可引用的已发布资料。可先上传产品说明或客户记录。</p>}
+        {loaded && !items.length && <p className="text-my-xs text-my-tertiary">当前工作区没有可引用的已发布资料。可先上传产品说明或客户记录。</p>}
         {items.map(item => <label className="intake-reference-row" key={`${item.documentId}:${item.versionId}`}><Checkbox disabled={disabled || intake.running || intake.busy} checked={intake.references.some(reference => reference.documentId === item.documentId && reference.versionId === item.versionId)} onChange={checked => { if (canEdit()) intake.setReferences(previous => checked ? previous.length < 8 && !previous.some(reference => reference.documentId === item.documentId && reference.versionId === item.versionId) ? [...previous, { documentId: item.documentId, versionId: item.versionId }] : previous : previous.filter(reference => reference.documentId !== item.documentId || reference.versionId !== item.versionId)) }} /><span>{item.title} · v{item.versionId}</span></label>)}
       </div>
     </DisclosureGrid>
