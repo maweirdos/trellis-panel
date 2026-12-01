@@ -280,19 +280,31 @@ export async function getJiraTransitions(input: BindingRequest & { key: string }
   const { connection } = resolveBinding(input)
   const port = integrationRegistry.get(connection.public.providerId).tasks
   if (!port) throw new IntegrationError('此连接不支持工单流转')
-  return port.transitions(connection, input.key)
+  const result = await port.transitions(connection, input.key)
+  // The binding may change while Jira is responding. Do not publish a
+  // transition list captured under a stale connection/project revision.
+  resolveBinding(input)
+  return result
 }
 export async function transitionJira(input: BindingRequest & { key: string; transitionId: string; expectedToStatus: string }) {
   const { connection } = resolveBinding(input)
   const port = integrationRegistry.get(connection.public.providerId).tasks
   if (!port) throw new IntegrationError('此连接不支持工单流转')
-  return port.transition(connection, input.key, input.transitionId, input.expectedToStatus)
+  const result = await port.transition(connection, input.key, input.transitionId, input.expectedToStatus)
+  // A successful remote receipt is only usable for the binding that issued
+  // it. A revision change turns the result into a conflict for the caller.
+  resolveBinding(input)
+  return result
 }
 export async function commentJira(input: BindingRequest & { key: string; body: string }): Promise<null> {
   const { connection } = resolveBinding(input)
   const port = integrationRegistry.get(connection.public.providerId).tasks
   if (!port) throw new IntegrationError('此连接不支持工单评论')
-  return port.comment(connection, input.key, input.body)
+  const result = await port.comment(connection, input.key, input.body)
+  // Never report a write against a binding that was replaced while the
+  // request was in flight. The caller must refresh before acting again.
+  resolveBinding(input)
+  return result
 }
 function taskContext(expectedRoot: string, taskDir: string) {
   const root = requireProject(expectedRoot)

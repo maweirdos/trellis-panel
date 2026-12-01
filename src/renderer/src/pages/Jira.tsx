@@ -29,6 +29,7 @@ import type { JiraContext } from '../../../shared/integrations'
 import { jiraSourceMatch } from '../../../shared/jira-source'
 import { integrationBridgeMessage, integrationBridgeState } from '../my/pages/integrations/bridge'
 import { useKnowledgeRequest } from '../knowledge/request-intake'
+import './jira.css'
 
 function priorityOf(name: string): string {
   if (/highest|最高/i.test(name)) return 'P0'
@@ -94,6 +95,8 @@ const STATUS_PILL: Record<string, string> = {
 
 const NO_VERSION = '无版本'
 
+type JiraEffectState = { kind: 'idle' | 'pending' | 'success' | 'error' | 'unknown'; label: string; detail?: string }
+
 export function JiraPage(): JSX.Element {
   const settings = useApp((s) => s.settings)
   const snapshot = useApp((s) => s.snapshot)
@@ -136,6 +139,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
   const [context, setContext] = useState<JiraContext | null>(null)
   const [contextReady, setContextReady] = useState(false)
   const [contextEpoch, setContextEpoch] = useState(0)
+  const [effectState, setEffectState] = useState<JiraEffectState>({ kind: 'idle', label: '暂无写回操作' })
   const requestSequence = useRef(0)
   const pendingSearchId = useRef<string | null>(null)
   const alive = useRef(true)
@@ -248,6 +252,9 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
     return m
   }, [linkedByKey, localTasks])
 
+  const localStatus = entryByKey.size > 0 ? `已关联 ${entryByKey.size} 个本地任务` : '尚未关联本地任务'
+  const syncStatus = effectState.kind === 'idle' ? '等待显式操作' : effectState.label
+
   /** G4：打开（定位）本地任务——跳任务页选中；归档任务不跳空列表，如实提示去归档页。 */
   const openLocalTask = (dirName: string, archived: boolean, issueKey: string): void => {
     if (archived) {
@@ -345,12 +352,14 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
     const linked = linkedByKey.get(issue.key.toUpperCase())
     if (!linked?.record) return
     setBusyKey(issue.key)
+    setEffectState({ kind: 'pending', label: `正在核实 ${issue.key} 的状态流转` })
     const result = await api.integrations.jiraTransitions({ ...context, key: issue.key }).catch(() => null)
     if (!alive.current || owner.current !== capturedOwner) return
-    if (!result) { setBusyKey(null); pushToast({ kind: 'error', title: '无法读取 Jira 流转，请刷新后重试' }); return }
+    if (!result) { setBusyKey(null); setEffectState({ kind: 'error', label: '读取流转失败', detail: '请刷新后重试' }); pushToast({ kind: 'error', title: '无法读取 Jira 流转，请刷新后重试' }); return }
     const tr = result.ok ? { ok: true, transitions: result.data, error: undefined } : { ok: false, transitions: undefined, error: result.error }
     if (!tr.ok || !tr.transitions?.length) {
       setBusyKey(null)
+      setEffectState({ kind: 'error', label: `${issue.key} 无可用流转`, detail: tr.error })
       pushToast({ kind: 'error', title: `${issue.key} 无可用流转`, body: tr.error })
       return
     }
@@ -362,18 +371,21 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
           : tr.transitions.find((t) => /进行|开始|开发|start|progress|in progress/i.test(t.name))
     if (!target) {
       setBusyKey(null)
+      setEffectState({ kind: 'error', label: `${issue.key} 未找到匹配的流转`, detail: `可用：${tr.transitions.map((t) => t.name).join('、')}` })
       pushToast({ kind: 'warn', title: `${issue.key} 未找到匹配的流转`, body: `可用：${tr.transitions.map((t) => t.name).join('、')}` })
       return
     }
-    if (!target.toStatusName) { setBusyKey(null); pushToast({ kind: 'warn', title: '目标状态不明确，请在 Jira 中核实可用流转' }); return }
+    if (!target.toStatusName) { setBusyKey(null); setEffectState({ kind: 'unknown', label: '目标状态不明确', detail: '请在 Jira 中核实可用流转' }); pushToast({ kind: 'warn', title: '目标状态不明确，请在 Jira 中核实可用流转' }); return }
     const res = await api.integrations.jiraTransition({ ...context, key: issue.key, transitionId: target.id, expectedToStatus: target.toStatusName }).catch(() => null)
     if (!alive.current || owner.current !== capturedOwner) return
     setBusyKey(null)
-    if (!res) { pushToast({ kind: 'warn', title: 'Jira 流转结果未知，请先在 Jira 核实' }); return }
+    if (!res) { setEffectState({ kind: 'unknown', label: `${issue.key} 流转结果待核实`, detail: '请先在 Jira 中确认当前状态，再决定是否重试' }); pushToast({ kind: 'warn', title: 'Jira 流转结果未知，请先在 Jira 核实' }); return }
     if (res.ok) {
+      setEffectState({ kind: 'success', label: `${issue.key} 状态已回写`, detail: `目标状态：${target.toStatusName}` })
       pushToast({ kind: 'success', title: `${issue.key} → ${target.name}`, body: '已推送 Trellis 状态到 Jira' })
       void search(jql)
     } else {
+      setEffectState({ kind: 'error', label: `${issue.key} 流转失败`, detail: res.error })
       pushToast({ kind: 'error', title: `${issue.key} 流转失败`, body: res.error })
     }
   }
@@ -384,13 +396,14 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
     const linked = linkedByKey.get(issue.key.toUpperCase())
     if (!linked?.record) return
     setBusyKey(issue.key)
+    setEffectState({ kind: 'pending', label: `正在提交 ${issue.key} 的进度评论` })
     const body = `[Crux] 任务进度同步\n- Trellis 状态：${statusLabel(linked.record.status)}\n- 目录：${linked.dirName}\n- 分支：${linked.record.branch ?? '—'}\n- 更新时间：${new Date().toLocaleString('zh-CN')}`
     const res = await api.integrations.jiraComment({ ...context, key: issue.key, body }).catch(() => null)
     if (!alive.current || owner.current !== capturedOwner) return
     setBusyKey(null)
-    if (!res) { pushToast({ kind: 'warn', title: '评论提交结果未知，请先在 Jira 核实' }); return }
-    if (res.ok) pushToast({ kind: 'success', title: `已评论 ${issue.key}`, body: '进度评论已发布到 Jira' })
-    else pushToast({ kind: 'error', title: `评论 ${issue.key} 失败`, body: res.error })
+    if (!res) { setEffectState({ kind: 'unknown', label: `${issue.key} 评论结果待核实`, detail: '请先在 Jira 中核实评论是否出现' }); pushToast({ kind: 'warn', title: '评论提交结果未知，请先在 Jira 核实' }); return }
+    if (res.ok) { setEffectState({ kind: 'success', label: `${issue.key} 评论已回写`, detail: 'Jira 已返回成功' }); pushToast({ kind: 'success', title: `已评论 ${issue.key}`, body: '进度评论已发布到 Jira' }) }
+    else { setEffectState({ kind: 'error', label: `评论 ${issue.key} 失败`, detail: res.error }); pushToast({ kind: 'error', title: `评论 ${issue.key} 失败`, body: res.error }) }
   }
 
   const linkExisting = async (issue: JiraIssue, dirName: string): Promise<void> => {
@@ -425,7 +438,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
       : issue.fixVersions
     const inTodos = todos.some((t) => (t.jiraKey === issue.key && t.jiraUrl === issue.url) || t.id === (context?.legacy ? issue.key : `${context?.instanceId}:${issue.key}`))
     return (
-      <div key={issue.key} className="my-card px-3.5 py-2.5">
+      <article key={issue.key} className="jira-issue-card my-card px-3.5 py-2.5" aria-label={`${issue.key} ${issue.summary}`}>
         <div className="flex items-center gap-2">
           <span className="my-chip shrink-0 bg-my-label-indigo font-mono text-my-label-indigo-text">{issue.key}</span>
           <span className={clsx('my-chip shrink-0 border', STATUS_PILL[issue.statusCategory] ?? 'border-my-line text-my-secondary')}>
@@ -438,7 +451,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
           <span className="shrink-0 font-mono text-my-2xs text-my-placeholder" title="最近更新">
             {(issue.updated || '').slice(0, 10)}
           </span>
-          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => api.openExternal(issue.url)} title="在浏览器打开">
+          <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => void api.openExternal(issue.url)} title="在浏览器打开" aria-label={`在浏览器打开 ${issue.key}`}>
             <ExternalLink size={11} />
           </Button>
         </div>
@@ -455,9 +468,10 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
               ✓ {linked.dirName}
             </span>
           )}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="jira-issue-actions ml-auto">
             {/* G4：轻任务入口——同一按钮按服务返回 created/already 切换文案；只作用于当前已打开项目 */}
             <Button
+              type="button"
               size="sm"
               variant={knownLocal ? 'outline' : 'primary'}
               disabled={!snapshot || busy || creatingKey !== null}
@@ -479,21 +493,21 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
                     ✓ 已在待办池
                   </span>
                 ) : (
-                  <Button variant="primary" size="sm" disabled={busy} onClick={() => void importToBacklog(issue)}>
+                  <Button type="button" variant="primary" size="sm" disabled={busy} onClick={() => void importToBacklog(issue)}>
                     <Download size={10} /> {busy ? '加入中…' : '加入待办池'}
                   </Button>
                 )}
-                <Button variant="outline" size="sm" disabled={!context} onClick={() => {
+                <Button type="button" variant="outline" size="sm" disabled={!context} onClick={() => {
                   if (!context) return
                   useKnowledgeRequest.getState().stage({ root: snapshot.meta.root, title: issue.summary, description: issue.description || issue.summary, source: { kind: 'jira', key: issue.key, url: issue.url, instanceId: context.instanceId, issueId: issue.issueId } })
                 }} title="携带真实工单来源进入现有 Agent，多轮澄清后再明确保存产品说明">
                   <Wand2 size={10} /> 需求梳理
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setPlanSeed({ title: issue.summary, description: `从 Jira ${issue.key} 规划（类型：${issue.issueType} · 优先级：${issue.priority} · 负责人：${issue.assignee}）\n\n${issue.summary}`, jiraKey: issue.key, jiraUrl: issue.url })} title="兼容入口：独立模型一次规划，不是原生 Agent 多轮需求梳理">
+                <Button type="button" variant="ghost" size="sm" onClick={() => setPlanSeed({ title: issue.summary, description: `从 Jira ${issue.key} 规划（类型：${issue.issueType} · 优先级：${issue.priority} · 负责人：${issue.assignee}）\n\n${issue.summary}`, jiraKey: issue.key, jiraUrl: issue.url })} title="兼容入口：独立模型一次规划，不是原生 Agent 多轮需求梳理">
                   兼容规划
                 </Button>
                 {!linking && (
-                  <Button variant="ghost" size="sm" onClick={() => setLinkingKey(issue.key)} title="关联到已有本地任务">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setLinkingKey(issue.key)} title="关联到已有本地任务">
                     <Link2 size={10} /> 关联
                   </Button>
                 )}
@@ -501,10 +515,10 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
             ) : (
               <>
                 {/* R0：Jira→Trellis 状态直写（同步按钮）已停用——任务阶段收归外部工作流，页面对账化 */}
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void pushStatusToJira(issue)} title="Trellis 状态 → Jira 流转">
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void pushStatusToJira(issue)} title="Trellis 状态 → Jira 流转">
                   <ArrowRightCircle size={10} /> 推送
                 </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => void addProgressComment(issue)} title="把任务进度以评论回写到 Jira">
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void addProgressComment(issue)} title="把任务进度以评论回写到 Jira">
                   <MessageSquarePlus size={10} /> 回写
                 </Button>
               </>
@@ -522,6 +536,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
               options={[{ value: '', label: '选择要关联的本地任务…' }, ...snapshot.tasks.map((task) => ({ value: task.dirName, label: task.dirName }))]}
             />
             <Button
+              type="button"
               variant="outline"
               size="sm"
               disabled={busy || !linkTargets[issue.key]}
@@ -529,12 +544,12 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
             >
               <CheckCircle2 size={10} /> 确认
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setLinkingKey(null)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setLinkingKey(null)}>
               取消
             </Button>
           </div>
         )}
-      </div>
+      </article>
     )
   }
 
@@ -548,7 +563,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
           <p className="my-item-description mb-4">
             在外部应用集成中添加 Jira 连接，并为当前项目选择来源。查询、导入、评论和状态流转均由明确操作触发。
           </p>
-          <Button variant="primary" onClick={() => useApp.getState().setPage('integrations')}>
+          <Button type="button" variant="primary" onClick={() => useApp.getState().setPage('integrations')}>
             配置外部应用
           </Button>
           {error && <p role="alert" className="mt-3 text-my-xs text-my-danger-text">{error}</p>}
@@ -558,12 +573,13 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="jira-page flex h-full min-h-0 min-w-0 flex-col">
       <PageToolbar>
         <span className="my-chip bg-my-label-indigo font-mono text-my-label-indigo-text">{cfg.baseUrl.replace(/^https?:\/\//, '')}</span>
         <span className="text-my-xs text-my-tertiary">{context?.name}</span>
         <div className="flex overflow-hidden rounded-my-base border border-my-line">
           <button
+            type="button"
             onClick={() => quickSearch('mine')}
             className="px-2.5 py-1.5 text-my-sm text-my-secondary transition-colors hover:bg-my-layer-1"
             title="assignee = currentUser()"
@@ -571,6 +587,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
             我的待办
           </button>
           <button
+            type="button"
             onClick={() => quickSearch('sprint')}
             className="px-2.5 py-1.5 text-my-sm text-my-secondary transition-colors hover:bg-my-layer-1"
             title="当前冲刺中的任务"
@@ -584,11 +601,13 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
             value={jql}
             onChange={(e) => setJql(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void search(jql)}
+            aria-label="Jira 查询 JQL"
             placeholder="自定义 JQL，如 project = HONSKY AND status != 完成（留空 = 我的待办）"
             className="h-8 w-full rounded-my-base border border-my-line bg-my-surface-1 pl-7 pr-2 text-my-sm text-my-primary outline-none placeholder:text-my-placeholder focus:border-my-line-accent"
           />
         </div>
         <button
+          type="button"
           onClick={() => {
             const v = !hideDone
             setHideDone(v)
@@ -603,6 +622,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
           {hideDone ? <EyeOff size={11} /> : <Eye size={11} />} 已关闭{hideDone ? ' · 隐藏' : ' · 显示'}
         </button>
         <button
+          type="button"
           onClick={() => setGroupByVersion((v) => !v)}
           className={clsx(
             'my-chip border transition-colors',
@@ -612,7 +632,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
         >
           <Layers size={11} /> 版本分组{groupByVersion ? ' 开' : ' 关'}
         </button>
-        <Button variant="primary" onClick={() => void search(jql)} disabled={loading}>
+        <Button type="button" variant="primary" onClick={() => void search(jql)} disabled={loading}>
           <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
           {loading ? '查询中…' : '查询'}
         </Button>
@@ -631,9 +651,41 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
 
       <div className="my-scrollbar min-h-0 flex-1">
       <PageContent variant="full">
+        <div className="jira-status-strip" aria-label="Jira 工作台状态">
+          <div className="jira-status-card">
+            <div className="jira-status-card__label"><Link2 size={12} aria-hidden="true" /> 来源状态</div>
+            <div className="jira-status-card__value">{context ? `已连接 · ${context.name}` : '未绑定 Jira 项目'}</div>
+          </div>
+          <div className="jira-status-card">
+            <div className="jira-status-card__label"><FolderPlus size={12} aria-hidden="true" /> 本地状态</div>
+            <div className="jira-status-card__value">{localStatus}</div>
+          </div>
+          <div className="jira-status-card" aria-live="polite">
+            <div className="jira-status-card__label"><RefreshCw size={12} aria-hidden="true" /> 同步状态</div>
+            <div className="jira-status-card__value">{syncStatus}</div>
+          </div>
+        </div>
+
+        {context && searchMeta === null && !loading && !error && (
+          <div className="jira-next-step">
+            <div>
+              <div className="my-item-title">连接已验证，下一步查询 Jira</div>
+              <div className="my-item-description mt-1">先用默认 JQL 查询，再按需预览、导入或关联本地任务。</div>
+            </div>
+            <Button type="button" variant="primary" size="sm" onClick={() => void search(jql)}>开始查询</Button>
+          </div>
+        )}
+
         {error && (
-          <div className="mb-4 rounded-my-base border border-my-line-danger bg-my-danger-subtle px-4 py-2.5 text-my-xs text-my-danger-text">
-            {error}
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-my-base border border-my-line-danger bg-my-danger-subtle px-4 py-2.5 text-my-xs text-my-danger-text" role="alert">
+            <span className="min-w-0 flex-1">{error}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => void search(jql)} disabled={loading}>重新查询</Button>
+          </div>
+        )}
+        {effectState.kind !== 'idle' && (
+          <div className={clsx('mb-4 flex flex-wrap items-center gap-2 rounded-my-base border px-4 py-2.5 text-my-xs', effectState.kind === 'success' && 'border-my-line-success bg-my-success-subtle text-my-success-text', effectState.kind === 'error' && 'border-my-line-danger bg-my-danger-subtle text-my-danger-text', effectState.kind === 'unknown' && 'border-my-line-warning bg-my-warning-subtle text-my-warning-text', effectState.kind === 'pending' && 'border-my-line bg-my-layer-1 text-my-secondary')} role="status" aria-live="polite">
+            <span className="min-w-0 flex-1">{effectState.label}{effectState.detail ? ` · ${effectState.detail}` : ''}</span>
+            {(effectState.kind === 'unknown' || effectState.kind === 'error') && <Button type="button" variant="outline" size="sm" onClick={() => void search(jql)}>刷新 Jira 核实</Button>}
           </div>
         )}
         <div className="space-y-2">
@@ -650,9 +702,8 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
                 </div>
               ))
             : issues.map((issue) => renderIssue(issue))}
-          {!loading && issues.length === 0 && !error && (
-            <div className={clsx('py-16 text-center text-my-xs text-my-tertiary')}>没有匹配的 Jira 问题</div>
-          )}
+          {loading && issues.length === 0 && <div className="space-y-2" aria-label="正在查询 Jira" aria-busy="true">{[1, 2, 3].map((item) => <div key={item} className="jira-skeleton" />)}</div>}
+          {!loading && issues.length === 0 && !error && searchMeta !== null && <EmptyState title="没有匹配的 Jira 问题" description="调整 JQL 或关闭“隐藏已关闭”后重新查询。" />}
         </div>
       </PageContent>
       </div>
