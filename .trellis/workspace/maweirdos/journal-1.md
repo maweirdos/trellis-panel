@@ -1759,3 +1759,25 @@ Work、Code 与普通任务统一到 v2。最终 Windows 安装包已生成，�
 ### Next Steps
 
 - F 的独立工作树整轮桌面结果仍为部分通过，controlledPair 为 failed，真实写盘 actualWrite 为 false。I 的专用历史切换与已批准的隔离安装验收仍开放。
+
+
+## Session 55: Jira 接入工作台与恢复状态完善
+<!-- trellis-session: v=2 fp=9e0ff324a7179865 -->
+
+**Date**: 2026-12-02
+**Task**: Jira 接入工作台与恢复状态完善
+**Branch**: `codex/team-task-execution`
+
+### Summary
+
+完成 Jira 接入现状审计与分层所有权规划。实施连接后状态卡、作业状态与恢复入口、Jira 工作台状态/下一步引导/错误与未知结果反馈、窄窗口和可访问性改进，并为 legacy Jira 写回增加 binding revision 复核。通过 check:acpx、typecheck、check:ui、build 和 git diff --check。实际界面验收确认集成目录可用，项目级 Jira 空态因未打开本机项目而未执行真实查询或导入。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2298bcb` | feat(jira): unify workbench status and recovery UI |
+
+### Status
+
+[OK] **Completed**
