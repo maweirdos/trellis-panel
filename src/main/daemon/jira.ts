@@ -12,7 +12,7 @@ import type { DaemonWorkspaceScope } from './workspace-scope'
 import type { ProviderDomain } from './provider-domain'
 import { DaemonError } from './errors'
 
-export function installJiraDomain(input: { context: DaemonContext; repository: DaemonRepository; scheduler: IntegrationScheduler; scope: DaemonWorkspaceScope; domain: ProviderDomain; assertOwner(): void; assertTaskRemovable(grant: Parameters<DaemonWorkspaceScope['assert']>[0], task: JiraLocalSnapshot): void }) {
+export function installJiraDomain(input: { context: DaemonContext; repository: DaemonRepository; scheduler: IntegrationScheduler; scope: DaemonWorkspaceScope; domain: ProviderDomain; assertOwner(): void; assertTaskRemovable(grant: Parameters<DaemonWorkspaceScope['assert']>[0], task: JiraLocalSnapshot): void; callbacks?: import('../services/integrations/jira-workspace').JiraCallbackPort }) {
   const { context, repository, scheduler, scope, domain, assertOwner } = input
   function binding(grant: Parameters<typeof scope.assert>[0], source: { connectionId: string; connectionRevision: number; bindingId: string; bindingRevision: number }): ResolvedConnection {
     return scope.run(grant, () => {
@@ -28,8 +28,9 @@ export function installJiraDomain(input: { context: DaemonContext; repository: D
     resolve: async (grant: Parameters<typeof scope.assert>[0], source: IntegrationSource) => { const c = binding(grant, source); if (source.providerId !== 'jira' || c.instanceId !== source.instanceId) throw new DaemonError('E_CONFLICT', 'The retained Jira instance changed.'); return c },
     resolveBindingConnection: async (grant: Parameters<typeof scope.assert>[0], source: { connectionId: string; connectionRevision: number; bindingId: string; bindingRevision: number }) => binding(grant, source),
     resolvePersonalConnection: async (grant: Parameters<typeof scope.assert>[0], source: { connectionId: string; connectionRevision: number }) => { scope.assert(grant); const c = resolveConnection(source); if (c.public.providerId !== 'jira') throw new DaemonError('E_DENIED', 'Personal account must use a protected Jira connection.'); return c }
+    ,resolveReadConnection: async (source: { connectionId: string; connectionRevision: number; instanceId: string }) => { const c = resolveConnection(source); if (c.public.providerId !== 'jira' || c.instanceId !== source.instanceId) throw new DaemonError('E_DENIED', 'Connection-level Jira read is unavailable for this instance.'); return c }
   }
-  const jira = createJiraWorkspace({ stateDirectory: context.directory, profileId: context.identity.profileId, assertOwner, authority, ledger: repository, scheduler, assertTaskRemovable: input.assertTaskRemovable, businessHooks: createCurrentJiraBusinessHook(context.userData), businessSender: () => currentJiraBusinessSender(context.userData) })
+  const jira = createJiraWorkspace({ stateDirectory: context.directory, profileId: context.identity.profileId, assertOwner, authority, ledger: repository, scheduler, callbacks: input.callbacks, assertTaskRemovable: input.assertTaskRemovable, businessHooks: createCurrentJiraBusinessHook(context.userData), businessSender: () => currentJiraBusinessSender(context.userData) })
   installJiraWorkspacePorts(integrationRegistry, jira)
   const unwrap = <T>(result: { ok: true; data: T } | { ok: false; code: string; error: string }): T => {
     if (result.ok) return result.data
@@ -37,6 +38,10 @@ export function installJiraDomain(input: { context: DaemonContext; repository: D
   }
   // The following entries are deliberately literal and schema paired.
   domain.add(JIRA_DAEMON.context, jiraRequests.context, jiraResults.context, async i => unwrap(await jira.api.context(i)))
+  domain.add(JIRA_DAEMON.browseProjects, jiraRequests.browseProjects, jiraResults.browseProjects, async i => unwrap(await jira.api.browseProjects(i)))
+  domain.add(JIRA_DAEMON.browseIssues, jiraRequests.browseIssues, jiraResults.browseIssues, async i => unwrap(await jira.api.browseIssues(i)))
+  domain.add(JIRA_DAEMON.browseIssue, jiraRequests.browseIssue, jiraResults.browseIssue, async i => unwrap(await jira.api.browseIssue(i)))
+  domain.add(JIRA_DAEMON.browseCapabilities, jiraRequests.browseCapabilities, jiraResults.browseCapabilities, async i => unwrap(await jira.api.browseCapabilities(i)))
   domain.add(JIRA_DAEMON.projects, jiraRequests.projects, jiraResults.projects, async i => unwrap(await jira.api.projects(i)))
   domain.add(JIRA_DAEMON.selectProject, jiraRequests.selectProject, jiraResults.selectProject, async i => unwrap(await jira.api.selectProject(i)))
   domain.add(JIRA_DAEMON.snapshot, jiraRequests.snapshot, jiraResults.snapshot, async i => unwrap(await jira.api.snapshot(i)))

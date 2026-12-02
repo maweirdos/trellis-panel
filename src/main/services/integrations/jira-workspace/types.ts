@@ -27,6 +27,7 @@ export const executionReceiptSchema = z.object({
   ownedTree: hash.nullable(), rollbackCommandId: z.string().uuid().nullable(), quarantine: z.string().max(512).nullable()
 }).strict()
 export const previewMaterialSchema = z.object({ preview: jiraPreviewSchema, workspace: workspaceGrantSchema, items: z.array(jiraIssueSchema).max(500) }).strict()
+export const jiraEventLedgerEntrySchema = z.object({ receiverId: z.string().max(128), eventId: z.string().max(256), payloadDigest: hash, receivedAt: z.number().int().nonnegative(), state: z.enum(['received', 'projected', 'duplicate', 'event-conflict', 'rejected']), commandId: z.string().uuid().nullable(), issueId: z.string().nullable(), detail: z.string().max(400) }).strict()
 export const repositoryStateSchema = z.object({
   version: z.literal(1),
   businessDispatches: z.array(z.object({ dispatch: jiraBusinessDispatchSchema, workspace: workspaceGrantSchema, jobId: z.string().uuid().nullable(), state: z.enum(['ready', 'intent', 'unknown', 'applied', 'blocked']), evidenceRef: z.string().max(512).nullable() }).strict()).max(5000).default([]),
@@ -36,9 +37,10 @@ export const repositoryStateSchema = z.object({
   previews: z.array(jiraPreviewSchema).max(100),
   baselines: z.array(baselineSchema).max(5000), receipts: z.array(executionReceiptSchema).max(5000),
   conflicts: z.array(z.object({ workspaceId: z.string().max(128), value: jiraConflictSchema }).strict()).max(1000),
+  eventLedger: z.array(jiraEventLedgerEntrySchema).max(10000).default([]),
   diagnostics: z.array(z.object({ workspaceId: z.string().max(128), value: jiraDiagnosticSchema }).strict()).max(1000)
 }).strict().superRefine((state, context) => {
-  for (const values of [state.businessDispatches.map(item => item.dispatch.effectId), state.businessDispatches.flatMap(item => item.jobId ? [item.jobId] : []), state.plans.map((item) => item.value.plan.id), state.receipts.map((item) => item.receipt.id), state.previews.map((item) => item.id), state.baselines.map((item) => `${item.planId}:${item.issueId}:${item.taskRef}`)]) {
+  for (const values of [state.businessDispatches.map(item => item.dispatch.effectId), state.businessDispatches.flatMap(item => item.jobId ? [item.jobId] : []), state.plans.map((item) => item.value.plan.id), state.receipts.map((item) => item.receipt.id), state.previews.map((item) => item.id), state.baselines.map((item) => `${item.planId}:${item.issueId}:${item.taskRef}`), state.eventLedger.map((item) => `${item.receiverId}:${item.eventId}`)]) {
     if (new Set(values).size !== values.length) context.addIssue({ code: 'custom', message: 'Duplicate Jira repository identity' })
   }
 })
@@ -47,6 +49,7 @@ export type JiraBaseline = z.infer<typeof baselineSchema>
 export type JiraExecutionReceipt = z.infer<typeof executionReceiptSchema>
 export type JiraLocalSnapshot = z.infer<typeof localSnapshotSchema>
 export type JiraPreviewMaterial = z.infer<typeof previewMaterialSchema>
+export type JiraEventLedgerEntry = z.infer<typeof jiraEventLedgerEntrySchema>
 /** Implemented by the daemon settings/credential owner. Never GUI-global current root. */
 export interface JiraWorkspaceAuthority {
   /** Resolve an existing authorized native root; renderer input cannot create a workspace grant. */
@@ -57,6 +60,8 @@ export interface JiraWorkspaceAuthority {
   /** Read from the protected credential owner; no plaintext fallback or renderer secret roundtrip. */
   resolvePersonalConnection(grant: WorkspaceGrant, input: { connectionId: string; connectionRevision: number }): Promise<ResolvedConnection>
   resolveBindingConnection(grant: WorkspaceGrant, input: { connectionId: string; connectionRevision: number; bindingId: string; bindingRevision: number }): Promise<ResolvedConnection>
+  /** Connection-level read access. This deliberately does not capture a local workspace/root. */
+  resolveReadConnection?(input: { connectionId: string; connectionRevision: number; instanceId: string }): Promise<ResolvedConnection>
 }
 /** Host mounts only an authenticated reachable receiver; the provider never opens a public listener. */
 export interface JiraCallbackPort {

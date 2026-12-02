@@ -21,21 +21,27 @@ function endpoint<I, O>(request: z.ZodType<I>, response: z.ZodType<O>, run: (inp
 /** Explicit native allowlist. The daemon host must expose these schemas/methods centrally. */
 export function createJiraIntegrationBridge(service: JiraWorkspaceService, clientSignal?: AbortSignal): JiraIntegrationApi {
   // One bridge per authenticated native client/sender; request IDs cannot cancel another client.
-  const reads = new Map<string, { expectedRoot: string; workspaceId?: string; abort: AbortController }>()
-  async function read<I extends { requestId: string; expectedRoot: string; workspaceId?: string }, O>(input: I, run: (signal: AbortSignal) => Promise<O>): Promise<O> {
+  const reads = new Map<string, { expectedRoot?: string; workspaceId?: string; abort: AbortController }>()
+  async function read<I extends { requestId: string; expectedRoot?: string; workspaceId?: string }, O>(input: I, run: (signal: AbortSignal) => Promise<O>): Promise<O> {
     if (reads.has(input.requestId)) throw new JiraWorkspaceError('E_CONFLICT', 'This client already owns the requested Jira read ID.')
     if (reads.size >= 4) throw new JiraWorkspaceError('E_BUSY', 'At most four transient Jira reads may run per native client.')
     const abort = new AbortController(); reads.set(input.requestId, { expectedRoot: input.expectedRoot, workspaceId: input.workspaceId, abort })
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5 * 60_000), ...(clientSignal ? [clientSignal] : [])])
     try {
-      const grant = await service.capture(input)
-      signal.throwIfAborted(); reads.set(input.requestId, { expectedRoot: grant.root, workspaceId: grant.workspaceId, abort })
+      if (input.expectedRoot) {
+        const grant = await service.capture(input as { expectedRoot: string; workspaceId?: string })
+        signal.throwIfAborted(); reads.set(input.requestId, { expectedRoot: grant.root, workspaceId: grant.workspaceId, abort })
+      }
       return await run(signal)
     }
     finally { reads.delete(input.requestId) }
   }
   return {
     version: 1,
+    browseProjects: endpoint(jiraRequests.browseProjects, jiraResults.browseProjects, (input) => read(input, (signal) => service.browseProjects(input, signal))),
+    browseIssues: endpoint(jiraRequests.browseIssues, jiraResults.browseIssues, (input) => read(input, (signal) => service.browseIssues(input, signal))),
+    browseIssue: endpoint(jiraRequests.browseIssue, jiraResults.browseIssue, (input) => read(input, (signal) => service.browseIssue(input, signal))),
+    browseCapabilities: endpoint(jiraRequests.browseCapabilities, jiraResults.browseCapabilities, (input) => service.browseCapabilities(input)),
     context: endpoint(jiraRequests.context, jiraResults.context, (input) => service.context(input)),
     projects: endpoint(jiraRequests.projects, jiraResults.projects, (input) => read(input, (signal) => service.projects(input, signal))),
     selectProject: endpoint(jiraRequests.selectProject, jiraResults.selectProject, (input) => service.selectProject(input)),
@@ -60,7 +66,7 @@ export function createJiraIntegrationBridge(service: JiraWorkspaceService, clien
     cancelRead: endpoint(jiraRequests.cancelRead, jiraResults.cancelRead, async (input) => {
       // Cleanup uses the original client/read owner, even after the GUI selected another project.
       const retained = reads.get(input.requestId)
-      if (!retained || !sameRoot(retained.expectedRoot, input.expectedRoot) || input.workspaceId !== undefined && retained.workspaceId !== input.workspaceId) return { cancelled: false }
+      if (!retained || retained.expectedRoot !== undefined && (!input.expectedRoot || !sameRoot(retained.expectedRoot, input.expectedRoot)) || input.workspaceId !== undefined && retained.workspaceId !== input.workspaceId) return { cancelled: false }
       retained.abort.abort(); return { cancelled: true }
     })
   }

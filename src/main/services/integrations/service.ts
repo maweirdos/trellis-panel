@@ -28,7 +28,7 @@ export function requireProject(expectedRoot: string): string {
   return root
 }
 function toPublic(c: StoredConnection): IntegrationConnection {
-  return { id: c.id, providerId: c.providerId, name: c.name, enabled: c.enabled, revision: c.revision, config: c.config, hasSecrets: Object.keys(c.secrets), legacy: false, checkedAt: c.checkedAt, check: c.check, detail: c.detail }
+  return { id: c.id, providerId: c.providerId, name: c.name, enabled: c.enabled, revision: c.revision, config: c.config, hasSecrets: Object.keys(c.secrets), legacy: false, checkedAt: c.checkedAt, check: c.check, detail: c.detail, instanceId: c.providerId === 'jira' ? jiraInstanceIdFor(c.config.baseUrl, c.jiraSourceUser ?? c.config.user) : undefined }
 }
 export function integrationSnapshot(): IntegrationSnapshot {
   const state = readIntegrationState()

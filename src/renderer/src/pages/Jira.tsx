@@ -30,6 +30,7 @@ import { jiraSourceMatch } from '../../../shared/jira-source'
 import { integrationBridgeMessage, integrationBridgeState } from '../my/pages/integrations/bridge'
 import { useKnowledgeRequest } from '../knowledge/request-intake'
 import './jira.css'
+import { JiraBrowseWorkspace } from './JiraBrowseWorkspace'
 
 function priorityOf(name: string): string {
   if (/highest|最高/i.test(name)) return 'P0'
@@ -103,7 +104,7 @@ export function JiraPage(): JSX.Element {
   // 浏览器预览（?my=1）无 IPC 桥、settings 恒为 null：渲染空态，页面体不挂载
   // （渲染期 settings.jira / snapshot 解引用都在 Body 内，此时已收窄为非空）
   if (!settings) return <EmptyState title="设置未加载" />
-  if (!snapshot) return <EmptyState title="尚未打开项目" description="打开项目后，可查询并导入 Jira 来源。" />
+  if (!snapshot) return <JiraBrowseWorkspace settings={settings} snapshot={null} />
   return <JiraPageBody key={snapshot.meta.root} settings={settings} snapshot={snapshot} />
 }
 

@@ -98,3 +98,40 @@
 @media (prefers-reduced-motion: reduce) {
   .jira-issue-card, .jira-skeleton { transition: none; animation: none; }
 }
+
+.jira-browse-page { container-type: inline-size; }
+.jira-browse-toolbar { display: flex; align-items: center; gap: var(--my-space-3); padding: var(--my-space-4) var(--my-space-5); border-bottom: 1px solid var(--my-border-subtle); background: var(--my-bg-panel); }
+.jira-browse-heading { display: flex; align-items: center; gap: var(--my-space-2); min-width: 13rem; }
+.jira-browse-heading > svg { color: var(--my-txt-icon-tertiary); }
+.jira-toolbar-field { min-width: 13rem; flex: 1; max-width: 22rem; }
+.jira-browse-status { display: flex; align-items: center; flex-wrap: wrap; gap: var(--my-space-2); padding: var(--my-space-2) var(--my-space-5); border-bottom: 1px solid var(--my-border-subtle); background: var(--my-bg-canvas); }
+.jira-transport-badge { display: inline-flex; align-items: center; gap: var(--my-space-1); color: var(--my-txt-secondary); font-size: var(--my-text-xs); }
+.jira-transport-dot { width: 7px; height: 7px; border-radius: var(--my-radius-full); background: var(--my-txt-success-primary); }
+.jira-browse-layout { display: grid; grid-template-columns: minmax(22rem, 1fr) minmax(19rem, 34rem); gap: var(--my-space-4); padding: var(--my-space-4) var(--my-space-5); }
+.jira-browse-list { min-width: 0; overflow: auto; }
+.jira-project-picker { display: flex; align-items: end; gap: var(--my-space-2); margin-bottom: var(--my-space-3); }
+.jira-project-picker > label { min-width: 14rem; flex: 1; }
+.jira-project-picker > .relative { min-width: 12rem; flex: 1; }
+.jira-browse-result-meta { margin-bottom: var(--my-space-2); color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
+.jira-browse-warnings { display: flex; flex-wrap: wrap; gap: var(--my-space-1); margin-bottom: var(--my-space-2); color: var(--my-txt-warning-primary); font-size: var(--my-text-xs); }
+.jira-browse-issue { display: flex; align-items: center; gap: var(--my-space-2); width: 100%; padding: var(--my-space-3); border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-panel); text-align: left; transition: border-color var(--my-motion-fast) var(--my-ease-standard), background var(--my-motion-fast) var(--my-ease-standard); }
+.jira-browse-issue:hover, .jira-browse-issue:focus-visible { border-color: var(--my-border-strong-1); background: var(--my-bg-elevated); outline: none; }
+.jira-browse-issue.is-selected { border-color: var(--my-border-accent-subtle); background: var(--my-bg-accent-subtle); }
+.jira-inline-alert { display: flex; align-items: center; gap: var(--my-space-2); margin-bottom: var(--my-space-3); padding: var(--my-space-2) var(--my-space-3); border: 1px solid var(--my-border-danger-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); font-size: var(--my-text-xs); }
+.jira-detail-drawer { min-width: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-panel); }
+.jira-detail-header { display: flex; align-items: center; justify-content: space-between; gap: var(--my-space-3); padding: var(--my-space-4); border-bottom: 1px solid var(--my-border-subtle); }
+.jira-detail-body { min-height: 0; overflow: auto; padding: var(--my-space-4); }
+.jira-detail-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--my-space-2) var(--my-space-4); margin: 0 0 var(--my-space-4); font-size: var(--my-text-xs); }
+.jira-detail-facts dt { color: var(--my-txt-tertiary); }
+.jira-detail-facts dd { min-width: 0; margin: 0; color: var(--my-txt-primary); overflow-wrap: anywhere; }
+.jira-object-section { padding: var(--my-space-3) 0; border-top: 1px solid var(--my-border-subtle); }
+.jira-object-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--my-space-2); }
+.jira-object-heading h2 { margin: 0; color: var(--my-txt-primary); font-size: var(--my-text-sm); font-weight: var(--my-weight-medium); }
+.jira-object-status { padding: 2px 6px; border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); color: var(--my-txt-tertiary); font-size: var(--my-text-2xs); }
+.jira-object-status-write { border-color: var(--my-border-success-subtle); color: var(--my-txt-success-primary); }
+.jira-object-status-read { border-color: var(--my-border-accent-subtle); color: var(--my-txt-accent-primary); }
+.jira-object-value { max-height: 10rem; margin: var(--my-space-2) 0 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--my-txt-secondary); font-family: var(--my-font-mono); font-size: var(--my-text-2xs); }
+.jira-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--my-space-2); padding-top: var(--my-space-3); }
+@container jira-page (max-width: 860px) { .jira-browse-layout { grid-template-columns: 1fr; } .jira-detail-drawer { min-height: 22rem; } }
+@container jira-page (max-width: 620px) { .jira-browse-toolbar, .jira-browse-layout { padding-left: var(--my-space-3); padding-right: var(--my-space-3); } .jira-browse-toolbar, .jira-project-picker { align-items: stretch; flex-direction: column; } .jira-toolbar-field { max-width: none; } }
+@media (prefers-reduced-motion: reduce) { .jira-browse-issue { transition: none; } }

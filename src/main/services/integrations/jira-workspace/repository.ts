@@ -20,11 +20,23 @@ export class JiraWorkspaceRepository {
     this.assertOwner()
     if (this.state) return this.state
     try {
-      this.state = existsSync(this.file) ? repositoryStateSchema.parse(JSON.parse(readBounded(this.file, JIRA_LIMITS.evidenceBytes))) : { version: 1, businessDispatches: [], sources: [], accounts: [], plans: [], previews: [], baselines: [], receipts: [], conflicts: [], diagnostics: [] }
+      this.state = existsSync(this.file) ? repositoryStateSchema.parse(JSON.parse(readBounded(this.file, JIRA_LIMITS.evidenceBytes))) : { version: 1, businessDispatches: [], sources: [], accounts: [], plans: [], previews: [], baselines: [], receipts: [], conflicts: [], diagnostics: [], eventLedger: [] }
     } catch { throw new JiraWorkspaceError('E_IO', 'Jira policy/evidence is corrupt, oversized or from a future version. The original file is preserved.') }
     return this.state
   }
   read(): JiraRepositoryState { return structuredClone(this.load()) }
+  admitEvent(input: { receiverId: string; eventId: string; payloadDigest: string; commandId: string | null; issueId: string | null }): { accepted: boolean; state: 'received' | 'duplicate' | 'event-conflict'; detail: string } {
+    return this.change((state) => {
+      const existing = state.eventLedger.find((entry) => entry.receiverId === input.receiverId && entry.eventId === input.eventId)
+      if (existing) {
+        if (existing.payloadDigest !== input.payloadDigest) { existing.state = 'event-conflict'; existing.detail = 'Event ID was reused with a different payload digest.'; return { accepted: false, state: 'event-conflict' as const, detail: existing.detail } }
+        existing.state = 'duplicate'; return { accepted: false, state: 'duplicate' as const, detail: 'Duplicate webhook event acknowledged from durable ledger.' }
+      }
+      state.eventLedger.push({ receiverId: input.receiverId, eventId: input.eventId, payloadDigest: input.payloadDigest as `${string}`, receivedAt: Date.now(), state: 'received', commandId: input.commandId, issueId: input.issueId, detail: 'Webhook event admitted before projection.' })
+      return { accepted: true, state: 'received' as const, detail: 'Webhook event admitted.' }
+    })
+  }
+  markEventProjected(receiverId: string, eventId: string, detail: string): void { this.change((state) => { const entry = state.eventLedger.find((item) => item.receiverId === receiverId && item.eventId === eventId); if (entry) { entry.state = 'projected'; entry.detail = detail } }) }
   change<T>(mutation: (state: JiraRepositoryState) => T): T {
     this.assertOwner()
     const next = structuredClone(this.load())

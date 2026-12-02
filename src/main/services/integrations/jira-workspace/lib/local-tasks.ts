@@ -55,7 +55,7 @@ function treeHash(path: string): string {
 function snapshot(root: string, dir: string): JiraLocalSnapshot {
   const path = safePath(root, dir); const text = readBounded(join(path, 'task.json'), 256 * 1024)
   const task = recordOf(JSON.parse(text)); const meta = recordOf(task.meta); const jira = recordOf(meta.jiraWorkspace)
-  const fields = jiraFieldsSchema.parse({ title: textOf(task.title), description: typeof task.description === 'string' ? task.description : null, priority: textOf(task.priority), assignee: textOf(task.assignee), status: textOf(jira.status), type: textOf(jira.type), labels: jira.labels ?? [], comments: jira.comments ?? [] })
+  const fields = jiraFieldsSchema.parse({ title: textOf(task.title), description: typeof task.description === 'string' ? task.description : null, priority: textOf(task.priority), assignee: textOf(task.assignee), status: textOf(jira.status), type: textOf(jira.type), labels: jira.labels ?? [], comments: jira.comments ?? [], attachments: jira.attachments, epic: jira.epic, parent: jira.parent, children: jira.children, links: jira.links, versions: jira.versions, sprints: jira.sprints, customFields: jira.customFields })
   return localSnapshotSchema.parse({ taskRef: taskRefFor(typeof task.id === 'string' ? task.id : null, dir), dir, operationId: typeof meta.panel_operation_id === 'string' ? meta.panel_operation_id : null, hash: createHash('sha256').update(text).digest('hex'), treeHash: treeHash(path), fields, sourceIssueId: typeof meta.panel_jira_issue_id === 'string' ? meta.panel_jira_issue_id : null, sourceInstanceId: typeof meta.panel_jira_instance_id === 'string' ? meta.panel_jira_instance_id : null })
 }
 function assertOriginalLinks(grant: WorkspaceGrant, task: JiraLocalSnapshot): void {
@@ -113,7 +113,7 @@ export function createJiraTaskPort(authority: JiraWorkspaceAuthority, assertRemo
       const task = recordOf(JSON.parse(readBounded(file, 256 * 1024))); const meta = recordOf(task.meta); const prior = recordOf(meta.jiraWorkspace)
       for (const field of ['title', 'description', 'priority', 'assignee'] as const) if (field in fields) task[field] = fields[field]
       const next = { ...prior }
-      for (const field of ['status', 'type', 'labels', 'comments'] as const) if (field in fields) next[field] = fields[field]
+      for (const field of ['status', 'type', 'labels', 'comments', 'attachments', 'epic', 'parent', 'children', 'links', 'versions', 'sprints', 'customFields'] as const) if (field in fields) next[field] = fields[field]
       if (issue) {
         if (latest.sourceInstanceId && (latest.sourceInstanceId !== issue.instanceId || latest.sourceIssueId && latest.sourceIssueId !== issue.issueId)) throw new JiraWorkspaceError('E_CONFLICT', 'A task cannot be rebound to another Jira numeric identity by synchronization.')
         next.source = { instanceId: issue.instanceId, issueId: issue.issueId, key: issue.key, url: issue.url, updatedAt: issue.updatedAt, evidence: 'Full source fields/references/history are retained in the Jira job evidence repository.' }; next.lastSourceUpdatedAt = issue.updatedAt

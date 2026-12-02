@@ -17,7 +17,8 @@ export function inboundFields(remote: JiraFields, mapping: JiraMapping): Partial
     else if (field === 'title') result.title = remote.title
     else if (field === 'description') result.description = remote.description
     else if (field === 'labels') result.labels = remote.labels
-    else result.comments = remote.comments
+    else if (field === 'comments') result.comments = remote.comments
+    else if (field === 'attachments' || field === 'epic' || field === 'parent' || field === 'children' || field === 'links' || field === 'versions' || field === 'sprints' || field === 'customFields') result[field] = remote[field]
   }
   return result
 }
@@ -33,6 +34,7 @@ export function equal(a: unknown, b: unknown): boolean { return digest(a) === di
 /** Comparison uses each side's own base; mapping changes require an explicit new baseline. */
 export function fieldDecision(field: JiraField, local: JiraFields, remote: JiraFields, base: { local: JiraFields; remote: JiraFields } | null): 'unchanged' | 'inbound' | 'outbound' | 'conflict' {
   if (!base) return 'inbound'
-  const localChanged = !equal(local[field], base.local[field]); const remoteChanged = !equal(remote[field], base.remote[field])
+  const localField = field as keyof JiraFields
+  const localChanged = !equal(local[localField], base.local[localField]); const remoteChanged = !equal(remote[localField], base.remote[localField])
   return localChanged && remoteChanged ? 'conflict' : localChanged ? 'outbound' : remoteChanged ? 'inbound' : 'unchanged'
 }

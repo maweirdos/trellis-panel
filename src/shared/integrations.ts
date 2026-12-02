@@ -57,7 +57,7 @@ export const saveConnectionSchema = z.object({
   config: z.record(z.string().max(100), z.string().max(8192)), secrets: z.record(z.string().max(100), secretPatchSchema)
 })
 export type SaveConnectionInput = z.infer<typeof saveConnectionSchema>
-export const integrationConnectionSchema = z.object({ id: z.string(), providerId: providerIdSchema, name: z.string(), enabled: z.boolean(), revision: z.number().int().positive(), config: z.record(z.string(), z.string()), hasSecrets: z.array(z.string()), legacy: z.boolean(), checkedAt: z.number().nullable(), check: z.enum(['unverified', 'authenticated', 'configured', 'failed']), detail: z.string() })
+export const integrationConnectionSchema = z.object({ id: z.string(), providerId: providerIdSchema, name: z.string(), enabled: z.boolean(), revision: z.number().int().positive(), config: z.record(z.string(), z.string()), hasSecrets: z.array(z.string()), legacy: z.boolean(), checkedAt: z.number().nullable(), check: z.enum(['unverified', 'authenticated', 'configured', 'failed']), detail: z.string(), instanceId: z.string().min(1).max(256).optional() })
 export type IntegrationConnection = z.infer<typeof integrationConnectionSchema>
 export const projectContextSchema = z.object({ expectedRoot: z.string().min(1).max(4096) })
 export type ProjectContext = z.infer<typeof projectContextSchema>

@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DaemonRepository } from '../../../../daemon/repository'
 import type { IntegrationScheduler } from '../../../../daemon/scheduler'
 import type { DaemonRequest, WorkspaceGrant } from '../../../../../shared/daemon'
 import type { IntegrationJob, IntegrationSource } from '../../../../../shared/integration-work'
-import { jiraNumericIdSchema, JIRA_LIMITS, type JiraData, type JiraPlan, type JiraRequest } from '../../../../../shared/jira-integration'
+import { jiraNumericIdSchema, JIRA_LIMITS, type JiraData, type JiraPlan, type JiraRequest, type JiraReadScope } from '../../../../../shared/jira-integration'
 import { jiraV2Myself, jiraV2Projects } from '../../../jira'
 import { recordOf, rowsOf, textOf } from '../../transport'
 import { JiraRemote } from '../lib/remote'
@@ -28,6 +28,35 @@ export class JiraWorkspaceService {
     const result = rowsOf(await jiraV2Projects(remote.cfg, remote.options)).map((item) => ({ id: textOf(item.id), key: textOf(item.key), name: textOf(item.name) }))
     this.authority.assertGrant(grant); await this.authority.resolveBindingConnection(grant, input)
     return result
+  }
+  private async readRemote(scope: JiraReadScope, signal?: AbortSignal): Promise<JiraRemote> {
+    if (!this.authority.resolveReadConnection) throw new JiraWorkspaceError('E_UNAVAILABLE', 'Connection-level Jira browsing is unavailable in this daemon.')
+    const connection = await this.authority.resolveReadConnection(scope)
+    if (connection.instanceId !== scope.instanceId || connection.public.revision !== scope.connectionRevision || connection.public.id !== scope.connectionId) throw new JiraWorkspaceError('E_CONFLICT', 'Jira connection revision or instance changed during read.')
+    return new JiraRemote(connection, signal)
+  }
+  async browseProjects(input: JiraRequest<'browseProjects'>, signal?: AbortSignal): Promise<JiraData<'browseProjects'>> {
+    const remote = await this.readRemote(input, signal)
+    const projects = rowsOf(await jiraV2Projects(remote.cfg, remote.options)).slice(0, 500).map((item) => ({ id: textOf(item.id), key: textOf(item.key), name: textOf(item.name) }))
+    return { projects }
+  }
+  async browseIssues(input: JiraRequest<'browseIssues'>, signal?: AbortSignal): Promise<JiraData<'browseIssues'>> {
+    const remote = await this.readRemote(input, signal)
+    const filter = input.jql.trim(); const jql = input.projectId ? filter ? `(${filter}) AND project = ${input.projectId}` : `project = ${input.projectId}` : filter
+    const offset = input.cursor ? Number(input.cursor) : 0
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new JiraWorkspaceError('E_INVALID_ARG', 'Jira browse cursor is invalid.')
+    const result = await remote.search(jql, input.maxItems, offset)
+    const next = result.total !== null && offset + result.items.length < result.total ? String(offset + result.items.length) : null
+    return { issues: result.items, next, total: result.total, complete: result.complete && !next, warnings: result.items.flatMap((item) => item.coverage.warnings).slice(0, 30) }
+  }
+  async browseIssue(input: JiraRequest<'browseIssue'>, signal?: AbortSignal): Promise<JiraData<'browseIssue'>> {
+    const remote = await this.readRemote(input, signal)
+    const issue = await remote.issue(input.issueId, input.includeHistory)
+    const capabilities = await remote.capabilities()
+    return { issue, capabilities, warnings: issue.coverage.warnings }
+  }
+  async browseCapabilities(input: JiraRequest<'browseCapabilities'>): Promise<JiraData<'browseCapabilities'>> {
+    return (await this.readRemote(input)).capabilities()
   }
   async selectProject(input: JiraRequest<'selectProject'>): Promise<JiraData<'selectProject'>> {
     const grant = await this.capture(input); const remote = new JiraRemote(await this.authority.resolveBindingConnection(grant, input))
@@ -134,6 +163,8 @@ export class JiraWorkspaceService {
   async savePlan(input: JiraRequest<'savePlan'>): Promise<JiraData<'savePlan'>> {
     const grant = await this.capture(input); const value = input.value
     if (value.plan.target.workspaceId !== grant.workspaceId || value.plan.target.profileId !== this.profileId || !value.plan.id || value.plan.revision !== input.expectedRevision + 1) throw new JiraWorkspaceError('E_INVALID_ARG', 'Plan revision/target does not match this workspace/profile.')
+    const unsupportedObjectWrites = Object.entries(value.mapping.objectMapping).filter(([, mode]) => mode === 'bidirectional').map(([field]) => field)
+    if (unsupportedObjectWrites.length) throw new JiraWorkspaceError('E_DENIED', `扩展对象写回尚未通过 Jira 能力与权限校验：${unsupportedObjectWrites.join('、')}。当前可安全写回的是基础字段和按 field ID 配置的自定义字段。`)
     const remote = await this.source(grant, value.plan.source)
     const metadata = await remote.discover(value.plan.source.remoteProjectId, '')
     if (value.createIssueTypeId && !metadata.issueTypes.some((type) => type.id === value.createIssueTypeId)) throw new JiraWorkspaceError('E_DENIED', 'The explicit Jira creation type is not available in this project.')
@@ -308,7 +339,16 @@ export class JiraWorkspaceService {
     jiraNumericIdSchema.parse(event.issueId)
     const entry = this.repository.read().plans.find((entry) => entry.value.receiverId === input.receiverId && entry.value.plan.transport === 'webhook' && equal(entry.value.plan.source, event.source))
     if (!entry || !event.eventId || event.eventId.length > 256 || !/^[a-f0-9-]{36}$/.test(event.commandId) || !Number.isSafeInteger(event.verifiedAt) || Math.abs(Date.now() - event.verifiedAt) > 5 * 60_000) throw new JiraWorkspaceError('E_DENIED', 'Callback does not match a verified active source/receiver.')
-    // Receiver supplies the stable durable event command UUID; replay returns the same common-ledger job.
-    return this.catchUp({ expectedRoot: entry.workspace.root, workspaceId: entry.workspace.workspaceId, planId: entry.value.plan.id, revision: entry.value.plan.revision, commandId: event.commandId })
+    const payloadDigest = createHash('sha256').update(input.body).digest('hex')
+    const admitted = this.repository.admitEvent({ receiverId: input.receiverId, eventId: event.eventId, payloadDigest, commandId: event.commandId, issueId: event.issueId })
+    if (!admitted.accepted) {
+      const retained = this.repository.read().eventLedger.find((item) => item.receiverId === input.receiverId && item.eventId === event.eventId)
+      const prior = this.ledger.jobs(entry.workspace.workspaceId).find((job) => job.commandId === (retained?.commandId ?? event.commandId))
+      if (prior) return prior
+      throw new JiraWorkspaceError(admitted.state === 'event-conflict' ? 'E_CONFLICT' : 'E_UNKNOWN', admitted.detail)
+    }
+    const job = await this.catchUp({ expectedRoot: entry.workspace.root, workspaceId: entry.workspace.workspaceId, planId: entry.value.plan.id, revision: entry.value.plan.revision, commandId: event.commandId })
+    this.repository.markEventProjected(input.receiverId, event.eventId, event.issueId ? `Issue-scoped refresh admitted for ${event.issueId}.` : 'Plan checkpoint refresh admitted.')
+    return job
   }
 }

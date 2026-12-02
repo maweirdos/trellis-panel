@@ -23,6 +23,16 @@ function fieldsFor(input: Partial<JiraFields>, metadata: Record<string, unknown>
       result[remoteName] = { id: value }
     }
   }
+  if ('customFields' in input) {
+    const entries = Array.isArray(input.customFields) ? input.customFields : []
+    for (const entry of entries) {
+      const item = recordOf(entry); const fieldId = textOf(item.fieldId)
+      if (!/^customfield_\d+$/.test(fieldId)) throw new JiraWorkspaceError('E_INVALID_ARG', '自定义字段缺少稳定的 customfield_<id> 标识。')
+      const meta = recordOf(metadata[fieldId])
+      if (!Object.keys(meta).length || Array.isArray(meta.operations) && !meta.operations.includes('set')) throw new JiraWorkspaceError('E_DENIED', `The Jira issue screen does not permit mapped custom field ${fieldId}.`)
+      result[fieldId as `customfield_${number}`] = item.value
+    }
+  }
   return result
 }
 export async function prepareUpdate(remote: JiraRemote, projectId: string, issueId: string, desired: Partial<JiraFields>): Promise<JiraV2WriteFields> {

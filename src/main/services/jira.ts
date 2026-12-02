@@ -659,7 +659,7 @@ export function jiraV2Transitions(cfg: JiraConfig, issueId: string, opts: JiraFe
 export function jiraV2CreateMeta(cfg: JiraConfig, projectId: string, opts: JiraFetchOptions): Promise<unknown> {
   return workspaceV2(cfg, `issue/createmeta?projectIds=${encodeURIComponent(projectId)}&expand=projects.issuetypes.fields`, opts)
 }
-export type JiraV2WriteFields = { summary?: string; description?: string | null; priority?: { id: string }; assignee?: { name: string } | null; labels?: string[]; issuetype?: { id: string } }
+export type JiraV2WriteFields = { summary?: string; description?: string | null; priority?: { id: string }; assignee?: { name: string } | null; labels?: string[]; issuetype?: { id: string }; [field: `customfield_${number}`]: unknown }
 export function jiraV2Update(cfg: JiraConfig, issueId: string, fields: JiraV2WriteFields, opts: JiraFetchOptions): Promise<unknown> {
   return workspaceV2(cfg, `issue/${encodeURIComponent(issueId)}`, opts, { method: 'PUT', body: JSON.stringify({ fields }) })
 }

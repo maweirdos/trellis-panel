@@ -12,7 +12,7 @@ export function legacyConnections(): IntegrationConnection[] {
   const jira = settings.jira
   const gitlab = settings.gitlab
   const connections: IntegrationConnection[] = [
-    { id: 'legacy-jira', providerId: 'jira' as const, name: 'Jira · 原有配置', enabled: jira.enabled, revision: legacyRevision(jira), config: { baseUrl: jira.baseUrl, user: jira.user, jql: jira.jql, statusMap: JSON.stringify(jira.statusMap) }, hasSecrets: jira.password ? ['password'] : [], legacy: true, checkedAt: null, check: 'unverified' as const, detail: '兼容现有 Jira 来源和任务导入' },
+    { id: 'legacy-jira', providerId: 'jira' as const, name: 'Jira · 原有配置', enabled: jira.enabled, revision: legacyRevision(jira), config: { baseUrl: jira.baseUrl, user: jira.user, jql: jira.jql, statusMap: JSON.stringify(jira.statusMap) }, hasSecrets: jira.password ? ['password'] : [], legacy: true, checkedAt: null, check: 'unverified' as const, detail: '兼容现有 Jira 来源和任务导入', instanceId: jiraInstanceIdFor(jira.baseUrl, jira.user) },
     { id: 'legacy-gitlab', providerId: 'gitlab' as const, name: 'GitLab · 原有配置', enabled: gitlab.enabled, revision: legacyRevision(gitlab), config: { baseUrl: gitlab.baseUrl, user: gitlab.user, project: gitlab.project }, hasSecrets: gitlab.password ? ['password'] : [], legacy: true, checkedAt: null, check: 'unverified' as const, detail: '沿用原有 OAuth 密码认证' }
   ]
   return connections.filter((item) => Boolean(item.config.baseUrl))

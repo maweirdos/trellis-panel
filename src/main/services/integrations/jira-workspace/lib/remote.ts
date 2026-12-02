@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { JiraConfig } from '../../../../../shared/types'
-import { JIRA_LIMITS, jiraIssueSchema, jiraMetadataSchema, jiraNumericIdSchema, type JiraIssueRecord, type JiraData } from '../../../../../shared/jira-integration'
+import { JIRA_LIMITS, jiraIssueSchema, jiraMetadataSchema, jiraNumericIdSchema, jiraCapabilitiesSchema, type JiraIssueRecord, type JiraData, type JiraCapabilities } from '../../../../../shared/jira-integration'
 import { jiraV2Assignable, jiraV2Comments, jiraV2Fields, jiraV2Issue, jiraV2Myself, jiraV2Permissions, jiraV2Priorities, jiraV2Projects, jiraV2ProjectStatuses, jiraV2SearchPage, jiraV2ServerInfo, type JiraFetchOptions } from '../../../jira'
 import { jiraOptions } from '../../providers/jira-auth'
 import { jiraConfig } from '../../legacy'
@@ -10,6 +10,51 @@ import { JiraWorkspaceError } from '../types'
 
 const pageSchema = z.object({ startAt: z.number().int().nonnegative(), total: z.number().int().nonnegative().optional(), issues: z.array(z.unknown()).max(50) })
 function date(value: unknown): number | null { const ms = typeof value === 'string' ? Date.parse(value) : NaN; return Number.isFinite(ms) && ms >= 0 ? ms : null }
+function identity(value: unknown, instanceId: string): { instanceId: string; issueId: string; key: string | null } | null {
+  const item = recordOf(value); const issueId = textOf(item.id)
+  return /^[1-9]\d{0,14}$/.test(issueId) ? { instanceId, issueId, key: textOf(item.key) || null } : null
+}
+function epicIdentity(fields: Record<string, unknown>, instanceId: string): { instanceId: string; issueId: string; key: string | null } | null {
+  for (const [name, value] of Object.entries(fields)) {
+    if (!/epic/i.test(name)) continue
+    const resolved = identity(value, instanceId)
+    if (resolved) return resolved
+  }
+  return null
+}
+function epicKey(fields: Record<string, unknown>): string | null {
+  for (const [name, value] of Object.entries(fields)) {
+    if (!/epic/i.test(name) && !/^customfield_\d+$/.test(name)) continue
+    if (typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(value)) return value
+    const text = textOf(recordOf(value).key)
+    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(text)) return text
+  }
+  for (const entry of Array.isArray(fields.customFields) ? fields.customFields : []) {
+    const value = recordOf(entry).value
+    const candidate = typeof value === 'string' ? value : textOf(recordOf(value).key)
+    if (/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(candidate)) return candidate
+  }
+  return null
+}
+type JiraLinkRow = { id: string; type: string; direction: 'inward' | 'outward'; target: { instanceId: string; issueId: string; key: string | null }; coverage: { status: 'complete'; read: true; write: 'unknown'; reason: null } }
+function issueLinks(fields: Record<string, unknown>, instanceId: string): JiraLinkRow[] {
+  return rowsOf(fields.issuelinks ?? []).slice(0, 100).flatMap<JiraLinkRow>((raw): JiraLinkRow[] => {
+    const item = recordOf(raw); const linkType = recordOf(item.type); const linkId = textOf(item.id)
+    const inward = identity(item.inwardIssue, instanceId); const outward = identity(item.outwardIssue, instanceId)
+    if (inward && linkId) return [{ id: linkId, type: textOf(linkType.inward) || textOf(linkType.name) || 'inward', direction: 'inward' as const, target: inward, coverage: { status: 'complete' as const, read: true as const, write: 'unknown' as const, reason: null } }]
+    if (outward && linkId) return [{ id: linkId, type: textOf(linkType.outward) || textOf(linkType.name) || 'outward', direction: 'outward' as const, target: outward, coverage: { status: 'complete' as const, read: true as const, write: 'unknown' as const, reason: null } }]
+    return []
+  })
+}
+function sprintRows(fields: Record<string, unknown>): Array<{ id: string; boardId: string | null; name: string; state: string | null; startAt: number | null; endAt: number | null; completeAt: number | null; coverage: { status: 'complete'; read: true; write: 'unsupported'; reason: string } }> {
+  const rawRows: unknown[] = Array.isArray(fields.sprint) ? fields.sprint : []
+  return rawRows.slice(0, 100).flatMap((raw) => {
+    const item = recordOf(raw); const text = typeof raw === 'string' ? raw : ''; const id = textOf(item.id) || text.match(/id=(\d+)/)?.[1] || ''
+    const name = textOf(item.name) || text.match(/name=([^,\]]+)/)?.[1] || ''
+    if (!id || !name) return []
+    return [{ id, boardId: textOf(item.boardId) || null, name: name.slice(0, 256), state: textOf(item.state) || null, startAt: date(item.startDate), endAt: date(item.endDate), completeAt: date(item.completeDate), coverage: { status: 'complete' as const, read: true as const, write: 'unsupported' as const, reason: 'Sprint 写回需要 Jira Software Agile 权限。' } }]
+  })
+}
 function bounded(value: unknown, max: number, warnings: string[], label: string): string {
   const text = textOf(value)
   if (text.length > max) warnings.push(`${label} exceeds the supported limit; a bounded source sample was retained.`)
@@ -33,11 +78,22 @@ export function normalizeIssue(raw: unknown, instanceId: string, baseUrl: string
   if (fields.description !== null && fields.description !== undefined && typeof fields.description !== 'string') warnings.push('Description is not Server 8.1 text; preserved through the source link only.')
   const history = Array.isArray(histories.histories) ? histories.histories.slice(0, 100) : []
   const historyComplete = typeof histories.total === 'number' && histories.total === history.length && Number(histories.startAt ?? 0) === 0
+  const attachmentRows = rowsOf(fields.attachment ?? []).slice(0, 100)
+  const parent = identity(fields.parent, instanceId)
+  const children = rowsOf(fields.subtasks ?? []).slice(0, 100).flatMap((item) => { const child = identity(item, instanceId); return child ? [child] : [] })
+  const links = issueLinks(fields, instanceId)
+  const epic = epicIdentity(fields, instanceId)
+  const sprints = sprintRows(fields)
+  const customEntries = customFields.slice(0, 100).map(([fieldId, value]) => { const retained = custom[fieldId]; return { fieldId, schemaFingerprint: null, valueType: Array.isArray(value) ? 'array' : typeof value === 'number' ? 'number' : typeof value === 'string' ? 'string' : 'unknown', value: retained ?? null, coverage: { status: retained === undefined ? 'partial' as const : 'complete' as const, read: true, write: 'unknown' as const, reason: retained === undefined ? '字段值超过 evidence 限制，仅保留 field ID。' : null } } })
+  const attachmentDetails = attachmentRows.map((item) => ({ id: textOf(item.id), name: textOf(item.filename).slice(0, 512), mediaType: textOf(item.mimeType) || null, size: typeof item.size === 'number' ? item.size : null, urlFingerprint: null, state: typeof item.content === 'string' ? 'downloadable' : 'read-only' as const }))
+  const versionDetails = rowsOf(fields.fixVersions ?? []).slice(0, 100).map((item) => ({ id: textOf(item.id), name: textOf(item.name), released: typeof item.released === 'boolean' ? item.released : null, archived: typeof item.archived === 'boolean' ? item.archived : null }))
+  const extensionFields = { attachments: attachmentDetails, epic, parent, children, links, versions: versionDetails, sprints, customFields: customEntries }
   return jiraIssueSchema.parse({
     instanceId, issueId: textOf(issue.id), key: textOf(issue.key), projectId: textOf(recordOf(fields.project).id),
     url: `${baseUrl.replace(/\/+$/, '')}/browse/${encodeURIComponent(textOf(issue.key))}`, updatedAt: date(fields.updated),
-    fields: { title: textOf(fields.summary), description, priority: textOf(recordOf(fields.priority).id), status: textOf(recordOf(fields.status).id), assignee: textOf(recordOf(fields.assignee).name), labels: rowsOrStrings(fields.labels), type: textOf(recordOf(fields.issuetype).id), comments },
-    references: { parentId: fields.parent ? textOf(recordOf(fields.parent).id) : null, attachments: rowsOf(fields.attachment ?? []).slice(0, 100).map((item) => ({ id: textOf(item.id), name: textOf(item.filename).slice(0, 512) })), custom },
+    fields: { title: textOf(fields.summary), description, priority: textOf(recordOf(fields.priority).id), status: textOf(recordOf(fields.status).id), assignee: textOf(recordOf(fields.assignee).name), labels: rowsOrStrings(fields.labels), type: textOf(recordOf(fields.issuetype).id), comments, ...extensionFields },
+    references: { parentId: fields.parent ? textOf(recordOf(fields.parent).id) : null, attachments: attachmentRows.map((item) => ({ id: textOf(item.id), name: textOf(item.filename).slice(0, 512) })), custom },
+    extensions: { ...extensionFields, coverage: { attachments: { status: attachmentRows.length < 100 ? 'complete' : 'partial', read: true, write: 'unknown', reason: null }, epic: { status: epic ? 'complete' : 'partial', read: Boolean(epic), write: 'unknown', reason: epic ? null : 'Epic Link field was not returned by Jira.' }, parent: { status: parent ? 'complete' : fields.parent ? 'partial' : 'unknown', read: Boolean(parent), write: 'unknown', reason: parent ? null : 'Parent relationship was not returned by Jira.' }, links: { status: links.length || fields.issuelinks === undefined ? 'complete' : 'partial', read: fields.issuelinks !== undefined, write: 'unknown', reason: fields.issuelinks === undefined ? 'Issue links were not returned by Jira.' : null }, versions: { status: 'complete', read: true, write: 'unknown', reason: null }, sprints: { status: sprints.length || fields.sprint === undefined ? 'complete' : 'partial', read: fields.sprint !== undefined, write: 'unsupported', reason: fields.sprint === undefined ? 'Sprint field was not returned by Jira.' : 'Sprint 写回需要 Jira Software Agile 权限。' }, customFields: { status: customFields.length <= 50 ? 'complete' : 'partial', read: customFields.length > 0, write: 'unknown', reason: customFields.length ? null : 'No custom fields returned.' } }, truncated: attachmentRows.length >= 100 || customFields.length > 100 },
     coverage: { commentsComplete: typeof comment.total === 'number' && comment.total === comments.length && Number(comment.startAt ?? 0) === 0, historyComplete, history, warnings: warnings.slice(0, 30) }
   })
 }
@@ -60,6 +116,17 @@ export class JiraRemote {
     jiraNumericIdSchema.parse(issueId)
     const issue = normalizeIssue(await jiraV2Issue(this.cfg, issueId, includeHistory, this.options), this.connection.instanceId, this.cfg.baseUrl)
     if (issue.issueId !== issueId) throw new JiraWorkspaceError('E_CONFLICT', 'Jira numeric issue identity changed across the read.')
+    if (!issue.extensions.epic) {
+      const key = epicKey(issue.fields)
+      if (key) {
+        try {
+          const epic = normalizeIssue(await jiraV2Issue(this.cfg, key, false, this.options), this.connection.instanceId, this.cfg.baseUrl)
+          issue.extensions.epic = { instanceId: epic.instanceId, issueId: epic.issueId, key: epic.key }
+          issue.fields.epic = issue.extensions.epic
+          issue.extensions.coverage.epic = { status: 'complete', read: true, write: 'unknown', reason: null }
+        } catch { issue.coverage.warnings.push('Epic Link key was returned, but the Epic identity could not be resolved.') }
+      }
+    }
     if (!issue.coverage.commentsComplete) {
       const comments: JiraIssueRecord['fields']['comments'] = []
       let startAt = 0; let complete = false
@@ -78,11 +145,17 @@ export class JiraRemote {
     issue.coverage.warnings = issue.coverage.warnings.slice(0, 30)
     return jiraIssueSchema.parse(issue)
   }
-  async search(jql: string, maxItems: number): Promise<{ items: JiraIssueRecord[]; total: number | null; complete: boolean }> {
-    const items: JiraIssueRecord[] = []; const seen = new Set<string>(); let startAt = 0; let total: number | null = null; let stable = true
+  async capabilities(): Promise<JiraCapabilities> {
+    const deploymentRaw = this.connection.public.config.baseUrl.includes('atlassian.net') ? 'cloud' : 'server'
+    const deployment = deploymentRaw === 'server' ? 'server' : 'cloud'
+    const capabilities = { instanceId: this.connection.instanceId, deployment, version: 'rest-v2', read: { projects: true, issues: true, comments: true, attachments: true, epic: true, parentChildren: true, issueLinks: true, versions: true, sprints: true, customFields: true }, write: { attachments: 'unknown', epic: 'unknown', parentChildren: 'unknown', issueLinks: 'unknown', sprints: 'unsupported', customFields: 'unknown' }, receiver: { register: false, verify: false, reason: 'Webhook receiver is supplied by the native daemon and has not been verified for this connection.' }, unsupportedReasons: { sprints: 'Sprint 写回需要 Jira Software Agile API 和 board permission.', receiver: 'No provider callback adapter is installed.' } } as const
+    return jiraCapabilitiesSchema.parse(capabilities)
+  }
+  async search(jql: string, maxItems: number, startAt = 0): Promise<{ items: JiraIssueRecord[]; total: number | null; complete: boolean }> {
+    const items: JiraIssueRecord[] = []; const seen = new Set<string>(); let offset = Math.max(0, Math.floor(startAt)); let total: number | null = null; let stable = true
     while (items.length < maxItems) {
-      const page = pageSchema.parse(await jiraV2SearchPage(this.cfg, { jql, startAt, maxResults: Math.min(JIRA_LIMITS.pageSize, maxItems - items.length) }, this.options))
-      if (page.startAt !== startAt) throw new JiraWorkspaceError('E_UPSTREAM', 'Jira did not return the requested page offset.')
+      const page = pageSchema.parse(await jiraV2SearchPage(this.cfg, { jql, startAt: offset, maxResults: Math.min(JIRA_LIMITS.pageSize, maxItems - items.length) }, this.options))
+      if (page.startAt !== offset) throw new JiraWorkspaceError('E_UPSTREAM', 'Jira did not return the requested page offset.')
       if (total !== null && total !== page.total) stable = false
       total = page.total ?? null
       for (const raw of page.issues) {
@@ -90,10 +163,10 @@ export class JiraRemote {
         if (seen.has(issue.issueId)) { stable = false; continue }
         seen.add(issue.issueId); items.push(issue)
       }
-      startAt += page.issues.length
-      if (!page.issues.length || total !== null && startAt >= total) break
+      offset += page.issues.length
+      if (!page.issues.length || total !== null && offset >= total) break
     }
-    return { items, total, complete: stable && total !== null && items.length === total }
+    return { items, total, complete: stable && total !== null && offset >= total }
   }
   async page(jql: string, afterId: string | null): Promise<{ items: JiraIssueRecord[]; total: number | null; complete: boolean }> {
     const filter = jql.replace(/\s+ORDER\s+BY\s+id\s+ASC\s*$/i, '')
