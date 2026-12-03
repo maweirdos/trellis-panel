@@ -1,4 +1,5 @@
 import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, PROJECT_PLATFORM_MARKERS } from './trellis-platforms'
 import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'fs'
 import { errorText } from '../../shared/errors'
 import { join, basename, resolve, sep } from 'path'
@@ -30,31 +31,6 @@ export function inferPhase(status: string | null | undefined): TaskPhase {
   if (!status) return 'unknown'
   return PHASE_BY_STATUS[status.toLowerCase()] ?? 'unknown'
 }
-
-/** Well-known AI platform markers trellis init writes at the project root. */
-const PLATFORM_MARKERS: Array<{ id: string; name: string; marker: string }> = [
-  { id: 'claude', name: 'Claude Code', marker: '.claude' },
-  { id: 'cursor', name: 'Cursor', marker: '.cursor' },
-  { id: 'opencode', name: 'OpenCode', marker: '.opencode' },
-  { id: 'codex', name: 'Codex', marker: '.codex' },
-  { id: 'gemini', name: 'Gemini CLI', marker: '.gemini' },
-  { id: 'copilot', name: 'Copilot', marker: '.github/copilot-instructions.md' },
-  { id: 'trae', name: 'Trae', marker: '.trae' },
-  { id: 'qoder', name: 'Qoder', marker: '.qoder' },
-  { id: 'codebuddy', name: 'CodeBuddy', marker: '.codebuddy' },
-  { id: 'kiro', name: 'Kiro', marker: '.kiro' },
-  { id: 'kilo', name: 'Kilo', marker: '.kilo' },
-  { id: 'devin', name: 'Devin', marker: '.devin' },
-  { id: 'droid', name: 'Factory Droid', marker: '.factory' },
-  { id: 'zcode', name: 'ZCode', marker: '.zcode' },
-  { id: 'grok', name: 'Grok', marker: '.grok' },
-  { id: 'kimi', name: 'Kimi', marker: '.kimi' },
-  { id: 'snow', name: 'Snow', marker: '.snow' },
-  { id: 'reasonix', name: 'Reasonix', marker: '.reasonix' },
-  { id: 'antigravity', name: 'Antigravity', marker: '.antigravity' },
-  { id: 'pi', name: 'Pi', marker: '.pi' },
-  { id: 'windsurf', name: 'Windsurf', marker: '.windsurf' }
-]
 
 const TEXT_EXTS = new Set([
   '.md', '.markdown', '.txt', '.json', '.jsonl', '.yaml', '.yml', '.toml',
@@ -279,10 +255,10 @@ function scanSessions(sessionsRoot: string): SessionInfo[] {
 }
 
 function detectPlatforms(root: string): PlatformChip[] {
-  return PLATFORM_MARKERS.map((p) => ({
+  return PROJECT_PLATFORM_MARKERS.map((p) => ({
     id: p.id,
     name: p.name,
-    detected: existsSync(join(root, p.marker))
+    detected: hasPlatformMarker(root, p.marker)
   }))
 }
 

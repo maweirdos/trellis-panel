@@ -1,4 +1,5 @@
 import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, STUDIO_PLATFORMS as PLATFORMS } from './trellis-platforms'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'fs'
 import { join, resolve, sep, extname, basename, dirname, relative } from 'path'
 import yaml from 'js-yaml'
@@ -9,7 +10,6 @@ import type {
   HookRegistration,
   LifecycleHook,
   PackageEntry,
-  PlatformProfile,
   PlatformStatus,
   StudioConfig,
   StudioScan,
@@ -23,32 +23,7 @@ import type {
  * 布局遵循 Trellis 官方文档（docs.trytrellis.app → advanced/*）。
  */
 
-/* ---------------- 平台目录（22 平台） ---------------- */
-
-export const PLATFORMS: PlatformProfile[] = [
-  { id: 'claude', name: 'Claude Code', marker: '.claude', installFlag: '—（基础平台）', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.claude'], invocationHint: '/trellis:{name}' },
-  { id: 'cursor', name: 'Cursor', marker: '.cursor', installFlag: '--cursor', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.cursor'], invocationHint: '/trellis-{name}' },
-  { id: 'opencode', name: 'OpenCode', marker: '.opencode', installFlag: '--opencode', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.opencode'], invocationHint: '/trellis:{name}' },
-  { id: 'codex', name: 'Codex', marker: '.codex', installFlag: '--codex', capabilities: ['agents', 'skills', 'hooks', 'workflows'], dirs: ['.codex', '.agents'], invocationHint: '/trellis-{name}（skills）' },
-  { id: 'gemini', name: 'Gemini CLI', marker: '.gemini', installFlag: '--gemini', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.gemini'], invocationHint: '/trellis:{name}' },
-  { id: 'copilot', name: 'GitHub Copilot', marker: '.github/copilot-instructions.md', installFlag: '--copilot', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.github'], invocationHint: 'prompt 文件选择器' },
-  { id: 'kiro', name: 'Kiro', marker: '.kiro', installFlag: '--kiro', capabilities: ['agents', 'skills'], dirs: ['.kiro'], invocationHint: '@trellis:{name}' },
-  { id: 'qoder', name: 'Qoder', marker: '.qoder', installFlag: '--qoder', capabilities: ['commands', 'skills', 'agents'], dirs: ['.qoder'], invocationHint: '/trellis-{name}（CLI）' },
-  { id: 'codebuddy', name: 'CodeBuddy', marker: '.codebuddy', installFlag: '--codebuddy', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.codebuddy'], invocationHint: '/trellis:{name}' },
-  { id: 'droid', name: 'Factory Droid', marker: '.factory', installFlag: '--droid', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.factory'], invocationHint: '/trellis:{name}' },
-  { id: 'pi', name: 'Pi Agent', marker: '.pi', installFlag: '--pi', capabilities: ['commands', 'agents', 'hooks'], dirs: ['.pi'], invocationHint: '/trellis-{name}' },
-  { id: 'omp', name: 'Oh My Pi', marker: '.omp', installFlag: '--omp', capabilities: ['agents', 'skills'], dirs: ['.omp'], invocationHint: '@trellis:{name}' },
-  { id: 'kilo', name: 'Kilo', marker: '.kilocode', installFlag: '--kilo', capabilities: ['workflows', 'skills'], dirs: ['.kilocode'], invocationHint: '/{name}.md' },
-  { id: 'antigravity', name: 'Antigravity', marker: '.agent', installFlag: '--antigravity', capabilities: ['workflows', 'skills'], dirs: ['.agent'], invocationHint: 'workflow 目录' },
-  { id: 'devin', name: 'Devin', marker: '.devin', installFlag: '--devin', capabilities: ['workflows', 'skills'], dirs: ['.devin'], invocationHint: '/trellis-{name}' },
-  { id: 'zcode', name: 'ZCode', marker: '.zcode', installFlag: '--zcode', capabilities: ['skills'], dirs: ['.zcode'], invocationHint: 'skill 匹配' },
-  { id: 'trae', name: 'Trae', marker: '.trae', installFlag: '--trae', capabilities: ['skills'], dirs: ['.trae'], invocationHint: 'skill 匹配' },
-  { id: 'grok', name: 'Grok Build', marker: '.grok', installFlag: '--grok', capabilities: ['skills'], dirs: ['.grok'], invocationHint: 'skill 匹配' },
-  { id: 'kimi', name: 'Kimi Code', marker: '.kimi', installFlag: '--kimi', capabilities: ['skills'], dirs: ['.kimi'], invocationHint: 'skill 匹配' },
-  { id: 'snow', name: 'Snow CLI', marker: '.snow', installFlag: '--snow', capabilities: ['skills'], dirs: ['.snow'], invocationHint: 'skill 匹配' },
-  { id: 'reasonix', name: 'Reasonix', marker: '.reasonix', installFlag: '--reasonix', capabilities: ['skills'], dirs: ['.reasonix'], invocationHint: 'skill 匹配' },
-  { id: 'windsurf', name: 'Windsurf（已弃用）', marker: '.windsurf', installFlag: '--windsurf', capabilities: ['skills'], dirs: ['.windsurf'], invocationHint: '—' }
-]
+export { PLATFORMS }
 
 /** 共享技能层（agentskills.io 标准）：所有平台都读 */
 const SHARED_SKILLS_DIRS = ['.agents/skills']
@@ -598,7 +573,7 @@ export function scanStudio(root: string): StudioScan {
 
   const platforms: PlatformStatus[] = PLATFORMS.map((p) => ({
     ...p,
-    detected: existsSync(join(root, p.marker)),
+    detected: hasPlatformMarker(root, p.marker),
     counts: counts.get(p.id) ?? { commands: 0, agents: 0, skills: 0, hooks: 0 }
   }))
 
