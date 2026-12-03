@@ -1,7 +1,7 @@
 // 协作工作区命令面板：统一复用全局 CommandPaletteSurface，完整保留 Modal 115ms 退场动效。
 import { useMemo, type JSX } from 'react'
 import { BarChart3, Calendar, Columns3, Copy, Cpu, FolderKanban, Inbox, Layers, ListTodo, Plus, Sparkles, Star, Users, Users2 } from 'lucide-react'
-import { useApp } from '../store'
+import { copyText } from '../my/command-palette-copy'
 import { PriorityIcon, StateGroupIcon } from '../my/icons'
 import type { Priority } from '../my/types'
 import {
@@ -22,12 +22,6 @@ const PRIORITY_LABELS: Record<Priority, string> = {
   medium: '中',
   low: '低',
   none: '无'
-}
-
-function copyText(text: string, label: string): void {
-  void navigator.clipboard?.writeText(text)
-    .then(() => useApp.getState().pushToast({ kind: 'success', title: `已复制${label}`, body: text }))
-    .catch(() => undefined)
 }
 
 export function CruxCommandPalette({

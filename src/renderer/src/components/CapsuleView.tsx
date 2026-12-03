@@ -5,7 +5,6 @@ import { useApp } from '../store'
 import { api } from '../api'
 import { errorMessage } from '../../../shared/errors'
 import { PriorityBadge, StatusBadge } from './badges'
-import { subtaskProgressOf } from '../utils/format2'
 import { statusLabel } from '../utils/labels'
 import { CAPSULE_PHASES, capsuleDocuments, type CapsuleDocument } from './capsule-model'
 import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatingPreference } from './FloatingWindow'
@@ -13,6 +12,7 @@ import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatin
 type Shape = 'pill' | 'card'
 interface SelectionOwner { root: string | null; taskPath: string | null }
 const SHAPE_KEY = 'trellis:capsuleShape'
+const DONE_SUBTASK = /\[[xX]\]/
 
 function initialShape(): Shape {
   const value = new URLSearchParams(window.location.search).get('shape') ?? readFloatingPreference(SHAPE_KEY)
@@ -64,7 +64,11 @@ export function CapsuleView(): JSX.Element {
   const displayTasks = activeTasks.length ? activeTasks : tasks
   const safeIndex = Math.max(0, displayTasks.findIndex((task) => task.dirName === selectedId))
   const current = displayTasks[safeIndex]
-  const progress = current ? subtaskProgressOf(current) : null
+  const taskSubtasks = current?.record?.subtasks ?? []
+  const progress = taskSubtasks.length ? {
+    done: taskSubtasks.filter((item) => DONE_SUBTASK.test(item)).length,
+    total: taskSubtasks.length
+  } : null
   const status = current?.record?.status
   const documents = current && root ? capsuleDocuments(current, root) : []
   const phaseIndex = CAPSULE_PHASES.findIndex((item) => item.phase === current?.phase)
@@ -143,7 +147,7 @@ export function CapsuleView(): JSX.Element {
     const subtasks = [...(current.record.subtasks ?? [])]
     const item = subtasks[index]
     if (!item || !/\[[ xX]\]/.test(item)) return
-    subtasks[index] = /\[[xX]\]/.test(item) ? item.replace(/\[[xX]\]/, '[ ]') : item.replace(/\[ \]/, '[x]')
+    subtasks[index] = DONE_SUBTASK.test(item) ? item.replace(DONE_SUBTASK, '[ ]') : item.replace(/\[ \]/, '[x]')
     mutationLock.current = true
     setBusy(true)
     try {
@@ -234,8 +238,8 @@ export function CapsuleView(): JSX.Element {
         {progress && subtasksExpanded && <section id="my-capsule-subtasks" className="my-capsule-subtasks" aria-label="子任务">
           <div className="my-capsule-section-header"><h2>子任务</h2><span className="tabular-nums">{progress.done} / {progress.total}</span></div>
           <div className="my-floating-progress-track" role="progressbar" aria-label="子任务完成进度" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total}><span style={{ width: `${progress.done / progress.total * 100}%` }} /></div>
-          <div className="mt-2 space-y-1">{current.record?.subtasks?.map((item, index) => {
-            const checked = /\[[xX]\]/.test(item)
+          <div className="mt-2 space-y-1">{taskSubtasks.map((item, index) => {
+            const checked = DONE_SUBTASK.test(item)
             return <button key={index} type="button" role="checkbox" aria-checked={checked} disabled={busy || !/\[[ xX]\]/.test(item)} onClick={() => void toggleSubtask(index)} className="my-floating-subtask">
               {checked ? <CheckSquare size={15} className="shrink-0 text-my-success-text" /> : <Square size={15} className="shrink-0 text-my-icon-tertiary" />}
               <span className={clsx('min-w-0 break-words text-left', checked && 'text-my-tertiary line-through')}>{item.replace(/^\s*[-*]?\s*\[[ xX]\]\s*/, '')}</span>

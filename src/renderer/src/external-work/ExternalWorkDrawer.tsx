@@ -46,19 +46,8 @@ import {
 } from './ExternalCompanionPanels'
 import { ExternalImageLightbox } from './ExternalImageViewer'
 import { ExternalLinkSummaryCard } from './ExternalLinkCard'
+import { formatAttachmentSize, formatDateTime } from './format'
 import type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'
-
-function formatShortTime(ms: number | null | undefined): string {
-  if (!ms) return '—'
-  return new Date(ms).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
-
-function formatBytes(size: number | null): string {
-  if (size === null || !Number.isFinite(size)) return ''
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`
-}
 
 function statusDotClass(category: ExternalWorkStatusCategory): string {
   switch (category) {
@@ -739,7 +728,7 @@ export function ExternalWorkDrawer({
                                   <div className="ew-gallery-meta">
                                     <span className="truncate text-my-xs text-my-primary">{att.filename}</span>
                                     <span className="shrink-0 text-my-2xs text-my-tertiary">
-                                      {formatBytes(att.size) || att.author || '图片'}
+                                      {formatAttachmentSize(att.size) || att.author || '图片'}
                                     </span>
                                   </div>
                                 </button>
@@ -756,7 +745,7 @@ export function ExternalWorkDrawer({
                               <Paperclip size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
                               <span className="min-w-0 flex-1 truncate text-my-primary">{att.filename}</span>
                               {att.size !== null && (
-                                <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary">{formatBytes(att.size)}</span>
+                                <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary">{formatAttachmentSize(att.size)}</span>
                               )}
                               {hasIpc && activeItem.ref.url && (
                                 <button
@@ -810,7 +799,7 @@ export function ExternalWorkDrawer({
                                   </span>
                                 </div>
                                 <p className="mt-1 truncate text-my-2xs text-my-tertiary">
-                                  {[act.repo, act.branch, act.author, act.at ? formatShortTime(act.at) : null].filter(Boolean).join(' · ')}
+                                  {[act.repo, act.branch, act.author, act.at ? formatDateTime(act.at) : null].filter(Boolean).join(' · ')}
                                 </p>
                               </div>
                             </button>
@@ -864,7 +853,7 @@ export function ExternalWorkDrawer({
                               </span>
                               <span className="font-medium text-my-primary">{c.author}</span>
                               <time className="text-my-2xs tabular-nums text-my-tertiary">
-                                {formatShortTime(c.updatedAt ?? c.createdAt)}
+                                {formatDateTime(c.updatedAt ?? c.createdAt) || '—'}
                               </time>
                             </div>
                             <p className="mt-1.5 whitespace-pre-wrap break-words pl-7 text-my-sm leading-relaxed text-my-primary">
@@ -964,7 +953,7 @@ export function ExternalWorkDrawer({
                 </div>
                 <div className="ew-prop-row">
                   <dt>更新</dt>
-                  <dd className="tabular-nums text-my-secondary">{formatShortTime(activeItem.updatedAt)}</dd>
+                  <dd className="tabular-nums text-my-secondary">{formatDateTime(activeItem.updatedAt) || '—'}</dd>
                 </div>
 
                 {railExtraProps.map((prop) => (

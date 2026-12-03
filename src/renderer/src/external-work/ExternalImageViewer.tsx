@@ -21,18 +21,7 @@ import {
 } from '@shared/external-work'
 import { api, hasIpc } from '../api'
 import { Button, Modal, Tooltip } from '../my/ui'
-
-function formatBytes(size: number | null): string {
-  if (size === null || !Number.isFinite(size)) return ''
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function formatDateTime(ms: number | null | undefined): string {
-  if (!ms) return ''
-  return new Date(ms).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
+import { formatAttachmentSize, formatDateTime } from './format'
 
 function clampScale(value: number): number {
   return Math.max(0.2, Math.min(4, Number(value.toFixed(3))))
@@ -416,7 +405,7 @@ export function ExternalImageLightbox({
               <span className="hidden shrink-0 text-my-2xs text-my-tertiary sm:inline">
                 {[
                   current.author,
-                  formatBytes(loadedMap[current.id]?.size ?? current.size),
+                  formatAttachmentSize(loadedMap[current.id]?.size ?? current.size),
                   naturalSize ? `${naturalSize.w} × ${naturalSize.h}` : null,
                   formatDateTime(current.createdAt)
                 ].filter(Boolean).join(' · ')}

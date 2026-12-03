@@ -13,6 +13,7 @@ import { useAgentChatBridge } from '../crux/agent-chat-bridge'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../crux/task-workspace-adapter'
 import { hasIpc } from '../api'
+import { copyText } from './command-palette-copy'
 import {
   CommandPaletteSurface,
   type CommandPaletteCategory,
@@ -26,12 +27,6 @@ const PRIORITY_LABELS: Record<Priority, string> = {
   medium: '中',
   low: '低',
   none: '无'
-}
-
-function copyText(text: string, label: string): void {
-  void navigator.clipboard?.writeText(text)
-    .then(() => useApp.getState().pushToast({ kind: 'success', title: `已复制${label}`, body: text }))
-    .catch(() => undefined)
 }
 
 export function CommandPalette(): JSX.Element {

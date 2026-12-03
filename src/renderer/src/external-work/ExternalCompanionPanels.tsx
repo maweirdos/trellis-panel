@@ -35,12 +35,8 @@ import { useApp } from '../store'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
 import { Button } from '../my/ui'
 import { ZoomableImageCanvas } from './ExternalImageViewer'
+import { formatDateTime } from './format'
 import type { ExternalWorkFrontendPlugin } from './types'
-
-function formatDateTime(ms: number | null | undefined): string {
-  if (!ms) return ''
-  return new Date(ms).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
 
 const DOC_PROVIDER_LABELS: Record<ExternalDocReference['provider'], string> = {
   feishu: '飞书云文档',
