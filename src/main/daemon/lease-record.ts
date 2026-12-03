@@ -1,0 +1,21 @@
+import { existsSync, lstatSync } from 'node:fs'
+import { join } from 'node:path'
+import type { DaemonContext } from './context'
+import { DaemonError } from './errors'
+import { readBounded } from './files'
+import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
+import { sameOwner } from './native'
+
+export function readLease(context: DaemonContext): DaemonLease | null {
+  const directory = join(context.directory, 'owner')
+  if (!existsSync(directory)) return null
+  const entry = lstatSync(directory)
+  if (!entry.isDirectory() || entry.isSymbolicLink()) throw new DaemonError('E_DENIED', 'Daemon ownership cannot be redirected to another directory.')
+  try { return daemonLeaseSchema.parse(JSON.parse(readBounded(join(directory, 'lease.json'), 8192))) }
+  catch { throw new DaemonError('E_UNAVAILABLE', 'Daemon ownership is incomplete, corrupt or from a future version. Preserve the owner directory and reconcile it before starting.') }
+}
+
+export function assertLease(context: DaemonContext, lease: DaemonLease): void {
+  const current = readLease(context)
+  if (!current || JSON.stringify(current) !== JSON.stringify(lease) || !sameOwner(current.owner, context.owner)) throw new DaemonError('E_CONFLICT', 'Daemon ownership changed; writes are fenced.')
+}

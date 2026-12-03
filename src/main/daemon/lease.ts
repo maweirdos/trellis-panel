@@ -1,22 +1,16 @@
-import { existsSync, lstatSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs'
+import { mkdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-export { daemonLeaseSchema, type DaemonLease } from './lease-schema'
+import { assertLease, readLease } from './lease-record'
 import type { DaemonContext } from './context'
 import { processIdentity, sameOwner } from './native'
-import { readBounded, writeAtomic } from './files'
+import { writeAtomic } from './files'
 import { DaemonError } from './errors'
 import { assertLifecycleReleased } from './lifecycle-fence'
 
-export function readLease(context: DaemonContext): DaemonLease | null {
-  const directory = join(context.directory, 'owner')
-  if (!existsSync(directory)) return null
-  const entry = lstatSync(directory)
-  if (!entry.isDirectory() || entry.isSymbolicLink()) throw new DaemonError('E_DENIED', 'Daemon ownership cannot be redirected to another directory.')
-  try { return daemonLeaseSchema.parse(JSON.parse(readBounded(join(directory, 'lease.json'), 8192))) }
-  catch { throw new DaemonError('E_UNAVAILABLE', 'Daemon ownership is incomplete, corrupt or from a future version. Preserve the owner directory and reconcile it before starting.') }
-}
+export { assertLease, readLease, daemonLeaseSchema, type DaemonLease }
+
 export async function verifiedLease(context: DaemonContext): Promise<DaemonLease | null> {
   const lease = readLease(context)
   if (!lease) return null
@@ -56,10 +50,6 @@ export async function acquireLease(context: DaemonContext): Promise<DaemonLease>
   mkdirSync(directory)
   writeAtomic(join(directory, 'lease.json'), serialized)
   return lease
-}
-export function assertLease(context: DaemonContext, lease: DaemonLease): void {
-  const current = readLease(context)
-  if (!current || JSON.stringify(current) !== JSON.stringify(lease) || !sameOwner(current.owner, context.owner)) throw new DaemonError('E_CONFLICT', 'Daemon ownership changed; writes are fenced.')
 }
 export function releaseLease(context: DaemonContext, lease: DaemonLease): void {
   assertLease(context, lease)
