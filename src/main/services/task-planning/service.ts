@@ -8,7 +8,7 @@ import type { TaskPlanningRuntimeIdentity, TaskPlanningRuntimeObservation } from
 import type { CruxTaskMaterialsApi } from '../../../shared/crux-task-materials'
 import type { TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
 import { teamTaskMaterialCommandSchema, type TeamTaskMaterialReceipt } from '../../../shared/team-task-materials'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import { checkedDirectory, hash, ownedDirectory, readRegular } from '../private-conversations/files'
 import { writeRevision } from '../private-conversations/requirement-files'
 import { cruxWorkProjectIdentity } from '../crux/work-project'

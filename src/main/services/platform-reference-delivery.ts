@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { PLATFORM_REFERENCE_BUDGET_BYTES, platformReferenceAggregateSchema, platformReferenceDeliveryReceiptSchema, platformReferenceScopeSchema,
   executionInputResourceSchema, type PlatformReferenceAggregate, type PlatformReferenceDeliveryReceipt, type PlatformReferenceScope } from '../../shared/team-execution-input'
-import { taskInputCanonical } from '../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../shared/team-canonical'
 import { teamTaskIdentity } from '../../shared/team-task-execution'
 import type { FixedExecutionRules } from './crux/task-input-rules'
 import { composeFixedExecutionAgentRules } from './agent-rules'

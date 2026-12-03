@@ -3,7 +3,8 @@ import { cruxGovernanceInputPath, cruxGovernanceInputSchema, type CruxGovernance
 import type { CreationMaterialFile } from '../../../shared/creation-materials'
 import { taskMaterialInputPath, taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '../../../shared/task-material-inputs'
 import { createCruxGovernanceService } from './governance'
-import { taskInputBundleDigestText, taskInputCanonical, type TaskInputRead } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
+import { taskInputBundleDigestText, type TaskInputRead } from '../../../shared/team-task-inputs'
 import { cruxWorkspaceGeneration, cruxWorkspaceStatus } from './connection-service'
 import { CruxWorkError } from './task-workspace-source'
 

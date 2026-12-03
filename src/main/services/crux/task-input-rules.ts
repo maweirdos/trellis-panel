@@ -11,7 +11,7 @@ import { CruxWorkBindings, nativeRootKey, validateCruxProject, type CruxWorkReco
 import { taskDevelopmentKey } from './task-development-identity'
 import type { CruxWorkSource } from './task-workspace-source'
 import { executionInputViewSchema, executionInputResourceViewSchema, executionInputDigestText, type ExecutionInputSource, type ExecutionInputResource, type ExecutionInputView } from '../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 
 export const MAX_TASK_RULE_BYTES = 128 * 1024
 const MAX_INPUT_BYTES = 256 * 1024

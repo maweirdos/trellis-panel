@@ -6,7 +6,7 @@ import { databaseDeliveryDescriptorSchema, databaseDeliveryEvidenceSchema, datab
 import { nativeTaskBindingSchema, type NativeTaskBinding } from '../../../../shared/native-task-preparation'
 import { executionArtifactRefSchema, executionCodeSourceSchema, executionDocumentRefSchema, type ExecutionArtifactRef, type ExecutionCodeSource } from '../../../../shared/team-execution-artifacts'
 import { executionInputDigestText } from '../../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../../shared/team-canonical'
 import { teamTaskIdentity } from '../../../../shared/team-task-execution'
 import { captureSelectedFile, verifyHandoffSource } from './handoff-source'
 

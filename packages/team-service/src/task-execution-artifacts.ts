@@ -5,7 +5,7 @@ import { executionArtifactDigestText, executionArtifactVersionSchema, executionD
   type ExecutionArtifactVersion, type ExecutionDeliveryManifest, type executionDeliveryEntrySchema } from '../../../src/shared/team-execution-artifacts'
 import type { z } from 'zod'
 import type { executionOutputRefSchema } from '../../../src/shared/team-execution-artifacts'
-import { taskInputCanonical } from '../../../src/shared/team-task-inputs'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
 import type { GovernanceHost } from './governance'

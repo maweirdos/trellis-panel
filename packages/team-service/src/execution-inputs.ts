@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import { teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '../../../src/shared/team-task-execution'
-import { taskInputCanonical } from '../../../src/shared/team-task-inputs'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import { TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
 import { executionInputAgentContentSchema, executionInputAgentDigestText, executionInputCommandSchema, executionInputDigestText, executionInputSchema,
   executionInputReceiptSchema, executionInputViewSchema, executionInputResourceViewSchema,

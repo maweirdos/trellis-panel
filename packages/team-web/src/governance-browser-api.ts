@@ -4,9 +4,10 @@ import {
   governanceReadInputSchema, governanceReceiptSchema, governanceRecoveryInputSchema, governanceRecoveryScopeSchema, governanceViewSchema,
   type GovernanceCommand, type GovernanceReceipt, type GovernanceRecoveryScope, type GovernanceReply, type TeamGovernanceApi
 } from '../../../src/shared/team-governance'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import {
   taskInputAdoptInputSchema, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema,
-  taskInputReadSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputCanonical, taskInputDocumentViewSchema,
+  taskInputReadSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema,
   type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
 } from '../../../src/shared/team-task-inputs'
 import { taskMaterialInputReferenceSchema } from '../../../src/shared/task-material-inputs'

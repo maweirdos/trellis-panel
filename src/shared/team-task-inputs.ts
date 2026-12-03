@@ -6,8 +6,6 @@ import { teamCommandIdSchema, teamCommandReplySchema, teamDigestSchema, teamIdSc
 import { teamTaskMaterialScopeSchema } from './team-task-materials'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 import { taskInputCanonical } from './team-canonical'
-export { taskInputCanonical } from './team-canonical'
-export * from './team-execution-input'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)

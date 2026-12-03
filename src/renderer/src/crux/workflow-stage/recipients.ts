@@ -1,6 +1,7 @@
 import type { CruxMember, CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskStage } from '@shared/crux'
 import type { GovernanceSettings } from '@shared/team-governance'
-import { taskInputCanonical, taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-inputs'
 
 type ApprovalRole = Extract<GovernanceSettings, { kind: 'workflow-template' }>['nodes'][number]['approvalRole']
 const approvalLabels: Record<ApprovalRole, string> = { none: '', product: '产品负责人', design: '设计评审人', development: '开发负责人', testing: '测试负责人', 'space-owner': '空间负责人' }

@@ -1,7 +1,7 @@
 import { CutoverTransport } from '../workflow-cutover/transport'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import { teamExecutionCommandSchema, teamExecutionCommandReplySchema, teamExecutionRecordSchema, teamExecutionReceiptSchema,
   teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionReceipt } from '../../../shared/team-task-execution'
 import { ExecutionInputTransport } from './execution-input-transport'

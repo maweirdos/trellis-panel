@@ -14,7 +14,7 @@ import { executionInputAgentDigestText, executionInputCommandSchema, executionIn
 import { executionArtifactKindSchema, executionVersionRefSchema, executionOutputRefSchema, executionCodeSourceSchema, type ExecutionHandoffCheckpoint } from '../../shared/team-execution-artifacts'
 import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionView, type TeamExecutionRecord } from '../../shared/team-task-execution'
 import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../shared/team-task-development'
-import { taskInputCanonical } from '../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../shared/team-canonical'
 import { readBounded, writeAtomic } from '../daemon/files'
 import type { DesktopTeamService } from './team-platform/service'
 import type { WorkcopyObservation } from '../../shared/workcopy-use'

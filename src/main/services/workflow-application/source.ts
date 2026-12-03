@@ -6,7 +6,7 @@ import { WorkflowApplicationError, type ApplicationNodePolicy, type ResolvedAppl
 import { z } from 'zod'
 import { portableWorkflowDefinitionSchema, type PortableWorkflowDefinition } from '../../../shared/workflow/portable-definition'
 import { executionInputViewSchema, executionInputDigestText, type ExecutionInputSource } from '../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 
 export interface PortableDefinitionSource {
   read(): Promise<PortableWorkflowDefinition>

@@ -9,7 +9,7 @@ import { executionInputDigestText, type ExecutionInputView } from '../../../shar
 import { teamTaskIdentity, teamExecutionCommandSchema, type TeamExecutionRecord } from '../../../shared/team-task-execution'
 import type { TeamTaskRef } from '../../../shared/team-task-execution'
 import { teamTaskCodeResourceDtoSchema, type TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import { executionArtifactDigestText } from '../../../shared/team-execution-artifacts'
 import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import { DaemonError } from '../errors'

@@ -3,7 +3,7 @@ import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from './team-plat
 import { teamTaskRefSchema, teamExecutionBundleRefSchema, teamExecutionWorkflowRefSchema } from './team-task-execution'
 import { executionStageSchema, portableWorkflowDefinitionSchema, portableWorkflowNodeSchema } from './workflow/portable-definition'
 import { workflowIdSchema } from './workflow/identity'
-import { taskInputCanonical } from './team-task-inputs'
+import { taskInputCanonical } from './team-canonical'
 import { executionArtifactRefSchema, executionCreationRefSchema } from './team-execution-artifacts'
 
 const count = z.number().int().nonnegative().safe()

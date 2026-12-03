@@ -4,9 +4,10 @@ import {
   governanceCommandReplySchema, governanceCommandSchema, governanceListSchema, governanceReceiptSchema,
   governanceScopeSchema, governanceViewSchema, type GovernanceCommand, type GovernanceReceipt
 } from '../../../shared/team-governance'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import {
   taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema, taskInputReadSchema,
-  taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputCanonical, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
+  taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
 } from '../../../shared/team-task-inputs'
 import { TEAM_MAX_REQUEST_BYTES, teamCommandIdSchema, teamIdSchema } from '../../../shared/team-platform'
 import { DesktopTeamError } from './types'

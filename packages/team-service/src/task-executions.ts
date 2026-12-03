@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import type { CruxSnapshot, CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
-import { taskInputCanonical, type TaskInputRead } from '../../../src/shared/team-task-inputs'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
+import { type TaskInputRead } from '../../../src/shared/team-task-inputs'
 import { teamExecutionCommandSchema, teamExecutionRecordSchema, teamExecutionReceiptSchema, teamExecutionViewSchema,
   teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionRecord,
   type TeamExecutionReceipt, type TeamExecutionView, type teamExecutionDependencySchema } from '../../../src/shared/team-task-execution'

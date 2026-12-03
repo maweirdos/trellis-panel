@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { cruxRemoteCommandSchema, type CruxRemoteSnapshot } from '../../../shared/crux-remote'
 import { assertCruxSpaceMutation } from '../../../shared/crux-domain/commands'
 import { workTaskActionSchema, type WorkTaskAction, type WorkTaskActionValue } from '../../../shared/conversation/work-task-action'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
 import {
   applyConversationCommand, readConversationThread, readConversationThreadCommand,

@@ -1,5 +1,5 @@
 import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../../shared/private-conversations'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import type { AcpPermissionDecision } from './v2'
 import type { ConversationRuntimePermissionRequest } from '../pi/runtime-port'
 

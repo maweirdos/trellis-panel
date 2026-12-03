@@ -8,7 +8,7 @@ import { processOwnerSchema, workspaceGrantSchema } from '../../../shared/daemon
 import { workcopyLeaseSchema, type WorkcopyLease } from '../../../shared/workcopy-use'
 import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentity, type TeamExecutionCommand } from '../../../shared/team-task-execution'
 import { executionArtifactKindSchema, executionCodeSourceSchema, type ExecutionArtifactRef, type ExecutionCodeSource, type ExecutionDeliveryManifest } from '../../../shared/team-execution-artifacts'
-import { taskInputCanonical } from '../../../shared/team-task-inputs'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import { executionContextManifestSchema, platformReferenceDeliveryReceiptSchema } from '../../../shared/team-execution-input'
 import { replayConversationTextEvents } from '../../../shared/acp-text-blocks'
 import type { NativeTaskBinding } from '../../../shared/native-task-preparation'
