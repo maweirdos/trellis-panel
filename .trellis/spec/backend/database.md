@@ -23,6 +23,7 @@
 - Panel 与 hook 都在同一事务中判定配额、按 `eventId` 查重、写 `events` 行并更新 `store_usage` 的条数和字节数。`seq` 是库内单调游标，`injectionId` 关联一次注入的多条记录。两端按相同的稳定序列化规则计算 SHA-256 摘要。[Panel 写入](../../../src/main/services/observability/store-core.ts) · [hook 写入](../../../.codex/hooks/observability_emit.py)
 - 遇到已有 `eventId` 时保留首条，计数不变。Panel 比对 `payloadDigest`，相同返回 `duplicate`，不同返回 `conflict` 并记录 `event_id_conflict`。Python hook 对已有 ID 回滚并返回 `False`。
 - hook 校验安装标识、项目根目录和采集开关，使用 Python 标准库 `sqlite3.connect(..., uri=True, timeout=0.005, isolation_level=None)` 以 `mode=rw` 打开已有观测库。绑定或文件缺失时跳过。遇锁放弃本次写入并关闭连接，无循环重试。建库、迁移和清理由桌面负责。只有宿主 stdout 写入并 flush 成功后才能记 `context.emitted`。[hook 实现](../../../.codex/hooks/observability_emit.py)
+- hook 尝试写入 `assembled`，失败时仍继续输出。stdout 写入或 flush 失败时尽力记录 `output_failed`。独立的 `emitted` 即可证明输出成功。桌面 worker 支持按协议插入观测事件；判断某次注入是否发生要读取实际回执。[Codex 输出入口](../../../.codex/hooks/inject-subagent-context.py) · [回执判定](../../../src/shared/observability/receipt.ts)
 - 两个项目库有独立的版本记录、连接和事务。清空或重建观测数据仅操作观测库，更新 `storeEpoch` 使旧游标重新同步。观测库损坏时停写并保留原文件，显式重建时将原文件改名留存。控制库继续保留任务记录。[观测库生命周期](../../../src/main/services/observability/store-core.ts)
 
 更改表、索引、行格式或版本检查时，按[数据库结构变更指南](../guides/db-schema-change-guide.md)验证新建、升级和重新打开。

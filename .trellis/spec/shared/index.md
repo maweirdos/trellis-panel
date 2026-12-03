@@ -39,7 +39,7 @@ Install or update dependencies in the package that imports them. The [desktop ap
 | No non-null assertions (`!`)         | [code-quality.md](./code-quality.md)       |
 | Use explicit type annotations        | [typescript.md](./typescript.md)           |
 | Chinese commit descriptions and bodies; Conventional Commit format | [git-conventions.md](./git-conventions.md) |
-| Preserve the unit and encoding declared by the owning storage and wire contract | [Database](../backend/database.md) |
+| Preserve the unit and encoding declared by the owning storage and wire contract | [Time and dates](./timestamp.md) |
 
 ---
 

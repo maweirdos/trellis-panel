@@ -35,7 +35,7 @@ Desktop IPC runs in Electron. The local daemon and the independent Fastify team 
 | [knowledge-document-reading.md](./knowledge-document-reading.md) | Saved-revision Modal, project-relative images and version-aware local opening | Product-document preview and assets |
 | [document-watch.md](./document-watch.md)           | Opaque watch leases, project generations and exact release | Modern reader watch/IPC cleanup |
 | [type-safety.md](./type-safety.md)                 | Zod schemas, discriminated unions, type patterns  | Type-related decisions             |
-| [logging.md](./logging.md)                         | Logging and native module packaging               | Debugging, packaging               |
+| [logging.md](./logging.md)                         | Daemon codes, project observations and team HTTP diagnostics               | Debugging, packaging               |
 | [pagination.md](./pagination.md)                   | Cursor vs offset pagination guidelines            | Implementing list APIs             |
 | [git-viewer.md](./git-viewer.md) | Bounded read-only history, commit files/diffs, request ownership and extracted algorithm provenance | Developer-tools Git viewer changes |
 | [quality.md](./quality.md)                         | Import paths, Vite config, code quality           | Before committing                  |

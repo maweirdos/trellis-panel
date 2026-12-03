@@ -8,6 +8,10 @@
 | 项目观测与控制 | [store-core.ts](../../../src/main/services/observability/store-core.ts) 分别维护 `OBS_MIGRATIONS`、`CTRL_MIGRATIONS`，版本键 `dbVersion` 分别在 `schema_meta`、`control_schema_meta` 中。迁移提交后才登记版本，要能处理两步之间中断后的重开。变更基础控制表要一起核对[本地任务](../../../src/main/services/local-task/control-store.ts)、[workflow](../../../src/main/services/workflow-control/core.ts) 和[任务会话](../../../src/main/services/task-conversations/lib/store.ts) 的独立打开路径。 |
 | daemon 会话 | [schema.ts](../../../src/main/services/conversation/persistence/schema.ts) 定义 `CONVERSATION_DDL`。在 [openConversationDatabase](../../../src/main/services/conversation/persistence/database.ts) 中维护支持的版本、旧表补列和版本记录。例如先读 `PRAGMA table_info(conversation_v2_projection_threads)`，旧库缺少 `last_visited_sequence` 时才用默认值 0 补列。 |
 
+任务会话还会直接以只读连接检查观测库版本、列和原始摘要。结构不兼容时返回空结果，迁移后要用旧事件验证历史回执仍可读取。[历史回执入口](../../../src/main/services/task-conversations/lib/retained-receipts.ts)
+
+本地任务的 `commitSourceLink` 在同一事务内登记 `source_links`、任务别名并推进 `local_operations` 到 `linked`。中断恢复依赖这三个事实一起可见。[控制库事务](../../../src/main/services/local-task/control-store.ts)
+
 ## 本地查验
 
 1. 从生产读写入口追到 SQL 和返回值。新增必填列时，核对新写入、存量行的默认值或回填、读出的类型。修改格式或单位时，连同旧行内的 JSON 和对外契约一起检查。现有 [Python hook](../../../.codex/hooks/observability_emit.py) 直接按列名写入观测事件，写前没有检查 `dbVersion`。改表时要核对已安装 hook 的 INSERT 和计数更新能否一起成功。

@@ -126,7 +126,7 @@ For each location identified in Phase 1.1:
 #### 3.3 Type Check
 
 ```bash
-pnpm typecheck
+npm run typecheck
 ```
 
 TypeScript should catch most mismatches if types are strict.

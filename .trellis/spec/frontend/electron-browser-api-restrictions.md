@@ -302,7 +302,7 @@ During development, always test in the actual Electron app, not just the browser
 
 ```bash
 # Test in Electron
-pnpm dev  # or your electron dev command
+npm run dev
 
 # Browser testing may miss Electron-specific issues
 ```
