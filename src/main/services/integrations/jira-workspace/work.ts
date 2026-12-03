@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { WorkspaceGrant } from '../../../../shared/daemon'
 import type { IntegrationJob } from '../../../../shared/integration-work'
+import { sameTeamTaskRef } from '../../../../shared/team-task-execution'
 import { JIRA_LIMITS, type JiraDiagnostic, type JiraFields, type JiraIssueRecord, type JiraMapping, type JiraPlan } from '../../../../shared/jira-integration'
 import { JiraV2Error } from '../../jira'
 import type { IntegrationWorkPort } from '../work-ports'
@@ -16,9 +17,6 @@ import type { JiraBusinessHookPort } from './business-hooks'
 type Dispatch = Parameters<IntegrationWorkPort['dispatch']>[0]
 type Result = Awaited<ReturnType<IntegrationWorkPort['dispatch']>>
 type Context = Dispatch & { remote: JiraRemote }
-function sameTaskRef(left: NonNullable<JiraExecutionReceipt['platformTask']>, right: NonNullable<JiraExecutionReceipt['platformTask']>): boolean {
-  return left.instanceId === right.instanceId && left.projectId === right.projectId && left.spaceId === right.spaceId && left.taskId === right.taskId && left.taskCreatedAt === right.taskCreatedAt
-}
 const cursorSchema = z.object({ afterId: z.string().regex(/^[1-9]\d{0,14}$/).nullable(), csvIndex: z.number().int().nonnegative().max(500), phase: z.enum(['issues', 'outbound']), outboundIndex: z.number().int().nonnegative().max(100) }).strict()
 export class JiraWorkspaceWorker implements IntegrationWorkPort {
   constructor(readonly repository: JiraWorkspaceRepository, private readonly authority: JiraWorkspaceAuthority, readonly tasks: JiraTaskPort, private readonly businessHooks?: JiraBusinessHookPort) {}
@@ -179,7 +177,7 @@ export class JiraWorkspaceWorker implements IntegrationWorkPort {
       const prior = statusReceipts.find(entry => ['intent', 'unknown'].includes(entry.receipt.state))
         ?? statusReceipts.filter(entry => entry.receipt.jobId === context.job.id && entry.receipt.identity === identity + ':platform-update' && entry.expectedRemote?.status === mapped.status).at(-1)
       if (prior?.receipt.state === 'applied') {
-        if (prior.platformTask && !sameTaskRef(prior.platformTask, platformTask)) throw new JiraWorkspaceError('E_CONFLICT', 'An earlier Jira status receipt is attached to a different platform task.')
+        if (prior.platformTask && !sameTeamTaskRef(prior.platformTask, platformTask)) throw new JiraWorkspaceError('E_CONFLICT', 'An earlier Jira status receipt is attached to a different platform task.')
       } else if (prior) {
         throw new JiraWorkspaceError(prior.receipt.state === 'conflict' || prior.receipt.state === 'failed' ? 'E_CONFLICT' : 'E_UNKNOWN', prior.receipt.detail)
       } else {

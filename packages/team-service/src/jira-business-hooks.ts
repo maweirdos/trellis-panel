@@ -19,7 +19,7 @@ import {
   type JiraBusinessTaskMapping
 } from '../../../src/shared/jira-business-hooks'
 import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
-import type { TeamTaskRef } from '../../../src/shared/team-task-execution'
+import { sameTeamTaskRef, type TeamTaskRef } from '../../../src/shared/team-task-execution'
 import { TeamServiceError } from './errors'
 import type { StoreActor, StorePrincipal } from './store-types'
 
@@ -57,11 +57,6 @@ const integer = (row: Row, key: string): number => {
   return value
 }
 const json = (row: Row, key: string): unknown => JSON.parse(text(row, key))
-
-function sameTask(left: TeamTaskRef, right: TeamTaskRef): boolean {
-  return left.instanceId === right.instanceId && left.projectId === right.projectId && left.spaceId === right.spaceId
-    && left.taskId === right.taskId && left.taskCreatedAt === right.taskCreatedAt
-}
 
 export class TeamJiraBusinessHooks {
   readonly routing: TeamJiraBusinessRouting
@@ -173,7 +168,7 @@ export class TeamJiraBusinessHooks {
       () => {
         const existing = this.uniqueMapping(input.projectId, input.issue.instanceId, input.issue.issueId)
         if (existing) {
-          if (!sameTask(existing.task, input.task)) throw new TeamServiceError('JIRA_TASK_MAPPING_AMBIGUOUS', 'This Jira issue already has another canonical platform task', 409)
+          if (!sameTeamTaskRef(existing.task, input.task)) throw new TeamServiceError('JIRA_TASK_MAPPING_AMBIGUOUS', 'This Jira issue already has another canonical platform task', 409)
           if (input.expectedRevision !== 0 && input.expectedRevision !== existing.revision) throw new TeamServiceError('JIRA_TASK_MAPPING_CONFLICT', 'Jira task mapping changed; reload before retrying', 409)
           return existing
         }
@@ -208,7 +203,7 @@ export class TeamJiraBusinessHooks {
       () => {
         const mapping = this.uniqueMapping(input.projectId, input.issue.instanceId, input.issue.issueId)
         if (!mapping) throw new TeamServiceError('JIRA_TASK_MAPPING_REQUIRED', 'A canonical platform task mapping is required before recording a Jira business event', 409)
-        if (!sameTask(mapping.task, input.task) || mapping.revision !== input.expectedMappingRevision) throw new TeamServiceError('JIRA_TASK_MAPPING_CONFLICT', 'Jira issue mapping changed before the business event was admitted', 409)
+        if (!sameTeamTaskRef(mapping.task, input.task) || mapping.revision !== input.expectedMappingRevision) throw new TeamServiceError('JIRA_TASK_MAPPING_CONFLICT', 'Jira issue mapping changed before the business event was admitted', 409)
         const existing = this.host.get('SELECT requestDigest,recordJson FROM jira_business_effects WHERE projectId=? AND effectId=?', input.projectId, input.effectId)
         if (existing) {
           if (text(existing, 'requestDigest') !== semanticDigest) throw new TeamServiceError('JIRA_EFFECT_CONFLICT', 'Effect UUID already describes a different Jira business event', 409)

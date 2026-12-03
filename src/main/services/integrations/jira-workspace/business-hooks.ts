@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readdirSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { teamTaskRefSchema, type TeamTaskRef } from '../../../../shared/team-task-execution'
+import { sameTeamTaskRef, teamTaskRefSchema, type TeamTaskRef } from '../../../../shared/team-task-execution'
 import type { CruxStatusCategory, CruxTask, CruxTaskAction } from '../../../../shared/crux'
 import { getCruxTaskActions, getCruxTaskStageMetadata } from '../../../../shared/crux-domain/workflow'
 import type { JiraBusinessTaskMapping } from '../../../../shared/jira-business-hooks'
@@ -37,11 +37,6 @@ function issueIdentity(issue: { instanceId: string; issueId: string }): string {
 
 function businessEffectId(providerCommandId: string, issue: { instanceId: string; issueId: string }, eventKind: 'intake' | 'status-sync'): string {
   return stableUuid(`${providerCommandId}:jira-business-effect:${eventKind}:${issueIdentity(issue)}`)
-}
-
-function sameTask(left: TeamTaskRef, right: TeamTaskRef): boolean {
-  return left.instanceId === right.instanceId && left.projectId === right.projectId && left.spaceId === right.spaceId
-    && left.taskId === right.taskId && left.taskCreatedAt === right.taskCreatedAt
 }
 
 function actionCategory(task: CruxTask, action: CruxTaskAction): CruxStatusCategory | null {
@@ -92,7 +87,7 @@ export function createCurrentJiraBusinessHook(dataDir: string, options: { fetche
       const native = sender(), snapshot = await native.snapshot()
       if (snapshot.instanceId !== ref.instanceId || snapshot.projectId !== ref.projectId) throw new JiraWorkspaceError('E_CONFLICT', '任务来源已切换')
       const binding = await native.businessMapping({ projectId: ref.projectId, instanceId: issue.instanceId, issueId: issue.issueId })
-      if (!binding || !sameTask(binding.task, ref)) throw new JiraWorkspaceError('E_CONFLICT', '请核对 Jira 工单的任务关联')
+      if (!binding || !sameTeamTaskRef(binding.task, ref)) throw new JiraWorkspaceError('E_CONFLICT', '请核对 Jira 工单的任务关联')
       const body = [`Jira ${issue.key} · ${issue.fields.title}`, issue.url,
         mapping.fields.includes('description') && issue.fields.description,
         ...(mapping.fields.includes('comments') ? issue.fields.comments.map(comment => `${comment.author}：${comment.body}`) : []),
@@ -136,7 +131,7 @@ export function createCurrentJiraBusinessHook(dataDir: string, options: { fetche
       const task = snapshot.snapshot.tasks.find(item => item.id === input.task.taskId && item.spaceId === input.task.spaceId && item.createdAt === input.task.taskCreatedAt)
       if (!task) throw new JiraWorkspaceError('E_CONFLICT', '原 Jira 映射的平台任务已不存在或已更换。')
       const mapping = await native.businessMapping({ projectId: input.task.projectId, instanceId: input.issue.instanceId, issueId: input.issue.issueId })
-      if (!mapping || !sameTask(mapping.task, input.task)) throw new JiraWorkspaceError('E_CONFLICT', 'Jira issue has no matching canonical platform task mapping.')
+      if (!mapping || !sameTeamTaskRef(mapping.task, input.task)) throw new JiraWorkspaceError('E_CONFLICT', 'Jira issue has no matching canonical platform task mapping.')
       const rootEffectId = input.effectId ?? businessEffectId(input.providerCommandId, input.issue, 'status-sync')
 
       let current = task

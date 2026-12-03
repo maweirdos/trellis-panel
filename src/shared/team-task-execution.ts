@@ -18,10 +18,18 @@ export const teamTaskRefSchema = z.object({
   taskId: teamTaskProgressResourceIdSchema, taskCreatedAt: z.string().min(1).max(100)
 }).strict()
 export type TeamTaskRef = z.infer<typeof teamTaskRefSchema>
+// Field order is part of the persisted v2 key.
+const teamTaskIdentityFields = ['instanceId', 'projectId', 'spaceId', 'taskId', 'taskCreatedAt'] as const
+
 export function teamTaskIdentity(raw: TeamTaskRef): string {
-  const t = teamTaskRefSchema.parse(raw)
-  return JSON.stringify(['team-task', 2, t.instanceId, t.projectId, t.spaceId, t.taskId, t.taskCreatedAt])
+  const task = teamTaskRefSchema.parse(raw)
+  return JSON.stringify(['team-task', 2, ...teamTaskIdentityFields.map(field => task[field])])
 }
+
+export function sameTeamTaskRef(left: TeamTaskRef, right: TeamTaskRef): boolean {
+  return teamTaskIdentityFields.every(field => left[field] === right[field])
+}
+
 /** Portable provenance only; importing/installing is owned by the source adapter. */
 export const teamExecutionSourceRefSchema = z.object({ sourceProjectId: name, sourceTaskId: name, revision: name, digest: teamDigestSchema }).strict()
 export const teamExecutionBundleRefSchema = z.object({ bundleId: teamIdSchema, revision: serial, digest: teamDigestSchema }).strict()
