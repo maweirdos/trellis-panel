@@ -8,11 +8,7 @@ import { mutate, nextId, nowIso } from './store'
 import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxCrewInputSchema } from '../crux-schema'
 import { refreshTaskDispatch } from './planning'
 
-export class CruxError extends Error {}
-
-function fail(message: string): never {
-  throw new CruxError(message)
-}
+import { fail } from './errors'
 
 const idSchema = z.string().min(1)
 const agentInputSchema = z.object({

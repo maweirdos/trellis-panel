@@ -1,9 +1,7 @@
 import { z } from 'zod'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { cruxMutationNames } from '../../shared/crux-domain/commands'
-import { CruxError as CoreError } from '../../shared/crux-domain/core'
-import { CruxError as PlanningError } from '../../shared/crux-domain/planning'
-import { CruxError as AgentError } from '../../shared/crux-domain/agents'
+import { CruxError } from '../../shared/crux-domain/errors'
 import type { CruxFailure } from '../../shared/crux'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import { triageQueue } from '../../shared/crux-domain/planning'
@@ -12,7 +10,7 @@ import { cruxWorkspaceSnapshot, cruxWorkspaceStatus, selectCruxWorkspace, execut
 import { handle } from './registry'
 
 function fail(error: unknown): CruxFailure {
-  return ipcFail(error instanceof z.ZodError || error instanceof CoreError || error instanceof PlanningError || error instanceof AgentError ? IpcErrorCode.InvalidArg : IpcErrorCode.Unknown,
+  return ipcFail(error instanceof z.ZodError || error instanceof CruxError ? IpcErrorCode.InvalidArg : IpcErrorCode.Unknown,
     error instanceof z.ZodError ? error.issues[0]?.message ?? '参数无效' : error instanceof Error ? error.message : '协作操作未完成',
     error instanceof CruxRemoteClientError ? { code: error.code, context: error.context, outcomeUnknown: error.outcomeUnknown, pending: error.pending } : undefined)
 }

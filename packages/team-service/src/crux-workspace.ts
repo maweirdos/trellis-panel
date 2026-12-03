@@ -6,10 +6,9 @@ import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import { executeCruxDomain, canReadCruxSpace, CruxSpaceAccessError, cruxMutationNames, cruxMutationInputSchemas, type CruxMutationName } from '../../../src/shared/crux-domain/commands'
 import { hasOnlyIntakeHistory } from '../../../src/shared/crux-domain/lightweight'
 import { buildInitialSnapshot } from '../../../src/shared/crux-domain/seed'
-import { CruxError as CoreError } from '../../../src/shared/crux-domain/core'
-import { CruxError as PlanningError, tickScheduledAutomations } from '../../../src/shared/crux-domain/planning'
+import { CruxError } from '../../../src/shared/crux-domain/errors'
+import { tickScheduledAutomations } from '../../../src/shared/crux-domain/planning'
 import { withCruxDomainSnapshot } from '../../../src/shared/crux-domain/store'
-import { CruxError as AgentError } from '../../../src/shared/crux-domain/agents'
 import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '../../../src/shared/crux-remote'
 import { teamIdSchema, teamRoleSchema, TEAM_MAX_RESPONSE_BYTES, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskMaterialMetadataSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialKind } from '../../../src/shared/team-task-materials'
@@ -509,7 +508,7 @@ export class TeamCruxWorkspace {
     catch (error) {
       if (error instanceof z.ZodError || error instanceof TeamServiceError) throw error
       if (error instanceof CruxSpaceAccessError) throw new TeamServiceError('SPACE_ACCESS_DENIED', error.message, 403)
-      if (error instanceof CoreError || error instanceof PlanningError || error instanceof AgentError) throw new TeamServiceError('INVALID_INPUT', error.message)
+      if (error instanceof CruxError) throw new TeamServiceError('INVALID_INPUT', error.message)
       throw error
     }
     let committedTransition: { transition: CruxTransitionTaskInput; before: CruxTask; after: CruxTask } | undefined

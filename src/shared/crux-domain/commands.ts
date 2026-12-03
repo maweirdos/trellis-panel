@@ -4,6 +4,7 @@ import { taskSourceFiles } from '../task-source-files'
 import type { CruxSnapshot, CruxSpace } from '../crux'
 import { withCruxDomainSnapshot } from './store'
 import * as core from './core'
+import { CruxError } from './errors'
 import * as planning from './planning'
 import * as agents from './agents'
 import { isCruxTriageManager } from './workflow'
@@ -102,7 +103,7 @@ const mutations = {
   saveAgent: agents.saveAgent, removeAgent: agents.removeAgent, saveSkill: agents.saveSkill, removeSkill: agents.removeSkill, saveCrew: agents.saveCrew, removeCrew: agents.removeCrew
 } satisfies Record<CruxMutationName, unknown>
 
-export class CruxSpaceAccessError extends core.CruxError {}
+export class CruxSpaceAccessError extends CruxError {}
 
 export function canReadCruxSpace(space: CruxSpace, actorId: string): boolean {
   return space.visibility !== 'private' || space.memberIds.includes(actorId)
@@ -130,7 +131,7 @@ function spaceGate(snapshot: CruxSnapshot, actorId?: string): (spaceId: string, 
   return (spaceId, metadata = false, restoring = false) => {
     const space = snapshot.spaces.find((entry) => entry.id === spaceId)
     if (!space || (actorId && !canReadCruxSpace(space, actorId) && !(metadata && actor?.role !== 'member'))) throw new CruxSpaceAccessError('空间不存在或当前成员没有访问权限')
-    if (space.archived && !restoring) throw new core.CruxError('空间已停用，请先恢复空间')
+    if (space.archived && !restoring) throw new CruxError('空间已停用，请先恢复空间')
   }
 }
 
@@ -175,7 +176,7 @@ export function assertCruxSpaceMutation(snapshot: CruxSnapshot, operation: CruxM
       while (pending.length) {
         const id = pending.pop()
         if (!id) continue
-        if (id === relation.taskId) throw new core.CruxError('任务阻塞依赖不能形成循环')
+        if (id === relation.taskId) throw new CruxError('任务阻塞依赖不能形成循环')
         if (seen.has(id)) continue
         seen.add(id)
         for (const target of snapshot.tasks.find((task) => task.id === id)?.relations ?? []) if (target.kind === 'blocks') pending.push(target.taskId)

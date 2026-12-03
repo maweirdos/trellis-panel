@@ -6,7 +6,7 @@ import { cruxTransitionTaskInputSchema } from '../crux-schema'
 import { currentPostInput, fixedPostInput, trimCruxInbox } from '../crux'
 import { taskInputCanonical } from '../team-canonical'
 import { validateExecutor } from './core'
-import { CruxError } from './errors'
+import { fail } from './errors'
 import { evaluateAutomationsForStatus, refreshTaskDispatch, setTaskIterations, taskStatusForCategory } from './planning'
 import { mutate, nextId, nowIso } from './store'
 import type { TaskDeliveryDependencies } from '../task-delivery'
@@ -40,7 +40,6 @@ const actionTitles: Record<CruxTaskAction, string> = {
 export function transitionTask(raw: CruxTransitionTaskInput, actorId: string, deliveryDependencies?: TaskDeliveryDependencies): CruxSnapshot {
   const input = cruxTransitionTaskInputSchema.parse(raw)
   return mutate((draft) => {
-    const fail = (message: string): never => { throw new CruxError(message) }
     const task = draft.tasks.find((item) => item.id === input.taskId) ?? fail('任务不存在')
     const space = draft.spaces.find((item) => item.id === task.spaceId) ?? fail('空间不存在')
     if (space.archived) fail('空间已停用，请先恢复空间')

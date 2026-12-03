@@ -26,11 +26,7 @@ import { loadSnapshot, mutate, nextId, nowIso } from './store'
 import { trimCruxInbox } from '../crux'
 import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
 
-export class CruxError extends Error {}
-
-function fail(message: string): never {
-  throw new CruxError(message)
-}
+import { fail } from './errors'
 
 function taskOf(draft: CruxSnapshot, id: CruxID): CruxTask {
   return draft.tasks.find((t) => t.id === id) ?? fail('任务不存在')

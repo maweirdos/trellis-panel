@@ -27,13 +27,7 @@ import { canConfirmTaskClarification, trimCruxInbox } from '../crux'
 import { mutate, nextId, nowIso } from './store'
 import { evaluateAutomationsForComment, evaluateAutomationsForStatus, evaluateAutomationsForTaskCreated, refreshTaskDispatch as refreshDispatch, setTaskIterations } from './planning'
 import { canRestoreLightweightTask, getCruxLightweightTaskCapabilities } from './lightweight'
-import { CruxError } from './errors'
-
-export { CruxError } from './errors'
-
-function fail(message: string): never {
-  throw new CruxError(message)
-}
+import { fail } from './errors'
 
 function spaceOf(draft: CruxSnapshot, id: CruxID): CruxSpace {
   return draft.spaces.find((s) => s.id === id) ?? fail('空间不存在')
