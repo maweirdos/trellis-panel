@@ -188,6 +188,19 @@ for (const [file, refs] of references) {
   references.set(file, refs.map(ref => resolveReference(file, ref)).filter(Boolean))
 }
 
+// The standalone service installs only its own lockfile. Even a type import of the
+// desktop IPC aggregate would pull the renderer and provider contracts into its compile.
+const serviceSources = new Set(files.filter(file => layers.get(file) === 'packages/team-service/src'))
+for (const file of serviceSources) {
+  for (const { target } of references.get(file)) {
+    if (target === 'src/shared/types.ts') {
+      violations.add(file + ' links the standalone team service to the desktop IPC aggregate: ' + target)
+    } else {
+      serviceSources.add(target)
+    }
+  }
+}
+
 function checkCycles(graph, name) {
   const visited = new Set()
   const active = new Set()

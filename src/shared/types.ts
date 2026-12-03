@@ -3,6 +3,8 @@
  * Mirrors the canonical Trellis task.json schema (24 fields, see
  * @mindfoldhq/trellis-core task/schema).
  */
+import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
+import type { FlowDef } from './workflow/flow-v1'
 import type { DocumentWindowApi } from './document-windows'
 import type {
   DocumentChangedEvent,
@@ -347,109 +349,7 @@ export interface JiraConfig {
   statusMap: Record<string, string>
 }
 
-export interface JiraIssue {
-  key: string
-  summary: string
-  status: string
-  statusCategory: string
-  priority: string
-  issueType: string
-  updated: string
-  url: string
-  assignee: string
-  /** fix version names (usually 0 or 1) */
-  fixVersions: string[]
-}
-
-/** G4：带稳定 ID 的 fixVersion（JiraIssue.fixVersions 保留纯名字供既有 UI 使用）。 */
-export interface JiraFixVersionRef {
-  id: string
-  name: string
-}
-
-/**
- * G4 扩充字段的 Jira issue（design §7.1）：issueId/issueTypeId/fixVersionId/
- * description/updatedAtMs。由分页查询（jiraSearchPaged）产出，经
- * TrellisApi.jiraSearchPaged 供 Jira 页创建链消费。
- */
-export interface JiraIssueDetail extends JiraIssue {
-  /** Jira 数字稳定 issue id；服务端未返回时为 null */
-  issueId: number | null
-  issueTypeId: string
-  issueTypeName: string
-  fixVersionDetails: JiraFixVersionRef[]
-  /** 服务端返回的完整描述（wiki 标记/纯文本原样）；未请求到为 null */
-  description: string | null
-  /** 从 `updated` 显式解析校验出的 Unix 毫秒；缺失/非法为 null */
-  updatedAtMs: number | null
-}
-
-export interface JiraTransition {
-  id: string
-  name: string
-  /** 该 transition 的目标状态名（Jira `to.name`）；服务端未带则缺省 */
-  toStatusName?: string
-}
-
-/* ---------- G4：Jira 分页查询与基线口径（design §7.1） ---------- */
-
-export type JiraPaginationKind = 'startAt_total' | 'nextPageToken' | 'unknown'
-export type JiraSearchIncompleteReason = 'max_pages' | 'page_failed' | 'cancelled' | null
-
-/** 单次分页查询的完整性口径：不能只看 total==抓取数。 */
-export interface JiraPagedSearchMeta {
-  jql: string
-  paginationKind: JiraPaginationKind
-  pagesFetched: number
-  /** 服务端报告的总数（startAt 协议）；token 协议可能为 null */
-  serverTotal: number | null
-  /** 去重后的取回数 */
-  retrievedCount: number
-  /** 跨页重复（issueId/key 去重掉的条数） */
-  duplicateCount: number
-  /** 明知不完整（达最大页数/页失败）→ 结果只是样本 */
-  sample: boolean
-  incompleteReason: JiraSearchIncompleteReason
-  cancelled: boolean
-  /** 采集期间服务端 total 变化（startAt 协议可观测；token 协议不可验证为 null） */
-  changedDuringCollection: boolean | null
-  startedAtMs: number
-  endedAtMs: number
-}
-
-export interface JiraPagedSearchResult {
-  ok: boolean
-  error?: string
-  issues: JiraIssueDetail[]
-  meta: JiraPagedSearchMeta
-}
-
-/** 单版本类型分布（FR5：按 fixVersion 独立查询计数）。 */
-export interface JiraVersionTypeCount {
-  issueTypeId: string
-  issueTypeName: string
-  count: number
-}
-
-export interface JiraVersionDistribution {
-  versionId: string
-  versionName: string
-  ok: boolean
-  error?: string
-  meta: JiraPagedSearchMeta
-  /** 该版本内去重后的工单数（多版本工单分别计入各自版本） */
-  issueCount: number
-  byType: JiraVersionTypeCount[]
-}
-
-/** 跨版本汇总另按 issueId/key 去重（design §7.1）。 */
-export interface JiraDistributionResult {
-  versions: JiraVersionDistribution[]
-  crossVersionUniqueCount: number
-  crossVersionByType: JiraVersionTypeCount[]
-  startedAtMs: number
-  endedAtMs: number
-}
+export type * from './jira-search'
 
 /* ---------- GitLab connector (pluggable VCS provider) ---------- */
 
@@ -894,79 +794,7 @@ export interface StudioScan {
 
 /* ---------- AI 工作流（定制中心 → Flow DSL） ---------- */
 
-/** 工作流步骤：子代理（AI 生成/分析）/ 工具调用 / 确定性门禁 */
-export type FlowStep = AgentStep | ToolStep | GateStep
-
-export interface AgentStep {
-  kind: 'agent'
-  id: string
-  /** 展示名（用户在进度里看到的角色，如「资料调研员」） */
-  name: string
-  /** 子代理人设（system 提示） */
-  persona?: string
-  /** 任务指令，支持 {{input.x}} / {{vars.x}} 变量插值 */
-  instruction: string
-  /** 允许调用的网关工具（如 kb_search）；缺省为纯生成不查证 */
-  tools?: string[]
-  /** 工具循环上限（默认 3） */
-  maxRounds?: number
-  /** 输出存入变量 vars.<saveOutputAs>，供后续步骤引用 */
-  saveOutputAs?: string
-}
-
-export interface ToolStep {
-  kind: 'tool'
-  id: string
-  name: string
-  /** 网关工具名（kb_search / trellis_list_tasks / weknora_search …） */
-  tool: string
-  args: Record<string, string>
-  saveOutputAs?: string
-}
-
-export interface GateStep {
-  kind: 'gate'
-  id: string
-  name: string
-  /** 对指定步骤输出做确定性检查 */
-  check: { stepId: string; contains?: string; notContains?: string; minLength?: number }
-  /** 失败动作：中止 / 继续 / 跳到指定步骤（带反馈重试） */
-  onFail: 'abort' | 'continue' | 'goto'
-  gotoStepId?: string
-  /** 失败时把反馈发给该 agent 步骤重跑（fresh eyes 闭环） */
-  feedbackTo?: string
-  maxRetries?: number
-}
-
-export interface FlowPhase {
-  id: string
-  /** 阶段名（进度故事：「调研项目背景」「汇总并产出报告」） */
-  name: string
-  steps: FlowStep[]
-}
-
-/** 钩子：在关键时机注入给所有 agent 步骤的附加指令 + 完成动作 */
-export interface FlowHooks {
-  /** 开始时注入（全局约束：语言、口径） */
-  onStart?: string
-  /** 指定阶段开始时注入 */
-  onPhase?: Record<string, string>
-  /** 完成时动作：toast 通知 / 沉淀到我的笔记库 */
-  onComplete?: { notify?: boolean; saveNote?: boolean }
-}
-
-export interface FlowDef {
-  version: 1
-  id: string
-  name: string
-  description: string
-  /** 运行时向用户征集的输入（自然语言描述即可） */
-  inputs: Array<{ name: string; label: string; description?: string; required?: boolean; default?: string }>
-  phases: FlowPhase[]
-  hooks?: FlowHooks
-  createdAt?: number
-  updatedAt?: number
-}
+export type * from './workflow/flow-v1'
 
 export interface FlowSummary {
   id: string

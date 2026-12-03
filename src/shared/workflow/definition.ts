@@ -10,7 +10,7 @@ import {
   workflowCommandSchema, type ContextManifest, type ExecutorBinding, type WorkflowCommand
 } from './contracts'
 import { workflowDigestSchema } from './identity'
-import type { FlowDef } from '../types'
+import type { FlowDef } from './flow-v1'
 export { portableWorkflowDefinitionSchema, portableWorkflowNodeSchema, portableOutputSchema, executionStageSchema, type PortableWorkflowDefinition } from './portable-definition'
 
 const commonStep = { id: workflowIdSchema, name: z.string().min(1) }

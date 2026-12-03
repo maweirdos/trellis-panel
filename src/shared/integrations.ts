@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { IpcFail } from './ipc-errors'
-import type { JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './types'
+import type { JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
 
 /** TPD-025: public integration contracts never include stored credentials. */
 export const providerIdSchema = z.enum(['jira', 'github', 'gitlab', 'gitee', 'dingtalk', 'feishu', 'weknora'])
