@@ -194,9 +194,25 @@ export type MyPage =
   | 'intake'
   | 'project-settings'
 
+export type IssueFilterKey = 'priority' | 'stateGroup' | 'assigneeIds' | 'labelIds'
+
+export type IssueFilterExclusions = Partial<Record<IssueFilterKey, boolean>>
+
 export type IssueFilters = {
   priority: Priority[]
   stateGroup: StateGroup[]
   assigneeIds: string[]
   labelIds: string[]
+  excluded?: IssueFilterExclusions
+}
+
+export interface WorkItemDisplayProperties {
+  id: boolean
+  priority: boolean
+  labels: boolean
+  cycle: boolean
+  due: boolean
+  state: boolean
+  assignee: boolean
+  compactLabels: boolean
 }

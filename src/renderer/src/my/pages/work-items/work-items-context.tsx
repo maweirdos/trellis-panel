@@ -8,7 +8,7 @@ export type WorkItemsTab = MyStore['workItemsTab']
 export type WorkItemsStore = Pick<MyStore,
   | 'data' | 'layout' | 'groupBy' | 'orderBy' | 'filters' | 'display'
   | 'workItemsView' | 'workItemsTab' | 'setWorkItemsTab'
-  | 'setLayout' | 'setGroupBy' | 'setOrderBy' | 'toggleFilter' | 'clearFilters' | 'setDisplay'
+  | 'setLayout' | 'setGroupBy' | 'setOrderBy' | 'toggleFilter' | 'toggleFilterExclude' | 'clearFilters' | 'setDisplay'
   | 'openIssue' | 'updateIssue' | 'setCreateIssueOpen'
   | 'favorites' | 'toggleFavorite' | 'saveView'
 >
@@ -35,6 +35,8 @@ export interface WorkItemActiveFilterChip {
   category: string
   label: string
   icon?: ReactNode
+  operator?: 'is' | 'is_not'
+  onToggleOperator?: () => void
   onRemove: () => void
 }
 
@@ -85,6 +87,13 @@ export interface WorkItemsSource {
     detailOpen?: boolean
     startDateLabel?: string
     dueDateLabel?: string
+    /** 筛选前的基准任务列表（用于计算隐藏条数、看板隐藏列 0/total 以及洞察侧栏分布） */
+    unfilteredIssues?: readonly Issue[]
+    /** 协作空间右键快捷动作：发起或续聊关联 Agent */
+    onStartAgent?: (issueId: string) => void
+    /** 洞察面板点选具体状态联动筛选（协作空间按 statusId，原生按 stateGroup） */
+    insightActiveStatusIds?: readonly string[]
+    onInsightToggleStatus?: (statusId: string) => void
   }
   setAssignees?: (issueId: string, ids: string[]) => Promise<void>
   canEditIssue?: (issueId: string, field: keyof Issue) => boolean

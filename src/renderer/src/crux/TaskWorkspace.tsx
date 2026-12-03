@@ -7,11 +7,11 @@ import { api, hasIpc } from '../api'
 import { useApp } from '../store'
 import { WorkItemsPage } from '../my/pages/WorkItemsPage'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '../my/pages/work-items/work-items-context'
-import type { GroupBy, Issue, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '../my/types'
+import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '../my/types'
 import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, Tabs, useNow } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
-import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterState } from './store'
+import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
 import { isActiveRunStatus, RUN_STATUS_META, useTaskRuns } from './task-run-store'
 import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
@@ -326,6 +326,19 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           (!taskIds || taskIds.includes(task.id))
       )
 
+  const unfilteredTasks = scope === 'mine'
+    ? snapshot.tasks.filter(
+        (task) =>
+          (!personalSpaceId || task.spaceId === personalSpaceId) &&
+          (!iterationId || task.iterationIds.includes(iterationId)) &&
+          (!taskIds || taskIds.includes(task.id)) &&
+          matchesPersonalStatusScope(snapshot, task, personalStatusScope) &&
+          matchesPersonalTaskRelation(snapshot, task, actorId, relation)
+      )
+    : scoped.filter((task) => scope === 'triage'
+        ? task.triagePending === true || isUnversioned(task)
+        : task.triagePending !== true)
+
   const tasks = scope === 'mine'
     ? scoped
     : applyTaskFilter(scoped, snapshot, filter).filter((task) => scope === 'triage'
@@ -335,6 +348,11 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const data = deriveTaskWorkspaceDataset(snapshot, tasks, {
     spaceId, actorId, workspaceKey: workspaceContext.key, workspaceName: workspaceContext.projectName
   })
+  const unfilteredIssues = unfilteredTasks.length === tasks.length
+    ? data.issues
+    : deriveTaskWorkspaceDataset(snapshot, unfilteredTasks, {
+        spaceId, actorId, workspaceKey: workspaceContext.key, workspaceName: workspaceContext.projectName
+      }).issues
   const writable = hasIpc && Boolean(api.crux) && !busy && workspaceContext.state !== 'access-revoked'
   const canWriteSpace = (id: string | null): boolean => {
     const target = useCrux.getState().snapshot?.spaces.find((item) => item.id === id)
@@ -388,14 +406,35 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     await state.run('更新任务', () => canEdit(id) ? api.crux.updateTask({ id, patch }) : Promise.resolve({ ok: false as const, error: '任务来源已变化，请重新打开任务。' }))
   }
   const filters: IssueFilters = {
-    priority: filter.priorities ?? [], stateGroup: stateGroups,
-    assigneeIds: filter.assigneeIds ?? [], labelIds: filter.labelIds ?? []
+    priority: filter.priorities ?? [],
+    stateGroup: stateGroups,
+    assigneeIds: filter.assigneeIds ?? [],
+    labelIds: filter.labelIds ?? [],
+    excluded: {
+      priority: filter.excluded?.priorities,
+      assigneeIds: filter.excluded?.assigneeIds,
+      labelIds: filter.excluded?.labelIds
+    }
+  }
+  const toggleExcludeField = (field: CruxTaskFilterExcludeKey): void => {
+    if (!ownsSource()) return
+    const current = filter.excluded ?? {}
+    setFilter({ excluded: { ...current, [field]: !current[field] } })
+  }
+  const toggleFilterExclude = (key: IssueFilterKey): void => {
+    if (key === 'priority') toggleExcludeField('priorities')
+    else if (key === 'assigneeIds') toggleExcludeField('assigneeIds')
+    else if (key === 'labelIds') toggleExcludeField('labelIds')
   }
   const toggleFilter: WorkItemsStore['toggleFilter'] = (key, value) => {
     if (!ownsSource()) return
     if (key === 'stateGroup') { setStateGroups((previous) => toggleValue(previous, value as StateGroup)); return }
-    const field = key === 'priority' ? 'priorities' : key
-    setFilter({ [field]: toggleValue<string>(filters[key], value) })
+    const field: CruxTaskFilterExcludeKey = key === 'priority' ? 'priorities' : key
+    const nextList = toggleValue<string>(filters[key], value)
+    const nextExcluded = nextList.length === 0 && filter.excluded?.[field]
+      ? { ...filter.excluded, [field]: false }
+      : filter.excluded
+    setFilter({ [field]: nextList, ...(nextExcluded ? { excluded: nextExcluded } : {}) })
   }
   const clearFilters = (): void => {
     if (!ownsSource()) return
@@ -403,7 +442,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     setPersonalSpaceId(null)
     setAttentionFilter('all')
     setFilter({ keyword: undefined, typeIds: undefined, statusIds: undefined, priorities: undefined,
-      assigneeIds: undefined, labelIds: undefined, projectId: undefined, iterationId: undefined })
+      assigneeIds: undefined, labelIds: undefined, projectId: undefined, iterationId: undefined, excluded: undefined })
   }
   const saveGroup = groupBy === 'state' ? 'status' : groupBy === 'assignee' || groupBy === 'priority' ? groupBy : null
   const canSaveScope = scope === 'space' && taskIds === undefined && (!iterationId || !filter.iterationId || filter.iterationId === iterationId)
@@ -989,7 +1028,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
             category: '状态',
             label: statusDisplayName(status),
             icon: <StateGroupIcon stateGroup={CRUX_STATE_GROUPS[status.category]} color={cruxStatusColor(status.category)} size={12} />,
-            onRemove: () => setFilter({ statusIds: toggleValue(filter.statusIds ?? [], status.id) })
+            operator: filter.excluded?.statusIds ? 'is_not' : 'is',
+            onToggleOperator: () => toggleExcludeField('statusIds'),
+            onRemove: () => {
+              const next = toggleValue(filter.statusIds ?? [], status.id)
+              setFilter({ statusIds: next, ...(next.length === 0 && filter.excluded?.statusIds ? { excluded: { ...filter.excluded, statusIds: false } } : {}) })
+            }
           })
         }
         for (const typeId of filter.typeIds ?? []) {
@@ -1000,7 +1044,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
             category: '类型',
             label: type.name,
             icon: <Tag size={11} className="text-my-icon-tertiary" />,
-            onRemove: () => setFilter({ typeIds: toggleValue(filter.typeIds ?? [], type.id) })
+            operator: filter.excluded?.typeIds ? 'is_not' : 'is',
+            onToggleOperator: () => toggleExcludeField('typeIds'),
+            onRemove: () => {
+              const next = toggleValue(filter.typeIds ?? [], type.id)
+              setFilter({ typeIds: next, ...(next.length === 0 && filter.excluded?.typeIds ? { excluded: { ...filter.excluded, typeIds: false } } : {}) })
+            }
           })
         }
         if (filter.iterationId) {
@@ -1011,7 +1060,9 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               category: '版本',
               label: version.name,
               icon: <Calendar size={11} className="text-my-icon-tertiary" />,
-              onRemove: () => setFilter({ iterationId: undefined })
+              operator: filter.excluded?.iterationId ? 'is_not' : 'is',
+              onToggleOperator: () => toggleExcludeField('iterationId'),
+              onRemove: () => setFilter({ iterationId: undefined, ...(filter.excluded?.iterationId ? { excluded: { ...filter.excluded, iterationId: false } } : {}) })
             })
           }
         }
@@ -1023,16 +1074,33 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               category: '专项',
               label: project.name,
               icon: <Folder size={11} className="text-my-icon-tertiary" />,
-              onRemove: () => setFilter({ projectId: undefined })
+              operator: filter.excluded?.projectId ? 'is_not' : 'is',
+              onToggleOperator: () => toggleExcludeField('projectId'),
+              onRemove: () => setFilter({ projectId: undefined, ...(filter.excluded?.projectId ? { excluded: { ...filter.excluded, projectId: false } } : {}) })
             })
           }
         }
         return chips
-      })()
+      })(),
+      unfilteredIssues,
+      insightActiveStatusIds: filter.statusIds ?? [],
+      onInsightToggleStatus: (statusId) => {
+        const next = toggleValue(filter.statusIds ?? [], statusId)
+        setFilter({
+          statusIds: next,
+          ...(next.length === 0 && filter.excluded?.statusIds ? { excluded: { ...filter.excluded, statusIds: false } } : {})
+        })
+      },
+      onStartAgent: (issueId) => {
+        const task = currentTask(issueId)
+        if (!task) return
+        setOpenTaskFocus({ key: `${issueId}:runs:${Date.now()}`, tab: 'runs' })
+        state.openTask(issueId)
+      }
     },
     store: {
       data, layout, groupBy, orderBy, filters, display, workItemsView: 'items', workItemsTab: tab,
-      setLayout, setGroupBy, setOrderBy, setWorkItemsTab: setTab, toggleFilter, clearFilters,
+      setLayout, setGroupBy, setOrderBy, setWorkItemsTab: setTab, toggleFilter, toggleFilterExclude, clearFilters,
       setDisplay: (patch) => setDisplay((previous) => ({ ...previous, ...patch })),
       openIssue: openTaskWithSmartFocus,
       updateIssue: async (id, patch) => {

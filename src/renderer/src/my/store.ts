@@ -8,7 +8,7 @@ import { deriveDataset, issueToTaskPatch, todayIso, TRELLIS_PROJECT_ID } from '.
 import { getPageNavigation, projectRootKey, type WorkItemsView, type TeamView, type ToolView, type AgentView, type NavigationDomain, type KnowledgeView, type SettingsView } from './navigation'
 import { loadProjectPreferences, saveProjectPreferences, type SavedView } from './project-preferences'
 import { DEFAULT_SIDEBAR_WIDTH, normalizeCodeFontFamily, normalizeCodeFontSize, normalizeSidebarWidth, normalizeUiFontFamily, normalizeUiFontSize, syncNativeUiFontSize, UI_DENSITY_OPTIONS, UI_PREFERENCES_KEY, type CodeFontFamily, type CodeFontSize, type UiFontFamily, type UiFontSize } from './appearance'
-import type { GroupBy, Issue, IssueFilters, OrderBy, Priority, ThemeMode, WorkItemLayout } from './types'
+import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, Priority, ThemeMode, WorkItemLayout } from './types'
 import type { TaskConversationTarget } from '../crux/task-conversation'
 
 export type { SavedView } from './project-preferences'
@@ -106,7 +106,8 @@ export interface MyStore {
   setLayout: (l: WorkItemLayout) => void
   setGroupBy: (g: GroupBy) => void
   setOrderBy: (o: OrderBy) => void
-  toggleFilter: <K extends keyof IssueFilters>(key: K, value: IssueFilters[K][number]) => void
+  toggleFilter: <K extends IssueFilterKey>(key: K, value: IssueFilters[K][number]) => void
+  toggleFilterExclude?: (key: IssueFilterKey) => void
   clearFilters: () => void
   setDisplay: (patch: Partial<MyStore['display']>) => void
 
@@ -276,7 +277,14 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   toggleFilter: (key, value) => {
     const cur = get().filters[key] as unknown[]
     const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
-    set({ filters: { ...get().filters, [key]: next } })
+    const nextExcluded = next.length === 0 && get().filters.excluded?.[key]
+      ? { ...get().filters.excluded, [key]: false }
+      : get().filters.excluded
+    set({ filters: { ...get().filters, [key]: next, ...(nextExcluded ? { excluded: nextExcluded } : {}) } })
+  },
+  toggleFilterExclude: (key) => {
+    const cur = get().filters.excluded ?? {}
+    set({ filters: { ...get().filters, excluded: { ...cur, [key]: !cur[key] } } })
   },
   clearFilters: () => set({ filters: defaultFilters }),
   setDisplay: (patch) => set({ display: { ...get().display, ...patch } }),
@@ -422,12 +430,25 @@ export function useProject(): ReturnType<typeof deriveDataset>['projects'][numbe
 export const PRIORITY_ORDER: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
 export function filterIssues(issues: Issue[], filters: IssueFilters): Issue[] {
+  const ex = filters.excluded ?? {}
   return issues.filter((i) => {
-    if (filters.priority.length > 0 && !filters.priority.includes(i.priority)) return false
+    if (filters.priority.length > 0) {
+      const hit = filters.priority.includes(i.priority)
+      if (ex.priority ? hit : !hit) return false
+    }
     const st = useMy.getState().data.states.find((s) => s.id === i.stateId)
-    if (filters.stateGroup.length > 0 && st && !filters.stateGroup.includes(st.group)) return false
-    if (filters.assigneeIds.length > 0 && (!i.assigneeId || !filters.assigneeIds.includes(i.assigneeId))) return false
-    if (filters.labelIds.length > 0 && !i.labelIds.some((l) => filters.labelIds.includes(l))) return false
+    if (filters.stateGroup.length > 0 && st) {
+      const hit = filters.stateGroup.includes(st.group)
+      if (ex.stateGroup ? hit : !hit) return false
+    }
+    if (filters.assigneeIds.length > 0) {
+      const hit = Boolean(i.assigneeId && filters.assigneeIds.includes(i.assigneeId))
+      if (ex.assigneeIds ? hit : !hit) return false
+    }
+    if (filters.labelIds.length > 0) {
+      const hit = i.labelIds.some((l) => filters.labelIds.includes(l))
+      if (ex.labelIds ? hit : !hit) return false
+    }
     return true
   })
 }

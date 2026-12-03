@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
+  BarChart3,
   Bookmark,
   Calendar,
   CalendarDays,
@@ -14,6 +15,7 @@ import {
   EyeOff,
   Flag,
   ListTree,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Settings2,
@@ -23,6 +25,8 @@ import {
   User,
   X
 } from 'lucide-react'
+import { WorkItemContextMenu, type WorkItemContextTarget } from './work-items/WorkItemContextMenu'
+import { WorkItemsInsightsPanel } from './work-items/WorkItemsInsightsPanel'
 import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '../isoWeek'
 import { PRIORITY_ORDER, useMy } from '../store'
 import { useApp } from '../../store'
@@ -60,9 +64,61 @@ import type {
   OrderBy,
   Priority,
   StateGroup,
+  WorkItemDisplayProperties,
   WorkItemLayout,
   WorkItemState
 } from '../types'
+
+const WORKITEM_PROPS_STORAGE_KEY = 'crux.my.workitem-props.v1'
+const DEFAULT_DISPLAY_PROPS: WorkItemDisplayProperties = {
+  id: true,
+  priority: true,
+  labels: true,
+  cycle: true,
+  due: true,
+  state: true,
+  assignee: true,
+  compactLabels: false
+}
+
+function loadDisplayProps(): WorkItemDisplayProperties {
+  try {
+    const raw = localStorage.getItem(WORKITEM_PROPS_STORAGE_KEY)
+    if (!raw) return DEFAULT_DISPLAY_PROPS
+    const parsed = JSON.parse(raw) as Partial<WorkItemDisplayProperties> | null
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_DISPLAY_PROPS
+    return {
+      id: parsed.id !== false,
+      priority: parsed.priority !== false,
+      labels: parsed.labels !== false,
+      cycle: parsed.cycle !== false,
+      due: parsed.due !== false,
+      state: parsed.state !== false,
+      assignee: parsed.assignee !== false,
+      compactLabels: parsed.compactLabels === true
+    }
+  } catch {
+    return DEFAULT_DISPLAY_PROPS
+  }
+}
+
+function saveDisplayProps(props: WorkItemDisplayProperties): void {
+  try {
+    localStorage.setItem(WORKITEM_PROPS_STORAGE_KEY, JSON.stringify(props))
+  } catch {
+    // 存储不可用时退回内存状态
+  }
+}
+
+const DISPLAY_PROP_ITEMS: ReadonlyArray<{ key: Exclude<keyof WorkItemDisplayProperties, 'compactLabels'>; label: string }> = [
+  { key: 'id', label: '编号' },
+  { key: 'priority', label: '优先级' },
+  { key: 'labels', label: '标签' },
+  { key: 'cycle', label: '周期' },
+  { key: 'due', label: '截止日' },
+  { key: 'state', label: '状态' },
+  { key: 'assignee', label: '负责人' }
+]
 
 /* ---------------- 常量 ---------------- */
 
@@ -663,25 +719,42 @@ function AssigneeSelect({
 
 /* ---------------- List 布局 ---------------- */
 
-function ListRow({ issue, ident, focused, rowIdx }: { issue: Issue; ident: string; focused?: boolean; rowIdx?: number }): JSX.Element {
+function ListRow({
+  issue,
+  ident,
+  focused,
+  rowIdx,
+  displayProps,
+  onOpenContextMenu
+}: {
+  issue: Issue
+  ident: string
+  focused?: boolean
+  rowIdx?: number
+  displayProps: WorkItemDisplayProperties
+  onOpenContextMenu: (target: WorkItemContextTarget) => void
+}): JSX.Element {
   const source = useWorkItemsSource()
-  const { data, openIssue, updateIssue, favorites, toggleFavorite } = useWorkItems()
+  const { data, openIssue, favorites, toggleFavorite } = useWorkItems()
   const isFav = favorites.includes(issue.id)
   const [starPopTick, setStarPopTick] = useState(0)
   const state = data.states.find((s) => s.id === issue.stateId)
-  const assignee = data.members.find((m) => m.id === issue.assigneeId)
   const labels = issue.labelIds
     .map((id) => data.labels.find((l) => l.id === id))
     .filter((l): l is Label => Boolean(l))
   const done = state?.group === 'completed' || state?.group === 'cancelled'
   const sub = subProgress(issue, data.issues, data.states)
-  const displayLabels = (labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 2)
+  const displayLabels = (labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 3)
   return (
     <div
       role="button"
       tabIndex={-1}
       data-row-idx={rowIdx}
       onClick={() => openIssue(issue.id)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onOpenContextMenu({ issueId: issue.id, x: e.clientX, y: e.clientY })
+      }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Enter' || e.key === ' ') {
@@ -696,28 +769,39 @@ function ListRow({ issue, ident, focused, rowIdx }: { issue: Issue; ident: strin
       )}
     >
       <span className="my-row-handle select-none text-my-xs leading-none text-my-icon-tertiary">⠿</span>
-      <span className="w-20 shrink-0 select-none font-mono text-my-xs text-my-tertiary whitespace-nowrap">
-        {issueIdentifier(source, issue, ident)}
-      </span>
-      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-        <PriorityIcon priority={issue.priority} size={12} />
-      </span>
+      {displayProps.id && (
+        <span className="w-20 shrink-0 select-none font-mono text-my-xs text-my-tertiary whitespace-nowrap">
+          {issueIdentifier(source, issue, ident)}
+        </span>
+      )}
+      {displayProps.priority && (
+        <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+          <PriorityIcon priority={issue.priority} size={12} />
+        </span>
+      )}
       <span className={clsx('my-item-title min-w-0 flex-1 truncate', done && 'opacity-60')}>{issue.name}</span>
       {source.presentation?.renderRowMeta?.(issue)}
-      {displayLabels.length > 0 && (
-        <span className="flex shrink-0 items-center gap-1 overflow-hidden">
+      {displayProps.labels && displayLabels.length > 0 && (
+        <span
+          className={clsx(
+            'flex shrink-0 items-center',
+            displayProps.compactLabels && displayLabels.length > 1 ? 'my-label-stack-overlap' : 'gap-1 overflow-hidden'
+          )}
+        >
           {displayLabels.map((lb) => (
             <WorkItemLabel key={lb.id} label={lb} />
           ))}
         </span>
       )}
       <SubProgressBadge done={sub.done} total={sub.total} />
-      <IssueVersions issue={issue} />
-      {issue.dueDate && state && <DueChip due={issue.dueDate} stateGroup={state.group} done={done} />}
+      {displayProps.cycle && <IssueVersions issue={issue} />}
+      {displayProps.due && issue.dueDate && state && <DueChip due={issue.dueDate} stateGroup={state.group} done={done} />}
       {/* 拦截键盘冒泡，避免下拉内按键触发行点击 */}
-      <span onKeyDown={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
-        <StateSelect value={issue.stateId} dirName={issue.id} />
-      </span>
+      {displayProps.state && (
+        <span onKeyDown={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
+          <StateSelect value={issue.stateId} dirName={issue.id} />
+        </span>
+      )}
       <button
         type="button"
         disabled={!source.capabilities.favorites}
@@ -734,9 +818,24 @@ function ListRow({ issue, ident, focused, rowIdx }: { issue: Issue; ident: strin
       >
         <Star key={starPopTick} size={12} className={clsx(isFav && 'fill-current', starPopTick > 0 && isFav && 'my-star-pop')} />
       </button>
-      <span className="ml-1 flex shrink-0 items-center">
-        <IssueAssignees issue={issue} />
-      </span>
+      {displayProps.assignee && (
+        <span className="ml-1 flex shrink-0 items-center">
+          <IssueAssignees issue={issue} />
+        </span>
+      )}
+      <button
+        type="button"
+        aria-label="任务快捷菜单"
+        title="快捷操作（也可右键行）"
+        onClick={(e) => {
+          e.stopPropagation()
+          const rect = e.currentTarget.getBoundingClientRect()
+          onOpenContextMenu({ issueId: issue.id, x: rect.left - 196, y: rect.bottom + 4 })
+        }}
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-my-base text-my-icon-tertiary opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-my-layer-transparent-hover hover:text-my-primary"
+      >
+        <MoreHorizontal size={13} />
+      </button>
     </div>
   )
 }
@@ -747,7 +846,11 @@ function ListLayout({
   onToggleGroup,
   onCreate,
   showEmpty,
-  ident
+  ident,
+  displayProps,
+  hiddenByFiltersCount,
+  onClearFilters,
+  onOpenContextMenu
 }: {
   groups: IssueGroup[]
   collapsed: Set<string>
@@ -755,6 +858,10 @@ function ListLayout({
   onCreate: () => void
   showEmpty: boolean
   ident: string
+  displayProps: WorkItemDisplayProperties
+  hiddenByFiltersCount: number
+  onClearFilters: () => void
+  onOpenContextMenu: (target: WorkItemContextTarget) => void
 }): JSX.Element {
   const source = useWorkItemsSource()
   const { openIssue } = useWorkItems()
@@ -776,6 +883,7 @@ function ListLayout({
   }, [focusIdx])
   const onContainerKeyDown = (e: React.KeyboardEvent): void => {
     if (e.target !== e.currentTarget || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.metaKey || e.ctrlKey || e.altKey) return
     if (rows.length === 0) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -786,73 +894,153 @@ function ListLayout({
     } else if (e.key === 'Enter' && focusIdx >= 0 && rows[focusIdx]) {
       e.preventDefault()
       openIssue(rows[focusIdx].id)
+    } else if (focusIdx >= 0 && rows[focusIdx]) {
+      const key = e.key.toLowerCase()
+      const focusedIssue = rows[focusIdx]
+      if (key === 's' || key === 'p' || key === 'a') {
+        e.preventDefault()
+        const rowEl = containerRef.current?.querySelector<HTMLElement>(`[data-row-idx="${focusIdx}"]`)
+        const rect = rowEl?.getBoundingClientRect()
+        onOpenContextMenu({
+          issueId: focusedIssue.id,
+          x: rect ? rect.left + 140 : 280,
+          y: rect ? rect.bottom + 2 : 180,
+          directSub: key === 's' ? 'status' : key === 'p' ? 'priority' : 'assignee'
+        })
+      } else if (key === 'c') {
+        e.preventDefault()
+        const idText = issueIdentifier(source, focusedIssue, ident)
+        void navigator.clipboard?.writeText(idText)
+          .then(() => useApp.getState().pushToast({ kind: 'success', title: '已复制任务编号', body: idText }))
+          .catch(() => undefined)
+      }
     }
   }
   if (shown.every((g) => g.issues.length === 0)) {
     if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
-    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项，调整条件或新建一个。" />
+    return (
+      <div className="flex h-full flex-col">
+        <div className="flex-1">
+          <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项，调整条件或新建一个。" />
+        </div>
+        {hiddenByFiltersCount > 0 && (
+          <div className="my-hidden-by-filters-footer">
+            <span>
+              <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选条件隐藏
+            </span>
+            <Button size="sm" variant="ghost" onClick={onClearFilters}>
+              清除筛选 <X size={12} />
+            </Button>
+          </div>
+        )}
+      </div>
+    )
   }
   return (
-    <div ref={containerRef} tabIndex={0} onKeyDown={onContainerKeyDown} className="my-scrollbar h-full overflow-y-auto outline-none">
-      {shown.map((g) => {
-        if (g.meta.kind === 'none') {
-          return (
-            <div key={g.key}>
-              {g.issues.map((i, li) => (
-                <ListRow key={i.id} issue={i} ident={ident} focused={li === focusIdx} rowIdx={li} />
-              ))}
-            </div>
-          )
-        }
-        const isCollapsed = collapsed.has(g.key)
-        return (
-          <section key={g.key}>
-            <div className="group flex h-9 items-center gap-1.5 border-b border-my-line px-3">
-              <button
-                type="button"
-                aria-expanded={!isCollapsed}
-                onClick={() => onToggleGroup(g.key)}
-                className="flex min-w-0 items-center gap-1.5 rounded-my-base px-1 py-0.5 text-left transition-colors hover:bg-my-layer-1-hover"
-              >
-                <ChevronRight
-                  size={12}
-                  className="my-disclosure-chevron text-my-icon-tertiary"
-                  data-open={!isCollapsed || undefined}
-                />
-                <GroupBadge meta={g.meta} />
-                <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
-                <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">{g.issues.length}</span>
-              </button>
-              <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                <Tooltip label="新建任务">
-                  <button
-                    type="button"
-                    aria-label={`在${g.title}下新建任务`}
-                    disabled={!source.capabilities.create}
-                    onClick={onCreate}
-                    className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-1-hover hover:text-my-secondary"
-                  >
-                    <Plus size={13} />
-                  </button>
-                </Tooltip>
+    <div className="flex h-full min-h-0 flex-col">
+      <div ref={containerRef} tabIndex={0} onKeyDown={onContainerKeyDown} className="my-scrollbar min-h-0 flex-1 overflow-y-auto outline-none">
+        {shown.map((g) => {
+          if (g.meta.kind === 'none') {
+            return (
+              <div key={g.key}>
+                {g.issues.map((i, li) => (
+                  <ListRow
+                    key={i.id}
+                    issue={i}
+                    ident={ident}
+                    focused={li === focusIdx}
+                    rowIdx={li}
+                    displayProps={displayProps}
+                    onOpenContextMenu={onOpenContextMenu}
+                  />
+                ))}
               </div>
-            </div>
-            <DisclosureGrid open={!isCollapsed} animated={g.issues.length <= 40}>
-              {g.issues.map((i, li) => {
-                const base = offsets.get(g.key) ?? 0
-                return <ListRow key={i.id} issue={i} ident={ident} focused={base + li === focusIdx} rowIdx={base + li} />
-              })}
-            </DisclosureGrid>
-          </section>
-        )
-      })}
+            )
+          }
+          const isCollapsed = collapsed.has(g.key)
+          return (
+            <section key={g.key}>
+              <div className="group flex h-9 items-center gap-1.5 border-b border-my-line px-3">
+                <button
+                  type="button"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => onToggleGroup(g.key)}
+                  className="flex min-w-0 items-center gap-1.5 rounded-my-base px-1 py-0.5 text-left transition-colors hover:bg-my-layer-1-hover"
+                >
+                  <ChevronRight
+                    size={12}
+                    className="my-disclosure-chevron text-my-icon-tertiary"
+                    data-open={!isCollapsed || undefined}
+                  />
+                  <GroupBadge meta={g.meta} />
+                  <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
+                  <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">{g.issues.length}</span>
+                </button>
+                <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <Tooltip label="新建任务">
+                    <button
+                      type="button"
+                      aria-label={`在${g.title}下新建任务`}
+                      disabled={!source.capabilities.create}
+                      onClick={onCreate}
+                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-1-hover hover:text-my-secondary"
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+              <DisclosureGrid open={!isCollapsed} animated={g.issues.length <= 40}>
+                {g.issues.map((i, li) => {
+                  const base = offsets.get(g.key) ?? 0
+                  return (
+                    <ListRow
+                      key={i.id}
+                      issue={i}
+                      ident={ident}
+                      focused={base + li === focusIdx}
+                      rowIdx={base + li}
+                      displayProps={displayProps}
+                      onOpenContextMenu={onOpenContextMenu}
+                    />
+                  )
+                })}
+              </DisclosureGrid>
+            </section>
+          )
+        })}
+      </div>
+      {hiddenByFiltersCount > 0 && (
+        <div className="my-hidden-by-filters-footer">
+          <span>
+            <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选条件隐藏
+          </span>
+          <Button size="sm" variant="ghost" onClick={onClearFilters}>
+            清除筛选 <X size={12} />
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
 
 /* ---------------- Board 布局 ---------------- */
 
-function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: string; draggable: boolean; onDrag(id: string | null): void }): JSX.Element {
+function BoardCard({
+  issue,
+  ident,
+  draggable,
+  onDrag,
+  displayProps,
+  onOpenContextMenu
+}: {
+  issue: Issue
+  ident: string
+  draggable: boolean
+  onDrag(id: string | null): void
+  displayProps: WorkItemDisplayProperties
+  onOpenContextMenu: (target: WorkItemContextTarget) => void
+}): JSX.Element {
   const source = useWorkItemsSource()
   const { data, openIssue } = useWorkItems()
   const state = data.states.find((s) => s.id === issue.stateId)
@@ -860,6 +1048,7 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
   const labels = issue.labelIds
     .map((id) => data.labels.find((l) => l.id === id))
     .filter((l): l is Label => Boolean(l))
+  const displayLabels = (labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 2)
   return (
     <div
       role="button"
@@ -873,6 +1062,10 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
       }}
       onDragEnd={() => onDrag(null)}
       onClick={() => openIssue(issue.id)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onOpenContextMenu({ issueId: issue.id, x: e.clientX, y: e.clientY })
+      }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return
         if (e.key === 'Enter' || e.key === ' ') {
@@ -884,23 +1077,29 @@ function BoardCard({ issue, ident, draggable, onDrag }: { issue: Issue; ident: s
       className={clsx('my-card shrink-0 p-2.5', draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')}
     >
       <div className="flex items-start gap-1.5">
-        <span className="mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-          <PriorityIcon priority={issue.priority} size={12} />
-        </span>
+        {displayProps.priority && (
+          <span className="mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+            <PriorityIcon priority={issue.priority} size={12} />
+          </span>
+        )}
         <span className="my-item-title line-clamp-2">{issue.name}</span>
       </div>
       {source.presentation?.renderBoardReview?.(issue)}
       <div className="mt-2 flex min-h-[18px] items-center gap-1.5">
-        <span className="shrink-0 font-mono text-my-2xs text-my-disabled">{issueIdentifier(source, issue, ident)}</span>
-        {(labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 2).map((lb) => (
+        {displayProps.id && (
+          <span className="shrink-0 font-mono text-my-2xs text-my-disabled">{issueIdentifier(source, issue, ident)}</span>
+        )}
+        {displayProps.labels && displayLabels.map((lb) => (
           <WorkItemLabel key={lb.id} label={lb} />
         ))}
         <SubProgressBadge done={sub.done} total={sub.total} />
-        <IssueVersions issue={issue} />
-        {issue.dueDate && state && <DueChip due={issue.dueDate} stateGroup={state.group} />}
-        <span className="ml-auto flex shrink-0 items-center">
-          <IssueAssignees issue={issue} size={18} />
-        </span>
+        {displayProps.cycle && <IssueVersions issue={issue} />}
+        {displayProps.due && issue.dueDate && state && <DueChip due={issue.dueDate} stateGroup={state.group} />}
+        {displayProps.assignee && (
+          <span className="ml-auto flex shrink-0 items-center">
+            <IssueAssignees issue={issue} size={18} />
+          </span>
+        )}
       </div>
     </div>
   )
@@ -916,7 +1115,12 @@ function BoardLayout({
   groupBy,
   onMoveToState,
   onMoveToCycle,
-  ident
+  ident,
+  displayProps,
+  groupTotals,
+  hiddenByFiltersCount,
+  onClearFilters,
+  onOpenContextMenu
 }: {
   groups: IssueGroup[]
   collapsed: Set<string>
@@ -928,6 +1132,11 @@ function BoardLayout({
   onMoveToState: (stateId: string, issueId: string) => void
   onMoveToCycle: (cycle: string, issueId: string) => void
   ident: string
+  displayProps: WorkItemDisplayProperties
+  groupTotals: Map<string, number>
+  hiddenByFiltersCount: number
+  onClearFilters: () => void
+  onOpenContextMenu: (target: WorkItemContextTarget) => void
 }): JSX.Element {
   const source = useWorkItemsSource()
   const [dragOver, setDragOver] = useState<string | null>(null)
@@ -963,7 +1172,23 @@ function BoardLayout({
 
   if (shown.every((g) => g.issues.length === 0) && pinnedEmpty.length === 0 && !showEmpty) {
     if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
-    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+    return (
+      <div className="flex h-full flex-col">
+        <div className="flex-1">
+          <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+        </div>
+        {hiddenByFiltersCount > 0 && (
+          <div className="my-hidden-by-filters-footer">
+            <span>
+              <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选条件隐藏
+            </span>
+            <Button size="sm" variant="ghost" onClick={onClearFilters}>
+              清除筛选 <X size={12} />
+            </Button>
+          </div>
+        )}
+      </div>
+    )
   }
 
   const handleDropTo = (g: IssueGroup, e: React.DragEvent): void => {
@@ -978,7 +1203,8 @@ function BoardLayout({
   }
 
   return (
-    <div className="my-scrollbar my-board-canvas">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="my-scrollbar my-board-canvas min-h-0 flex-1">
       {shown.map((g) => {
         const isCollapsed = collapsed.has(g.key)
         const ephemeral = isEphemeralDropTarget(g)
@@ -1078,6 +1304,8 @@ function BoardLayout({
                   ident={ident}
                   draggable={source.kind === 'native' || (groupBy === 'state' && canEditWorkItem(source, 'stateId', i.id))}
                   onDrag={setDragging}
+                  displayProps={displayProps}
+                  onOpenContextMenu={onOpenContextMenu}
                 />
               ))}
               {g.issues.length === 0 && (
@@ -1106,7 +1334,7 @@ function BoardLayout({
       {collapsedEmpty.length > 0 && (
         <div className="my-board-hidden-slot">
           <Dropdown
-            width={224}
+            width={236}
             align="left"
             trigger={({ toggle, open }) => (
               <button
@@ -1136,23 +1364,41 @@ function BoardLayout({
                 <DropdownDivider />
                 <DropdownHeader>单独展开空列</DropdownHeader>
                 <div className="my-scrollbar flex max-h-60 min-h-0 flex-col gap-0.5">
-                  {collapsedEmpty.map((g) => (
-                    <DropdownItem
-                      key={g.key}
-                      icon={<GroupBadge meta={g.meta} size={13} />}
-                      trailing={<span className="text-my-xs tabular-nums text-my-tertiary">0</span>}
-                      onClick={() => {
-                        pinEmptyColumn(g.key)
-                        if (collapsedEmpty.length === 1) close()
-                      }}
-                    >
-                      {g.title}
-                    </DropdownItem>
-                  ))}
+                  {collapsedEmpty.map((g) => {
+                    const total = groupTotals.get(g.key) ?? 0
+                    return (
+                      <DropdownItem
+                        key={g.key}
+                        icon={<GroupBadge meta={g.meta} size={13} />}
+                        trailing={
+                          <span className="text-my-xs tabular-nums text-my-tertiary">
+                            {total > 0 ? `0 / ${total}` : '0'}
+                          </span>
+                        }
+                        onClick={() => {
+                          pinEmptyColumn(g.key)
+                          if (collapsedEmpty.length === 1) close()
+                        }}
+                      >
+                        {g.title}
+                      </DropdownItem>
+                    )
+                  })}
                 </div>
               </>
             )}
           </Dropdown>
+        </div>
+      )}
+      </div>
+      {hiddenByFiltersCount > 0 && (
+        <div className="my-hidden-by-filters-footer">
+          <span>
+            看板中有 <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选隐藏
+          </span>
+          <Button size="sm" variant="ghost" onClick={onClearFilters}>
+            清除筛选 <X size={12} />
+          </Button>
         </div>
       )}
     </div>
@@ -1708,7 +1954,7 @@ function FacetFilterBody({
   )
 }
 
-/** 激活筛选条件胶囊条：仅在存在筛选条件时出现，支持一目了然查看与单点移除 */
+/** 激活筛选条件胶囊条：仅在存在筛选条件时出现，支持点击运算符在「是 / 排除」间一键反转与单点移除 */
 function ActiveFiltersBar({
   chips,
   onClearAll
@@ -1719,21 +1965,36 @@ function ActiveFiltersBar({
   if (chips.length === 0) return null
   return (
     <div className="my-active-filters-bar" aria-label="当前生效的筛选条件">
-      {chips.map((chip) => (
-        <span key={chip.key} className="my-filter-chip">
-          <span className="my-filter-chip-key">{chip.category}</span>
-          {chip.icon && <span className="inline-flex shrink-0 items-center">{chip.icon}</span>}
-          <span className="min-w-0 truncate">{chip.label}</span>
-          <button
-            type="button"
-            aria-label={`移除筛选：${chip.category} ${chip.label}`}
-            onClick={chip.onRemove}
-            className="my-filter-chip-remove"
-          >
-            <X size={11} />
-          </button>
-        </span>
-      ))}
+      {chips.map((chip) => {
+        const excluded = chip.operator === 'is_not'
+        return (
+          <span key={chip.key} className="my-filter-chip">
+            <span className="my-filter-chip-key">{chip.category}</span>
+            {chip.onToggleOperator && (
+              <button
+                type="button"
+                data-excluded={excluded || undefined}
+                title={excluded ? '当前为排除条件，点击切换为「是」' : '当前为匹配条件，点击切换为「排除」'}
+                aria-label={`切换筛选关系：${chip.category}，当前为${excluded ? '排除' : '是'}`}
+                onClick={chip.onToggleOperator}
+                className="my-filter-chip-op"
+              >
+                {excluded ? '排除' : '是'}
+              </button>
+            )}
+            {chip.icon && <span className="inline-flex shrink-0 items-center">{chip.icon}</span>}
+            <span className="min-w-0 truncate">{chip.label}</span>
+            <button
+              type="button"
+              aria-label={`移除筛选：${chip.category} ${chip.label}`}
+              onClick={chip.onRemove}
+              className="my-filter-chip-remove"
+            >
+              <X size={11} />
+            </button>
+          </span>
+        )
+      })}
       <Button size="sm" variant="ghost" className="ml-auto" onClick={onClearAll}>
         清除筛选
       </Button>
@@ -1765,39 +2026,46 @@ function DisplayToggleRow({
   )
 }
 
-/** 结构化显示设置浮层：按当前视图实际支持的能力呈现，移除与顶栏重复的布局列表 */
+/** 结构化显示设置浮层：按当前视图实际支持的能力呈现，支持单行字段裁剪与多标签紧凑叠放 */
 function DisplaySettingsBody({
   layout,
   groupBy,
   orderBy,
   display,
+  displayProps,
   groupOptions,
   defaultGroupBy,
   onGroupByChange,
   onOrderByChange,
   onDisplayChange,
+  onDisplayPropsChange,
   onReset
 }: {
   layout: WorkItemLayout
   groupBy: GroupBy
   orderBy: OrderBy
   display: { showEmptyGroups: boolean; showSubIssues: boolean }
+  displayProps: WorkItemDisplayProperties
   groupOptions: Array<{ value: GroupBy; label: string }>
   defaultGroupBy: GroupBy
   onGroupByChange: (value: GroupBy) => void
   onOrderByChange: (value: OrderBy) => void
   onDisplayChange: (patch: Partial<{ showEmptyGroups: boolean; showSubIssues: boolean }>) => void
+  onDisplayPropsChange: (patch: Partial<WorkItemDisplayProperties>) => void
   onReset: () => void
 }): JSX.Element {
   const supportsGrouping = layout === 'list' || layout === 'board'
   const supportsOrdering = layout === 'list' || layout === 'board' || layout === 'spreadsheet'
   const supportsEmptyToggle = supportsGrouping && groupBy !== 'none'
+  const supportsPropertyChips = layout === 'list' || layout === 'board'
   const emptyLabel = layout === 'board' ? '显示空列' : '显示空分组'
+  const hasCustomProps = DISPLAY_PROP_ITEMS.some((item) => !displayProps[item.key]) || displayProps.compactLabels
   const hasNonDefault =
     (supportsGrouping && groupBy !== defaultGroupBy) ||
     (supportsOrdering && orderBy !== 'priority') ||
     (supportsEmptyToggle && display.showEmptyGroups) ||
-    !display.showSubIssues
+    !display.showSubIssues ||
+    (supportsPropertyChips && hasCustomProps)
 
   return (
     <div className="my-display-popover">
@@ -1845,7 +2113,36 @@ function DisplaySettingsBody({
           checked={display.showSubIssues}
           onChange={(value) => onDisplayChange({ showSubIssues: value })}
         />
+        {layout === 'list' && (
+          <DisplayToggleRow
+            label="多标签紧凑叠放（悬停散开）"
+            checked={displayProps.compactLabels}
+            onChange={(value) => onDisplayPropsChange({ compactLabels: value })}
+          />
+        )}
       </div>
+      {supportsPropertyChips && (
+        <>
+          <DropdownDivider />
+          <div className="px-1.5 pt-0.5 text-my-2xs text-my-tertiary">显示字段</div>
+          <div className="my-display-props">
+            {DISPLAY_PROP_ITEMS.map((item) => {
+              const active = displayProps[item.key]
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onDisplayPropsChange({ [item.key]: !active })}
+                  className="my-prop-chip"
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
       {hasNonDefault && (
         <>
           <DropdownDivider />
@@ -1904,6 +2201,18 @@ function WorkItemsPageInner(): JSX.Element {
   const { data, layout, groupBy, orderBy, filters, display, workItemsView, workItemsTab: tab, setWorkItemsTab: setTab } = store
   const project = data.projects[0]
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set<string>())
+  const [displayProps, setDisplayProps] = useState<WorkItemDisplayProperties>(() => loadDisplayProps())
+  const [insightsOpen, setInsightsOpen] = useState(false)
+  const [contextTarget, setContextTarget] = useState<WorkItemContextTarget | null>(null)
+  const hostRef = useRef<HTMLDivElement | null>(null)
+
+  const updateDisplayProps = (patch: Partial<WorkItemDisplayProperties>): void => {
+    setDisplayProps((prev) => {
+      const next = { ...prev, ...patch }
+      saveDisplayProps(next)
+      return next
+    })
+  }
 
   const toggleGroup = (key: string): void => {
     setCollapsed((prev) => {
@@ -1916,27 +2225,46 @@ function WorkItemsPageInner(): JSX.Element {
 
   const stateOf = (stateId: string): WorkItemState | undefined => data.states.find((s) => s.id === stateId)
 
-  // 数据管线：项目 → store 筛选 → 子工作项显示开关 → 页签
+  // 数据管线：项目 → store 筛选（支持正向匹配与反向排除） → 子工作项显示开关 → 页签
   const projectId = source.projectId === undefined ? project?.id : source.projectId
   const projectIssues = projectId === null ? data.issues : data.issues.filter((i) => i.projectId === projectId)
+  const ex = filters.excluded ?? {}
   const filtered = projectIssues.filter((issue) => {
-    if (filters.priority.length && !filters.priority.includes(issue.priority)) return false
+    if (filters.priority.length) {
+      const hit = filters.priority.includes(issue.priority)
+      if (ex.priority ? hit : !hit) return false
+    }
     const state = stateOf(issue.stateId)
-    if (filters.stateGroup.length && state && !filters.stateGroup.includes(state.group)) return false
-    if (filters.assigneeIds.length && !issueAssigneeIds(source, issue).some((id) => filters.assigneeIds.includes(id))) return false
-    if (filters.labelIds.length && (source.kind === 'native'
-      ? !issue.labelIds.some((id) => filters.labelIds.includes(id))
-      : !filters.labelIds.every((id) => issue.labelIds.includes(id)))) return false
+    if (filters.stateGroup.length && state) {
+      const hit = filters.stateGroup.includes(state.group)
+      if (ex.stateGroup ? hit : !hit) return false
+    }
+    if (filters.assigneeIds.length) {
+      const hit = issueAssigneeIds(source, issue).some((id) => filters.assigneeIds.includes(id))
+      if (ex.assigneeIds ? hit : !hit) return false
+    }
+    if (filters.labelIds.length) {
+      const hit = source.kind === 'native' || ex.labelIds
+        ? issue.labelIds.some((id) => filters.labelIds.includes(id))
+        : filters.labelIds.every((id) => issue.labelIds.includes(id))
+      if (ex.labelIds ? hit : !hit) return false
+    }
     return true
   })
-  const visible = display.showSubIssues ? filtered : filtered.filter((i) => i.parentId === null)
-  const tabbed = visible.filter((i) => {
+  const matchesCurrentTab = (i: Issue): boolean => {
     if (source.presentation?.matchesTab) return source.presentation.matchesTab(i, tab)
     if (tab === 'all') return true
     const g = stateOf(i.stateId)?.group
     if (tab === 'active') return g === 'unstarted' || g === 'started'
     return g === 'backlog'
-  })
+  }
+  const visible = display.showSubIssues ? filtered : filtered.filter((i) => i.parentId === null)
+  const tabbed = visible.filter(matchesCurrentTab)
+  const unfilteredBase = source.presentation?.unfilteredIssues ?? projectIssues
+  const unfilteredVisible = display.showSubIssues ? unfilteredBase : unfilteredBase.filter((i) => i.parentId === null)
+  const unfilteredTabbed = unfilteredVisible.filter(matchesCurrentTab)
+  const unfilteredGroups = buildGroups([...unfilteredTabbed], groupBy, orderBy, data.states, data.members, data.labels, source)
+  const groupTotals = new Map<string, number>(unfilteredGroups.map((g) => [g.key, g.issues.length]))
   const countIn = (predicate: (g: StateGroup | undefined) => boolean): number =>
     visible.filter((i) => predicate(stateOf(i.stateId)?.group)).length
   const tabs: Array<{ id: IssueTab; label: string; count?: number }> = source.presentation?.tabs?.map((item) => ({
@@ -1961,6 +2289,7 @@ function WorkItemsPageInner(): JSX.Element {
 
   const groups = buildGroups(tabbed, groupBy, orderBy, data.states, data.members, data.labels, source)
   const filterCount = filters.priority.length + filters.stateGroup.length + filters.assigneeIds.length + filters.labelIds.length + (source.presentation?.additionalFilterCount ?? 0)
+  const hiddenByFiltersCount = filterCount > 0 ? Math.max(0, unfilteredTabbed.length - tabbed.length) : 0
   const ident = (project?.id ?? '').replace(/^p-/, '').slice(0, 3).toUpperCase()
 
   // 周期概览条：本周有任务显示进度与完成分布；空周给出「一键排入本周」引导
@@ -2106,6 +2435,8 @@ function WorkItemsPageInner(): JSX.Element {
         category: '状态',
         label: STATE_GROUP_LABELS[g],
         icon: <StateGroupIcon stateGroup={g} size={12} />,
+        operator: ex.stateGroup ? 'is_not' : 'is',
+        onToggleOperator: store.toggleFilterExclude ? () => store.toggleFilterExclude?.('stateGroup') : undefined,
         onRemove: () => store.toggleFilter('stateGroup', g)
       })
     }
@@ -2116,6 +2447,8 @@ function WorkItemsPageInner(): JSX.Element {
       category: '优先级',
       label: PRIORITY_LABELS[pr],
       icon: <PriorityIcon priority={pr} size={12} />,
+      operator: ex.priority ? 'is_not' : 'is',
+      onToggleOperator: store.toggleFilterExclude ? () => store.toggleFilterExclude?.('priority') : undefined,
       onRemove: () => store.toggleFilter('priority', pr)
     })
   }
@@ -2127,6 +2460,8 @@ function WorkItemsPageInner(): JSX.Element {
       category: '负责人',
       label: member.name,
       icon: <Avatar name={member.name} color={member.avatarColor} size={14} />,
+      operator: ex.assigneeIds ? 'is_not' : 'is',
+      onToggleOperator: store.toggleFilterExclude ? () => store.toggleFilterExclude?.('assigneeIds') : undefined,
       onRemove: () => store.toggleFilter('assigneeIds', id)
     })
   }
@@ -2138,6 +2473,8 @@ function WorkItemsPageInner(): JSX.Element {
       category: '标签',
       label: label.name,
       icon: <LabelDot label={label} />,
+      operator: ex.labelIds ? 'is_not' : 'is',
+      onToggleOperator: store.toggleFilterExclude ? () => store.toggleFilterExclude?.('labelIds') : undefined,
       onRemove: () => store.toggleFilter('labelIds', id)
     })
   }
@@ -2151,6 +2488,18 @@ function WorkItemsPageInner(): JSX.Element {
   const defaultGroupBy: GroupBy = workItemsView === 'iterations' ? 'cycle' : 'state'
   const sortedTabbed = sortIssues(tabbed, orderBy)
 
+  const handleNativeStatusAction = (issueId: string, stateId: string): void => {
+    const flow = stateWorkflow(issueId, stateId)
+    const target = data.states.find((s) => s.id === stateId)?.name ?? stateId
+    if (flow.command) {
+      void navigator.clipboard.writeText(flow.command)
+        .then(() => useApp.getState().pushToast({ kind: 'success', title: `已复制「${target}」的工作流命令`, body: flow.command }))
+        .catch(() => undefined)
+    } else {
+      useApp.getState().pushToast({ kind: 'info', title: `「${target}」无受控命令`, body: `${flow.hint}；状态由 Trellis 工作流管理` })
+    }
+  }
+
   let body: JSX.Element
   if (layout === 'list') {
     body = (
@@ -2161,6 +2510,10 @@ function WorkItemsPageInner(): JSX.Element {
         onCreate={() => store.setCreateIssueOpen(true)}
         showEmpty={display.showEmptyGroups}
         ident={ident}
+        displayProps={displayProps}
+        hiddenByFiltersCount={hiddenByFiltersCount}
+        onClearFilters={() => store.clearFilters()}
+        onOpenContextMenu={setContextTarget}
       />
     )
   } else if (layout === 'board') {
@@ -2174,6 +2527,11 @@ function WorkItemsPageInner(): JSX.Element {
         onShowAllEmpty={() => store.setDisplay({ showEmptyGroups: true })}
         groupBy={groupBy}
         ident={ident}
+        displayProps={displayProps}
+        groupTotals={groupTotals}
+        hiddenByFiltersCount={hiddenByFiltersCount}
+        onClearFilters={() => store.clearFilters()}
+        onOpenContextMenu={setContextTarget}
         onMoveToState={(stateId, issueId) => {
           if (source.kind !== 'native') {
             void store.updateIssue(issueId, { stateId })
@@ -2181,15 +2539,7 @@ function WorkItemsPageInner(): JSX.Element {
           }
           // 拖到目标状态列 = 提供该状态的工作流入口（复制受控命令）；
           // 不再伪装本地改状态——落盘白名单会静默回退（F01）。
-          const flow = stateWorkflow(issueId, stateId)
-          const target = data.states.find((s) => s.id === stateId)?.name ?? stateId
-          if (flow.command) {
-            void navigator.clipboard.writeText(flow.command)
-              .then(() => useApp.getState().pushToast({ kind: 'success', title: `已复制「${target}」的工作流命令`, body: flow.command }))
-              .catch(() => undefined)
-          } else {
-            useApp.getState().pushToast({ kind: 'info', title: `「${target}」无受控命令`, body: `${flow.hint}；状态由 Trellis 工作流管理` })
-          }
+          handleNativeStatusAction(issueId, stateId)
         }}
         onMoveToCycle={(cycle, issueId) => void store.updateIssue(issueId, { cycle: cycle || null })}
       />
@@ -2312,9 +2662,21 @@ function WorkItemsPageInner(): JSX.Element {
               )}
             </Dropdown>
           )}
-          {/* 结构化显示设置浮层：按当前布局能力展示真实生效的分组/排序/开关 */}
+          {/* 洞察侧栏开关：支持右侧图表/表行点击联动筛选，详情抽屉展开时自动让位 */}
+          <Tooltip label={insightsOpen ? '收起洞察面板' : '打开实时洞察面板（点击统计行即筛选）'} side="bottom">
+            <Button
+              variant={insightsOpen && !source.presentation?.detailOpen ? 'surface' : 'ghost'}
+              size="sm"
+              aria-expanded={insightsOpen && !source.presentation?.detailOpen}
+              onClick={() => setInsightsOpen((prev) => !prev)}
+            >
+              <BarChart3 size={13} />
+              洞察
+            </Button>
+          </Tooltip>
+          {/* 结构化显示设置浮层：按当前布局能力展示真实生效的分组/排序/开关与字段裁剪 */}
           <Dropdown
-            width={268}
+            width={276}
             align="right"
             trigger={({ toggle, open }) => (
               <Button variant="ghost" size="sm" aria-expanded={open} onClick={toggle}>
@@ -2329,15 +2691,19 @@ function WorkItemsPageInner(): JSX.Element {
                 groupBy={groupBy}
                 orderBy={orderBy}
                 display={display}
+                displayProps={displayProps}
                 groupOptions={groupOptions}
                 defaultGroupBy={defaultGroupBy}
                 onGroupByChange={(value) => store.setGroupBy(value)}
                 onOrderByChange={(value) => store.setOrderBy(value)}
                 onDisplayChange={(patch) => store.setDisplay(patch)}
+                onDisplayPropsChange={updateDisplayProps}
                 onReset={() => {
                   store.setGroupBy(defaultGroupBy)
                   store.setOrderBy('priority')
                   store.setDisplay({ showEmptyGroups: false, showSubIssues: true })
+                  setDisplayProps(DEFAULT_DISPLAY_PROPS)
+                  saveDisplayProps(DEFAULT_DISPLAY_PROPS)
                 }}
               />
             )}
@@ -2358,8 +2724,28 @@ function WorkItemsPageInner(): JSX.Element {
       {source.presentation?.subHeader}
       <ActiveFiltersBar chips={activeFilterChips} onClearAll={() => store.clearFilters()} />
       {cycleOverview}
-      {/* 布局主体：大布局视图切换使用 125ms 零位移轻叠化，筛选/页签保持零延迟直出 */}
-      <div key={layout} className="my-subview-stage flex min-h-0 flex-1 flex-col bg-my-surface-1">{body}</div>
+      {/* 布局主体 + 可收起右侧洞察推拉门 */}
+      <div
+        ref={hostRef}
+        className="my-workitems-split"
+        data-insights-open={insightsOpen && !source.presentation?.detailOpen ? 'true' : undefined}
+      >
+        <div key={layout} className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">{body}</div>
+        <WorkItemsInsightsPanel
+          open={insightsOpen && !source.presentation?.detailOpen}
+          baseIssues={unfilteredTabbed}
+          matchedCount={tabbed.length}
+          hasFilters={filterCount > 0}
+          onClose={() => setInsightsOpen(false)}
+        />
+      </div>
+      <WorkItemContextMenu
+        target={contextTarget}
+        ident={ident}
+        anchorElement={hostRef.current}
+        onClose={() => setContextTarget(null)}
+        onNativeStatusAction={handleNativeStatusAction}
+      />
     </PageLayout>
   )
 }

@@ -25,8 +25,18 @@ export type CruxModule =
   | 'agents' | 'skills' | 'crews' | 'automations' | 'views' | 'all-agents' | 'my-tasks'
   | 'task-types' | 'task-statuses' | 'task-labels'
 
+export type CruxTaskFilterExcludeKey =
+  | 'statusIds'
+  | 'priorities'
+  | 'assigneeIds'
+  | 'labelIds'
+  | 'typeIds'
+  | 'iterationId'
+  | 'projectId'
+
 export interface CruxTaskFilterState extends CruxViewFilter {
   keyword?: string
+  excluded?: Partial<Record<CruxTaskFilterExcludeKey, boolean>>
 }
 
 interface CruxState {
@@ -301,17 +311,41 @@ export function visibleLabels(snapshot: CruxSnapshot, spaceId: CruxID | null) {
 }
 
 export function applyTaskFilter(tasks: CruxTask[], snapshot: CruxSnapshot, filter: CruxTaskFilterState): CruxTask[] {
+  const ex = filter.excluded ?? {}
   return tasks.filter((task) => {
     if (filter.keyword && !`${task.id} ${task.title}`.toLowerCase().includes(filter.keyword.toLowerCase())) return false
-    if (filter.typeIds?.length && (!task.typeId || !filter.typeIds.includes(task.typeId))) return false
-    if (filter.statusIds?.length && !filter.statusIds.includes(task.statusId)) return false
+    if (filter.typeIds?.length) {
+      const hit = Boolean(task.typeId && filter.typeIds.includes(task.typeId))
+      if (ex.typeIds ? hit : !hit) return false
+    }
+    if (filter.statusIds?.length) {
+      const hit = filter.statusIds.includes(task.statusId)
+      if (ex.statusIds ? hit : !hit) return false
+    }
     const labelIds = filter.labelIds ?? []
     const assigneeIds = filter.assigneeIds ?? []
-    if (labelIds.length && !labelIds.every((id) => task.labelIds.includes(id))) return false
-    if (assigneeIds.length && !task.assigneeIds.some((id) => assigneeIds.includes(id))) return false
-    if (filter.priorities?.length && !filter.priorities.includes(task.priority)) return false
-    if (filter.iterationId && !task.iterationIds.includes(filter.iterationId)) return false
-    if (filter.projectId && task.projectId !== filter.projectId) return false
+    if (labelIds.length) {
+      const hit = ex.labelIds
+        ? labelIds.some((id) => task.labelIds.includes(id))
+        : labelIds.every((id) => task.labelIds.includes(id))
+      if (ex.labelIds ? hit : !hit) return false
+    }
+    if (assigneeIds.length) {
+      const hit = task.assigneeIds.some((id) => assigneeIds.includes(id))
+      if (ex.assigneeIds ? hit : !hit) return false
+    }
+    if (filter.priorities?.length) {
+      const hit = filter.priorities.includes(task.priority)
+      if (ex.priorities ? hit : !hit) return false
+    }
+    if (filter.iterationId) {
+      const hit = task.iterationIds.includes(filter.iterationId)
+      if (ex.iterationId ? hit : !hit) return false
+    }
+    if (filter.projectId) {
+      const hit = task.projectId === filter.projectId
+      if (ex.projectId ? hit : !hit) return false
+    }
     return true
   })
 }
