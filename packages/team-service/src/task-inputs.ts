@@ -5,13 +5,14 @@ import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { z } from 'zod'
 import type { CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
 import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '../../../src/shared/crux-schema'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { GovernanceVersion } from '../../../src/shared/team-governance'
 import type { TaskMaterialInputReference } from '../../../src/shared/task-material-inputs'
 import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskMaterialMetadataSchema, teamTaskMaterialScopeSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialMetadata, type TeamTaskMaterialVersion } from '../../../src/shared/team-task-materials'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import {
-  taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
+  taskInputBundleDigestText, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
   type TaskInputBundle, type TaskInputCandidates, type TaskInputCommand, type TaskInputRead, type TaskInputReceipt
 } from '../../../src/shared/team-task-inputs'
 import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
@@ -19,11 +20,6 @@ import type { StoreActor, StorePrincipal } from './store-types'
 
 type Context = GovernanceContext & { task: CruxTask }
 export type TaskContentRule = { version: GovernanceVersion; text: string }
-const canonical = (value: unknown): string => {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
-  if (value !== null && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}'
-  return JSON.stringify(value)
-}
 function conflicts(rule: GovernanceVersion, other: GovernanceVersion): boolean {
   const a = rule.settings, b = other.settings
   return a.kind === 'rule' && b.kind === 'rule' && a.obligation === 'required' && b.obligation === 'required' && !!a.conflictKey && a.conflictKey === b.conflictKey && a.priority === b.priority && rule.packageId !== other.packageId && rule.bodyDigest !== other.bodyDigest
@@ -189,14 +185,13 @@ export class TeamTaskInputs {
     const row = this.host.get('SELECT recordJson FROM task_input_bundles WHERE bundleId=? AND projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=?', bundleId, ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt)
     if (!row) governanceFail('TASK_INPUT_UNAVAILABLE', 'Original input revision is unavailable', 404)
     const bundle = governanceStored(taskInputBundleSchema, row.recordJson)
-    const { digest, ...content } = bundle
-    if (governanceHash(canonical(content)) !== digest) governanceFail('CORRUPT_STORE', 'Input bundle digest failed verification', 503)
+    if (governanceHash(taskInputBundleDigestText(bundle)) !== bundle.digest) governanceFail('CORRUPT_STORE', 'Input bundle digest failed verification', 503)
     for (const ref of bundle.documents) {
-      if (canonical(this.document(ctx, ref.documentId, ref.versionId)) !== canonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed document reference changed', 503)
+      if (taskInputCanonical(this.document(ctx, ref.documentId, ref.versionId)) !== taskInputCanonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed document reference changed', 503)
     }
     for (const ref of [...bundle.rules, ...(bundle.template ? [bundle.template] : [])]) {
       const version = this.governance.version(ctx, ref.packageId, ref.versionId, true)
-      if (canonical(version) !== canonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed governance reference changed', 503)
+      if (taskInputCanonical(version) !== taskInputCanonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed governance reference changed', 503)
       this.governance.text(version)
     }
     return bundle
@@ -221,7 +216,7 @@ export class TeamTaskInputs {
         status = 'requires-adoption'; blockers.push('任务尚未明确采纳必需资料，请比较并确认固定输入。')
       } else {
         const fixed = fixedPostInput(ctx.task)
-        const summary = { title: fixed?.title ?? ctx.task.title, description: fixed?.description ?? effectiveTaskDescription(ctx.task) }, bytes = Buffer.from(canonical(summary), 'utf8')
+        const summary = { title: fixed?.title ?? ctx.task.title, description: fixed?.description ?? effectiveTaskDescription(ctx.task) }, bytes = Buffer.from(taskInputCanonical(summary), 'utf8')
         legacySummary = { ...summary, bodyDigest: governanceHash(bytes), byteLength: bytes.length, workspaceRevision: ctx.workspaceRevision }
       }
     }
@@ -248,7 +243,7 @@ export class TeamTaskInputs {
     const ctx = this.context(principal, { projectId, taskId: beforeTask.id }, scope, true)
     if (ctx.task.updatedAt !== beforeTask.updatedAt || ctx.task.workflow?.stage !== beforeTask.workflow?.stage) governanceFail('TASK_INPUT_SCOPE_CONFLICT', 'Transition source no longer matches the persisted task')
     const read = this.read(principal, { projectId, taskId: beforeTask.id, query: scope })
-    if (input.expectedInputs && canonical(input.expectedInputs) !== canonical(taskInputTransitionFence(read))) governanceFail('TASK_INPUT_REVISION_CONFLICT', '任务采用的材料、流程或职责已变化，请核对原任务后重新交接。')
+    if (input.expectedInputs && taskInputCanonical(input.expectedInputs) !== taskInputCanonical(taskInputTransitionFence(read))) governanceFail('TASK_INPUT_REVISION_CONFLICT', '任务采用的材料、流程或职责已变化，请核对原任务后重新交接。')
     if (read.admission.status !== 'ready') governanceFail('TASK_INPUT_TRANSITION_BLOCKED', read.admission.blockers.join(' ') || 'Required fixed inputs have not been adopted')
     const bundle = read.current, settings = bundle?.template?.settings
     if (bundle && input.action === 'submit_test') {
@@ -374,7 +369,7 @@ export class TeamTaskInputs {
       for (const rule of rules) if (rules.some(other => conflicts(rule, other))) governanceFail('TASK_INPUT_RULE_CONFLICT', 'Selected required rules conflict at the same priority')
       if (!documents.length && !rules.length && !template) governanceFail('TASK_INPUT_SELECTION_EMPTY', 'Select a fixed input before adopting; a task with no required materials may use its formal task summary')
       const content = { ...this.host.identity(), ...this.scope(ctx), bundleId: randomUUID(), revision, documents, rules, template, adoptedBy: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, adoptedAt: Date.now() }
-      digest = governanceHash(canonical(content)); bundleId = content.bundleId
+      digest = governanceHash(taskInputCanonical(content)); bundleId = content.bundleId
       const bundle = taskInputBundleSchema.parse({ ...content, digest })
       this.host.run('INSERT INTO task_input_bundles(bundleId,projectId,taskId,spaceId,taskCreatedAt,revision,recordJson) VALUES(?,?,?,?,?,?,?)', bundleId, ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt, revision, JSON.stringify(bundle))
       this.setHead(ctx, revision, bundleId)
