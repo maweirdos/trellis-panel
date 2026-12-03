@@ -2,8 +2,10 @@ import type { ContentBlock, RequestPermissionRequest } from '@agentclientprotoco
 import type { AcpAgentConfig, AcpSessionRecord } from '../../../../shared/types'
 import type { ConversationRuntime, ConversationRuntimePermissionRequest } from '../../pi/runtime-port'
 import type { KnowledgeMcpConnection } from '../../knowledge-mcp'
-import { AcpV2FileStore, AcpV2RuntimeOwner, normalizeSessionConfigOption, type AcpV2PromptContent, type AcpV2RuntimeHandle, type AcpV2Turn } from '.'
-import type { AcpV2RuntimeOptions } from './runtime'
+import { normalizeSessionConfigOption } from './normalize'
+import { AcpV2FileStore } from './persistence'
+import { AcpV2RuntimeOwner, type AcpV2RuntimeOptions } from './runtime'
+import type { AcpV2PromptContent, AcpV2RuntimeHandle, AcpV2Turn } from './types'
 
 type LegacyPermissionDecision = { outcome: 'selected'; optionId: string } | { outcome: 'cancel' }
 type LegacyToolKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'think' | 'switch_mode' | 'other'
