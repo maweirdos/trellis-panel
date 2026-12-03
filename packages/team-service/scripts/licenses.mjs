@@ -27,6 +27,7 @@ while (queue.length) {
   queue.push(...Object.keys(metadata.dependencies ?? {}).map((dependency) => ({ name: dependency, from: directory })))
 }
 records.sort((a, b) => (a.name + '@' + a.version).localeCompare(b.name + '@' + b.version))
-writeFileSync('THIRD-PARTY-LICENSES.txt', ['Trellis team-service production dependency notices', 'Installed versions from package-lock.json; native Node runtime has its own license.', '', ...records.flatMap((record) => [`=== ${record.name}@${record.version} (${record.license}) ===`, ...record.notices.map((notice) => notice.text), ''])].join('\n'))
+const summary = ['Trellis team-service production dependency notices', 'Installed versions from package-lock.json; native Node runtime has its own license.', '', ...records.flatMap((record) => [`=== ${record.name}@${record.version} (${record.license}) ===`, ...record.notices.map((notice) => notice.text), ''])].join('\n')
+writeFileSync('THIRD-PARTY-LICENSES.txt', summary.replaceAll('\r\n', '\n'))
 writeFileSync('dependency-notices.json', JSON.stringify(records.map(({ notices, ...record }) => ({ ...record, files: notices.map(({ file }) => file) })), null, 2) + '\n')
 console.log(`Retained ${records.length} installed production dependency notices`)

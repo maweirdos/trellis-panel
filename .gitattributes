@@ -18,3 +18,6 @@ packages/team-web/public/favicon.svg text eol=lf
 # Web notices are copied verbatim; dependency-notices.json hashes the original bytes.
 packages/team-web/licenses/** -text -whitespace
 packages/team-web/THIRD-PARTY-LICENSES.txt -text -whitespace
+packages/team-web/dependency-notices.json text eol=lf
+packages/team-service/dependency-notices.json text eol=lf
+packages/team-service/THIRD-PARTY-LICENSES.txt text eol=lf
