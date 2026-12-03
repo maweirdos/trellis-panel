@@ -335,7 +335,7 @@
   .collab-task-stage-chip { transition: none; }
 }
 
-/* HiFox 组织切换头、状态指示点与收件箱双栏布局 */
+/* 组织切换头、状态指示点与收件箱双栏布局 */
 .collab-org-trigger {
   display: flex;
   width: 100%;
@@ -1200,7 +1200,7 @@ button.collab-agent-meta-item:active {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--my-focus-ring) 18%, transparent);
 }
 
-/* HiFox 分组 Runtime 选择器触发按钮（展开面板项统一复用全局 .my-menu-item） */
+/* 分组 Runtime 选择器触发按钮（展开面板项统一复用全局 .my-menu-item） */
 .collab-runtime-trigger {
   display: inline-flex;
   min-width: 0;
@@ -1367,4 +1367,18 @@ button.collab-agent-meta-item:active {
     transition: none !important;
     transform: none !important;
   }
+}
+
+
+/* Dynamic sidebar dot badge (prefers subtle low-noise indicator) */
+.my-root .collab-badge-dot {
+  display: inline-block;
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  flex-shrink: 0;
+  border-radius: var(--my-radius-round);
+  background: var(--my-txt-icon-tertiary);
+}
+.my-root .collab-badge-dot[data-tone='info'] {
+  background: var(--my-txt-info-primary);
 }

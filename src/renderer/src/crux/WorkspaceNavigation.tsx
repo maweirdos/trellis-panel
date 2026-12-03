@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ChevronRight, MoreHorizontal, Plus, ShoppingBag, Sparkles, Star, Users2
+  ChevronRight, MoreHorizontal, Plus, ShoppingBag, SlidersHorizontal, Sparkles, Star, Users2
 } from 'lucide-react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal } from '../my/ui'
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
 import { useCollaborationPlatform } from './collaboration-platform-store'
+import { CustomizeSidebarModal } from './CustomizeSidebarModal'
 import { GetStartedWidget } from './GetStartedWidget'
 import { FlowIcon } from './icons'
 import { identityTone } from './identity-tone'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
+import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from './sidebar-preferences'
 import { isTriagePending, useCrux, type CruxModule } from './store'
 import type { SpaceInboxSummary } from './inbox-model'
 import { AGENT_PRESENCE_META, computeAgentPresence, isActiveRunStatus, useTaskRuns } from './task-run-store'
@@ -35,9 +37,14 @@ export function WorkspaceNavigation({
   const [showAllChats, setShowAllChats] = useState(false)
   const [mySpacesOpen, setMySpacesOpen] = useState(true)
   const [taskMoreOpen, setTaskMoreOpen] = useState<Record<string, boolean>>({})
+  const [globalMoreOpen, setGlobalMoreOpen] = useState(false)
+  const [customizeOpen, setCustomizeOpen] = useState(false)
   const [orgOpen, setOrgOpen] = useState(false)
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false)
   const orgSectionRef = useRef<HTMLElement | null>(null)
+  const sidebarBadgeStyle = useSidebarPrefs((s) => s.badgeStyle)
+  const sidebarGlobalOrder = useSidebarPrefs((s) => s.globalOrder)
+  const sidebarVisibility = useSidebarPrefs((s) => s.visibility)
 
   useEffect(() => {
     if (currentSpaceId) setExpandedSpaceId(currentSpaceId)
@@ -101,97 +108,184 @@ export function WorkspaceNavigation({
     else setModule(target)
   }
 
+  const renderNavBadge = (count: number, tone: 'info' | 'neutral'): JSX.Element | null => {
+    if (count <= 0) return null
+    if (sidebarBadgeStyle === 'dot') {
+      return (
+        <span
+          className="collab-badge-dot"
+          data-tone={tone}
+          title={`${count} 条待处理`}
+          aria-label={`${count} 条待处理`}
+        />
+      )
+    }
+    if (tone === 'info') {
+      return (
+        <span className="collab-stat rounded-full bg-my-info-subtle px-1.5 py-0.5 text-my-2xs font-medium text-my-info-text">
+          {count > 99 ? '99+' : count}
+        </span>
+      )
+    }
+    return <span className="collab-stat text-my-2xs text-my-tertiary">{count > 99 ? '99+' : count}</span>
+  }
+
+  const globalNavEntries: Record<GlobalNavKey, {
+    label: string
+    icon: JSX.Element
+    selected: boolean
+    badgeCount: number
+    onClick: () => void
+  }> = {
+    inbox: {
+      label: '收件箱',
+      icon: <FlowIcon name="inbox" size={17} />,
+      selected: module === 'inbox',
+      badgeCount: unread,
+      onClick: () => setModule('inbox')
+    },
+    'my-tasks': {
+      label: '我的任务',
+      icon: <FlowIcon name="tasks" size={17} />,
+      selected: module === 'my-tasks',
+      badgeCount: 0,
+      onClick: () => setModule('my-tasks')
+    },
+    chat: {
+      label: '小助手',
+      icon: <Sparkles size={17} className="shrink-0" aria-hidden="true" />,
+      selected: module === 'chat' && !activeChatAgentId,
+      badgeCount: 0,
+      onClick: () => useAgentChatBridge.getState().startAgentChat(null)
+    },
+    'all-agents': {
+      label: '全部 Agent',
+      icon: <FlowIcon name="agents" size={17} />,
+      selected: module === 'all-agents',
+      badgeCount: 0,
+      onClick: () => setModule('all-agents')
+    },
+    marketplace: {
+      label: '市场',
+      icon: <ShoppingBag size={16} className="shrink-0" aria-hidden="true" />,
+      selected: module === 'marketplace',
+      badgeCount: 0,
+      onClick: () => setModule('marketplace')
+    }
+  }
+
+  const orderedGlobalKeys = resolveGlobalNavOrder(sidebarGlobalOrder)
+  const visibleGlobalKeys = orderedGlobalKeys.filter((key) =>
+    isSidebarItemVisible(sidebarVisibility[key] ?? 'always', globalNavEntries[key].badgeCount)
+  )
+  const foldedGlobalKeys = orderedGlobalKeys.filter((key) => !visibleGlobalKeys.includes(key))
+  const globalMoreExpanded = globalMoreOpen || foldedGlobalKeys.some((key) => globalNavEntries[key].selected)
+
   return <>
     <div className="flex h-my-header shrink-0 items-center justify-between px-3">
       <h1 className="text-my-md font-medium text-my-primary">首页</h1>
-      <Dropdown
-        align="right"
-        width={184}
-        trigger={({ toggle, open }) => (
-          <button
-            type="button"
-            aria-label="新建任务或对话"
-            aria-expanded={open}
-            onClick={toggle}
-            className="my-icon-control text-my-icon-secondary hover:text-my-primary"
-          >
-            <Plus size={15} strokeWidth={1.75} />
-          </button>
-        )}
-      >
-        {(close) => (
-          <>
-            <DropdownItem disabled={!activeSpace} onClick={() => { close(); if (activeSpace) beginCreateTask({ spaceId: activeSpace.id }) }}>
-              <span className="flex-1">新建任务</span>
-              <kbd className="my-kbd">C</kbd>
-            </DropdownItem>
-            <DropdownItem onClick={() => { close(); useAgentChatBridge.getState().startAgentChat(null) }}>
-              新建 Agent 对话
-            </DropdownItem>
-            <DropdownDivider />
-            <DropdownItem onClick={() => { close(); setModule('all-agents') }}>创建 Agent</DropdownItem>
-            <DropdownItem onClick={() => { close(); setModule('all-agents') }}>创建小队</DropdownItem>
-            {workspaceContext.canManage && workspaceContext.state !== 'access-revoked' && (
-              <DropdownItem onClick={() => { close(); setCreateSpaceOpen(true) }}>新建空间</DropdownItem>
-            )}
-            <DropdownItem onClick={() => { close(); setModule('members') }}>邀请成员</DropdownItem>
-          </>
-        )}
-      </Dropdown>
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          aria-label="自定义侧栏"
+          title="自定义侧栏"
+          onClick={() => setCustomizeOpen(true)}
+          className="my-icon-control text-my-icon-tertiary hover:text-my-primary"
+        >
+          <SlidersHorizontal size={14} strokeWidth={1.75} />
+        </button>
+        <Dropdown
+          align="right"
+          width={184}
+          trigger={({ toggle, open }) => (
+            <button
+              type="button"
+              aria-label="新建任务或对话"
+              aria-expanded={open}
+              onClick={toggle}
+              className="my-icon-control text-my-icon-secondary hover:text-my-primary"
+            >
+              <Plus size={15} strokeWidth={1.75} />
+            </button>
+          )}
+        >
+          {(close) => (
+            <>
+              <DropdownItem disabled={!activeSpace} onClick={() => { close(); if (activeSpace) beginCreateTask({ spaceId: activeSpace.id }) }}>
+                <span className="flex-1">新建任务</span>
+                <kbd className="my-kbd">C</kbd>
+              </DropdownItem>
+              <DropdownItem onClick={() => { close(); useAgentChatBridge.getState().startAgentChat(null) }}>
+                新建 Agent 对话
+              </DropdownItem>
+              <DropdownDivider />
+              <DropdownItem onClick={() => { close(); setModule('all-agents') }}>创建 Agent</DropdownItem>
+              <DropdownItem onClick={() => { close(); setModule('all-agents') }}>创建小队</DropdownItem>
+              {workspaceContext.canManage && workspaceContext.state !== 'access-revoked' && (
+                <DropdownItem onClick={() => { close(); setCreateSpaceOpen(true) }}>新建空间</DropdownItem>
+              )}
+              <DropdownItem onClick={() => { close(); setModule('members') }}>邀请成员</DropdownItem>
+              <DropdownDivider />
+              <DropdownItem icon={<SlidersHorizontal size={13} />} onClick={() => { close(); setCustomizeOpen(true) }}>
+                自定义侧栏…
+              </DropdownItem>
+            </>
+          )}
+        </Dropdown>
+      </div>
     </div>
 
     <nav aria-label="协作模块" className="collab-navigation collab-scroll">
       <section aria-label="全局入口" className="collab-nav-section">
-        <button
-          type="button"
-          onClick={() => setModule('inbox')}
-          aria-current={module === 'inbox' ? 'page' : undefined}
-          className={`collab-nav-item ${module === 'inbox' ? 'is-selected' : ''}`}
-        >
-          <FlowIcon name="inbox" size={17} />
-          <span className="min-w-0 flex-1 truncate">收件箱</span>
-          {unread > 0 && <span className="collab-stat rounded-full bg-my-info-subtle px-1.5 py-0.5 text-my-2xs font-medium text-my-info-text">{unread > 99 ? '99+' : unread}</span>}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setModule('my-tasks')}
-          aria-current={module === 'my-tasks' ? 'page' : undefined}
-          className={`collab-nav-item ${module === 'my-tasks' ? 'is-selected' : ''}`}
-        >
-          <FlowIcon name="tasks" size={17} />
-          <span className="min-w-0 flex-1 truncate">我的任务</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => useAgentChatBridge.getState().startAgentChat(null)}
-          aria-current={module === 'chat' && !activeChatAgentId ? 'page' : undefined}
-          className={`collab-nav-item ${module === 'chat' && !activeChatAgentId ? 'is-selected' : ''}`}
-        >
-          <Sparkles size={17} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">小助手</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setModule('all-agents')}
-          aria-current={module === 'all-agents' ? 'page' : undefined}
-          className={`collab-nav-item ${module === 'all-agents' ? 'is-selected' : ''}`}
-        >
-          <FlowIcon name="agents" size={17} />
-          <span className="min-w-0 flex-1 truncate">全部 Agent</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setModule('marketplace')}
-          aria-current={module === 'marketplace' ? 'page' : undefined}
-          className={`collab-nav-item ${module === 'marketplace' ? 'is-selected' : ''}`}
-        >
-          <ShoppingBag size={16} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">市场</span>
-        </button>
+        {visibleGlobalKeys.map((key) => {
+          const entry = globalNavEntries[key]
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={entry.onClick}
+              aria-current={entry.selected ? 'page' : undefined}
+              className={`collab-nav-item ${entry.selected ? 'is-selected' : ''}`}
+            >
+              {entry.icon}
+              <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+              {renderNavBadge(entry.badgeCount, 'info')}
+            </button>
+          )
+        })}
+        {foldedGlobalKeys.length > 0 && (
+          <>
+            <DisclosureGrid open={globalMoreExpanded} innerClassName="flex flex-col gap-0.5">
+              {foldedGlobalKeys.map((key) => {
+                const entry = globalNavEntries[key]
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={entry.onClick}
+                    aria-current={entry.selected ? 'page' : undefined}
+                    className={`collab-nav-item ${entry.selected ? 'is-selected' : 'text-my-tertiary'}`}
+                  >
+                    {entry.icon}
+                    <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                    {renderNavBadge(entry.badgeCount, 'info')}
+                  </button>
+                )
+              })}
+            </DisclosureGrid>
+            <button
+              type="button"
+              aria-expanded={globalMoreExpanded}
+              onClick={() => setGlobalMoreOpen((prev) => !prev)}
+              className="collab-nav-item text-my-tertiary"
+            >
+              <MoreHorizontal size={15} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">
+                {globalMoreExpanded ? '收起更多' : `更多 (${foldedGlobalKeys.length})`}
+              </span>
+            </button>
+          </>
+        )}
       </section>
 
       {resolvedFavorites.length > 0 && (
@@ -307,8 +401,9 @@ export function WorkspaceNavigation({
           const starred = favorites.some((fav) => fav.kind === 'space' && fav.id === space.id)
           const spaceUnread = unreadBySpace?.[space.id]?.unreadCount ?? 0
           const triageCount = snapshot.tasks.filter((task) => task.spaceId === space.id && isTriagePending(snapshot, task)).length
+          const triagePromoted = enabledModules.triage && isSidebarItemVisible(sidebarVisibility.triage, triageCount)
           const isTaskSelected = currentSpaceId === space.id && (module === 'tasks' || module === 'board')
-          const moreExpanded = Boolean(taskMoreOpen[space.id]) || (currentSpaceId === space.id && ['triage', 'projects', 'analytics'].includes(module))
+          const moreExpanded = Boolean(taskMoreOpen[space.id]) || (currentSpaceId === space.id && ((!triagePromoted && module === 'triage') || ['projects', 'analytics'].includes(module)))
 
           return (
             <section key={space.id} data-nav-space={space.id} aria-label={`${space.name}空间`} className="collab-nav-space">
@@ -391,6 +486,17 @@ export function WorkspaceNavigation({
                       <span className="min-w-0 flex-1 truncate">任务</span>
                     </button>
                     <div className="collab-nav-children">
+                      {triagePromoted && (
+                        <button
+                          type="button"
+                          onClick={() => goSpaceModule('triage', space.id)}
+                          aria-current={currentSpaceId === space.id && module === 'triage' ? 'page' : undefined}
+                          className={`collab-nav-item ${currentSpaceId === space.id && module === 'triage' ? 'is-selected' : ''}`}
+                        >
+                          <span className="min-w-0 flex-1 truncate">分拣台</span>
+                          {renderNavBadge(triageCount, 'info')}
+                        </button>
+                      )}
                       {enabledModules.iterations && (
                         <button
                           type="button"
@@ -412,7 +518,7 @@ export function WorkspaceNavigation({
                         </button>
                       )}
                       <DisclosureGrid open={moreExpanded} innerClassName="flex flex-col gap-0.5">
-                          {enabledModules.triage && (
+                          {enabledModules.triage && !triagePromoted && (
                             <button
                               type="button"
                               onClick={() => goSpaceModule('triage', space.id)}
@@ -420,7 +526,7 @@ export function WorkspaceNavigation({
                               className={`collab-nav-item ${currentSpaceId === space.id && module === 'triage' ? 'is-selected' : ''}`}
                             >
                               <span className="min-w-0 flex-1 truncate">分拣台</span>
-                              {triageCount > 0 && <span className="collab-stat text-my-2xs text-my-tertiary">{triageCount}</span>}
+                              {renderNavBadge(triageCount, 'neutral')}
                             </button>
                           )}
                           {enabledModules.projects && (
@@ -449,7 +555,7 @@ export function WorkspaceNavigation({
                         className="collab-nav-item text-my-tertiary"
                       >
                         <span className="min-w-0 flex-1 truncate">{moreExpanded ? '收起' : '更多...'}</span>
-                        {!moreExpanded && triageCount > 0 && <span className="collab-stat text-my-2xs text-my-tertiary">{triageCount}</span>}
+                        {!moreExpanded && !triagePromoted && renderNavBadge(triageCount, 'neutral')}
                       </button>
                     </div>
                   </div>
@@ -591,6 +697,8 @@ export function WorkspaceNavigation({
     </nav>
 
     <GetStartedWidget variant="sidebar" />
+
+    <CustomizeSidebarModal open={customizeOpen} onClose={() => setCustomizeOpen(false)} />
 
     <Modal open={createSpaceOpen} onClose={() => setCreateSpaceOpen(false)} width={760} placement="center" ariaLabel="新建空间">
       <SpaceSetupWizard
