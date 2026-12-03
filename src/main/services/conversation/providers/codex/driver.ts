@@ -20,7 +20,7 @@ import { resolveNodeRuntime } from '../../../acp/managed-node'
 import { buildCodexTurnStartParams, codexTimestamp, codexWorkspaceWritePolicy, mapCodexTurnStatus, observeCodexTurns } from './CodexAdapterV2'
 import type { V2ThreadStartResponse__SandboxPolicy } from './app-server/schema'
 import { codexArtifactTools, codexDelegationTools, CodexTurnTools } from './turn-tools'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../registry'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
 import type { ConversationDriverEventListener, ConversationDriverModel, ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverTurnEvent } from '../registry'
 import type {
   ConversationCompactThreadInput, ConversationForkThreadInput, ConversationInterruptTurnInput, ConversationResumeThreadInput,

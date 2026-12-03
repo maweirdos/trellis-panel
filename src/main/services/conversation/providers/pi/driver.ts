@@ -26,11 +26,11 @@ import { getSettings } from '../../../store'
 import { resolveWorkcopy, workcopyUseDirectory, workcopyUseRegistry } from '../../../workcopy-use'
 import { createAcpJobOwner } from '../../../workcopy-use/acp-jobs'
 import { nativeImageAttachment, nativeTextAttachment, PI_ATTACHMENTS } from '../core/attachment-input'
-import {
-  ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
-  type ConversationCompactThreadInput, type ConversationDriverDescriptor, type ConversationDriverEventListener, type ConversationDriverOpenInput, type ConversationStartTurnContext,
-  type ConversationDriverRegistration, type ConversationDriverRuntimeRequest, type ConversationDriverSession,
-  type ConversationInterruptTurnInput, type ConversationRespondToRuntimeRequestInput, type ConversationResumeThreadInput, type ConversationSteerTurnInput,
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import type {
+  ConversationCompactThreadInput, ConversationDriverDescriptor, ConversationDriverEventListener, ConversationDriverOpenInput, ConversationStartTurnContext,
+  ConversationDriverRegistration, ConversationDriverRuntimeRequest, ConversationDriverSession,
+  ConversationInterruptTurnInput, ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationSteerTurnInput,
 } from '../registry'
 
 const nativeThreadIdSchema = z.string().uuid()

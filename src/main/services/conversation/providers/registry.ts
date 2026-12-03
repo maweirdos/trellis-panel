@@ -20,6 +20,7 @@ import { openCodeBindingKey, openCodeConfigurationKey } from './opencode/OpenCod
 import { listRegisteredAcpDrivers } from './acp/driver'
 
 export type { ConversationDriverDescriptor, ConversationDriverModel } from '../../../../shared/conversation/driverCatalog'
+export { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from './core/turn-errors'
 
 type AdapterIdentity = Pick<ProviderAdapterV2['Service'], 'instanceId' | 'driver'>
 type ProviderTurnStatus = Extract<ProviderAdapterV2Event, { type: 'provider_turn.updated' }>['providerTurn']['status']
@@ -222,20 +223,6 @@ export interface ConversationDriverRegistration {
   }) => Promise<boolean>
   readonly promptAttachments?: ConversationPromptAttachmentSupport
   readonly open: (input: ConversationDriverOpenInput) => Effect.Effect<ConversationDriverSession, Error>
-}
-
-export class ConversationTurnOutcomeUnknownError extends Error {
-  constructor(readonly turnId: string, options?: ErrorOptions) {
-    super(turnId ? `The provider did not confirm the outcome of turn ${turnId}.` : 'The provider did not confirm receipt of the turn.', options)
-    this.name = 'ConversationTurnOutcomeUnknownError'
-  }
-}
-
-export class ConversationTurnRejectedError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'ConversationTurnRejectedError'
-  }
 }
 
 export interface ConversationDriverRegistry {

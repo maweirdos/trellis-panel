@@ -15,11 +15,11 @@ import { spawnCodexOwnedProcess, type CodexOwnedProcess } from '../codex/process
 import { driverActionEvidence, driverConfigurationKey, hostUnsupported } from '../core/catalog'
 import { claudeProvenanceStatPaths, createClaudeProvenanceResolver, readClaudeBindingMetadata } from '../core/model-provenance'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
-import {
-  ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
-  type ConversationDriverRuntimeRequest, type ConversationDriverSession, type ConversationDriverOpenInput,
-  type ConversationResumeThreadInput, type ConversationInterruptTurnInput,
-  type ConversationRespondToRuntimeRequestInput, type ConversationDriverEventListener, type ConversationStartTurnContext,
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import type {
+  ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverOpenInput,
+  ConversationResumeThreadInput, ConversationInterruptTurnInput,
+  ConversationRespondToRuntimeRequestInput, ConversationDriverEventListener, ConversationStartTurnContext,
 } from '../registry'
 
 const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error))

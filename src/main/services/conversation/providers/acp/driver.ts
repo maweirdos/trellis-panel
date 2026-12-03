@@ -15,12 +15,11 @@ import { acpContentBlockDisplayText, sessionUpdateIsReplay } from '../../../acp/
 import { type CodexOwnedProcess, spawnCodexOwnedProcess } from '../codex/process-owner'
 import { driverActionEvidence, driverConfigurationKey, hostUnsupported, type MutableDriverActions } from '../core/catalog'
 import { ACP_ATTACHMENTS, assertPromptAttachments, nativeImageAttachment, nativeTextAttachment, TEXT_ATTACHMENTS } from '../core/attachment-input'
-import type { ConversationDriverRuntimeRequest, ConversationRuntimeResponse, ConversationRespondToRuntimeRequestInput } from '../registry'
-import {
-  ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
-  type ConversationDriverEventListener, type ConversationDriverOpenInput,
-  type ConversationDriverRegistration, type ConversationDriverSession, type ConversationDriverTurnEvent,
-  type ConversationInterruptTurnInput, type ConversationResumeThreadInput, type ConversationStartTurnContext,
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import type {
+  ConversationDriverEventListener, ConversationDriverOpenInput, ConversationDriverRegistration,
+  ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverTurnEvent, ConversationInterruptTurnInput,
+  ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationRuntimeResponse, ConversationStartTurnContext,
 } from '../registry'
 
 const toEffect = <Value>(run: () => Promise<Value>): Effect.Effect<Value, Error> =>

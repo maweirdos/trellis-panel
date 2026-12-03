@@ -9,11 +9,11 @@ import { DaemonError } from '../../../../daemon/errors'
 import type { CodexOwnedProcess } from '../codex/process-owner'
 import { driverActionEvidence, hostUnsupported } from '../core/catalog'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
-import {
-  ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
-  type ConversationDriverOpenInput, type ConversationDriverSession, type ConversationDriverEventListener,
-  type ConversationDriverWorkItem, type ConversationForkThreadInput, type ConversationRespondToRuntimeRequestInput,
-  type ConversationResumeThreadInput, type ConversationInterruptTurnInput, type ConversationSteerTurnInput, type ConversationStartTurnContext,
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import type {
+  ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverEventListener,
+  ConversationDriverWorkItem, ConversationForkThreadInput, ConversationRespondToRuntimeRequestInput,
+  ConversationResumeThreadInput, ConversationInterruptTurnInput, ConversationSteerTurnInput, ConversationStartTurnContext,
 } from '../registry'
 import { subscribeOpenCode, type OpenCodeNativeEvent } from './OpenCode2Client'
 import { openCodeConfigurationKey, openCodeServer } from './OpenCode2Server'
