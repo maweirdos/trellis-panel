@@ -103,7 +103,7 @@ export class ConversationEffectWorker {
   }
 
   /**
-   * 对齐 t3code ProviderRuntimeRecoveryService.prepareForShutdown：
+   * 关机前恢复准备（ProviderRuntimeRecoveryService.prepareForShutdown）：
    * 在关闭底层引擎进程前，将符合条件的活跃回合续接意图持久化到 outbox（processLossCount = 0），
    * 使正常退出/升级不消耗异常崩溃续接预算。
    */
@@ -150,7 +150,7 @@ export class ConversationEffectWorker {
   }
 
   /**
-   * 对齐 t3code ProviderRuntimeRecoveryService.reconcile：
+   * 运行时状态对账（ProviderRuntimeRecoveryService.reconcile）：
    * - 保留跨进程可重放的 `provider-runtime.continue` 续接意图；
    * - 退休与旧进程绑定的控制类 effect；
    * - 将未送达引擎的回合回退到 held queue 保留用户输入；
@@ -218,7 +218,7 @@ export class ConversationEffectWorker {
       if (request.status === 'pending' && request.payload.kind === 'user-input' && request.payload.responseMode === 'message') {
         continue
       }
-      // 对齐 t3code：进程丢失后，实时提问转为消息模式保留可回答；审批与响应中的请求标为已过期。
+      // 进程丢失后，实时提问转为消息模式保留可回答；审批与响应中的请求标为已过期。
       if (request.status === 'pending' && request.payload.kind === 'user-input' && request.payload.questions.length > 0) {
         updatedRequests.push({
           threadId: entry.thread_id,
@@ -357,7 +357,7 @@ export class ConversationEffectWorker {
       if (!isThreadPaused(row.thread_id)) pauseThreadIds.add(row.thread_id)
     }
 
-    // 4. 已在引擎执行/输出中的回合：按 t3code 干净结算为 cancelled + system_notice + 必要时写入续接意图。
+    // 4. 已在引擎执行/输出中的回合：干净结算为 cancelled + system_notice + 必要时写入续接意图。
     const blockedRunIds = new Set(updatedRequests.filter(item => item.blocksContinuation).map(item => item.request.runId))
     for (const { row, runId, legacyUnknown } of interruptedStarts) {
       const cancelledWork = this.planCancelledRun({

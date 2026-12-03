@@ -415,8 +415,8 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   const [showAllCommits, setShowAllCommits] = useState(false)
   /** drawer widths, draggable — 看文档用宽幅、改字段用窄幅，分开记忆 */
   const [widths, setWidths] = useState(() => {
-    const n = Number(localStorage.getItem('tpanel.drawerWidth'))
-    const d = Number(localStorage.getItem('tpanel.drawerDocWidth'))
+    const n = Number(localStorage.getItem('crux.drawerWidth'))
+    const d = Number(localStorage.getItem('crux.drawerDocWidth'))
     return {
       field: n >= 360 && n <= 1400 ? n : 460,
       doc: d >= 520 && d <= 1600 ? d : Math.min(920, Math.round(window.innerWidth * 0.62))
@@ -471,7 +471,7 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
       document.body.style.cursor = ''
       setWidths((s) => {
         localStorage.setItem(
-          activeDocRef.current ? 'tpanel.drawerDocWidth' : 'tpanel.drawerWidth',
+          activeDocRef.current ? 'crux.drawerDocWidth' : 'crux.drawerWidth',
           String(activeDocRef.current ? s.doc : s.field)
         )
         return s

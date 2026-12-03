@@ -869,7 +869,7 @@ const api = {
 
   generateStandup: () => ipcRenderer.invoke(ipcInvoke.report.standup),
 
-  installTpanel: () => ipcRenderer.invoke(ipcInvoke.bridge.installTpanel),
+  installCruxCli: () => ipcRenderer.invoke(ipcInvoke.bridge.installCruxCli),
   pullPendingFocus: () => ipcRenderer.invoke(ipcInvoke.bridge.pullFocus),
   copyToClipboard: (text: string) => ipcRenderer.invoke(ipcInvoke.util.clipboard, text),
   setCapsuleMode: (on: boolean) => ipcRenderer.send(ipcInvoke.win.capsule, on),

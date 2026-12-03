@@ -2897,12 +2897,12 @@ export function routeWatcherEvent(projectRoot: string, rawPath: string, ev: 'add
 }
 
 /**
- * bridge notify 轨道：tpanel notify 文本以 `acp:<kind>:` 前缀路由为 trellis 卡片
+ * bridge notify 轨道：crux-cli notify 文本以 `acp:<kind>:` 前缀路由为 trellis 卡片
  * （Studio 钩子一键接线 SessionStart / 每轮注入上报用）。其余文本不受影响。
  */
 export function routeNotifyRail(projectRoot: string, text: string): void {
   const m = text.match(/^acp:(spec-injected|task-status|doc-created|spec-updated|jira-sync):\s*(.*)$/)
   if (!m) return
   const kind = m[1] as TimelineEventKind
-  emitTrellisTimeline(projectRoot, kind, m[2] || kind, { via: 'tpanel-notify' })
+  emitTrellisTimeline(projectRoot, kind, m[2] || kind, { via: 'crux-cli-notify' })
 }

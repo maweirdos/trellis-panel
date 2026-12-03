@@ -5,7 +5,7 @@ import { useMy } from '../my/store'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 /**
- * Ported from t3code@28c58b1 apps/web/src/components/chat/MarkdownCodeBlock.tsx:
+ * Markdown code block renderer for conversation messages:
  * a bordered secondary frame whose header carries the language and icon-only
  * wrap/copy actions. Copy keeps Crux's guarded clipboard feedback.
  */

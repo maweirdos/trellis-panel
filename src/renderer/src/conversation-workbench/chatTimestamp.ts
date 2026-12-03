@@ -1,5 +1,5 @@
 /**
- * Ported from t3code@28c58b1 apps/web/src/timestampFormat.ts (formatDayAwareTimestamp).
+ * Day-aware timestamp formatter for conversation messages (formatDayAwareTimestamp).
  * Today shows only the time, yesterday is named, older days show a numeric date first.
  */
 export function formatDayAwareTimestamp(isoDate: string, nowMs: number = Date.now()): string {

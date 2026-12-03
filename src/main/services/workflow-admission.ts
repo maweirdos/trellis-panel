@@ -149,7 +149,7 @@ function discoveryDirectory(workspace: string): string {
   const root = canonicalWorkspaceRoot(workspace)
   const marker = join(root, '.git')
   const directory = existsSync(marker) ? gitDirectory(marker, root) : join(root, '.trellis', '.panel', 'runtime')
-  return join(directory, 'trellis-panel', 'workspace-discovery')
+  return join(directory, 'crux', 'workspace-discovery')
 }
 async function readDiscovery(workspace: string, allowMissing = false): Promise<string[]> {
   const directory = discoveryDirectory(workspace), path = join(directory, 'projects.json')

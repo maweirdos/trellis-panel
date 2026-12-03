@@ -8,7 +8,7 @@ import { useCrux } from '../store'
 import { Field, inputClass, Select, textareaClass } from '../ui'
 import { AgentHubView } from './AgentHubView'
 
-/** 空间内 Agents 页面：直接复用与 HiFox 一致的主从双栏 + 右侧 7 大配置卡抽屉。 */
+/** 空间内 Agents 页面：复用主从双栏 + 右侧 7 大配置卡抽屉。 */
 export function AgentsPage(): JSX.Element | null {
   return <AgentHubView scope="space" />
 }

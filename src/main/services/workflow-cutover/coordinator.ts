@@ -168,7 +168,7 @@ export class WorkflowCutoverCoordinator {
       let preview = saved?.preview
       if (!preview) {
         const manifest = cutoverManifestSchema.safeParse({ contractVersion: 1, boundary: 'whole-workcopy', ...request.manifest,
-          files: reviewed.actualFiles, nativeConnector: { id: 'trellis-panel-native', version: '1', digest: reviewed.connectorDigest } })
+          files: reviewed.actualFiles, nativeConnector: { id: 'crux-native', version: '1', digest: reviewed.connectorDigest } })
         if (!manifest.success) cutoverFailure('CUTOVER_BLOCKED', 'Reviewed conversions cannot form a complete native proposal: ' + reviewed.blockers.join('; ').slice(0, 700))
         preview = nativeWorkflowCutoverPreviewRequestSchema.parse({ operation: 'preview', pin,
           command: { ...command, manifest: manifest.data, manifestDigest: cutoverDigest(manifest.data) } })

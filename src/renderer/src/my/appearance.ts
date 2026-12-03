@@ -1,7 +1,7 @@
 /** Application appearance, shared by Settings and every renderer window. */
 import type { BootstrapApi } from '@shared/bootstrap'
 
-export const UI_PREFERENCES_KEY = 'tpanel.my.ui'
+export const UI_PREFERENCES_KEY = 'crux.my.ui'
 
 export const DEFAULT_SIDEBAR_WIDTH = 240
 export const MIN_SIDEBAR_WIDTH = 220

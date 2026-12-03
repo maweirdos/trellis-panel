@@ -1,5 +1,5 @@
 /**
- * Trellis Panel Access Protocol (TPAP) v1 —— 本地控制面。
+ * Crux Access Protocol (TPAP) v1 —— 本地控制面。
  *
  * 设计要点（详见 docs/access-protocol.md）：
  * 1. 仅环回：listen('127.0.0.1') 硬编码，不提供任何局域网开关。
@@ -211,7 +211,7 @@ class AccessServer {
   private hostInfo() {
     const snap = getSnapshot()
     return {
-      name: 'trellis-panel',
+      name: 'crux',
       protocol: PROTOCOL_VERSION,
       project: snap ? { name: snap.meta.name, root: snap.meta.root } : null,
       capabilities: ['session.read', 'events.pull', 'tools.list', 'tools.deferred', 'tools.call', 'tool_search', 'spec.read', 'task.read', 'token.rotate', 'chat.read', 'apps.read', 'apps.start', 'apps.stop', 'apps.restart', 'apps.logs', 'editor-task-mcp'],

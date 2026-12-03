@@ -10,7 +10,7 @@ import { parseReaderWidthPref, READER_WIDTH_STORAGE_KEY } from '../../reader/rea
 /**
  * 阅读会话切片（S0 G2）：状态迁移全部委托 reader/reading-session.ts 的纯函数，
  * 本切片不自行推导阶段真值；会话快照只在内存（不写 localStorage——store-conventions §5
- * 的容量边界），仅宽度偏好持久化（tpanel. 前缀，读取 try/catch 给默认）。
+ * 的容量边界），仅宽度偏好持久化（crux. 前缀，读取 try/catch 给默认）。
  */
 
 function readStoredWidthPref(): ReturnType<typeof parseReaderWidthPref> {

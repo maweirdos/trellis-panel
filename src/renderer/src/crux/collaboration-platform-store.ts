@@ -478,7 +478,7 @@ const DEFAULT_AGENT_META: AgentExtendedMeta = {
   mcpEndpoints: []
 }
 
-const STORAGE_KEY = 'crux.hifox.platform.v1'
+const STORAGE_KEY = 'crux.platform.v1'
 
 const DEFAULT_SPACE_SETTINGS: SpaceExtendedSettings = {
   triageReminderHours: 24,

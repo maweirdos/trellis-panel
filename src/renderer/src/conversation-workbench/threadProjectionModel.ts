@@ -203,7 +203,7 @@ function hasUnheldQueuedRun(
 }
 
 /**
- * 对齐 t3code deriveResumableRunId：
+ * deriveResumableRunId：
  * 返回最近一次被停止或中断且可直接从输入框主按钮继续的回合编号；
  * 仅被撤回的未启动排队消息、压缩运行或待核对回合不触发继续。
  */
@@ -225,7 +225,7 @@ export function deriveResumableRunId(
 }
 
 /**
- * 对齐 t3code canResumeThread：
+ * canResumeThread：
  * 若存在待处理的审批或提问请求则不显示继续；否则在有可续接中断回合或存在被暂停的排队消息时允许一键继续。
  */
 export function canResumeThread(

@@ -17,7 +17,7 @@ const sourceSchema: z.ZodType<KnowledgeSource> = z.object({ id: identifier, sour
   if (source.range && (source.mode !== 'excerpt' || source.range.length !== source.text.length || source.range.offset + source.range.length > source.range.total)) context.addIssue({ code: 'custom', message: 'Source page does not match its exact saved range' })
 })
 const artifactSchema: z.ZodType<KnowledgeArtifact> = z.object({ id: identifier, revision: identifier, title: z.string().min(1).max(200), kind: z.enum(['product-requirements', 'confirmed-note']), relativePath: z.string().max(4096), body: z.string().max(200_000), sourceIds: z.array(identifier).max(100), sessionId: identifier, turnId: z.string().max(256), createdAt: z.number(), confirmed: z.boolean(), origin: z.object({ kind: z.literal('agent-conversation'), connectionGeneration: identifier, userRequestHash: identifier, review: z.literal('not_asserted') }).optional() })
-const publicationPayloadSchema = z.object({ version: z.literal(1), body: z.object({ title: z.string().max(200), content: z.string().max(200_000), status: z.literal('publish'), channel: z.literal('trellis-panel') }).strict() }).strict()
+const publicationPayloadSchema = z.object({ version: z.literal(1), body: z.object({ title: z.string().max(200), content: z.string().max(200_000), status: z.literal('publish'), channel: z.literal('crux') }).strict() }).strict()
 const publicationSchema: z.ZodType<KnowledgePublication> = z.object({ requestId: z.string().uuid(), state: z.enum(['previewed', 'pending', 'published', 'failed', 'uncertain']), artifactId: identifier, artifactRevision: identifier, title: z.string().max(200), body: z.string().max(200_000), payloadHash: identifier, requestPayload: publicationPayloadSchema.optional(), scope: scopeSchema, collectionId: identifier, collectionName: z.string().max(1000), createdAt: z.number(), updatedAt: z.number(), remoteDocumentId: nullable, detail: z.string().max(1000), indexing: z.literal('unknown') })
 export interface StoredKnowledgeSource { source: KnowledgeSource; scope: KnowledgeScope; readRevision?: string }
 const conversationActionSchema = z.object({
@@ -63,7 +63,7 @@ export function readKnowledgeState(root: string): KnowledgeState {
     for (const receipt of state.publications) {
       const payload = receipt.requestPayload
       if (payload && (payload.body.title !== receipt.title || payload.body.content !== receipt.body)) throw new Error('publication payload identity')
-      const actualHash = payload ? knowledgeHash(JSON.stringify(payload)) : knowledgeHash(JSON.stringify({ title: receipt.title, content: receipt.body, status: 'published', channel: 'trellis-panel' }))
+      const actualHash = payload ? knowledgeHash(JSON.stringify(payload)) : knowledgeHash(JSON.stringify({ title: receipt.title, content: receipt.body, status: 'published', channel: 'crux' }))
       if (receipt.payloadHash !== actualHash) throw new Error('publication checksum')
     }
     return state

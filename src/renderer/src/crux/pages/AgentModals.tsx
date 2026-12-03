@@ -380,7 +380,7 @@ export function CreateAgentModal({
                     if (e.key === 'Enter') commitRepoDraft()
                     if (e.key === 'Escape') { setRepoDraft(''); setAddingRepo(false) }
                   }}
-                  placeholder="输入仓库名或本地路径，如 trellis-panel"
+                  placeholder="输入仓库名或本地路径，如 crux"
                 />
                 <Button size="sm" variant="outline" onClick={commitRepoDraft}>确定</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setRepoDraft(''); setAddingRepo(false) }}>取消</Button>

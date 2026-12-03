@@ -15,7 +15,7 @@ export function kbMcpScript(): string {
 }
 
 export function kbMcpScriptPath(): string {
-  return join(app.getPath('userData'), 'tpanel-kb-mcp.cjs')
+  return join(app.getPath('userData'), 'crux-kb-mcp.cjs')
 }
 
 /* ---------------- 安装与注册 ---------------- */
@@ -33,7 +33,7 @@ export interface KbMcpInstallResult {
   genericSnippet: string
 }
 
-const SERVER_KEY = 'trellis-panel-kb'
+const SERVER_KEY = 'crux-kb'
 
 function tomlSnippet(scriptPath: string, root: string): string {
   // TOML 字面量字符串（单引号）不处理转义——Windows 反斜杠路径安全
@@ -141,8 +141,8 @@ export function kbMcpStatus(root: string | null): KbMcpStatus {
 }
 
 const KB_MCP_SCRIPT = `#!/usr/bin/env node
-/* tpanel-kb-mcp —— Crux 知识库 MCP stdio 服务器（零依赖，Node >= 16）
- * 用法: node tpanel-kb-mcp.cjs --root <项目根目录>
+/* crux-kb-mcp —— Crux 知识库 MCP stdio 服务器（零依赖，Node >= 16）
+ * 用法: node crux-kb-mcp.cjs --root <项目根目录>
  * 工具: kb_search / kb_read / kb_context / kb_overview
  */
 'use strict'
@@ -587,7 +587,7 @@ function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n') }
 function handle(msg) {
   var method = msg.method
   if (method === 'initialize') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: (msg.params && msg.params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'trellis-panel-kb', version: '1.0.0' } } })
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: (msg.params && msg.params.protocolVersion) || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'crux-kb', version: '1.0.0' } } })
     return
   }
   if (method === 'notifications/initialized' || (method && method.slice(0, 13) === 'notifications')) return
@@ -620,5 +620,5 @@ process.stdin.on('data', function (d) {
   }
 })
 process.stdin.on('end', function () { process.exit(0) })
-process.stderr.write('trellis-panel-kb mcp ready, root=' + ROOT + '\\n')
+process.stderr.write('crux-kb mcp ready, root=' + ROOT + '\\n')
 `

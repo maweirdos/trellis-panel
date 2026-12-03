@@ -38,7 +38,7 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
 }
 
 /**
- * Ported from t3code@28c58b1 apps/web/src/components/chat/TimelineMinimap.tsx.
+ * Conversation timeline minimap component.
  * Strips sit in the lane's side gutter; the hovered turn opens a preview and the
  * wheel scrolls the timeline from the minimap.
  */

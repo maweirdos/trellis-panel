@@ -92,7 +92,7 @@ function buildAgentInput(agent: CruxAgent): CruxAgentInput & { id: string } {
 }
 
 /**
- * HiFox 风格「全部 Agent 和小队 / 空间 Agents」主从双栏视图：
+ * 「全部 Agent 和小队 / 空间 Agents」主从双栏视图：
  * - 容器查询自适应单/双列 + 悬停渐变浮层，绝不挤压文字
  * - 统一公共 ActionMenu（固定图标槽位、纯净透明底危险项）
  * - 零抖动就地单字段编辑（同高同 1px 透明边框，点击周边 0px 位移）
@@ -1549,7 +1549,7 @@ function AgentInspectorDrawer({
                               <span className="collab-tone-avatar grid h-6 w-6 shrink-0 place-items-center rounded-my-base text-my-2xs font-medium" data-tone="emerald">
                                 K
                               </span>
-                              <span className="truncate text-my-xs font-medium text-my-primary">trellis-panel-kb</span>
+                              <span className="truncate text-my-xs font-medium text-my-primary">crux-kb</span>
                               <span className="rounded-my-base bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-2xs text-my-tertiary">
                                 STDIO · 本地知识库
                               </span>
@@ -1682,7 +1682,7 @@ function AgentInspectorDrawer({
                 </AccordionCard>
               </div>
 
-              {/* 4. 机器、Runtime 与工作目录（HiFox 图 6 分组真图标 RuntimePicker！） */}
+              {/* 4. 机器、Runtime 与工作目录（分组图标 RuntimePicker） */}
               <div ref={(el) => { sectionRefs.current.runtime = el }}>
                 <AccordionCard
                   icon={<Monitor size={16} />}

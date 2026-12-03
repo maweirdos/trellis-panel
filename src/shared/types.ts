@@ -1359,7 +1359,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   channelSend: (name: string, text: string) => Promise<{ ok: boolean; error?: string }>
 
   /* --- AI bridge --- */
-  installTpanel: () => Promise<{ ok: boolean; error?: string; path?: string }>
+  installCruxCli: () => Promise<{ ok: boolean; error?: string; path?: string }>
   /** pull (and clear) a queued deep-link focus — used by cold start before listeners attach */
   pullPendingFocus: () => Promise<{ taskDir: string; root: string | null } | null>
   copyToClipboard: (text: string) => Promise<void>
@@ -1416,7 +1416,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   jiraTransition: (cfg: JiraConfig, key: string, transitionId: string) => Promise<{ ok: boolean; error?: string }>
   jiraComment: (cfg: JiraConfig, key: string, body: string) => Promise<{ ok: boolean; error?: string }>
 
-  /* --- 新版对话内核（T3 移植） --- */
+  /* --- 新版对话内核 --- */
   conversationWorkRoot: () => Promise<{ ok: true; root: string } | IpcFail>
   conversationProjectWorkbench: import('./conversation/project-workbench').ProjectWorkbenchApi
   conversationWorkTaskAction: (input: import('./conversation/work-task-action').WorkTaskAction) => Promise<
@@ -2102,7 +2102,7 @@ export interface AcpPermissionPayload {
 
 /**
  * 双轨统一时间线事件：acp 轨道来自 session/update（对话/思考/工具/回合结束），
- * trellis 轨道来自面板自有信号（watcher / tpanel / jira 第一方动作）。
+ * trellis 轨道来自 Crux 自有信号（watcher / crux-cli / jira 第一方动作）。
  * sessionId 对 trellis 轨道事件可空——渲染层按 projectRoot 关联当前会话。
  */
 export type TimelineEventKind =

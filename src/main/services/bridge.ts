@@ -10,9 +10,9 @@ import { accessEndpointPath } from './access/endpoint'
  * AI-tool bridge: lets codex / zcode / trellis hooks talk to the panel.
  *
  * Three channels:
- *  1. Deep link  trellis-panel://open-task?dir=... | notify?text=... | task-event?path=...
- *  2. tpanel.cmd shim on PATH (writes deep links / spawns them)
- *  3. Trellis config.yaml hooks calling `tpanel task-event`
+ *  1. Deep link  crux://open-task?dir=... | notify?text=... | task-event?path=...
+ *  2. crux-cli.cmd shim on PATH (writes deep links / spawns them)
+ *  3. Trellis config.yaml hooks calling `crux-cli task-event`
  * A bridge inbox folder also accepts JSON events for tools that prefer files.
  */
 
@@ -90,10 +90,10 @@ function dispatch(type: unknown, rawEvt: unknown, handlers: BridgeHandlers): voi
   }
 }
 
-/** Parse a trellis-panel:// URL from argv (Windows passes it as argv[1] on second instance). */
+/** Parse a crux:// URL from argv (Windows passes it as argv[1] on second instance). */
 export function parseDeepLink(argv: string[]): { type: string; params: URLSearchParams } | null {
   for (const a of argv) {
-    if (a.startsWith('trellis-panel://')) {
+    if (a.startsWith('crux://')) {
       try {
         // For non-special schemes `new URL` puts "open-task" (the part after //)
         // into hostname; some forms land in pathname instead — accept both.
@@ -117,7 +117,7 @@ export function handleDeepLink(
   const { type, params } = link
   // every deep link must carry the per-install bridge token
   if (params.get('t') !== bridgeToken) {
-    handlers.onNotify('桥接请求被拒绝：令牌不匹配（请重新安装 tpanel 命令）')
+    handlers.onNotify('桥接请求被拒绝：令牌不匹配（请重新安装 crux-cli 命令）')
     return
   }
   if (type === 'open-task' || type === 'task-event') {
@@ -130,29 +130,29 @@ export function handleDeepLink(
   }
 }
 
-export function installTpanel(token: string): { ok: boolean; error?: string; path?: string } {
+export function installCruxCli(token: string): { ok: boolean; error?: string; path?: string } {
   const npmDir = join(app.getPath('appData'), 'npm')
   try {
     mkdirSync(npmDir, { recursive: true })
-    const client = join(bridgeDir(), 'tpanel-app.cjs')
+    const client = join(bridgeDir(), 'crux-cli-app.cjs')
     mkdirSync(bridgeDir(), { recursive: true })
     writeFileSync(client, appCliScript(), 'utf-8')
     // An ASCII PowerShell shim preserves Unicode installation/userData paths.
-    writeFileSync(join(npmDir, 'tpanel-app.ps1'), appCliPowerShell(process.execPath, client, accessEndpointPath()), 'ascii')
+    writeFileSync(join(npmDir, 'crux-cli-app.ps1'), appCliPowerShell(process.execPath, client, accessEndpointPath()), 'ascii')
     const urls = {
-      notify: `trellis-panel://notify?text=%MSG%&t=${token}`,
-      open: `trellis-panel://open-task?dir=%DIR%&t=${token}`,
-      openEmpty: `trellis-panel://open-task&t=${token}`,
-      taskEvent: `trellis-panel://task-event?path=%P%&t=${token}`
+      notify: `crux://notify?text=%MSG%&t=${token}`,
+      open: `crux://open-task?dir=%DIR%&t=${token}`,
+      openEmpty: `crux://open-task&t=${token}`,
+      taskEvent: `crux://task-event?path=%P%&t=${token}`
     }
     // NOTE: no parenthesized blocks — %VAR% set inside a block would expand
     // at parse time (classic batch pitfall). goto-flow keeps expansion correct.
     const cmd = `@echo off
-rem Crux bridge CLI (trellis hooks -> panel)
+rem Crux bridge CLI (trellis hooks -> Crux)
 rem NOTE: keep this file ASCII-only; cmd.exe parses it in the OEM codepage.
 :try_app
 if /i not "%~1"=="app" goto :try_notify
-"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0tpanel-app.ps1" %*
+"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0crux-cli-app.ps1" %*
 exit /b %errorlevel%
 :try_notify
 if /i not "%~1"=="notify" goto :try_open
@@ -179,11 +179,11 @@ set "P=%TASK_JSON_PATH%"
 start "" "${urls.taskEvent}"
 exit /b 0
 :usage
-echo Usage: tpanel app list^|status^|start^|stop^|restart^|logs [appId] --project root
-echo        tpanel notify "message" ^| tpanel open [taskDir] ^| tpanel task-event
+echo Usage: crux-cli app list^|status^|start^|stop^|restart^|logs [appId] --project root
+echo        crux-cli notify "message" ^| crux-cli open [taskDir] ^| crux-cli task-event
 exit /b 1
 `
-    const p = join(npmDir, 'tpanel.cmd')
+    const p = join(npmDir, 'crux-cli.cmd')
     writeFileSync(p, cmd, 'utf-8')
     return { ok: true, path: p }
   } catch (e) {

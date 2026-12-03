@@ -31,7 +31,7 @@ const recoverySchema = z.object({
   fields: z.record(z.string(), fieldsSchema), intent: intentSchema.optional()
 }).strict()
 export type TaskHandoffRecovery = z.infer<typeof recoverySchema>
-const RECOVERY_PREFIX = 'tpanel.taskHandoffRecovery:'
+const RECOVERY_PREFIX = 'crux.taskHandoffRecovery:'
 const MAX_RECOVERIES = 32
 const MAX_RECOVERY_BYTES = 4 * 1024 * 1024
 const recoveryKey = (source: TaskHandoffSource): string => RECOVERY_PREFIX + JSON.stringify(source.conversationId && source.creatorId

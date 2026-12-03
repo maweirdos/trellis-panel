@@ -74,7 +74,7 @@ export async function runDaemonHost(ports: DaemonHostPorts = {}): Promise<void> 
     }).catch(() => { log.append('SCHEDULER_FAILED') })
   }, 1000)
   log.append('DAEMON_STARTED')
-  // 借鉴 t3code forkParked：在 daemon 真正就绪发布后非阻塞刷盘 V8 编译缓存，
+  // 在 daemon 真正就绪发布后非阻塞刷盘 V8 编译缓存，
   // 并在首屏管道握手高峰过去后静默预热本机 kernel 见证与活跃工作区对话驱动进程，让进入界面后立即可用。
   setImmediate(() => {
     try {

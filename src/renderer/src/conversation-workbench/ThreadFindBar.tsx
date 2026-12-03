@@ -15,7 +15,7 @@ export interface ThreadFindBarProps {
 
 /**
  * 当前会话内的快捷查找浮条（Ctrl+F）：
- * 对标 t3code 单会话查找交互，保持轻量中性表面与 tabular-nums 计数器，支持中文输入法防误触发。
+ * 单会话查找交互，保持轻量中性表面与 tabular-nums 计数器，支持中文输入法防误触发。
  */
 export function ThreadFindBar({
   open,

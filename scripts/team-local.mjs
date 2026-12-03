@@ -95,7 +95,7 @@ export function localTeamEnvironment(env = process.env, platform = process.platf
   const home = homedir()
   const base = platform === 'win32' ? env.LOCALAPPDATA ?? join(home, 'AppData', 'Local') : platform === 'darwin' ? join(home, 'Library', 'Application Support') : env.XDG_DATA_HOME ?? join(home, '.local', 'share')
   if (env.TEAM_DATA_DIR !== undefined && !isAbsolute(env.TEAM_DATA_DIR)) throw Error('TEAM_DATA_DIR must be absolute so different working directories use the same database.')
-  const dataDir = externalDataDirectory(env.TEAM_DATA_DIR ?? join(base, 'TrellisPanel', 'team-service'))
+  const dataDir = externalDataDirectory(env.TEAM_DATA_DIR ?? join(base, 'Crux', 'team-service'))
   return { ...env, TEAM_HOST: host, TEAM_PORT: String(port), TEAM_PUBLIC_ORIGIN: origin, TEAM_DEPLOYMENT_MODE: mode, TEAM_DATA_DIR: dataDir, TEAM_WEB_DIR: resolve(env.TEAM_WEB_DIR ?? join(repositoryRoot, 'packages/team-web/dist')) }
 }
 

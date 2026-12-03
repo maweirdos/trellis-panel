@@ -45,7 +45,7 @@ export class DingTalkRest {
   }
   async gateway(app: DingApp & { secret: string }, subscriptions: Array<{ type: string; topic: string }>, signal?: AbortSignal): Promise<string> {
     this.assertCurrent(app)
-    const data = z.object({ endpoint: z.string().url().max(2048), ticket: z.string().min(1).max(8192) }).parse(await this.request('/v1.0/gateway/connections/open', { clientId: app.appKey, clientSecret: app.secret, ua: 'trellis-panel/dingtalk-stream-2.1.5', subscriptions }, undefined, signal))
+    const data = z.object({ endpoint: z.string().url().max(2048), ticket: z.string().min(1).max(8192) }).parse(await this.request('/v1.0/gateway/connections/open', { clientId: app.appKey, clientSecret: app.secret, ua: 'crux/dingtalk-stream-2.1.5', subscriptions }, undefined, signal))
     this.assertCurrent(app)
     const url = new URL(data.endpoint)
     if (url.protocol !== 'wss:' || !url.hostname.endsWith('.dingtalk.com') || url.username || url.password || url.search || url.hash || url.port && url.port !== '443') throw new IntegrationError('钉钉 Stream 网关地址不符合安全约束', 'denied')

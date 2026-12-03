@@ -43,7 +43,7 @@ export function indexTransaction(state: RepositoryState): IndexTransaction {
   let ownsLock = true
   try {
     if (digest(readIndex(state.indexPath) ?? Buffer.alloc(0)) !== digest(state.indexBytes ?? Buffer.alloc(0))) throw new GitWorkspaceError(IpcErrorCode.Conflict, '暂存区已变化，请刷新后重试')
-    directory = mkdtempSync(join(state.gitDirectory, 'tpanel-workspace-'))
+    directory = mkdtempSync(join(state.gitDirectory, 'crux-workspace-'))
     const indexFile = join(directory, 'index')
     if (state.indexBytes) writeFileSync(indexFile, state.indexBytes, { mode: 0o600 })
     const selectedDirectory = directory
@@ -52,7 +52,7 @@ export function indexTransaction(state: RepositoryState): IndexTransaction {
       if (preserve) return
       if (ownsLock && existsSync(lock)) { unlinkSync(lock); ownsLock = false }
       const exact = resolve(selectedDirectory)
-      if (dirname(exact) !== resolve(state.gitDirectory) || !basename(exact).startsWith('tpanel-workspace-')) throw new GitWorkspaceError(IpcErrorCode.Io, '临时 Git 目录边界无效')
+      if (dirname(exact) !== resolve(state.gitDirectory) || !basename(exact).startsWith('crux-workspace-')) throw new GitWorkspaceError(IpcErrorCode.Io, '临时 Git 目录边界无效')
       rmSync(exact, { recursive: true, force: true })
     }
     return {
@@ -68,7 +68,7 @@ export function indexTransaction(state: RepositoryState): IndexTransaction {
   } catch (error) {
     closeSync(descriptor)
     if (existsSync(lock)) unlinkSync(lock)
-    if (directory && dirname(resolve(directory)) === resolve(state.gitDirectory) && basename(directory).startsWith('tpanel-workspace-')) rmSync(directory, { recursive: true, force: true })
+    if (directory && dirname(resolve(directory)) === resolve(state.gitDirectory) && basename(directory).startsWith('crux-workspace-')) rmSync(directory, { recursive: true, force: true })
     throw error
   }
 }

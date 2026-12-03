@@ -44,7 +44,7 @@ export function reconcileInbox(
   return next
 }
 
-const INBOX_KEY = 'tpanel.inbox.v2'
+const INBOX_KEY = 'crux.inbox.v2'
 
 function inboxStorageKey(projectRoot: string): string {
   return `${INBOX_KEY}.${encodeURIComponent(projectRoot)}`

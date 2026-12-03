@@ -11,7 +11,7 @@ const counter = z.number().int().nonnegative().safe()
 export const cutoverScopeSchema = z.object({ instanceId: teamIdSchema, projectId: teamIdSchema,
   namespaceId: teamIdSchema, workcopyDigest: teamDigestSchema }).strict()
 export type CutoverScope = z.infer<typeof cutoverScopeSchema>
-export const cutoverNativeConnectorSchema = z.object({ id: z.literal('trellis-panel-native'), version: z.literal('1'), digest: teamDigestSchema }).strict()
+export const cutoverNativeConnectorSchema = z.object({ id: z.literal('crux-native'), version: z.literal('1'), digest: teamDigestSchema }).strict()
 export const cutoverTaskSchema = z.object({ sourceTaskKey: teamOpaqueIdSchema, task: teamTaskRefSchema,
   inputBundle: teamExecutionBundleRefSchema }).strict()
 export const cutoverFileSchema = z.object({ targetPath: teamRelativePathSchema, beforeDigest: teamDigestSchema.nullable(), afterDigest: teamDigestSchema.nullable() }).strict()

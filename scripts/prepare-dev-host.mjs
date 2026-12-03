@@ -37,7 +37,7 @@ export async function prepareDevHost() {
   const fastKey = createHash('sha256')
     .update(binStamp).update(icon).update(JSON.stringify(brand)).update(pkg.version)
     .update(readFileSync(fileURLToPath(import.meta.url))).digest('hex')
-  const cacheRoot = join(root, 'node_modules/.cache/trellis-panel/electron-host')
+  const cacheRoot = join(root, 'node_modules/.cache/crux/electron-host')
   const fastPointer = join(cacheRoot, `fast-${fastKey.slice(0, 24)}.json`)
   if (existsSync(fastPointer)) {
     try {
@@ -73,7 +73,7 @@ export async function prepareDevHost() {
         FileDescription: brand.name,
         // Native notifications derive their Start Menu filename from ProductName.
         ProductName: brand.developmentProductName,
-        InternalName: 'trellis-panel-dev',
+        InternalName: 'crux-dev',
         OriginalFilename: 'electron.exe'
       })
       version.setProductVersion(pkg.version, language.lang)

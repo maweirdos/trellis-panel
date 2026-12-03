@@ -89,7 +89,7 @@ export interface DriverDescriptorCacheLookup {
 }
 
 /**
- * 对标 t3code BUNDLED_MODEL_MANIFEST：当本机 CLI 已确认安装但当前目录首次尚未生成磁盘缓存时，
+ * 预置模型清单回退（BUNDLED_MODEL_MANIFEST）：当本机 CLI 已确认安装但当前目录首次尚未生成磁盘缓存时，
  * 为普通个人会话立即返回内置静态兜底模型与推理强度，同时后台启动真实进程刷新为精确原生目录。
  */
 export function bundledFallbackDescriptor(
@@ -154,7 +154,7 @@ export function bundledFallbackDescriptor(
 }
 
 /**
- * 借鉴 t3code providerStatusCache：在受保护的 daemon 目录下按驱动配置指纹持久化
+ * 驱动状态缓存（providerStatusCache）：在受保护的 daemon 目录下按驱动配置指纹持久化
  * 最近一次真实握手得到的模型/选项/技能目录；冷启动进入项目时先毫秒级水合展示，
  * 同时后台静默启动真实驱动进程刷新缓存。任何配置/凭据变更都会使指纹失效。
  */

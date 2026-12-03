@@ -13,7 +13,7 @@ export function appCliPowerShell(executable: string, client: string, descriptor:
     '  & $launch.executable $launch.client --descriptor $launch.descriptor @args',
     '  exit $LASTEXITCODE',
     '} catch {',
-    "  [Console]::Out.WriteLine('{\"ok\":false,\"error\":{\"code\":\"E_SETUP_REQUIRED\",\"message\":\"Reinstall the tpanel command from Crux Settings.\"}}')",
+    "  [Console]::Out.WriteLine('{\"ok\":false,\"error\":{\"code\":\"E_SETUP_REQUIRED\",\"message\":\"Reinstall the crux-cli command from Crux Settings.\"}}')",
     '  exit 1',
     '}',
     ''
@@ -124,7 +124,7 @@ async function request(config, settings) {
 async function main() {
   let config
   try { config = options(process.argv.slice(2)) } catch {
-    print(failure('E_INVALID_ARG', 'Usage: tpanel app list|status|start|stop|restart|logs [appId] --project <absolute-root> [--timeout 15000] [--request-id id] [--cursor offset]'))
+    print(failure('E_INVALID_ARG', 'Usage: crux-cli app list|status|start|stop|restart|logs [appId] --project <absolute-root> [--timeout 15000] [--request-id id] [--cursor offset]'))
     return
   }
   const settings = discovery(config.descriptor)

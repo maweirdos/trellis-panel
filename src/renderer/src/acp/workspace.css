@@ -481,7 +481,7 @@
 .acp-stored-images { min-height: var(--my-space-2); }
 .acp-current-turn-status { flex-wrap: wrap; }
 
-/* Crux × T3 Card 43: Composer Banner Stack */
+/* Composer Banner Stack */
 .acp-composer-banner-stack { display: flex; flex-direction: column; gap: var(--my-space-6); margin-bottom: var(--my-space-8); min-width: 0; }
 .acp-composer-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--my-space-8); padding: var(--my-space-6) var(--my-space-10); border-radius: var(--my-radius-base); font-size: var(--my-text-xs); background: var(--my-bg-panel); border: 1px solid var(--my-border-subtle); box-shadow: var(--my-surface-rim); }
 .acp-composer-banner[data-kind='warning'] { background: var(--my-bg-warning-subtle); border-color: var(--my-border-warning-subtle); color: var(--my-txt-warning-primary); }

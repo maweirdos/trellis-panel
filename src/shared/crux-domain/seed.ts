@@ -200,7 +200,7 @@ export function buildSeedSnapshot(): CruxSnapshot {
     {
       id: 'ag-fe', spaceId: 'sp-eng', name: '前端修复', description: '承接前端缺陷：定位、修复、补回归',
       instructions: '职责：修复前端缺陷。\n动手前：复现问题并确认影响范围。\n改后：运行 lint 与相关组件测试。\n汇报：结论与验证截图写回任务评论。',
-      skillIds: ['sk-commit'], repositories: [{ name: 'trellis-panel', url: 'https://example.com/trellis-panel.git' }],
+      skillIds: ['sk-commit'], repositories: [{ name: 'crux', url: 'https://example.com/crux.git' }],
       runtimeKind: 'claude-code', workingDirectory: 'temp', enabled: true, createdAt: T0
     },
     {

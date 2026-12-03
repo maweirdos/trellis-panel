@@ -8,7 +8,7 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   setPersonalTaskSource: (personalTaskSource) => set({ personalTaskSource }),
   capsuleMode: new URLSearchParams(window.location.search).get('mode') === 'capsule',
   quickTodoMode: new URLSearchParams(window.location.search).get('mode') === 'quicktodo',
-  sidebarCollapsed: localStorage.getItem('tpanel.sidebarCollapsed') === 'true',
+  sidebarCollapsed: localStorage.getItem('crux.sidebarCollapsed') === 'true',
   intakeOpen: false,
   taskExpandOrigin: null,
   taskMaterialTarget: null,
@@ -29,7 +29,7 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
     set((s) => {
       const next = !s.sidebarCollapsed
       try {
-        localStorage.setItem('tpanel.sidebarCollapsed', String(next))
+        localStorage.setItem('crux.sidebarCollapsed', String(next))
       } catch {}
       return { sidebarCollapsed: next }
     })
@@ -37,7 +37,7 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
 
   setSidebarCollapsed: (collapsed) => {
     try {
-      localStorage.setItem('tpanel.sidebarCollapsed', String(collapsed))
+      localStorage.setItem('crux.sidebarCollapsed', String(collapsed))
     } catch {}
     set({ sidebarCollapsed: collapsed })
   },

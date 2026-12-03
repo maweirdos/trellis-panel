@@ -1,5 +1,5 @@
 /**
- * 对齐 t3code orchestration-v2 的重启续接模块（RestartContinuation + RestartBackgroundNote）：
+ * 会话编排重启续接模块（RestartContinuation + RestartBackgroundNote）：
  * 负责定义续接提示词、被中断后台/工具工作摘要、防崩溃死循环预算与安全护栏。
  */
 import type { OrchestrationV2Notification } from '../../../../shared/conversation/contracts'
@@ -203,7 +203,7 @@ export function buildRestartContinuationText(
 
 /**
  * 检查是否因阻塞性用户交互（审批、实时提问或等待回答的问题）禁止自动续接。
- * 对齐 t3code: Never auto-continue a turn waiting on a blocking user action.
+ * Never auto-continue a turn waiting on a blocking user action.
  */
 export function hasBlockingRuntimeRequestForRun(
   requests: readonly ConversationRuntimeRequest[],

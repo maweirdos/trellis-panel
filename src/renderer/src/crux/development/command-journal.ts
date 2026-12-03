@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { cruxWorkChangeSchema, type CruxWorkChangeInput } from '@shared/crux-work'
 
-const storageKey = 'tpanel.development.commands.v1'
+const storageKey = 'crux.development.commands.v1'
 const entrySchema = z.object({ sourceKey: z.string(), taskCreatedAt: z.string(), input: cruxWorkChangeSchema,
   state: z.enum(['pending', 'unknown', 'settled']), at: z.number() }).strict()
 export type DevelopmentCommand = z.infer<typeof entrySchema>

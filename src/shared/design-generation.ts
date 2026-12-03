@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
 export const DESIGN_GENERATION_VERSION = 1
-export const DESIGN_GENERATION_DIRECTORY = '.tpanel-design'
-export const DESIGN_GENERATION_INPUT_DIRECTORY = '.tpanel-design-input'
+export const DESIGN_GENERATION_DIRECTORY = '.crux-design'
+export const DESIGN_GENERATION_INPUT_DIRECTORY = '.crux-design-input'
 export const DESIGN_GENERATION_MAX_PAGES = 8
 export const DESIGN_GENERATION_PAGE_MAX_BYTES = 128 * 1024
 export const DESIGN_GENERATION_TOTAL_MAX_BYTES = 512 * 1024
@@ -19,7 +19,7 @@ export const designGenerationPageIdSchema = z.string().max(DESIGN_GENERATION_PAG
   .refine(value => !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(value), 'Reserved page ID')
 export const designGenerationRevisionSchema = z.string().regex(/^[a-f0-9]{64}$/)
 export const designGenerationSourcePathSchema = z.string().max(256)
-  .regex(/^\.tpanel-design-input\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.html$/)
+  .regex(/^\.crux-design-input\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.html$/)
   .refine(value => !/\/(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\.html$/i.test(value), 'Reserved source filename')
 const uuidSchema = z.string().uuid()
 const titleSchema = z.string().trim().min(1).max(200)
@@ -53,7 +53,7 @@ export const designGenerationInputSchema = z.object({
 })
 export type DesignGenerationInput = z.infer<typeof designGenerationInputSchema>
 
-const pagePathSchema = z.string().max(512).regex(/^\.tpanel-design\/[a-f0-9-]{36}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.html$/)
+const pagePathSchema = z.string().max(512).regex(/^\.crux-design\/[a-f0-9-]{36}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\.html$/)
 export const designGenerationManifestPageSchema = z.object({
   id: designGenerationPageIdSchema, title: titleSchema, path: pagePathSchema,
   width: designGenerationDimensionSchema, height: designGenerationDimensionSchema, revision: designGenerationRevisionSchema
@@ -92,7 +92,7 @@ export function readDesignGenerationOutput(value: unknown): DesignGenerationOutp
 
 /** Tool discovery for ordinary Pi sessions; full design context is supplied by the host on explicit design actions. */
 export const DESIGN_GENERATION_TOOL_INSTRUCTIONS = `When the user requests an HTML interface design or prototype on the design canvas, use design_open to deliver the actual complete pages. This tool writes a new immutable revision and returns a manifest; prose, a screenshot or preview_web alone does not create a design document. Other interactive static deliverables may still use the normal file tools and preview_web.
-Prefer writing each complete page with the permission-gated file tools to .tpanel-design-input/<stable-page-id>.html, then call design_open with sourcePath and html:null for each page. Supply exactly one nonempty source. For a new design set operation:"create", documentId:null and baseRevision:null; never invent an identity or revision. For an edit set operation:"edit" and reuse the exact supplied identities. This keeps registration arguments short and avoids truncating a large HTML tool call. Start with a small complete working page and use bounded edits if more content is needed. Never repeat an oversized inline call after an output-limit error; switch to sourcePath and reduce the page size. Missing API documents must be requested or clearly identified as missing; do not claim to have read them.
+Prefer writing each complete page with the permission-gated file tools to .crux-design-input/<stable-page-id>.html, then call design_open with sourcePath and html:null for each page. Supply exactly one nonempty source. For a new design set operation:"create", documentId:null and baseRevision:null; never invent an identity or revision. For an edit set operation:"edit" and reuse the exact supplied identities. This keeps registration arguments short and avoids truncating a large HTML tool call. Start with a small complete working page and use bounded edits if more content is needed. Never repeat an oversized inline call after an output-limit error; switch to sourcePath and reduce the page size. Missing API documents must be requested or clearly identified as missing; do not claim to have read them.
 New designs omit documentId and baseRevision. When the application supplies an existing design, reuse its exact documentId, baseRevision and stable page IDs; never identify a design by its title or edit its saved revision files in place. Use at most 8 self-contained HTML pages per call, at most 128 KiB UTF-8 per page and 512 KiB combined. Keep CSS, scripts and assets inline; no CDN, remote resources, local dependencies or privileged desktop APIs.
 The canvas does not support iframe, object or embed elements, including data sources and inline srcdoc. Compose that content directly into the page instead.
 Cross-page navigation uses data-design-page="target-page-id-or-unique-title" on semantic links or buttons, or a correct relative link to <page-id>.html. Assign stable safe page IDs such as home and article when creating linked pages; preserve those IDs in every later revision. Use history.back() for prototype Back controls. Only link to pages in the same design.
@@ -117,7 +117,7 @@ export function buildDesignGenerationPrompt(text: string, context?: DesignGenera
     throw new Error('Design context exceeds the total HTML limit')
   }
   return [
-    'You are fulfilling an explicit Trellis Panel design request. Produce the requested runnable HTML pages through the permission-gated design_open tool in this turn.',
+    'You are fulfilling an explicit Crux design request. Produce the requested runnable HTML pages through the permission-gated design_open tool in this turn.',
     DESIGN_GENERATION_TOOL_INSTRUCTIONS,
     'Follow the user brief and any supplied project design rules. Choose coherent typography, spacing, color and content for the requested audience; do not impose the desktop application theme on the generated design. Use semantic structure, visible keyboard focus, labelled controls, readable contrast and reduced-motion support. Layout must adapt to the canvas viewport and narrow widths without clipping or scaling the entire page.',
     'Generate exactly the pages and relevant states the request needs. A single-page request remains one page. Give interactive controls working local feedback or an in-design navigation target, with useful empty, validation and error states where relevant. Use domain-specific content in the user language, without invented claims of real customers or verified business results.',

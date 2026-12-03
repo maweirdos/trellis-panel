@@ -131,7 +131,7 @@ export function designGenerationExtension(root: string): ExtensionFactory {
         id: Type.Optional(Type.String({ minLength: 1, maxLength: DESIGN_GENERATION_PAGE_ID_MAX_LENGTH, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]*$', description: 'Stable safe page ID; preserve existing IDs on updates. Omit to create a UUID.' })),
         title: Type.String({ minLength: 1, maxLength: 200 }),
         html: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: DESIGN_GENERATION_PAGE_MAX_BYTES }), Type.Null()], { description: 'Complete standalone HTML, or null when using sourcePath.' })),
-        sourcePath: Type.Optional(Type.Union([Type.String({ maxLength: 256 }), Type.Null()], { description: 'Preferred: .tpanel-design-input/<page-id>.html previously saved with file tools. Use null for inline HTML.' })),
+        sourcePath: Type.Optional(Type.Union([Type.String({ maxLength: 256 }), Type.Null()], { description: 'Preferred: .crux-design-input/<page-id>.html previously saved with file tools. Use null for inline HTML.' })),
         width: Type.Integer({ minimum: DESIGN_GENERATION_DIMENSION_MIN, maximum: DESIGN_GENERATION_DIMENSION_MAX }),
         height: Type.Integer({ minimum: DESIGN_GENERATION_DIMENSION_MIN, maximum: DESIGN_GENERATION_DIMENSION_MAX })
       }, { additionalProperties: false }), { minItems: 1, maxItems: DESIGN_GENERATION_MAX_PAGES }),

@@ -26,7 +26,7 @@ type RecommendationModel = {
   readonly benchmark?: SpeechModelBenchmark
 }
 
-/** Reference accuracy/speed picks aligned with Handy/t3code benchmark policy. */
+/** Reference accuracy/speed picks for local speech transcription benchmark policy. */
 export function recommendSpeechModels(
   models: readonly RecommendationModel[],
   languages: readonly string[],

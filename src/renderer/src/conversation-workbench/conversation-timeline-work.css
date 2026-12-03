@@ -113,7 +113,7 @@
 }
 
 
-/* Borderless t3code-style Thinking Disclosure & Progressive Work Summary rows */
+/* Borderless Thinking Disclosure & Progressive Work Summary rows */
 .conversation-work-fold,
 .conversation-work-group,
 .conversation-reasoning-row {
@@ -267,7 +267,7 @@
   transform: rotate(90deg);
 }
 
-/* Smooth grid collapse matching BeautifulUI / t3code transitions */
+/* Smooth grid collapse transitions */
 .conversation-work-collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -286,7 +286,7 @@
   overflow: hidden;
 }
 
-/* Expanded turn trace: full-width calm stack without cramped border rail (matching t3code). */
+/* Expanded turn trace: full-width calm stack without cramped border rail. */
 .conversation-work-trace {
   display: grid;
   gap: var(--my-space-4);

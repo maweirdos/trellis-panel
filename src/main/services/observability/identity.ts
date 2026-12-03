@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'path'
 
 /**
  * 绑定身份层（design §3.1/§4.1，S0 G3 第一片）：
- * - installationId 持久化在仓库外（Windows 首发 %LOCALAPPDATA%/TrellisPanel/），
+ * - installationId 持久化在仓库外（Windows 首发 %LOCALAPPDATA%/Crux/），
  *   普通升级保持不变；Hook 按相同固定规则读取（本模块的读取函数即该规则；
  *   Hook 侧接入属 G1-C，不在本片改造）。
  * - binding.json 原子替换写入 root 的私有 runtime 目录；installationId 不符或
@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'path'
  * 不进入观测事件或共享面。
  */
 
-export const INSTALLATION_DIR_NAME = 'TrellisPanel'
+export const INSTALLATION_DIR_NAME = 'Crux'
 export const INSTALLATION_FILE_NAME = 'installation.json'
 export const REPOSITORY_REGISTRY_FILE_NAME = 'repository-registry.json'
 export const BINDING_FILE_NAME = 'binding.json'

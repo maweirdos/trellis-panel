@@ -1,5 +1,5 @@
 /**
- * 流式高频事件 50ms 合并器与命令输出旁路缓冲中心（对齐 t3code ThreadLiveEventCoalescer + CommandOutputHub）：
+ * 流式高频事件 50ms 合并器与命令输出旁路缓冲中心（ThreadLiveEventCoalescer + CommandOutputHub）：
  * 1. 将高频 `text-delta` 在 50ms 窗口内聚合后批量提交给 SQLite 投影与事件流，减少 10-30x 写放大；
  * 2. 对运行中的命令标准输出（`command_execution`）维护有界内存尾部缓冲，节流落盘频率（250ms），
  *    在终态/请求/关闭前强制全量刷盘，保证零数据丢失与低卡顿。

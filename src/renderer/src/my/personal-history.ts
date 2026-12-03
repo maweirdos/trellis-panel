@@ -15,7 +15,7 @@ const cache = new Map<string, PersonalVisit[]>()
 const listeners = new Set<() => void>()
 const keyFor = (root: string | null | undefined, developer?: string | null): string | null => {
   const normalized = projectRootKey(root)
-  return normalized ? `tpanel.my.history.v1:${encodeURIComponent(normalized)}:${encodeURIComponent(developer || 'local')}` : null
+  return normalized ? `crux.my.history.v1:${encodeURIComponent(normalized)}:${encodeURIComponent(developer || 'local')}` : null
 }
 const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 function load(key: string | null): PersonalVisit[] {

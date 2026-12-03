@@ -408,8 +408,8 @@ export class KnowledgeAccessService {
     const collection = collections.items.find((item) => item.id === input.collectionId)
     if (!collection) throw new IntegrationError('目标知识库不存在或不可访问', 'denied')
     const now = Date.now()
-    const requestPayload: NonNullable<KnowledgePublication['requestPayload']> = { version: 1, body: { title: artifact.title, content: artifact.body, status: 'publish', channel: 'trellis-panel' } }
-    const publication: KnowledgePublication = { requestId: input.requestId, state: 'previewed', artifactId: artifact.id, artifactRevision: artifact.revision, title: artifact.title, body: artifact.body, requestPayload, payloadHash: knowledgeHash(JSON.stringify(requestPayload)), scope: resolved.scope, collectionId: collection.id, collectionName: collection.name, createdAt: now, updatedAt: now, remoteDocumentId: null, detail: '精确预览：正文不加内容；远端字段 status=publish、channel=trellis-panel。读取目标成功不证明写入权限；确认后才尝试创建。', indexing: 'unknown' }
+    const requestPayload: NonNullable<KnowledgePublication['requestPayload']> = { version: 1, body: { title: artifact.title, content: artifact.body, status: 'publish', channel: 'crux' } }
+    const publication: KnowledgePublication = { requestId: input.requestId, state: 'previewed', artifactId: artifact.id, artifactRevision: artifact.revision, title: artifact.title, body: artifact.body, requestPayload, payloadHash: knowledgeHash(JSON.stringify(requestPayload)), scope: resolved.scope, collectionId: collection.id, collectionName: collection.name, createdAt: now, updatedAt: now, remoteDocumentId: null, detail: '精确预览：正文不加内容；远端字段 status=publish、channel=crux。读取目标成功不证明写入权限；确认后才尝试创建。', indexing: 'unknown' }
     return updateKnowledgeState(owner.root, (state) => {
       const old = state.publications.find((item) => item.requestId === publication.requestId)
       if (old) {

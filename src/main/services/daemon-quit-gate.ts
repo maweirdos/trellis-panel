@@ -25,7 +25,7 @@ export function createDaemonQuitGate(ports: Ports): { beforeQuit(event: { preven
         if (!saved.ok) throw new Error(saved.error)
       }
       ports.closeGuiAdmission(true); setRuntimeClientAdmissionClosed(true)
-      // 借鉴 t3code：确认退出后立即隐藏桌面窗口与托盘提供秒关体感；若后续清理失败会在 catch 中恢复展示诊断。
+      // 确认退出后立即隐藏桌面窗口与托盘提供秒关体感；若后续清理失败会在 catch 中恢复展示诊断。
       ports.hideWindows?.()
       const stopDaemonWork = async (): Promise<void> => {
         if (status && !selected.decision.keepRunning) {

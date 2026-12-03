@@ -60,7 +60,7 @@ function scanSourceFiles(directory: string, out: string[], manifestEntries: stri
  */
 function bundleMainCompanions(isDevServe: boolean): Plugin {
   let sourceFingerprint = ''
-  const stampPath = resolve(__dirname, 'node_modules/.cache/trellis-panel/main-companions-stamp.json')
+  const stampPath = resolve(__dirname, 'node_modules/.cache/crux/main-companions-stamp.json')
   return {
     name: 'bundle-main-companions',
     apply: 'build',
@@ -146,7 +146,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       await Promise.all(tasks)
       if (isDevServe && sourceFingerprint) {
         try {
-          mkdirSync(resolve(__dirname, 'node_modules/.cache/trellis-panel'), { recursive: true })
+          mkdirSync(resolve(__dirname, 'node_modules/.cache/crux'), { recursive: true })
           writeFileSync(stampPath, JSON.stringify({ fingerprint: sourceFingerprint }))
         } catch { /* ignore */ }
       }
@@ -194,7 +194,7 @@ export default defineConfig(({ command }) => ({
       __CRUX_TEAM_SERVICE_ORIGIN__: JSON.stringify(desktopTeamOrigin(command))
     },
     optimizeDeps: {
-      // 对标 t3code：预先把首屏、图标库、编辑器、Markdown 与状态管理重型依赖全部预构建为单文件缓存，
+      // 预先把首屏、图标库、编辑器、Markdown 与状态管理重型依赖全部预构建为单文件缓存，
       // 消除 dev 模式下打开主窗和首次点击「对话」时上千个 ESM 小模块请求与中途触发重打包的 2-4s 卡顿。
       include: [
         'react',
@@ -241,7 +241,7 @@ export default defineConfig(({ command }) => ({
     server: {
       port: 5373,
       strictPort: true,
-      // 对标 t3code server.warmup：仅预热轻量受限首屏入口 ./src/main.tsx（及其全局样式），
+      // 仅预热轻量受限首屏入口 ./src/main.tsx（及其全局样式），
       // 避免一次性把 7 个巨型业务模块压入 Vite 单线程导致首窗请求排队阻塞数秒；
       // 主应用与对话工作台分包在首窗亮屏后、后台连接期间由 preloadApp 异步预取。
       warmup: {

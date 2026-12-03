@@ -23,7 +23,7 @@ const GROUPS: readonly GroupBy[] = ['state', 'priority', 'assignee', 'labels', '
 
 function preferenceKey(root: string | null): string | null {
   const scope = projectRootKey(root)
-  return scope ? `tpanel.my.project.${encodeURIComponent(scope)}` : null
+  return scope ? `crux.my.project.${encodeURIComponent(scope)}` : null
 }
 
 function isSavedView(value: unknown): value is SavedView {

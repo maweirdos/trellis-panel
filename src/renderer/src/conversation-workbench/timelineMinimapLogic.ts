@@ -1,7 +1,7 @@
 import type { ConversationTimelineRow } from './useConversationThread'
 
 /**
- * Ported from t3code@28c58b1 apps/web/src/components/chat:
+ * Conversation timeline minimap layout and visibility logic:
  * timelineMinimapItems.ts and the resolveTimelineMinimap* helpers in
  * MessagesTimeline.logic.ts. One strip per user turn; the final assistant text
  * of that turn is the hover preview.

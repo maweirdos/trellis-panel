@@ -69,7 +69,7 @@ function sanitizeGeneratedTitle(raw: string | null | undefined): string | null {
 }
 
 /**
- * 异步无感标题提炼与按需重生成服务（对齐 t3code ThreadTitleRegenerationService）：
+ * 异步无感标题提炼与按需重生成服务（ThreadTitleRegenerationService）：
  * 1) 首轮个人对话完成结算后，若仍为占位标题且未被手动重命名，自动提炼简洁语义标题；
  * 2) 若宿主注入了轻量 AI 标题生成器（`generateTitle`），异步请求并带超时保护，失败平滑回退规则提炼；
  * 3) 对派生分支（`forkedFrom`）在自身消息不足时向上回溯最多 3 层父线程上下文；

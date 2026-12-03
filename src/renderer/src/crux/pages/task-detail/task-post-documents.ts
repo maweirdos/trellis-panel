@@ -5,7 +5,7 @@ import { conversationClient, conversationValue } from '../../../conversations/cl
 import { bodyDigest } from '../../intake/requirements'
 
 const uuid = '[a-f\\d]{8}(?:-[a-f\\d]{4}){3}-[a-f\\d]{12}'
-const draftPath = new RegExp(`(?<![\\w./:%\\\\-])(?:outputs/|\\.trellis-panel/conversations/${uuid}/)requirements/(${uuid})/draft\\.md(?![\\w/\\\\?#%-]|\\.[\\w])`, 'gi')
+const draftPath = new RegExp(`(?<![\\w./:%\\\\-])(?:outputs/|\\.crux/conversations/${uuid}/)requirements/(${uuid})/draft\\.md(?![\\w/\\\\?#%-]|\\.[\\w])`, 'gi')
 
 export function taskDraftReferences(text: string) {
   return Array.from(text.matchAll(draftPath), match => ({ path: match[0], draftId: match[1], offset: match.index! }))

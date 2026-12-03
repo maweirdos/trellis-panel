@@ -47,7 +47,7 @@ export interface KnowledgeArtifact {
   createdAt: number; confirmed: boolean
   origin?: { kind: 'agent-conversation'; connectionGeneration: string; userRequestHash: string; review: 'not_asserted' }
 }
-export interface KnowledgePublicationPayload { title: string; content: string; status: 'publish'; channel: 'trellis-panel' }
+export interface KnowledgePublicationPayload { title: string; content: string; status: 'publish'; channel: 'crux' }
 export interface KnowledgePublication {
   requestId: string; state: 'previewed' | 'pending' | 'published' | 'failed' | 'uncertain'
   artifactId: string; artifactRevision: string; title: string; body: string; payloadHash: string

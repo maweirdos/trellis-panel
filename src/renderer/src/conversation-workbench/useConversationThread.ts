@@ -280,7 +280,7 @@ function retainsCommand(result: ConversationApplyResult, command: TrackedCommand
 const inflightPrefetches = new Map<string, Promise<void>>()
 
 /**
- * 对标 t3code ShellSnapshot 预热：后台提前读取指定会话快照并写入 projectionCache，
+ * 会话快照预热：后台提前读取指定会话快照并写入 projectionCache，
  * 用户点击进对话或切换最近会话时 0ms 直接命中内存投影，无需等待跨进程读取。
  */
 export function prefetchConversationThread(

@@ -472,7 +472,7 @@ export class PrivateConversations {
     if (this.planningHooks?.policy(id)) throw new ConversationError('只读任务规划不能导入文件到工程目录', IpcErrorCode.Denied)
     const row = await this.owned(id)
     if (row.inputs.length + paths.length > 256) throw new ConversationError('会话已达到 256 个选入文件上限', IpcErrorCode.Busy)
-    const directory = row.conversation.workspace.kind === 'managed' ? 'inputs' : `.trellis-panel/conversations/${id}/inputs`
+    const directory = row.conversation.workspace.kind === 'managed' ? 'inputs' : `.crux/conversations/${id}/inputs`
     const files = importSelectedFiles(row.conversation.workspace.root, directory, paths)
     row.inputs.push(...files.map(file => file.relativePath)); row.conversation.updatedAt = Date.now()
     try { this.save(row, row.revision) } catch (error) { removeImportedFiles(row.conversation.workspace.root, files); throw error }

@@ -1,4 +1,4 @@
-/** Ported from t3code@28c58b1 apps/web/src/components/chat/timelineMinimapWheel.ts. */
+/** Wheel-scroll forwarding helper for the conversation timeline minimap. */
 const MOUSE_WHEEL_SCROLL_MS = 150
 const PRECISE_WHEEL_DELTA_RATIOS = [1, 3]
 

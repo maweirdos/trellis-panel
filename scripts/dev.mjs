@@ -36,7 +36,7 @@ process.env.ELECTRON_ENTRY ??= root
 // Respect an explicit toolchain override. The normal Windows dev command uses our host.
 if (process.platform === 'win32' && !process.env.ELECTRON_EXEC_PATH) {
   process.env.ELECTRON_EXEC_PATH = await prepareDevHost()
-  process.env.TPANEL_BRANDED_DEV_HOST = '1'
+  process.env.CRUX_BRANDED_DEV_HOST = '1'
 }
 const cli = join(dirname(require.resolve('electron-vite/package.json')), 'bin/electron-vite.js')
 process.chdir(root)

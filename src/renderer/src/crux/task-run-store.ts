@@ -88,7 +88,7 @@ export const FAILURE_KIND_LABEL: Record<RunFailureKind, string> = {
 }
 
 const ACTIVE_STATUSES = new Set<TaskRunStatus>(['dispatched', 'waiting_local_directory', 'running'])
-const STORAGE_KEY = 'crux.hifox.task-runs.v1'
+const STORAGE_KEY = 'crux.task-runs.v1'
 
 function loadRuns(): TaskRunRecord[] {
   try {

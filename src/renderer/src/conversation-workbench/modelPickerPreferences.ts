@@ -1,5 +1,5 @@
 /**
- * Ported from t3code@28c58b1 apps/web/src/hooks/useSettings.ts (environment model
+ * Environment model picker preferences (environment model
  * preferences): favorites and recently used models per project root, so two
  * workspaces never share a picker's history.
  */

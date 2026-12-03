@@ -9,7 +9,7 @@ export class WindowsDaemonStartup {
   assertAvailable(): void {
     if (process.platform !== 'win32' || !app.isPackaged) throw new DaemonError('E_UNAVAILABLE', 'Daemon login startup is available only in the installed Windows application. Use client or manual mode in development.')
   }
-  private name(): string { return `TrellisPanel.Daemon.${this.context.identity.profileId}` }
+  private name(): string { return `Crux.Daemon.${this.context.identity.profileId}` }
   private args(): string[] { return ['--trellis-role=daemon', `--trellis-user-data-base64=${Buffer.from(this.context.userData).toString('base64')}`] }
   descriptor(): StartupRegistration { return { executable: process.execPath, args: this.args(), name: this.name(), installationId: this.context.identity.installationId } }
   verify(enabled: boolean): boolean {

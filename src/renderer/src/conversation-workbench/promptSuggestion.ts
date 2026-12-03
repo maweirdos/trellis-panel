@@ -19,7 +19,7 @@ export interface DerivePromptSuggestionInput {
 const TEST_COMMAND_PATTERN = /\b(test|vitest|jest|pytest|cargo\s+test|go\s+test|tsc|typecheck|check|lint|build)\b/i
 
 /**
- * 零延迟确定性续问预测（对标 t3code Prompt Suggestion）：
+ * 零延迟确定性续问预测（Prompt Suggestion）：
  * 仅在会话空闲且上一轮已结束时，依据上一轮结果类型（计划卡 / 失败 / 中断 / 改动文件 / 常规完成）
  * 推导出最直接的一条下一步指令，用户按 Tab 即可一键采纳。
  */

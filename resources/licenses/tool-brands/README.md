@@ -1,7 +1,7 @@
 # Distributed tool brand notices
 
 This directory accompanies the locally bundled editor/coding-agent artwork in
-Trellis Panel. It is included by the existing `resources/licenses/**` installer
+Crux. It is included by the existing `resources/licenses/**` installer
 file rule; the rendered artwork itself is compiled into the renderer output.
 
 The LICENSE files, NOTICE files and provenance.json are exact byte copies from

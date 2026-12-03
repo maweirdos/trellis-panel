@@ -44,7 +44,7 @@ function publish(patch: Partial<ApplicationProjection>): void {
 }
 
 type RunPreferences = { selectedId: string | null; dockHeight: number | null }
-function preferenceKey(rootKey: string): string { return `tpanel.my.run.v1:${encodeURIComponent(rootKey)}` }
+function preferenceKey(rootKey: string): string { return `crux.my.run.v1:${encodeURIComponent(rootKey)}` }
 function readPreferences(rootKey: string | null): RunPreferences {
   if (!rootKey) return { selectedId: null, dockHeight: null }
   try {

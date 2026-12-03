@@ -9,7 +9,7 @@ import {
 } from './assistantCitations'
 
 export const LOCAL_ASSISTANT_CITATION_ENVIRONMENT = 'local'
-const CITATION_PROTOCOL = 't3-citation:'
+const CITATION_PROTOCOL = 'crux-citation:'
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`
 const MAX_CITATION_HREF_LENGTH = 9 * (
   ASSISTANT_CITATION_MAX_TEXT_LENGTH + ASSISTANT_CITATION_MAX_COMMENT_LENGTH +

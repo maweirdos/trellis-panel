@@ -413,7 +413,7 @@ function onEvent(event: AgentSessionEvent): void {
           owner.outputLimitFailures++
           if (owner.outputLimitFailures === 1) {
             status('输出超出单次额度，正在缩小工具输入', 'pi_design_repair', 'running')
-            void session?.steer('The tool arguments were truncated. Do not repeat the same oversized call. Use a smaller complete write and bounded edit calls. For a design, prepare one small complete page in .tpanel-design-input/<page-id>.html, then register it with design_open using sourcePath and short metadata only. Keep each write within the remaining output budget. This is the only automatic repair attempt; if it cannot finish, clearly explain the failure without claiming delivery.', undefined, { source: 'rpc' }).catch(error => {
+            void session?.steer('The tool arguments were truncated. Do not repeat the same oversized call. Use a smaller complete write and bounded edit calls. For a design, prepare one small complete page in .crux-design-input/<page-id>.html, then register it with design_open using sourcePath and short metadata only. Keep each write within the remaining output budget. This is the only automatic repair attempt; if it cannot finish, clearly explain the failure without claiming delivery.', undefined, { source: 'rpc' }).catch(error => {
               if (turn === owner) { owner.failure = errorText(error); owner.boundedFailure = true; void session?.abort().catch(fatal) }
             })
           } else {

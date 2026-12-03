@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, renameSync } from 'fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import identity from '../../../resources/brand/identity.json'
 
-export const APPLICATION_ID = 'com.mindfold.trellispanel'
+export const APPLICATION_ID = 'com.crux.desktop'
 // Keep the generic development host out of the installed application's Shell group.
 export const TASKBAR_APPLICATION_ID = app.isPackaged ? APPLICATION_ID : `${APPLICATION_ID}.dev`
 
@@ -16,12 +16,12 @@ export const TASKBAR_APPLICATION_ID = app.isPackaged ? APPLICATION_ID : `${APPLI
 export function prepareWindowsTaskbarShortcut(developmentIcon: string): void {
   if (process.platform !== 'win32' || app.isPackaged || !process.defaultApp) return
 
-  const brandedHost = process.env.TPANEL_BRANDED_DEV_HOST === '1'
+  const brandedHost = process.env.CRUX_BRANDED_DEV_HOST === '1'
   const productName = brandedHost ? identity.developmentProductName : 'Electron'
   const programs = join(app.getPath('appData'), 'Microsoft/Windows/Start Menu/Programs')
   const shortcutPath = join(programs, `${productName}.lnk`)
   const managedTarget = (target: string): boolean => {
-    const cachedHost = relative(join(app.getAppPath(), 'node_modules/.cache/trellis-panel/electron-host'), target)
+    const cachedHost = relative(join(app.getAppPath(), 'node_modules/.cache/crux/electron-host'), target)
     return cachedHost !== '' && !isAbsolute(cachedHost) && cachedHost !== '..' && !cachedHost.startsWith(`..${sep}`)
   }
   try {

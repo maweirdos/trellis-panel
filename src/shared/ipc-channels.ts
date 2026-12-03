@@ -480,7 +480,7 @@ export const ipcInvoke = {
     abort: 'cli:abort'
   },
   bridge: {
-    installTpanel: 'bridge:installTpanel',
+    installCruxCli: 'bridge:installCruxCli',
     pullFocus: 'bridge:pullFocus'
   },
   util: {

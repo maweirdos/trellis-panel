@@ -1,5 +1,5 @@
 {
-  "name": "@trellis-panel/team-service",
+  "name": "@crux/team-service",
   "version": "0.1.0",
   "private": true,
   "type": "module",

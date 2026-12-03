@@ -8,7 +8,7 @@ interface ProjectView { activeId: string | null; view?: WorkspaceView; sessions:
 const cached = new Map<string, ProjectView>()
 const forgotten = new Map<string, Set<string>>()
 const EMPTY_VIEW: SessionView = { draft: '', scrollTop: 0, follow: true, updatedAt: 0 }
-const storageKey = (root: string): string => `tpanel.acp.view.${encodeURIComponent(projectRootKey(root) ?? '')}`
+const storageKey = (root: string): string => `crux.acp.view.${encodeURIComponent(projectRootKey(root) ?? '')}`
 function restoreReferences(value: unknown): AcpSourceReference[] {
   return Array.isArray(value) ? value.filter((reference: unknown): reference is AcpSourceReference => {
     if (!reference || typeof reference !== 'object') return false

@@ -29,7 +29,7 @@ const legacyWorkspaceSchema = z.object({
   version: z.literal(1), entries: z.array(storedDraftSchema.extend({ context: legacyContext })).max(40),
   selected: selections, projects: projectSelections, context: legacyContext.optional()
 }).strict()
-const prefix = 'tpanel.private-conversations.'
+const prefix = 'crux.private-conversations.'
 const storageKey = (owner: string): string => `${prefix}v2.${encodeURIComponent(owner)}`
 function readJson(raw: string): unknown {
   if (raw.length > 4_000_000) throw new Error('本机草稿缓存超出读取范围，请先保留输入。')

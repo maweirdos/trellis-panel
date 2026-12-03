@@ -34,7 +34,7 @@ export async function launchDaemonProcess(args: string[], env: NodeJS.ProcessEnv
   }))
   const environment = { ...env }
   for (const key of Object.keys(environment)) {
-    if (/^(CRUX|TRELLIS|TPANEL)_DEV_(LAUNCH|RESTART)/i.test(key)) delete environment[key]
+    if (/^(CRUX|TRELLIS)_DEV_(LAUNCH|RESTART)/i.test(key)) delete environment[key]
   }
   // 优先直接通过 Win32 CreateProcessW(BREAKAWAY) 拉起受保护的 14KB 原生 guardian（~40ms），
   // 首次尚未生成缓存时回退至 windows-lifecycle.ps1（并在 Resume 后自动编译落盘供后续启动复用）。

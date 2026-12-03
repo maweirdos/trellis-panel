@@ -9,7 +9,7 @@ import type { JSX } from 'react'
 
 /**
  * 待办录入：面板只记录需求。
- * Codex / ZCode / Claude Code 后续通过 MCP 或 tpanel CLI 认领待办；
+ * Codex / ZCode / Claude Code 后续通过 MCP 或 crux-cli 认领待办；
  * 或直接「AI 规划成任务」——检索知识库 → 结构化计划 → 一键落成 Trellis 任务。
  */
 export function IntakeModal(): JSX.Element | null {

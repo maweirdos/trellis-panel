@@ -188,7 +188,7 @@ export function registerTasksIpc(): void {
     const t = findTask(String(dirName))
     if (!t) return ipcFail(IpcErrorCode.NotFound, `任务不存在: ${dirName}`)
     const token = getSettings().bridgeToken
-    return { ok: true as const, url: `trellis-panel://open-task?dir=${encodeURIComponent(t.path)}&t=${token}` }
+    return { ok: true as const, url: `crux://open-task?dir=${encodeURIComponent(t.path)}&t=${token}` }
   })
 
   /** T3：构建任务交接包（确定性文本；意图由渲染层选择，默认只核对与阅读） */

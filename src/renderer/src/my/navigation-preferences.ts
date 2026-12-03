@@ -5,8 +5,8 @@ import type { MyStore } from './store'
 type ViewState = Pick<MyStore, 'workItemsView' | 'workItemsTab' | 'teamView' | 'toolView' | 'knowledgeView' | 'settingsView'>
 export type NavigationLocation = ViewState & Pick<AppState, 'personalTaskSource'> & { page: Page; modulePages: Partial<Record<NavigationDomain, Page>> }
 export type LastNavigationLocation = NavigationLocation & { projectRoot: string | null }
-const LAST_NAVIGATION_KEY = 'tpanel.my.navigation.last.v1'
-const keyFor = (root: string, developer?: string | null): string => `tpanel.my.navigation.v1:${encodeURIComponent(projectRootKey(root) || root)}:${encodeURIComponent(developer || 'local')}`
+const LAST_NAVIGATION_KEY = 'crux.my.navigation.last.v1'
+const keyFor = (root: string, developer?: string | null): string => `crux.my.navigation.v1:${encodeURIComponent(projectRootKey(root) || root)}:${encodeURIComponent(developer || 'local')}`
 const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.prototype.hasOwnProperty.call(PAGE_NAVIGATION, value)
 const isOneOf = <T extends string>(value: unknown, values: readonly T[]): value is T => typeof value === 'string' && values.includes(value as T)
 

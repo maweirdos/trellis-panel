@@ -26,7 +26,7 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
   }
   // Preserve the existing canonical userData, name and dev/prod behavior. Role paths are additive.
   const userData = app.getPath('userData')
-  // 启用 Node/V8 字节码编译缓存（借鉴 t3code），显著缩短主进程与后台守护进程冷启动加载时间。
+  // 启用 Node/V8 字节码编译缓存，显著缩短主进程与后台守护进程冷启动加载时间。
   try {
     const mod = nodeModule as typeof nodeModule & { enableCompileCache?: (dir?: string) => unknown }
     mod.enableCompileCache?.(join(userData, 'v8-compile-cache'))
@@ -45,8 +45,8 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
       // Keep the requested debugger port for the real GUI, not its headless launcher.
       app.commandLine.removeSwitch('remote-debugging-port')
       loadRole('node:inspector').close()
-    } else if (process.env.TPANEL_DEBUG_PORT) {
-      app.commandLine.appendSwitch('remote-debugging-port', process.env.TPANEL_DEBUG_PORT)
+    } else if (process.env.CRUX_DEBUG_PORT) {
+      app.commandLine.appendSwitch('remote-debugging-port', process.env.CRUX_DEBUG_PORT)
     }
     const entry: { runGuiProcessBootstrap(args: string[]): Promise<boolean> } = loadRole('./gui-scope.js')
     void entry.runGuiProcessBootstrap(originalArguments).then(contained => {

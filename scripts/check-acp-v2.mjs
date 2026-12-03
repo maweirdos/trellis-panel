@@ -39,8 +39,8 @@ try {
   }
   const sdk = await import(expected.entry)
   if (expected.protocolVersion !== 2 || sdk.PROTOCOL_VERSION !== 2) throw new Error('The ACP SDK entry must expose protocol version 2')
-  if (typeof request('effect/Effect').timeoutOption !== 'function') throw new Error('Electron must be able to load the Effect runtime used by the T3 ACP client')
-  console.log(`ACP v2 SDK ${expected.version} and T3 ACP Effect ${expected.effectVersion} verified`)
+  if (typeof request('effect/Effect').timeoutOption !== 'function') throw new Error('Electron must be able to load the Effect runtime used by the ACP client')
+  console.log(`ACP v2 SDK ${expected.version} and ACP Effect ${expected.effectVersion} verified`)
 } catch (error) {
   console.error(`ACP dependency verification failed: ${error.message}`)
   process.exitCode = 1

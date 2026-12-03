@@ -1,6 +1,6 @@
 import { getResolvedOrResolveTheme, registerCustomTheme } from '@pierre/diffs'
 
-export const READABLE_DIFF_THEME = 'crux-t3-light'
+export const READABLE_DIFF_THEME = 'crux-light'
 
 const DARKER_SYNTAX_COLORS = new Set(['#1ca1c7', '#636363', '#1a85d4'])
 const DELETED_LINE_LUMINANCE = 0.69

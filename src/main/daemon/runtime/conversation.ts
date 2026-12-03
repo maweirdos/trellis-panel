@@ -1356,7 +1356,7 @@ export class ConversationRuntime {
       if (turn?.terminal && turn.terminal.status !== 'running') {
         this.finishForeground(turn)
       } else if (this.closing) {
-        // 对齐 t3code：应用退出时交由 shutdown() 的 reconcile('shutdown') 统一结算为 cancelled，不标 outcomeUnknown。
+        // 应用退出时交由 shutdown() 的 reconcile('shutdown') 统一结算为 cancelled，不标 outcomeUnknown。
         return
       } else if ((preparingWorktree || writerSlot) && attempt?.phase === 'preparing' && error instanceof DaemonError && error.outcome === 'unknown') {
         this.settleUnknown(row, runId, '', new Date().toISOString(), error.message)
@@ -2074,7 +2074,7 @@ export class ConversationRuntime {
 
 
   /**
-   * 对齐 t3code Orchestrator.dispatchMessageDispatch 的 manualContinuationOfRunId 分支：
+   * 手动续接中断回合的 manualContinuationOfRunId 分支：
    * 校验目标中断回合仍可手动续接，并在原回合未送达引擎时复用原消息正文，
    * 已送达引擎时使用系统续接提示词继续，同时不产生重复的用户消息气泡。
    */
@@ -2180,7 +2180,7 @@ export class ConversationRuntime {
   }
 
   /**
-   * 对齐 t3code RestartContinuation.continueRestartedRun：
+   * 重启续接执行逻辑（RestartContinuation.continueRestartedRun）：
    * 当客户端带着有效工作区授权重连/打开会话时，消费持久化 outbox 中的 `provider-runtime.continue` 意图，
    * 校验全部安全护栏（开关/归档/用户手动停止/等待审批/连续崩溃上限/强原生绑定）后自动续接原会话。
    */

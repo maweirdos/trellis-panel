@@ -261,13 +261,13 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
           </Button>
           <Button size="sm" variant="ghost" aria-label="刷新 TPAP 状态" disabled={pending['access-status']} onClick={() => void perform('access-status', async () => setAccessInfo(await api.accessStatus()))}>刷新状态</Button>
         </PreferenceRow>
-        <PreferenceRow label="tpanel 命令" hint="供 Agent 管理已批准的本地应用，并向面板发送任务事件。">
-          <Button size="sm" variant="outline" disabled={pending['install-tpanel'] || !hasIpc}
-            onClick={() => void perform('install-tpanel', async () => {
-              const result = await api.installTpanel()
+        <PreferenceRow label="crux-cli 命令" hint="供 Agent 管理已批准的本地应用，并向 Crux 发送任务事件。">
+          <Button size="sm" variant="outline" disabled={pending['install-crux-cli'] || !hasIpc}
+            onClick={() => void perform('install-crux-cli', async () => {
+              const result = await api.installCruxCli()
               if (!result.ok) throw new Error(result.error ?? '安装失败')
-              pushToast({ kind: 'success', title: 'tpanel 命令已安装', body: result.path })
-            })}>{pending['install-tpanel'] ? '安装中…' : '安装 / 更新'}</Button>
+              pushToast({ kind: 'success', title: 'crux-cli 命令已安装', body: result.path })
+            })}>{pending['install-crux-cli'] ? '安装中…' : '安装 / 更新'}</Button>
         </PreferenceRow>
         {accessInfo?.running && <>
           <PreferenceRow label="TPAP 端点">
@@ -311,8 +311,8 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
 
       {view === 'about' && <PreferenceSection id="preferences-about" title="关于">
         <PreferenceRow label="Crux"><span className="text-my-secondary">v{appVersion}</span></PreferenceRow>
-        <PreferenceRow label="项目仓库"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/trellis-panel')}>maweirdos/trellis-panel ↗</Button></PreferenceRow>
-        <PreferenceRow label="问题反馈"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/trellis-panel/issues')}>GitHub Issues ↗</Button></PreferenceRow>
+        <PreferenceRow label="项目仓库"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux')}>maweirdos/crux ↗</Button></PreferenceRow>
+        <PreferenceRow label="问题反馈"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux/issues')}>GitHub Issues ↗</Button></PreferenceRow>
         <PreferenceRow label="开源许可"><span className="text-my-secondary">{appLicense}</span></PreferenceRow>
       </PreferenceSection>}
     </div>

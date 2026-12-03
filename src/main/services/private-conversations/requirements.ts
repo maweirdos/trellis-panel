@@ -397,7 +397,7 @@ export class ConversationRequirements {
         command = { version: 1, conversationId, creatorId: owner.conversation.creatorId, root: owner.conversation.workspace.root, rootIdentity: directoryIdentity(owner.conversation.workspace.root), commandId: input.commandId, inputDigest: digest, draftId: randomUUID(), createdAt: Date.now(), state: 'registered' }
         writeRevision(this.meta(), commandPath, Buffer.from(JSON.stringify(command)), null, owner.assertCurrent)
       }
-      const relativePath = owner.conversation.workspace.kind === 'managed' ? `outputs/requirements/${command.draftId}/draft.md` : `.trellis-panel/conversations/${conversationId}/requirements/${command.draftId}/draft.md`
+      const relativePath = owner.conversation.workspace.kind === 'managed' ? `outputs/requirements/${command.draftId}/draft.md` : `.crux/conversations/${conversationId}/requirements/${command.draftId}/draft.md`
       const references = await this.references(owner, relativePath, input.references)
       const designContextFiles = await this.designReferences(owner, relativePath, input.designContext)
       if (references.reduce((sum, item) => sum + item.bytes, 0) + designContextFiles.reduce((sum, item) => sum + item.bytes, 0) > dto.REQUIREMENT_REFERENCES_BYTES) throw new RequirementError('需求与设计引用文件总量超过上限', 'E_BUSY')
@@ -471,7 +471,7 @@ export class ConversationRequirements {
       if (!command) throw new RequirementError('原后继草稿命令不可读取', 'E_IO')
       const fresh = await this.fresh(owner, true), checked = this.successorSeed(fresh, this.load(fresh, originalDraftId), input.expectedHandoffCommandId)
       if (hash(JSON.stringify(checked)) !== command.seedDigest) throw new RequirementError('原任务基线在创建后继草稿期间发生变化')
-      const relativePath = fresh.conversation.workspace.kind === 'managed' ? `outputs/requirements/${command.draftId}/draft.md` : `.trellis-panel/conversations/${conversationId}/requirements/${command.draftId}/draft.md`
+      const relativePath = fresh.conversation.workspace.kind === 'managed' ? `outputs/requirements/${command.draftId}/draft.md` : `.crux/conversations/${conversationId}/requirements/${command.draftId}/draft.md`
       const draft = dto.requirementDraftSchema.parse({ id: command.draftId, conversationId, creatorId: fresh.conversation.creatorId, title: seed.title, body: seed.body, revision: randomUUID(), bodyRevision: hash(seed.body), relativePath, references: seed.references, designContext: seed.designContext, designContextFiles: seed.designFiles, questions: seed.questions, predecessor: seed.predecessor, target: { id: command.targetId, root: seed.predecessor.task.root, selectedAt: command.createdAt }, createdAt: command.createdAt, updatedAt: command.createdAt })
       const record: Record = { version: 1, polish: [], conversationRoot: command.root, rootIdentity: command.rootIdentity, creationCommandId: input.commandId, draft, targetIdentity: seed.targetIdentity, confirmations: [], rejectedHandoffs: [], recoveredFiles: [] }
       this.persist(fresh, record, null)

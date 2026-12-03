@@ -166,7 +166,7 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
-      // 借鉴 t3code：隐藏建窗阶段关闭后台节流，避免首帧与 rAF 被 Chromium 拖慢；显示后恢复。
+      // 隐藏建窗阶段关闭后台节流，避免首帧与 rAF 被 Chromium 拖慢；显示后恢复。
       backgroundThrottling: false
     }
   })
@@ -533,8 +533,8 @@ function bridgeHandlers() {
 if (process.platform === 'win32') app.setAppUserModelId(TASKBAR_APPLICATION_ID)
 // Chromium switches must be installed before app.whenReady(), including the
 // independent pre-lock development confirmation/controller window.
-if (process.env.TPANEL_DEBUG_PORT) {
-  app.commandLine.appendSwitch('remote-debugging-port', process.env.TPANEL_DEBUG_PORT)
+if (process.env.CRUX_DEBUG_PORT) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env.CRUX_DEBUG_PORT)
 }
 
 async function bootGui(): Promise<void> {
@@ -774,15 +774,15 @@ if (!gotLock) {
     createTray()
     registerGlobalShortcut()
     guiNativeStateReady = true
-    // 非首屏桌面外围初始化延后一拍执行，避免阻塞主窗口 ready 发布（借鉴 t3code 停泊策略）。
+    // 非首屏桌面外围初始化延后一拍执行，避免阻塞主窗口 ready 发布。
     setImmediate(() => {
       if (guiClosing) return
       // Notifications may otherwise register the generic Electron host as our app.
       prepareWindowsTaskbarShortcut(join(BRAND_RESOURCES, 'icon.ico'))
       if (process.defaultApp) {
-        app.setAsDefaultProtocolClient('trellis-panel', process.execPath, [resolve(process.argv[1] ?? '.')])
+        app.setAsDefaultProtocolClient('crux', process.execPath, [resolve(process.argv[1] ?? '.')])
       } else {
-        app.setAsDefaultProtocolClient('trellis-panel')
+        app.setAsDefaultProtocolClient('crux')
       }
       deps.applyAutoStart()
       setupUpdater()
@@ -841,7 +841,7 @@ if (!gotLock) {
         if (!guiClosing && guiNativeStateReady) ensureQuickTodo()
       }, 1500)
       precreateQuickTodo.unref()
-      // 启动完成后主动落盘 V8 编译缓存（借鉴 t3code：Windows 强杀退出不会自动刷盘）。
+      // 启动完成后主动落盘 V8 编译缓存（Windows 强杀退出不会自动刷盘）。
       try {
         const mod = nodeModule as typeof nodeModule & { flushCompileCache?: () => void }
         mod.flushCompileCache?.()

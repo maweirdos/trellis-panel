@@ -34,7 +34,7 @@ export async function verifyDocument(value: DesktopTeamDocument): Promise<Deskto
 }
 
 export type SavedIntent = { version: 1; commandId: string; connectionId: string; materialId: string; kind: 'publication' | 'feedback'; digest: string; createdAt: number }
-const storagePrefix = 'tpanel.team.pending-intents.v1:'
+const storagePrefix = 'crux.team.pending-intents.v1:'
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 export function readIntents(): SavedIntent[] {
   if (localStorage.length > 4096) throw new TeamUiError('INTENT_STORAGE', '本地索引超出检查限界，未创建替代操作。')

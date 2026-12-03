@@ -9,7 +9,7 @@ export function reactHookRefresh(sourceRoot: string): Plugin {
   }
   const root = `${normalize(realpathSync.native(sourceRoot)).replace(/\/$/, '')}/`
   return {
-    name: 'tpanel:react-hook-refresh',
+    name: 'crux:react-hook-refresh',
     apply: 'serve',
     enforce: 'pre',
     async transform(code, id) {
@@ -20,7 +20,7 @@ export function reactHookRefresh(sourceRoot: string): Plugin {
       // signatures to the actual runtime, then let Vite invalidate importers.
       // The global preamble's $RefreshSig$ would otherwise be a no-op here.
       const map = typeof result.map === 'string' ? JSON.parse(result.map) : result.map
-      return { code: `import {createSignatureFunctionForTransform as __tpanelHookSignature} from '/@react-refresh';\n${result.code.replaceAll('$RefreshSig$()', '__tpanelHookSignature()')}`,
+      return { code: `import {createSignatureFunctionForTransform as __cruxHookSignature} from '/@react-refresh';\n${result.code.replaceAll('$RefreshSig$()', '__cruxHookSignature()')}`,
         map: map ? { ...map, mappings: `;${map.mappings}` } : null }
     }
   }
