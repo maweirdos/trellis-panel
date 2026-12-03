@@ -18,6 +18,7 @@ function JiraDiagnosticsDisclosure({ children }: { children: ReactNode }): JSX.E
 }
 import { projectRootKey } from '../../../../navigation'
 import { useApp } from '../../../../../store'
+import { openExternalSourceInMyTasks } from '../../../../../external-work'
 import { IntegrationJobHistory, IntegrationResourceState, IntegrationSection, type IntegrationResource, type IntegrationSectionAction } from '../../IntegrationSections'
 import type { ProviderWorkspaceProps } from '../../provider-workspace'
 import { useIntegrationAction, useIntegrationRead } from '../../hooks'
@@ -69,7 +70,37 @@ function JiraSetupSection({ title, label, reason, busy, onClick, children }: { t
 
 export function JiraProviderContent(props: ProviderWorkspaceProps): JSX.Element {
   const native = jiraIntegrationBridge()
-  if (!props.root || !props.nativeAvailable || !native) return <div className="space-y-5"><IntegrationSection title="个人账号"><p className="text-my-sm text-my-tertiary">{!props.root ? '打开本机项目后配置 Jira。' : '当前版本无法读取 Jira 后台工作区。'}</p></IntegrationSection><IntegrationSection title="项目同步"><p className="text-my-sm text-my-tertiary">{!props.root ? '请先打开项目。' : '同步能力暂不可用，请完整退出并重新打开应用。'}</p></IntegrationSection><IntegrationSection title="导入 Issue 数据"><Button size="sm" disabled={!props.root || !props.nativeAvailable} onClick={() => useApp.getState().setPage('jira')}>查询与手动导入</Button></IntegrationSection></div>
+  const activeConnection = props.connection
+  if (!props.root || !props.nativeAvailable || !native) {
+    const canBrowseInMyTasks = Boolean(activeConnection?.enabled)
+    return (
+      <div className="space-y-5">
+        <IntegrationSection title="工单工作台">
+          <p className="my-item-description">
+            {canBrowseInMyTasks
+              ? '无需先打开本机代码仓库，可直接在「我的任务」查看 Jira 看板、阅读截图与关联文档并执行状态流转。'
+              : '启用并验证 Jira 实例连接后，即可在「我的任务」直接查看与推进工单。'}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canBrowseInMyTasks}
+              onClick={() => { if (activeConnection) openExternalSourceInMyTasks(activeConnection.id) }}
+            >
+              前往「我的任务」查看
+            </Button>
+          </div>
+        </IntegrationSection>
+        <IntegrationSection title="个人账号">
+          <p className="text-my-sm text-my-tertiary">{!props.root ? '打开本机项目后可为当前代码库配置独立个人写入账号。' : '当前版本无法读取 Jira 后台工作区。'}</p>
+        </IntegrationSection>
+        <IntegrationSection title="项目同步">
+          <p className="text-my-sm text-my-tertiary">{!props.root ? '项目级双向同步与批量导入需先打开对应本机代码仓库。' : '同步能力暂不可用，请完整退出并重新打开应用。'}</p>
+        </IntegrationSection>
+      </div>
+    )
+  }
   // Binding updates preserve the focused association detour. The actual selected
   // instance/root replaces this owner; there is no child instance picker.
   const ownerKey = `${props.root}:${props.connection?.id ?? ''}:${props.connection?.revision ?? 0}:${props.connection?.enabled ?? false}`
@@ -232,7 +263,8 @@ function JiraWorkspaceContent({ root, native, ownerKey, ...props }: ProviderWork
       <JiraSetupSection title="导入 Issue 数据" label="导入" reason={setupReason} busy={action.busy} onClick={() => begin({ kind: 'import' })}><p className="my-item-description">从 Jira 或 CSV 一次性导入已有 Issue。</p>{retainedImports.map((entry) => <div key={entry.key} className="space-y-2 rounded-my-base border border-my-line p-3"><p className="text-my-sm">{sourceLabel(entry.source)} · {entry.state === 'pending' ? '正在等待原提交回复' : entry.state === 'unknown' ? '原提交结果待核实' : '原导入作业尚未结束'}</p><p className="break-all text-my-xs text-my-tertiary">提交标识：{entry.commandId}</p><Button size="sm" onClick={() => { if (action.current()) { setDialog(null); setSetup(null); setImportRecoveryKey(entry.key) } }}>查看原提交</Button></div>)}<div className="space-y-4"><button type="button" className="my-item-title inline-flex items-center gap-1 transition-colors hover:text-my-primary" aria-expanded={historyOpen} onClick={() => setHistoryOpen((v) => !v)}><ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${historyOpen ? 'rotate-90' : ''}`} /><span>导入与同步历史{data ? ` · 本页 ${visibleJobs.length} 条` : ''}</span></button><DisclosureGrid open={historyOpen}><div className="space-y-4">{data ? <><IntegrationJobHistory resource={{ state: 'ready', data: visibleJobs.map((job) => ({ job, sourceLabel: sourceLabel(job.source), destinationLabel: '当前项目', detail: data.history.rollbacks.some((summary) => summary.jobId === job.id) ? data.history.rollbacks.filter((summary) => summary.jobId === job.id).map((summary) => `已回滚 ${summary.removed} 项 · 回滚阻止 ${summary.blocked} 项`).join('') : job.input.kind === 'sync' ? '持续同步作业' : '独立导入作业' })) }} jobActions={jobActions} pagination={{ hasMore: Boolean(data.history.next), next: { label: '下一页', disabled: reading.resource.state !== 'ready', onClick: () => { if (!data.history.next) return; setHistoryStack([...historyStack, after]); setAfter(data.history.next) } }, previous: historyStack.length ? { label: '上一页', disabled: reading.resource.state !== 'ready', onClick: () => { setAfter(historyStack.at(-1) ?? null); setHistoryStack(historyStack.slice(0, -1)) } } : undefined }} /><p className="text-my-xs text-my-tertiary">按工作区历史分页，本页仅显示当前实例；其他页面仍可能有此实例的记录。</p></> : waiting}</div></DisclosureGrid></div></JiraSetupSection>
       {(activeJobs.length > 0 || attentionJobs.length > 0) && <section aria-label="Jira 作业状态" className="jira-job-status-panel"><div className="flex items-center justify-between gap-3"><h3 className="text-my-sm font-medium">作业状态与恢复</h3><Button size="sm" variant="ghost" disabled={reading.resource.state !== 'ready'} onClick={reading.refresh}>刷新状态</Button></div><div className="mt-3 space-y-3">{[...activeJobs, ...attentionJobs].map((job) => <article key={job.id} className="jira-job-status-row"><div className="min-w-0 flex-1"><p className="my-item-title break-words">{sourceLabel(job.source)} · {job.input.kind === 'sync' ? '项目同步' : 'Issue 导入'}</p><p className="my-item-description mt-1">{jobStates[job.state]} · 已处理 {job.counts.processed}{job.counts.total === null ? ' 项 · 总量未知' : ` / ${job.counts.total} 项`}{job.counts.failed ? ` · 失败 ${job.counts.failed} 项` : ''}</p></div><div className="flex shrink-0 flex-wrap justify-end gap-2">{job.state === 'unknown' && renderJobAction(job, '核实原作业')}{job.state === 'paused' && renderJobAction(job, '从检查点恢复')}{['queued', 'running', 'dispatched', 'paused'].includes(job.state) && renderJobAction(job, '取消作业')}{job.input.kind === 'import' && ['completed', 'partially-failed', 'cancelled', 'rollback-blocked'].includes(job.state) && renderJobAction(job, '检查并回滚本次创建')}</div></article>)}</div><p className="mt-3 text-my-xs text-my-tertiary">状态来自工作区作业历史。结果未知时先核实原作业，再决定是否继续。</p></section>}
       {conflicts.length > 0 && <IntegrationSection title={`待处理冲突 · ${conflicts.length}`}><p className="text-my-xs text-my-tertiary">选择记录处理意图，后续同步重新检查权限后执行。</p>{conflicts.map((conflict) => <div key={conflict.id} className="space-y-3 border-t border-my-line pt-3"><p className="text-my-sm">Issue {conflict.issueId} · {conflict.field}</p><div className="grid gap-2 sm:grid-cols-2"><pre className="whitespace-pre-wrap break-words text-my-xs">本地：{JSON.stringify(conflict.local)}</pre><pre className="whitespace-pre-wrap break-words text-my-xs">Jira：{JSON.stringify(conflict.remote)}</pre></div><div className="flex flex-wrap gap-2">{(['local', 'remote'] as const).map((choice) => <Button size="sm" key={choice} disabled={!scope || action.busy} onClick={() => { if (!scope) return; void action.run(() => native.resolveConflict({ ...scope, conflictId: conflict.id, revision: conflict.revision, choice })).then((result) => { if (result) refresh() }) }}>{choice === 'local' ? '使用本地值（写回 Jira）' : '使用 Jira 值'}</Button>)}</div></div>)}</IntegrationSection>}
-      <div className="flex justify-end"><Dropdown align="right" trigger={({ toggle }) => <Button size="sm" variant="ghost" onClick={toggle}><MoreHorizontal size={14} />更多</Button>}>{(close) => <><button type="button" className="my-menu-item" onClick={() => { close(); reading.refresh() }}>刷新状态</button><button type="button" className="my-menu-item" onClick={() => { close(); props.onBindProject(bindings.find((binding) => binding.enabled) ?? bindings[0]) }} disabled={!connection?.enabled}>项目关联</button><button type="button" className="my-menu-item" onClick={() => { close(); useApp.getState().setPage('jira') }}>查询与手动导入</button></>}</Dropdown></div>
+      <div className="flex justify-end"><Dropdown align="right" trigger={({ toggle }) => <Button size="sm" variant="ghost" onClick={toggle}><MoreHorizontal size={14} />更多</Button>}>{(close) => <><button type="button" className="my-menu-item" onClick={() => { close(); reading.refresh() }}>刷新状态</button><button type="button" className="my-menu-item" onClick={() => { close(); props.onBindProject(bindings.find((binding) => binding.enabled) ?? bindings[0]) }} disabled={!connection?.enabled}>项目关联</button>          <button type="button" className="my-menu-item" onClick={() => { close(); if (connection) openExternalSourceInMyTasks(connection.id) }} disabled={!connection?.enabled}>在「我的任务」查看工单</button>
+          <button type="button" className="my-menu-item" onClick={() => { close(); useApp.getState().setPage('jira') }}>查询与手动导入</button></>}</Dropdown></div>
       <JiraDiagnosticsDisclosure>{identity && <p>{identity.mode === 'personal-connection' ? '个人写入身份' : '实例凭证回退身份'}：{identity.username || '不可用'} · {identity.detail}</p>}{data?.snapshot.diagnostics.slice(-20).reverse().map((diagnostic, index) => <p key={index} className="break-words">{new Date(diagnostic.at).toLocaleString()} · {diagnostic.code} · {diagnostic.detail}</p>)}{data && !data.snapshot.diagnostics.length && <p>暂无诊断记录。</p>}</JiraDiagnosticsDisclosure>
     </>}
     {action.error && <p role="alert" className="break-words text-my-sm text-my-danger-text">{action.error}</p>}

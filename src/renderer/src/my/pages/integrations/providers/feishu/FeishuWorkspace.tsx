@@ -132,9 +132,10 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
   const [dialog, setDialog] = useState<{ kind: 'organization' | 'account'; current: () => boolean } | null>(null)
   const organization = data?.organization
   const account = data?.account?.state === 'linked' ? data.account : null
-  const accountHint = account ? `${account.displayName || '飞书账号'} · 已绑定`
+  const accountHint = account
+    ? `${account.displayName || '飞书账号'} · ${account.docsReadGranted ? '已绑定 · 支持云文档预览' : '已绑定 · 可重新授权开启云文档预览'}`
     : !data ? undefined : !organization ? '绑定组织应用后可授权'
-    : data.accountAvailable ? '尚未绑定' : '当前组织应用未提供设备授权'
+    : data.accountAvailable ? '尚未绑定（绑定后支持工单内直接预览飞书云文档）' : '当前组织应用未提供设备授权'
   const activeDialog = dialog?.current === action.current && action.current() ? dialog.kind : null
   const readAccount = useCallback((attemptId: string) => api.accountStatus({ expectedRoot: null, attemptId }), [api])
   const cancelAccount = useCallback((attemptId: string) => api.cancelAccount({ expectedRoot: null, attemptId }), [api])
@@ -152,9 +153,20 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
         <Button size="sm" variant="primary" onClick={() => setDialog({ kind: 'organization', current: action.current })}>绑定飞书应用</Button>
       </PreferenceRow>}
     <PreferenceRow label="我的飞书账号" hint={accountHint}>
-      {account ? <Button size="sm" disabled={!available || action.busy} onClick={() => void unlink()}>解除绑定</Button>
-        : <Button size="sm" disabled={!available || !data?.accountAvailable || action.busy}
-          onClick={() => setDialog({ kind: 'account', current: action.current })}>绑定账号</Button>}
+      {account ? (
+        <div className="flex items-center gap-1.5">
+          {!account.docsReadGranted && data?.accountAvailable && (
+            <Button size="sm" variant="outline" disabled={!available || action.busy}
+              onClick={() => setDialog({ kind: 'account', current: action.current })}>
+              授权云文档
+            </Button>
+          )}
+          <Button size="sm" disabled={!available || action.busy} onClick={() => void unlink()}>解除绑定</Button>
+        </div>
+      ) : (
+        <Button size="sm" disabled={!available || !data?.accountAvailable || action.busy}
+          onClick={() => setDialog({ kind: 'account', current: action.current })}>绑定账号</Button>
+      )}
     </PreferenceRow>
     <ReadStatus status={status} title="组织应用与账号状态读取失败" retryLabel="重试读取应用" />
     {action.error && <div className="py-3"><FeishuError title="解除账号绑定失败" message={action.error} /></div>}
@@ -162,11 +174,11 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
       onClose={() => setDialog(null)} onSaved={refresh}>
       <ReadStatus status={status} title="组织应用状态读取失败" retryLabel="重试读取应用" />
     </OrganizationSetup>}</ModalPresence>
-    <ModalPresence value={activeDialog === 'account' && Boolean(data?.accountAvailable)}>{() => <FeishuAuthorizationDialog title="绑定我的飞书账号"
-      ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}`} canStart={available && !account}
+    <ModalPresence value={activeDialog === 'account' && Boolean(data?.accountAvailable)}>{() => <FeishuAuthorizationDialog title={account ? '重新授权飞书云文档只读权限' : '绑定我的飞书账号'}
+      ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}:${account ? 'reauth' : 'bind'}`} canStart={available && (!account || !account.docsReadGranted)}
       begin={() => api.beginAccount({ expectedRoot: null })} read={readAccount} cancel={cancelAccount}
       onClose={() => setDialog(null)} onConnected={refresh}>
-      <p className="my-item-description">使用组织应用在飞书授权你的个人账号。</p>
+      <p className="my-item-description">使用组织应用授权你的个人飞书账号（若应用已开通 wiki/docx/drive 只读权限，将自动支持在 Crux 内直接预览飞书文档）。</p>
     </FeishuAuthorizationDialog>}</ModalPresence>
   </PreferenceSection>
 }

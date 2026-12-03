@@ -33,6 +33,8 @@ import { EmbeddedTaskPost, type TaskFocusTarget } from './pages/TaskDetailDrawer
 import { taskSourceKey } from './pages/task-detail/use-task-source'
 import { captureScrollPositions, restoreScrollPositions } from './development/context'
 import type { TaskListLocation } from './development/types'
+import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
+import { ExternalWorkWorkspace, useExternalWorkNav, useExternalWorkSources } from '../external-work'
 
 export interface TaskWorkspaceProps {
   scope: 'space' | 'mine' | 'triage'
@@ -176,6 +178,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const platformFavorites = useCollaborationPlatform((platform) => platform.favorites)
   const togglePlatformFavorite = useCollaborationPlatform((platform) => platform.toggleFavorite)
   const runs = useTaskRuns((runState) => runState.runs)
+  const { sources: externalSources } = useExternalWorkSources()
+  const activeExternalConnectionId = useExternalWorkNav((nav) => nav.activeConnectionId)
+  const setActiveExternalConnectionId = useExternalWorkNav((nav) => nav.setActiveConnectionId)
+  const externalCounts = useExternalWorkNav((nav) => nav.cachedCounts)
   const usesGlobalFilter = scope === 'space' && !iterationId
   const sourceIdentity = snapshot ? taskSourceKey(snapshot, workspaceContext) : ''
   const locationKey = JSON.stringify([sourceIdentity, state.module, scope, scope === 'mine' ? null : currentSpaceId, iterationId, taskIds])
@@ -461,20 +467,56 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     )
   }
 
+  const activeExternalSource = scope === 'mine' && activeExternalConnectionId
+    ? externalSources.find((src) => src.connection.id === activeExternalConnectionId) ?? null
+    : null
+
   const mineHeaderTabsSlot = scope === 'mine' ? (
-    <Tabs<PersonalTaskRelation>
-      tabs={PERSONAL_RELATIONS.map((item) => ({
-        id: item.id,
-        label: item.label,
-        count: relationCounts[item.id]
-      }))}
-      active={relation}
-      onChange={(next) => {
-        if (!ownsSource()) return
-        setRelation(next)
-        setAttentionFilter('all')
-      }}
-    />
+    <div className="ew-fused-tabs">
+      <Tabs<PersonalTaskRelation>
+        tabs={PERSONAL_RELATIONS.map((item) => ({
+          id: item.id,
+          label: item.label,
+          count: relationCounts[item.id]
+        }))}
+        active={activeExternalSource ? ('' as PersonalTaskRelation) : relation}
+        onChange={(next) => {
+          if (!ownsSource()) return
+          setActiveExternalConnectionId(null)
+          setRelation(next)
+          setAttentionFilter('all')
+        }}
+      />
+      {externalSources.length > 0 && (
+        <>
+          <span className="my-toolbar-divider mx-0.5 shrink-0" aria-hidden="true" />
+          {externalSources.map((src) => {
+            const isActive = activeExternalSource?.connection.id === src.connection.id
+            const count = externalCounts[src.connection.id]
+            return (
+              <button
+                key={src.connection.id}
+                type="button"
+                aria-pressed={isActive}
+                data-active={isActive || undefined}
+                className="ew-provider-tab"
+                onClick={() => {
+                  if (!ownsSource()) return
+                  state.openTask(null)
+                  setActiveExternalConnectionId(src.connection.id)
+                }}
+              >
+                <IntegrationProductIcon provider={src.scope.providerId} size="sm" />
+                <span>{src.label}</span>
+                {typeof count === 'number' && (
+                  <span className="text-my-2xs tabular-nums text-my-tertiary">{count}</span>
+                )}
+              </button>
+            )
+          })}
+        </>
+      )}
+    </div>
   ) : undefined
 
   const mineSubHeader = scope === 'mine' ? (
@@ -1017,6 +1059,15 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
   if (openTask) lastOpenTaskRef.current = openTask
   const renderedTask = openTask ?? lastOpenTaskRef.current
+  if (scope === 'mine' && activeExternalSource) {
+    return (
+      <ExternalWorkWorkspace
+        source={activeExternalSource}
+        headerTabsSlot={mineHeaderTabsSlot}
+      />
+    )
+  }
+
   return <div ref={locationRoot} onScrollCapture={persistLocation} className="workspace-stage-host">
     <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
       <WorkItemsPage source={source} />

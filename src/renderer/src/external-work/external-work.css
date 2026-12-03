@@ -1,0 +1,1188 @@
+/* =========================================================================
+   External Task Tracker Framework UI (DESIGN.md & my-tokens.css compliant)
+   完全对齐 Crux 原生表面层级（bg-shell -> bg-sidebar -> bg-canvas -> bg-panel）、
+   零硬编码色值、统一 10px 圆角令牌、浅/深色与三档密度自适应
+   ========================================================================= */
+
+.ew-subheader {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-16);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.ew-inline-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-control-height-sm);
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-input);
+  min-width: 176px;
+}
+
+.ew-inline-search:focus-within {
+  border-color: var(--my-border-strong-1);
+}
+
+.ew-inline-search-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  outline: none;
+}
+
+.ew-inline-search-input::placeholder {
+  color: var(--my-txt-placeholder);
+}
+
+.ew-jql-bar {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  height: var(--my-control-height-sm);
+  padding: 0 var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-input);
+}
+
+.ew-jql-bar:focus-within {
+  border-color: var(--my-border-strong-1);
+}
+
+.ew-jql-prefix {
+  flex-shrink: 0;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.ew-jql-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-primary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-xs);
+  outline: none;
+}
+
+/* 顶栏融合标签：与「我负责/我发起」保持同一高度与字重 */
+.ew-fused-tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ew-fused-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ew-provider-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-control-height-sm);
+  padding: 0 var(--my-space-10);
+  border: 1px solid transparent;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-provider-tab:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.ew-provider-tab[data-active='true'] {
+  background: var(--my-bg-layer-2);
+  border-color: var(--my-border-subtle);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+/* 共享看板（对齐原生 Crux 看板：轻中性列底 + 纯白浮卡） */
+.ew-board {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: var(--my-space-12);
+  padding: var(--my-space-14) var(--my-space-16);
+  overflow-x: auto;
+  overflow-y: hidden;
+  align-items: stretch;
+}
+
+.ew-board-column {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 304px;
+  min-height: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-sidebar);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-board-column.is-drop-target {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-layer-1);
+}
+
+.ew-column-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-10) var(--my-space-12);
+}
+
+.ew-column-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--my-radius-round);
+  flex-shrink: 0;
+}
+
+.ew-dot-backlog { background: var(--my-txt-tertiary); }
+.ew-dot-todo { background: var(--my-txt-secondary); }
+.ew-dot-progress { background: var(--my-txt-info-primary); }
+.ew-dot-review { background: var(--my-txt-warning-primary); }
+.ew-dot-done { background: var(--my-txt-success-primary); }
+.ew-dot-cancelled { background: var(--my-txt-danger-primary); }
+
+.ew-column-cards {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: 0 var(--my-space-8) var(--my-space-10);
+  overflow-y: auto;
+}
+
+.ew-column-empty {
+  padding: var(--my-space-20) var(--my-space-12);
+  border: 1px dashed var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  text-align: center;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.ew-card {
+  padding: var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  box-shadow: var(--my-shadow-raised-100);
+  cursor: pointer;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-card:hover {
+  border-color: var(--my-border-strong);
+}
+
+.ew-card.is-selected {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-elevated);
+}
+
+.ew-card:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.ew-signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: 2px var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  line-height: 1.3;
+}
+
+.ew-signal-chip.is-info {
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+}
+
+.ew-signal-chip.is-warning {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+
+.ew-signal-chip.is-success {
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+/* 共享列表视图 */
+.ew-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-12) var(--my-space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-14);
+}
+
+.ew-list-group {
+  flex-shrink: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+}
+
+.ew-list-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-12);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-sidebar);
+}
+
+.ew-list-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--my-space-12);
+  padding: var(--my-space-10) var(--my-space-12);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-list-row:hover {
+  background: var(--my-bg-layer-1);
+}
+
+.ew-list-row.is-selected {
+  background: var(--my-bg-layer-2);
+}
+
+/* 5 秒可撤销开工条 */
+.ew-undo-toast {
+  position: absolute;
+  right: var(--my-space-16);
+  bottom: var(--my-space-16);
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-12);
+  max-width: 480px;
+  padding: var(--my-space-10) var(--my-space-14);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+}
+
+/* =========================================================================
+   Crux 原生风格外部工单抽屉（对齐 collab-task-detail-* 与 Orca 极简规章）
+   ========================================================================= */
+
+.ew-drawer {
+  container: ew-drawer / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+}
+
+.ew-drawer-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-height: var(--my-workspace-header-height);
+  padding: var(--my-space-6) var(--my-space-16);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.ew-drawer-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  overflow: hidden;
+}
+
+.ew-drawer-body.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container ew-drawer (max-width: 620px) {
+  .ew-drawer-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ew-drawer-rail {
+    border-inline-start: 0;
+    border-top: 1px solid var(--my-border-subtle);
+    max-height: 280px;
+  }
+}
+
+.ew-doc-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+}
+
+.ew-doc-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-24) clamp(20px, 4cqi, 32px) var(--my-space-24);
+}
+
+.ew-doc-article {
+  width: 100%;
+  max-width: min(100%, 72ch);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-20);
+}
+
+/* 忠实 Markdown 正文排印（复用 Crux 原生 my-chat-prose，收紧边距与标题层级） */
+.ew-markdown-body {
+  font-size: var(--my-text-sm);
+  line-height: var(--my-line-document);
+  color: var(--my-txt-primary);
+}
+
+.ew-markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.ew-markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* 图 4 风格外链摘要卡（顶部来源栏 + 可选左侧封面图 + 标题与摘要） */
+.ew-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-10) var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-link-card:hover {
+  border-color: var(--my-border-strong);
+}
+
+.ew-link-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.ew-link-favicon {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--my-radius-round);
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.ew-link-card-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--my-space-12);
+  min-width: 0;
+}
+
+.ew-link-card-cover-btn {
+  flex-shrink: 0;
+  width: 112px;
+  height: 72px;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  overflow: hidden;
+  background: var(--my-bg-layer-2);
+  cursor: pointer;
+}
+
+.ew-link-card-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ew-link-card-title {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--my-space-6);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-info-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ew-link-card-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* GitLab 原位代码 Diff 文件块 */
+.ew-diff-file {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+}
+
+.ew-diff-file-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-10);
+  background: var(--my-bg-layer-1);
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-diff-file-head:hover {
+  background: var(--my-bg-layer-2);
+}
+
+.ew-diff-code {
+  overflow-x: auto;
+  border-top: 1px solid var(--my-border-subtle);
+  padding: var(--my-space-6) 0;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-xs);
+  line-height: 1.55;
+  background: var(--my-bg-canvas);
+}
+
+.ew-diff-line {
+  padding: 0 var(--my-space-12);
+  white-space: pre;
+  color: var(--my-txt-secondary);
+}
+
+.ew-diff-line.is-add {
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+.ew-diff-line.is-del {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.ew-diff-line.is-hunk {
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+}
+
+.ew-gap-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-10) var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+}
+
+/* 文档分区统一规章：上细分割线 + 安静 12px 标题 */
+.ew-doc-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  padding-top: var(--my-space-16);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.ew-doc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.ew-doc-section-title {
+  margin: 0;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-tertiary);
+}
+
+/* 截图缩略图画廊 */
+.ew-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: var(--my-space-10);
+}
+
+.ew-gallery-item {
+  min-width: 0;
+}
+
+.ew-gallery-trigger {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-gallery-trigger:hover {
+  border-color: var(--my-border-strong);
+}
+
+.ew-gallery-thumb {
+  position: relative;
+  height: 112px;
+  width: 100%;
+  background: var(--my-bg-layer-1);
+  border-bottom: 1px solid var(--my-border-subtle);
+  overflow: hidden;
+}
+
+.ew-gallery-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.ew-gallery-placeholder {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.ew-gallery-zoom-badge {
+  position: absolute;
+  right: var(--my-space-8);
+  bottom: var(--my-space-8);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: 3px var(--my-space-8);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-2xs);
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-gallery-trigger:hover .ew-gallery-zoom-badge,
+.ew-gallery-trigger:focus-visible .ew-gallery-zoom-badge {
+  opacity: 1;
+}
+
+.ew-gallery-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-10);
+}
+
+/* 代码提交记录行 */
+.ew-commit-item {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-commit-item:hover {
+  background: var(--my-bg-layer-2);
+}
+
+.ew-commit-row {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: var(--my-space-10);
+  padding: var(--my-space-10) var(--my-space-12);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* 评论卡片（对齐原生 task-discussion-thread） */
+.ew-comment-card {
+  padding: var(--my-space-10) var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+}
+
+.ew-comment-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  flex-shrink: 0;
+}
+
+/* 底部常驻评论输入栏 */
+.ew-comment-composer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-10) clamp(20px, 4cqi, 32px);
+  border-top: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.ew-composer-input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--my-control-height-sm);
+  max-height: 112px;
+  padding: var(--my-space-6) var(--my-space-10);
+  border: 1px solid var(--my-border-input);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-input);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  line-height: 1.45;
+  resize: none;
+  outline: none;
+}
+
+.ew-composer-input:focus {
+  border-color: var(--my-border-strong-1);
+}
+
+.ew-composer-input::placeholder {
+  color: var(--my-txt-placeholder);
+}
+
+/* 右侧 248px 原生风格属性与快捷操作栏（对齐 collab-task-detail-properties） */
+.ew-drawer-rail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-14);
+  border-inline-start: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-14);
+}
+
+.ew-rail-group {
+  padding-top: var(--my-space-12);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.ew-rail-heading {
+  margin: 0 0 var(--my-space-8);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-tertiary);
+}
+
+.ew-prop-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  margin: 0;
+}
+
+.ew-prop-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--my-space-8);
+  font-size: var(--my-text-xs);
+  line-height: 1.45;
+}
+
+.ew-prop-row.is-control {
+  align-items: center;
+}
+
+.ew-prop-row dt {
+  color: var(--my-txt-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ew-prop-row dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--my-txt-primary);
+  word-break: break-word;
+}
+
+.ew-status-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-space-26);
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-status-trigger:hover {
+  border-color: var(--my-border-strong);
+}
+
+.ew-status-trigger.is-compact {
+  height: var(--my-control-height-sm);
+}
+
+.ew-rail-action {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--my-space-8);
+  height: var(--my-space-28);
+  padding: 0 var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-rail-action:hover:not(:disabled) {
+  background: var(--my-bg-navigation-hover);
+  color: var(--my-txt-primary);
+}
+
+.ew-rail-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ew-inline-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-info-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ew-inline-link:hover {
+  opacity: 0.85;
+}
+
+.ew-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-tertiary);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-icon-btn:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.ew-pill-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: 2px var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+  font-size: var(--my-text-2xs);
+  line-height: 1.4;
+}
+
+/* =========================================================================
+   全屏图片灯箱 & 共享可缩放拖拽画布（ZoomableImageCanvas）
+   ========================================================================= */
+
+.ew-lightbox-shell {
+  display: flex;
+  flex-direction: column;
+  height: min(86vh, 840px);
+  width: 100%;
+  background: var(--my-bg-canvas);
+}
+
+.ew-lightbox-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-10);
+  min-height: var(--my-workspace-header-height);
+  padding: var(--my-space-6) var(--my-space-16);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.ew-lightbox-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--my-bg-layer-1);
+}
+
+.ew-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 4;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  box-shadow: var(--my-shadow-raised-200);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-lightbox-nav:hover {
+  background: var(--my-bg-canvas);
+}
+
+.ew-lightbox-nav.is-prev { left: var(--my-space-14); }
+.ew-lightbox-nav.is-next { right: var(--my-space-14); }
+
+.ew-viewer-canvas-wrap {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ew-viewer-viewport {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.ew-viewer-viewport.is-grabbable { cursor: grab; }
+.ew-viewer-viewport.is-grabbing { cursor: grabbing; }
+
+.ew-viewer-img {
+  max-width: none;
+  max-height: none;
+  flex-shrink: 0;
+  border-radius: var(--my-radius-base);
+  box-shadow: var(--my-shadow-raised-200);
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.ew-viewer-controls {
+  position: absolute;
+  left: 50%;
+  bottom: var(--my-space-14);
+  z-index: 5;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: var(--my-space-4) var(--my-space-8);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-100);
+}
+
+.ew-viewer-ctrl-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+}
+
+.ew-viewer-ctrl-btn:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.ew-viewer-ctrl-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ew-viewer-percent {
+  min-width: 42px;
+  text-align: center;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-primary);
+}
+
+.ew-viewer-sep {
+  width: 1px;
+  height: 14px;
+  margin-inline: var(--my-space-4);
+  background: var(--my-border-subtle);
+}
+
+.ew-viewer-text-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: 24px;
+  padding: 0 var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ew-viewer-text-btn:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.ew-viewer-text-btn.is-active {
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+/* 右侧伴随舞台内容面板（无重复二层顶栏） */
+.ew-companion-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+}
+
+.ew-companion-image-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--my-bg-layer-1);
+}
+
+.ew-companion-floating-action {
+  position: absolute;
+  top: var(--my-space-12);
+  right: var(--my-space-12);
+  z-index: 6;
+}
+
+.ew-doc-stage,
+.ew-delivery-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-24);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-16);
+}
+
+.ew-doc-card {
+  max-width: 600px;
+  padding: var(--my-space-16);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-12);
+}
+
+.ew-doc-icon-box {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  flex-shrink: 0;
+}
+
+.ew-action-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: var(--my-space-6) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-action-option:hover:not(:disabled) {
+  border-color: var(--my-border-strong);
+  color: var(--my-txt-primary);
+}
+
+.ew-action-option.is-selected {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+.ew-textarea {
+  width: 100%;
+  min-width: 0;
+  padding: var(--my-space-8) var(--my-space-10);
+  border: 1px solid var(--my-border-input);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-input);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.ew-textarea:focus {
+  border-color: var(--my-border-strong-1);
+}
+
+.ew-centered-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-10);
+  text-align: center;
+}
+
+.ew-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-8);
+  max-width: 420px;
+  padding: var(--my-space-20);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ew-provider-tab,
+  .ew-board-column,
+  .ew-card,
+  .ew-list-row,
+  .ew-icon-btn,
+  .ew-gallery-trigger,
+  .ew-gallery-zoom-badge,
+  .ew-link-card,
+  .ew-diff-file-head,
+  .ew-commit-item,
+  .ew-status-trigger,
+  .ew-rail-action,
+  .ew-lightbox-nav,
+  .ew-action-option {
+    transition: none;
+  }
+}

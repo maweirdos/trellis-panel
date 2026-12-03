@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, MoreHorizontal, Plus, X } from 'lucide-react'
 import type { IntegrationBinding, IntegrationConnection, ProviderManifest, RemoteRepository } from '../../../../../shared/integrations'
 import { api } from '../../../api'
 import { useApp } from '../../../store'
+import { hasExternalWorkPlugin, openExternalSourceInMyTasks } from '../../../external-work'
 import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, ModalPresence } from '../../ui'
 
 function FailureDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
@@ -157,7 +158,19 @@ function ConnectedPanel({ provider, connection, root, bindings, authorizationAva
         {!root ? <p className="my-item-description">打开项目后设置绑定</p> : selectedBindings.length === 0 ? <p className="my-item-description">尚未绑定当前项目</p> : selectedBindings.map((binding) => <div key={binding.id} className="integration-list-row"><div className="min-w-0 flex-1"><p className="my-item-title">{binding.label}</p><p className="mt-1 text-my-xs text-my-tertiary">{binding.enabled ? '已启用' : '已停用'}{provider.category === 'knowledge' ? ` · ${binding.knowledge?.defaultCollectionIds.length ?? 0} 个知识库` : ''}</p></div><div className="flex flex-wrap items-center gap-1">{provider.category === 'repositories' && binding.enabled && <Button size="sm" disabled={!nativeAvailable || !connection.enabled} onClick={() => open({ kind: 'pull-requests', binding })}>PR / MR</Button>}<Button size="sm" disabled={!nativeAvailable || !connection.enabled || action.busy} onClick={() => bind(binding)}>编辑</Button><Dropdown align="right" trigger={({ open: expanded, toggle }) => <Button size="sm" variant="ghost" aria-label={`${binding.label}的更多操作`} aria-expanded={expanded} onClick={toggle}><MoreHorizontal size={15} /></Button>}>{(close) => <DropdownItem disabled={!nativeAvailable || action.busy || !binding.enabled || !connection.enabled} onClick={() => { close(); if (!root) return; void action.run(() => api.integrations.removeBinding(boundRequest(root, binding, connection))).then(async (result) => { if (result !== undefined && action.current()) await onSaved() }) }}>停用绑定</DropdownItem>}</Dropdown></div></div>)}
         <div className="flex flex-wrap gap-2">
           {provider.category === 'repositories' && <Button size="sm" disabled={!root || !nativeAvailable || !connection.enabled} onClick={() => bind()}><Plus size={13} />按路径绑定</Button>}
-          {provider.category === 'tasks' && <Button size="sm" disabled={!root || !connection.enabled} onClick={() => useApp.getState().setPage('jira')}>查询 Jira 工单<ArrowRight size={13} /></Button>}
+          {provider.category === 'tasks' && (
+            <Button
+              size="sm"
+              disabled={!connection.enabled || (!hasExternalWorkPlugin(provider.id) && !root)}
+              onClick={() => {
+                if (hasExternalWorkPlugin(provider.id)) openExternalSourceInMyTasks(connection.id)
+                else useApp.getState().setPage('jira')
+              }}
+            >
+              {hasExternalWorkPlugin(provider.id) ? '前往「我的任务」查看' : `查询 ${provider.name} 工单`}
+              <ArrowRight size={13} />
+            </Button>
+          )}
           {provider.category === 'knowledge' && <><Button size="sm" disabled={!root} onClick={() => useApp.getState().setPage('knowledge')}>打开知识库<ArrowRight size={13} /></Button>{root && <KnowledgeLegacyImportAction key={root} root={root} nativeAvailable={nativeAvailable} onSaved={onSaved} />}</>}
         </div>
       </IntegrationSection>
