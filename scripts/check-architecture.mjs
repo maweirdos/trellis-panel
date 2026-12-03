@@ -15,6 +15,11 @@ const dot = process.argv.includes('--dot')
 const shared = 'src/shared'
 const renderer = 'src/renderer'
 const web = 'packages/team-web/src'
+// These implementations are provided by the desktop host. Shared UI may use their types.
+const desktopOnlyViews = new Set([
+  'pages/Chat.tsx', 'conversation-workbench/ConversationWorkbench.tsx', 'components/ChatCodeBlock.tsx',
+  'open-artifact/OpenArtifactFrame.tsx', 'creations/WhiteboardEntry.tsx'
+].map(file => renderer + '/src/' + file))
 const standalone = { node: true, imports: [] }
 const hosts = new Map([
   [shared, { imports: [] }],
@@ -249,6 +254,9 @@ function checkGraph(name, entries, teamWeb) {
         }
       }
       const kind = loadKind(ref.kind, query)
+      if (teamWeb && kind !== 'type' && desktopOnlyViews.has(target)) {
+        violations.add(file + ' loads a desktop-only view in team Web: ' + target)
+      }
       if (kind === 'static' || kind === 'require') synchronous.add(target)
       if (kind !== 'type' && kind !== 'asset') reachable.add(target)
       if (dot) dotLines.push('    ' + nodeId(file) + ' -> ' + nodeId(target) + ' [label="' + kind + '"];')

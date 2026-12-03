@@ -9,7 +9,7 @@ import { Button, EmptyState } from '../my/ui'
 import { useApp } from '../store'
 import { useTaskWorkThread } from '../conversation-workbench/task-work-navigation'
 import { ThreadRouteView } from '../conversation-workbench/ThreadRouteView'
-import type { EmbeddedCruxChatConfig } from '../conversation-workbench/ConversationWorkbench'
+import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
 
 const WORK_ROOT_STORAGE_KEY = 'crux.conversation.workRoot.v1'
 let retainedWorkRoot: string | undefined = (() => {

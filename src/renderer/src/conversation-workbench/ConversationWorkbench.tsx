@@ -1,3 +1,4 @@
+import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
 import { buildArtifactCommentsReference } from '../../../shared/conversation/artifactCommentMessage'
@@ -50,7 +51,8 @@ import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner
 import type { ComposerDockedNotice } from './ComposerDockedTray'
 import { ConversationComposer } from './ConversationComposer'
 import type { InlineMessageEditState } from './TimelineMessageRows'
-import { OpenArtifactFrame, type OpenArtifactAskSelection, type OpenArtifactFrameHandle, type OpenArtifactViewportInsets } from '../open-artifact/OpenArtifactFrame'
+import { OpenArtifactFrame } from '../open-artifact/OpenArtifactFrame'
+import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '../open-artifact/frame-types'
 import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
 import { ChatView } from './ChatView'
@@ -80,7 +82,8 @@ import { useConversationNavigation } from './conversation-navigation-store'
 import { conversationArtifactSurface, conversationCheckpointsSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { SideThreadPane } from './SideThreadPane'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft } from './useComposerDraft'
-import { conversationError, useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
+import { conversationError } from './conversation-error'
+import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
 import { useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
@@ -297,15 +300,6 @@ function ConversationIssue({ title, reason, actions, uncertain = false, variant 
 }): JSX.Element {
   return <FeedbackNotice variant={variant} title={title} description={reason}
     tone={uncertain ? 'warning' : 'error'} actions={actions} />
-}
-
-export interface EmbeddedCruxChatConfig {
-  onClose: () => void
-  onOpenSettings?: (agentId: string) => void
-  /** 当外部统一伴随舞台托管顶栏关闭按钮时隐藏内部重复关闭按钮 */
-  hideCloseButton?: boolean
-  /** 外部注入到输入框的引用或指令草稿（由递增 nonce 触发一次） */
-  pendingDraft?: { readonly nonce: number; readonly text: string; readonly mode: 'append' | 'replace' } | null
 }
 
 interface ConversationWorkbenchProps {

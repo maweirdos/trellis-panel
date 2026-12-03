@@ -12,7 +12,7 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conve
 import { IpcErrorCode } from '../../../shared/ipc-errors'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
-import { conversationError } from './useComposerSend'
+import { conversationError } from './conversation-error'
 import {
   applyEventPage,
   canResumeThread,

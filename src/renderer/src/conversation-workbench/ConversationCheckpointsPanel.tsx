@@ -20,7 +20,7 @@ import { UnifiedDiff } from '../my/git/UnifiedDiff'
 import { Button, DisclosureGrid } from '../my/ui'
 import { conversationFileSurface, type ConversationRightPanelSurface } from './conversationRightPanelStore'
 import { formatDayAwareTimestamp } from './chatTimestamp'
-import { conversationError } from './useComposerSend'
+import { conversationError } from './conversation-error'
 import type { ConversationMessage, ConversationRun } from './useConversationThread'
 import './conversation-enhancements.css'
 

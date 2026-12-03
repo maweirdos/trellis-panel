@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
+import { memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, Search, X } from 'lucide-react'
 import { creationTargetSchema, type CreationComment, type CreationSummary, type CreationView } from '@shared/creations'
 import { WHITEBOARD_V2_CAPABILITIES } from '@shared/creation-whiteboard-v2'
@@ -28,7 +28,7 @@ import { designClient } from '../designs/client'
 import { DesignTurnDialog, type DesignMedium } from '../designs/DesignTurnDialog'
 import { OpenArtifactCard } from '../open-artifact/OpenArtifactCard'
 import { OpenArtifactCreateModal } from '../open-artifact/OpenArtifactCreateModal'
-import { OpenArtifactFrame } from '../open-artifact/OpenArtifactFrame'
+import { WorkspaceHostContext } from '../crux/workspace-host'
 import { OpenArtifactDeleteModal, OpenArtifactRenameModal } from '../open-artifact/OpenArtifactManageModals'
 import { useOpenArtifacts } from '../open-artifact/useOpenArtifacts'
 
@@ -49,8 +49,6 @@ import './creation-workspace.css'
 
 type WorkspaceTab = 'edit' | 'preview' | 'review'
 type CreationCategory = 'all' | 'design' | 'document' | 'slides' | 'chart' | 'whiteboard' | 'table' | 'image'
-
-const WhiteboardEntry = lazy(() => import('./WhiteboardEntry').then((module) => ({ default: module.WhiteboardEntry })))
 
 function RevisionPicker({ view, onChange, disabled }: { view: CreationView; onChange: (revisionId?: string) => void; disabled?: boolean }): JSX.Element {
   return <Dropdown trigger={({ toggle, open }) => <Button size="sm" onClick={toggle} disabled={disabled} aria-expanded={open}>{view.selected.published ? `R${view.selected.number}` : '当前草稿'}<ChevronDown size={13} /></Button>}>
@@ -354,6 +352,7 @@ export function CreationWorkspace({
   const setCurrentSpace = useCrux((state) => state.setCurrentSpace)
   const target = useCreationNavigation((state) => state.target)
   const matching = target && target.workspaceKey === context.key && target.actorId === context.actorId && target.scope === scope && (scope === 'personal' || target.spaceId === currentSpaceId) ? target : null
+  const { OpenArtifactFrame, WhiteboardEntry } = useContext(WorkspaceHostContext)
   const activeScope = matching?.scope ?? scope
   const spaceId = activeScope === 'team' ? matching?.spaceId ?? currentSpaceId ?? undefined : undefined
   const [creating, setCreating] = useState(false)
@@ -377,7 +376,7 @@ export function CreationWorkspace({
   const designDocumentId = useDesignNavigation(state => state.documentId)
   const designVersion = useDesignNavigation(state => state.versionRequest)
   const designs = useDesignLibrary(scope === 'personal' && !designDocumentId && !activeArtifact)
-  const hasOpenArtifact = hasIpc && Boolean(api.openArtifact)
+  const hasOpenArtifact = Boolean(OpenArtifactFrame && hasIpc && api.openArtifact)
   const openArtifacts = useOpenArtifacts(activeScope === 'personal' && !matching && !designDocumentId && !activeArtifact)
   const listScroll = useRef(0)
   const listMarker = useRef<HTMLDivElement>(null)
@@ -515,32 +514,44 @@ export function CreationWorkspace({
     if (api.openExternal) void api.openExternal(res.artifact.viewUrl)
     else window.open(res.artifact.viewUrl, '_blank', 'noopener,noreferrer')
   }
-  if (activeArtifact) {
+  if (activeArtifact && OpenArtifactFrame) {
     const matchedSummary = openArtifacts.items.find((entry) => entry.id === activeArtifact.id)
+    const backToArtifactList = (): void => {
+      setActiveArtifact(null)
+      void openArtifacts.refresh(true)
+    }
     return (
       <PageLayout variant="full" className="creation-workspace" data-artifact-id={activeArtifact.id}>
-        <OpenArtifactFrame
-          artifactId={activeArtifact.id}
-          title={activeArtifact.title}
-          artifactType={activeArtifact.type}
-          viewUrl={activeArtifact.viewUrl}
-          showBack
-          onBack={() => {
-            setActiveArtifact(null)
-            void openArtifacts.refresh(true)
-          }}
-          onRenamed={(nextTitle) => {
-            setActiveArtifact((current) => (current ? { ...current, title: nextTitle } : current))
-            void openArtifacts.refresh(false)
-          }}
-          onRequestDelete={() => {
-            setDeletingArtifact({
-              id: activeArtifact.id,
-              title: activeArtifact.title,
-              ...(matchedSummary?.root ? { root: matchedSummary.root } : {})
-            })
-          }}
-        />
+        <Suspense fallback={
+          <div className="oa-frame-root">
+            <div className="oa-frame-header">
+              <Button size="sm" variant="ghost" onClick={backToArtifactList} aria-label="返回列表">
+                <ArrowLeft size={14} aria-hidden="true" />返回
+              </Button>
+            </div>
+            <Loading>正在加载产物画布…</Loading>
+          </div>
+        }>
+          <OpenArtifactFrame
+            artifactId={activeArtifact.id}
+            title={activeArtifact.title}
+            artifactType={activeArtifact.type}
+            viewUrl={activeArtifact.viewUrl}
+            showBack
+            onBack={backToArtifactList}
+            onRenamed={(nextTitle) => {
+              setActiveArtifact((current) => (current ? { ...current, title: nextTitle } : current))
+              void openArtifacts.refresh(false)
+            }}
+            onRequestDelete={() => {
+              setDeletingArtifact({
+                id: activeArtifact.id,
+                title: activeArtifact.title,
+                ...(matchedSummary?.root ? { root: matchedSummary.root } : {})
+              })
+            }}
+          />
+        </Suspense>
         <ModalPresence value={deletingArtifact}>
           {(deleting) => (
             <OpenArtifactDeleteModal
@@ -561,7 +572,7 @@ export function CreationWorkspace({
   }
   if (scope === 'personal' && designDocumentId) return <DesignWorkspace key={designDocumentId} documentId={designDocumentId} versionRequest={designVersion} onClose={closeDesign} />
   if (matching) return <CreationDetail key={`${identity}:${matching.creationId}`} location={matching} onBack={clearCreationTarget} onRevision={(revisionId) => useCreationNavigation.setState({ target: { ...matching, revisionId } })} />
-  const whiteboardAvailable = Boolean(WHITEBOARD_V2_CAPABILITIES.read && WHITEBOARD_V2_CAPABILITIES.create && hasIpc && api?.whiteboardV2 && activeScope === 'personal' && context.state === 'local' && context.actorId && snapshot)
+  const whiteboardAvailable = WhiteboardEntry && Boolean(WHITEBOARD_V2_CAPABILITIES.read && WHITEBOARD_V2_CAPABILITIES.create && hasIpc && api?.whiteboardV2 && activeScope === 'personal' && context.state === 'local' && context.actorId && snapshot)
   if (showWhiteboard && whiteboardAvailable) return <Suspense fallback={<Loading>正在加载白板…</Loading>}><WhiteboardEntry onBack={() => setShowWhiteboard(false)} /></Suspense>
   const filtered = Boolean(searchQuery || category !== 'all')
   const hasDesignSupport = activeScope === 'personal' && (hasOpenArtifact || Boolean(designClient()))

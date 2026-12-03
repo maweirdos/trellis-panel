@@ -3,7 +3,8 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conve
 import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
-import { conversationError, type ComposerModel } from './useComposerSend'
+import { conversationError } from './conversation-error'
+import type { ComposerModel } from './useComposerSend'
 
 export const MAX_FANOUT_MODELS = 4
 

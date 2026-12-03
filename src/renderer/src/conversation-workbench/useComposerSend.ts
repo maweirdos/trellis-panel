@@ -3,6 +3,7 @@ import type { ConversationThreadCommandState } from '../../../shared/conversatio
 import { isComposerCodeTaskSelection, type ComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
 import type { ConversationCommandState } from '../../../shared/conversation/desktop'
 import type { ProviderOptionSelections } from '../../../shared/conversation/model'
+import { conversationError } from './conversation-error'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
@@ -139,10 +140,6 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
     ...(references.length && { references }),
   } })
   return result.ok ? { ok: true as const, ...result.receipt } : result
-}
-
-export function conversationError(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause)
 }
 
 function withSubmission(key: string, current: ComposerSendState, update: (draft: ComposerDraft) => ComposerDraft): void {

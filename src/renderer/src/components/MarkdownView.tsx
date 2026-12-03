@@ -7,7 +7,6 @@ import { MermaidBlock } from './MermaidBlock'
 import { AsciiDiagramBlock } from './AsciiDiagramBlock'
 import { GeneratedCodePreview } from './GeneratedCodePreview'
 import { ArtifactCopyButton } from './ArtifactCopyButton'
-import { ChatCodeBlock } from './ChatCodeBlock'
 import { api, hasIpc } from '../api'
 import { externalHttpUrl } from '../../../shared/external-url'
 import { localDocumentHref, localDocumentLink } from '../../../shared/local-document-link'
@@ -72,7 +71,14 @@ function headingComponent(
   }
 }
 
-export interface MarkdownViewProps {
+export interface ChatCodeBlockProps {
+  readonly code: string
+  readonly language?: string
+  readonly streaming?: boolean
+  readonly children: React.ReactNode
+}
+
+export type MarkdownViewProps = {
   content: string
   documentAssetContext?: KnowledgeDocumentContext
   /** The conversation host alone can associate a local link with a real saved receipt. */
@@ -90,14 +96,15 @@ export interface MarkdownViewProps {
    * headingAnchorsByLine(content) 预计算）。缺省不挂 ID，既有调用方零改动。
    */
   headingAnchorsByLine?: ReadonlyMap<number, string>
-  /** Conversation prose uses chat tables (row separators) and plain code fences. */
-  surface?: 'document' | 'chat'
   blocks?: readonly string[]
   /** Extra classes for the conversation host, e.g. the user-bubble modifier. */
   className?: string
   /** Present while the source streams so new blocks fade in once. */
   'data-streaming'?: string
-}
+} & (
+  | { surface?: 'document'; chatCodeBlock?: never }
+  | { surface: 'chat'; chatCodeBlock: React.ComponentType<ChatCodeBlockProps> }
+)
 
 type MarkdownComponents = NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>
 
@@ -108,7 +115,7 @@ const MarkdownSource = React.memo(function MarkdownSource({ source, components, 
     urlTransform={urlTransform} components={components}>{source}</ReactMarkdown>
 })
 
-export const MarkdownView = React.memo(function MarkdownView({ content, headingAnchorsByLine, documentAssetContext, onOpenDocumentLink, chatFileLinks, chatArtifactLinks, surface = 'document', blocks, className, 'data-streaming': dataStreaming }: MarkdownViewProps): JSX.Element {
+export const MarkdownView = React.memo(function MarkdownView({ content, headingAnchorsByLine, documentAssetContext, onOpenDocumentLink, chatFileLinks, chatArtifactLinks, chatCodeBlock: ChatCodeBlock, surface = 'document', blocks, className, 'data-streaming': dataStreaming }: MarkdownViewProps): JSX.Element {
   const source = useDocumentSource()
   const canInteract = useInteractionGuard()
   const interactionSignal = useInteractionSignal()
@@ -229,7 +236,7 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
         if (!className && looksLikeAsciiDiagram(text)) {
           return <AsciiDiagramBlock chart={text} />
         }
-        if (surface === 'chat') {
+        if (surface === 'chat' && ChatCodeBlock) {
           return <ChatCodeBlock code={plainSource} language={fenceLanguage} streaming={dataStreaming !== undefined}>{children}</ChatCodeBlock>
         }
       }
@@ -305,7 +312,7 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
         </code>
       )
     }
-  }), [headingAnchorsByLine, hasAssetContext, forwardMarkdownLink, surface, resolveChatFile, canInteract, dataStreaming])
+  }), [headingAnchorsByLine, hasAssetContext, forwardMarkdownLink, surface, resolveChatFile, canInteract, dataStreaming, ChatCodeBlock])
 
   return (
     <div className={[surface === 'chat' ? 'chat-markdown' : 'md', className].filter(Boolean).join(' ')}

@@ -4,7 +4,8 @@ import type { ConversationTaskLocator } from '../../../shared/conversation/task-
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { projectRootKey } from '../my/navigation'
-import { conversationError, type ComposerModel } from './useComposerSend'
+import { conversationError } from './conversation-error'
+import type { ComposerModel } from './useComposerSend'
 
 type DescriptorRead =
   | { status: 'loading'; previousSkills?: readonly ConversationDriverSkill[] }

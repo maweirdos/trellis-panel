@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type JSX } from 'react'
 import { Check, Copy, TriangleAlert, WrapText } from 'lucide-react'
 import type { highlightChatCode } from '../conversation-workbench/highlightChatCode'
+import type { ChatCodeBlockProps } from './MarkdownView'
 import { useMy } from '../my/store'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
@@ -9,12 +10,7 @@ import { useCopyFeedback } from '../utils/use-copy-feedback'
  * a bordered secondary frame whose header carries the language and icon-only
  * wrap/copy actions. Copy keeps Crux's guarded clipboard feedback.
  */
-export function ChatCodeBlock({ code, language, streaming, children }: {
-  readonly code: string
-  readonly language?: string
-  readonly streaming?: boolean
-  readonly children: ReactNode
-}): JSX.Element {
+export function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
   const copy = useCopyFeedback(code)
   const [wrapped, setWrapped] = useState(true)
   const appearance = useMy(state => state.theme)

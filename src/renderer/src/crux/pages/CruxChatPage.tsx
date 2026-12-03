@@ -1,5 +1,5 @@
 import { useMemo, type JSX } from 'react'
-import { ChatPage } from '../../pages/Chat'
+import { EmbeddedChat } from '../workspace-host'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { useCrux } from '../store'
 
@@ -25,7 +25,7 @@ export function CruxChatPage(): JSX.Element {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-my-canvas">
-      <ChatPage active embeddedCrux={embeddedCrux} />
+      <EmbeddedChat active embeddedCrux={embeddedCrux} />
     </div>
   )
 }

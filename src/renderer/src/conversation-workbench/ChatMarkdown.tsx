@@ -1,4 +1,5 @@
 import { memo, useContext, useMemo } from 'react'
+import { ChatCodeBlock } from '../components/ChatCodeBlock'
 import { MarkdownView } from '../components/MarkdownView'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { splitMarkdownBlocks } from './markdownStreamBlocks'
@@ -18,7 +19,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, isStreaming = fal
   const openFile = files?.open
   const resolve = useMemo(() => root ? (href: string, inline?: boolean) => resolveChatProjectFile(href, root, inline) : undefined, [root])
   const blocks = isStreaming ? splitMarkdownBlocks(text) ?? [text] : [text]
-  return <MarkdownView content={text} surface="chat" blocks={blocks}
+  return <MarkdownView content={text} surface="chat" chatCodeBlock={ChatCodeBlock} blocks={blocks}
     chatFileLinks={resolve && openFile ? { resolve, open: openFile } : undefined}
     chatArtifactLinks={files?.artifact}
     className={user ? 'user-message-markdown'

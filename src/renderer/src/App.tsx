@@ -1,4 +1,5 @@
 import '@shared/csp-validation'
+import { WorkspaceHostContext } from './crux/workspace-host'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react'
 import { useApp } from './store'
 import { api, hasIpc } from './api'
@@ -161,7 +162,17 @@ function MainApp(): JSX.Element {
   )
 }
 
+const desktopWorkspace = {
+  Chat: lazy(() => import('./pages/Chat').then(module => ({ default: module.ChatPage }))),
+  OpenArtifactFrame: lazy(() => import('./open-artifact/OpenArtifactFrame').then(module => ({ default: module.OpenArtifactFrame }))),
+  WhiteboardEntry: lazy(() => import('./creations/WhiteboardEntry').then(module => ({ default: module.WhiteboardEntry })))
+}
+
 export default function App(): JSX.Element {
+  return <WorkspaceHostContext.Provider value={desktopWorkspace}><AppWindow /></WorkspaceHostContext.Provider>
+}
+
+function AppWindow(): JSX.Element {
   const settings = useApp((s) => s.settings)
   const bootstrap = useApp((s) => s.bootstrap)
   const capsuleMode = useApp((s) => s.capsuleMode)

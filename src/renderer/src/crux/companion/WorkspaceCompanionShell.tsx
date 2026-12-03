@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
-import { ChatPage } from '../../pages/Chat'
+import { EmbeddedChat } from '../workspace-host'
 import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
 import { useMy } from '../../my/store'
 import { Button, Dropdown, DropdownItem, Tooltip } from '../../my/ui'
@@ -567,7 +567,7 @@ export function WorkspaceCompanionShell({
                   className={activeTab?.kind === 'agent' ? 'companion-chat-host' : 'hidden'}
                   aria-hidden={activeTab?.kind !== 'agent' || undefined}
                 >
-                  <ChatPage active={open && activeTab?.kind === 'agent'} embeddedCrux={embeddedCruxConfig} />
+                  <EmbeddedChat active={open && activeTab?.kind === 'agent'} embeddedCrux={embeddedCruxConfig} />
                 </div>
               )}
             </div>

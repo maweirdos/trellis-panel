@@ -9,7 +9,7 @@ import { UnifiedDiff } from '../my/git/UnifiedDiff'
 import { Button } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { conversationFileSurface, type ConversationRightPanelSurface } from './conversationRightPanelStore'
-import { conversationError } from './useComposerSend'
+import { conversationError } from './conversation-error'
 import { ConversationProjectGit, type ExecuteProjectAction } from './ConversationProjectGit'
 
 type ProjectTarget = Omit<ProjectWorkbenchInput, 'action'>

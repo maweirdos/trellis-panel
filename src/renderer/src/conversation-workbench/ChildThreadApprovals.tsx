@@ -7,7 +7,7 @@ import { api } from '../api'
 import { Button } from '../my/ui'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { approvalButtonVariant, formatApprovalPresentation, partitionApprovalOptions } from './ConversationRuntimeRequests'
-import { conversationError } from './useComposerSend'
+import { conversationError } from './conversation-error'
 import './conversation-enhancements.css'
 
 export interface ChildThreadApprovalsProps {

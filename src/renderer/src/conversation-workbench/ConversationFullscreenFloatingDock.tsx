@@ -24,7 +24,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { Dropdown, DropdownDivider, DropdownItem } from '../my/ui'
-import type { OpenArtifactViewportInsets } from '../open-artifact/OpenArtifactFrame'
+import type { OpenArtifactViewportInsets } from '../open-artifact/frame-types'
 import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow, formatDuration } from './TimelineMessageRows'
 import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, classifyWorkEntry, workEntryIcon } from './WorkLog'
 import type { ConversationTimelineRow, ConversationTimelineWorkEntry } from './useConversationThread'

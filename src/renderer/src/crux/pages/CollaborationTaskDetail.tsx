@@ -399,7 +399,7 @@ function TaskDetails({
   const workSources = task.conversations?.filter((link) => link.actorId === actorId && link.id.startsWith('thr_')) ?? []
   const flow = getCruxLightweightTaskCapabilities(snapshot, task, actorId)
   const simple = flow.lightweight || flow.canRestore
-  const desktop = hasIpc && typeof api.conversationRead === 'function'
+  const desktop = hasIpc && Object.hasOwn(api, 'conversationRead') && typeof api.conversationRead === 'function'
   const availableTabs: PostTab[] = ['activity', 'runs']
   if (!companion && desktop && workSources.length) availableTabs.push('conversations')
   if (!simple) availableTabs.push('workflow')
