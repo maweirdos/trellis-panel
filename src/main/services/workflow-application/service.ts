@@ -17,10 +17,10 @@ import {
   type WorkflowApplicationAdmission, type WorkflowApplicationSnapshot, type WorkflowApplicationEventPage
 } from '../../../shared/workflow-application'
 import { WorkflowControlError, WorkflowControlService } from '../workflow-control'
-import {
-  AcpxWorkflowDriver, WorkflowMaterialStore, prepareWorkflowContext,
-  type MaterialOwner, type StoredWorkflowMaterial, type StageResult
-} from '../workflow-runtime'
+import { AcpxWorkflowDriver, type StageResult } from '../workflow-runtime/driver'
+import { WorkflowMaterialStore } from '../workflow-runtime/materials'
+import { prepareWorkflowContext } from '../workflow-runtime/context'
+import type { MaterialOwner, StoredWorkflowMaterial } from '../workflow-runtime/types'
 import {
   workflowRevisionPreviewInputSchema, workflowRevisionAcceptInputSchema, workflowRevisionStatusInputSchema, workflowRevisionPreviewSchema,
   type WorkflowRevisionPreviewInput, type WorkflowRevisionAcceptInput, type WorkflowRevisionStatusInput, type WorkflowRevisionPreview, type WorkflowRevisionStatus
