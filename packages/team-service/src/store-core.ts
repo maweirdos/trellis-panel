@@ -1,6 +1,6 @@
 import { DatabaseSync, backup as sqliteBackup, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
-import { closeSync, copyFileSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import {
@@ -12,7 +12,7 @@ import {
   type TeamCommandReply, type TeamVisibility, type TeamPage, TEAM_MAX_PAGE_ITEM_BYTES
 } from '../../../src/shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
-import { fileDigest } from './files'
+import { fileDigest, withStagedFile } from './files'
 import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL } from './store-schema'
 import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
 import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
@@ -488,10 +488,14 @@ export class TeamStoreCore {
     const path = this.blobPath(hash)
     if (existsSync(path)) { this.blob(hash); return }
     const temporary = join(this.directory, 'blobs', `.pending-${randomUUID()}`)
-    const descriptor = openSync(temporary, 'wx', 0o600)
-    try { writeFileSync(descriptor, bytes); fsyncSync(descriptor) } finally { closeSync(descriptor) }
-    try { linkSync(temporary, path) } catch (error) { if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error; this.blob(hash) }
-    finally { unlinkSync(temporary) }
+    withStagedFile(temporary, bytes, () => {
+      try {
+        linkSync(temporary, path)
+      } catch (error) {
+        if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error
+        this.blob(hash)
+      }
+    })
   }
   private feedbackRow(row: Row): TeamFeedback {
     return { feedbackId: text(row, 'feedbackId'), materialId: text(row, 'materialId'), version: integer(row, 'version'), authorId: text(row, 'authorId'), body: text(row, 'body'), quote: row.quote === null ? null : text(row, 'quote'), anchor: row.anchorJson === null ? null : teamFeedbackInputSchema.shape.anchor.parse(json(row, 'anchorJson')) ?? null, createdAt: integer(row, 'createdAt'), state: 'recorded', applied: false }

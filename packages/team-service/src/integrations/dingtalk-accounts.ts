@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync, lstatSync, openSync, closeSync, readFileSync, writeFileSync, fsyncSync, renameSync, mkdirSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, renameSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { TeamServiceError } from '../errors'
+import { withStagedFile } from '../files'
 
 const id = z.string().min(1).max(256)
 export const dingTalkAccountOwnerSchema = z.object({ nativeSubject: id, personId: z.string().uuid(), deviceId: z.string().uuid(), projectId: z.string().uuid(), serviceBinding: id }).strict()
@@ -41,9 +42,10 @@ export function createDingTalkAccountStore(directory: string, protection: DingTa
     assertWriter(); mkdirSync(directory, { recursive: true, mode: 0o700 })
     if (existsSync(file) && lstatSync(file).isSymbolicLink()) throw new TeamServiceError('DINGTALK_STATE_UNAVAILABLE', 'Redirected account state is forbidden', 503)
     const temporary = join(directory, `dingtalk-account-${randomUUID()}.tmp`)
-    const fd = openSync(temporary, 'wx', 0o600)
-    try { writeFileSync(fd, text, 'utf8'); fsyncSync(fd) } finally { closeSync(fd) }
-    try { assertWriter(); renameSync(temporary, file) } finally { if (existsSync(temporary)) unlinkSync(temporary) }
+    withStagedFile(temporary, text, () => {
+      assertWriter()
+      renameSync(temporary, file)
+    })
     return structuredClone(result)
   } }
 }

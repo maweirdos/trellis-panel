@@ -181,7 +181,7 @@ export class TeamExecutionInputs {
       currentBundle: { ...input.inputBundle, revision: Number.MAX_SAFE_INTEGER },
       resources: input.resources.map(resource => ({ selectionId: resource.selection.id, status: 'unavailable' })) }
     if (Buffer.byteLength(JSON.stringify(readEnvelope), 'utf8') > TEAM_MAX_RESPONSE_BYTES - 64 * 1024) fail('EXECUTION_INPUT_TOO_LARGE', 'Captured input metadata exceeds its recoverable response budget', 413)
-    // The mutation holds the SQLite write transaction throughout this loop.
+    // Both passes share the write transaction. Admit every new digest before writing any file.
     let usedBytes: number | null = null
     for (const [bodyDigest, bytes] of pending) {
       if (!this.host.get(BLOB_EXISTS_SQL, bodyDigest)) {
@@ -189,6 +189,8 @@ export class TeamExecutionInputs {
         usedBytes = admittedBlobBytes(currentBytes, bytes.length)
         if (usedBytes === null) fail('CAPACITY_EXCEEDED', 'Team blob capacity reached', 507)
       }
+    }
+    for (const [bodyDigest, bytes] of pending) {
       this.host.persistBody(bytes, bodyDigest)
       this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', bodyDigest, bytes.length, Date.now())
     }

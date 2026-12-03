@@ -1,6 +1,22 @@
 import { createHash } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, fsyncSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { TeamServiceError } from './errors'
+
+/** Publish only a fully flushed file. A failed exclusive open never owns the path. */
+export function withStagedFile(path: string, data: string | Buffer, publish: () => void): void {
+  const descriptor = openSync(path, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(descriptor, data)
+      fsyncSync(descriptor)
+    } finally {
+      closeSync(descriptor)
+    }
+    publish()
+  } finally {
+    rmSync(path, { force: true })
+  }
+}
 
 /** Constant-memory checksum for operator backup databases; never used as an HTTP file opener. */
 export function fileDigest(path: string): string {
