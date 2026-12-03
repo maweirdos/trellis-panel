@@ -55,6 +55,7 @@ import { executionInputSelectionIdSchema } from '../../../src/shared/team-execut
 import { TEAM_JIRA_BUSINESS_HOOKS_SQL } from './jira-business-hooks-schema'
 import { TeamJiraBusinessHooks } from './jira-business-hooks'
 import { TeamJiraOAuthRelay } from './integrations/jira-oauth-relay'
+import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 
 type Row = Record<string, SQLOutputValue>
 const actorSchema = z.object({ kind: z.enum(['session', 'device']), credentialHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
@@ -81,7 +82,6 @@ const id = (value: unknown): string => teamIdSchema.parse(value)
 const forbidden = (): never => { throw new TeamServiceError('FORBIDDEN', 'Current account or device is not authorized', 403) }
 const safeEqual = (left: string, right: string): boolean => { const a = Buffer.from(left); const b = Buffer.from(right); return a.length === b.length && timingSafeEqual(a, b) }
 const MAX_DOCUMENT_BYTES = 1024 * 1024
-const MAX_BLOB_BYTES = 1024 * 1024 * 1024
 const MAX_DIRECTORY_ENTRIES = 20_000
 
 export class TeamStoreCore {
@@ -1063,8 +1063,8 @@ export class TeamStoreCore {
     const bytes = Buffer.from(input.text, 'utf8'); const bodyDigest = digest(bytes)
     if (bytes.length > MAX_DOCUMENT_BYTES) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Material exceeds the one MiB UTF-8 body limit', 413)
     if (input.expectedDigest && input.expectedDigest !== bodyDigest) throw new TeamServiceError('DIGEST_CONFLICT', 'Published content digest does not match the selected bytes', 409)
-    const total = integer(requireValue(this.get('SELECT COALESCE(SUM(byteLength),0) AS total FROM blobs'), 'STORE_UNAVAILABLE', 'Blob quota unavailable', 503), 'total')
-    if (!this.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest) && total + bytes.length > MAX_BLOB_BYTES) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Team blob quota is full; existing versions were preserved', 507)
+    const total = integer(requireValue(this.get(BLOB_USAGE_SQL), 'STORE_UNAVAILABLE', 'Blob quota unavailable', 503), 'bytes')
+    if (!this.get(BLOB_EXISTS_SQL, bodyDigest) && total + bytes.length > MAX_BLOB_BYTES) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Team blob quota is full; existing versions were preserved', 507)
     // Blob persistence is outside the metadata transaction. Orphans are not visible documents.
     this.persistBlob(bytes, bodyDigest)
     return this.mutation(actor, input.commandId, 'publish', input, authorize, (p) => {
@@ -1074,7 +1074,7 @@ export class TeamStoreCore {
       const version = (input.expectedVersion ?? 0) + 1; const timestamp = now()
       if (!latest) this.run('INSERT INTO materials(materialId,projectId,teamId,ownerId,latestVersion,createdAt) VALUES(?,?,?,?,?,?)', input.materialId, input.projectId, text(project, 'teamId'), p.person.userId, version, timestamp)
       else this.run('UPDATE materials SET latestVersion=? WHERE materialId=?', version, input.materialId)
-      if (!this.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest)) this.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?)', bodyDigest, bytes.length, timestamp)
+      if (!this.get(BLOB_EXISTS_SQL, bodyDigest)) this.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?)', bodyDigest, bytes.length, timestamp)
       this.run('INSERT INTO material_versions(materialId,version,title,kind,visibility,bodyDigest,sourceJson,authorId,createdAt) VALUES(?,?,?,?,?,?,?,?,?)', input.materialId, version, input.title, input.kind, input.visibility, bodyDigest, JSON.stringify(input.source), p.person.userId, timestamp)
       this.event('material.published', input.visibility, input.visibility === 'personal' ? p.person.userId : input.visibility === 'project' ? input.projectId : text(project, 'teamId'), input.projectId, { materialId: input.materialId, version, bodyDigest, title: input.title, kind: input.kind })
       return this.material(this.versionRow(input.materialId, version))

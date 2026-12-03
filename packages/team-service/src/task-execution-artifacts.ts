@@ -8,6 +8,7 @@ import type { executionOutputRefSchema } from '../../../src/shared/team-executio
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 import type { GovernanceHost } from './governance'
 import { executionInputSchema } from '../../../src/shared/team-execution-input'
 import { TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
@@ -50,9 +51,9 @@ export class TeamExecutionArtifacts {
     if (previous && previous.kind !== command.artifactKind) fail('Artifact kind is immutable across versions')
     const bytes = Buffer.from(command.text, 'utf8'), bodyDigest = hash(bytes)
     if (bytes.length > 1024 * 1024 || bytes.toString('utf8') !== command.text || bodyDigest !== command.expectedDigest) fail('Artifact must be exact bounded UTF-8 matching the selected digest')
-    if (!this.host.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest)) {
-      const usage = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS bytes FROM blobs')
-      if (!usage || typeof usage.bytes !== 'number' || usage.bytes + bytes.length > 1024 * 1024 * 1024) fail('Existing blob capacity reached', 'CAPACITY_EXCEEDED')
+    if (!this.host.get(BLOB_EXISTS_SQL, bodyDigest)) {
+      const usage = this.host.get(BLOB_USAGE_SQL)
+      if (admittedBlobBytes(usage?.bytes, bytes.length) === null) fail('Existing blob capacity reached', 'CAPACITY_EXCEEDED')
     }
     const selected = executionArtifactVersionSchema.parse({ ...binding(record), artifactId: command.artifactId, versionId: randomUUID(), previousVersionId: command.previousVersionId,
       kind: command.artifactKind, title: command.title, bodyDigest, byteLength: bytes.length, format: 'utf8', disposition: (previous?.versionId ?? null) === command.previousVersionId ? command.disposition : 'conflict', commandId: command.commandId, createdAt: Date.now() })

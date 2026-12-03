@@ -10,6 +10,7 @@ import { governanceHash as hash, governanceFail as fail, governanceStored as sto
 import type { TeamTaskExecutions } from './task-executions'
 import type { TeamTaskInputs } from './task-inputs'
 import type { StoreActor, StorePrincipal } from './store-types'
+import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 
 type Host = GovernanceHost & { event(actorId: string, task: TeamTaskRef, executionId: string, commandId: string): void }
 export class TeamExecutionInputs {
@@ -180,10 +181,13 @@ export class TeamExecutionInputs {
       currentBundle: { ...input.inputBundle, revision: Number.MAX_SAFE_INTEGER },
       resources: input.resources.map(resource => ({ selectionId: resource.selection.id, status: 'unavailable' })) }
     if (Buffer.byteLength(JSON.stringify(readEnvelope), 'utf8') > TEAM_MAX_RESPONSE_BYTES - 64 * 1024) fail('EXECUTION_INPUT_TOO_LARGE', 'Captured input metadata exceeds its recoverable response budget', 413)
+    // The mutation holds the SQLite write transaction throughout this loop.
+    let usedBytes: number | null = null
     for (const [bodyDigest, bytes] of pending) {
-      if (!this.host.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest)) {
-        const usage = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS bytes FROM blobs')
-        if (!usage || typeof usage.bytes !== 'number' || usage.bytes + bytes.length > 1024 * 1024 * 1024) fail('CAPACITY_EXCEEDED', 'Team blob capacity reached', 507)
+      if (!this.host.get(BLOB_EXISTS_SQL, bodyDigest)) {
+        const currentBytes = usedBytes ?? this.host.get(BLOB_USAGE_SQL)?.bytes
+        usedBytes = admittedBlobBytes(currentBytes, bytes.length)
+        if (usedBytes === null) fail('CAPACITY_EXCEEDED', 'Team blob capacity reached', 507)
       }
       this.host.persistBody(bytes, bodyDigest)
       this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', bodyDigest, bytes.length, Date.now())

@@ -14,6 +14,7 @@ import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { admittedBlobBytes, BLOB_EXISTS_SQL } from './blob-quota'
 
 export type ImportsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {
   body(digest: string): Buffer
@@ -200,7 +201,10 @@ export class TeamImports {
         else {
           const candidate: ImportCandidate = importCandidateSchema.parse({ candidateId: randomUUID(), namespaceId: source.namespaceId, importId: command.importId, itemKey: asset.itemKey, asset, baseCandidateId: base?.candidateId ?? null, previousCandidateId: previous?.candidateId ?? null, task: mapping?.task ?? null, sourceAuthors, comparison, conflicts, createdBy: p.person.userId, createdAt: Date.now(), state: 'candidate', approved: false, writerGranted: false })
           const quota = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS total,COUNT(*) AS n FROM blobs')
-          if (!this.host.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', asset.bodyDigest) && (typeof quota?.total !== 'number' || typeof quota.n !== 'number' || quota.total + bytes.length > 1024 * 1024 * 1024 || quota.n >= 20000)) fail('CAPACITY_EXCEEDED', 'Immutable blob quota reached; existing sources were retained', 507)
+          if (!this.host.get(BLOB_EXISTS_SQL, asset.bodyDigest)
+            && (typeof quota?.n !== 'number' || quota.n >= 20_000 || admittedBlobBytes(quota.total, bytes.length) === null)) {
+            fail('CAPACITY_EXCEEDED', 'Immutable blob quota reached; existing sources were retained', 507)
+          }
           this.host.persistBody(bytes, asset.bodyDigest)
           this.host.run('INSERT OR IGNORE INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?)', asset.bodyDigest, bytes.length, Date.now())
           this.host.run('INSERT INTO import_candidates(candidateId,namespaceId,importId,itemKey,versionKey,bodyDigest,recordJson) VALUES(?,?,?,?,?,?,?)', candidate.candidateId, source.namespaceId, command.importId, asset.itemKey, versionKey, asset.bodyDigest, JSON.stringify(candidate))

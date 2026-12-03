@@ -18,6 +18,7 @@ import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 import { TASK_OUTPUT_KINDS, type TaskOutputOriginBundle, type TaskOutputVersionOrigin } from '../../../src/shared/task-output-origin'
 
 export type TaskMaterialsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {
@@ -28,7 +29,6 @@ export type TaskMaterialsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorks
 }
 type Context = { principal: StorePrincipal; projectId: string; task: CruxTask; space: CruxSpace; workspaceRevision: number }
 const MAX_VERSIONS = 1000
-const MAX_BLOB_BYTES = 1024 * 1024 * 1024
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 function fail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
 function unavailable(): never { return fail('TASK_MATERIAL_UNAVAILABLE', 'Task material is unavailable in this scope', 404) }
@@ -74,8 +74,8 @@ export class TeamTaskMaterials {
       if (bytes.length !== length || hash(bytes) !== digest || bytes.toString('base64') !== input.data) fail('SOURCE_CHANGED', 'Selected attachment bytes do not match this task')
       if (grant) { if (grant.bodyDigest !== digest) unavailable(); return receipt }
       if (length) {
-        const used = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS bytes FROM blobs')
-        if (!this.host.get('SELECT 1 FROM blobs WHERE bodyDigest=?', digest) && Number(used?.bytes ?? MAX_BLOB_BYTES) + length > MAX_BLOB_BYTES) fail('CAPACITY_EXCEEDED', 'Team file storage is full', 507)
+        const used = this.host.get(BLOB_USAGE_SQL)
+        if (!this.host.get(BLOB_EXISTS_SQL, digest) && Number(used?.bytes ?? MAX_BLOB_BYTES) + length > MAX_BLOB_BYTES) fail('CAPACITY_EXCEEDED', 'Team file storage is full', 507)
         this.host.persistBody(bytes, digest)
         this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', digest, length, Date.now())
       }
@@ -269,8 +269,8 @@ export class TeamTaskMaterials {
     const bytes = Buffer.from(input.text, 'utf8'), bodyDigest = hash(bytes)
     if (bytes.length > 1024 * 1024) fail('CAPACITY_EXCEEDED', 'Document exceeds one MiB UTF-8', 413)
     if (bodyDigest !== input.expectedDigest) fail('DIGEST_CONFLICT', 'Document digest does not match its exact UTF-8 bytes')
-    if (!this.host.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest)) {
-      const usage = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS bytes FROM blobs')
+    if (!this.host.get(BLOB_EXISTS_SQL, bodyDigest)) {
+      const usage = this.host.get(BLOB_USAGE_SQL)
       if (!usage || typeof usage.bytes !== 'number') fail('CORRUPT_STORE', 'Blob quota is unavailable', 503)
       if (usage.bytes + bytes.length > MAX_BLOB_BYTES) fail('CAPACITY_EXCEEDED', 'Team blob quota reached; existing documents were preserved', 507)
     }

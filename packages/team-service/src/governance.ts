@@ -11,6 +11,7 @@ import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamServiceError } from './errors'
 import type { TaskMaterialsHost } from './task-materials'
+import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 import type { StoreActor, StorePrincipal } from './store-types'
 import type { TeamTaskExecutions } from './task-executions'
 
@@ -186,9 +187,9 @@ export class TeamGovernance {
     if (!count || typeof count.count !== 'number' || count.count >= 1000) governanceFail('CAPACITY_EXCEEDED', 'Package version capacity reached', 413)
     const bytes = Buffer.from(input.text, 'utf8'), bodyDigest = governanceHash(bytes)
     if (!input.text.trim() || bytes.length > 1024 * 1024) governanceFail('INVALID_INPUT', 'A nonempty body within one MiB UTF-8 is required', 400)
-    if (!this.host.get('SELECT bodyDigest FROM blobs WHERE bodyDigest=?', bodyDigest)) {
-      const usage = this.host.get('SELECT COALESCE(SUM(byteLength),0) AS bytes FROM blobs')
-      if (!usage || typeof usage.bytes !== 'number' || usage.bytes + bytes.length > 1024 * 1024 * 1024) governanceFail('CAPACITY_EXCEEDED', 'Team body capacity reached', 507)
+    if (!this.host.get(BLOB_EXISTS_SQL, bodyDigest)) {
+      const usage = this.host.get(BLOB_USAGE_SQL)
+      if (admittedBlobBytes(usage?.bytes, bytes.length) === null) governanceFail('CAPACITY_EXCEEDED', 'Team body capacity reached', 507)
     }
     this.host.persistBody(bytes, bodyDigest)
     this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', bodyDigest, bytes.length, Date.now())
