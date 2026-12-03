@@ -1,5 +1,5 @@
 import { projectRootKey } from './navigation'
-import type { GroupBy, IssueFilters } from './types'
+import type { GroupBy, IssueFilterKey, IssueFilters } from './types'
 
 export interface SavedView {
   id: string
@@ -31,8 +31,8 @@ function isSavedView(value: unknown): value is SavedView {
   const view = value as Partial<SavedView>
   if (typeof view.id !== 'string' || typeof view.name !== 'string' || typeof view.createdAt !== 'number' || !view.groupBy || !GROUPS.includes(view.groupBy)) return false
   const filters = view.filters
-  return Boolean(filters && ['priority', 'stateGroup', 'assigneeIds', 'labelIds'].every((key) =>
-    Array.isArray(filters[key as keyof IssueFilters]) && filters[key as keyof IssueFilters].every((item) => typeof item === 'string')
+  return Boolean(filters && (['priority', 'stateGroup', 'assigneeIds', 'labelIds'] as readonly IssueFilterKey[]).every((key) =>
+    Array.isArray(filters[key]) && filters[key].every((item) => typeof item === 'string')
   ))
 }
 
