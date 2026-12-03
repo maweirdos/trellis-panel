@@ -21,6 +21,10 @@ export function registerJiraIntegrationIpc(createClient: JiraIpcClientFactory, i
     catch { return ipcFail('E_UNAVAILABLE', 'Jira native client is unavailable. Reload retained job state before retrying a mutation.') }
   }
   handle(channels.context, (event, input) => run(event, (api) => api.context(input)))
+  handle(channels.browseProjects, (event, input) => run(event, (api) => api.browseProjects(input)))
+  handle(channels.browseIssues, (event, input) => run(event, (api) => api.browseIssues(input)))
+  handle(channels.browseIssue, (event, input) => run(event, (api) => api.browseIssue(input)))
+  handle(channels.browseCapabilities, (event, input) => run(event, (api) => api.browseCapabilities(input)))
   handle(channels.projects, (event, input) => run(event, (api) => api.projects(input)))
   handle(channels.selectProject, (event, input) => run(event, (api) => api.selectProject(input)))
   handle(channels.snapshot, (event, input) => run(event, (api) => api.snapshot(input)))

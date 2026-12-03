@@ -100,7 +100,9 @@ async function jiraFetch(
       ...init,
       headers: {
         Authorization: authorization,
+        Accept: 'application/json',
         'Content-Type': 'application/json',
+        'X-Atlassian-Token': 'no-check',
         ...(init?.headers ?? {})
       },
       signal,
@@ -527,11 +529,14 @@ export async function jiraTransition(
   cfg: JiraConfig,
   key: string,
   transitionId: string,
-  opts?: JiraFetchOptions
+  opts?: JiraFetchOptions & { fields?: Record<string, unknown>; comment?: string }
 ): Promise<{ ok: boolean; error?: string; status?: number; timedOut?: boolean; dispatched?: boolean }> {
+  const payload: Record<string, unknown> = { transition: { id: transitionId } }
+  if (opts?.fields && Object.keys(opts.fields).length > 0) payload.fields = opts.fields
+  if (opts?.comment?.trim()) payload.update = { comment: [{ add: { body: opts.comment.trim() } }] }
   const res = await jiraFetch(cfg, `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, {
     method: 'POST',
-    body: JSON.stringify({ transition: { id: transitionId } })
+    body: JSON.stringify(payload)
   }, opts)
   return res.ok ? { ok: true } : { ok: false, error: res.error, status: res.status, timedOut: res.timedOut, dispatched: res.dispatched }
 }
@@ -559,10 +564,10 @@ export async function jiraTransitionVerified(
   cfg: JiraConfig,
   key: string,
   transitionId: string,
-  opts?: JiraFetchOptions & { expectedToStatus?: string }
+  opts?: JiraFetchOptions & { expectedToStatus?: string; fields?: Record<string, unknown>; comment?: string }
 ): Promise<JiraTransitionApplyResult> {
   const fetchOpts: JiraFetchOptions = { transport: opts?.transport, signal: opts?.signal, timeoutMs: opts?.timeoutMs, authorization: opts?.authorization }
-  const res = await jiraTransition(cfg, key, transitionId, fetchOpts)
+  const res = await jiraTransition(cfg, key, transitionId, { ...fetchOpts, fields: opts?.fields, comment: opts?.comment })
   if (res.ok) {
     // 成功也要重读核实（design §7.3：成功以服务响应并重新读取核实）
     const read = await jiraGetIssueStatus(cfg, key, fetchOpts)

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { getSettings } from '../../store'
 import { IntegrationError } from '../types'
-import { authorizeDevice, registerApplication, type FeishuRegistrationInput } from './vendor-auth'
+import { authorizeDevice, refreshUserAccessToken, registerApplication, type FeishuRegistrationInput } from './vendor-auth'
 import {
   assertCredentials, assertNotAborted, FeishuHttp, openIdSchema, parseResponse,
   tokenSchema, type FeishuAuthorizationInput, type FeishuCredentials
@@ -54,6 +54,13 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
   }
 
   return {
+    http,
+    tenantAccessToken(credentials: FeishuCredentials, signal?: AbortSignal): Promise<string> {
+      return tenantToken(credentials, signal)
+    },
+    refreshUserToken(credentials: FeishuCredentials, refreshToken: string, signal?: AbortSignal) {
+      return refreshUserAccessToken(http, credentials, refreshToken, signal)
+    },
     register(input: FeishuRegistrationInput): Promise<FeishuCredentials> {
       return registerApplication(http, input)
     },

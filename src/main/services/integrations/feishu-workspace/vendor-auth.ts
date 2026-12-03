@@ -120,6 +120,14 @@ export async function registerApplication(http: FeishuHttp, input: FeishuRegistr
   }
 }
 
+export const FEISHU_USER_DOC_SCOPES = 'wiki:wiki:readonly docx:document:readonly drive:drive:readonly offline_access'
+
+export function hasFeishuDocReadScope(scope?: string | null): boolean {
+  if (!scope) return false
+  const parts = new Set(scope.split(/\s+/).filter(Boolean))
+  return parts.has('docx:document:readonly') || parts.has('wiki:wiki:readonly') || parts.has('drive:drive:readonly')
+}
+
 const deviceStart = z.object({
   device_code: tokenSchema,
   verification_uri_complete: z.string().url().max(4096),
@@ -130,6 +138,10 @@ const devicePoll = z.object({
   code: z.number().int().safe().optional(),
   error: z.string().max(80).optional(),
   access_token: tokenSchema.optional(),
+  refresh_token: tokenSchema.optional(),
+  expires_in: z.number().int().positive().max(86_400 * 30).optional(),
+  refresh_token_expires_in: z.number().int().positive().max(86_400 * 365).optional(),
+  scope: z.string().max(1024).optional(),
   token_type: z.string().max(32).optional()
 })
 const userIdentity = z.object({
@@ -139,17 +151,38 @@ const userIdentity = z.object({
   })
 })
 
+export interface FeishuAuthorizedAccount {
+  openId: string
+  unionId?: string
+  tenantKey?: string
+  displayName: string
+  accessToken?: string
+  refreshToken?: string
+  expiresAt?: number
+  refreshExpiresAt?: number
+  scope?: string
+}
+
 export async function authorizeDevice(
   http: FeishuHttp, credentials: FeishuCredentials, input: FeishuAuthorizationInput
-): Promise<{ openId: string; unionId?: string; tenantKey?: string; displayName: string }> {
+): Promise<FeishuAuthorizedAccount> {
   assertCredentials(credentials)
   assertNotAborted(input.signal)
   const deadline = Date.now() + FEISHU_AUTHORIZATION_TIMEOUT_MS
   const auth = Buffer.from(`${credentials.appId}:${credentials.appSecret}`).toString('base64')
-  const begin = await http.json(`${FEISHU_ACCOUNTS}/oauth/v1/device_authorization`, {
+  // 优先申请个人云文档与知识库只读授权；若企业应用暂未开通对应 scope，自动回退基础身份授权，不阻断绑定
+  let requestedDocScope = true
+  let begin = await http.json(`${FEISHU_ACCOUNTS}/oauth/v1/device_authorization`, {
     method: 'POST', headers: { ...formHeaders, authorization: `Basic ${auth}` },
-    body: new URLSearchParams({ client_id: credentials.appId }), signal: input.signal
+    body: new URLSearchParams({ client_id: credentials.appId, scope: FEISHU_USER_DOC_SCOPES }), signal: input.signal
   })
+  if (!begin.ok) {
+    requestedDocScope = false
+    begin = await http.json(`${FEISHU_ACCOUNTS}/oauth/v1/device_authorization`, {
+      method: 'POST', headers: { ...formHeaders, authorization: `Basic ${auth}` },
+      body: new URLSearchParams({ client_id: credentials.appId }), signal: input.signal
+    })
+  }
   if (!begin.ok) throw new IntegrationError('此飞书应用无法发起个人账号授权，请检查应用的设备授权配置', 'upstream')
   const device = parseResponse(deviceStart, begin.body)
   const expiresAt = Math.min(deadline, Date.now() + device.expires_in * 1000)
@@ -175,7 +208,18 @@ export async function authorizeDevice(
         token.access_token && (!token.token_type || token.token_type.toLowerCase() === 'bearer')) {
       const identity = parseResponse(userIdentity, await http.api('/open-apis/authen/v1/user_info', { token: token.access_token, signal })).data
       assertNotAborted(signal)
-      return { openId: identity.open_id, unionId: identity.union_id, tenantKey: identity.tenant_key, displayName: identity.name }
+      const now = Date.now()
+      return {
+        openId: identity.open_id,
+        unionId: identity.union_id,
+        tenantKey: identity.tenant_key,
+        displayName: identity.name,
+        accessToken: token.access_token,
+        ...(token.refresh_token ? { refreshToken: token.refresh_token } : {}),
+        ...(token.expires_in ? { expiresAt: now + token.expires_in * 1000 } : {}),
+        ...(token.refresh_token_expires_in ? { refreshExpiresAt: now + token.refresh_token_expires_in * 1000 } : {}),
+        ...(token.scope ? { scope: token.scope } : requestedDocScope ? { scope: FEISHU_USER_DOC_SCOPES } : {})
+      }
     }
     if (token.error === 'authorization_pending') continue
     if (token.error === 'slow_down') {
@@ -185,5 +229,38 @@ export async function authorizeDevice(
     if (token.error === 'access_denied') throw new IntegrationError('飞书账号授权未获同意', 'denied')
     if (token.error === 'expired_token' || token.error === 'invalid_grant') throw new IntegrationError('飞书账号授权已过期', 'denied')
     throw new IntegrationError('飞书账号授权未完成，请检查应用的设备授权配置', 'upstream')
+  }
+}
+
+export async function refreshUserAccessToken(
+  http: FeishuHttp,
+  credentials: FeishuCredentials,
+  refreshToken: string,
+  signal?: AbortSignal
+): Promise<{ accessToken: string; refreshToken?: string; expiresAt?: number; refreshExpiresAt?: number; scope?: string }> {
+  assertCredentials(credentials)
+  assertNotAborted(signal)
+  const result = await http.json(`${FEISHU_ACCOUNTS}/oauth/v3/token`, {
+    method: 'POST',
+    headers: formHeaders,
+    body: new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: credentials.appId,
+      client_secret: credentials.appSecret
+    }),
+    signal
+  })
+  const parsed = parseResponse(devicePoll, result.body)
+  if (!result.ok || parsed.error || (parsed.code !== undefined && parsed.code !== 0) || !parsed.access_token) {
+    throw new IntegrationError('飞书个人访问令牌已失效，请在应用集成中重新授权飞书账号', 'denied')
+  }
+  const now = Date.now()
+  return {
+    accessToken: parsed.access_token,
+    ...(parsed.refresh_token ? { refreshToken: parsed.refresh_token } : {}),
+    ...(parsed.expires_in ? { expiresAt: now + parsed.expires_in * 1000 } : {}),
+    ...(parsed.refresh_token_expires_in ? { refreshExpiresAt: now + parsed.refresh_token_expires_in * 1000 } : {}),
+    ...(parsed.scope ? { scope: parsed.scope } : {})
   }
 }

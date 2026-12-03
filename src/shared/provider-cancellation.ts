@@ -1,10 +1,15 @@
 import { z } from 'zod'
 import { GITLAB_DAEMON } from './gitlab-integration'
 import { DINGTALK_DAEMON } from './dingtalk-integration'
+import { EXTERNAL_WORK_DAEMON } from './external-work'
 
 /** Transient reads and browser consent only. Durable job admission/cancellation,
  * messages, configuration writes and issue writes never enter this allowlist. */
 export const PROVIDER_READ_METHODS = [
+  EXTERNAL_WORK_DAEMON.capabilities, EXTERNAL_WORK_DAEMON.projects,
+  EXTERNAL_WORK_DAEMON.listItems, EXTERNAL_WORK_DAEMON.getItem,
+  EXTERNAL_WORK_DAEMON.listActions, EXTERNAL_WORK_DAEMON.readAttachment,
+  EXTERNAL_WORK_DAEMON.resolveLink,
   GITLAB_DAEMON.snapshot, GITLAB_DAEMON.projects, GITLAB_DAEMON.members,
   GITLAB_DAEMON.inspect, GITLAB_DAEMON.previewImport, GITLAB_DAEMON.jobs,
   GITLAB_DAEMON.issueDetail, GITLAB_DAEMON.localTasks, GITLAB_DAEMON.authorizeWrites,

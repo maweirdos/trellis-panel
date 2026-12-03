@@ -25,7 +25,12 @@ const stateSchema = z.object({
   version: z.literal(1),
   connections: z.array(connectionSchema).max(50),
   account: z.object({
-    appId: z.string(), openId: z.string(), unionId: z.string().optional(), tenantKey: z.string().optional(), displayName: z.string().max(256)
+    appId: z.string(), openId: z.string(), unionId: z.string().optional(), tenantKey: z.string().optional(), displayName: z.string().max(256),
+    accessToken: z.string().max(8192).optional(),
+    refreshToken: z.string().max(8192).optional(),
+    expiresAt: z.number().int().nonnegative().safe().optional(),
+    refreshExpiresAt: z.number().int().nonnegative().safe().optional(),
+    scope: z.string().max(1024).optional()
   }).strict().nullable(),
   receipts: z.record(z.string().regex(/^[a-f0-9]{64}$/), receiptSchema),
   pendingRegistrations: z.record(z.string().regex(/^[a-f0-9]{64}$/), z.object({

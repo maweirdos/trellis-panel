@@ -23,6 +23,7 @@ import type {
 import type { IpcFail } from '../shared/ipc-errors'
 import type { IntegrationApi } from '../shared/integrations'
 import { createJiraWorkspaceBridge } from '../shared/jira-integration'
+import { createExternalWorkBridge } from '../shared/external-work'
 import { createGitlabWorkspaceBridge } from '../shared/gitlab-integration'
 import { createDingTalkBridge } from '../shared/dingtalk-integration'
 import { createFeishuBridge } from '../shared/feishu-integration'
@@ -279,6 +280,7 @@ const api = {
     onChanged: (listener) => subscribe(ipcEvent.bootstrapChanged, listener)
   } satisfies BootstrapApi,
   jiraIntegration: createJiraWorkspaceBridge((channel, input) => ipcRenderer.invoke(channel, input)),
+  externalWork: createExternalWorkBridge((channel, input) => ipcRenderer.invoke(channel, input)),
   gitlabWorkspace: createGitlabWorkspaceBridge((channel, input) => ipcRenderer.invoke(channel, input)),
   dingtalkWorkspace: createDingTalkBridge((channel, input) => ipcRenderer.invoke(channel, input)),
   feishuWorkspace: createFeishuBridge((channel, input) => ipcRenderer.invoke(channel, input)),

@@ -4,6 +4,7 @@ import type { FeishuActions, FeishuAttempt, FeishuConnection, FeishuInput, Feish
 import { DaemonError } from './errors'
 import { FeishuStateOwner, type FeishuState, type StoredFeishuConnection } from './feishu-state'
 import type { FeishuMessage, createFeishuVendor } from '../services/integrations/feishu-workspace/vendor'
+import { hasFeishuDocReadScope } from '../services/integrations/feishu-workspace/vendor-auth'
 import { IntegrationError } from '../services/integrations/types'
 import { feishuMemberCodeSchema } from '../../shared/feishu-member'
 
@@ -498,7 +499,11 @@ export function installFeishu(options: FeishuOptions) {
       return {
         organization: organization ? projection(organization) : null,
         runtimes: await options.runtimes?.() ?? [],
-        account: state.account ? { state: 'linked', displayName: state.account.displayName } : null,
+        account: state.account ? {
+          state: 'linked',
+          displayName: state.account.displayName,
+          docsReadGranted: Boolean(state.account.accessToken && hasFeishuDocReadScope(state.account.scope))
+        } : null,
         accountAvailable: Boolean(organization?.view.enabled && vendor.authorizeAccount),
         connections: state.connections.filter(row => row.view.kind !== 'organization' && visible(row, grant, input.selectedScopeKey)).map(row => observed(row, state))
       }
@@ -699,8 +704,59 @@ export function installFeishu(options: FeishuOptions) {
     }
   }
 
+  let refreshingUserToken: Promise<string | null> | null = null
+
+  async function resolveUserAccessToken(signal?: AbortSignal): Promise<string | null> {
+    const state = store.read()
+    const organization = org(state)
+    const account = state.account
+    if (!organization?.view.enabled || !account || account.appId !== organization.view.appId) return null
+    if (!account.accessToken) return null
+    const now = Date.now()
+    if (!account.expiresAt || account.expiresAt > now + 120_000) return account.accessToken
+    if (!account.refreshToken) return null
+    if (account.refreshExpiresAt && account.refreshExpiresAt <= now) return null
+    refreshingUserToken ??= vendor.refreshUserToken(credentials(organization), account.refreshToken, signal)
+      .then((refreshed) => {
+        store.update((draft) => {
+          if (!draft.account || draft.account.appId !== organization.view.appId || draft.account.openId !== account.openId) return
+          draft.account = {
+            ...draft.account,
+            accessToken: refreshed.accessToken,
+            ...(refreshed.refreshToken ? { refreshToken: refreshed.refreshToken } : {}),
+            ...(refreshed.expiresAt ? { expiresAt: refreshed.expiresAt } : {}),
+            ...(refreshed.refreshExpiresAt ? { refreshExpiresAt: refreshed.refreshExpiresAt } : {}),
+            ...(refreshed.scope ? { scope: refreshed.scope } : {})
+          }
+        })
+        return refreshed.accessToken
+      })
+      .catch(() => null)
+      .finally(() => { refreshingUserToken = null })
+    return refreshingUserToken
+  }
+
   return {
     actions, poll,
+    async getDocumentReadContext(signal?: AbortSignal) {
+      if (closed) return null
+      const state = store.read()
+      const organization = org(state)
+      if (!organization?.view.enabled) {
+        return { configured: false as const, hasAccount: false as const, docsReadGranted: false as const }
+      }
+      const userAccessToken = await resolveUserAccessToken(signal)
+      const creds = credentials(organization)
+      const docsReadGranted = Boolean(userAccessToken && hasFeishuDocReadScope(state.account?.scope))
+      return {
+        configured: true as const,
+        hasAccount: Boolean(state.account && state.account.appId === organization.view.appId),
+        docsReadGranted,
+        http: vendor.http,
+        userAccessToken,
+        getTenantToken: () => vendor.tenantAccessToken(creds, signal)
+      }
+    },
     hasActiveWork: (root?: string) => Boolean(
       (!root && savingOrg) ||
       [...active.values()].some(work => !root || root === work.root) ||

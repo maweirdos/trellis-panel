@@ -14,6 +14,7 @@
  */
 
 import { JIRA_IPC } from './jira-integration'
+import { EXTERNAL_WORK_IPC } from './external-work'
 import { workTaskActionChannel } from './conversation/work-task-action'
 import { codeTaskActionChannel } from './conversation/code-task-action'
 import { GITLAB_IPC } from './gitlab-integration'
@@ -65,6 +66,7 @@ export const ipcInvoke = {
   onboarding: { status: 'onboarding:status', complete: 'onboarding:complete' },
   bootstrap: { status: 'bootstrap:status', appearance: 'bootstrap:appearance', retry: 'bootstrap:retry', takeoverStatus: 'bootstrap:takeoverStatus', legacyInspect: 'bootstrap:legacyInspect', legacyStop: 'bootstrap:legacyStop', legacyReconcile: 'bootstrap:legacyReconcile', workcopyRecovery: 'bootstrap:workcopyRecovery', exit: 'bootstrap:exit', minimize: 'bootstrap:minimize', maximize: 'bootstrap:maximize', rendered: 'bootstrap:rendered', attached: 'bootstrap:attached', detached: 'bootstrap:detached', paint: 'bootstrap:paint' },
   jiraIntegration: JIRA_IPC,
+  externalWork: EXTERNAL_WORK_IPC,
   gitlabWorkspace: GITLAB_IPC,
   dingtalkWorkspace: DINGTALK_IPC,
   feishuWorkspace: FEISHU_IPC,

@@ -28,6 +28,7 @@ import { RuntimeCommands } from './runtime/commands'
 import { ProviderDomain } from './provider-domain'
 import { DaemonWorkspaceScope } from './workspace-scope'
 import { installJiraDomain } from './jira'
+import { installExternalWorkDomain } from './external-work'
 import { installGitlabDomain } from './gitlab'
 import { installDingTalkDomain } from './dingtalk-domain'
 import { installFeishuDomain } from './feishu-domain'
@@ -100,6 +101,11 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       providers = new ProviderDomain(runtime, providerCommands, cancellation)
       const ports = { context, repository, scheduler, scope, domain: providers, assertOwner }
       jira = installJiraDomain({ ...ports, assertTaskRemovable(grant) { scope?.assert(grant); if (!rollbackRoots.has(grant.root)) throw new DaemonError('E_DENIED', 'Task removal requires exclusive native workspace admission and a verified idle RuntimeHost.') } }); gitlab = installGitlabDomain(ports)
+      installExternalWorkDomain({
+        domain: providers,
+        assertOwner,
+        getFeishuDocumentContext: (signal) => feishu?.getDocumentReadContext(signal) ?? Promise.resolve(null)
+      })
       dingtalk = installDingTalkDomain({ context, assertOwner, scope, runtime, domain: providers, currentGrant: id => repository.grant(id), assertAdmission(grant) { assertAdmission(); if (rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', 'Native task intake is closed for a protected workspace ownership change.') } })
       feishu = installFeishuDomain({ context, assertOwner, scope, domain: providers, assertWorkspaceAdmission(grant) {
         if (closed || rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', '原工作区暂不接收飞书任务操作。')

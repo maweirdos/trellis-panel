@@ -39,7 +39,9 @@ export const feishuAttemptSchema = z.object({
 }).strict()
 
 export const feishuAccountSchema = z.object({
-  state: z.enum(['unlinked', 'linked']), displayName: z.string().max(256)
+  state: z.enum(['unlinked', 'linked']),
+  displayName: z.string().max(256),
+  docsReadGranted: z.boolean().optional()
 }).strict()
 
 export const feishuRequests = {

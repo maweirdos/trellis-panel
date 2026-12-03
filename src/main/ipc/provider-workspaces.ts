@@ -1,6 +1,7 @@
 import type { WindowDeps } from './deps'
 import { getProjectGeneration, getProjectRoot } from '../state'
-import { createDingTalkWorkspaceClient, createFeishuWorkspaceClient, createGitlabWorkspaceClient, createJiraWorkspaceClient } from '../services/daemon-client/provider-workspaces'
+import { createDingTalkWorkspaceClient, createExternalWorkClient, createFeishuWorkspaceClient, createGitlabWorkspaceClient, createJiraWorkspaceClient } from '../services/daemon-client/provider-workspaces'
+import { registerExternalWorkIpc } from './external-work'
 import { registerJiraIntegrationIpc } from './jira-integration'
 import { registerGitlabIntegrationIpc } from './gitlab-integration'
 import { registerDingTalkIntegrationIpc } from './dingtalk-integration'
@@ -15,6 +16,7 @@ export function registerProviderWorkspacesIpc(deps: WindowDeps): void {
   }
   const selection = { root: getProjectRoot, generation: getProjectGeneration }
   registerJiraIntegrationIpc(({ signal }) => createJiraWorkspaceClient(selection, signal), isMainFrame)
+  registerExternalWorkIpc(({ signal }) => createExternalWorkClient(selection, signal), isMainFrame)
   registerGitlabIntegrationIpc(createGitlabWorkspaceClient(selection), isMainFrame)
   registerDingTalkIntegrationIpc(createDingTalkWorkspaceClient(selection), isMainFrame)
   registerFeishuIntegrationIpc(createFeishuWorkspaceClient(selection), isMainFrame)

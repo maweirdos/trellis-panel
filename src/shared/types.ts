@@ -1206,6 +1206,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   integrations: import('./integrations').IntegrationApi
   /** Feature guards still detect an older loaded preload independently. */
   jiraIntegration?: import('./jira-integration').JiraIntegrationApi
+  externalWork?: import('./external-work').ExternalWorkApi
   gitlabWorkspace?: import('./gitlab-integration').GitlabWorkspaceApi
   dingtalkWorkspace?: import('./dingtalk-integration').DingTalkApi
   feishuWorkspace?: import('./feishu-integration').FeishuApi
