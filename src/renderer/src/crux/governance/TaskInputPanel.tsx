@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Check, ChevronRight, FileText, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Check, FileText, RefreshCw } from 'lucide-react'
 import type { GovernanceVersion, TeamGovernanceApi } from '@shared/team-governance'
 import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import type { CruxTaskMaterialsApi } from '@shared/crux-task-materials'
 import type { TaskInputBundle, TaskInputCandidates, TaskInputRead } from '@shared/team-task-inputs'
-import { Button, Checkbox, DisclosureGrid } from '../../my/ui'
+import { Button, Checkbox, SummaryDisclosure } from '../../my/ui'
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, textareaClass } from '../ui'
 import { Select } from '../../components/Select'
@@ -22,21 +22,6 @@ type Preview = { title: string; previous: { title: string; text: string } | null
 const docName = { prd: 'PRD', design: '设计', implement: '实施计划', 'delivery-note': '交付说明' }
 const short = (digest: string): string => digest.slice(0, 10)
 const same = (a: Selection, b: Selection): boolean => JSON.stringify({ documents: [...a.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...a.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: a.template }) === JSON.stringify({ documents: [...b.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...b.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: b.template })
-
-function InlineDisclosure({ summary, children, className = 'text-my-xs text-my-tertiary' }: { summary: ReactNode; children: ReactNode; className?: string }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className={className}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex cursor-pointer items-center gap-1 text-left hover:text-my-primary">
-        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} />
-        {summary}
-      </button>
-      <DisclosureGrid open={open} innerClassName="pt-2">
-        {children}
-      </DisclosureGrid>
-    </div>
-  )
-}
 
 export function TaskInputPanel(props: TaskInputPanelProps): JSX.Element { return <TaskInputs key={`${props.workspaceKey}:${props.spaceId}:${props.taskId}:${props.taskCreatedAt}`} {...props} /> }
 function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onRead, refreshRevision = 0, workspaceRevision = 0 }: TaskInputPanelProps): JSX.Element {
@@ -131,7 +116,7 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重新核对</Button></p>}
     {inputs && <>
       {inputs.admission.status !== 'ready' && <div role="status" className="space-y-1 rounded-my-base bg-my-layer-1 p-3 text-my-xs text-my-warning-text">{inputs.admission.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}</div>}
-      {inputs.legacySummary && <div className="rounded-my-base bg-my-layer-1 p-3"><p className="text-my-xs text-my-secondary">本任务尚无必需共享资料，可使用当前正式任务摘要。</p><p className="mt-2 text-my-sm text-my-primary">{inputs.legacySummary.title}</p><InlineDisclosure className="mt-2 text-my-xs text-my-tertiary" summary="固定摘要信息"><code className="break-all">{inputs.legacySummary.bodyDigest}</code></InlineDisclosure></div>}
+      {inputs.legacySummary && <div className="rounded-my-base bg-my-layer-1 p-3"><p className="text-my-xs text-my-secondary">本任务尚无必需共享资料，可使用当前正式任务摘要。</p><p className="mt-2 text-my-sm text-my-primary">{inputs.legacySummary.title}</p><SummaryDisclosure className="mt-2 text-my-xs text-my-tertiary" summary="固定摘要信息"><code className="break-all">{inputs.legacySummary.bodyDigest}</code></SummaryDisclosure></div>}
       <div className="space-y-4">
         <div><h4 className="mb-2 text-my-xs font-medium text-my-secondary">已批准文档</h4>{docs.length === 0 && <p className="text-my-xs text-my-tertiary">暂无可采用的批准文档。</p>}{[...new Set(docs.map(doc => doc.documentId))].map(documentId => {
           const versions = docs.filter(doc => doc.documentId === documentId), chosen = selection.documents.find(doc => doc.documentId === documentId), latest = versions[0], previous = current?.documents.find(doc => doc.documentId === documentId)
@@ -145,12 +130,12 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
         {selectedTemplate && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary"><span className="flex-1">{selectedTemplate.settings.kind === 'workflow-template' && selectedTemplate.settings.nodes.map(node => node.label).join(' → ')}</span><Button size="sm" variant="ghost" disabled={commands.busy || previewing} onClick={() => void showRule(selectedTemplate, current?.template ?? undefined)}>比较流程正文</Button></div>}
       </div>
       {previewing && <p role="status" className="text-my-xs text-my-secondary">正在读取受权固定正文…</p>}
-      {preview && <div className="space-y-3 rounded-my-base border border-my-line p-3"><header className="flex items-center gap-2"><h4 className="min-w-0 flex-1 text-my-sm font-medium text-my-primary">{preview.title}</h4><Button size="sm" variant="ghost" onClick={() => { setPreview(null); setReason('') }}>关闭比较</Button></header><div className={`grid gap-4 ${preview.previous ? 'lg:grid-cols-2' : ''}`}>{[preview.previous, preview.selected].filter((item): item is NonNullable<typeof item> => Boolean(item)).map((item, i) => <div key={i} className="min-w-0"><h5 className="mb-2 text-my-xs font-medium text-my-secondary">{item.title}</h5><div className="my-scrollbar max-h-80 overflow-auto"><TeamMarkdown text={item.text} identity={`${workspaceKey}:${taskId}:${item.title}:${i}`} /></div></div>)}</div>{preview.withdrawal && <InlineDisclosure className="border-t border-my-line pt-3 text-my-xs text-my-secondary" summary="撤回该版批准并要求重审"><div className="space-y-2"><p>保留原输入和历史回执，后续执行需要重新审阅。</p><textarea className={textareaClass} aria-label="文档批准撤回原因" maxLength={2000} placeholder="撤回原因" value={reason} onChange={event => setReason(event.target.value)} /><Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => { if (inputs && preview.withdrawal) void commands.submit({ action: 'withdrawDocument', commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, spaceId, taskCreatedAt, ...preview.withdrawal, reason }) }}>确认撤回批准</Button></div></InlineDisclosure>}</div>}
+      {preview && <div className="space-y-3 rounded-my-base border border-my-line p-3"><header className="flex items-center gap-2"><h4 className="min-w-0 flex-1 text-my-sm font-medium text-my-primary">{preview.title}</h4><Button size="sm" variant="ghost" onClick={() => { setPreview(null); setReason('') }}>关闭比较</Button></header><div className={`grid gap-4 ${preview.previous ? 'lg:grid-cols-2' : ''}`}>{[preview.previous, preview.selected].filter((item): item is NonNullable<typeof item> => Boolean(item)).map((item, i) => <div key={i} className="min-w-0"><h5 className="mb-2 text-my-xs font-medium text-my-secondary">{item.title}</h5><div className="my-scrollbar max-h-80 overflow-auto"><TeamMarkdown text={item.text} identity={`${workspaceKey}:${taskId}:${item.title}:${i}`} /></div></div>)}</div>{preview.withdrawal && <SummaryDisclosure className="border-t border-my-line pt-3 text-my-xs text-my-secondary" summary="撤回该版批准并要求重审"><div className="space-y-2"><p>保留原输入和历史回执，后续执行需要重新审阅。</p><textarea className={textareaClass} aria-label="文档批准撤回原因" maxLength={2000} placeholder="撤回原因" value={reason} onChange={event => setReason(event.target.value)} /><Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => { if (inputs && preview.withdrawal) void commands.submit({ action: 'withdrawDocument', commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, spaceId, taskCreatedAt, ...preview.withdrawal, reason }) }}>确认撤回批准</Button></div></SummaryDisclosure>}</div>}
       {blockers.length > 0 && <div role="alert" className="space-y-1 text-my-xs text-my-warning-text">{blockers.map(blocker => <p key={blocker}>{blocker}</p>)}</div>}
       {stale && <p role="alert" className="text-my-xs text-my-warning-text">共享输入已变更，选择仍保留。<Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { setSelectionRevision(inputs.revision); setReview(false) }}>已比较，按当前修订继续选择</Button></p>}
       {canAdopt && <div className="flex flex-wrap items-center gap-2 border-t border-my-line pt-3"><Button size="sm" variant="primary" disabled={locked || stale || blockers.length > 0 || !!adoptionMissing || !dirty || !selectedDocs.length && !selectedRules.length && !selectedTemplate} onClick={() => setReview(true)}>比较并采纳</Button>{dirty && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void load(true)}>恢复当前采用选择</Button>}{adoptionMissing && <span className="text-my-xs text-my-warning-text">请选择必需 PRD 与规则。</span>}</div>}
       {review && <div aria-label="确认采纳固定输入" className="space-y-3 rounded-my-base border border-my-line bg-my-layer-1 p-3"><h4 className="text-my-sm font-medium text-my-primary">{current ? `从输入 r${current.revision} 采纳新版本` : '首次采纳固定输入'}</h4><ul className="space-y-1 text-my-xs text-my-secondary">{selectedDocs.map(doc => <li key={doc.documentId}>{docName[doc.kind]} · {doc.title} · {short(doc.bodyDigest)}</li>)}{selectedRules.map(rule => <li key={rule.packageId}>{rule.title} · v{rule.number} · {short(rule.bodyDigest)}</li>)}{selectedTemplate && <li>{selectedTemplate.title} · v{selectedTemplate.number}</li>}</ul><p className="text-my-xs text-my-secondary">旧输入与本机编辑保留；运行中的会话继续使用原输入，新输入在安全边界核对后用于新的执行尝试。</p><div className="flex gap-2"><Button size="sm" variant="primary" disabled={locked || stale || !dirty} onClick={() => void adopt()}><Check size={14} />确认采纳固定输入</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setReview(false)}>取消</Button></div></div>}
-      {current && <InlineDisclosure summary="当前输入回执"><p className="break-all">{current.bundleId}</p><code className="break-all">{current.digest}</code><p className="mt-1">采纳人 {current.adoptedBy} · {new Date(current.adoptedAt).toLocaleString()}</p></InlineDisclosure>}
+      {current && <SummaryDisclosure summary="当前输入回执"><p className="break-all">{current.bundleId}</p><code className="break-all">{current.digest}</code><p className="mt-1">采纳人 {current.adoptedBy} · {new Date(current.adoptedAt).toLocaleString()}</p></SummaryDisclosure>}
     </>}
     <GovernanceRecovery commands={commands} />
   </section>

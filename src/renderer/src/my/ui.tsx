@@ -1564,6 +1564,59 @@ export function DisclosureGrid({
   )
 }
 
+export function LabeledDisclosure({
+  label,
+  children,
+  className,
+  defaultOpen = false
+}: {
+  label: ReactNode
+  children: ReactNode
+  className?: string
+  defaultOpen?: boolean
+}): JSX.Element {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className={className}>
+      <button
+        type="button"
+        className="flex cursor-pointer items-center gap-1.5 text-left text-my-xs text-my-secondary transition-colors hover:text-my-primary"
+        aria-expanded={open}
+        onClick={() => setOpen(value => !value)}
+      >
+        <ChevronRight size={12} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={open || undefined} />
+        <span>{label}</span>
+      </button>
+      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    </div>
+  )
+}
+
+export function SummaryDisclosure({
+  summary,
+  children,
+  className = 'text-my-xs text-my-tertiary',
+  defaultOpen = false,
+  summaryClassName = 'flex cursor-pointer items-center gap-1 text-left hover:text-my-primary'
+}: {
+  summary: ReactNode
+  children: ReactNode
+  className?: string
+  defaultOpen?: boolean
+  summaryClassName?: string
+}): JSX.Element {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className={className}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={summaryClassName}>
+        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} />
+        {summary}
+      </button>
+      <DisclosureGrid open={open} innerClassName="pt-2">{children}</DisclosureGrid>
+    </div>
+  )
+}
+
 /* ---------------- 分段选择器（带测量式弹簧滑动底托） ---------------- */
 
 export function Segmented({

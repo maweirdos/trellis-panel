@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { BookOpen, ChevronRight, GitBranch, Plus, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { BookOpen, GitBranch, Plus, RefreshCw } from 'lucide-react'
 import { GOVERNANCE_PRESETS, createEngineeringImplementationPreset, type GovernanceCommand, type GovernanceLessonOrigin, type GovernancePackage, type GovernanceSettings, type GovernanceVersion, type TeamGovernanceApi } from '@shared/team-governance'
 import { cruxTaskStageSchema } from '@shared/crux-schema'
-import { Button, Checkbox, DisclosureGrid } from '../../my/ui'
+import { Button, Checkbox, SummaryDisclosure } from '../../my/ui'
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, inputClass, textareaClass, Select } from '../ui'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
@@ -20,21 +20,6 @@ const stageLabel: Record<string, string> = { accepted: '已接受', needs_info: 
 const emptyRule = (): GovernanceSettings => ({ kind: 'rule', applicability: { modules: [], paths: [], stages: [], taskTypeIds: [] }, obligation: 'required', priority: 100, conflictKey: '' })
 const preset = (key: 'small-change' | 'standard'): GovernanceSettings => ({ kind: 'workflow-template', preset: key, nodes: GOVERNANCE_PRESETS[key].map(node => ({ ...node, inputs: [...node.inputs], outputs: [...node.outputs] })) })
 const split = (value: string): string[] => [...new Set(value.split(/[,，\n]/).map(part => part.trim()).filter(Boolean))]
-
-function InlineDisclosure({ summary, children, className = 'text-my-xs text-my-tertiary' }: { summary: ReactNode; children: ReactNode; className?: string }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className={className}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex cursor-pointer items-center gap-1 text-left hover:text-my-primary">
-        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} />
-        {summary}
-      </button>
-      <DisclosureGrid open={open} innerClassName="pt-2">
-        {children}
-      </DisclosureGrid>
-    </div>
-  )
-}
 
 export function SpaceGovernancePanel(props: SpaceGovernancePanelProps): JSX.Element { return <SpaceGovernance key={`${props.workspaceKey}:${props.spaceId}:${props.actorId}`} {...props} /> }
 function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManage, lessonSource, lessonDraft, onLessonDraftChange, active = true }: SpaceGovernancePanelProps): JSX.Element {
@@ -112,7 +97,7 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   return <section aria-label={lessonSource ? '从任务成果沉淀规范' : '空间规则与流程模板'} className="my-card min-w-0 shrink-0 space-y-4 p-4">
     <header className="flex flex-wrap items-center gap-2"><div className="min-w-44 flex-1"><h3 className="text-my-sm font-medium text-my-primary">{lessonSource ? '选择现有规范' : '规则与流程模板'}</h3>{!lessonSource && <p className="mt-1 text-my-xs text-my-tertiary">发布固定版本，由任务明确采纳。</p>}</div><Button size="sm" variant="ghost" disabled={loading || commands.busy} onClick={() => { void load(); void commands.refreshPending() }}><RefreshCw size={14} />刷新</Button>{canManage && !lessonSource && <><Button size="sm" disabled={locked || !!editor} onClick={() => create('rule')}><Plus size={14} />新建规则</Button><Button size="sm" disabled={locked || !!editor} onClick={() => create('workflow-template')}><GitBranch size={14} />新建流程</Button></>}</header>
     {lessonSource && <div className={editor?.compared ? 'grid min-w-0 gap-3 md:grid-cols-2' : ''}><LessonEvidence origin={lessonSource} workspaceKey={workspaceKey} title={lessonSource.title} active={active && !accessLocked} autoRead onAvailability={sourceAvailability} />
-      {editor?.compared && <section aria-label="比较基线" className="min-w-0 space-y-2 rounded-my-base border border-my-line bg-my-layer-1 p-3"><h4 className="my-item-title">比较基线 · {editor.compared.version.title} · v{editor.compared.version.number}</h4><div className="my-scrollbar max-h-56 overflow-auto"><TeamMarkdown text={editor.compared.text} identity={`${spaceId}:${editor.compared.version.versionId}:base`} /></div><InlineDisclosure className="text-my-xs text-my-secondary" summary="基线版本"><p className="break-all">{editor.compared.version.versionId}</p><p className="break-all">{editor.compared.version.bodyDigest}</p></InlineDisclosure></section>}
+      {editor?.compared && <section aria-label="比较基线" className="min-w-0 space-y-2 rounded-my-base border border-my-line bg-my-layer-1 p-3"><h4 className="my-item-title">比较基线 · {editor.compared.version.title} · v{editor.compared.version.number}</h4><div className="my-scrollbar max-h-56 overflow-auto"><TeamMarkdown text={editor.compared.text} identity={`${spaceId}:${editor.compared.version.versionId}:base`} /></div><SummaryDisclosure className="text-my-xs text-my-secondary" summary="基线版本"><p className="break-all">{editor.compared.version.versionId}</p><p className="break-all">{editor.compared.version.bodyDigest}</p></SummaryDisclosure></section>}
     </div>}
     {!active && <p role="status" className="text-my-xs text-my-warning-text">原任务来源已不可操作，请返回原任务核对。编辑内容仍按原来源保留。</p>}
     {loading && !packages.length && <p role="status" className="text-my-xs text-my-secondary">正在读取空间版本…</p>}
@@ -124,7 +109,7 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     })}</ul>
     {cursor && <Button size="sm" disabled={loading || commands.busy} onClick={() => void load(true)}>加载更多</Button>}
     {lessonSource && !loading && !packages.some(pkg => pkg.kind === 'rule') && <p role="status" className="text-my-sm text-my-secondary">此空间尚无可更新的规范，请先在空间设置中建立规则。</p>}
-    {preview && <div className="space-y-2 rounded-my-base border border-my-line p-4"><header className="flex items-center gap-2"><h4 className="flex-1 text-my-sm font-medium text-my-primary">{preview.version.title} · v{preview.version.number}</h4><Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭预览</Button></header><div className="my-scrollbar max-h-96 overflow-auto"><TeamMarkdown text={preview.text} identity={`${spaceId}:${preview.version.packageId}:${preview.version.versionId}`} /></div><>{preview.version.lessonOrigin && <LessonEvidence origin={preview.version.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}</><InlineDisclosure summary="固定版本信息"><p className="break-all">{preview.version.bodyDigest}</p><p>{preview.version.byteLength} 字节</p></InlineDisclosure></div>}
+    {preview && <div className="space-y-2 rounded-my-base border border-my-line p-4"><header className="flex items-center gap-2"><h4 className="flex-1 text-my-sm font-medium text-my-primary">{preview.version.title} · v{preview.version.number}</h4><Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭预览</Button></header><div className="my-scrollbar max-h-96 overflow-auto"><TeamMarkdown text={preview.text} identity={`${spaceId}:${preview.version.packageId}:${preview.version.versionId}`} /></div><>{preview.version.lessonOrigin && <LessonEvidence origin={preview.version.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}</><SummaryDisclosure summary="固定版本信息"><p className="break-all">{preview.version.bodyDigest}</p><p>{preview.version.byteLength} 字节</p></SummaryDisclosure></div>}
     {editor && !accessLocked && <form ref={form} aria-label={editor.base ? '编辑规则或流程' : '创建规则或流程'} className="space-y-3 border-t border-my-line pt-4" onSubmit={event => { event.preventDefault(); void save() }}>
       <fieldset disabled={commands.busy || !active} className="min-w-0 space-y-3"><Field label="名称"><input className={inputClass} aria-label="规则或流程名称" required maxLength={300} value={editor.title} onChange={event => setEditor({ ...editor, title: event.target.value })} /></Field>
         {editor.settings.kind === 'rule' ? <RuleSettings settings={editor.settings} change={updateSettings} /> : <WorkflowSettings settings={editor.settings} change={updateSettings} />}
@@ -173,11 +158,11 @@ function LessonEvidence({ origin, workspaceKey, title, active, autoRead = false,
     </header>
     {text !== null && active && <div className="my-scrollbar max-h-56 overflow-auto"><TeamMarkdown text={text} identity={identity} /></div>}
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}</p>}
-    <InlineDisclosure className="text-my-xs text-my-secondary" summary="来源版本">
+    <SummaryDisclosure className="text-my-xs text-my-secondary" summary="来源版本">
       <dl className="space-y-1 break-all">
         <div>任务：{origin.task.taskId}</div><div>执行：{origin.artifact.executionId}</div><div>版本：{origin.artifact.versionId}</div><div>摘要：{origin.artifact.bodyDigest}</div>{origin.base && <><div>比较规则版本：{origin.base.versionId}</div><div>比较修订：{origin.base.revision}</div><div>比较摘要：{origin.base.bodyDigest}</div></>}
       </dl>
-    </InlineDisclosure>
+    </SummaryDisclosure>
   </section>
 }
 

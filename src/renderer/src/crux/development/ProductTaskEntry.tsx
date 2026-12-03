@@ -1,22 +1,11 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ChevronRight, FolderOpen, Loader2, Play, RefreshCw, Square } from 'lucide-react'
+import { FolderOpen, Loader2, Play, RefreshCw, Square } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { productTaskEngineSchema, type ProductTaskApi, type ProductTaskReply, type ProductTaskView } from '@shared/product-task-entry'
 import type { NativeTaskStart } from '@shared/native-task-execution'
 import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
 import { api } from '../../api'
-import { Button, DisclosureGrid } from '../../my/ui'
-
-function InlineDisclosure({ label, defaultOpen = false, className, children }: { label: ReactNode; defaultOpen?: boolean; className?: string; children: ReactNode }): JSX.Element {
-  const [open, setOpen] = useState(defaultOpen)
-  return <div className={className}>
-    <button type="button" className="flex cursor-pointer items-center gap-1.5 text-left text-my-xs text-my-secondary transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={open || undefined} />
-      <span>{label}</span>
-    </button>
-    <DisclosureGrid open={open}>{children}</DisclosureGrid>
-  </div>
-}
+import { Button, LabeledDisclosure } from '../../my/ui'
 import { ConversationModelPicker } from '../../conversation-workbench/ConversationModelPicker'
 import { unavailableModelReason, useConversationModelCatalog } from '../../conversation-workbench/useConversationModelCatalog'
 import type { ComposerModel } from '../../conversation-workbench/useComposerSend'
@@ -188,8 +177,8 @@ export function ProductTaskEntry({ task, openRequest = 0, resourceRefresh = 0, p
     {view && <>
       {(view.resourceName || view.directoryName || view.nodeName) && <p className="flex flex-wrap gap-x-3 gap-y-1 text-my-xs text-my-secondary">{view.resourceName && <span>{view.resourceName}</span>}{view.directoryName && <span>{view.directoryName}</span>}{view.nodeName && <span>{view.nodeName}</span>}</p>}
       {view.blockers.map((blocker, index) => <div key={`${blocker.target}-${index}`} className="flex flex-wrap items-center gap-2 text-my-xs text-my-warning-text"><span className="min-w-0 flex-1">{blocker.message}</span>{['inputs', 'workflow'].includes(blocker.target) && onOpenInputs && <Button size="sm" variant="ghost" onClick={onOpenInputs}>采用输入</Button>}{blocker.target === 'runtime' && <Button size="sm" variant="ghost" onClick={() => useApp.getState().setPage('settings')}>模型与执行配置</Button>}{blocker.target === 'resource' && <Button size="sm" variant="ghost" onClick={() => root.current?.closest('[aria-label="任务详情"]')?.querySelector<HTMLElement>('[aria-label="任务代码资源"]')?.scrollIntoView({ block: 'nearest' })}>代码资源</Button>}</div>)}
-      {view.materials.length > 0 && <InlineDisclosure label="已采用材料"><ul className="mt-2 space-y-1 text-my-xs text-my-secondary">{view.materials.map((m, index) => <li key={index} className="flex flex-wrap gap-x-2"><span className="my-item-title">{m.title}</span><span className="my-item-description">{m.version.startsWith('R') ? m.version : '已确认版本'}</span></li>)}</ul></InlineDisclosure>}
-      {(view.successor?.feedback ?? view.feedback) && <InlineDisclosure defaultOpen label="退回反馈"><p className="my-scrollbar mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{(view.successor?.feedback ?? view.feedback)?.body}</p></InlineDisclosure>}
+      {view.materials.length > 0 && <LabeledDisclosure label="已采用材料"><ul className="mt-2 space-y-1 text-my-xs text-my-secondary">{view.materials.map((m, index) => <li key={index} className="flex flex-wrap gap-x-2"><span className="my-item-title">{m.title}</span><span className="my-item-description">{m.version.startsWith('R') ? m.version : '已确认版本'}</span></li>)}</ul></LabeledDisclosure>}
+      {(view.successor?.feedback ?? view.feedback) && <LabeledDisclosure defaultOpen label="退回反馈"><p className="my-scrollbar mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{(view.successor?.feedback ?? view.feedback)?.body}</p></LabeledDisclosure>}
       {!view.readOnly && (!entryId || view.successor) && <div ref={modelAnchor} className="flex flex-wrap items-center gap-2">
         <ConversationModelPicker anchor={modelAnchor} catalog={catalog} value={model}
           onChange={value => { if (writable && source.owns()) setModel(value) }} disabled={!writable || loading} />
@@ -222,7 +211,7 @@ export function ProductTaskEntry({ task, openRequest = 0, resourceRefresh = 0, p
             </>}
           </div>)}
           {!isAcpPermissionReviewable(review) && <p className="text-my-warning-text">{review?.unavailable ?? '执行引擎未提供可审查的操作内容，请拒绝或停止后核对。'}</p>}
-          {review?.details && <InlineDisclosure label="操作详情"><pre className="my-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{review.details}</pre></InlineDisclosure>}
+          {review?.details && <LabeledDisclosure label="操作详情"><pre className="my-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{review.details}</pre></LabeledDisclosure>}
           <div className="flex flex-wrap gap-2">{p.options.map(option => <Button key={option.optionId} size="sm" variant="outline" disabled={!canRespond || stopping || Boolean(permissionPending[key]) || Boolean(view.blockers.length) || view.historical || !option.kind?.startsWith('reject') && !isAcpPermissionReviewable(review)} onClick={() => void respond(p.requestId, option.optionId)}>{option.name}</Button>)}</div>
           {permissionErrors[key] && <p role="alert" className="text-my-danger-text">{permissionErrors[key]}</p>}
         </fieldset>
