@@ -23,10 +23,12 @@ export interface ConversationFailureClassification {
 
 export interface FailedRunIssuePresentation {
   readonly title: string
+  /** 面向用户的简短中文说明（用于悬停轻提示与居中诊断窗顶部）。 */
+  readonly description?: string
   readonly reason: string
   readonly uncertain: boolean
   readonly tone?: 'error' | 'warning'
-  readonly actionKind: 'handoff' | 'retry' | 'refresh' | 'none'
+  readonly actionKind: 'handoff' | 'retry' | 'refresh' | 'settings' | 'none'
   readonly actionLabel?: string
 }
 
@@ -39,7 +41,9 @@ const SESSION_IN_USE_PATTERN =
 const USAGE_LIMIT_PATTERN =
   /rate[\s_-]?limit|usage[\s_-]?limit|too many requests|\b429\b|quota exceeded|try again in|限流|额度/i
 const AUTH_REQUIRED_PATTERN =
-  /unauthorized|unauthenticated|invalid api key|authentication failed|login required|token expired|\b401\b|\b403\b|未登录|凭据已失效|鉴权/i
+  /unauthorized|unauthenticated|invalid api key|authentication failed|login required|token expired|refresh token.*revoked|access token could not be refreshed|log out and sign in|sign in again|not logged in|\b401\b|\b403\b|未登录|凭据已失效|鉴权/i
+const MODEL_UNAVAILABLE_PATTERN =
+  /不在所选实例的目录中|请选择目录中可用的模型|model.*not.*found|unknown model|unsupported model|model.*unavailable/i
 const CONTEXT_WINDOW_PATTERN =
   /context[\s_-]?length|context[\s_-]?window|too many tokens|maximum context|prompt is too long|上下文.*超|超出上下文/i
 const SESSION_NOT_FOUND_PATTERN =
@@ -126,7 +130,7 @@ export function presentFailedRunIssue(input: {
   readonly bindingCompatibility?: 'compatible' | 'legacy-upgradable' | 'mismatch'
   readonly canHandoff: boolean
   readonly canRetry: boolean
-}): FailedRunIssuePresentation {
+}): FailedRunIssuePresentation | undefined {
   if (input.outcomeUnknown) {
     return {
       title: `${input.modelLabel} 的送达或回复结果待核对`,
@@ -141,14 +145,8 @@ export function presentFailedRunIssue(input: {
   const rawReason = input.failure?.trim() || '引擎未能完成本轮执行。'
   if (failureClass === 'account_or_config_mismatch') {
     if (input.bindingCompatibility === 'compatible' || input.bindingCompatibility === 'legacy-upgradable') {
-      return {
-        title: `${input.modelLabel} 历史配置校验已恢复兼容`,
-        reason: '此前中断的配置校验已自动兼容，可直接继续发送消息或重发上一条（将保留原会话上下文）。',
-        uncertain: false,
-        tone: 'warning',
-        actionKind: input.canRetry ? 'retry' : 'none',
-        ...(input.canRetry ? { actionLabel: '重发上一条' } : {}),
-      }
+      // P3：历史配置校验已自动恢复兼容，不再弹出警告帽檐；消息气泡上的轻重试图标保持可用。
+      return undefined
     }
     if (input.canHandoff) {
       return {
@@ -178,6 +176,7 @@ export function presentFailedRunIssue(input: {
   if (failureClass === 'usage_limit') {
     return {
       title: `${input.modelLabel} 触发限流`,
+      description: '当前模型请求达到频率或配额限制，请稍后重试。',
       reason: rawReason,
       uncertain: false,
       actionKind: input.canRetry ? 'retry' : 'none',
@@ -186,7 +185,18 @@ export function presentFailedRunIssue(input: {
   }
   if (failureClass === 'auth_required') {
     return {
-      title: `${input.modelLabel} 鉴权失败`,
+      title: `${input.modelLabel} 登录已失效`,
+      description: '当前模型账号凭据已退出或撤销，重新登录后可直接继续对话。',
+      reason: rawReason,
+      uncertain: false,
+      actionKind: 'settings',
+      actionLabel: '重新登录',
+    }
+  }
+  if (MODEL_UNAVAILABLE_PATTERN.test(rawReason)) {
+    return {
+      title: `${input.modelLabel} 当前不可用`,
+      description: '所选模型当前不可用或已从实例目录移除，请切换模型或稍后重试。',
       reason: rawReason,
       uncertain: false,
       actionKind: input.canRetry ? 'retry' : 'none',
@@ -194,7 +204,7 @@ export function presentFailedRunIssue(input: {
     }
   }
   return {
-    title: `${input.modelLabel} 执行失败`,
+    title: `${input.modelLabel} 发送失败`,
     reason: rawReason,
     uncertain: false,
     actionKind: input.canRetry ? 'retry' : 'none',

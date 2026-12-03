@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { ArrowUp, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
 import { Button, Dropdown, DropdownHeader, DropdownItem } from '../my/ui'
-import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
+import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
+import { ComposerDockedTray, type ComposerDockedNotice } from './ComposerDockedTray'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
 import { ComposerSurface } from './ComposerSurface'
@@ -22,7 +23,7 @@ import {
 import type { PromptSuggestion } from './promptSuggestion'
 import { shouldAttachPastedText } from './useComposerAttachments'
 import { CONVERSATION_TEXT_LIMIT, updateComposerDraft } from './useComposerDraft'
-import { unavailableModelReason, type ConversationModelCatalog } from './useConversationModelCatalog'
+import type { ConversationModelCatalog } from './useConversationModelCatalog'
 import { detectComposerTrigger, useComposerMenuItems, type ComposerMentionableThread, type ComposerMenuItem } from './useComposerMenuItems'
 import { conversationError, type ComposerModel, type useComposerSend } from './useComposerSend'
 import { useComposerSpeech } from './speech/useComposerSpeech'
@@ -68,6 +69,10 @@ export interface ConversationComposerProps {
   readonly taskSection?: ComposerTaskSection
   readonly draftReferences?: ReactNode
   readonly artifactBanner?: ReactNode
+  readonly dockedNotice?: ComposerDockedNotice | null
+  readonly collapsed?: boolean
+  readonly quietDisabled?: boolean
+  readonly suppressModelStatusHint?: boolean
   readonly onPaste?: React.ClipboardEventHandler<HTMLDivElement>
   readonly onDrop?: React.DragEventHandler<HTMLFormElement>
   readonly onDragOver?: React.DragEventHandler<HTMLFormElement>
@@ -94,7 +99,7 @@ export interface ConversationComposerProps {
 }
 
 const STOP_PENDING_MAX_MS = 10_000
-// 对齐 t3code：停止按钮切回继续图标后保留 500ms 防误触窗口，避免连点停止误触发继续。
+// 停止按钮切回继续图标后保留 500ms 防误触窗口，避免连点停止误触发继续。
 const STOP_LANDED_CLICK_GUARD_MS = 500
 
 type StopPhase = 'pending' | 'timedOut' | 'landed' | null
@@ -163,7 +168,8 @@ export function ConversationComposer({
   interactive, root, send, catalog, model, onModelChange, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
   canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
-  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, onPaste, onDrop, onDragOver, previousPrompt,
+  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner,
+  dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
   runtimeMode = 'approval-required', interactionMode = 'default', onRuntimeModeChange, onInteractionModeChange, modesDisabled = false,
@@ -195,6 +201,7 @@ export function ConversationComposer({
   const state = send.state
   const [copyFailure, setCopyFailure] = useState<string>()
   const [dismissedSuggestionKey, setDismissedSuggestionKey] = useState<string | null>(null)
+  const [submitPromptNotice, setSubmitPromptNotice] = useState<{ readonly key: string; readonly kind: 'no-model' | 'wrong-instance' } | null>(null)
   const historyNavRef = useRef<{
     draftKey: string
     position: ComposerPromptHistoryPosition | null
@@ -297,9 +304,7 @@ export function ConversationComposer({
   const selectedMenuItem = menuItems[activeIndex]
   const isSearchingSkills = describeForSkill && Boolean(selectedInstance) && (!selectedInstance?.read || selectedInstance.read.status === 'loading')
   const canSteerDraft = canSteer && send.attachments.length === 0 && !model?.options?.length
-  const missingModel = model && lockedInstanceId && model.instanceId !== lockedInstanceId
-    ? '请选择此会话所用实例中的模型。'
-    : model ? unavailableModelReason(catalog, model) : undefined
+  const wrongLockedInstance = Boolean(model && lockedInstanceId && model.instanceId !== lockedInstanceId)
   const runtimeModeLabel = runtimeMode === 'full-access'
     ? '完全访问'
     : runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto'
@@ -312,11 +317,12 @@ export function ConversationComposer({
       : <Shield size={14} aria-hidden="true" />
   const fanoutActive = Boolean(!lockedInstanceId && multiModel && multiModel.selectedModels.length >= 2)
   const overLimit = send.outgoingLength > CONVERSATION_TEXT_LIMIT
-  const allowSend = fanoutActive
+  const canAttemptSend = fanoutActive
     ? Boolean(interactive && !disabledReason && !overLimit && !attachmentPending && !findingReference && !multiModel?.sending && Boolean(send.draft.trim()))
-    : Boolean(interactive && !disabledReason && !missingModel && !overLimit && !attachmentPending && !findingReference && !staleAttachment &&
-      model && send.hasSendableContent &&
+    : Boolean(interactive && !disabledReason && !overLimit && !attachmentPending && !findingReference && !staleAttachment &&
+      send.hasSendableContent &&
       (state.phase === 'idle' || (state.phase === 'rejected' && state.restored)))
+  const allowSend = fanoutActive ? canAttemptSend : Boolean(canAttemptSend && model && !wrongLockedInstance)
   const canInterrupt = running && canStop
   const [stopPhase, markStopPending] = useStopPhase({
     scopeKey: send.draftKey,
@@ -329,7 +335,7 @@ export function ConversationComposer({
   const showPrimaryStop = (canInterrupt || stopPhase === 'pending' || stopPhase === 'timedOut') && !send.hasSendableContent && !showForceStop
   const showSecondaryStop = (canInterrupt || stopPhase === 'pending' || stopPhase === 'timedOut') && send.hasSendableContent && !showForceStop
   const showResume = !showPrimaryStop && !showForceStop && !running && canResume && Boolean(onResume) && !send.hasSendableContent
-  const allowResume = Boolean(showResume && interactive && !disabledReason && !missingModel && !attachmentPending && !findingReference && !resuming &&
+  const allowResume = Boolean(showResume && interactive && !disabledReason && !wrongLockedInstance && !attachmentPending && !findingReference && !resuming &&
     (state.phase === 'idle' || (state.phase === 'rejected' && state.restored)))
   const sendLabel = fanoutActive
     ? (multiModel?.sending ? '正在并行发送…' : `并行发给 ${multiModel?.selectedModels.length ?? 2} 个模型`)
@@ -346,18 +352,146 @@ export function ConversationComposer({
     onResume?.()
   }
   const submit = (alternate = false): void => {
-    if (stopPhase === 'landed' || !allowSend) return
+    if (stopPhase === 'landed') return
     if (fanoutActive && multiModel) {
+      if (!allowSend) return
+      setSubmitPromptNotice(null)
       void multiModel.onSend(send.draft)
       return
     }
-    if (!model) return
+    if (!canAttemptSend) return
+    if (!model) {
+      setSubmitPromptNotice({ key: send.draftKey, kind: 'no-model' })
+      return
+    }
+    if (wrongLockedInstance) {
+      setSubmitPromptNotice({ key: send.draftKey, kind: 'wrong-instance' })
+      return
+    }
+    setSubmitPromptNotice(null)
     void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
   }
-  const reason = disabledReason || (overLimit ? `消息最多 ${CONVERSATION_TEXT_LIMIT.toLocaleString('zh-CN')} 字符。` : missingModel)
-    || (staleAttachment ? '有附件已过期，请移除后重新添加。' : undefined)
+  const activeSubmitNotice = submitPromptNotice && submitPromptNotice.key === send.draftKey
+    && ((submitPromptNotice.kind === 'no-model' && !model) || (submitPromptNotice.kind === 'wrong-instance' && wrongLockedInstance))
+    ? submitPromptNotice
+    : null
   const diagnostic = state.phase === 'unknown' || state.phase === 'rejected' ? state.reason : undefined
-  const summary = diagnostic?.trim().split('\n')[0]?.slice(0, 240)
+  const activeDockedNotice: ComposerDockedNotice | null = (() => {
+    if (dockedNotice?.priority === 'chassis') {
+      return dockedNotice
+    }
+    if (state.phase === 'unknown') {
+      return {
+        id: `unknown:${state.submission.commandId}`,
+        tone: 'warning',
+        title: '发送结果待核对',
+        diagnostic,
+        action: {
+          label: state.checking ? '正在查询…' : '查询回执',
+          loading: state.checking,
+          disabled: !interactive,
+          onClick: () => void send.checkReceipt(),
+        },
+      }
+    }
+    if (state.phase === 'rejected') {
+      const copyFailed = state.submission.commandId === copyFailure
+      return {
+        id: `rejected:${state.submission.commandId}`,
+        tone: 'error',
+        title: copyFailed ? '无法复制原稿，可暂存后取回' : '消息未受理',
+        diagnostic,
+        ...(state.restored
+          ? { onDismiss: () => send.dismissRejected() }
+          : {
+            action: {
+              label: send.hasContent ? '暂存并取回原稿' : '取回原稿',
+              disabled: !interactive || attachmentPending || Boolean(send.hasContent && send.stash),
+              onClick: () => { send.restore(send.hasContent); promptRef.current?.focus() },
+            },
+            ...(send.hasContent && state.submission.sourceText ? {
+              secondaryAction: {
+                label: '复制原稿',
+                disabled: !interactive,
+                onClick: () => {
+                  setCopyFailure(undefined)
+                  void send.copyRejectedDraft().catch(() => setCopyFailure(state.submission.commandId))
+                },
+              },
+            } : {}),
+          }),
+      }
+    }
+    if (speech.state.error) {
+      return {
+        id: `speech:${speech.state.error}`,
+        tone: 'error',
+        title: '语音输入失败',
+        diagnostic: speech.state.error,
+        action: { label: '语音设置', onClick: openVoiceSettings },
+      }
+    }
+    if (intake.state.error) {
+      return {
+        id: `intake:${intake.state.error}`,
+        tone: 'error',
+        title: '未能准备附件',
+        diagnostic: intake.state.error,
+        ...(intake.state.retry ? {
+          action: { label: '重试', disabled: !attachmentAvailable, onClick: intake.state.retry },
+        } : {}),
+      }
+    }
+    if (referenceError?.key === send.draftKey) {
+      return {
+        id: `reference:${referenceError.message}`,
+        tone: 'error',
+        title: '未能引用会话',
+        diagnostic: referenceError.message,
+        onDismiss: () => setReferenceError(undefined),
+      }
+    }
+    if (multiModel?.issue) {
+      return {
+        id: `multimodel:${multiModel.issue}`,
+        tone: 'warning',
+        title: '多模型发送存在异常',
+        diagnostic: multiModel.issue,
+        onDismiss: multiModel.onDismissIssue,
+      }
+    }
+    if (overLimit) {
+      return {
+        id: 'over-limit',
+        tone: 'warning',
+        title: `消息超出 ${CONVERSATION_TEXT_LIMIT.toLocaleString('zh-CN')} 字符上限`,
+      }
+    }
+    if (staleAttachment) {
+      return {
+        id: 'stale-attachment',
+        tone: 'warning',
+        title: '有附件已过期，请移除后重新添加',
+      }
+    }
+    if (activeSubmitNotice) {
+      return {
+        id: `submit:${activeSubmitNotice.kind}`,
+        tone: 'warning',
+        title: activeSubmitNotice.kind === 'wrong-instance' ? '请选择此会话所用实例中的模型' : '请先选择一个可用模型',
+        action: { label: '选择模型', onClick: () => modelTrigger.current?.click() },
+        onDismiss: () => setSubmitPromptNotice(null),
+      }
+    }
+    if (disabledReason) {
+      return {
+        id: `disabled:${disabledReason}`,
+        tone: 'neutral',
+        title: disabledReason,
+      }
+    }
+    return dockedNotice
+  })()
   const trackCaret = ({ selection }: ComposerPromptSnapshot): void => {
     setCaret(selection.start === selection.end ? { key: send.draftKey, position: selection.start } : undefined)
   }
@@ -403,38 +537,13 @@ export function ConversationComposer({
     })
     if (item.type === 'model') modelTrigger.current?.click()
   }
-  return <ComposerSurface.Shell>
+  return <ComposerSurface.Shell collapsed={collapsed}>
     {artifactBanner}
-    {state.phase === 'unknown' && <FeedbackNotice variant="bar" tone="warning" title="发送结果待核对" description={summary}
-      diagnostic={summary !== diagnostic ? diagnostic : undefined}
-      actions={<Button size="sm" variant="outline" disabled={!interactive || state.checking} onClick={() => void send.checkReceipt()}>
-        {state.checking ? '正在查询…' : '查询回执'}
-      </Button>} />}
-    {state.phase === 'rejected' && <FeedbackNotice variant="bar" tone="error" title="消息未受理" description={summary}
-      diagnostic={summary !== diagnostic ? diagnostic : undefined}
-      actions={state.restored ? (
-        <Button size="sm" variant="ghost" disabled={!interactive} onClick={() => send.dismissRejected()}>知道了</Button>
-      ) : <>
-        <Button size="sm" variant="outline"
-          disabled={!interactive || attachmentPending || Boolean(send.hasContent && send.stash)}
-          onClick={() => { send.restore(send.hasContent); promptRef.current?.focus() }}>
-          {send.hasContent ? '暂存当前草稿并取回原稿' : '取回原稿'}
-        </Button>
-        {send.hasContent && state.submission.sourceText && <Button size="sm" variant="outline" disabled={!interactive} onClick={() => {
-          setCopyFailure(undefined)
-          void send.copyRejectedDraft().catch(() => setCopyFailure(state.submission.commandId))
-        }}>复制原稿文字</Button>}
-      </>} />}
-    {state.phase === 'rejected' && state.submission.commandId === copyFailure &&
-      <p className="my-activity-note" role="alert">无法复制原稿。暂存当前草稿后可以取回。</p>}
-    {speech.state.error && <FeedbackNotice variant="bar" title="语音输入失败" description={speech.state.error}
-      actions={<Button type="button" variant="outline" size="sm" onClick={openVoiceSettings}>
-        语音设置
-      </Button>} />}
-    {multiModel?.issue && <FeedbackNotice variant="bar-compact" tone="warning" title="多模型对比发送结果" description={multiModel.issue}
-      actions={<Button type="button" variant="ghost" size="sm" onClick={multiModel.onDismissIssue}>知道了</Button>} />}
     <VoiceInputSetupModal setup={speech.setup} />
-    <ComposerSurface.Host onSubmit={event => { event.preventDefault(); submit() }}
+    <ComposerSurface.Host
+      dockedTray={<ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />}
+      quietDisabled={quietDisabled}
+      onSubmit={event => { event.preventDefault(); submit() }}
       onDragOver={event => {
         onDragOver?.(event)
         if (event.dataTransfer.types.includes('Files')) {
@@ -484,14 +593,6 @@ export function ConversationComposer({
       {attachmentPending && <p className="my-activity-note px-4 pt-2" role="status">
         <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在准备附件…
       </p>}
-      {intake.state.error && <div className="px-4 pt-2">
-        <FeedbackNotice variant="bar" title="未能准备附件" description={intake.state.error}
-          actions={intake.state.retry && <Button type="button" size="sm" variant="outline"
-            disabled={!attachmentAvailable} onClick={intake.state.retry}>重试</Button>} />
-      </div>}
-      {referenceError?.key === send.draftKey && <div className="px-4 pt-2">
-        <FeedbackNotice variant="bar" title="未能引用会话" description={referenceError.message} />
-      </div>}
       <ComposerPromptEditorTiptap editorRef={promptRef} anchorRef={menuAnchorRef} draftKey={send.draftKey}
         value={send.draft} skills={skills} allowSideChat={interactive && send.sideChatAvailable} disabled={!interactive}
         placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : '说说你的想法…')}
@@ -507,7 +608,7 @@ export function ConversationComposer({
             <kbd className="my-kbd">Tab</kbd>
           </button>
         ) : undefined}
-        describedBy={reason ? diagnosticId : undefined} invalid={overLimit}
+        describedBy={activeDockedNotice ? diagnosticId : undefined} invalid={overLimit}
         onOpenCitation={onOpenCitation}
         suggestionListId={menuOpen && menuItems.length ? menuId : undefined}
         activeSuggestionId={menuOpen && selectedMenuItem ? composerSuggestionOptionId(menuId, selectedMenuItem.id) : undefined}
@@ -646,7 +747,6 @@ export function ConversationComposer({
         }}
         onSelect={item => void pickMenuItem(item)}
       />
-      {reason && <div id={diagnosticId} className="px-4 pb-2 text-my-xs text-my-secondary break-words" role="status">{reason}</div>}
       <div className="acp-composer-toolbar conversation-composer-toolbar" ref={toolbar}>
         <ComposerAddMenu interactive={interactive}
           attachment={{
@@ -751,7 +851,7 @@ export function ConversationComposer({
         />
         <div className="spacer" />
         <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
-          onChange={onModelChange} disabled={!interactive} />
+          onChange={onModelChange} disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
         {contextControl}
         {speech.available && <button type="button" className="my-icon-control shrink-0"
           title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}
@@ -788,7 +888,7 @@ export function ConversationComposer({
               : <Play size={13} aria-hidden="true" />}
           </button>
         ) : showForceStop ? null : (
-          <button type="submit" className="my-icon-control shrink-0" title={sendLabel} aria-label={sendLabel} disabled={!allowSend}>
+          <button type="submit" className="my-icon-control shrink-0" title={sendLabel} aria-label={sendLabel} disabled={!canAttemptSend}>
             <ArrowUp size={16} aria-hidden="true" />
           </button>
         )}

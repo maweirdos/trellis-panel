@@ -204,7 +204,13 @@ export function useSideChat({ controller, root, task, threadId, enabled, onOpenR
     return settleComparison(operations, false)
   }
 
+  function clearFailure(): void {
+    setState(current => (current?.scope === scope && !current.failure?.uncertain
+      ? { ...current, failure: undefined }
+      : current))
+  }
+
   const retained = pendingByScope.get(scope) ?? comparisonsByScope.get(scope)?.[0]
-  return { open, check, compare, pending: state?.scope === scope && state.pending,
+  return { open, check, compare, clearFailure, pending: state?.scope === scope && state.pending,
     failure: state?.scope === scope ? state.failure : retained?.failure }
 }

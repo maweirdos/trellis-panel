@@ -98,7 +98,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly working: boolean
   readonly workingLabel?: string
   readonly workingWaitingForUser?: boolean
-  /** Wall-clock start of the active run so the working line can count up like T3. */
+  /** Wall-clock start of the active run so the working line can count up live. */
   readonly workingStartedAt?: string | null
   readonly workingUserMessageId?: string
   readonly hasOlderHistory: boolean
@@ -242,6 +242,10 @@ export function ConversationTimeline({
   onQuote,
   onEdit,
   onEditAndRerun,
+  inlineEdit,
+  failedMessageId,
+  retryingFailedRun,
+  onRetryFailedMessage,
   onRollbackRun,
   onOpenRelatedThread,
   onStopSubagent,
@@ -295,8 +299,13 @@ export function ConversationTimeline({
     }
     return map
   }, [turnItems])
-  const rowRenderState = useMemo(() => ({ openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun }),
-    [openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun])
+  const rowRenderState = useMemo(() => ({
+    openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage,
+  }), [
+    openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage,
+  ])
   const interactionActive = useInteractionActive()
   const canInteract = useInteractionGuard()
   const stopCitationHighlight = useRef<() => void>()
@@ -648,7 +657,11 @@ export function ConversationTimeline({
           if (event.target === event.currentTarget && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) releaseFollow()
         }}
       >
-        <div className="my-conversation-column acp-transcript-content conversation-timeline-content" data-timeline-root>
+        <div
+          className="my-conversation-column acp-transcript-content conversation-timeline-content"
+          data-timeline-root
+          data-inline-editing={inlineEdit ? 'true' : undefined}
+        >
           {hasOlderHistory && (
             <div className="conversation-timeline-history">
               <Button size="sm" variant="ghost" disabled={loadingEarlier} onClick={loadEarlier}>
@@ -696,7 +709,9 @@ export function ConversationTimeline({
                 open={openWorkLogs.has(item.id)}
                 onOpenChange={open => setWorkLogOpen(item.id, open)}
               /> : <ConversationRow row={item} onQuote={onQuote} onEdit={onEdit}
-                onEditAndRerun={onEditAndRerun} onRollbackRun={onRollbackRun}
+                onEditAndRerun={onEditAndRerun} inlineEdit={inlineEdit}
+                failedMessageId={failedMessageId} retryingFailedRun={retryingFailedRun}
+                onRetryFailedMessage={onRetryFailedMessage} onRollbackRun={onRollbackRun}
                 onOpenRelatedThread={onOpenRelatedThread} onStopSubagent={onStopSubagent}
                 stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
                 onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
@@ -775,6 +790,10 @@ function ConversationRow({
   onQuote,
   onEdit,
   onEditAndRerun,
+  inlineEdit,
+  failedMessageId,
+  retryingFailedRun,
+  onRetryFailedMessage,
   onRollbackRun,
   onOpenRelatedThread,
   onStopSubagent,
@@ -794,6 +813,10 @@ function ConversationRow({
   readonly onQuote?: ConversationTimelineProps['onQuote']
   readonly onEdit?: ConversationTimelineProps['onEdit']
   readonly onEditAndRerun?: ConversationTimelineProps['onEditAndRerun']
+  readonly inlineEdit?: ConversationTimelineProps['inlineEdit']
+  readonly failedMessageId?: ConversationTimelineProps['failedMessageId']
+  readonly retryingFailedRun?: ConversationTimelineProps['retryingFailedRun']
+  readonly onRetryFailedMessage?: ConversationTimelineProps['onRetryFailedMessage']
   readonly onRollbackRun?: ConversationTimelineProps['onRollbackRun']
   readonly onOpenRelatedThread?: ConversationTimelineProps['onOpenRelatedThread']
   readonly onStopSubagent?: ConversationTimelineProps['onStopSubagent']
@@ -867,6 +890,8 @@ function ConversationRow({
   }
   if (row.message.role === 'user') {
     return <UserMessageRow row={row} onQuote={onQuote} onEdit={onEdit} onEditAndRerun={onEditAndRerun}
+      inlineEdit={inlineEdit} failedMessageId={failedMessageId}
+      retryingFailedRun={retryingFailedRun} onRetryFailedMessage={onRetryFailedMessage}
       onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} />
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined

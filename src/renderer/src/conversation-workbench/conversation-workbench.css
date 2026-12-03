@@ -18,7 +18,7 @@
 }
 
 /*
- * Composer, ported from t3code@28c58b1 apps/web/src/components/chat:
+ * Conversation composer styles:
  * ComposerSurface.tsx (rounded-2xl, 1px outline, shadow 0 1px 2px /5%),
  * ChatComposer.tsx (body px-4 pt-3.5 pb-2; footer px-2 pb-2, gap-2),
  * ComposerControl.tsx (h-7, rounded-8px, text-sm font-medium /80, icon 16),
@@ -27,12 +27,331 @@
  * The host's type and control tokens drive the three interface densities.
  */
 .my-root .conversation-composer {
+  position: relative;
+  z-index: 2;
   --my-composer-outline: var(--my-border-subtle);
   border: 0;
   border-radius: var(--my-radius-composer);
   background: var(--my-bg-panel);
   box-shadow: 0 0 0 1px var(--my-composer-outline), 0 1px 2px rgb(0 0 0 / 5%);
   transition: background-color 200ms, box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .conversation-composer[data-quiet-disabled='true'] {
+  background: var(--my-bg-layer-1);
+}
+
+.my-root .conversation-composer[data-quiet-disabled='true'] > [data-chat-composer-main-surface='true'] {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+/* Composer shell smooth collapse when an inline bubble editor owns focus (single-composer mutex). */
+.conversation-composer-shell {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--my-dur-panel, 200ms) var(--my-ease-out),
+    opacity var(--my-dur-micro, 140ms) var(--my-ease-out),
+    padding-block var(--my-dur-panel, 200ms) var(--my-ease-out);
+}
+
+.conversation-composer-shell[data-collapsed='true'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  padding-block: 0;
+  pointer-events: none;
+}
+
+.conversation-composer-shell-inner {
+  min-height: 0;
+  overflow: visible;
+}
+
+.conversation-composer-shell[data-collapsed='true'] > .conversation-composer-shell-inner {
+  overflow: hidden;
+}
+
+/* Docked under-tuck tray: neutral layer-3 cap tucked seamlessly behind the 16px-radius composer. */
+.conversation-composer-dock-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-dock-anchor {
+  position: relative;
+}
+
+.conversation-dock-slot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--my-dur-panel, 200ms) var(--my-ease-out),
+    opacity var(--my-dur-micro, 150ms) var(--my-ease-out);
+}
+
+.conversation-dock-slot[data-visible='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.conversation-dock-clip {
+  overflow: hidden;
+  margin-bottom: calc(-1 * var(--my-radius-composer));
+}
+
+.conversation-dock-surface {
+  background: var(--my-bg-layer-3);
+  border: 1px solid var(--my-border-subtle);
+  border-bottom: 0;
+  border-radius: var(--my-radius-composer) var(--my-radius-composer) 0 0;
+  padding: 0 var(--my-space-10) var(--my-radius-composer) var(--my-space-16);
+}
+
+.conversation-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  height: var(--my-space-36);
+  min-height: var(--my-space-36);
+  font-size: var(--my-text-xs);
+}
+
+.conversation-dock-bar > .my-tooltip-anchor {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.conversation-dock-trigger,
+.conversation-dock-static {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  height: var(--my-space-24);
+  min-width: 0;
+  max-width: 100%;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: var(--my-line-ui);
+}
+
+.conversation-dock-trigger {
+  border: 0;
+  background: transparent;
+  padding: 0 var(--my-space-4) 0 0;
+  border-radius: var(--my-radius-base);
+  cursor: pointer;
+  text-align: left;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-dock-trigger:hover:not(:disabled) {
+  color: var(--my-txt-primary);
+}
+
+.conversation-dock-trigger:focus-visible,
+.conversation-dock-action:focus-visible,
+.conversation-dock-close:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-dock-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  flex: none;
+  background: var(--my-txt-danger-primary);
+}
+
+.conversation-dock-surface[data-tone='warning'] .conversation-dock-dot,
+.conversation-dock-modal-title[data-tone='warning'] .conversation-dock-dot {
+  background: var(--my-txt-warning-primary);
+}
+
+.conversation-dock-surface[data-tone='neutral'] .conversation-dock-dot,
+.conversation-dock-modal-title[data-tone='neutral'] .conversation-dock-dot {
+  background: var(--my-txt-tertiary);
+}
+
+.conversation-dock-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-dock-spacer {
+  flex: 1 1 auto;
+  min-width: var(--my-space-4);
+}
+
+.conversation-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  flex: none;
+}
+
+.conversation-dock-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-10);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-dur-micro) var(--my-ease-out);
+}
+
+.conversation-dock-action:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  border-color: var(--my-border-strong-1);
+  color: var(--my-txt-primary);
+}
+
+.conversation-dock-action:active:not(:disabled) {
+  transform: translateY(0.5px) scale(var(--my-control-press-scale));
+}
+
+.conversation-dock-action.is-secondary {
+  padding: 0 var(--my-space-8);
+  border-color: transparent;
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-dock-action.is-secondary:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-dock-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.conversation-dock-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+  padding: 0;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-icon-tertiary);
+  opacity: 0.76;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-dock-close:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+  opacity: 1;
+}
+
+.conversation-dock-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-12);
+  padding: var(--my-space-16);
+}
+
+.conversation-dock-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  min-width: 0;
+}
+
+.conversation-dock-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.conversation-dock-modal-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-dock-modal-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  flex: none;
+}
+
+.conversation-dock-modal-desc {
+  margin: 0;
+  font-family: var(--my-font-sans);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.55;
+  color: var(--my-txt-secondary);
+  word-break: break-word;
+}
+
+.conversation-dock-modal-body {
+  margin: 0;
+  padding: var(--my-space-12);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+  color: var(--my-txt-secondary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-xs);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-composer-shell,
+  .conversation-dock-slot {
+    transition-duration: 0.01ms !important;
+  }
+
+  .conversation-dock-action:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 /* Clicking toolbar buttons must never light up or pulse the outer composer frame. */

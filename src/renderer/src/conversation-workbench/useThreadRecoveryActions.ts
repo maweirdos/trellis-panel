@@ -33,6 +33,7 @@ export interface UseThreadRecoveryActionsInput {
   readonly onClearControlFailure: () => void
   readonly onBumpListRevision: () => void
   readonly onReload: () => void
+  readonly onOpenEngineSettings?: () => void
 }
 
 export interface ThreadRecoveryActionsState {
@@ -48,11 +49,14 @@ export interface ThreadRecoveryActionsState {
   readonly usageLimitRemainingSeconds: number | null
   readonly usageLimitActionPending: boolean
   readonly failedRunIssue: FailedRunIssuePresentation | undefined
+  readonly failedUserMessageId: string | null
+  readonly canRetryFailedRun: boolean
   readonly handleResume: () => void
   readonly handleForceStop: (runId?: string) => void
   readonly handleStopSubagent: (childThreadId: string, force?: boolean) => void
   readonly handleCancelUsageLimitRecovery: () => void
   readonly handleRetryUsageLimitRecoveryNow: () => void
+  readonly handleRetryFailedRun: (runId: string) => void
   readonly handleFailedRunAction: (runId: string) => void
 }
 
@@ -69,7 +73,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
   const {
     controller, projection, visibleThreadId, selectedModel, latestRun, latestRunModelLabel, previousPrompt,
     writable, submitting, archivedThread, isTaskThread, outcomeUnknown, controlFailureUncertain,
-    mountedRef, targetRef, onApplyControl, onClearControlFailure, onBumpListRevision, onReload,
+    mountedRef, targetRef, onApplyControl, onClearControlFailure, onBumpListRevision, onReload, onOpenEngineSettings,
   } = input
 
   const [resumingThreadId, setResumingThreadId] = useState<string | null>(null)
@@ -246,13 +250,42 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     }))
   }
 
+  const failedUserMessageId = latestRun?.status === 'failed' && failedRunPrompt ? failedRunPrompt.id : null
+  const canInlineRerunFailedRun = Boolean(
+    !isTaskThread && !archivedThread && latestRun?.status === 'failed' && failedRunPrompt
+    && failedRunPrompt.id === latestRun.userMessageId && !hasHeldQueuedRuns,
+  )
+
   function handleRetryFailedRun(runId: string): void {
     if (!canRetryFailedRun || !projection || !selectedModel || recoveringRunId) return
+    const originalThread = projection.thread.id
+    if (canInlineRerunFailedRun && failedRunPrompt && runId === latestRun?.id) {
+      setRecoveringRunId(runId)
+      onClearControlFailure()
+      const operation = controller.editAndRerun({
+        targetRunId: runId,
+        messageId: failedRunPrompt.id,
+        text: failedPromptText,
+        restoreFiles: false,
+        instanceId: selectedModel.instanceId,
+        model: selectedModel.id,
+        ...(selectedModel.options?.length ? { options: [...selectedModel.options] } : {}),
+      })
+      onApplyControl(operation.then(result => {
+        if (result.ok && mountedRef.current && targetRef.current?.threadId === originalThread) {
+          onBumpListRevision()
+          controller.reload()
+        }
+        return result
+      }).finally(() => {
+        setRecoveringRunId(current => current === runId ? null : current)
+      }))
+      return
+    }
     if (selectedModel.instanceId !== projection.thread.modelSelection.instanceId) {
       handleHandoffFailedRun(runId)
       return
     }
-    const originalThread = projection.thread.id
     setRecoveringRunId(runId)
     onClearControlFailure()
     const operation = controller.apply({
@@ -277,6 +310,10 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
 
   function handleFailedRunAction(runId: string): void {
     if (!failedRunIssue) return
+    if (failedRunIssue.actionKind === 'settings') {
+      onOpenEngineSettings?.()
+      return
+    }
     if (failedRunIssue.actionKind === 'refresh') {
       onReload()
       return
@@ -303,11 +340,14 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     usageLimitRemainingSeconds,
     usageLimitActionPending,
     failedRunIssue,
+    failedUserMessageId,
+    canRetryFailedRun,
     handleResume,
     handleForceStop,
     handleStopSubagent,
     handleCancelUsageLimitRecovery,
     handleRetryUsageLimitRecoveryNow,
+    handleRetryFailedRun,
     handleFailedRunAction,
   }
 }

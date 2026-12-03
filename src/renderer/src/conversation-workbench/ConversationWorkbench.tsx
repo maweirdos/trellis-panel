@@ -47,7 +47,9 @@ import {
   type OptimisticUserMessage,
 } from './optimisticUserMessages'
 import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
+import type { ComposerDockedNotice } from './ComposerDockedTray'
 import { ConversationComposer } from './ConversationComposer'
+import type { InlineMessageEditState } from './TimelineMessageRows'
 import { OpenArtifactFrame, type OpenArtifactAskSelection, type OpenArtifactFrameHandle, type OpenArtifactViewportInsets } from '../open-artifact/OpenArtifactFrame'
 import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
@@ -1217,7 +1219,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [activeAgentContext, target, catalog, composer])
 
-  // 进入对话工作台立即主动预热驱动目录与默认/最近使用的驱动进程（对标 t3code 进界面即用），
+  // 进入对话工作台立即主动预热驱动目录与默认/最近使用的驱动进程，
   // 而不是等到用户点开模型选择器或点击发送时才首次拉起 Runtime。
   const catalogRefresh = catalog.refresh
   const catalogEnsure = catalog.ensure
@@ -1509,11 +1511,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     usageLimitRemainingSeconds,
     usageLimitActionPending,
     failedRunIssue,
+    failedUserMessageId,
+    canRetryFailedRun,
     handleResume,
     handleForceStop,
     handleStopSubagent,
     handleCancelUsageLimitRecovery,
     handleRetryUsageLimitRecoveryNow,
+    handleRetryFailedRun,
     handleFailedRunAction,
   } = useThreadRecoveryActions({
     controller,
@@ -1535,6 +1540,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onClearControlFailure: () => setControlFailure(undefined),
     onBumpListRevision: () => setListRevision(value => value + 1),
     onReload: reload,
+    onOpenEngineSettings: () => useApp.getState().setPage('machines'),
   })
 
   const controlNotice = controlFailure && <ConversationIssue
@@ -1840,8 +1846,232 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   const retainedQueueEdit = useRetainedValue(queueEdit)
   const retainedRollbackDialog = useRetainedValue(rollbackDialog)
-  const retainedEditRerunDialog = useRetainedValue(editRerunDialog)
   const retainedManagement = useRetainedValue(management)
+
+  useEffect(() => {
+    if (!editRerunDialog) return
+    if (editRerunDialog.threadId !== projection?.thread.id || activeRun) {
+      setEditRerunDialog(undefined)
+    }
+  }, [activeRun, editRerunDialog, projection?.thread.id])
+
+  const inlineMessageEdit: InlineMessageEditState | null = (() => {
+    if (!editRerunDialog || !projection || editRerunDialog.threadId !== projection.thread.id || activeRun) return null
+    const matchedCheckpoint = projection.checkpoints.find(
+      item => item.runId === editRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
+    )
+    const artifactImpact = summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, editRerunDialog.targetRunId, 'before')
+    const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
+    const restoreLabel = hasArtifactImpact ? '同时还原工作区文件与关联产物' : '同时还原工作区文件'
+    const artifactSummary = [
+      artifactImpact.restoreTitles.length > 0 ? `还原产物：${artifactImpact.restoreTitles.join('、')}` : '',
+      artifactImpact.removeTitles.length > 0 ? `移除此后新建产物：${artifactImpact.removeTitles.join('、')}` : '',
+    ].filter(Boolean).join('；') || undefined
+    const targetModel = selectedModel ?? {
+      instanceId: projection.thread.modelSelection.instanceId,
+      id: projection.thread.modelSelection.model,
+      displayName: projection.thread.modelSelection.model,
+      options: projection.thread.modelSelection.options,
+    }
+    return {
+      messageId: editRerunDialog.messageId,
+      text: editRerunDialog.text,
+      pending: editRerunDialog.pending,
+      error: editRerunDialog.error,
+      hasCheckpoint: Boolean(matchedCheckpoint),
+      restoreFiles: editRerunDialog.restoreFiles,
+      restoreLabel,
+      artifactSummary,
+      onTextChange: text => setEditRerunDialog(current => current ? { ...current, text, error: undefined } : undefined),
+      onRestoreFilesChange: restoreFiles => setEditRerunDialog(current => current ? { ...current, restoreFiles } : undefined),
+      onCancel: () => {
+        if (!editRerunDialog.pending) setEditRerunDialog(undefined)
+      },
+      onSubmit: () => {
+        if (editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel || targetRef.current?.threadId !== editRerunDialog.threadId) return
+        const snapshotDialog = editRerunDialog
+        setEditRerunDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
+        void controller.editAndRerun({
+          targetRunId: snapshotDialog.targetRunId,
+          messageId: snapshotDialog.messageId,
+          text: snapshotDialog.text,
+          restoreFiles: Boolean(matchedCheckpoint && snapshotDialog.restoreFiles),
+          instanceId: targetModel.instanceId,
+          model: targetModel.id,
+          ...(targetModel.options?.length ? { options: targetModel.options } : {}),
+        }).then(result => {
+          if (!mounted.current) return
+          if (result.ok) {
+            setEditRerunDialog(undefined)
+            setListRevision(value => value + 1)
+          } else {
+            setEditRerunDialog(current => current ? { ...current, pending: false, error: result.reason } : undefined)
+          }
+        })
+      },
+    }
+  })()
+
+  useEscLayer(Boolean(inlineMessageEdit), {
+    kind: 'modal',
+    id: `inline-edit-${visibleThreadId}`,
+    onClose: () => {
+      if (!editRerunDialog?.pending) setEditRerunDialog(undefined)
+    },
+  })
+
+  const isChassisUnavailable = !hasIpc || Boolean(read?.error)
+  const composerDockedNotice: ComposerDockedNotice | null = (() => {
+    // P0：底座阻塞（IPC 缺失 / 会话读取失败 / 后台版本不一致），压制一切次级提示且不可关闭
+    if (!hasIpc) {
+      return {
+        id: 'chassis:no-ipc',
+        priority: 'chassis',
+        tone: 'error',
+        title: '请在 Crux 桌面端使用原生对话',
+      }
+    }
+    if (read?.error) {
+      const daemonOutdated = isDaemonOutdatedError(read.error)
+      const summarized = summarizeFeedbackMessage(read.error)
+      return {
+        id: `chassis:read:${daemonOutdated ? 'outdated' : 'error'}`,
+        priority: 'chassis',
+        tone: 'error',
+        title: daemonOutdated ? '后台服务版本不一致' : '无法读取会话',
+        description: summarized.summary,
+        diagnostic: summarized.diagnostic ?? read.error,
+        ...(daemonOutdated ? {
+          secondaryAction: {
+            label: '运行状态',
+            onClick: () => useApp.getState().setPage('machines'),
+          },
+        } : {}),
+        action: {
+          label: '重新读取',
+          onClick: reload,
+        },
+      }
+    }
+    // P1：当前会话操作、侧聊或回滚还原反馈
+    if (!queueEdit && controlFailure) {
+      const pendingCheck = Boolean(controlFailure.commandId && controller.pendingCommands.has(controlFailure.commandId))
+      return {
+        id: `control:${controlFailure.commandId ?? controlFailure.reason}`,
+        tone: controlFailure.uncertain ? 'warning' : 'error',
+        title: controlFailure.uncertain ? '操作结果待核对' : '会话操作未完成',
+        diagnostic: controlFailure.reason,
+        ...(controlFailure.uncertain ? {
+          action: {
+            label: pendingCheck ? '正在查询…' : '查询回执',
+            loading: pendingCheck,
+            onClick: () => applyControl(controller.checkCommand(controlFailure.commandId)),
+          },
+        } : {
+          onDismiss: () => setControlFailure(undefined),
+        }),
+      }
+    }
+    if (sideChat.failure) {
+      return {
+        id: `side-chat:${sideChat.failure.commandId ?? sideChat.failure.reason}`,
+        tone: sideChat.failure.uncertain ? 'warning' : 'error',
+        title: sideChat.failure.uncertain ? '侧聊结果待核对' : '无法开启侧聊',
+        diagnostic: sideChat.failure.reason,
+        ...(sideChat.failure.uncertain ? {
+          action: {
+            label: sideChat.pending ? '正在查询…' : '查询回执',
+            loading: sideChat.pending,
+            onClick: () => void sideChat.check(),
+          },
+        } : {
+          onDismiss: sideChat.clearFailure,
+        }),
+      }
+    }
+    if (sideInputFailure?.owner === panelKey) {
+      return {
+        id: `side-input:${sideInputFailure.reason}`,
+        tone: 'error',
+        title: '无法从当前草稿开启侧聊',
+        diagnostic: sideInputFailure.reason,
+        onDismiss: () => setSideInputFailure(undefined),
+      }
+    }
+    if (currentCleanup) {
+      return {
+        id: `side-cleanup:${currentCleanup.commandId}`,
+        tone: 'warning',
+        title: '侧聊清理结果待核对',
+        diagnostic: currentCleanup.reason,
+        action: {
+          label: '查询回执',
+          onClick: () => void settleSideCleanup(currentCleanup.threadId, currentCleanup.commandId, true),
+        },
+      }
+    }
+    const rollbackUnrestored = projection?.thread.rollbackUnrestored
+    if (
+      rollbackUnrestored
+      && rollbackUnrestored.repositories.length > 0
+      && dismissedRollbackUnrestoredId !== rollbackUnrestored.requestId
+    ) {
+      return {
+        id: `rollback-unrestored:${rollbackUnrestored.requestId}`,
+        tone: 'warning',
+        title: '部分工作区文件未能还原',
+        description: `以下目录在目标回合缺少可用快照，仅回退了对话记录：${rollbackUnrestored.repositories.join('、')}`,
+        onDismiss: () => setDismissedRollbackUnrestoredId(rollbackUnrestored.requestId),
+      }
+    }
+    // P2：当前回合限流自动恢复或执行失败
+    if (usageLimitRecovery) {
+      return {
+        id: `usage-limit:${usageLimitRecovery.runId}:${usageLimitRecovery.attempt}`,
+        tone: 'warning',
+        title: usageLimitRemainingSeconds !== null && usageLimitRemainingSeconds > 0
+          ? `${runModel} 已限流 · ${usageLimitRemainingSeconds} 秒后重试`
+          : `${runModel} 已限流`,
+        action: {
+          label: usageLimitActionPending ? '处理中…' : '立即重试',
+          loading: usageLimitActionPending,
+          disabled: !writable,
+          onClick: handleRetryUsageLimitRecoveryNow,
+        },
+        secondaryAction: {
+          label: '取消',
+          disabled: !writable || usageLimitActionPending,
+          onClick: handleCancelUsageLimitRecovery,
+        },
+      }
+    }
+    if (run && failedRunIssue && dismissedFailedRunId !== run.id) {
+      const recovering = recoveringRunId === run.id
+      const actionLabel = recovering
+        ? (failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
+        : failedRunIssue.actionLabel
+      return {
+        id: `failed-run:${run.id}`,
+        tone: failedRunIssue.tone ?? (failedRunIssue.uncertain ? 'warning' : 'error'),
+        title: failedRunIssue.title,
+        ...(failedRunIssue.description ? { description: failedRunIssue.description } : {}),
+        diagnostic: failedRunIssue.reason,
+        ...(failedRunIssue.actionKind !== 'none' && actionLabel ? {
+          action: {
+            label: actionLabel,
+            loading: recovering,
+            onClick: () => handleFailedRunAction(run.id),
+          },
+        } : {}),
+        ...(!failedRunIssue.uncertain ? {
+          onDismiss: () => {
+            if (!recovering) setDismissedFailedRunId(run.id)
+          },
+        } : {}),
+      }
+    }
+    return null
+  })()
 
   const pendingRuntimeRequestCount = projection?.runtimeRequests.length ?? 0
   const hasPendingRuntimeRequest = pendingRuntimeRequestCount > 0
@@ -2006,6 +2236,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   </div> : <ConversationComposer
     interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
     root={root}
+    dockedNotice={composerDockedNotice}
+    collapsed={Boolean(inlineMessageEdit)}
+    quietDisabled={isChassisUnavailable}
+    suppressModelStatusHint={isChassisUnavailable}
     onModelChange={composer.setModel} lockedInstanceId={instanceId}
     running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
     canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
@@ -2044,7 +2278,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }] : []),
       ] }),
     } : undefined}
-    placeholder={read?.error ? '当前会话暂不可用，请先处理上方提示' : undefined}
     disabledReason={target && !projection && !read?.error ? '正在读取原会话…' : undefined}
     editorRef={composerRef} previousPrompt={previousPrompt?.text}
     promptHistoryMessages={projection?.messages}
@@ -2285,89 +2518,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             <Button type="button" variant="ghost" disabled={retainedRollbackDialog.pending} onClick={() => setRollbackDialog(undefined)}>取消</Button>
             <Button type="submit" variant="danger" disabled={retainedRollbackDialog.pending}>
               {retainedRollbackDialog.pending ? '正在回滚…' : '确认回滚'}
-            </Button>
-          </div>
-        </form>
-      })()}
-    </Modal>
-    <Modal open={Boolean(editRerunDialog)} placement="center" onClose={() => { if (!editRerunDialog?.pending) setEditRerunDialog(undefined) }}
-      ariaLabel="编辑历史消息并重跑" width={540}>
-      {retainedEditRerunDialog && (() => {
-        const matchedCheckpoint = projection?.checkpoints.find(
-          item => item.runId === retainedEditRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
-        )
-        const artifactImpact = projection
-          ? summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, retainedEditRerunDialog.targetRunId, 'before')
-          : { restoreTitles: [], removeTitles: [], hasUserEdits: false }
-        const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
-        const rerunRestoreLabel = hasArtifactImpact
-          ? '同时还原工作区文件与关联产物到此轮执行前'
-          : '同时还原工作区文件到此轮执行前'
-        const targetModel = selectedModel ?? (projection ? {
-          instanceId: projection.thread.modelSelection.instanceId,
-          id: projection.thread.modelSelection.model,
-          displayName: projection.thread.modelSelection.model,
-          options: projection.thread.modelSelection.options,
-        } : null)
-        return <form className="space-y-4 p-4" onSubmit={event => {
-          event.preventDefault()
-          if (!editRerunDialog || editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel || targetRef.current?.threadId !== editRerunDialog.threadId) return
-          const snapshotDialog = editRerunDialog
-          setEditRerunDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
-          void controller.editAndRerun({
-            targetRunId: snapshotDialog.targetRunId,
-            messageId: snapshotDialog.messageId,
-            text: snapshotDialog.text,
-            restoreFiles: Boolean(matchedCheckpoint && snapshotDialog.restoreFiles),
-            instanceId: targetModel.instanceId,
-            model: targetModel.id,
-            ...(targetModel.options?.length ? { options: targetModel.options } : {}),
-          }).then(result => {
-            if (!mounted.current) return
-            if (result.ok) {
-              setEditRerunDialog(undefined)
-              setListRevision(value => value + 1)
-            } else {
-              setEditRerunDialog(current => current ? { ...current, pending: false, error: result.reason } : undefined)
-            }
-          })
-        }}>
-          <h2 className="text-my-lg font-medium">编辑历史消息并重跑</h2>
-          <p className="my-item-description">将从这条消息起重新生成回复，原后续对话轮次将被替换。</p>
-          <textarea className="my-input w-full" rows={5} aria-label="编辑后的消息内容" maxLength={CONVERSATION_TEXT_LIMIT}
-            disabled={retainedEditRerunDialog.pending} value={retainedEditRerunDialog.text}
-            onChange={event => setEditRerunDialog(current => current ? { ...current, text: event.target.value } : undefined)} />
-          {matchedCheckpoint ? (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
-              <Checkbox checked={retainedEditRerunDialog.restoreFiles} disabled={retainedEditRerunDialog.pending}
-                ariaLabel={rerunRestoreLabel}
-                onChange={restoreFiles => setEditRerunDialog(current => current ? { ...current, restoreFiles } : undefined)} />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block font-normal">{rerunRestoreLabel}</span>
-                <span className="block text-my-xs text-my-tertiary">取消勾选则保留当前工作区文件与产物，仅修改提示词重跑对话。</span>
-                {artifactImpact.restoreTitles.length > 0 && (
-                  <span className="block text-my-xs text-my-secondary">
-                    还原产物内容：{artifactImpact.restoreTitles.join('、')}。
-                  </span>
-                )}
-                {artifactImpact.removeTitles.length > 0 && (
-                  <span className="block text-my-xs text-my-danger-text">
-                    移除此后新建产物：{artifactImpact.removeTitles.join('、')}。
-                  </span>
-                )}
-              </span>
-            </label>
-          ) : (
-            <p className="rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs text-my-tertiary">
-              此轮未记录执行前检查点，将保留当前文件与产物并重跑对话。
-            </p>
-          )}
-          {retainedEditRerunDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法重跑" description={retainedEditRerunDialog.error} />}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={retainedEditRerunDialog.pending} onClick={() => setEditRerunDialog(undefined)}>取消</Button>
-            <Button type="submit" variant="primary"
-              disabled={retainedEditRerunDialog.pending || !retainedEditRerunDialog.text.trim() || !targetModel}>
-              {retainedEditRerunDialog.pending ? '正在重跑…' : '保存并重跑'}
             </Button>
           </div>
         </form>
@@ -2855,6 +3005,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 })
               }
             : undefined}
+          inlineEdit={inlineMessageEdit}
+          failedMessageId={!isChassisUnavailable && canRetryFailedRun ? failedUserMessageId : null}
+          retryingFailedRun={Boolean(run && recoveringRunId === run.id)}
+          onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? () => handleRetryFailedRun(run.id) : undefined}
           working={submitting || loadingThread || runPending && !read?.error}
           workingWaitingForUser={hasPendingRuntimeRequest}
           workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
@@ -2903,25 +3057,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           ) : undefined} />
         <div className="my-conversation-column conversation-controls">
           {projection && <>
-            {projection.thread.rollbackUnrestored
-              && projection.thread.rollbackUnrestored.repositories.length > 0
-              && dismissedRollbackUnrestoredId !== projection.thread.rollbackUnrestored.requestId && (
-                <FeedbackNotice
-                  variant="bar-compact"
-                  tone="warning"
-                  title="部分工作区文件未能还原"
-                  description={`以下目录在目标回合缺少可用快照，仅回退了对话记录：${projection.thread.rollbackUnrestored.repositories.join('、')}`}
-                  actions={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setDismissedRollbackUnrestoredId(projection.thread.rollbackUnrestored?.requestId ?? null)}
-                    >
-                      知道了
-                    </Button>
-                  }
-                />
-              )}
             <ConversationSubagentBar
               relations={projection.relations}
               onOpenRelatedThread={openRelatedThread}
@@ -2945,61 +3080,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 setQueueEdit({ threadId: visibleThreadId, runId: queuedRun.id, text })
               }} />
           </>}
-          {!hasIpc && <ConversationIssue title="请在 Crux 桌面端使用原生对话" />}
-          {read?.error && <ConversationIssue title="无法读取会话" reason={read.error}
+          {taskScope?.canSend === false && !hasIpc && <ConversationIssue title="请在 Crux 桌面端使用原生对话" />}
+          {taskScope?.canSend === false && read?.error && <ConversationIssue title="无法读取会话" reason={read.error}
             actions={<>
               {isDaemonOutdatedError(read.error) && <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('machines')}>运行状态</Button>}
               <Button size="sm" variant="outline" onClick={reload}>重新读取</Button>
             </>} />}
-          {usageLimitRecovery && <FeedbackNotice
-            variant="bar"
-            tone="warning"
-            title={`${runModel} 触发限流`}
-            description={usageLimitRemainingSeconds !== null && usageLimitRemainingSeconds > 0
-              ? `将于 ${usageLimitRemainingSeconds} 秒后自动重试（第 ${usageLimitRecovery.attempt}/${usageLimitRecovery.maxAttempts} 次）`
-              : '限流冷却已结束，正在准备或可立即重试。'}
-            actions={<>
-              <Button size="sm" variant="outline" disabled={!writable || usageLimitActionPending}
-                onClick={handleRetryUsageLimitRecoveryNow}>
-                {usageLimitActionPending ? '处理中…' : '立即重试'}
-              </Button>
-              <Button size="sm" variant="outline" disabled={!writable || usageLimitActionPending}
-                onClick={handleCancelUsageLimitRecovery}>
-                取消自动重试
-              </Button>
-            </>} />}
-          {run && failedRunIssue && dismissedFailedRunId !== run.id && <FeedbackNotice
-            variant="bar"
-            tone={failedRunIssue.tone ?? (failedRunIssue.uncertain ? 'warning' : 'error')}
-            title={failedRunIssue.title}
-            description={failedRunIssue.reason}
-            actions={<>
-              {failedRunIssue.actionKind !== 'none' && failedRunIssue.actionLabel && <Button
-                size="sm"
-                variant="outline"
-                disabled={recoveringRunId === run.id}
-                onClick={() => handleFailedRunAction(run.id)}>
-                {recoveringRunId === run.id
-                  ? (failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
-                  : failedRunIssue.actionLabel}
-              </Button>}
-              {!failedRunIssue.uncertain && <Button
-                size="sm"
-                variant="ghost"
-                disabled={recoveringRunId === run.id}
-                onClick={() => setDismissedFailedRunId(run.id)}>
-                忽略
-              </Button>}
-            </>} />}
-          {sideChat.failure && <ConversationIssue title={sideChat.failure.uncertain ? '侧聊结果待核对' : '无法开启侧聊'}
-            reason={sideChat.failure.reason} uncertain={sideChat.failure.uncertain}
-            actions={sideChat.failure.uncertain && <Button size="sm" variant="outline" disabled={sideChat.pending}
-              onClick={() => void sideChat.check()}>查询回执</Button>} />}
-          {sideInputFailure?.owner === panelKey && <ConversationIssue title="无法从当前草稿开启侧聊" reason={sideInputFailure.reason} />}
-          {currentCleanup && <ConversationIssue title="侧聊清理结果待核对" reason={currentCleanup.reason} uncertain
-            actions={<Button size="sm" variant="outline"
-              onClick={() => void settleSideCleanup(currentCleanup.threadId, currentCleanup.commandId, true)}>查询回执</Button>} />}
-          {!queueEdit && controlNotice}
           {!showFloatingComposer && annotationBarNode}
         </div>
         {!showFloatingComposer && composerNode}

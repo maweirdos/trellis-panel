@@ -1,11 +1,11 @@
 /*
- * Conversation reading surface, ported from t3code@28c58b1:
+ * Conversation reading surface:
  * apps/web/src/index.css (.chat-markdown, .chat-content-lane, .messages-timeline-row-frame)
  * apps/web/src/components/chat/{TimelineUserMessageRow,TimelineAssistantRows,TimelineRowParts,
  * TimelineWorkGroupRows,WorkLog}.tsx.
  *
  * Geometry, type scale, spacing and reveal behaviour keep the upstream values so the
- * thread reads like T3 rather than like the Crux document reader. Colours resolve through
+ * thread reads as a focused conversation rather than a long-form document reader. Colours resolve through
  * Crux semantic tokens so light/dark and the three densities still follow the host theme.
  */
 
@@ -100,6 +100,10 @@
   gap: 0;
   min-width: 0;
   padding-block: 0.25rem 1rem;
+}
+
+.conversation-timeline-content[data-inline-editing='true'] {
+  padding-block-end: 5.5rem;
 }
 
 /* Override @legendapp/list monotonic inline min-width/width (ScrollView + content + ContainersInner) so rows always reflow cleanly when resizing. */
@@ -720,8 +724,132 @@
 }
 
 .conversation-message:hover .conversation-message-actions,
-.conversation-message:focus-within .conversation-message-actions {
+.conversation-message:focus-within .conversation-message-actions,
+.conversation-message[data-failed='true'] .conversation-message-actions {
   opacity: 1;
+}
+
+/* Inline bubble editor: replaces the message bubble in-place while the bottom composer collapses. */
+.conversation-inline-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  width: 100%;
+  padding: 0 0.25rem 0.75rem;
+}
+
+.conversation-inline-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: 0 var(--my-space-4);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-inline-editor-cancel {
+  border: 0;
+  background: transparent;
+  padding: var(--my-space-2) var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-inline-editor-cancel:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-inline-editor-cancel:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-inline-editor-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--my-radius-composer);
+  background: var(--my-bg-panel);
+  box-shadow: 0 0 0 1px var(--my-border-strong-1), var(--my-shadow-raised-100);
+  padding: var(--my-space-12) var(--my-space-12) var(--my-space-8);
+}
+
+.conversation-inline-editor-input {
+  width: 100%;
+  min-height: 2.75rem;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  padding: 0 var(--my-space-4);
+  color: var(--my-txt-chat);
+  font-family: inherit;
+  font-size: var(--my-text-chat);
+  line-height: 1.55;
+}
+
+.conversation-inline-editor-error {
+  margin: var(--my-space-6) var(--my-space-4) 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-danger-primary);
+  overflow-wrap: anywhere;
+}
+
+.conversation-inline-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding-top: var(--my-space-6);
+}
+
+.conversation-inline-editor-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.conversation-inline-editor-checkpoint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+}
+
+.conversation-inline-editor-checkpoint > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .conversation-inline-editor-submit {
+  width: 2rem;
+  height: 2rem;
+  flex-basis: 2rem;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-accent-primary);
+  color: var(--my-txt-on-accent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+.my-root .conversation-inline-editor-submit:hover:not(:disabled) {
+  background: var(--my-bg-accent-primary-hover);
+  color: var(--my-txt-on-accent);
+}
+
+.my-root .conversation-inline-editor-submit:disabled {
+  background: color-mix(in srgb, var(--my-txt-primary) 12%, transparent);
+  color: var(--my-txt-secondary);
+  box-shadow: none;
 }
 
 /* Upstream wraps the icon buttons in a gap-0.5 cluster beside the timestamp. */

@@ -246,6 +246,7 @@ interface ModelPickerProps {
   readonly triggerRef?: RefObject<HTMLButtonElement>
   readonly lockedInstanceId?: string
   readonly disabled?: boolean
+  readonly suppressStatusHint?: boolean
   /** Favorites and recents are scoped per project root; omitted falls back to panel preferences. */
   readonly root?: string
 }
@@ -258,6 +259,7 @@ export function ConversationModelPicker({
   triggerRef,
   lockedInstanceId,
   disabled = false,
+  suppressStatusHint = false,
   root
 }: ModelPickerProps): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -374,8 +376,13 @@ export function ConversationModelPicker({
   const selectedInstance = instances.find((item) => item.instanceId === value?.instanceId)
   const triggerBrand = value ? resolveDriverBrand(selectedInstance?.driverKind, value.instanceId) : undefined
   const triggerLabel = value ? (cleanModelDisplayName(value.displayName, value.instanceId) || value.displayName) : '选择模型'
+  const selectedStatusHint = useMemo(() => {
+    if (suppressStatusHint || !value) return undefined
+    if (lockedInstanceId && value.instanceId !== lockedInstanceId) return '请选择此会话所用实例中的模型'
+    return unavailableModelReason(catalog, value)
+  }, [catalog, lockedInstanceId, suppressStatusHint, value])
   const triggerDescription = value
-    ? `当前模型：${triggerLabel}，来源：${instanceLabel(value.instanceId)}`
+    ? `当前模型：${triggerLabel}，来源：${instanceLabel(value.instanceId)}${selectedStatusHint ? `。提示：${selectedStatusHint}` : ''}`
     : '尚未选择可用模型'
 
   const recoveryActions = useMemo<ModelSelectionAction[]>(
@@ -404,6 +411,7 @@ export function ConversationModelPicker({
       triggerLabel={triggerLabel}
       triggerDescription={triggerDescription}
       triggerBrand={triggerBrand}
+      triggerStatusHint={selectedStatusHint}
       runtimes={runtimes}
       options={options}
       selectedRuntimeId={value?.instanceId}

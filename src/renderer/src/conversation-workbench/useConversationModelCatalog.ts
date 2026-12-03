@@ -304,6 +304,8 @@ export function unavailableModelReason(catalog: ConversationModelCatalog, model:
   if (instance.read?.status === 'failed') return instance.read.error
   if (instance.read?.status !== 'ready') return undefined
   const { descriptor } = instance.read
+  // 临时静态兜底目录仅用于冷启动占位，不得提前误判历史或已选模型不可用。
+  if (descriptor.provisional) return undefined
   if (descriptor.actions.chat.state === 'unsupported') return descriptor.actions.chat.detail
   if (!descriptor.models.some(item => item.id === model.id)) return '这个模型已不在所选实例的目录中。'
   if (model.options?.length) {

@@ -1,10 +1,9 @@
 import { useImperativeHandle, useRef, useState, type JSX, type RefObject } from 'react'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import { Button } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
+import type { ComposerDockedNotice } from './ComposerDockedTray'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import { ConversationComposer } from './ConversationComposer'
 import { useComposerSend } from './useComposerSend'
@@ -62,18 +61,29 @@ export function ConversationSideThreadComposer({ root, task, scopeKey, threadId,
       : controller.resume()
     void operation.then(settle).finally(() => setResuming(false))
   }
-  return <>
-    {issue && <FeedbackNotice variant="bar" tone={issue.uncertain ? 'warning' : 'error'}
-      title={issue.uncertain ? '侧聊操作结果待核对' : '侧聊操作未完成'} description={issue.reason}
-      actions={issue.uncertain && <Button size="sm" variant="outline" disabled={controller.pendingCommands.has(issue.commandId)}
-        onClick={() => void controller.checkCommand(issue.commandId).then(settle)}>查询回执</Button>} />}
+  const dockedNotice: ComposerDockedNotice | null = issue ? {
+    id: `side:${issue.commandId}`,
+    tone: issue.uncertain ? 'warning' : 'error',
+    title: issue.uncertain ? '侧聊结果待核对' : '侧聊操作未完成',
+    diagnostic: issue.reason,
+    ...(issue.uncertain ? {
+      action: {
+        label: '查询回执',
+        disabled: controller.pendingCommands.has(issue.commandId),
+        onClick: () => void controller.checkCommand(issue.commandId).then(settle),
+      },
+    } : {
+      onDismiss: () => setIssue(undefined),
+    }),
+  } : null
+  return (
     <ConversationComposer interactive={writable} root={root} send={send} catalog={catalog} model={selected}
-      editorRef={editorRef} onOpenCitation={onOpenCitation}
+      editorRef={editorRef} onOpenCitation={onOpenCitation} dockedNotice={dockedNotice}
       onModelChange={send.setModel} lockedInstanceId={selection?.instanceId} running={running} activeRunId={activeRun?.id ?? null}
       canStop={running && descriptor?.actions.cancel.state !== 'unsupported' && !issue?.uncertain}
       onStop={() => { if (activeRun) void controller.stop(activeRun.id).then(settle) }}
       canResume={canResume} resuming={resuming} resumeLabel={resumeLabel}
       onResume={hasHeldQueuedRuns || resumableRunId !== null ? handleResume : undefined}
       queuePaused={Boolean(projection?.queuePaused)} canSteer={canSteer && activeRun?.modelSelection.model === selected?.id} />
-  </>
+  )
 }

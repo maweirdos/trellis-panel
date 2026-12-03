@@ -1,22 +1,43 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
-import { Check, Clock, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, TriangleAlert } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUp, Check, Clock, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, RotateCw, TriangleAlert } from 'lucide-react'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
 import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
+import { Checkbox } from '../my/ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { captureAssistantCitation } from './AssistantCitationSource'
 import { ChatMarkdown } from './ChatMarkdown'
 import { SlashCommandChip } from './SlashCommandChip'
+import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationMessage, ConversationTimelineRow } from './useConversationThread'
 import { formatDayAwareTimestamp } from './chatTimestamp'
+
+export interface InlineMessageEditState {
+  readonly messageId: string
+  readonly text: string
+  readonly pending: boolean
+  readonly error?: string
+  readonly hasCheckpoint: boolean
+  readonly restoreFiles: boolean
+  readonly restoreLabel?: string
+  readonly artifactSummary?: string
+  readonly onTextChange: (text: string) => void
+  readonly onRestoreFilesChange: (restore: boolean) => void
+  readonly onSubmit: () => void
+  readonly onCancel: () => void
+}
 
 export interface TimelineMessageActions {
   readonly onQuote?: (message: ConversationMessage, text: string) => void
   readonly onEdit?: (message: ConversationMessage) => void
   readonly onEditAndRerun?: (message: ConversationMessage) => void
+  readonly inlineEdit?: InlineMessageEditState | null
+  readonly failedMessageId?: string | null
+  readonly retryingFailedRun?: boolean
+  readonly onRetryFailedMessage?: () => void
   readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
   readonly onForkFromRun?: (runId: string) => void
   readonly onCite?: (citation: AssistantCitation) => void
@@ -128,11 +149,129 @@ function UserMessageContextChips({ text, onOpenCitation }: { readonly text: stri
   </div>
 }
 
-export function UserMessageRow({ row, onQuote, onEdit, onEditAndRerun, onRollbackRun, onOpenCitation }: MessageRowProps) {
-  const { message } = row
-  const displayText = formatArtifactCommentsTextForDisplay(message.text)
+function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditState }) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const canSubmit = !edit.pending && Boolean(edit.text.trim())
+
+  useLayoutEffect(() => {
+    const input = textareaRef.current
+    if (!input) return
+    input.focus({ preventScroll: true })
+    const end = input.value.length
+    input.setSelectionRange(end, end)
+  }, [edit.messageId])
+
+  useLayoutEffect(() => {
+    const input = textareaRef.current
+    if (!input) return
+    input.style.height = 'auto'
+    input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), 240)}px`
+  }, [edit.text])
+
   return (
-    <article className="conversation-message conversation-message-user" data-user-message-row>
+    <article className="conversation-message conversation-inline-editor" data-user-message-row data-inline-editing="true">
+      <MessageAuthorHeading>编辑你的消息</MessageAuthorHeading>
+      <div className="conversation-inline-editor-header">
+        <span>正在编辑此条消息（发送后将从此处重新生成）</span>
+        <button
+          type="button"
+          className="conversation-inline-editor-cancel"
+          disabled={edit.pending}
+          onClick={edit.onCancel}
+        >
+          取消
+        </button>
+      </div>
+      <form
+        className="conversation-inline-editor-card"
+        onSubmit={event => {
+          event.preventDefault()
+          if (canSubmit) edit.onSubmit()
+        }}
+      >
+        <textarea
+          ref={textareaRef}
+          className="conversation-inline-editor-input my-scrollbar"
+          aria-label="编辑后的消息内容"
+          rows={2}
+          maxLength={CONVERSATION_TEXT_LIMIT}
+          disabled={edit.pending}
+          value={edit.text}
+          onChange={event => edit.onTextChange(event.target.value)}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              if (!edit.pending) edit.onCancel()
+              return
+            }
+            if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+              event.preventDefault()
+              if (canSubmit) edit.onSubmit()
+            }
+          }}
+        />
+        {edit.error && (
+          <p className="conversation-inline-editor-error" role="alert">
+            {edit.error}
+          </p>
+        )}
+        <div className="conversation-inline-editor-footer">
+          <div className="conversation-inline-editor-meta">
+            {edit.hasCheckpoint && (
+              <label className="conversation-inline-editor-checkpoint">
+                <Checkbox
+                  checked={edit.restoreFiles}
+                  disabled={edit.pending}
+                  ariaLabel={edit.restoreLabel ?? '同时还原工作区文件'}
+                  onChange={edit.onRestoreFilesChange}
+                />
+                <span title={edit.artifactSummary}>{edit.restoreLabel ?? '同时还原工作区文件'}</span>
+              </label>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="my-icon-control conversation-inline-editor-submit shrink-0"
+            title={edit.pending ? '正在重跑…' : '重新发送'}
+            aria-label={edit.pending ? '正在重跑…' : '重新发送'}
+            disabled={!canSubmit}
+          >
+            {edit.pending
+              ? <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+              : <ArrowUp size={15} aria-hidden="true" />}
+          </button>
+        </div>
+      </form>
+    </article>
+  )
+}
+
+export function UserMessageRow({
+  row,
+  onQuote,
+  onEdit,
+  onEditAndRerun,
+  inlineEdit,
+  failedMessageId,
+  retryingFailedRun = false,
+  onRetryFailedMessage,
+  onRollbackRun,
+  onOpenCitation,
+}: MessageRowProps) {
+  const { message } = row
+  if (inlineEdit && inlineEdit.messageId === message.id) {
+    return <InlineUserMessageEditor edit={inlineEdit} />
+  }
+  const displayText = formatArtifactCommentsTextForDisplay(message.text)
+  const isFailedMessage = Boolean(failedMessageId && failedMessageId === message.id)
+  return (
+    <article
+      className="conversation-message conversation-message-user"
+      data-user-message-row
+      data-failed={isFailedMessage ? 'true' : undefined}
+    >
       <div className="conversation-message-bubble" data-user-message-bubble>
         <MessageAuthorHeading>你的消息</MessageAuthorHeading>
         <MessageBody>
@@ -142,10 +281,24 @@ export function UserMessageRow({ row, onQuote, onEdit, onEditAndRerun, onRollbac
       <MessageActions>
         <TimelineRowTimestamp createdAt={message.createdAt} />
         <span className="conversation-action-group">
+          {isFailedMessage && onRetryFailedMessage && (
+            <button
+              type="button"
+              className="my-icon-control"
+              title={retryingFailedRun ? '正在重试…' : '重试'}
+              aria-label={retryingFailedRun ? '正在重试…' : '重试这条消息'}
+              disabled={retryingFailedRun}
+              onClick={onRetryFailedMessage}
+            >
+              {retryingFailedRun
+                ? <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                : <RotateCw size={12} aria-hidden="true" />}
+            </button>
+          )}
           <MessageCopyButton message={message} user copyText={displayText} />
           {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={displayText} />}
           {onEditAndRerun && message.runId ? (
-            <button type="button" className="my-icon-control" title="编辑并重跑" aria-label="编辑并重跑"
+            <button type="button" className="my-icon-control" title="编辑消息" aria-label="编辑消息"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>
           ) : onEdit && (
             <button type="button" className="my-icon-control" title="编辑这条消息" aria-label="编辑这条消息"

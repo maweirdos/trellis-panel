@@ -305,6 +305,7 @@ function SplitTriggerWithEffortPopover({
   triggerDescription,
   triggerBrand,
   triggerLoading,
+  triggerStatusHint,
   descriptionId,
   tuning,
   emblemStyle,
@@ -321,6 +322,7 @@ function SplitTriggerWithEffortPopover({
   triggerDescription: string
   triggerBrand?: string
   triggerLoading: boolean
+  triggerStatusHint?: string
   descriptionId: string
   tuning: ModelSelectionTuning
   emblemStyle: EffortEmblemStyle
@@ -528,25 +530,33 @@ function SplitTriggerWithEffortPopover({
       data-disabled={disabled ? 'true' : undefined}
       style={{ '--mc-tone-accent': toneAccent } as JSX.IntrinsicElements['div']['style']}
     >
-      <button
-        ref={triggerRef}
-        type="button"
-        className="acp-split-trigger-left"
-        disabled={disabled}
-        aria-haspopup="true"
-        aria-expanded={modelMenuOpen}
-        aria-label="选择模型"
-        aria-describedby={descriptionId}
-        onClick={() => {
-          closeOuter(false)
-          onToggleModelMenu()
-        }}
-      >
-        {triggerLoading && <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />}
-        {triggerBrand && <ToolBrandIcon brand={triggerBrand} size={14} className="acp-unified-trigger-icon" />}
-        <span className="acp-unified-pill-text">{triggerLabel}</span>
-        <span id={descriptionId} className="sr-only">{triggerDescription}</span>
-      </button>
+      {(() => {
+        const leftButton = (
+          <button
+            ref={triggerRef}
+            type="button"
+            className="acp-split-trigger-left"
+            disabled={disabled}
+            aria-haspopup="true"
+            aria-expanded={modelMenuOpen}
+            aria-label="选择模型"
+            aria-describedby={descriptionId}
+            onClick={() => {
+              closeOuter(false)
+              onToggleModelMenu()
+            }}
+          >
+            {triggerLoading && <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />}
+            {triggerBrand && <ToolBrandIcon brand={triggerBrand} size={14} className="acp-unified-trigger-icon" />}
+            <span className="acp-unified-pill-text">{triggerLabel}</span>
+            {triggerStatusHint && <span className="acp-pill-status-dot" aria-hidden="true" />}
+            <span id={descriptionId} className="sr-only">{triggerDescription}</span>
+          </button>
+        )
+        return triggerStatusHint && !modelMenuOpen
+          ? <Tooltip label={triggerStatusHint} side="top" align="right" wrap>{leftButton}</Tooltip>
+          : leftButton
+      })()}
       <span className="acp-split-trigger-divider" aria-hidden="true" />
       <div
         className="acp-split-trigger-right-wrap"
@@ -645,6 +655,7 @@ export function ModelSelectionPanel({
   triggerDescription,
   triggerBrand,
   triggerLoading = false,
+  triggerStatusHint,
   disabled = false,
   triggerRef,
   positionAnchorRef,
@@ -674,6 +685,7 @@ export function ModelSelectionPanel({
   triggerDescription: string
   triggerBrand?: string
   triggerLoading?: boolean
+  triggerStatusHint?: string
   disabled?: boolean
   triggerRef?: Ref<HTMLButtonElement>
   positionAnchorRef?: RefObject<HTMLElement | null>
@@ -915,6 +927,7 @@ export function ModelSelectionPanel({
               triggerDescription={triggerDescription}
               triggerBrand={triggerBrand}
               triggerLoading={triggerLoading}
+              triggerStatusHint={triggerStatusHint}
               descriptionId={descriptionId}
               tuning={activeTuning}
               emblemStyle={effortEmblemStyle}
@@ -927,7 +940,7 @@ export function ModelSelectionPanel({
           )
         }
 
-        return (
+        const pillButton = (
           <button
             ref={triggerRef}
             type="button"
@@ -942,10 +955,15 @@ export function ModelSelectionPanel({
             {triggerLoading && <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />}
             {triggerBrand && <ToolBrandIcon brand={triggerBrand} size={14} className="acp-unified-trigger-icon" />}
             <span className="acp-unified-pill-text">{triggerLabel}</span>
+            {triggerStatusHint && <span className="acp-pill-status-dot" aria-hidden="true" />}
             <span id={descriptionId} className="sr-only">{triggerDescription}</span>
             <ChevronDown size={11} className="opacity-60" aria-hidden="true" />
           </button>
         )
+
+        return triggerStatusHint && !open
+          ? <Tooltip label={triggerStatusHint} side="top" align="right" wrap>{pillButton}</Tooltip>
+          : pillButton
       }}
     >
       {(close) => {

@@ -25,6 +25,13 @@
 .acp-unified-picker-pill:disabled { color: var(--my-txt-disabled); cursor: default; opacity: .62; }
 .acp-unified-trigger-icon { flex-shrink: 0; }
 .acp-unified-pill-text { max-width: 148px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acp-pill-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-txt-warning-primary);
+  flex-shrink: 0;
+}
 
 .my-root .my-menu:has(> .acp-unified-picker-panel) {
   padding: 0;
