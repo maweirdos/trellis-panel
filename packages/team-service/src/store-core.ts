@@ -12,7 +12,7 @@ import {
   type TeamCommandReply, type TeamVisibility, type TeamPage, TEAM_MAX_PAGE_ITEM_BYTES
 } from '../../../src/shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
-import { fileDigest, withStagedFile } from './files'
+import { fileDigest, withStagedFile, writeExclusiveFile } from './files'
 import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL } from './store-schema'
 import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
 import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
@@ -355,7 +355,7 @@ export class TeamStoreCore {
       if (!stale) throw new TeamServiceError('STORE_LOCKED', 'Another service instance owns this data directory', 503)
       renameSync(this.lockPath, join(this.directory, `service.stale-${randomUUID()}.lock`))
     }
-    writeFileSync(this.lockPath, JSON.stringify({ pid: process.pid, lockId: this.lockId, createdAt: now() }), { flag: 'wx', mode: 0o600 })
+    writeExclusiveFile(this.lockPath, JSON.stringify({ pid: process.pid, lockId: this.lockId, createdAt: now() }))
   }
   private releaseLock(): void {
     if (!existsSync(this.lockPath)) return

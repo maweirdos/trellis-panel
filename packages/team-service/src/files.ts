@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, fsyncSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { TeamServiceError } from './errors'
 
-/** Publish only a fully flushed file. A failed exclusive open never owns the path. */
-export function withStagedFile(path: string, data: string | Buffer, publish: () => void): void {
+/** Keep the file only after writing and flushing it. A failed exclusive open never owns the path. */
+export function writeExclusiveFile(path: string, data: string | Buffer): void {
   const descriptor = openSync(path, 'wx', 0o600)
   try {
     try {
@@ -12,6 +12,15 @@ export function withStagedFile(path: string, data: string | Buffer, publish: () 
     } finally {
       closeSync(descriptor)
     }
+  } catch (error) {
+    rmSync(path, { force: true })
+    throw error
+  }
+}
+
+export function withStagedFile(path: string, data: string | Buffer, publish: () => void): void {
+  writeExclusiveFile(path, data)
+  try {
     publish()
   } finally {
     rmSync(path, { force: true })
