@@ -15,3 +15,6 @@ resources/collaboration/** text eol=lf
 resources/brand/*.svg text eol=lf
 src/renderer/public/favicon.svg text eol=lf
 packages/team-web/public/favicon.svg text eol=lf
+# Web notices are copied verbatim; dependency-notices.json hashes the original bytes.
+packages/team-web/licenses/** -text -whitespace
+packages/team-web/THIRD-PARTY-LICENSES.txt -text -whitespace

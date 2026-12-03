@@ -1,5 +1,6 @@
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import manifest from './package.json' with { type: 'json' }
 import { resolve } from 'node:path'
 import tailwindcss from 'tailwindcss'
 import autoprefixer from 'autoprefixer'
@@ -42,7 +43,7 @@ const scopedCrux: PostcssPlugin = {
 
 export default defineConfig({
   plugins: [browserBoundary, react()],
-  resolve: { alias: { '@shared': resolve(root, 'src/shared') }, dedupe: ['react', 'react-dom', 'zod', 'zustand', 'clsx'] },
+  resolve: { alias: { '@': resolve(root, 'src/renderer/src'), '@shared': resolve(root, 'src/shared') }, dedupe: Object.keys(manifest.dependencies) },
   css: { postcss: { plugins: [tailwindcss({ ...rendererTailwind, content: [resolve(root, 'src/renderer/src/**/*.{ts,tsx}'), resolve(import.meta.dirname, 'src/**/*.{ts,tsx}')]}), autoprefixer(), scopedCrux] } },
   server: {
     port: 5442, strictPort: true,

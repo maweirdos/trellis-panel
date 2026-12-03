@@ -5,7 +5,7 @@
     "strict": true, "skipLibCheck": true, "noEmit": true,
     "allowImportingTsExtensions": true, "esModuleInterop": true,
     "types": ["vite/client", "node"],
-    "baseUrl": ".", "paths": { "@shared/*": ["../../src/shared/*"] }
+    "baseUrl": ".", "paths": { "@/*": ["../../src/renderer/src/*"], "@shared/*": ["../../src/shared/*"] }
   },
-  "include": ["src", "vite.config.ts", "../../src/shared/team-platform.ts"]
+  "include": ["src", "vite.config.ts", "../../src/renderer/src/vite-env.d.ts"]
 }

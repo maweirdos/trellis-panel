@@ -1,8 +1,11 @@
 # Build context contains only the independent team packages and their sources.
 **
 !Dockerfile
+!LICENSE
 !package.json
 !tailwind.config.js
+!scripts/
+!scripts/typecheck-team-package.mjs
 !packages/
 !packages/team-service/
 !packages/team-service/**
@@ -19,6 +22,17 @@
 !resources/brand/**
 !resources/collaboration/
 !resources/collaboration/**
+!resources/licenses/
+!resources/licenses/fonts/
+!resources/licenses/fonts/**
+!resources/licenses/tool-brands/
+!resources/licenses/tool-brands/**
+!resources/licenses/integrations/
+!resources/licenses/integrations/LICENSE.*
+!resources/licenses/integrations/provenance.json
+!resources/licenses/integrations/README.md
+!resources/licenses/T3-Code-MIT.txt
+!resources/licenses/oil-git.txt
 
 **/node_modules
 **/dist

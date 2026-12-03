@@ -7,7 +7,7 @@
   "engines": { "node": ">=24.12.0" },
   "scripts": {
     "build": "node build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node ../../scripts/typecheck-team-package.mjs",
     "start": "node dist/cli.mjs",
     "backup": "node dist/backup.mjs",
     "licenses": "node scripts/licenses.mjs"

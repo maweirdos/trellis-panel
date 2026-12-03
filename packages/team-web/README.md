@@ -13,15 +13,12 @@ Use Node24.12+ in the repository. From this package:
 npm ci --ignore-scripts
 npm run typecheck
 npm run build
-npm run licenses
 ```
 
-The source imports the repository's existing `src/shared/team-platform.ts` and
-`src/renderer/src/my/my-tokens.css`. There is no copied contract or second palette.
-Exact versions, integrity hashes and notices are retained by the package lock and
-license output. No dependency was added to the Electron/root package. Lint is not
-configured. Validate connected behavior against the built sibling team-service
-using an explicitly configured isolated account.
+The Web app imports the shared collaboration UI, design tokens and team contracts
+from the repository. Install dependencies in this package. Its lockfile supplies
+the versions used to type-check and build those sources. The build writes the
+dependency manifest, original notices and asset licenses into `dist/`.
 
 ## Serve in production
 

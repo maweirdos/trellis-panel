@@ -33,7 +33,9 @@ export async function createTeamService(input: TeamServiceConfigInput): Promise<
     reply.header('Referrer-Policy', 'no-referrer').header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
   })
-  const reserved = (path: string): boolean => ['/api', '/auth', '/assets'].some((prefix) => path === prefix || path.startsWith(prefix + '/'))
+  const webFiles = ['LICENSE.txt', 'THIRD-PARTY-LICENSES.txt', 'dependency-notices.json', 'favicon.svg']
+  const reserved = (path: string): boolean => webFiles.some(name => path === '/' + name) ||
+    ['/api', '/auth', '/assets', '/licenses'].some(prefix => path === prefix || path.startsWith(prefix + '/'))
   app.setNotFoundHandler(async (request, reply) => {
     const path = request.url.split('?', 1)[0]
     if (config.webDir && request.method === 'GET' && !reserved(path)) return reply.type('text/html').sendFile('index.html', config.webDir)
@@ -66,6 +68,11 @@ export async function createTeamService(input: TeamServiceConfigInput): Promise<
     if (config.webDir) {
       if (!existsSync(join(config.webDir, 'index.html'))) throw new TeamServiceError('INVALID_CONFIG', 'TEAM_WEB_DIR must contain a built index.html')
       await app.register(serveStatic, { root: join(config.webDir, 'assets'), prefix: '/assets/', wildcard: true, decorateReply: true, dotfiles: 'deny', index: false })
+      const webDir = config.webDir
+      if (existsSync(join(webDir, 'licenses'))) {
+        await app.register(serveStatic, { root: join(webDir, 'licenses'), prefix: '/licenses/', decorateReply: false, dotfiles: 'deny', index: false })
+      }
+      for (const name of webFiles) app.get('/' + name, async (_request, reply) => reply.sendFile(name, webDir))
       app.get('/', async (_request, reply) => reply.type('text/html').sendFile('index.html', config.webDir))
     } else app.get('/', async () => ({ ok: true, value: { service: 'trellis-team', web: 'not-configured' } }))
     app.addHook('onClose', async () => { await store.close() })
