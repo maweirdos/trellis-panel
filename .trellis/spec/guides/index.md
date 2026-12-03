@@ -135,7 +135,7 @@ IPC Layer (preload scripts, contextBridge)
 Main Process (Electron main, handlers)
         |
         v
-Database Layer (SQLite, ORM like Drizzle/Prisma)
+Domain storage (node:sqlite in the owning process or worker)
 ```
 
 Each boundary is a potential source of bugs due to:

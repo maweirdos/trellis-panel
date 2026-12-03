@@ -1,6 +1,8 @@
-# Electron Development Guidelines
+# Crux Development Guidelines
 
-Universal development guidelines extracted from production Electron projects.
+Install the desktop app's dependencies from the repository root with `npm install`. Keep lifecycle scripts enabled so `postinstall` checks ACP and prepares the Pi tools. See the [desktop quick start](../../README.md#快速开始).
+
+The desktop app, `packages/team-service` and `packages/team-web` each have a separate `package-lock.json`. For local team development use Node.js 24.12.0 or newer and run `npm run team:local` from the root. The launcher installs missing dependencies and builds each team package in its own directory. See [local team collaboration](../../docs/team-collaboration.md#start-the-service).
 
 ## Structure
 
@@ -20,7 +22,7 @@ React + TypeScript frontend development patterns:
 
 ### [Backend](./backend/index.md)
 
-Electron main process development patterns:
+Electron main process, local daemon and Node team service:
 
 - [Directory Structure](./backend/directory-structure.md)
 - [API Module](./backend/api-module.md)
@@ -42,7 +44,6 @@ Cross-cutting concerns:
 - [Code Quality](./shared/code-quality.md)
 - [Git Conventions](./shared/git-conventions.md)
 - [Timestamp Handling](./shared/timestamp.md)
-- [pnpm + Electron Setup](./shared/pnpm-electron-setup.md)
 
 ### [Guides](./guides/index.md)
 
@@ -58,7 +59,7 @@ Development thinking guides:
 
 ### [Big Questions / Pitfalls](./big-question/index.md)
 
-Common issues and solutions:
+Packaging and runtime case studies. For the desktop app's worker build and unpack paths, use the [backend directory guide](./backend/directory-structure.md).
 
 - [Native Module Packaging](./big-question/native-module-packaging.md)
 - [Native Module Complex Dependencies](./big-question/native-module-complex-deps.md)
@@ -73,16 +74,5 @@ Common issues and solutions:
 
 ## Tech Stack
 
-- **Frontend**: React 18, TypeScript, TanStack Query, Tailwind CSS
-- **Backend**: Electron (Main Process), better-sqlite3, TypeScript
-- **IPC**: Type-safe contextBridge pattern
-- **Build**: Vite, electron-builder
-
-## Usage
-
-These guidelines can be used as:
-
-1. **New Project Template** - Copy the entire structure for new Electron projects
-2. **Reference Documentation** - Consult specific guides when implementing features
-3. **Code Review Checklist** - Verify implementations against established patterns
-4. **Onboarding Material** - Help new developers understand project conventions
+- The desktop renderer uses React 18, TypeScript, Zustand and Tailwind CSS. Preload exposes the desktop IPC bridge. Desktop builds use electron-vite and packaging uses electron-builder. See the [desktop package](../../package.json).
+- The desktop, daemon and team service access SQLite through `node:sqlite`. The Python observation hook uses the standard library's `sqlite3` to write to an existing project observation database. See [database ownership and transactions](./backend/database.md).

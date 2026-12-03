@@ -4,7 +4,7 @@ Runtime provider/model changes must also follow [Provider source fidelity](./acp
 Native Pi SDK changes also follow [Native Pi execution](./pi-runtime.md).
 ZCode setup and startup changes also follow [Managed ZCode startup](./zcode-managed-startup.md).
 
-> **Tech Stack**: Electron Main Process + Drizzle ORM + SQLite (better-sqlite3)
+Desktop IPC runs in Electron. The local daemon and the independent Fastify team service have their own entry points and data directories. SQLite connections use the Node runtime's built-in `node:sqlite` API. The Python observation hook opens the existing observations database with `sqlite3`.
 
 ## Related Guidelines
 
@@ -19,10 +19,11 @@ ZCode setup and startup changes also follow [Managed ZCode startup](./zcode-mana
 | File                                               | Description                                       | When to Read                       |
 | -------------------------------------------------- | ------------------------------------------------- | ---------------------------------- |
 | [directory-structure.md](./directory-structure.md) | Project structure and domain organization         | Starting a new feature             |
-| [api-module.md](./api-module.md)                   | API module pattern (types, procedures, lib)       | Creating/modifying service modules |
+| [api-module.md](./api-module.md)                   | Desktop IPC and team HTTP request paths           | Creating or modifying an endpoint |
 | [api-patterns.md](./api-patterns.md)               | Common patterns for API calls and data operations | Implementing CRUD, pagination      |
 | [error-handling.md](./error-handling.md)           | Error handling strategies in procedures           | Handling errors in transactions    |
-| [database.md](./database.md)                       | Drizzle ORM, schema, migrations                   | Database operations                |
+| [database.md](./database.md)                       | SQLite owners, journal modes, transactions and the observation hook | Database operations |
+| [DB schema change guide](../guides/db-schema-change-guide.md) | Fresh schema, upgrade paths, version checks and local verification | Changing a table, index or stored format |
 | [environment.md](./environment.md)                 | Dev/prod isolation, userData separation           | Setting up environment, debugging  |
 | [window-appearance.md](./window-appearance.md)     | Ordinary native frame/theme decoration, resize preservation | Changing main-window chrome or theme updates |
 | [window-navigation.md](./window-navigation.md) | Trusted app documents, external links, redirects and popup routing | Adding windows or link navigation |
@@ -79,11 +80,10 @@ For development restart, bounded native shutdown and Windows installer handoff, 
 | ----------------------------- | -------------------------------------------------- |
 | Project structure             | [directory-structure.md](./directory-structure.md) |
 | Domain module pattern         | [api-module.md](./api-module.md)                   |
-| Write types.ts                | [api-module.md](./api-module.md)                   |
-| Write procedure               | [api-module.md](./api-module.md)                   |
-| Write lib/ helpers            | [api-module.md](./api-module.md)                   |
+| Desktop IPC registration      | [ipc-conventions.md](./ipc-conventions.md)         |
+| Team HTTP route and worker    | [api-module.md](./api-module.md)                   |
 | Common patterns               | [api-patterns.md](./api-patterns.md)               |
-| Anti-patterns                 | [api-patterns.md](./api-patterns.md)               |
+| Reconcile uncertain writes    | [api-patterns.md](./api-patterns.md)               |
 | Pagination (cursor vs offset) | [pagination.md](./pagination.md)                   |
 
 ### Type Safety
@@ -95,22 +95,20 @@ For development restart, bounded native shutdown and Windows installer handoff, 
 | Zod-first types      | [type-safety.md](./type-safety.md) |
 | Zod error handling   | [type-safety.md](./type-safety.md) |
 
-### Database (Drizzle + SQLite)
+### SQLite
 
 | Task                 | File                         |
 | -------------------- | ---------------------------- |
-| Setup Drizzle client | [database.md](./database.md) |
-| Define schema        | [database.md](./database.md) |
-| Timestamp precision  | [database.md](./database.md) |
-| Batch queries        | [database.md](./database.md) |
-| Database migrations  | [database.md](./database.md) |
+| Find the connection owner and journal mode | [database.md](./database.md) |
+| Change the schema and upgrade existing files | [DB schema change guide](../guides/db-schema-change-guide.md) |
+| Add a parameterized write or transaction | [database.md](./database.md) |
 
 ### Error Handling
 
 | Task                    | File                                     |
 | ----------------------- | ---------------------------------------- |
 | Error categories        | [error-handling.md](./error-handling.md) |
-| Transaction errors      | [error-handling.md](./error-handling.md) |
+| Transaction errors      | [database.md](./database.md)             |
 | Input validation errors | [error-handling.md](./error-handling.md) |
 
 ### Configuration & Logging
@@ -136,19 +134,16 @@ For development restart, bounded native shutdown and Windows installer handoff, 
 
 | Rule                                                           | Reference                                      |
 | -------------------------------------------------------------- | ---------------------------------------------- |
-| **Isolate dev/prod userData directories**                      | [environment.md](./environment.md)             |
-| **Import env-setup first** (before electron-store)             | [environment.md](./environment.md)             |
+| **Resolve role-specific Electron session directories at bootstrap** | [Desktop bootstrap](../../../src/main/bootstrap.ts) |
 | **Main process: use relative paths** for `src/shared/` imports | [quality.md](./quality.md)                     |
 | **Renderer: use `@shared` alias** for shared types             | [quality.md](./quality.md)                     |
 | **Service modules follow domain layout**                       | [api-module.md](./api-module.md)               |
-| **IPC handlers are thin wrappers** calling procedures          | [api-module.md](./api-module.md)               |
-| **Transaction helpers must throw**, not silent return          | [error-handling.md](./error-handling.md)       |
-| **Data integrity errors must throw** in transactions           | [error-handling.md](./error-handling.md)       |
-| **All types from Zod schemas**                                 | [type-safety.md](./type-safety.md)             |
+| **Register desktop IPC through the shared channel registry**   | [ipc-conventions.md](./ipc-conventions.md)     |
+| **Propagate write errors to the transaction owner for rollback** | [database.md](./database.md)                 |
+| **Validate requests at the service boundary**                  | [api-module.md](./api-module.md)               |
 | **No non-null assertions `!`**                                 | [type-safety.md](./type-safety.md)             |
 | **Use cursor pagination** for user-facing lists                | [pagination.md](./pagination.md)               |
-| **Use `timestamp_ms` mode** for millisecond precision          | [database.md](./database.md)                   |
-| **Use `logger.scope()`** for module loggers                    | [logging.md](./logging.md)                     |
+| **Keep timestamp encoding consistent with the store and its readers** | [database.md](./database.md)            |
 | **Check permissions before use** on macOS                      | [macos-permissions.md](./macos-permissions.md) |
 | **Use direct text insertion** instead of clipboard             | [text-input.md](./text-input.md)               |
 
@@ -158,12 +153,8 @@ For development restart, bounded native shutdown and Windows installer handoff, 
 
 | Feature            | Typical Location                   |
 | ------------------ | ---------------------------------- |
-| Drizzle Client     | `src/main/db/client.ts`            |
-| Schema Definition  | `src/main/db/schema.ts`            |
-| IPC Channels       | `src/shared/constants/channels.ts` |
-| Shared Types (Zod) | `src/shared/types/`                |
-| Service Module     | `src/main/services/{domain}/`      |
-
----
-
-**Language**: All documentation must be written in **English**.
+| Project observation and base control tables | [Observation store](../../../src/main/services/observability/store-core.ts) |
+| Daemon conversation database | [Conversation database](../../../src/main/services/conversation/persistence/database.ts) |
+| Team service schema | [Team schema](../../../packages/team-service/src/store-schema.ts) |
+| IPC channels | [Channel registry](../../../src/shared/ipc-channels.ts) |
+| Shared contracts | [src/shared](../../../src/shared/) |

@@ -1,6 +1,6 @@
 # Shared Development Guidelines
 
-> These guidelines apply to all Electron applications using this architecture.
+Install or update dependencies in the package that imports them. The [desktop app](../../../README.md#快速开始), [team service](../../../packages/team-service/README.md#runtime-and-build) and [team Web client](../../../packages/team-web/README.md#develop-and-build) each use their own npm manifest and lockfile. Keep the root `postinstall` enabled for desktop dependencies.
 
 ---
 
@@ -16,7 +16,7 @@
 | [crux-collaboration.md](./crux-collaboration.md) | Local/shared workspaces, accounts, space ACL, task/version invariants, scoped commands and business icons | Team collaboration |
 | [creations.md](./creations.md) | Fixed HTML revisions, webpage opinions, task adoption and bounded AI/native materials | Personal/team creation and handoff |
 | [design-workspace.md](./design-workspace.md) | Pi design generation, private canvas identity, DOM selection, candidates, export and public playback | Design conversations / canvas / library |
-| [pnpm-electron-setup.md](./pnpm-electron-setup.md) | pnpm + Electron project setup     | Project initialization |
+| [Local team collaboration](../../../docs/team-collaboration.md#start-the-service) | Build both team packages and start the local service | Running the desktop with team accounts |
 
 ---
 
@@ -39,7 +39,7 @@
 | No non-null assertions (`!`)         | [code-quality.md](./code-quality.md)       |
 | Use explicit type annotations        | [typescript.md](./typescript.md)           |
 | Chinese commit descriptions and bodies; Conventional Commit format | [git-conventions.md](./git-conventions.md) |
-| Use Unix milliseconds for timestamps | [timestamp.md](./timestamp.md)             |
+| Preserve the unit and encoding declared by the owning storage and wire contract | [Database](../backend/database.md) |
 
 ---
 
@@ -60,7 +60,3 @@
 - [ ] Error handling is proper
 - [ ] Naming follows conventions
 - [ ] No duplicate code
-
----
-
-**Language**: All documentation must be written in **English**.
