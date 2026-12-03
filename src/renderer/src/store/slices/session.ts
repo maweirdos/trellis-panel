@@ -83,19 +83,11 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       void get().loadTodos()
     },
 
-    bootstrap: async () => {
+    bootstrap: async (preloadStartupConversation) => {
       const initialNavigation = get().navigationRevision
       const initialPage = get().page
       const auxiliaryMode = get().capsuleMode || get().quickTodoMode
-      // 主窗口进入 bootstrap 时即与 getSettings 并行预取默认 Work 对话根与工作台分包，
-      // 消除首屏落在 chat 或点击「对话」时的串行等待与 Suspense 二次重挂。
-      const workRootWarmup = auxiliaryMode
-        ? Promise.resolve(undefined)
-        : import('../../pages/Chat').then(m => m.preloadWorkConversationRoot()).catch(() => undefined)
-      const workbenchWarmup = auxiliaryMode
-        ? Promise.resolve(undefined)
-        : import('../../conversation-workbench/ConversationWorkbench').catch(() => undefined)
-      if (!auxiliaryMode) void import('../../pages/AcpConsole').catch(() => undefined)
+      const conversationReady = auxiliaryMode ? undefined : preloadStartupConversation()
 
       const settings = normalizeSettings(await api.getSettings())
       set({ settings, starting: false })
@@ -139,7 +131,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
         }
       }
       if (get().page === 'chat') {
-        await Promise.all([workRootWarmup, workbenchWarmup])
+        await conversationReady
       }
       set({ bootstrapped: true })
     },

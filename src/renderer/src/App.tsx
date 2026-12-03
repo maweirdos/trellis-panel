@@ -26,6 +26,13 @@ import { Modal } from './my/ui'
 import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
 
+async function preloadStartupConversation(): Promise<void> {
+  const workRoot = import('./pages/Chat').then(m => m.preloadWorkConversationRoot()).catch(() => undefined)
+  const workbench = import('./conversation-workbench/ConversationWorkbench').catch(() => undefined)
+  void import('./pages/AcpConsole').catch(() => undefined)
+  await Promise.all([workRoot, workbench])
+}
+
 function PageLoading(): JSX.Element {
   return (
     <div className="flex h-full w-full items-center justify-center text-my-tertiary" role="status" aria-label="正在载入">
@@ -233,7 +240,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     let current = true
-    if (hasIpc && !docMode) void bootstrap().catch(error => { if (current) setBootstrapFailure({ error }) })
+    if (hasIpc && !docMode) void bootstrap(preloadStartupConversation).catch(error => { if (current) setBootstrapFailure({ error }) })
     return () => { current = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

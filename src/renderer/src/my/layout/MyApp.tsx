@@ -12,6 +12,7 @@ import { rememberVisit } from '../personal-history'
 import { loadStartupNavigationLocation, saveNavigationLocation } from '../navigation-preferences'
 import { activeModule, getPageNavigation, hasContextNavigation, isSettingsRoute, projectRootKey } from '../navigation'
 import { LegacyContextSidebar, WorkspaceSidebar } from './WorkspaceSidebar'
+import { ModuleLinks } from './ModuleLinks'
 import { SettingsWorkspace, type SettingsRoutePage } from './SettingsWorkspace'
 import { CommandPalette } from '../CommandPalette'
 import { Button, Modal } from '../ui'
@@ -45,6 +46,7 @@ import {
   MachinesPage,
   markPageResolved,
   PersonalTasksPage,
+  preloadPage,
   scheduleCorePagePreload,
   StudioPage,
   TaskDetail,
@@ -65,10 +67,12 @@ function rememberModulePage(page: Page): void {
   if (current.modulePages[module] !== page) useMy.setState({ modulePages: { ...current.modulePages, [module]: page } })
 }
 
+const knowledgeNavigation = <ModuleLinks domain="knowledge" onPersonalIntent={() => preloadPage('creations')} />
+
 /** 保留功能、按外壳规范重绘的页面：框架提供顶栏，页面内部只输出内容 */
 const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
-  knowledge: <KnowledgePage />,
-  spec: <SpecPage />,
+  knowledge: <KnowledgePage navigation={knowledgeNavigation} />,
+  spec: <SpecPage navigation={knowledgeNavigation} />,
   archive: <ArchivePage />,
   inbox: <InboxPage />,
   channels: <ChannelsPage />,

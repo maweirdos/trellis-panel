@@ -1,5 +1,4 @@
 import { rememberVisit } from '../my/personal-history'
-import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PageContent } from '../my/layout/PageLayout'
 import {
@@ -82,7 +81,7 @@ interface SpecDraft {
 const specDrafts = new Map<string, SpecDraft>()
 const draftKey = (root: string, path: string): string => JSON.stringify([projectRootKey(root), path])
 
-export function SpecPage(): JSX.Element {
+export function SpecPage({ navigation }: { navigation: JSX.Element }): JSX.Element {
   const sidebarStyle = useSidebarWidthStyle()
   const sidebarCollapsed = useMy((state) => state.sidebarCollapsed)
   const snapshot = useApp((s) => s.snapshot)
@@ -348,7 +347,7 @@ export function SpecPage(): JSX.Element {
       <ContextRegion collapsed={sidebarCollapsed}><div style={sidebarStyle} className="my-context-sidebar flex shrink-0 flex-col border-r border-my-line">
         <SidebarResizeHandle />
         <header className="flex h-my-header shrink-0 items-center px-4"><h1 className="my-sidebar-heading flex-1 truncate font-medium text-my-primary">知识</h1></header>
-        <ModuleLinks domain="knowledge" />
+        {navigation}
       </div></ContextRegion>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">
         <div className="my-page-toolbar-row"><h1 className="text-my-md font-medium text-my-primary">规范</h1></div>

@@ -1,5 +1,4 @@
 import { rememberVisit } from '../my/personal-history'
-import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { PageContent, PageSection } from '../my/layout/PageLayout'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { PageLoading } from '../my/layout/PageLoading'
@@ -98,7 +97,7 @@ const LIB_CHIP: Record<KbLibrary, string> = {
 
 const CreationWorkspace = lazy(() => import('../creations/CreationWorkspace').then((module) => ({ default: module.CreationWorkspace })))
 
-export function KnowledgePage(): JSX.Element {
+export function KnowledgePage({ navigation }: { navigation: JSX.Element }): JSX.Element {
   const sidebarStyle = useSidebarWidthStyle()
   const sidebarCollapsed = useMy((state) => state.sidebarCollapsed)
   const hasProject = useApp((state) => Boolean(state.snapshot?.meta.root))
@@ -110,14 +109,14 @@ export function KnowledgePage(): JSX.Element {
     if (knowledgeView === 'personal') setPersonalMounted(true)
   }, [knowledgeView])
   if (hasProject && (knowledgeView === 'company' || knowledgeView === 'project')) {
-    return <KnowledgePageContent />
+    return <KnowledgePageContent navigation={navigation} />
   }
   const showingPersonal = knowledgeView === 'personal'
   return <div className="flex h-full min-h-0 min-w-0 flex-row bg-my-surface-1">
     <ContextRegion collapsed={sidebarCollapsed}><div id="knowledge-browser" style={sidebarStyle} className="my-context-sidebar flex shrink-0 flex-col border-r border-my-line">
       <SidebarResizeHandle />
       <header className="flex h-my-header shrink-0 items-center px-4"><h1 className="my-sidebar-heading flex-1 truncate font-medium text-my-primary">资料空间</h1></header>
-      <ModuleLinks domain="knowledge" />
+      {navigation}
     </div></ContextRegion>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">
       {personalMounted && (
@@ -150,7 +149,7 @@ export function KnowledgePage(): JSX.Element {
   </div>
 }
 
-function KnowledgePageContent(): JSX.Element {
+function KnowledgePageContent({ navigation }: { navigation: JSX.Element }): JSX.Element {
   const sidebarStyle = useSidebarWidthStyle()
   const sidebarCollapsed = useMy((state) => state.sidebarCollapsed)
   const snapshot = useApp((s) => s.snapshot)
@@ -759,7 +758,7 @@ function KnowledgePageContent(): JSX.Element {
         <header className="flex h-my-header shrink-0 items-center px-4">
           <h1 className="my-sidebar-heading flex-1 truncate font-medium text-my-primary">资料空间</h1>
         </header>
-        <ModuleLinks domain="knowledge" />
+        {navigation}
 
       </div></ContextRegion>
 
