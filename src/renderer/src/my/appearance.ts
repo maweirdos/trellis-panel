@@ -40,19 +40,25 @@ export function normalizeUiFontSize(value: unknown): UiFontSize {
   return value === 'small' || value === 'large' ? value : 'standard'
 }
 
+export function readStoredUiFontSize(): UiFontSize | undefined {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(UI_PREFERENCES_KEY) ?? '{}')
+    const value = stored && typeof stored === 'object' && 'fontSize' in stored ? stored.fontSize : undefined
+    return value === 'small' || value === 'standard' || value === 'large' ? value : undefined
+  } catch { return undefined }
+}
+
+export function readWindowTheme(): 'light' | 'dark' | 'system' {
+  const value = new URLSearchParams(window.location.search).get('theme')
+  return value === 'light' || value === 'system' ? value : 'dark'
+}
+
 /** Missing/unreadable legacy storage cannot overwrite an existing native snapshot
  * with a guessed default. Only an observed value or an explicit choice is sent. */
 export function syncNativeUiFontSize(bridge: Pick<BootstrapApi, 'appearance'> | undefined, selected?: UiFontSize): void {
   if (!bridge?.appearance) return
-  let fontSize = selected
-  if (fontSize === undefined) {
-    try {
-      const stored: unknown = JSON.parse(localStorage.getItem(UI_PREFERENCES_KEY) ?? '{}')
-      const value = stored && typeof stored === 'object' && 'fontSize' in stored ? stored.fontSize : undefined
-      if (value !== 'small' && value !== 'standard' && value !== 'large') return
-      fontSize = value
-    } catch { return }
-  }
+  const fontSize = selected ?? readStoredUiFontSize()
+  if (!fontSize) return
   void bridge.appearance({ fontSize }).then(result => {
     if (!result.ok) console.warn('维护窗口的界面密度快照未能保存。')
   }).catch(() => { console.warn('维护窗口的界面密度快照暂不可用。') })

@@ -6,7 +6,7 @@ import type { DaemonQuitApi, DaemonQuitState } from '../../../shared/daemon-quit
 import { api, hasIpc } from '../api'
 import { Button, Checkbox } from '../my/ui'
 import { BrandMark } from '../my/BrandMark'
-import { normalizeUiFontSize, UI_PREFERENCES_KEY, type UiFontSize } from '../my/appearance'
+import { normalizeUiFontSize, readStoredUiFontSize, readWindowTheme, UI_PREFERENCES_KEY, type UiFontSize } from '../my/appearance'
 import './quit.css'
 
 export function DaemonQuitDialog(): JSX.Element {
@@ -17,23 +17,9 @@ export function DaemonQuitDialog(): JSX.Element {
   const [busy, setBusy] = useState(false)
 
   // 1. 同步主题与界面密度偏好
-  const [windowTheme, setWindowTheme] = useState<'light' | 'dark' | 'system'>(() => {
-    const value = new URLSearchParams(window.location.search).get('theme')
-    return value === 'light' || value === 'system' ? value : 'dark'
-  })
+  const [windowTheme, setWindowTheme] = useState(readWindowTheme)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
-  const [fontSize, setFontSize] = useState<UiFontSize>(() => {
-    try {
-      const raw = localStorage.getItem(UI_PREFERENCES_KEY)
-      if (!raw) return 'standard'
-      const parsed: unknown = JSON.parse(raw)
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'fontSize' in parsed
-        ? normalizeUiFontSize((parsed as { fontSize: unknown }).fontSize)
-        : 'standard'
-    } catch {
-      return 'standard'
-    }
-  })
+  const [fontSize, setFontSize] = useState<UiFontSize>(() => readStoredUiFontSize() ?? 'standard')
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')

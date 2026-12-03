@@ -1,6 +1,8 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { BootstrapGate } from './daemon/BootstrapGate'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { readWindowTheme } from './my/appearance'
 import './my/my.css'
 import './styles.css'
 import { installScrollEdgeFades } from './my/scroll-edge-fade'
@@ -24,9 +26,19 @@ const DaemonQuitDialog = React.lazy(() => import('./daemon/QuitDialog').then(m =
 const DaemonLifecycleDialog = React.lazy(() => import('./daemon/LifecycleDialog').then(m => ({ default: m.DaemonLifecycleDialog })))
 const mode = new URLSearchParams(window.location.search).get('mode')
 const auxiliary = mode === 'doc' || mode === 'capsule' || mode === 'quicktodo'
+if (auxiliary) {
+  const theme = readWindowTheme()
+  document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+}
 
-createRoot(rootEl).render(
-  <React.StrictMode>
-    {mode === 'daemon-lifecycle' ? <React.Suspense fallback={null}><DaemonLifecycleDialog /></React.Suspense> : mode === 'daemon-quit' ? <React.Suspense fallback={null}><DaemonQuitDialog /></React.Suspense> : auxiliary ? <React.Suspense fallback={null}><App auxiliary /></React.Suspense> : <BootstrapGate preloadApp={preloadApp}><App /></BootstrapGate>}
-  </React.StrictMode>
-)
+function WindowRoot(): JSX.Element {
+  if (mode === 'daemon-lifecycle' || mode === 'daemon-quit') {
+    return <React.Suspense fallback={null}>
+      {mode === 'daemon-lifecycle' ? <DaemonLifecycleDialog /> : <DaemonQuitDialog />}
+    </React.Suspense>
+  }
+  if (auxiliary) return <ErrorBoundary compact><React.Suspense fallback={null}><App /></React.Suspense></ErrorBoundary>
+  return <BootstrapGate preloadApp={preloadApp}><App /></BootstrapGate>
+}
+
+createRoot(rootEl).render(<React.StrictMode><WindowRoot /></React.StrictMode>)
