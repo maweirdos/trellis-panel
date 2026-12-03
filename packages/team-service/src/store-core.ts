@@ -59,6 +59,11 @@ import { TeamJiraOAuthRelay } from './integrations/jira-oauth-relay'
 type Row = Record<string, SQLOutputValue>
 const actorSchema = z.object({ kind: z.enum(['session', 'device']), credentialHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
 const actorInputSchema = z.object({ actor: actorSchema }).passthrough()
+const cursorIdentitySchema = z.object({ instance: z.string(), epoch: z.string(), actor: z.string(), authorization: z.string() })
+const listCursorSchema = cursorIdentitySchema.extend({ scope: z.string(), after: z.string().max(512) }).strict()
+const eventCursorSchema = cursorIdentitySchema.extend({ projectId: z.string().nullable(), after: z.number().int().min(0).safe() }).strict()
+type CursorIdentity = z.infer<typeof cursorIdentitySchema>
+type CursorPosition = Pick<z.infer<typeof listCursorSchema>, 'scope' | 'after'> | Pick<z.infer<typeof eventCursorSchema>, 'projectId' | 'after'>
 const rolesSchema = z.array(z.string().min(1).max(50)).min(1).max(10)
 const now = (): number => Date.now()
 const digest = (input: string | Buffer): string => createHash('sha256').update(input).digest('hex')
@@ -504,21 +509,35 @@ export class TeamStoreCore {
     if (state === 'revoked') return { ...base, online: false, status: 'revoked', projectId, ownerId }
     throw new TeamServiceError('CORRUPT_STORE', 'Unknown device state', 503)
   }
-  private cursor(actor: StorePrincipal, projectId: string | undefined, after: number): string {
-    const payload = Buffer.from(JSON.stringify({ instance: this.meta('instanceId'), epoch: this.meta('epoch'), actor: `${actor.person.userId}:${actor.deviceId ?? 'browser'}`, projectId: projectId ?? null, authorization: this.meta('authorizationRevision'), after })).toString('base64url')
-    return payload + '.' + createHmac('sha256', this.meta('cursorSecret')).update(payload).digest('base64url')
+  private cursorIdentity(principal: StorePrincipal): CursorIdentity {
+    return {
+      instance: this.meta('instanceId'), epoch: this.meta('epoch'),
+      actor: `${principal.person.userId}:${principal.deviceId ?? 'browser'}`, authorization: this.meta('authorizationRevision')
+    }
   }
-  private listCursor(principal: StorePrincipal, scope: string, after: string): string {
-    const payload = Buffer.from(JSON.stringify({ instance: this.meta('instanceId'), epoch: this.meta('epoch'), actor: `${principal.person.userId}:${principal.deviceId ?? 'browser'}`, scope, authorization: this.meta('authorizationRevision'), after })).toString('base64url')
-    return payload + '.' + createHmac('sha256', this.meta('cursorSecret')).update(payload).digest('base64url')
+  private cursorSignature(payload: string): string {
+    return createHmac('sha256', this.meta('cursorSecret')).update(payload).digest('base64url')
+  }
+  private issueCursor(principal: StorePrincipal, position: CursorPosition): string {
+    const { authorization, ...identity } = this.cursorIdentity(principal)
+    const { after, ...target } = position
+    // The field order is part of the signed bytes returned to existing clients.
+    const payload = Buffer.from(JSON.stringify({ ...identity, ...target, authorization, after })).toString('base64url')
+    return payload + '.' + this.cursorSignature(payload)
+  }
+  private readCursor<T extends CursorIdentity>(principal: StorePrincipal, cursor: string, schema: z.ZodType<T>): T {
+    const [payload, mac, extra] = cursor.split('.')
+    if (!payload || !mac || extra || !safeEqual(mac, this.cursorSignature(payload))) throw Error('Invalid cursor')
+    const value = schema.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
+    const current = this.cursorIdentity(principal)
+    if (value.instance !== current.instance || value.epoch !== current.epoch || value.actor !== current.actor || value.authorization !== current.authorization) throw Error('Stale cursor')
+    return value
   }
   private listAfter(principal: StorePrincipal, scope: string, cursor: string | undefined, initial = ''): string {
     if (!cursor) return initial
     try {
-      const [payload, mac, extra] = cursor.split('.')
-      if (!payload || !mac || extra || !safeEqual(mac, createHmac('sha256', this.meta('cursorSecret')).update(payload).digest('base64url'))) throw Error('Invalid cursor')
-      const value = z.object({ instance: z.string(), epoch: z.string(), actor: z.string(), scope: z.string(), authorization: z.string(), after: z.string().max(512) }).strict().parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
-      if (value.instance !== this.meta('instanceId') || value.epoch !== this.meta('epoch') || value.actor !== `${principal.person.userId}:${principal.deviceId ?? 'browser'}` || value.scope !== scope || value.authorization !== this.meta('authorizationRevision')) throw Error('Stale cursor')
+      const value = this.readCursor(principal, cursor, listCursorSchema)
+      if (value.scope !== scope) throw Error('Stale cursor')
       return value.after
     } catch { throw new TeamServiceError('CURSOR_CONFLICT', 'List cursor is stale or belongs to another scope; reload the first page', 409) }
   }
@@ -537,7 +556,7 @@ export class TeamStoreCore {
       if (items.length >= limit) break
     }
     const hasMore = count < rows.length
-    return { items, nextCursor: hasMore ? this.listCursor(principal, scope, scanned) : null, hasMore }
+    return { items, nextCursor: hasMore ? this.issueCursor(principal, { scope, after: scanned }) : null, hasMore }
   }
   private eventPage(actor: StoreActor, raw: unknown): TeamEventPage {
     const input = teamEventsInputSchema.parse(raw); const principal = this.authenticate(actor)
@@ -546,10 +565,8 @@ export class TeamStoreCore {
     let after = 0; let resetRequired = false
     if (input.cursor) {
       try {
-        const [payload, mac, extra] = input.cursor.split('.')
-        if (!payload || !mac || extra || !safeEqual(mac, createHmac('sha256', this.meta('cursorSecret')).update(payload).digest('base64url'))) throw Error('Invalid cursor')
-        const data = z.object({ instance: z.string(), epoch: z.string(), actor: z.string(), projectId: z.string().nullable(), authorization: z.string(), after: z.number().int().min(0).safe() }).strict().parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
-        if (data.instance !== this.meta('instanceId') || data.epoch !== this.meta('epoch') || data.actor !== `${principal.person.userId}:${principal.deviceId ?? 'browser'}` || data.projectId !== (input.projectId ?? null) || data.authorization !== this.meta('authorizationRevision') || data.after > max) throw Error('Stale cursor')
+        const data = this.readCursor(principal, input.cursor, eventCursorSchema)
+        if (data.projectId !== (input.projectId ?? null) || data.after > max) throw Error('Stale cursor')
         after = data.after
       } catch { resetRequired = true }
     }
@@ -570,7 +587,7 @@ export class TeamStoreCore {
       items.push({ eventId: text(row, 'eventId'), sequence: scanned, type: text(row, 'type'), projectId, occurredAt: integer(row, 'occurredAt'), payload: z.record(z.string(), z.unknown()).parse(json(row, 'payloadJson')) })
       if (items.length >= input.limit) break
     }
-    return { contractVersion: 1, items, cursor: this.cursor(principal, input.projectId, scanned), resetRequired, hasMore: scanned < max, serverTime: now() }
+    return { contractVersion: 1, items, cursor: this.issueCursor(principal, { projectId: input.projectId ?? null, after: scanned }), resetRequired, hasMore: scanned < max, serverTime: now() }
   }
 
   async dispatch(operation: StoreOperation, raw: unknown): Promise<unknown> {
