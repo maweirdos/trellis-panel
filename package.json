@@ -15,6 +15,7 @@
     "daemon:restart": "node scripts/daemon-dev-cli.mjs restart",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "check:architecture": "node scripts/check-architecture.mjs",
     "check:ui": "node scripts/check-design-system.mjs",
     "generate:brand": "node scripts/generate-brand-assets.mjs",
     "generate:collaboration": "node scripts/generate-collaboration-icons.mjs",
@@ -28,7 +29,7 @@
     "predist:dir": "npm run check:acpx && node scripts/prepare-node-runtime.mjs",
     "predist": "npm run check:acpx && node scripts/prepare-node-runtime.mjs",
     "prepare:pi-tools": "node scripts/prepare-pi-tools.mjs",
-    "pretypecheck": "npm run check:acpx",
+    "pretypecheck": "npm run check:acpx && npm run check:architecture",
     "clean:local": "node scripts/clean-local.mjs",
     "clean:all": "node scripts/clean-local.mjs --all"
   },

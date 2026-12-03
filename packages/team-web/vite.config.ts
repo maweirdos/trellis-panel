@@ -6,16 +6,16 @@ import autoprefixer from 'autoprefixer'
 // @ts-expect-error The canonical theme is authored as a JavaScript Tailwind config.
 import rendererTailwind from '../../tailwind.config.js'
 import type { Plugin as PostcssPlugin } from 'postcss'
+import { createBrowserApiRedirect } from './browser-api-redirect.mts'
 
 const root = resolve(import.meta.dirname, '../..')
-const rendererApi = normalizePath(resolve(root, 'src/renderer/src/api.ts'))
-const browserApi = normalizePath(resolve(import.meta.dirname, 'src/crux-browser-api.ts'))
+const redirectApi = createBrowserApiRedirect(root)
 const browserBoundary: Plugin = {
   name: 'crux-browser-api', enforce: 'pre',
   async resolveId(source, importer) {
-    if (!importer || source.includes('crux-browser-api')) return null
+    if (!importer) return null
     const resolved = await this.resolve(source, importer, { skipSelf: true })
-    return resolved && normalizePath(resolved.id.split('?')[0]) === rendererApi ? browserApi : null
+    return resolved && redirectApi(source, resolved.id)
   }
 }
 // Scope the canonical renderer CSS and Tailwind reset/utilities to the browser host.
