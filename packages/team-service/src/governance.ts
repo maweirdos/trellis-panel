@@ -10,6 +10,7 @@ import {
 import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import type { TaskMaterialsHost } from './task-materials'
 import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 import type { StoreActor, StorePrincipal } from './store-types'
@@ -19,10 +20,7 @@ export type GovernanceHost = TaskMaterialsHost
 export type GovernanceContext = { principal: StorePrincipal; projectId: string; space: CruxSpace; workspaceRevision: number }
 export const governanceHash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')
 export function governanceFail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
-export function governanceStored<T>(schema: z.ZodType<T>, raw: unknown): T {
-  try { return schema.parse(typeof raw === 'string' ? JSON.parse(raw) : raw) }
-  catch { return governanceFail('CORRUPT_STORE', 'Stored governance data is invalid', 503) }
-}
+export const governanceStored = createStoredDecoder('Stored governance data is invalid')
 export function governanceCas(actual: number, expected: number): void {
   if (actual !== expected) governanceFail('GOVERNANCE_REVISION_CONFLICT', 'The original revision changed; reload and compare before creating a new intent')
 }

@@ -1,4 +1,3 @@
-import type { z } from 'zod'
 import { z as schema } from 'zod'
 import type { CruxSpace, CruxTask } from '../../../src/shared/crux'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
@@ -15,6 +14,7 @@ import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import { invalidateTaskResourceProgress, taskProgressFence } from './task-progress'
 
 type Host = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & { invalidateExecution(projectId: string, taskId: string): void }
@@ -22,10 +22,7 @@ type Context = { principal: StorePrincipal; projectId: string; canManage: boolea
 const MAX_RESOURCES = 1000
 function fail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
 function unavailable(): never { return fail('CODE_RESOURCE_UNAVAILABLE', 'Resource scope is unavailable', 404) }
-function stored<T>(validator: z.ZodType<T>, value: unknown): T {
-  try { return validator.parse(typeof value === 'string' ? JSON.parse(value) : value) }
-  catch { return fail('CORRUPT_STORE', 'Stored code resource or authority is invalid', 503) }
-}
+const stored = createStoredDecoder('Stored code resource or authority is invalid')
 function next(revision: number): number {
   if (revision >= Number.MAX_SAFE_INTEGER) fail('CAPACITY_EXCEEDED', 'Resource revision exhausted', 503)
   return revision + 1

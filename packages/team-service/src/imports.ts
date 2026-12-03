@@ -14,6 +14,7 @@ import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import { admittedBlobBytes, BLOB_EXISTS_SQL } from './blob-quota'
 
 export type ImportsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {
@@ -25,10 +26,7 @@ export type ImportsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHo
 const hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')
 function fail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
 function unavailable(): never { return fail('IMPORT_UNAVAILABLE', 'Import source is unavailable in the current scope', 404) }
-function parse<T>(schema: z.ZodType<T>, raw: unknown): T {
-  try { return schema.parse(typeof raw === 'string' ? JSON.parse(raw) : raw) }
-  catch { return fail('CORRUPT_STORE', 'Stored import record is invalid', 503) }
-}
+const parse = createStoredDecoder('Stored import record is invalid')
 function shareable(text: string): void { try { assertImportShareableText(text) } catch { fail('IMPORT_PRIVATE_CONTENT', 'Select reviewed portable source bytes without credentials or private paths', 422) } }
 
 /** Staging only. No execution, approval, adopted input or team material head is changed. */

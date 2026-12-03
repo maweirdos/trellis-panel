@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { z } from 'zod'
 import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import type { CruxTask } from '../../../src/shared/crux'
@@ -11,6 +10,7 @@ import { canonicalCutoverJson as canonical, cutoverCommandSchema, cutoverRecordS
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import { taskProgressFence } from './task-progress'
 
 type Host = Pick<CruxWorkspaceHost, 'identity' | 'get' | 'all' | 'run' | 'authenticate' | 'project' | 'mutation'> & {
@@ -21,10 +21,7 @@ const hash = (value: string | Buffer): string => createHash('sha256').update(val
 const equal = (a: unknown, b: unknown): boolean => canonical(a) === canonical(b)
 function fail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
 function unavailable(): never { return fail('CUTOVER_UNAVAILABLE', 'Cutover is unavailable in the current scope', 404) }
-function stored<T>(schema: z.ZodType<T>, raw: unknown): T {
-  try { return schema.parse(typeof raw === 'string' ? JSON.parse(raw) : raw) }
-  catch { return fail('CORRUPT_STORE', 'Stored cutover evidence is invalid', 503) }
-}
+const stored = createStoredDecoder('Stored cutover evidence is invalid')
 const pathKey = (value: string): string => value.replace(/\\/g, '/').toLowerCase()
 const behavior = new Set(['hook', 'script', 'root-instruction', 'agent', 'skill', 'command', 'workflow', 'configuration'])
 const implementationKinds: Record<string, readonly string[]> = {

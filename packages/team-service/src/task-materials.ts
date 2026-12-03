@@ -18,6 +18,7 @@ import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 import { TASK_OUTPUT_KINDS, type TaskOutputOriginBundle, type TaskOutputVersionOrigin } from '../../../src/shared/task-output-origin'
 
@@ -33,10 +34,7 @@ const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).diges
 function fail(code: string, message: string, status = 409): never { throw new TeamServiceError(code, message, status) }
 function unavailable(): never { return fail('TASK_MATERIAL_UNAVAILABLE', 'Task material is unavailable in this scope', 404) }
 function forbidden(): never { return fail('TASK_MATERIAL_FORBIDDEN', 'Current person has no explicit grant for this task document', 403) }
-function stored<T>(schema: z.ZodType<T>, value: unknown): T {
-  try { return schema.parse(typeof value === 'string' ? JSON.parse(value) : value) }
-  catch { return fail('CORRUPT_STORE', 'Stored task material or authority is invalid', 503) }
-}
+const stored = createStoredDecoder('Stored task material or authority is invalid')
 function next(value: number): number {
   if (value >= Number.MAX_SAFE_INTEGER) fail('CAPACITY_EXCEEDED', 'Task material revision exhausted', 503)
   return value + 1

@@ -11,6 +11,7 @@ import {
   type TeamContentConfig, type TeamContentJob, type TeamContentJobReply, type TeamContentReadiness, type TeamContentBudget
 } from '../../../src/shared/team-content'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { contentCredentialAvailable, decryptContentCredential, encryptContentCredential, validateContentEndpoint } from './content-credentials'
 import { contentDigest, contentProviderEnvelopeSchema, contentProviderResultSchema, type ContentProviderEnvelope } from './content-provider'
@@ -40,10 +41,7 @@ function text(row: Row, key: string): string {
   if (typeof row[key] !== 'string') fail('CORRUPT_STORE', 'Content metadata is invalid', 503)
   return row[key] as string
 }
-function saved<T>(schema: z.ZodType<T>, raw: unknown): T {
-  try { return schema.parse(typeof raw === 'string' ? JSON.parse(raw) : raw) }
-  catch { return fail('CORRUPT_STORE', 'Stored content data failed validation', 503) }
-}
+const saved = createStoredDecoder('Stored content data failed validation')
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
   if (value !== null && typeof value === 'object') return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonical((value as Record<string, unknown>)[key])).join(',') + '}'

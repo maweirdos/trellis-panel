@@ -12,6 +12,7 @@ import { teamExecutionCommandSchema, teamExecutionRecordSchema, teamExecutionRec
 import type { CruxWorkspaceHost } from './crux-workspace'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import { createStoredDecoder } from './stored-decoder'
 import { taskProgressFence } from './task-progress'
 import { TeamExecutionArtifacts } from './task-execution-artifacts'
 import type { executionCreationRefSchema, ExecutionTestDelivery } from '../../../src/shared/team-execution-artifacts'
@@ -37,10 +38,7 @@ const next = (n: number): number => {
   if (!Number.isSafeInteger(n) || n < 0 || n >= Number.MAX_SAFE_INTEGER) fail('CAPACITY_EXCEEDED', 'Execution generation exhausted', 503)
   return n + 1
 }
-function stored<T>(schema: z.ZodType<T>, value: unknown): T {
-  try { return schema.parse(typeof value === 'string' ? JSON.parse(value) : value) }
-  catch { return fail('CORRUPT_STORE', 'Stored execution record failed validation', 503) }
-}
+const stored = createStoredDecoder('Stored execution record failed validation')
 const handler = (t: CruxTask): string | undefined => t.workflow ? t.workflow.handlerId : t.assigneeIds.length === 1 ? t.assigneeIds[0] : undefined
 type Context = { principal: StorePrincipal; task: CruxTask; ref: TeamTaskRef; fence: string; writable: boolean }
 const actorSchema = z.object({ kind: z.enum(['session', 'device']), credentialHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
