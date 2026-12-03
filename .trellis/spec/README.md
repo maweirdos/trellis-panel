@@ -1,5 +1,7 @@
 # Crux Development Guidelines
 
+跨模块改动先按[工程架构](../../docs/architecture.md)定位写入方、宿主入口和依赖方向。涉及已有迁移时，核对[治理任务池](../../docs/architecture-backlog.md)中的兼容边界。
+
 Install the desktop app's dependencies from the repository root with `npm install`. Keep lifecycle scripts enabled so `postinstall` checks ACP and prepares the Pi tools. See the [desktop quick start](../../README.md#快速开始).
 
 The desktop app, `packages/team-service` and `packages/team-web` each have a separate `package-lock.json`. For local team development use Node.js 24.12.0 or newer and run `npm run team:local` from the root. The launcher installs missing dependencies and builds each team package in its own directory. See [local team collaboration](../../docs/team-collaboration.md#start-the-service).

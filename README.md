@@ -100,37 +100,7 @@ npm run check:ui   # 静态界面规范检查
 
 ## 架构
 
-```
-src/
-├─ shared/types.ts        # IPC 契约：task.json 24 字段 Schema、Jira/桥接/胶囊类型
-├─ main/                  # Electron 主进程（所有文件 I/O、网络、子进程）
-│  ├─ index.ts            # 窗口（主窗/胶囊窗）、深链协议、IPC 注册
-│  └─ services/
-│     ├─ scan.ts          # .trellis 扫描器 + task.json 白名单写回
-│     ├─ watcher.ts       # chokidar 监听 + 防抖
-│     ├─ cli.ts           # trellis CLI 子进程（流式输出、进程树终止）
-│     ├─ jira.ts          # Jira REST API v2（搜索/流转/评论）
-│     ├─ bridge.ts        # 深链解析、tpanel 安装、通知广播
-│     ├─ httpapi.ts       # 只读 Web 看板 HTTP 服务
-│     ├─ studio.ts        # 定制中心：workflow/命令/子代理/技能/钩子/config.yaml 扫描与白名单写回
-│     ├─ knowledge.ts     # 五库知识库：倒排索引全文检索（CJK 二元分词 + TF-IDF）+ 我的笔记读写 + 问答历史
-│     ├─ kb-distill.ts    # 知识飞轮：对话 → AI 加工（拟题/打标/整理）→ 沉淀笔记
-│     ├─ flow.ts          # AI 工作流：Flow DSL CRUD/校验/AI 生成（自然语言→多代理编排）/模板
-│     ├─ flow-run.ts      # AI 工作流运行时：阶段推进、agent 工具循环、门禁重试、事件流与运行历史
-│     ├─ chat-context.ts  # 对话系统提示词：面板助手人设 + 项目实时上下文（任务/规范/会话绑定任务）
-│     ├─ ai.ts            # 应用内 AI：OpenAI 兼容 baseUrl 自定义模型客户端
-│     ├─ weknora.ts       # WeKnora 公司库联动：REST 客户端（联邦检索/归档沉淀/spec 同步/MCP 端点探测）
-│     ├─ kbmcp.ts         # 知识库 MCP stdio 服务器（零依赖脚本 + 一键注册 AI 工具）
-│     ├─ plan.ts          # 规划工作台：KB 检索 → AI 结构化任务计划 + 启动衔接
-│     ├─ channels.ts      # trellis channel 运行时读取 + 动作 + 任务派发台
-│     ├─ acp.ts           # ACP 客户端：NDJSON JSON-RPC 子进程 / 会话生命周期 / 权限桥 / TimelineEvent 双轨（acp+trellis）
-│     └─ store.ts         # 设置持久化
-├─ preload/index.ts       # contextBridge 类型化 API
-└─ renderer/src/
-   ├─ pages/              # Dashboard / Tasks(含阅读模式) / TaskDetail+Diff / Spec
-   │                      # / Knowledge / Studio / Channels / Archive / Team / Jira / Settings
-   └─ components/         # CapsuleView / ArtifactViewer / MermaidBlock / MarkdownView / Toasts ...
-```
+桌面、daemon、团队服务和 Web 的入口、依赖方向、数据写入方以及文件级依赖图见[工程架构](docs/architecture.md)。跨模块重构的范围与验收条件见[治理任务池](docs/architecture-backlog.md)。
 
 ### 性能与稳定性设计
 
