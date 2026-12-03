@@ -2821,7 +2821,7 @@ export function emitTrellisTimeline(
   taskDir?: string
 ): void {
   if (!process.argv.includes('--trellis-role=daemon')) {
-    void import('./daemon-client/acp').then(client => client.emitTrellisTimeline(projectRoot, kind, text, payload, taskDir)).catch(error => process.emitWarning(errorMessage(error), { code: 'TRELLIS_RUNTIME_OBSERVER' }))
+    void import('./daemon-client/acp-notifications').then(client => client.emitTrellisTimeline(projectRoot, kind, text, payload, taskDir)).catch(error => process.emitWarning(errorMessage(error), { code: 'TRELLIS_RUNTIME_OBSERVER' }))
     return
   }
   const ev: TimelineEvent = {

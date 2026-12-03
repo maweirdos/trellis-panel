@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { materialVersionSchema, workflowDigestSchema, workflowIdSchema, type WorkflowScope, type RunRef } from '../../../shared/workflow'
-import { WorkflowMaterialStore, type PreparedWorkflowContext } from '../workflow-runtime'
+import type { WorkflowMaterialStore, PreparedWorkflowContext } from '../workflow-runtime'
 import { WorkflowApplicationError } from './types'
 
 export const WORKFLOW_FEEDBACK_META = '__trellisWorkflowFeedback'

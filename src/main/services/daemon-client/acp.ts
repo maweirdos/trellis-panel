@@ -1,7 +1,6 @@
 /** GUI native facade. Existing DTOs survive; execution/admission is performed only by the daemon. */
 import type * as Local from '../acp'
-import { relative } from 'node:path'
-import type { AcpBindTaskInput, AcpConfigureInput, AcpMaterialChange, AcpPromptOptions, TimelineEventKind } from '../../../shared/types'
+import type { AcpBindTaskInput, AcpConfigureInput, AcpPromptOptions } from '../../../shared/types'
 import type { AcpRecoverModelInput } from '../../../shared/acp-recovery'
 import type { AcpHandoffPreviewInput, AcpHandoffCreateInput, AcpHandoffCancelInput } from '../../../shared/acp-handoff'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
@@ -9,6 +8,7 @@ import { runtimeCall } from './runtime'
 import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
 import { pickAcpNode as pickLocalNode, pickAcpRuntimePath as pickLocalRuntimePath } from '../acp/setup'
 import { writeNativeSettings } from './native-state'
+export { routeWatcherEvent, routeNotifyRail, emitAcpMaterialChange, emitTrellisTimeline } from './acp-notifications'
 export const pickAcpNode = () => pickLocalNode(writeNativeSettings)
 export const pickAcpRuntimePath = (id: string) => pickLocalRuntimePath(id, writeNativeSettings)
 type Result<K extends keyof typeof Local> = (typeof Local)[K] extends (...args: never[]) => unknown ? Awaited<ReturnType<(typeof Local)[K]>> : never
@@ -52,16 +52,3 @@ export const resumeAcpSession = (root: string, sessionId: string) => call<'resum
 export const configureAcpSession = (root: string, sessionId: string, input: AcpConfigureInput) => call<'configureAcpSession', 'runtime.configure'>(root, 'runtime.configure', { sessionId, input })
 export const recoverAcpSessionModel = (root: string, sessionId: string, input: AcpRecoverModelInput, isCurrent?: () => boolean) => call<'recoverAcpSessionModel', 'runtime.recover'>(root, 'runtime.recover', { sessionId, input }, isCurrent)
 export const respondAcpPermission = (root: string, requestId: string, optionId: string) => call<'respondAcpPermission', 'runtime.permission'>(root, 'runtime.permission', { requestId, optionId })
-/** Watcher/bridge projections carry no ownership claim; failures stay observable. */
-function publish(root: string, method: RuntimeBodyMethod, body: RuntimeBody<RuntimeBodyMethod>): void {
-  void runtimeCall(root, method, body).catch(error => process.emitWarning(error instanceof Error ? error.message : 'Runtime notification was not delivered', { code: 'TRELLIS_RUNTIME_OBSERVER' }))
-}
-export function routeWatcherEvent(root: string, path: string, event: 'add' | 'change' | 'unlink'): void {
-  // Cheap source filter before the shared socket. The daemon still owns exact
-  // document authorization and which Trellis changes become timeline facts.
-  if (!root || !relative(root, path).replace(/\\/g, '/').startsWith('.trellis/')) return
-  publish(root, 'runtime.watcher', { path, event })
-}
-export const routeNotifyRail = (root: string, text: string): void => publish(root, 'runtime.notify', { text })
-export const emitAcpMaterialChange = (material: AcpMaterialChange): void => publish(material.projectRoot, 'runtime.materialChange', { material })
-export const emitTrellisTimeline = (root: string, kind: TimelineEventKind, text: string, payload?: Record<string, unknown>, taskDir?: string): void => publish(root, 'runtime.timeline', { input: { kind, text, payload, taskDir } })
