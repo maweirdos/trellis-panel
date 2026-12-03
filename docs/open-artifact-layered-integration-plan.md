@@ -53,7 +53,7 @@
    - **关键断层 3（无自然语言意图路由）**：`detectComposerTrigger`（`src/renderer/src/conversation-workbench/useComposerMenuItems.ts:28-43`）仅识别行首 `/`、`@`、`$` 前缀符号（内置仅 `/model`、`/side`、`/btw` 及 `/skill:<name>`），前端与守护进程均无自然语言意图分类器。
 4. **团队协作与自托管服务端（已核实具备）**：
    - `CreationCommand` & `creations-domain.ts:69-132` 已具备 `create -> saveDraft -> publish (R1..Rn) -> annotate/reply -> disposition (confirmed + finalRule) -> adoptForTask` 闭环。
-   - `transitionTask`（`src/shared/crux-domain/workflow.ts:28-40, 96-226`）具备 11 阶段工作流（含 `design_ready -> designing -> design_review -> dev_ready ...`）、`cruxTaskOutputReviewSchema`（`src/shared/crux-schema.ts:86-108`）及 `executionCreationRefSchema`（`src/shared/team-execution-artifacts.ts:12-13`）。
+   - `transitionTask`（`src/shared/crux-domain/transition-task.ts`）具备 11 阶段工作流（含 `design_ready -> designing -> design_review -> dev_ready ...`）、`cruxTaskOutputReviewSchema`（`src/shared/crux-schema.ts:86-108`）及 `executionCreationRefSchema`（`src/shared/team-execution-artifacts.ts:12-13`）。
    - `packages/team-service`（Fastify + `node:sqlite` `TEAM_SCHEMA_VERSION = 25`，端口 `5441`，`local | intranet` 模式，scrypt/OIDC + `Bearer td_...` 设备配对，CAS 乐观锁，单项目 `MAX_PROJECT_BYTES = 128 MiB`）与 `packages/team-web`（无 AI 对话与画布，无匿名公网分享）。
 
 ---
@@ -386,7 +386,7 @@ Crux 现有 `packages/team-service`（Fastify + `node:sqlite`，默认端口 `54
   - 各驱动实现与断层：`src/main/services/conversation/providers/pi/driver.ts:59-71, 73, 179-185, 423-428, 453-470`、`src/main/services/pi/engine.ts:5-8, 489-504, 537-540`、`src/main/services/pi/engine/design-generation.ts:6-9, 94-99, 110-209`、`src/main/services/pi/engine/web-preview.ts:6-27`、`src/main/services/pi/engine/resources.ts:11-17, 79-100`、`src/main/services/conversation/providers/codex/driver.ts:126, 279-304, 356-412`、`src/main/services/conversation/providers/claude/ClaudeAdapterV2.ts:261, 300-335`、`src/main/services/conversation/providers/opencode/adapter.ts:26, 38, 104-105, 129-140`、`src/main/services/conversation/providers/acp/driver.ts:389-422`。
   - 前端面板与触发器：`src/renderer/src/conversation-workbench/ConversationRightPanel.tsx:18-27`、`src/renderer/src/conversation-workbench/useComposerMenuItems.ts:28-43, 76-91`、`src/renderer/src/conversation-workbench/composerSlashCommandSearch.ts:17-36`、`src/renderer/src/crux/agent-chat-bridge.ts:67-132`、`src/renderer/src/pages/Chat.tsx:103`、`src/renderer/src/crux/pages/CruxChatPage.tsx:11`。
 - **团队协作流、权限与自托管服务端**：
-  - Crux 角色与状态机：`src/shared/crux.ts:45, 235-241`、`src/shared/team-platform.ts:12`、`src/shared/crux-domain/workflow.ts:28-40, 96-226`、`src/shared/crux-schema.ts:19, 68-108`、`src/shared/team-task-materials.ts:9`、`src/shared/team-execution-artifacts.ts:12-13`、`src/renderer/src/crux/pages/task-detail/TaskConversationResults.tsx:12, 36-60`、`src/renderer/src/crux/task-output-review/task-output-review.tsx:35-62`。
+  - Crux 角色与状态机：`src/shared/crux.ts:45, 235-241`、`src/shared/team-platform.ts:12`、`src/shared/crux-domain/workflow.ts`、`src/shared/crux-domain/transition-task.ts`、`src/shared/crux-schema.ts:19, 68-108`、`src/shared/team-task-materials.ts:9`、`src/shared/team-execution-artifacts.ts:12-13`、`src/renderer/src/crux/pages/task-detail/TaskConversationResults.tsx:12, 36-60`、`src/renderer/src/crux/task-output-review/task-output-review.tsx:35-62`。
   - `team-service` 与 `team-web`：`packages/team-service/src/{config,cli,routes,auth,store-core,store-schema,creations,creations-schema,crux-workspace,crux-workspace-routes}.ts`、`packages/team-web/src/App.tsx:86-88`、`compose.yaml:1-52`。
 
 ---

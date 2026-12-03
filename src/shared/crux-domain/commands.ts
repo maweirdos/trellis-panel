@@ -6,7 +6,8 @@ import { withCruxDomainSnapshot } from './store'
 import * as core from './core'
 import * as planning from './planning'
 import * as agents from './agents'
-import * as workflow from './workflow'
+import { isCruxTriageManager } from './workflow'
+import { transitionTask } from './transition-task'
 import { recordTaskDelivery } from './task-delivery'
 import { recordTaskDeliveryInputSchema, type TaskDeliveryDependencies } from '../task-delivery'
 import { cruxTaskHandoffSchema, cruxCrewInputSchema, cruxTaskWorkKindSchema, cruxTransitionTaskInputSchema, cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema, cruxInitialTaskTypesSchema, cruxSpaceTemplateSchema, cruxSpaceModulesPatchSchema } from '../crux-schema'
@@ -90,7 +91,7 @@ const mutations = {
   inviteMember: core.inviteMember, updateMember: core.updateMember, removeMember: core.removeMember, setSpaceMembers: core.setSpaceMembers,
   createTaskType: core.createTaskType, updateTaskType: core.updateTaskType, removeTaskType: core.removeTaskType,
   createTaskStatus: core.createTaskStatus, removeTaskStatus: core.removeTaskStatus, createLabel: core.createLabel, archiveLabel: core.archiveLabel,
-  createTask: core.createTask, updateTask: core.updateTask, restoreLightweightTask: core.restoreLightweightTask, transitionTask: workflow.transitionTask, recordTaskDelivery, removeTask: core.removeTask, addRelation: core.addRelation, removeRelation: core.removeRelation,
+  createTask: core.createTask, updateTask: core.updateTask, restoreLightweightTask: core.restoreLightweightTask, transitionTask, recordTaskDelivery, removeTask: core.removeTask, addRelation: core.addRelation, removeRelation: core.removeRelation,
   addComment: core.addComment, resolveComment: core.resolveComment,
   createProject: planning.createProject, updateProject: planning.updateProject,
   createIteration: planning.createIteration, updateIteration: planning.updateIteration, completeIteration: planning.completeIteration, recordVersionDelivery: planning.recordVersionDelivery,
@@ -220,13 +221,13 @@ export function executeCruxDomain(snapshot: CruxSnapshot, operation: CruxMutatio
     if (parsed.patch.acceptanceCriteria !== undefined) {
       if (!actorId) throw new CruxSpaceAccessError('编辑分拣验收标准需要已验证的当前成员身份')
       const task = snapshot.tasks.find((entry) => entry.id === parsed.id)
-      if (task && task.creatorId !== actorId && !workflow.isCruxTriageManager(snapshot, task.spaceId, actorId)) throw new CruxSpaceAccessError('只有创建人或本空间分拣管理员可以编辑分拣验收标准')
+      if (task && task.creatorId !== actorId && !isCruxTriageManager(snapshot, task.spaceId, actorId)) throw new CruxSpaceAccessError('只有创建人或本空间分拣管理员可以编辑分拣验收标准')
     }
   }
   if (operation === 'triage' && actorId) {
     const parsed = cruxMutationInputSchemas.triage.parse(input)
     const task = snapshot.tasks.find((entry) => entry.id === parsed.taskId)
-    if (task && task.creatorId !== actorId && task.assigneeIds[0] !== actorId && !workflow.isCruxTriageManager(snapshot, task.spaceId, actorId)) throw new CruxSpaceAccessError('只有创建人、当前处理人或本空间分拣管理员可以分拣任务')
+    if (task && task.creatorId !== actorId && task.assigneeIds[0] !== actorId && !isCruxTriageManager(snapshot, task.spaceId, actorId)) throw new CruxSpaceAccessError('只有创建人、当前处理人或本空间分拣管理员可以分拣任务')
   }
   if (actorId) {
     if (operation === 'createSpace') input = { ...cruxMutationInputSchemas.createSpace.parse(input), actorId }
