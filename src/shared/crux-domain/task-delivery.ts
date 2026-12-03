@@ -1,4 +1,4 @@
-import { trimCruxInbox, type CruxSnapshot, type CruxTask, type CruxTaskWorkflow, type CruxTransitionTaskInput } from '../crux'
+import type { CruxSnapshot, CruxTask, CruxTaskWorkflow, CruxTransitionTaskInput } from '../crux'
 import {
   recordTaskDeliveryInputSchema,
   type AdoptTaskDeliveryProtocol, type RecordTaskDeliveryInput, type RequirementBaselineInput,
@@ -6,6 +6,7 @@ import {
   type TaskDeliveryInput, type TaskDeliveryIssueDecisionInput, type TaskDeliveryIssueInput, type TaskDeliveryRoles,
   type TaskDeliveryState, type TaskMaterialReference, type TaskTestRun, type TaskTestRunInput
 } from '../task-delivery'
+import { pushActivity, pushInbox } from './activity-inbox'
 import { CruxError } from './errors'
 import { mutate, nextId } from './store'
 
@@ -205,8 +206,7 @@ function saveIssue(snapshot: CruxSnapshot, task: CruxTask, input: TaskDeliveryIs
   if (deps) verifyMaterials(task, actorId, input.evidence, deps, [input.assigneeId])
   state.issues.push({ ...structuredClone(input), id: nextId('di'), taskId: task.id, actorId, at, verification: deps ? 'verified' : 'pending' })
   if (input.assigneeId !== actorId) {
-    snapshot.inbox.unshift({
-      id: nextId('in'),
+    pushInbox(snapshot, {
       section: 'important',
       kind: 'assign',
       actionKind: 'decision',
@@ -216,11 +216,8 @@ function saveIssue(snapshot: CruxSnapshot, task: CruxTask, input: TaskDeliveryIs
       spaceId: task.spaceId,
       title: `${task.id} · ${input.kind === 'defect' ? '缺陷' : '业务疑问'}`,
       body: input.title,
-      at,
-      read: false,
       recipientIds: [input.assigneeId]
-    })
-    snapshot.inbox = trimCruxInbox(snapshot.inbox)
+    }, at)
   }
 }
 function decideIssue(task: CruxTask, input: TaskDeliveryIssueDecisionInput, actorId: string, at: string, deps?: TaskDeliveryDependencies): void {
@@ -284,7 +281,7 @@ export function recordTaskDelivery(raw: RecordTaskDeliveryInput, actorId: string
     appendEvent(task, actorId, at, input.operation, input.operation === 'roles' ? input.reason : undefined)
     task.updatedAt = at
     const titles: Record<RecordTaskDeliveryInput['operation'], string> = { adopt: '采用固定交付流程', baseline: '修订需求基线', roles: '调整交付责任人', delivery: '保存交付', test_run: '记录测试结果', issue: '登记问题', issue_decision: '确认问题处理结论' }
-    draft.activities.unshift({ id: nextId('ac'), taskId: task.id, kind: 'delivery', text: `${draft.members.find((entry) => entry.id === actorId)?.name ?? actorId}：${titles[input.operation]}`, at })
+    pushActivity(draft, task.id, 'delivery', `${draft.members.find((entry) => entry.id === actorId)?.name ?? actorId}：${titles[input.operation]}`, at)
   }).snapshot
 }
 

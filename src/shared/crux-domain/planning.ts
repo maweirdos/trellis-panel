@@ -1,15 +1,13 @@
 /**
  * Crux 计划域服务：专项、版本、视图、分拣台、自动化。
  * 业务规则来源：docs/prd-crux 3.4~3.8。
- * 注意：本文件不得 import core.ts（core → planning 单向依赖）；小工具函数就地实现。
+ * 注意：本文件不得 import core.ts（core → planning 单向依赖）。
  */
 import type {
-  CruxActivity,
   CruxAutomation,
   CruxAutomationInput,
   CruxAutomationRun,
   CruxID,
-  CruxInboxItem,
   CruxIteration,
   CruxMilestone,
   CruxMilestoneCommandInput,
@@ -23,7 +21,7 @@ import type {
   CruxViewFilter
 } from '../crux'
 import { loadSnapshot, mutate, nextId, nowIso } from './store'
-import { trimCruxInbox } from '../crux'
+import { pushActivity, pushInbox } from './activity-inbox'
 import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
 
 import { fail } from './errors'
@@ -32,18 +30,8 @@ function taskOf(draft: CruxSnapshot, id: CruxID): CruxTask {
   return draft.tasks.find((t) => t.id === id) ?? fail('任务不存在')
 }
 
-function pushActivity(draft: CruxSnapshot, taskId: CruxID, kind: string, text: string): void {
-  const activity: CruxActivity = { id: nextId('ac'), taskId, kind, text, at: nowIso() }
-  draft.activities.unshift(activity)
-}
-
 function memberName(draft: CruxSnapshot, id: CruxID): string {
   return draft.members.find((member) => member.id === id)?.name ?? id
-}
-
-function pushInbox(draft: CruxSnapshot, item: Omit<CruxInboxItem, 'id' | 'at' | 'read'>): void {
-  draft.inbox.unshift({ id: nextId('in'), read: false, at: nowIso(), ...item })
-  draft.inbox = trimCruxInbox(draft.inbox)
 }
 
 /** Resolve a category within the task type's workflow, never the space alone. */
@@ -672,8 +660,7 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
   if (automation.runs.length > 20) automation.runs.length = 20
   // Waiting for runtime is not a completed run and sends no completion notification.
   if (outcome !== 'waiting_runtime') {
-    draft.inbox.unshift({
-      id: nextId('in'),
+    pushInbox(draft, {
       section: outcome === 'skipped' ? 'important' : 'other',
       kind: 'automation',
       actionKind: outcome === 'skipped' ? 'decision' : 'fyi',
@@ -681,11 +668,8 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
       body: outcome === 'done' ? automation.instruction || detail : detail,
       taskId,
       spaceId: automation.spaceId,
-      at,
-      read: false,
       recipientIds: automation.target.kind === 'member' && automation.target.id ? [automation.target.id] : automation.target.kind === 'crew' ? draft.crews.find((crew) => crew.id === automation.target.id)?.members.filter((member) => member.kind === 'member').map((member) => member.id) ?? [] : draft.spaces.find((space) => space.id === automation.spaceId)?.memberIds ?? []
-    })
-    draft.inbox = trimCruxInbox(draft.inbox)
+    }, at)
   }
 }
 

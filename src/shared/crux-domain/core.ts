@@ -3,7 +3,6 @@
  * 业务规则来源：docs/prd-crux 3.1~3.2、4.1~4.5、2.5~2.6、2.2（派发边界内）。
  */
 import type {
-  CruxActivity,
   CruxComment,
   CruxID,
   CruxInboxItem,
@@ -23,7 +22,8 @@ import type {
 } from '../crux'
 import { cruxInitialTaskTypesSchema, cruxSpaceModulesPatchSchema, cruxSpaceTemplateSchema } from '../crux-schema'
 import { DEFAULT_SPACE_MODULES, getSpaceTemplatePreset } from '../crux-space-presets'
-import { canConfirmTaskClarification, trimCruxInbox } from '../crux'
+import { canConfirmTaskClarification } from '../crux'
+import { pushActivity, pushInbox } from './activity-inbox'
 import { mutate, nextId, nowIso } from './store'
 import { evaluateAutomationsForComment, evaluateAutomationsForStatus, evaluateAutomationsForTaskCreated, refreshTaskDispatch as refreshDispatch, setTaskIterations } from './planning'
 import { canRestoreLightweightTask, getCruxLightweightTaskCapabilities } from './lightweight'
@@ -40,17 +40,6 @@ function taskOf(draft: CruxSnapshot, id: CruxID): CruxTask {
 export function statusCategoryOf(draft: CruxSnapshot, statusId?: CruxID): CruxStatusCategory | undefined {
   if (!statusId) return undefined
   return draft.taskStatuses.find((s) => s.id === statusId)?.category
-}
-
-function pushActivity(draft: CruxSnapshot, taskId: CruxID, kind: string, text: string): void {
-  const activity: CruxActivity = { id: nextId('ac'), taskId, kind, text, at: nowIso() }
-  draft.activities.unshift(activity)
-}
-
-function pushInbox(draft: CruxSnapshot, item: Omit<CruxInboxItem, 'id' | 'at' | 'read'> & { at?: string }): void {
-  const inboxItem: CruxInboxItem = { id: nextId('in'), read: false, at: item.at ?? nowIso(), ...item }
-  draft.inbox.unshift(inboxItem)
-  draft.inbox = trimCruxInbox(draft.inbox)
 }
 
 function memberName(draft: CruxSnapshot, id: CruxID): string {
