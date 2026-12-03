@@ -300,6 +300,10 @@ function ConversationIssue({ title, reason, actions, uncertain = false, variant 
 export interface EmbeddedCruxChatConfig {
   onClose: () => void
   onOpenSettings?: (agentId: string) => void
+  /** 当外部统一伴随舞台托管顶栏关闭按钮时隐藏内部重复关闭按钮 */
+  hideCloseButton?: boolean
+  /** 外部注入到输入框的引用或指令草稿（由递增 nonce 触发一次） */
+  pendingDraft?: { readonly nonce: number; readonly text: string; readonly mode: 'append' | 'replace' } | null
 }
 
 interface ConversationWorkbenchProps {
@@ -1180,6 +1184,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       })
     }
   }, [startChatNonce, source, taskScope, compact, canInteract])
+
+  // 响应伴随舞台传入的外部引用/润色/快捷指令草稿注入
+  const lastHandledDraftNonce = useRef(0)
+  const pendingDraftNonce = embeddedCrux?.pendingDraft?.nonce ?? 0
+  const pendingDraftText = embeddedCrux?.pendingDraft?.text ?? ''
+  const pendingDraftMode = embeddedCrux?.pendingDraft?.mode ?? 'append'
+  useEffect(() => {
+    if (!pendingDraftNonce || pendingDraftNonce === lastHandledDraftNonce.current || !pendingDraftText.trim()) return
+    lastHandledDraftNonce.current = pendingDraftNonce
+    updateComposerDraft(composer.draftKey, (current) => {
+      const nextText = pendingDraftMode === 'replace' || !current.text.trim()
+        ? pendingDraftText
+        : `${current.text.trimEnd()}\n\n${pendingDraftText}`
+      return { ...current, text: nextText }
+    })
+    requestAnimationFrame(() => {
+      if (canInteract()) composerRef.current?.focus()
+    })
+  }, [pendingDraftNonce, pendingDraftText, pendingDraftMode, composer.draftKey, canInteract])
 
   // 选定空间 Agent 后，自动根据其本机执行槽偏好匹配对应真实 Runtime 实例模型
   const appliedAgentModelRef = useRef<string | null>(null)
@@ -2589,7 +2612,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       <div className="conversation-workbench-panes">
     <ChatView label={workspaceLabel} draftHero={draftIsEmpty}
       header={showFullscreenChrome ? null : embeddedCrux ? <ConversationWorkspaceHeader
-        leading={<>
+        leading={embeddedCrux.hideCloseButton ? undefined : <>
           <button type="button" className="my-icon-control" title="关闭对话" aria-label="关闭对话" onClick={embeddedCrux.onClose}>
             <X size={15} aria-hidden="true" />
           </button>

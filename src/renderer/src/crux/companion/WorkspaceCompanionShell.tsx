@@ -1,0 +1,579 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
+import { ArrowLeft, ArrowUpRight, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
+import { ChatPage } from '../../pages/Chat'
+import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
+import { useMy } from '../../my/store'
+import { Button, Dropdown, DropdownItem, Tooltip } from '../../my/ui'
+import { useEscLayer } from '../../utils/use-esc-layer'
+import { usePointerResize } from '../../utils/use-pointer-resize'
+import { useAgentChatBridge } from '../agent-chat-bridge'
+import { useCrux } from '../store'
+import { CompanionArtifactStage, openCompanionArtifactStandalone } from './CompanionArtifactStage'
+import type {
+  CompanionAgentLaunchOptions,
+  CompanionArtifact,
+  CompanionHostBridge,
+  CompanionStageMode,
+  CompanionTab
+} from './types'
+import './workspace-companion.css'
+
+export interface WorkspaceCompanionShellProps {
+  /** 是否打开右侧工作抽屉 */
+  open: boolean
+  /** 业务对象稳定标识（切换对象时重置伴随标签，避免跨任务串画布） */
+  ownerKey: string | null
+  /** 主对象名称（在“边看边改”模式左侧顶栏用于「← 返回 ...」） */
+  primaryLabel: string
+  /** 关闭整个右侧抽屉 */
+  onClose: () => void
+  /** 渲染主内容（注入 companion 能力用于打开产物与召唤 Agent） */
+  renderPrimary: (companion: CompanionHostBridge) => ReactNode
+}
+
+const NARROW_SPLIT_BREAKPOINT = 1120
+
+export function WorkspaceCompanionShell({
+  open,
+  ownerKey,
+  primaryLabel,
+  onClose,
+  renderPrimary
+}: WorkspaceCompanionShellProps): JSX.Element | null {
+  const escId = useId()
+  const presence = usePresence(open, MOTION_EXIT_MS)
+  const workspaceContext = useCrux((state) => state.workspaceContext)
+  const setModule = useCrux((state) => state.setModule)
+  const setInspectAgentId = useAgentChatBridge((state) => state.setInspectAgentId)
+  const drawerRef = useRef<HTMLElement>(null)
+  const lastOwnerRef = useRef<string | null>(ownerKey)
+  const narrowSidebarRestore = useRef<boolean | null>(null)
+
+  const [tabs, setTabs] = useState<CompanionTab[]>([])
+  const [activeTabId, setActiveTabId] = useState<string | null>(null)
+  const [mode, setMode] = useState<CompanionStageMode>('drawer')
+  const [swappedArtifactKey, setSwappedArtifactKey] = useState<string | null>(null)
+  const [drawerWidthPx, setDrawerWidthPx] = useState<number | null>(null)
+  const [splitLeftPct, setSplitLeftPct] = useState<number | null>(null)
+  const [pendingDraft, setPendingDraft] = useState<{ nonce: number; text: string; mode: 'append' | 'replace' } | null>(null)
+
+  // 切换任务对象或彻底关闭时重置伴随标签
+  useEffect(() => {
+    if (lastOwnerRef.current !== ownerKey) {
+      lastOwnerRef.current = ownerKey
+      setTabs([])
+      setActiveTabId(null)
+      setMode('drawer')
+      setSwappedArtifactKey(null)
+      setPendingDraft(null)
+    }
+  }, [ownerKey])
+
+  useEffect(() => {
+    if (!open) {
+      setSwappedArtifactKey(null)
+      setMode('drawer')
+    }
+  }, [open])
+
+  // 窄窗口进入双栏/沉浸态时柔和借用左侧导航宽度，退出自动恢复；抽屉态永不干涉侧栏
+  const needsWideStage = open && mode !== 'drawer'
+  useEffect(() => {
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < NARROW_SPLIT_BREAKPOINT
+    if (needsWideStage && isNarrow) {
+      if (narrowSidebarRestore.current === null) {
+        narrowSidebarRestore.current = useMy.getState().sidebarCollapsed
+      }
+      useMy.getState().setSidebarCollapsed(true, false)
+    } else if (narrowSidebarRestore.current !== null) {
+      const restore = narrowSidebarRestore.current
+      narrowSidebarRestore.current = null
+      useMy.getState().setSidebarCollapsed(restore, false)
+    }
+  }, [needsWideStage])
+
+  useEffect(() => () => {
+    if (narrowSidebarRestore.current !== null) {
+      const restore = narrowSidebarRestore.current
+      narrowSidebarRestore.current = null
+      useMy.getState().setSidebarCollapsed(restore, false)
+    }
+  }, [])
+
+  const activeTab = useMemo(
+    () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null,
+    [tabs, activeTabId]
+  )
+  const hasAgentTab = tabs.some((tab) => tab.kind === 'agent')
+  const firstArtifactTab = tabs.find((tab): tab is Extract<CompanionTab, { kind: 'artifact' }> => tab.kind === 'artifact') ?? null
+  const swappedArtifact = useMemo(() => {
+    if (!swappedArtifactKey) return null
+    const found = tabs.find((tab): tab is Extract<CompanionTab, { kind: 'artifact' }> => tab.kind === 'artifact' && tab.artifact.key === swappedArtifactKey)
+    return found?.artifact ?? null
+  }, [tabs, swappedArtifactKey])
+
+  const openArtifact = useCallback((artifact: CompanionArtifact): void => {
+    setTabs((prev) => {
+      const exists = prev.some((tab) => tab.id === artifact.key)
+      if (exists) {
+        return prev.map((tab) => (tab.id === artifact.key ? { id: artifact.key, kind: 'artifact', title: artifact.title, artifact } : tab))
+      }
+      return [...prev, { id: artifact.key, kind: 'artifact', title: artifact.title, artifact }]
+    })
+    setActiveTabId(artifact.key)
+    setSwappedArtifactKey(null)
+    setMode('split')
+  }, [])
+
+  const openAgentChat = useCallback((options: CompanionAgentLaunchOptions): void => {
+    useAgentChatBridge.getState().selectAgentForCompanion(
+      options.agentId,
+      options.runtimeKind || options.workingDirectory
+        ? { runtimeKind: options.runtimeKind, workingDirectory: options.workingDirectory }
+        : undefined,
+      { freshThread: options.freshThread }
+    )
+    const tabTitle = options.agentName?.trim() || 'Agent 对话'
+    setTabs((prev) => {
+      let next = prev
+      if (options.pairWithArtifact && !prev.some((tab) => tab.id === options.pairWithArtifact!.key)) {
+        next = [...next, { id: options.pairWithArtifact.key, kind: 'artifact', title: options.pairWithArtifact.title, artifact: options.pairWithArtifact }]
+      }
+      const existingAgent = next.some((tab) => tab.id === 'agent-chat')
+      if (existingAgent) {
+        return next.map((tab) => (tab.id === 'agent-chat' ? { id: 'agent-chat', kind: 'agent', title: tabTitle, agentId: options.agentId } : tab))
+      }
+      return [...next, { id: 'agent-chat', kind: 'agent', title: tabTitle, agentId: options.agentId }]
+    })
+    setActiveTabId('agent-chat')
+    setSwappedArtifactKey(options.pairWithArtifact ? options.pairWithArtifact.key : null)
+    setMode('split')
+    if (options.draftText?.trim()) {
+      setPendingDraft({
+        nonce: Date.now() + Math.random(),
+        text: options.draftText.trim(),
+        mode: options.draftMode ?? 'append'
+      })
+    }
+  }, [])
+
+  const closeCompanionStage = useCallback((): void => {
+    setSwappedArtifactKey(null)
+    setMode('drawer')
+  }, [])
+
+  const closeTab = useCallback((tabId: string): void => {
+    setTabs((prev) => {
+      const next = prev.filter((tab) => tab.id !== tabId)
+      if (next.length === 0) {
+        setActiveTabId(null)
+        setSwappedArtifactKey(null)
+        setMode('drawer')
+      } else {
+        if (activeTabId === tabId) setActiveTabId(next[next.length - 1].id)
+        if (swappedArtifactKey === tabId) setSwappedArtifactKey(null)
+      }
+      return next
+    })
+  }, [activeTabId, swappedArtifactKey])
+
+  const enterArtifactAgentPair = useCallback((artifact: CompanionArtifact): void => {
+    const selectedAgentId = useAgentChatBridge.getState().selectedAgentId
+    openAgentChat({
+      agentId: selectedAgentId,
+      pairWithArtifact: artifact,
+      freshThread: false
+    })
+  }, [openAgentChat])
+
+  const handleCanvasReference = useCallback((draftText: string, artifact: CompanionArtifact): void => {
+    const selectedAgentId = useAgentChatBridge.getState().selectedAgentId
+    openAgentChat({
+      agentId: selectedAgentId,
+      pairWithArtifact: artifact,
+      draftText,
+      draftMode: 'append',
+      freshThread: false
+    })
+  }, [openAgentChat])
+
+  // 严格的分层 Esc 栈：沉浸全屏 -> 边看边改/伴随分屏 -> 抽屉 -> 返回列表
+  useEscLayer(open && mode === 'immersive', {
+    kind: 'preview',
+    id: `companion-immersive-${escId}`,
+    deferWhenInputFocused: true,
+    onClose: () => setMode('split')
+  })
+  useEscLayer(open && mode === 'split', {
+    kind: 'preview',
+    id: `companion-split-${escId}`,
+    deferWhenInputFocused: true,
+    onClose: () => {
+      if (swappedArtifactKey) {
+        setSwappedArtifactKey(null)
+        return
+      }
+      closeCompanionStage()
+    }
+  })
+  useEscLayer(open && mode === 'drawer', {
+    kind: 'preview',
+    id: `companion-drawer-${escId}`,
+    deferWhenInputFocused: true,
+    onClose
+  })
+
+  // 抽屉左侧拖拽调宽
+  const drawerResize = usePointerResize({
+    axis: 'x',
+    direction: -1,
+    enabled: open && mode === 'drawer',
+    owner: ownerKey,
+    getValue: () => drawerRef.current?.getBoundingClientRect().width ?? 760,
+    onChange: (next) => {
+      const parentWidth = drawerRef.current?.parentElement?.getBoundingClientRect().width ?? 1200
+      const clamped = Math.max(520, Math.min(parentWidth - 48, Math.round(next)))
+      setDrawerWidthPx(clamped)
+    },
+    onCancel: (initial) => setDrawerWidthPx(Math.round(initial))
+  })
+
+  // 双栏中央分隔线拖拽调比例
+  const splitResize = usePointerResize({
+    axis: 'x',
+    direction: 1,
+    enabled: open && mode === 'split',
+    owner: ownerKey,
+    getValue: () => {
+      const rect = drawerRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return 46
+      const currentPct = splitLeftPct ?? (activeTab?.kind === 'artifact' ? 44 : 50)
+      return (currentPct / 100) * rect.width
+    },
+    onChange: (nextPx) => {
+      const rect = drawerRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      const minPanePx = Math.min(360, rect.width * 0.36)
+      const minPct = Math.max(30, Math.min(46, (minPanePx / rect.width) * 100))
+      const maxPct = Math.max(54, Math.min(68, ((rect.width - minPanePx) / rect.width) * 100))
+      const pct = Math.max(minPct, Math.min(maxPct, (nextPx / rect.width) * 100))
+      setSplitLeftPct(Number(pct.toFixed(1)))
+    },
+    onCancel: (initialPx) => {
+      const rect = drawerRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      setSplitLeftPct(Number(((initialPx / rect.width) * 100).toFixed(1)))
+    }
+  })
+
+  const activeArtifactKey = mode !== 'drawer'
+    ? (swappedArtifact?.key ?? (activeTab?.kind === 'artifact' ? activeTab.artifact.key : null))
+    : null
+
+  const companionBridge = useMemo<CompanionHostBridge>(() => ({
+    isSplit: mode !== 'drawer',
+    activeArtifactKey,
+    openArtifact,
+    openAgentChat
+  }), [mode, activeArtifactKey, openArtifact, openAgentChat])
+
+  const embeddedCruxConfig = useMemo(() => ({
+    onClose: closeCompanionStage,
+    hideCloseButton: true,
+    pendingDraft,
+    onOpenSettings: (agentId: string) => {
+      setInspectAgentId(agentId)
+      setModule('all-agents')
+    }
+  }), [closeCompanionStage, pendingDraft, setInspectAgentId, setModule])
+
+  if (!presence.mounted) return null
+
+  const defaultSplitPct = activeTab?.kind === 'artifact' ? 44 : 50
+  const drawerStyle = {
+    ...(drawerWidthPx ? { '--companion-drawer-width': `${drawerWidthPx}px` } : {}),
+    '--companion-split-left': `${splitLeftPct ?? defaultSplitPct}%`
+  } as CSSProperties
+
+  const activeArtifactInRight = activeTab?.kind === 'artifact' ? activeTab.artifact : null
+  const showCompanionStage = mode !== 'drawer' && tabs.length > 0
+
+  return (
+    <>
+      {mode === 'drawer' && (
+        <div
+          className="companion-backdrop"
+          data-state={presence.state}
+          aria-hidden="true"
+          onMouseDown={() => {
+            if (presence.state === 'open') onClose()
+          }}
+        />
+      )}
+      <section
+        ref={drawerRef}
+        className="companion-drawer"
+        data-state={presence.state}
+        data-mode={mode}
+        style={drawerStyle}
+        aria-label="任务与产物协同工作台"
+      >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整抽屉宽度"
+          tabIndex={mode === 'drawer' ? 0 : -1}
+          className="companion-drawer-resizer"
+          data-resizing={drawerResize.resizing || undefined}
+          {...drawerResize.bindings}
+        />
+
+        {/* 左侧主栏：默认展示任务详情；在“边看边改”模式临时展示画布并保留一键返回任务 */}
+        <div className="companion-primary-pane">
+          {swappedArtifact && mode === 'split' ? (
+            <>
+              <header className="companion-swapped-bar">
+                <Button size="sm" variant="outline" onClick={() => setSwappedArtifactKey(null)}>
+                  <ArrowLeft size={13} />返回 {primaryLabel}
+                </Button>
+                <span className="min-w-0 flex-1 truncate text-my-xs text-my-secondary">{swappedArtifact.title}</span>
+                <span className="shrink-0 text-my-2xs text-my-tertiary">边看边改</span>
+                <span className="companion-header-divider" aria-hidden="true" />
+                <Tooltip label="放大画布">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="放大画布"
+                    onClick={() => {
+                      setActiveTabId(swappedArtifact.key)
+                      setSwappedArtifactKey(null)
+                      setMode('immersive')
+                    }}
+                  >
+                    <Maximize2 size={14} />
+                  </Button>
+                </Tooltip>
+              </header>
+              <CompanionArtifactStage
+                artifact={swappedArtifact}
+                onClose={() => setSwappedArtifactKey(null)}
+                onReferenceToAgent={handleCanvasReference}
+              />
+            </>
+          ) : (
+            renderPrimary(companionBridge)
+          )}
+        </div>
+
+        {/* 双栏拖拽中缝 */}
+        {showCompanionStage && mode === 'split' && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整左右分栏比例"
+            tabIndex={0}
+            className="companion-center-splitter"
+            data-resizing={splitResize.resizing || undefined}
+            {...splitResize.bindings}
+          />
+        )}
+
+        {/* 右侧统一伴随舞台（多标签：画布产物 / 团队版本 / Agent 对话） */}
+        {showCompanionStage && (
+          <aside className="companion-stage-pane" aria-label="右侧伴随舞台">
+            <header className="companion-stage-header">
+              <div className="companion-tab-strip" role="tablist" aria-label="伴随工作标签">
+                {tabs.map((tab) => {
+                  const isActive = activeTab?.id === tab.id
+                  const isSwappedLeft = tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key
+                  return (
+                    <div
+                      key={tab.id}
+                      role="tab"
+                      aria-selected={isActive}
+                      tabIndex={0}
+                      data-active={isActive || undefined}
+                      className="companion-tab-item"
+                      onClick={() => {
+                        if (tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key) {
+                          setSwappedArtifactKey(null)
+                        }
+                        setActiveTabId(tab.id)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          if (tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key) {
+                            setSwappedArtifactKey(null)
+                          }
+                          setActiveTabId(tab.id)
+                        }
+                      }}
+                    >
+                      {tab.kind === 'agent' ? (
+                        <Sparkles size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                      ) : tab.artifact.kind === 'design' ? (
+                        <Palette size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                      ) : tab.artifact.kind === 'custom' ? (
+                        tab.artifact.icon === 'image' ? (
+                          <ImageIcon size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                        ) : tab.artifact.icon === 'delivery' ? (
+                          <Send size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                        ) : (
+                          <FileText size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                        )
+                      ) : (
+                        <Monitor size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                      )}
+                      <span className="truncate">{tab.title}{isSwappedLeft ? '（左侧）' : ''}</span>
+                      <button
+                        type="button"
+                        className="companion-tab-close"
+                        aria-label={`关闭标签 ${tab.title}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          closeTab(tab.id)
+                        }}
+                      >
+                        <X size={11} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                {activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || activeArtifactInRight.allowPairWithAgent !== false) && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => enterArtifactAgentPair(activeArtifactInRight)}
+                  >
+                    <Sparkles size={12} />边看边改
+                  </Button>
+                )}
+                {activeTab?.kind === 'agent' && firstArtifactTab && !swappedArtifact && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSwappedArtifactKey(firstArtifactTab.artifact.key)}
+                  >
+                    <Palette size={12} />对照画布
+                  </Button>
+                )}
+                {activeTab?.kind === 'agent' && swappedArtifact && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSwappedArtifactKey(null)}
+                  >
+                    <ArrowLeft size={12} />切回任务
+                  </Button>
+                )}
+                {(activeArtifactInRight || (activeTab?.kind === 'agent' && firstArtifactTab)) && (
+                  <span className="companion-header-divider" aria-hidden="true" />
+                )}
+                {activeArtifactInRight && mode !== 'immersive' && (
+                  <Tooltip label="放大预览">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="放大预览"
+                      onClick={() => setMode('immersive')}
+                    >
+                      <Maximize2 size={14} />
+                    </Button>
+                  </Tooltip>
+                )}
+                {mode === 'immersive' && (
+                  <Tooltip label="还原并肩分栏 (Esc)">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="还原并肩分栏"
+                      onClick={() => setMode('split')}
+                    >
+                      <Minimize2 size={14} />
+                    </Button>
+                  </Tooltip>
+                )}
+                {((activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || Boolean(activeArtifactInRight.externalUrl))) || tabs.length > 1) && (
+                  <Dropdown
+                    align="right"
+                    width={176}
+                    trigger={({ toggle, open }) => (
+                      <Tooltip label="更多操作">
+                        <Button size="sm" variant="ghost" aria-label="更多伴随舞台操作" aria-expanded={open} aria-haspopup="true" onClick={toggle}>
+                          <MoreHorizontal size={15} />
+                        </Button>
+                      </Tooltip>
+                    )}
+                  >
+                    {(dismiss) => (
+                      <>
+                        {activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || Boolean(activeArtifactInRight.externalUrl)) && (
+                          <DropdownItem
+                            icon={<ArrowUpRight size={14} />}
+                            onClick={() => {
+                              dismiss()
+                              openCompanionArtifactStandalone(activeArtifactInRight, workspaceContext)
+                            }}
+                          >
+                            {activeArtifactInRight.kind === 'custom' ? '在外部浏览器打开' : '在独立工作台打开'}
+                          </DropdownItem>
+                        )}
+                        <DropdownItem
+                          icon={<X size={14} />}
+                          onClick={() => {
+                            dismiss()
+                            setTabs([])
+                            setActiveTabId(null)
+                            setSwappedArtifactKey(null)
+                            setMode('drawer')
+                          }}
+                        >
+                          关闭全部标签
+                        </DropdownItem>
+                      </>
+                    )}
+                  </Dropdown>
+                )}
+                {mode !== 'immersive' && (
+                  <Tooltip label="收起伴随舞台 (Esc)">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="收起伴随舞台"
+                      onClick={closeCompanionStage}
+                    >
+                      <PanelRightClose size={15} />
+                    </Button>
+                  </Tooltip>
+                )}
+              </div>
+            </header>
+
+            <div className="companion-stage-body">
+              {activeArtifactInRight && (
+                <CompanionArtifactStage
+                  key={activeArtifactInRight.key}
+                  artifact={activeArtifactInRight}
+                  onClose={() => closeTab(activeArtifactInRight.key)}
+                  onReferenceToAgent={handleCanvasReference}
+                />
+              )}
+              {hasAgentTab && (
+                <div
+                  className={activeTab?.kind === 'agent' ? 'companion-chat-host' : 'hidden'}
+                  aria-hidden={activeTab?.kind !== 'agent' || undefined}
+                >
+                  <ChatPage active={open && activeTab?.kind === 'agent'} embeddedCrux={embeddedCruxConfig} />
+                </div>
+              )}
+            </div>
+          </aside>
+        )}
+      </section>
+    </>
+  )
+}

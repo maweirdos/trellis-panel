@@ -1,0 +1,563 @@
+/* =========================================================================
+   Crux Unified Right Drawer & Companion Multi-Tab Stage
+   严格遵循 DESIGN.md：中性 R=G=B 表面层级、10px 基准圆角、零布局抖动与清晰字形守卫
+   ========================================================================= */
+
+.workspace-stage-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.companion-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-backdrop[data-state='exiting'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.companion-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: row;
+  width: var(--companion-drawer-width, min(840px, 74%));
+  max-width: calc(100% - var(--my-space-48));
+  min-width: min(560px, 100%);
+  background: var(--my-bg-canvas);
+  border-inline-start: 1px solid var(--my-border-strong);
+  box-shadow: var(--my-shadow-overlay-200);
+  overflow: hidden;
+  transition:
+    width var(--my-motion-normal) var(--my-ease-out),
+    max-width var(--my-motion-normal) var(--my-ease-out),
+    box-shadow var(--my-motion-normal) var(--my-ease-out);
+  animation: companion-drawer-enter var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.companion-drawer[data-state='exiting'] {
+  animation: companion-drawer-exit var(--my-motion-exit) var(--my-ease-exit) both;
+  pointer-events: none;
+}
+
+.companion-drawer[data-mode='split'],
+.companion-drawer[data-mode='immersive'] {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border-inline-start: 0;
+  box-shadow: none;
+}
+
+@keyframes companion-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes companion-drawer-exit {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+/* 左侧抽屉宽度拖拽条 */
+.companion-drawer-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.companion-drawer-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-drawer-resizer:hover::after,
+.companion-drawer-resizer[data-resizing='true']::after {
+  background: var(--my-border-strong-1);
+}
+
+.companion-drawer[data-mode='split'] .companion-drawer-resizer,
+.companion-drawer[data-mode='immersive'] .companion-drawer-resizer {
+  display: none;
+}
+
+/* 主内容栏（默认承载任务详情；在“边看边改”模式可临时切换为画布） */
+.companion-primary-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+}
+
+.companion-drawer[data-mode='split'] .companion-primary-pane {
+  flex: 0 0 var(--companion-split-left, 46%);
+}
+
+.companion-drawer[data-mode='immersive'] .companion-primary-pane {
+  display: none;
+}
+
+/* 中央可拖拽分栏线 */
+.companion-center-splitter {
+  position: relative;
+  z-index: 6;
+  flex-shrink: 0;
+  width: 1px;
+  background: var(--my-border-subtle);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.companion-center-splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.companion-center-splitter:hover,
+.companion-center-splitter[data-resizing='true'] {
+  background: var(--my-border-strong-1);
+}
+
+/* 右侧统一伴随舞台 */
+.companion-stage-pane {
+  container: companion-stage-pane / inline-size;
+  display: flex;
+  flex: 1 1 54%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.companion-drawer[data-mode='immersive'] .companion-stage-pane {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+@keyframes companion-stage-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 伴随舞台顶栏：与左侧任务顶栏同高同底色，左侧承载贴底页签，右侧承载明确动作与窗口控制 */
+.companion-stage-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-10);
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding: 0 var(--my-space-14) 0 var(--my-space-8);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.companion-tab-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  align-items: stretch;
+  gap: var(--my-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.companion-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* 贴底式导航页签：无按钮胶囊外框，与操作按钮一眼区分 */
+.companion-tab-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: 100%;
+  min-width: 72px;
+  max-width: 196px;
+  flex: 0 1 auto;
+  padding: 0 var(--my-space-10);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-tab-item:hover {
+  color: var(--my-txt-primary);
+}
+
+.companion-tab-item[data-active='true'] {
+  flex: 0 0 auto;
+  min-width: 84px;
+  max-width: 212px;
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+.companion-tab-item[data-active='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto var(--my-space-8) 0;
+  height: 2px;
+  border-radius: var(--my-radius-full) var(--my-radius-full) 0 0;
+  background: var(--my-txt-primary);
+}
+
+.companion-tab-close {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-tertiary);
+  flex-shrink: 0;
+  opacity: 0;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-tab-item[data-active='true'] .companion-tab-close {
+  opacity: 0.65;
+}
+
+.companion-tab-item:hover .companion-tab-close,
+.companion-tab-item:focus-within .companion-tab-close,
+.companion-tab-close:hover {
+  opacity: 1;
+}
+
+.companion-tab-close:hover {
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-primary);
+}
+
+.companion-header-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: var(--my-space-2);
+  background: var(--my-border-subtle);
+  flex-shrink: 0;
+}
+
+.companion-stage-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 伴随舞台内嵌 Agent 对话：将对话顶栏收敛为轻量的会话上下文条，避免与上方标签栏形成“双重天花板” */
+.companion-chat-host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.companion-chat-host .acp-workspace {
+  --my-conversation-gutter: var(--my-space-20);
+}
+
+@container companion-stage-pane (max-width: 440px) {
+  .companion-chat-host .acp-workspace {
+    --my-conversation-gutter: var(--my-space-14);
+  }
+  .companion-stage-header {
+    padding-inline: var(--my-space-6) var(--my-space-10);
+    gap: var(--my-space-6);
+  }
+}
+
+.companion-chat-host .acp-workspace-header {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--my-space-16);
+  background: var(--my-bg-layer-1);
+  border-bottom: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+.companion-chat-host .acp-workspace-header .acp-header-identity strong {
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.companion-chat-host .acp-workspace-header .my-icon-control {
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+}
+
+.companion-design-host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.companion-design-host > .design-workspace {
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+/* 嵌入伴随舞台时页签已显示文档标题，画布内标题条收敛为与对话一致的 36px 轻量次级信息条 */
+.companion-design-host .design-workspace-heading {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-layer-1);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.companion-design-host .design-identity > svg,
+.companion-design-host .design-identity strong {
+  display: none;
+}
+
+.companion-design-host .design-identity > div {
+  display: flex;
+  align-items: center;
+}
+
+.companion-design-host .design-workspace-heading button[aria-label='全屏打开设计'] {
+  display: none;
+}
+
+.companion-stage-placeholder {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-24);
+  text-align: center;
+}
+
+.companion-creation-doc {
+  background: var(--my-bg-canvas);
+}
+
+/* 边看边改模式：左侧临时展示画布时的顶部返回导航条 */
+.companion-swapped-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-height: var(--my-workspace-header-height);
+  padding: var(--my-space-6) var(--my-space-14);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+/* =========================================================================
+   任务详情内可视化产物缩略图卡片（与设计库保持 16:10 一致视口比例）
+   ========================================================================= */
+.task-artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 268px));
+  gap: var(--my-space-12);
+}
+
+.task-artifact-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  overflow: hidden;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-artifact-card:hover {
+  border-color: var(--my-border-strong);
+}
+
+.task-artifact-card.is-previewing {
+  border-color: var(--my-border-strong-1);
+  box-shadow: var(--my-focus-shadow);
+}
+
+.task-artifact-card-trigger {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-artifact-card-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+.task-artifact-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-2);
+  overflow: hidden;
+}
+
+.task-artifact-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.task-artifact-stage-pill {
+  position: absolute;
+  right: var(--my-space-8);
+  bottom: var(--my-space-8);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: 22px;
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-2xs);
+  box-shadow: var(--my-shadow-raised-100);
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-artifact-card:hover .task-artifact-stage-pill,
+.task-artifact-card:focus-within .task-artifact-stage-pill,
+.task-artifact-card.is-previewing .task-artifact-stage-pill {
+  opacity: 1;
+}
+
+.task-artifact-card.is-previewing .task-artifact-stage-pill {
+  background: var(--my-button-primary-bg);
+  color: var(--my-button-primary-text);
+  border-color: transparent;
+}
+
+.task-artifact-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  padding: var(--my-space-10) var(--my-space-36) var(--my-space-10) var(--my-space-12);
+  min-width: 0;
+}
+
+.task-artifact-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+}
+
+.task-artifact-card-menu {
+  position: absolute;
+  right: var(--my-space-6);
+  bottom: var(--my-space-8);
+}
+
+.task-artifact-card-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: 0 var(--my-space-12) var(--my-space-10);
+}
+
+.task-artifact-card-review:empty {
+  display: none;
+}
+
+.task-artifact-skeleton {
+  aspect-ratio: 16 / 12.5;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-drawer,
+  .companion-stage-pane,
+  .companion-backdrop,
+  .companion-tab-item,
+  .task-artifact-card,
+  .task-artifact-stage-pill {
+    animation: none;
+    transition: none;
+  }
+}

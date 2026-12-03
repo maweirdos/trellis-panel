@@ -4,7 +4,6 @@ import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, Chev
 import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { api, hasIpc } from '../api'
-import { useMy } from '../my/store'
 import { useApp } from '../store'
 import { WorkItemsPage } from '../my/pages/WorkItemsPage'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '../my/pages/work-items/work-items-context'
@@ -29,6 +28,7 @@ import {
 } from './cockpit/model'
 import { workflowActionLabel } from './TaskWorkflow'
 import { hasLocalWorkBridge } from './local-work'
+import { WorkspaceCompanionShell } from './companion/WorkspaceCompanionShell'
 import { EmbeddedTaskPost, type TaskFocusTarget } from './pages/TaskDetailDrawer'
 import { taskSourceKey } from './pages/task-detail/use-task-source'
 import { captureScrollPositions, restoreScrollPositions } from './development/context'
@@ -228,28 +228,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   }, [locationKey])
   useLayoutEffect(() => { persistLocation() }, [layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId, personalStatusScope, attentionFilter])
 
-  const splitSidebarRestore = useRef<boolean | null>(null)
-  const taskSplitActive = Boolean(
-    snapshot && state.openTaskId && TASK_LAYOUT_SOURCE_KEYS.has(scope) &&
-    snapshot.tasks.some((task) => task.id === state.openTaskId && (scope === 'mine' || task.spaceId === currentSpaceId))
-  )
-  useEffect(() => {
-    if (taskSplitActive) {
-      if (splitSidebarRestore.current === null) splitSidebarRestore.current = useMy.getState().sidebarCollapsed
-      useMy.getState().setSidebarCollapsed(true, false)
-    } else if (splitSidebarRestore.current !== null) {
-      const restore = splitSidebarRestore.current
-      splitSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
-    }
-  }, [taskSplitActive])
-  useEffect(() => () => {
-    if (splitSidebarRestore.current !== null) {
-      const restore = splitSidebarRestore.current
-      splitSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
-    }
-  }, [])
+  const lastOpenTaskRef = useRef<CruxTask | undefined>(undefined)
 
   if (!snapshot) return <EmptyState title={state.loadError ?? '正在加载任务…'} />
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id ?? null : null)
@@ -1036,20 +1015,27 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   }
   const openTaskId = state.openTaskId
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
-  return <div ref={locationRoot} onScrollCapture={persistLocation} className="flex h-full min-h-0 min-w-0 flex-col">
-    <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-      {openTask && TASK_LAYOUT_SOURCE_KEYS.has(scope)
-        ? <section className="team-task-layout" aria-label="任务与列表">
-            <div className="team-task-reader">
-              <EmbeddedTaskPost
-                taskId={openTask.id}
-                focusTarget={openTaskFocus}
-                onClose={() => { if (ownsSource()) state.openTask(null) }}
-              />
-            </div>
-            <div className="team-task-list" aria-label="来源工作视图"><WorkItemsPage source={source} /></div>
-          </section>
-        : <WorkItemsPage source={source} />}
+  if (openTask) lastOpenTaskRef.current = openTask
+  const renderedTask = openTask ?? lastOpenTaskRef.current
+  return <div ref={locationRoot} onScrollCapture={persistLocation} className="workspace-stage-host">
+    <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
+      <WorkItemsPage source={source} />
     </div>
+    {TASK_LAYOUT_SOURCE_KEYS.has(scope) && (
+      <WorkspaceCompanionShell
+        open={Boolean(openTask)}
+        ownerKey={openTask ? `${sourceIdentity}:${openTask.id}:${openTask.createdAt}` : null}
+        primaryLabel={renderedTask ? renderedTask.id : '任务'}
+        onClose={() => { if (ownsSource()) state.openTask(null) }}
+        renderPrimary={(companion) => renderedTask ? (
+          <EmbeddedTaskPost
+            taskId={renderedTask.id}
+            focusTarget={openTaskFocus}
+            companion={companion}
+            onClose={() => { if (ownsSource()) state.openTask(null) }}
+          />
+        ) : null}
+      />
+    )}
   </div>
 }

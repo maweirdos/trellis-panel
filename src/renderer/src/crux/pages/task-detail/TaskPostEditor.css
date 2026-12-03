@@ -21,6 +21,9 @@
   line-height: var(--my-line-heading);
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
+  resize: none;
+  field-sizing: content;
+  overflow: hidden;
 }
 
 .task-post-title-input::placeholder { color: var(--my-txt-placeholder); }
@@ -46,7 +49,7 @@
   transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1), visibility 140ms;
 }
 
-.task-post-body:not([data-disabled], [data-selecting]):is(:hover, :focus-within) .task-post-tools {
+.task-post-body:not([data-disabled], [data-selecting]):focus-within .task-post-tools {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;

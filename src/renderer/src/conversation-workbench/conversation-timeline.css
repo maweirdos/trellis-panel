@@ -102,12 +102,20 @@
   padding-block: 0.25rem 1rem;
 }
 
-/* Override @legendapp/list monotonic inline min-width (outer + inner Containers wrapper) so rows always reflow cleanly when resizing. */
+/* Override @legendapp/list monotonic inline min-width/width (ScrollView + content + ContainersInner) so rows always reflow cleanly when resizing. */
 .conversation-timeline-content > div,
 .conversation-timeline-content > div > div {
   min-width: 0 !important;
   max-width: 100%;
   width: 100%;
+}
+
+.conversation-timeline-content > div:has([data-conversation-row-id]),
+.conversation-timeline-content > div:has([data-conversation-row-id]) > div,
+.conversation-timeline-content > div:has([data-conversation-row-id]) > div > div {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  width: 100% !important;
 }
 
 .conversation-timeline-content > .my-feedback {

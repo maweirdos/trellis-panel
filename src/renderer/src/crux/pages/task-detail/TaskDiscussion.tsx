@@ -1,5 +1,5 @@
-import { useId, useMemo, useRef, useState, type JSX } from 'react'
-import { CornerUpLeft, MoreHorizontal, RotateCcw, Send } from 'lucide-react'
+import { Fragment, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { ArrowRight, Bot, ChevronDown, CircleDot, CornerUpLeft, MoreHorizontal, Plus, RotateCcw, Send, UserRound } from 'lucide-react'
 import type { CruxActivity, CruxComment, CruxSnapshot, CruxTask } from '@shared/crux'
 import { canConfirmTaskClarification } from '@shared/crux'
 import { api } from '../../../api'
@@ -16,6 +16,7 @@ import './task-discussion.css'
 interface DiscussionAuthor {
   name: string
   color: string
+  isAgent: boolean
 }
 
 interface MentionQuery {
@@ -34,15 +35,19 @@ type FeedEntry =
   | { kind: 'activity'; key: string; at: string; activity: CruxActivity }
   | { kind: 'thread'; key: string; at: string; root: CruxComment; replies: CruxComment[] }
 
+type FeedRenderBlock =
+  | FeedEntry
+  | { kind: 'collapsed-activities'; key: string; items: Array<Extract<FeedEntry, { kind: 'activity' }>> }
+
 function authorOf(snapshot: CruxSnapshot, authorId: string): DiscussionAuthor {
   if (authorId.startsWith('agent:')) {
     const agent = snapshot.agents.find((candidate) => candidate.id === authorId.slice(6))
-    return { name: agent ? `Agent · ${agent.name}` : 'Agent', color: 'var(--my-avatar-bg)' }
+    return { name: agent ? `Agent · ${agent.name}` : 'Agent', color: 'var(--my-avatar-bg)', isAgent: true }
   }
   const member = snapshot.members.find((candidate) => candidate.id === authorId)
   return member
-    ? { name: member.name, color: `hsl(${member.avatarHue} 26% 38%)` }
-    : { name: '成员不可用', color: 'var(--my-avatar-bg)' }
+    ? { name: member.name, color: `hsl(${member.avatarHue} 26% 38%)`, isAgent: false }
+    : { name: '成员不可用', color: 'var(--my-avatar-bg)', isAgent: false }
 }
 
 function timestamp(value: string): number {
@@ -109,7 +114,74 @@ function buildFeed(snapshot: CruxSnapshot, comments: readonly CruxComment[], act
   return entries.slice().sort((left: FeedEntry, right: FeedEntry) => timestamp(left.at) - timestamp(right.at))
 }
 
-export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, taskDraft, source: parentSource }: {
+function collapseActivityRuns(entries: readonly FeedEntry[], expandedGroups: ReadonlySet<string>): FeedRenderBlock[] {
+  const blocks: FeedRenderBlock[] = []
+  let run: Array<Extract<FeedEntry, { kind: 'activity' }>> = []
+
+  const flushRun = (): void => {
+    if (run.length === 0) return
+    if (run.length > 4) {
+      const head = run[0]
+      const tail = run[run.length - 1]
+      const middle = run.slice(1, -1)
+      const groupKey = `collapse:${middle[0].key}:${middle.length}`
+      blocks.push(head)
+      if (expandedGroups.has(groupKey)) {
+        blocks.push(...middle)
+      } else {
+        blocks.push({ kind: 'collapsed-activities', key: groupKey, items: middle })
+      }
+      blocks.push(tail)
+    } else {
+      blocks.push(...run)
+    }
+    run = []
+  }
+
+  for (const entry of entries) {
+    if (entry.kind === 'activity') {
+      run.push(entry)
+    } else {
+      flushRun()
+      blocks.push(entry)
+    }
+  }
+  flushRun()
+  return blocks
+}
+
+function ActivityNodeIcon({ activity }: { activity: CruxActivity }): JSX.Element {
+  const text = activity.text
+  if (text.includes('创建')) return <Plus size={10} aria-hidden="true" />
+  if (text.includes('→') || text.includes('状态') || text.includes('接纳') || text.includes('规划') || text.includes('完成')) {
+    return <ArrowRight size={10} aria-hidden="true" />
+  }
+  if (text.includes('分配') || text.includes('处理人') || text.includes('负责人')) {
+    return <UserRound size={10} aria-hidden="true" />
+  }
+  if (text.includes('Agent') || text.includes('AI')) {
+    return <Bot size={10} aria-hidden="true" />
+  }
+  return <CircleDot size={10} aria-hidden="true" />
+}
+
+function renderCommentBody(body: string, memberNames: readonly string[]): ReactNode {
+  if (!body.includes('@')) return body
+  const known = new Set(memberNames.map((name) => name.trim()).filter(Boolean))
+  const parts = body.split(/(@[^\s@]+)/gu)
+  if (parts.length <= 1) return body
+  return parts.map((part, index) => {
+    if (part.startsWith('@') && part.length > 1) {
+      const token = part.slice(1)
+      if (known.size === 0 || known.has(token)) {
+        return <span key={index} className="task-discussion-mention-tag">{part}</span>
+      }
+    }
+    return <Fragment key={index}>{part}</Fragment>
+  })
+}
+
+export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, taskDraft, source: parentSource, feedFilter: controlledFilter }: {
   taskDraft: TaskDraft
   snapshot: CruxSnapshot
   task: CruxTask
@@ -117,12 +189,16 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
   disabled: boolean
   mutate: TaskMutation
   source?: TaskSourceOwner
+  feedFilter?: 'all' | 'comments'
 }): JSX.Element {
   const context = useCrux((state) => state.workspaceContext)
   const ownSource = useTaskSource({ taskId: task.id, spaceId: task.spaceId, embedded: Boolean(parentSource) })
   const source = parentSource ?? ownSource
   const [draft, setDraft] = useTaskDraftField(taskDraft, 'comment', '')
   const [replyToId, setReplyToId] = useTaskDraftField<string | null>(taskDraft, 'commentReplyId', null)
+  const [internalFilter, setInternalFilter] = useState<'all' | 'comments'>('all')
+  const feedFilter = controlledFilter ?? internalFilter
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   const [caret, setCaret] = useState(0)
   const [mentionIndex, setMentionIndex] = useState(0)
   const [dismissedMention, setDismissedMention] = useState('')
@@ -140,7 +216,16 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
     () => snapshot.members.filter((member) => snapshot.spaces.find((space) => space.id === task.spaceId)?.memberIds.includes(member.id)),
     [snapshot.members, snapshot.spaces, task.spaceId]
   )
+  const memberNames = useMemo(() => members.map((member) => member.name), [members])
   const feed = useMemo(() => buildFeed(snapshot, comments, activities), [snapshot, comments, activities])
+  const filteredFeed = useMemo(
+    () => (feedFilter === 'comments' ? feed.filter((entry) => entry.kind === 'thread') : feed),
+    [feed, feedFilter]
+  )
+  const blocks = useMemo(() => collapseActivityRuns(filteredFeed, expandedGroups), [filteredFeed, expandedGroups])
+  const hasSystemActivities = useMemo(() => feed.some((entry) => entry.kind === 'activity'), [feed])
+  const commentCount = useMemo(() => feed.filter((entry) => entry.kind === 'thread').length, [feed])
+
   const replying = comments.find((comment) => comment.id === replyToId)
   const canConfirm = canConfirmTaskClarification(snapshot, task, actorId)
   const activeQuery = activeMention(draft, caret)
@@ -155,11 +240,19 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
   }, [members, mentionQuery])
   const authorName = (id: string): string => authorOf(snapshot, id).name
 
+  const startReply = (commentId: string): void => {
+    setReplyToId(commentId)
+    requestAnimationFrame(() => {
+      input.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      input.current?.focus()
+    })
+  }
+
   const changeClarification = async (commentId: string, action: 'confirm' | 'withdraw'): Promise<void> => {
     const history = task.clarifications?.filter((note) => note.commentId === commentId) ?? []
     const expectedCount = history.reduce((count, note) => count + (note.withdrawn ? 2 : 1), 0)
     const reason = action === 'withdraw'
-      ? await promptDialog({ title: '撤回补充', label: '撤回原因', validator: text => text.trim() && text.trim().length <= 500 ? null : '请输入 1 到 500 字的原因' })
+      ? await promptDialog({ title: '撤回补充', label: '撤回原因', validator: (text) => text.trim() && text.trim().length <= 500 ? null : '请输入 1 到 500 字的原因' })
       : undefined
     if (reason === null) return
     await mutate('更新任务补充', () => api.crux.updateTask({ id: task.id, patch: { clarification: { commentId, action, expectedCount, reason } } }))
@@ -199,159 +292,230 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
   }
   const renderedMentionIndex = Math.min(mentionIndex, Math.max(0, mentionOptions.length - 1))
 
-  return <section className="task-discussion" aria-label="任务动态">
-    <div className="task-discussion-feed" role="feed" aria-label="任务动态流">
-      {feed.length === 0 && <p className="task-discussion-empty">暂无动态</p>}
-      {feed.map((entry) => {
-        if (entry.kind === 'activity') {
-          return <article key={entry.key} className="task-discussion-activity">
-            <span className="task-discussion-event-dot" aria-hidden="true" />
-            <p>{entry.activity.text}</p>
-            <time dateTime={entry.activity.at}>{formatCollaborationTime(entry.activity.at)}</time>
-          </article>
-        }
-        const { root, replies } = entry
-        const rootAuthor = authorOf(snapshot, root.authorId)
-        return <article key={entry.key} id={`task-comment-${root.id}`} tabIndex={-1} data-comment-id={root.id} className="task-discussion-thread">
-          <div className="task-discussion-message">
-            <Avatar name={rootAuthor.name} color={rootAuthor.color} size={24} />
-            <div className="task-discussion-message-main">
-              <div className="task-discussion-message-meta">
-                <span className="task-discussion-author">{rootAuthor.name}</span>
-                <time dateTime={root.createdAt}>{formatCollaborationTime(root.createdAt)}</time>
-                {root.resolved && <span className="task-discussion-resolved">已解决</span>}
-              </div>
-              <p className={`task-discussion-body ${root.resolved ? 'is-resolved' : ''}`}>{root.body}</p>
-              {root.sourceId && root.sourceFiles?.length ? <TaskPostFiles scope={{ workspaceKey: context.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }} sourceId={root.sourceId} files={root.sourceFiles} current={source.owns} /> : null}
-            </div>
-            <div className="task-discussion-actions">
-              <Button size="sm" variant="ghost" aria-label={`回复 ${rootAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => { setReplyToId(root.id); input.current?.focus() }}><CornerUpLeft size={14} /></Button>
-              <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多评论操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={14} /></Button>}>
-                {close => {
-                  const active = task.clarifications?.some((note) => note.commentId === root.id && !note.withdrawn)
-                  return <>
-                    <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: root.id, resolved: !root.resolved })) }}>
-                      {root.resolved ? '重新打开' : '标记解决'}
-                    </DropdownItem>
-                    {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(root.id, active ? 'withdraw' : 'confirm') }}>
-                      {active ? '撤回补充' : '确认为补充'}
-                    </DropdownItem>}
-                  </>
-                }}
-              </Dropdown>
-            </div>
+  return (
+    <section className="task-discussion" aria-label="任务动态">
+      {controlledFilter === undefined && hasSystemActivities && (
+        <div className="task-discussion-toolbar">
+          <div className="task-discussion-filter" role="group" aria-label="动态筛选">
+            <button
+              type="button"
+              className="task-discussion-filter-btn"
+              data-active={feedFilter === 'all' || undefined}
+              aria-pressed={feedFilter === 'all'}
+              onClick={() => setInternalFilter('all')}
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              className="task-discussion-filter-btn"
+              data-active={feedFilter === 'comments' || undefined}
+              aria-pressed={feedFilter === 'comments'}
+              onClick={() => setInternalFilter('comments')}
+            >
+              仅评论{commentCount > 0 ? ` (${commentCount})` : ''}
+            </button>
           </div>
-          {replies.length > 0 && <div className="task-discussion-replies">
-            {replies.map((reply) => {
-              const parent = comments.find((candidate) => candidate.id === reply.parentId)
-              const parentAuthor = parent ? authorOf(snapshot, parent.authorId) : undefined
-              const replyAuthor = authorOf(snapshot, reply.authorId)
-              return <div key={reply.id} id={`task-comment-${reply.id}`} tabIndex={-1} data-comment-id={reply.id} className="task-discussion-message is-reply">
-                <Avatar name={replyAuthor.name} color={replyAuthor.color} size={20} />
-                <div className="task-discussion-message-main">
+        </div>
+      )}
+
+      <div className="task-discussion-feed" role="feed" aria-label="任务动态流">
+        {blocks.length === 0 && (
+          <p className="task-discussion-empty">
+            {feedFilter === 'comments' ? '暂无讨论评论，可在下方直接输入。' : '暂无动态'}
+          </p>
+        )}
+        {blocks.map((block) => {
+          if (block.kind === 'collapsed-activities') {
+            return (
+              <div key={block.key} className="task-discussion-collapse-row">
+                <button
+                  type="button"
+                  className="task-discussion-collapse-btn"
+                  onClick={() => setExpandedGroups((prev) => new Set(prev).add(block.key))}
+                >
+                  <ChevronDown size={12} aria-hidden="true" />
+                  <span>展开其余 {block.items.length} 条状态流转记录</span>
+                </button>
+              </div>
+            )
+          }
+          if (block.kind === 'activity') {
+            return (
+              <article key={block.key} className="task-discussion-activity">
+                <span className="task-discussion-event-node" aria-hidden="true">
+                  <ActivityNodeIcon activity={block.activity} />
+                </span>
+                <p className="task-discussion-activity-copy">
+                  <span>{block.activity.text}</span>
+                  <time dateTime={block.activity.at}>{formatCollaborationTime(block.activity.at)}</time>
+                </p>
+              </article>
+            )
+          }
+          const { root, replies } = block
+          const rootAuthor = authorOf(snapshot, root.authorId)
+          return (
+            <article key={block.key} id={`task-comment-${root.id}`} tabIndex={-1} data-comment-id={root.id} className="task-discussion-thread">
+              <div className="task-discussion-message">
+                <div className="task-discussion-message-head">
+                  <Avatar name={rootAuthor.name} color={rootAuthor.color} size={20} />
                   <div className="task-discussion-message-meta">
-                    <span className="task-discussion-author">{replyAuthor.name}</span>
-                    {parentAuthor && parent?.id !== root.id && <span className="task-discussion-parent">回复 {parentAuthor.name}</span>}
-                    <time dateTime={reply.createdAt}>{formatCollaborationTime(reply.createdAt)}</time>
-                    {reply.resolved && <span className="task-discussion-resolved">已解决</span>}
+                    <span className="task-discussion-author">{rootAuthor.name}</span>
+                    <time dateTime={root.createdAt}>{formatCollaborationTime(root.createdAt)}</time>
+                    {root.resolved && <span className="task-discussion-resolved">已解决</span>}
                   </div>
-                  <p className={`task-discussion-body ${reply.resolved ? 'is-resolved' : ''}`}>{reply.body}</p>
-                  {reply.sourceId && reply.sourceFiles?.length ? <TaskPostFiles scope={{ workspaceKey: context.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }} sourceId={reply.sourceId} files={reply.sourceFiles} current={source.owns} /> : null}
+                  <div className="task-discussion-actions">
+                    <Button size="sm" variant="ghost" aria-label={`回复 ${rootAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => startReply(root.id)}><CornerUpLeft size={13} /></Button>
+                    <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多评论操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={13} /></Button>}>
+                      {(close) => {
+                        const active = task.clarifications?.some((note) => note.commentId === root.id && !note.withdrawn)
+                        return <>
+                          <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: root.id, resolved: !root.resolved })) }}>
+                            {root.resolved ? '重新打开' : '标记解决'}
+                          </DropdownItem>
+                          {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(root.id, active ? 'withdraw' : 'confirm') }}>
+                            {active ? '撤回补充' : '确认为补充'}
+                          </DropdownItem>}
+                        </>
+                      }}
+                    </Dropdown>
+                  </div>
                 </div>
-                <div className="task-discussion-actions">
-                  <Button size="sm" variant="ghost" aria-label={`回复 ${replyAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => { setReplyToId(reply.id); input.current?.focus() }}><CornerUpLeft size={14} /></Button>
-                  <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多回复操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={14} /></Button>}>
-                    {close => {
-                      const active = task.clarifications?.some((note) => note.commentId === reply.id && !note.withdrawn)
-                      return <>
-                        <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: reply.id, resolved: !reply.resolved })) }}>
-                          {reply.resolved ? '重新打开' : '标记解决'}
-                        </DropdownItem>
-                        {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(reply.id, active ? 'withdraw' : 'confirm') }}>
-                          {active ? '撤回补充' : '确认为补充'}
-                        </DropdownItem>}
-                      </>
-                    }}
-                  </Dropdown>
+                <div className="task-discussion-message-content">
+                  <p className={`task-discussion-body ${root.resolved ? 'is-resolved' : ''}`}>{renderCommentBody(root.body, memberNames)}</p>
+                  {root.sourceId && root.sourceFiles?.length ? <TaskPostFiles scope={{ workspaceKey: context.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }} sourceId={root.sourceId} files={root.sourceFiles} current={source.owns} /> : null}
                 </div>
               </div>
-            })}
-          </div>}
-        </article>
-      })}
-    </div>
-
-    {replying && <div className="task-discussion-reply-target">
-      <RotateCcw size={13} aria-hidden="true" />
-      <span>回复 {authorName(replying.authorId)}</span>
-      <span className="task-discussion-reply-preview">{replying.body}</span>
-      <Button size="sm" variant="ghost" aria-label="取消回复" disabled={disabled} onClick={() => setReplyToId(null)}>取消</Button>
-    </div>}
-
-    <div className="task-discussion-composer-wrap">
-      {mention && mentionOptions.length > 0 && <div id={mentionListId} className="task-discussion-mentions" role="listbox" aria-label="提及成员">
-        {mentionOptions.map((member, index) => <button
-          key={member.id}
-          id={`${mentionListId}-${index}`}
-          type="button"
-          role="option"
-          aria-selected={index === renderedMentionIndex}
-          className={`task-discussion-mention ${index === renderedMentionIndex ? 'is-active' : ''}`}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => chooseMention(member)}
-        ><Avatar name={member.name} color={member.color} size={18} />{member.name}</button>)}
-      </div>}
-      <div className="task-discussion-composer">
-        <textarea
-          id={`task-comment-input-${task.id}`}
-          ref={input}
-          className="task-discussion-input"
-          aria-label={replying ? `回复 ${authorName(replying.authorId)}` : '发表评论'}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded={Boolean(mention && mentionOptions.length)}
-          aria-controls={mentionListId}
-          aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${renderedMentionIndex}` : undefined}
-          placeholder={replying ? `回复 ${authorName(replying.authorId)}…` : '写下评论…'}
-          disabled={disabled || !actorId}
-          rows={2}
-          value={draft}
-          onChange={(event) => { setDraft(event.target.value); syncCaret() }}
-          onClick={syncCaret}
-          onFocus={syncCaret}
-          onKeyDown={(event) => {
-            if (mention && mentionOptions.length > 0) {
-              if (event.key === 'ArrowDown' && !event.nativeEvent.isComposing) {
-                event.preventDefault(); setMentionIndex((renderedMentionIndex + 1) % mentionOptions.length); return
-              }
-              if (event.key === 'ArrowUp' && !event.nativeEvent.isComposing) {
-                event.preventDefault(); setMentionIndex((renderedMentionIndex - 1 + mentionOptions.length) % mentionOptions.length); return
-              }
-              if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
-                event.preventDefault(); chooseMention(mentionOptions[renderedMentionIndex]); return
-              }
-              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                event.preventDefault(); setDismissedMention(activeQuery ? `${activeQuery.start}:${activeQuery.query}` : ''); return
-              }
-            }
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-              event.preventDefault(); void send()
-            }
-          }}
-        />
-        <div className="task-discussion-composer-actions">
-          <span className="task-discussion-shortcut" aria-hidden="true">Ctrl↵</span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="task-discussion-send"
-            aria-label="发送评论"
-            disabled={disabled || !actorId || !draft.trim()}
-            onClick={() => void send()}
-          ><Send size={14} aria-hidden="true" /></Button>
-        </div>
+              {replies.length > 0 && (
+                <div className="task-discussion-replies">
+                  {replies.map((reply) => {
+                    const parent = comments.find((candidate) => candidate.id === reply.parentId)
+                    const parentAuthor = parent ? authorOf(snapshot, parent.authorId) : undefined
+                    const replyAuthor = authorOf(snapshot, reply.authorId)
+                    return (
+                      <div key={reply.id} id={`task-comment-${reply.id}`} tabIndex={-1} data-comment-id={reply.id} className="task-discussion-message is-reply">
+                        <div className="task-discussion-message-head">
+                          <Avatar name={replyAuthor.name} color={replyAuthor.color} size={18} />
+                          <div className="task-discussion-message-meta">
+                            <span className="task-discussion-author">{replyAuthor.name}</span>
+                            {parentAuthor && parent?.id !== root.id && <span className="task-discussion-parent">回复 {parentAuthor.name}</span>}
+                            <time dateTime={reply.createdAt}>{formatCollaborationTime(reply.createdAt)}</time>
+                            {reply.resolved && <span className="task-discussion-resolved">已解决</span>}
+                          </div>
+                          <div className="task-discussion-actions">
+                            <Button size="sm" variant="ghost" aria-label={`回复 ${replyAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => startReply(reply.id)}><CornerUpLeft size={13} /></Button>
+                            <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多回复操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={13} /></Button>}>
+                              {(close) => {
+                                const active = task.clarifications?.some((note) => note.commentId === reply.id && !note.withdrawn)
+                                return <>
+                                  <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: reply.id, resolved: !reply.resolved })) }}>
+                                    {reply.resolved ? '重新打开' : '标记解决'}
+                                  </DropdownItem>
+                                  {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(reply.id, active ? 'withdraw' : 'confirm') }}>
+                                    {active ? '撤回补充' : '确认为补充'}
+                                  </DropdownItem>}
+                                </>
+                              }}
+                            </Dropdown>
+                          </div>
+                        </div>
+                        <div className="task-discussion-message-content">
+                          <p className={`task-discussion-body ${reply.resolved ? 'is-resolved' : ''}`}>{renderCommentBody(reply.body, memberNames)}</p>
+                          {reply.sourceId && reply.sourceFiles?.length ? <TaskPostFiles scope={{ workspaceKey: context.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }} sourceId={reply.sourceId} files={reply.sourceFiles} current={source.owns} /> : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </article>
+          )
+        })}
       </div>
-      {!actorId && <p role="status" className="task-discussion-unavailable">当前身份无法发表评论。</p>}
-    </div>
-  </section>
+
+      <div className="task-discussion-composer-wrap">
+        {replying && (
+          <div className="task-discussion-reply-target mb-2">
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>回复 {authorName(replying.authorId)}</span>
+            <span className="task-discussion-reply-preview">{replying.body}</span>
+            <Button size="sm" variant="ghost" aria-label="取消回复" disabled={disabled} onClick={() => setReplyToId(null)}>取消</Button>
+          </div>
+        )}
+        {mention && mentionOptions.length > 0 && (
+          <div id={mentionListId} className="task-discussion-mentions" role="listbox" aria-label="提及成员">
+            {mentionOptions.map((member, index) => (
+              <button
+                key={member.id}
+                id={`${mentionListId}-${index}`}
+                type="button"
+                role="option"
+                aria-selected={index === renderedMentionIndex}
+                className={`task-discussion-mention ${index === renderedMentionIndex ? 'is-active' : ''}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => chooseMention(member)}
+              >
+                <Avatar name={member.name} color={member.color} size={18} />
+                {member.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="task-discussion-composer">
+          <textarea
+            id={`task-comment-input-${task.id}`}
+            ref={input}
+            className="task-discussion-input"
+            aria-label={replying ? `回复 ${authorName(replying.authorId)}` : '发表评论'}
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={Boolean(mention && mentionOptions.length)}
+            aria-controls={mentionListId}
+            aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${renderedMentionIndex}` : undefined}
+            placeholder={replying ? `回复 ${authorName(replying.authorId)}…` : '写下评论或 @成员…'}
+            disabled={disabled || !actorId}
+            rows={2}
+            value={draft}
+            onChange={(event) => { setDraft(event.target.value); syncCaret() }}
+            onClick={syncCaret}
+            onFocus={syncCaret}
+            onKeyDown={(event) => {
+              if (mention && mentionOptions.length > 0) {
+                if (event.key === 'ArrowDown' && !event.nativeEvent.isComposing) {
+                  event.preventDefault(); setMentionIndex((renderedMentionIndex + 1) % mentionOptions.length); return
+                }
+                if (event.key === 'ArrowUp' && !event.nativeEvent.isComposing) {
+                  event.preventDefault(); setMentionIndex((renderedMentionIndex - 1 + mentionOptions.length) % mentionOptions.length); return
+                }
+                if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
+                  event.preventDefault(); chooseMention(mentionOptions[renderedMentionIndex]); return
+                }
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                  event.preventDefault(); setDismissedMention(activeQuery ? `${activeQuery.start}:${activeQuery.query}` : ''); return
+                }
+              }
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                event.preventDefault(); void send()
+              }
+            }}
+          />
+          <div className="task-discussion-composer-actions">
+            <span className="task-discussion-shortcut" aria-hidden="true">Ctrl↵</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="task-discussion-send"
+              aria-label="发送评论"
+              disabled={disabled || !actorId || !draft.trim()}
+              onClick={() => void send()}
+            >
+              <Send size={14} aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+        {!actorId && <p role="status" className="task-discussion-unavailable">当前身份无法发表评论。</p>}
+      </div>
+    </section>
+  )
 }

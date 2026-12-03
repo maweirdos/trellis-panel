@@ -29,6 +29,7 @@ import { CruxChatPage } from './pages/CruxChatPage'
 import { ViewsPage } from './pages/ViewsPage'
 import { ConfigurationPage } from './pages/ConfigurationPage'
 import { EmbeddedTaskPost, NewTaskModal } from './pages/TaskDetailDrawer'
+import { WorkspaceCompanionShell } from './companion/WorkspaceCompanionShell'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
 import { SpaceKnowledgeHub } from '../knowledge/SpaceKnowledgeHub'
 import './collaboration.css'
@@ -50,7 +51,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   webSpaceAction?: ReactNode
   automationsOnly?: boolean
 } = {}): JSX.Element {
-  const { bootstrap, snapshot, loadError, module, currentSpaceId, createTaskOpen, createTaskContext, setCreateTaskOpen, setCurrentSpace, setModule, workspaceContext } = useCrux()
+  const { bootstrap, snapshot, loadError, module, currentSpaceId, openTaskId, createTaskOpen, createTaskContext, setCreateTaskOpen, setCurrentSpace, setModule, workspaceContext } = useCrux()
   const collapsed = useMy((s) => s.sidebarCollapsed)
   const sidebarStyle = useSidebarWidthStyle()
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -91,9 +92,10 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const spaceAccess = space?.visibility === 'private' ? space.memberIds.includes(actorId ?? '') ? 'member' : 'metadata' : 'public'
   const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat'].includes(module)
   const separateReader = Boolean(
-    useCrux.getState().openTaskId
+    openTaskId
     && !['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module)
   )
+  const separateTask = separateReader ? snapshot.tasks.find((candidate) => candidate.id === openTaskId) : undefined
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
 
   return (
@@ -120,9 +122,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         key={`${workspaceContext.key}:${spaceAccess}:${currentSpaceId}:${module}`}
         disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills', 'automations'].includes(module)}
       >
-        <div className="collab-main-content" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
-          {separateReader && <div className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col"><EmbeddedTaskPost taskId={useCrux.getState().openTaskId!} onClose={() => useCrux.getState().openTask(null)} /></div>}
-          <div hidden={separateReader} className={separateReader ? undefined : 'my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col'}>
+        <div className="collab-main-content relative" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
+          <div className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col">
             {module === 'overview' && <OverviewPage />}
             {module === 'chat' && <CruxChatPage />}
             {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
@@ -153,6 +154,21 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             {module === 'task-labels' && <ConfigurationPage kind="labels" />}
             {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
           </div>
+          {!['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module) && (
+            <WorkspaceCompanionShell
+              open={Boolean(separateTask)}
+              ownerKey={separateTask ? `${workspaceContext.key}:${separateTask.id}:${separateTask.createdAt}` : null}
+              primaryLabel={separateTask?.id ?? '任务'}
+              onClose={() => useCrux.getState().openTask(null)}
+              renderPrimary={(companion) => separateTask ? (
+                <EmbeddedTaskPost
+                  taskId={separateTask.id}
+                  companion={companion}
+                  onClose={() => useCrux.getState().openTask(null)}
+                />
+              ) : null}
+            />
+          )}
         </div>
         <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
         <CruxCommandPalette

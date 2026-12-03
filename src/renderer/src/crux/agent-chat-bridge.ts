@@ -35,6 +35,11 @@ interface AgentChatBridgeState {
   selectAgent: (agentId: string | null) => void
   setInspectAgentId: (agentId: string | null) => void
   startAgentChat: (agentId: string | null, sharedFallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp' }) => void
+  selectAgentForCompanion: (
+    agentId: string | null,
+    sharedFallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp' },
+    options?: { freshThread?: boolean }
+  ) => void
 }
 
 export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
@@ -44,6 +49,21 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
   inspectAgentId: null,
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   setInspectAgentId: (inspectAgentId) => set({ inspectAgentId }),
+  selectAgentForCompanion: (agentId, sharedFallback, options) => {
+    if (agentId) {
+      const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, sharedFallback)
+      const hasProject = Boolean(useApp.getState().snapshot?.meta.root)
+      if (slot.workingDirectory === 'repo' && hasProject) {
+        useMy.getState().setChatWorkdirMode('directory')
+      } else if (slot.workingDirectory === 'temp') {
+        useMy.getState().setChatWorkdirMode('default')
+      }
+    }
+    set((state) => ({
+      selectedAgentId: agentId,
+      startNonce: options?.freshThread ? state.startNonce + 1 : state.startNonce
+    }))
+  },
   startAgentChat: (agentId, sharedFallback) => {
     if (agentId) {
       const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, sharedFallback)

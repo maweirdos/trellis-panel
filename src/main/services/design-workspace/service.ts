@@ -160,13 +160,18 @@ export class DesignWorkspace {
     assertCurrent()
     return { record, digest, owner, current: assertCurrent }
   }
-  private async sourceStatus(record: DesignRecord, current: () => void): Promise<{ readOnly?: boolean; sourceError?: string }> {
+  private sourceStatusWithOwner(record: DesignRecord, owner: DesignOwner, current: () => void): { readOnly?: boolean; sourceError?: string } {
     try {
-      const owner = await this.owner(record.conversationId, false, current)
       this.matchOwner(record, owner); owner.assertCurrent()
       for (const source of record.sources) assertGenerationCurrent(owner, source)
       if (owner.conversation.archivedAt !== undefined) return { readOnly: true, sourceError: '来源会话已归档，请恢复后继续编辑。' }
       return {}
+    } catch (error) { current(); return { readOnly: true, sourceError: sourceMessage(error) } }
+  }
+  private async sourceStatus(record: DesignRecord, current: () => void): Promise<{ readOnly?: boolean; sourceError?: string }> {
+    try {
+      const owner = await this.owner(record.conversationId, false, current)
+      return this.sourceStatusWithOwner(record, owner, current)
     } catch (error) { current(); return { readOnly: true, sourceError: sourceMessage(error) } }
   }
   private persist(loaded: Loaded): void {
@@ -226,16 +231,47 @@ export class DesignWorkspace {
   /** Read verified saved cards without waiting for native history synchronization. */
   async listConversation(raw: unknown, current: () => void = noop): Promise<dto.DesignConversationSummary[]> {
     const input = dto.designSyncSchema.parse(raw), owner = await this.owner(input.conversationId, false, current)
+    this.loadSummaryIndexOnce()
+    const root = this.storage.root()
+    const creatorId = this.ports.conversations.creatorIdentity()
     const result: dto.DesignConversationSummary[] = []
+    let indexDirty = false
     for (const id of this.storage.ids('documents')) {
+      current()
+      const docPath = join(root, 'documents', `${id}.json`)
+      let stat: { mtimeMs: number; size: number } | null = null
+      try {
+        stat = statSync(docPath)
+      } catch {
+        continue
+      }
+      const cached = this.summaryCache.get(id)
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        if (cached.summary.conversationId !== input.conversationId || cached.creatorId !== owner.conversation.creatorId) {
+          continue
+        }
+      }
       const row = this.storage.read(`documents/${id}.json`, designRecordSchema)
-      if (row?.value.conversationId !== input.conversationId || row.value.creatorId !== owner.conversation.creatorId) continue
-      const { record } = this.managed(id, current)
+      if (!row || row.value.id !== id) continue
+      const record = row.value
+      if (record.creatorId === creatorId && (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size)) {
+        try {
+          const summary = this.summary(record)
+          this.summaryCache.set(id, { mtimeMs: stat.mtimeMs, size: stat.size, creatorId, summary })
+          indexDirty = true
+        } catch {
+          /* 忽略损坏快照的索引缓存写入，交由后续正常错误处理 */
+        }
+      }
+      if (record.conversationId !== input.conversationId || record.creatorId !== owner.conversation.creatorId) continue
+      if (record.creatorId !== creatorId) continue
       for (const candidate of record.candidates) this.storage.snapshot(record.id, candidate.revision)
-      const status = await this.sourceStatus(record, current)
-      result.push(dto.designConversationSummarySchema.parse({ ...this.summary(record), ...status, candidates: record.candidates.map(candidate => ({ id: candidate.id })) }))
+      const status = this.sourceStatusWithOwner(record, owner, current)
+      const freshSummary = this.summaryCache.get(id)?.summary ?? this.summary(record)
+      result.push(dto.designConversationSummarySchema.parse({ ...freshSummary, ...status, candidates: record.candidates.map(candidate => ({ id: candidate.id })) }))
       current(); owner.assertCurrent()
     }
+    if (indexDirty) this.scheduleSummaryIndexFlush()
     current(); owner.assertCurrent()
     return result
   }
@@ -796,7 +832,7 @@ export class DesignWorkspace {
     if (!isAbsolute(file)) throw new DesignWorkspaceError('保存选择器没有返回有效路径', IpcErrorCode.InvalidArg)
     const target = resolve(checkedDirectory(dirname(file)), basename(file))
     const dataRelative = relative(pathKey(checkedDirectory(this.ports.directory())), pathKey(target))
-    if ((dataRelative === '' || !isAbsolute(dataRelative) && dataRelative !== '..' && !dataRelative.startsWith(`..${sep}`)) || target.split(/[\\/]/).some(part => part.toLowerCase() === '.tpanel-design')) throw new DesignWorkspaceError('请选择应用数据和设计历史目录以外的保存位置', IpcErrorCode.Denied)
+    if ((dataRelative === '' || !isAbsolute(dataRelative) && dataRelative !== '..' && !dataRelative.startsWith(`..${sep}`)) || target.split(/[\\/]/).some(part => part.toLowerCase() === '.crux-design')) throw new DesignWorkspaceError('请选择应用数据和设计历史目录以外的保存位置', IpcErrorCode.Denied)
     const assertCurrent = (): void => {
       current()
       const latest = this.managed(input.documentId, current)

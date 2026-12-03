@@ -268,8 +268,8 @@ function designStateFromCache(entry: CachedDesignThumb | undefined): DesignThumb
   return { status: 'loading', thumbnail: null }
 }
 
-function useDesignThumbnail(
-  item: DesignSummary,
+export function useDesignThumbnail(
+  item: Pick<DesignSummary, 'id' | 'revision'>,
   enabled: boolean,
   cardRef: RefObject<HTMLElement>
 ): DesignThumbState {
