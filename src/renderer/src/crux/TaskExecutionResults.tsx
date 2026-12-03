@@ -17,6 +17,7 @@ function ResultsDisclosure({ label, className = '', children }: { label: string;
   </div>
 }
 import { TeamMarkdown } from '../team/TeamMarkdown'
+import { PatchReviewGuide } from '../my/git/GitReviewGuide'
 import { useCrux } from './store'
 import { productTaskApi } from './development/ProductTaskEntry'
 import { useTaskSource } from './pages/task-detail/use-task-source'
@@ -94,7 +95,7 @@ export function TaskExecutionResults({ task, refreshRevision = 0, onRead }: { ta
     </div></ResultsDisclosure>}
     {value?.sync?.error && <p role="status" className="break-words text-my-xs text-my-warning-text">{value.sync.error}</p>}
     {error && <p role="alert" className="break-words text-my-xs text-my-danger-text">{error}</p>}
-    <ModalPresence value={source.available ? selected : null}>{(currentSelected) => <Modal open placement="center" width={editingRule ? 1040 : 800} ariaLabel={editingRule ? '沉淀规范' : currentSelected.title} onClose={() => { if (editingRule) backToResult(); else { reading.current++; setSelected(null); setLesson(null) } }}>
+    <ModalPresence value={source.available ? selected : null}>{(currentSelected) => <Modal open placement="center" width={editingRule ? 1040 : currentSelected.kind === 'source-patch' ? 1020 : 800} ariaLabel={editingRule ? '沉淀规范' : currentSelected.title} onClose={() => { if (editingRule) backToResult(); else { reading.current++; setSelected(null); setLesson(null) } }}>
       <div ref={readerHeader} className="flex flex-wrap items-center gap-2 border-b border-my-line p-3">
         {editingRule && <Button size="sm" variant="ghost" onClick={backToResult}><ArrowLeft size={14} />返回成果</Button>}
         <h2 className="min-w-0 flex-1 text-my-title font-medium">{editingRule ? '沉淀规范' : currentSelected.title}</h2>
@@ -108,7 +109,8 @@ export function TaskExecutionResults({ task, refreshRevision = 0, onRead }: { ta
       <div className="my-scrollbar max-h-[70vh] overflow-y-auto p-4">
       <div hidden={editingRule}>
         {currentSelected.error ? <p role="alert" className="text-my-sm text-my-danger-text">{currentSelected.error}</p> : currentSelected.text === undefined ? <p role="status" className="text-my-sm text-my-secondary">正在读取固定版本…</p>
-          : ['selected-file', 'source-patch'].includes(currentSelected.kind) ? <pre className="whitespace-pre-wrap break-words font-mono text-my-sm text-my-primary">{currentSelected.text}</pre>
+          : currentSelected.kind === 'source-patch' ? <PatchReviewGuide patchText={currentSelected.text} />
+          : currentSelected.kind === 'selected-file' ? <pre className="whitespace-pre-wrap break-words font-mono text-my-sm text-my-primary">{currentSelected.text}</pre>
             : <TeamMarkdown text={currentSelected.text} identity={`${context.key}:${task.id}:${currentSelected.ref.versionId}`} />}
         <ResultsDisclosure label="版本详情" className="mt-4 text-my-xs text-my-secondary"><dl className="mt-2 space-y-1 break-all"><div>执行：{currentSelected.ref.executionId}</div><div>版本：{currentSelected.ref.versionId}</div><div>摘要：{currentSelected.ref.bodyDigest}</div></dl></ResultsDisclosure>
       </div>

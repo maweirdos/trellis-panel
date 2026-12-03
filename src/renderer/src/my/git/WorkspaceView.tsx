@@ -3,7 +3,8 @@ import { clsx } from 'clsx'
 import { Loader2, RefreshCw, X } from 'lucide-react'
 import type { GitReadonlyFileDiff, GitReadonlyStatus } from '@shared/types'
 import { api } from '../../api'
-import { Button } from '../ui'
+import { Button, Segmented } from '../ui'
+import { WorkspaceReviewGuide } from './GitReviewGuide'
 import { UnifiedDiff } from './UnifiedDiff'
 
 const STATUS_LABELS: Record<string, string> = {
@@ -12,6 +13,7 @@ const STATUS_LABELS: Record<string, string> = {
 export const codeLabel = (code: string): string => STATUS_LABELS[code.charAt(0)] ?? code
 
 export function WorkspaceView(): JSX.Element {
+  const [viewMode, setViewMode] = useState<'files' | 'guide' | 'overview'>('files')
   const [status, setStatus] = useState<GitReadonlyStatus | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -76,15 +78,58 @@ export function WorkspaceView(): JSX.Element {
         {status?.ok && status.isRepo && <span className="my-chip text-my-secondary">
           {status.branch ?? (status.head ? '分离 HEAD' : '尚无提交')}{status.head ? ` · 基线 ${status.head.short} ${status.head.subject.slice(0, 40)}` : ''}
         </span>}
-        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => void refresh()} disabled={isLoading} aria-label="刷新工作区">
-          {isLoading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}刷新
-        </Button>
+        <div className="ml-auto flex items-center gap-2">
+          {status?.ok && status.isRepo && (
+            <Segmented value={viewMode} size="sm" ariaLabel="工作区查看模式">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'files'}
+                onClick={() => setViewMode('files')}
+                className={clsx('my-segment my-segment-label whitespace-nowrap', viewMode === 'files' ? 'text-my-primary' : 'text-my-secondary')}
+              >
+                文件列表
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'guide'}
+                onClick={() => setViewMode('guide')}
+                className={clsx('my-segment my-segment-label whitespace-nowrap', viewMode === 'guide' ? 'text-my-primary' : 'text-my-secondary')}
+              >
+                分步导览
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'overview'}
+                onClick={() => setViewMode('overview')}
+                className={clsx('my-segment my-segment-label whitespace-nowrap', viewMode === 'overview' ? 'text-my-primary' : 'text-my-secondary')}
+              >
+                审阅概览
+              </button>
+            </Segmented>
+          )}
+          <Button variant="ghost" size="sm" onClick={() => void refresh()} disabled={isLoading} aria-label="刷新工作区">
+            {isLoading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}刷新
+          </Button>
+        </div>
       </div>
       <p className="my-item-description mb-3 leading-5">基线为当前 HEAD；已有脏改动可能包含此前未关联的工作，归属以 Git 为准。</p>
       {isLoading && !status && <p className="my-item-description" role="status">读取工作区…</p>}
       {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
       {status && (!status.isRepo || !status.ok) && <p className="my-git-notice text-my-secondary" role="status">{status.error ?? (status.isRepo ? 'Git 读取失败' : '当前项目目录不是 Git 仓库')}</p>}
-      {status?.ok && status.isRepo && <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+      {status?.ok && status.isRepo && viewMode !== 'files' && (
+        <WorkspaceReviewGuide
+          mode={viewMode}
+          status={status}
+          codeLabel={codeLabel}
+          selected={selected}
+          diff={diff}
+          isDiffLoading={isDiffLoading}
+          diffError={diffError}
+          onSelectFile={(path, staged) => void openDiff(path, staged)}
+          onSwitchToGuide={() => setViewMode('guide')}
+        />
+      )}
+      {status?.ok && status.isRepo && viewMode === 'files' && <div className="grid min-w-0 gap-3 lg:grid-cols-2">
         {groups.map((group) => <div key={group.key} className="min-w-0">
           <h3 className="mb-1 text-my-xs font-medium text-my-tertiary">{group.title}</h3>
           {group.entries.length === 0 && <p className="my-item-description px-1">无</p>}

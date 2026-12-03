@@ -1,10 +1,32 @@
-import { useMemo, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
+import { MessageSquarePlus, Trash2 } from 'lucide-react'
+import { Button } from '../ui'
 import { computeInlineLineDiffs, InlineDiffText } from './inline-diff'
 import { patchRows } from './patch'
 
 type TextDiff = { diff: string; added: number; removed: number; binary: boolean; truncated: boolean }
 
-export function UnifiedDiff({ value }: { value: TextDiff }): JSX.Element {
+export interface DiffInlineComment {
+  lineKey: string
+  lineLabel: string
+  body: string
+}
+
+export function UnifiedDiff({
+  value,
+  comments,
+  onSaveComment,
+  onDeleteComment
+}: {
+  value: TextDiff
+  comments?: Readonly<Record<string, DiffInlineComment>>
+  onSaveComment?: (comment: DiffInlineComment) => void
+  onDeleteComment?: (lineKey: string) => void
+}): JSX.Element {
+  const [draftKey, setDraftKey] = useState<string | null>(null)
+  const [draftText, setDraftText] = useState('')
+  const commentable = Boolean(onSaveComment)
+
   const { rows, inlineSegments } = useMemo(() => {
     const parsed = patchRows(value.diff)
     const segments = computeInlineLineDiffs(
@@ -15,6 +37,13 @@ export function UnifiedDiff({ value }: { value: TextDiff }): JSX.Element {
     )
     return { rows: parsed, inlineSegments: segments }
   }, [value.diff])
+
+  const submitComment = (lineKey: string, lineLabel: string): void => {
+    const body = draftText.trim()
+    if (body && onSaveComment) onSaveComment({ lineKey, lineLabel, body })
+    setDraftKey(null)
+    setDraftText('')
+  }
 
   return (
     <div className="min-w-0">
@@ -36,18 +65,82 @@ export function UnifiedDiff({ value }: { value: TextDiff }): JSX.Element {
               const prefix = row.kind === 'add' || row.kind === 'remove' ? row.text.slice(0, 1) : ''
               const content = prefix ? row.text.slice(1) : row.text
               const segments = inlineSegments[i]
+              const canAnnotateRow = commentable && (row.kind === 'add' || row.kind === 'remove' || row.kind === 'context')
+              const lineKey = `${row.a ?? ''}:${row.b ?? ''}:${i}`
+              const lineLabel = row.b !== null ? `L${row.b}` : row.a !== null ? `原 L${row.a}` : `行 ${i + 1}`
+              const existing = comments?.[lineKey]
+              const isDraft = draftKey === lineKey
               return (
-                <div key={i} className={`my-git-diff-row my-git-diff-${row.kind}`}>
-                  <span className="my-git-line-number" aria-label={row.a === null ? undefined : `原行 ${row.a}`}>{row.a}</span>
-                  <span className="my-git-line-number" aria-label={row.b === null ? undefined : `新行 ${row.b}`}>{row.b}</span>
-                  <code>
-                    {prefix}
-                    {row.kind === 'add' || row.kind === 'remove' ? (
-                      <InlineDiffText segments={segments} fallback={content || ' '} tone={row.kind} />
-                    ) : (
-                      row.text || ' '
+                <div key={i}>
+                  <div className={`my-git-diff-row my-git-diff-${row.kind}${canAnnotateRow ? ' has-action' : ''}`}>
+                    <span className="my-git-line-number" aria-label={row.a === null ? undefined : `原行 ${row.a}`}>{row.a}</span>
+                    <span className="my-git-line-number" aria-label={row.b === null ? undefined : `新行 ${row.b}`}>{row.b}</span>
+                    <code>
+                      {prefix}
+                      {row.kind === 'add' || row.kind === 'remove' ? (
+                        <InlineDiffText segments={segments} fallback={content || ' '} tone={row.kind} />
+                      ) : (
+                        row.text || ' '
+                      )}
+                    </code>
+                    {canAnnotateRow && (
+                      <button
+                        type="button"
+                        className="my-git-diff-note-trigger"
+                        aria-label={`在 ${lineLabel} 添加审阅批注`}
+                        title="添加行内审阅批注"
+                        onClick={() => {
+                          setDraftKey(lineKey)
+                          setDraftText(existing?.body ?? '')
+                        }}
+                      >
+                        <MessageSquarePlus size={12} />
+                        <span>批注</span>
+                      </button>
                     )}
-                  </code>
+                  </div>
+                  {existing && !isDraft && (
+                    <div className="my-git-diff-comment">
+                      <span className="font-mono text-my-2xs text-my-tertiary">{existing.lineLabel}</span>
+                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-my-xs text-my-primary">{existing.body}</span>
+                      {onDeleteComment && (
+                        <button
+                          type="button"
+                          aria-label={`删除 ${existing.lineLabel} 批注`}
+                          onClick={() => onDeleteComment(lineKey)}
+                          className="my-icon-control text-my-icon-tertiary hover:text-my-danger-text"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {isDraft && (
+                    <div className="my-git-diff-comment is-editor">
+                      {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
+                      <input
+                        autoFocus
+                        value={draftText}
+                        onChange={(e) => setDraftText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            submitComment(lineKey, lineLabel)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setDraftKey(null)
+                            setDraftText('')
+                          }
+                        }}
+                        placeholder={`针对 ${lineLabel} 写下修改意见，回车保存…`}
+                        className="my-input h-7 flex-1 text-my-xs"
+                      />
+                      <Button size="sm" variant="ghost" onClick={() => { setDraftKey(null); setDraftText('') }}>取消</Button>
+                      <Button size="sm" variant="primary" disabled={!draftText.trim()} onClick={() => submitComment(lineKey, lineLabel)}>保存</Button>
+                    </div>
+                  )}
                 </div>
               )
             })}
