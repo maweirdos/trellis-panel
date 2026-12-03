@@ -27,6 +27,6 @@ const auxiliary = mode === 'doc' || mode === 'capsule' || mode === 'quicktodo'
 
 createRoot(rootEl).render(
   <React.StrictMode>
-    {mode === 'daemon-lifecycle' ? <React.Suspense fallback={null}><DaemonLifecycleDialog /></React.Suspense> : mode === 'daemon-quit' ? <React.Suspense fallback={null}><DaemonQuitDialog /></React.Suspense> : auxiliary ? <React.Suspense fallback={null}><App /></React.Suspense> : <BootstrapGate preloadApp={preloadApp}><App /></BootstrapGate>}
+    {mode === 'daemon-lifecycle' ? <React.Suspense fallback={null}><DaemonLifecycleDialog /></React.Suspense> : mode === 'daemon-quit' ? <React.Suspense fallback={null}><DaemonQuitDialog /></React.Suspense> : auxiliary ? <React.Suspense fallback={null}><App auxiliary /></React.Suspense> : <BootstrapGate preloadApp={preloadApp}><App /></BootstrapGate>}
   </React.StrictMode>
 )

@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react'
 import { FeedbackAction, FeedbackNotice } from '../my/FeedbackNotice'
+import type { UiFontSize } from '../my/appearance'
 import { StartupContentCommit } from '../daemon/StartupContext'
 
 /**
@@ -10,6 +11,7 @@ import { StartupContentCommit } from '../daemon/StartupContext'
 
 interface Props {
   children: ReactNode
+  compactDensity?: UiFontSize
 }
 
 interface State {
@@ -34,10 +36,11 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.error) {
       const diagnostic = this.state.error.stack ?? `${this.state.error.name}: ${this.state.error.message}`
       return (
-        <div className="grid h-full min-h-0 overflow-auto place-items-center bg-my-canvas p-8">
+        <div data-my-font-size={this.props.compactDensity} className={this.props.compactDensity ? 'my-root h-full overflow-auto bg-my-canvas' : 'grid h-full min-h-0 overflow-auto place-items-center bg-my-canvas p-8'}>
           <StartupContentCommit />
           <div className="w-full max-w-xl">
             <FeedbackNotice
+              variant={this.props.compactDensity ? 'bar' : 'card'}
               title="页面暂时无法显示"
               description={this.state.moduleLoadFailed
                 ? '页面模块没有成功加载。请重载应用。'

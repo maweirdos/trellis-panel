@@ -4,7 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspens
 import { useApp } from './store'
 import { api, hasIpc } from './api'
 import { useMy } from './my/store'
-import { UI_PREFERENCES_KEY } from './my/appearance'
+import { UI_PREFERENCES_KEY, type UiFontSize } from './my/appearance'
 import { TitleBar } from './components/TitleBar'
 import { ApplicationDock } from './applications/ApplicationDock'
 import { Onboarding } from './components/Onboarding'
@@ -168,17 +168,22 @@ const desktopWorkspace = {
   WhiteboardEntry: lazy(() => import('./creations/WhiteboardEntry').then(module => ({ default: module.WhiteboardEntry })))
 }
 
-export default function App(): JSX.Element {
-  return <WorkspaceHostContext.Provider value={desktopWorkspace}><AppWindow /></WorkspaceHostContext.Provider>
+export default function App({ auxiliary = false }: { auxiliary?: boolean }): JSX.Element {
+  const fontSize = useMy((s) => s.fontSize)
+  const content = <AppWindow fontSize={fontSize} />
+  return (
+    <WorkspaceHostContext.Provider value={desktopWorkspace}>
+      {auxiliary ? <ErrorBoundary compactDensity={fontSize}>{content}</ErrorBoundary> : content}
+    </WorkspaceHostContext.Provider>
+  )
 }
 
-function AppWindow(): JSX.Element {
+function AppWindow({ fontSize }: { fontSize: UiFontSize }): JSX.Element {
   const settings = useApp((s) => s.settings)
   const bootstrap = useApp((s) => s.bootstrap)
   const capsuleMode = useApp((s) => s.capsuleMode)
   const quickTodoMode = useApp((s) => s.quickTodoMode)
   const theme = useMy((s) => s.theme)
-  const fontSize = useMy((s) => s.fontSize)
   const fontFamily = useMy((s) => s.fontFamily)
   const codeFontFamily = useMy((s) => s.codeFontFamily)
   const codeFontSize = useMy((s) => s.codeFontSize)
