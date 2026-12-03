@@ -4,6 +4,7 @@ release/
 dist/
 *.log
 .shots/
+.cdp-shot*.png
 examples/demo-project
 .idea/
 /docs/todo
@@ -66,6 +67,7 @@ __pycache__/
 
 # Crux 调研资料（外部产品逆向 PRD，本机参考用）
 /prd-crux/
+/docs/prd-crux/
 
 # Local Lithe IDE configuration and generated run metadata
 /.lithe/
