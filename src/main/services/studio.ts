@@ -1,3 +1,4 @@
+import { isDir, readFileEntry } from './project-files'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'fs'
 import { join, resolve, sep, extname, basename, dirname, relative } from 'path'
 import yaml from 'js-yaml'
@@ -54,36 +55,11 @@ const SHARED_SKILLS_DIRS = ['.agents/skills']
 
 /* ---------------- 基础工具 ---------------- */
 
-function isDir(p: string): boolean {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function entryInfo(dir: string, name: string): FileEntry | null {
-  const p = join(dir, name)
-  try {
-    const st = statSync(p)
-    return {
-      name,
-      path: p,
-      kind: st.isDirectory() ? 'dir' : 'file',
-      size: st.size,
-      mtime: st.mtimeMs,
-      ext: st.isDirectory() ? '' : extname(name).toLowerCase()
-    }
-  } catch {
-    return null
-  }
-}
-
 function listFiles(dir: string, exts?: string[]): FileEntry[] {
   if (!isDir(dir)) return []
   const out: FileEntry[] = []
   for (const name of readdirSync(dir).sort()) {
-    const e = entryInfo(dir, name)
+    const e = readFileEntry(dir, name)
     if (!e || e.kind !== 'file') continue
     if (exts && !exts.includes(e.ext)) continue
     out.push(e)

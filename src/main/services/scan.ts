@@ -1,6 +1,7 @@
+import { isDir, readFileEntry } from './project-files'
 import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'fs'
 import { errorText } from '../../shared/errors'
-import { join, basename, extname, resolve, sep } from 'path'
+import { join, basename, resolve, sep } from 'path'
 import yaml from 'js-yaml'
 import type {
   DeveloperInfo,
@@ -61,31 +62,6 @@ const TEXT_EXTS = new Set([
   '.cfg', '.ini', '.log', '.html', '.css', '.sql', '.env'
 ])
 
-function isDir(p: string): boolean {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function entryInfo(dir: string, name: string): FileEntry | null {
-  const p = join(dir, name)
-  try {
-    const st = statSync(p)
-    return {
-      name,
-      path: p,
-      kind: st.isDirectory() ? 'dir' : 'file',
-      size: st.size,
-      mtime: st.mtimeMs,
-      ext: st.isDirectory() ? '' : extname(name).toLowerCase()
-    }
-  } catch {
-    return null
-  }
-}
-
 function parseTaskRecord(taskJsonPath: string): {
   record: TaskRecord | null
   error?: string
@@ -113,13 +89,13 @@ function listArtifacts(taskDir: string): FileEntry[] {
   }
   for (const name of names.sort()) {
     if (name === 'task.json') continue
-    const e = entryInfo(taskDir, name)
+    const e = readFileEntry(taskDir, name)
     if (!e) continue
     out.push(e)
     if (e.kind === 'dir') {
       try {
         for (const child of readdirSync(e.path).sort()) {
-          const ce = entryInfo(e.path, child)
+          const ce = readFileEntry(e.path, child)
           if (ce) out.push({ ...ce, name: `${name}/${child}` })
         }
       } catch {
