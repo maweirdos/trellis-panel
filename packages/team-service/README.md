@@ -83,17 +83,19 @@ the issuer origin. Register its native loopback callback separately from the Web
 callback. `/api/identity` exposes this public ID and the verified subject without
 sharing server OAuth tokens. Keep confidential client secrets in deployment secrets.
 
-`TEAM_DATA_DIR` defaults to `./team-data`. Give this directory to one service
+`TEAM_DATA_DIR` defaults to `./team-data`. Use a filesystem that supports hard
+links for publishing immutable bodies. Give this directory to one service
 instance and restrict OS access. A live owner lock prevents another writer. A dead
 process lock is retained as a stale evidence file before a new owner is admitted;
 an ambiguous/live lock is not stolen. Corrupt/future databases are preserved and
-rejected. Database schema8 contains invitations, project workspaces,
-immutable-record guards and salted local password credentials through
-versioned migrations while preserving identities, publications and command receipts.
+rejected. See the [schema version](src/store-schema.ts) and
+[versioned migrations](src/store-core.ts) for existing databases.
 
 Optional `TEAM_WEB_DIR` points to the Web owner's built bundle with `index.html`
-and `assets/`. The same origin serves public static assets and authenticated JSON
-APIs. API/auth paths never fall back to SPA HTML. Without a Web bundle, `/` returns
+and `assets/`. Current bundles also include `/licenses/`, `/LICENSE.txt`,
+`/THIRD-PARTY-LICENSES.txt` and `/dependency-notices.json`. Missing assets,
+license files and API/auth routes return their own errors. Other browser routes
+open the SPA. Without a Web bundle, `/` returns
 an explicit `web:not-configured` status.
 
 Start with `npm start`. `GET /health` checks this process; `GET /ready` checks
