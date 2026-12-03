@@ -20,14 +20,14 @@ import { TeamCollaboration } from './collaboration'
 import { TEAM_INVITATIONS_SQL } from './invitations-schema'
 import { TeamInvitations } from './invitations'
 import { TeamCruxWorkspace } from './crux-workspace'
-import { TEAM_CRUX_WORKSPACE_LEGACY_TRIGGERS, TEAM_CRUX_WORKSPACE_SQL, TEAM_CRUX_WORKSPACE_TRIGGERS_SQL } from './crux-workspace-schema'
+import { TEAM_CRUX_WORKSPACE_SQL, TEAM_CRUX_WORKSPACE_TRIGGERS_SQL } from './crux-workspace-schema'
 import { TeamCreations } from './creations'
 import { TEAM_CREATIONS_SQL } from './creations-schema'
 import { TEAM_LOCAL_AUTH_SQL } from './local-auth-schema'
 import { TEAM_LOCAL_ISSUER, teamLocalUsernameSchema } from '../../../src/shared/team-auth'
 import type { CruxTask } from '../../../src/shared/crux'
 import { TeamTaskProgress } from './task-progress'
-import { TEAM_TASK_PROGRESS_IDENTITIES_SQL, TEAM_TASK_PROGRESS_RECEIPTS_INDEX_SQL, TEAM_TASK_PROGRESS_SQL } from './task-progress-schema'
+import { TEAM_TASK_PROGRESS_IDENTITIES_SQL, TEAM_TASK_PROGRESS_SQL } from './task-progress-schema'
 import { TeamCodeResources } from './code-resources'
 import { TEAM_CODE_RESOURCES_SQL } from './code-resources-schema'
 import { TeamTaskMaterials, type TaskMaterialsHost } from './task-materials'
@@ -78,13 +78,6 @@ const safeEqual = (left: string, right: string): boolean => { const a = Buffer.f
 const MAX_DOCUMENT_BYTES = 1024 * 1024
 const MAX_BLOB_BYTES = 1024 * 1024 * 1024
 const MAX_DIRECTORY_ENTRIES = 20_000
-const LEGACY_CRUX_TABLE_RENAMES = [
-  ['hifox_workspaces', 'crux_workspaces', 6],
-  ['hifox_inbox_preferences', 'crux_inbox_preferences', 6],
-  ['hifox_task_progress', 'crux_task_progress', 10],
-  ['hifox_task_progress_receipts', 'crux_task_progress_receipts', 10],
-  ['hifox_task_progress_commands', 'crux_task_progress_commands', 11]
-] as const satisfies readonly [legacyName: string, currentName: string, requiredSince: number][]
 
 export class TeamStoreCore {
   private readonly jiraOAuthRelay = new TeamJiraOAuthRelay({
@@ -301,7 +294,6 @@ export class TeamStoreCore {
           this.db.exec(`PRAGMA user_version=${TEAM_SCHEMA_VERSION}`)
         })
       }
-      if (current >= 6) this.migrateLegacyCruxSchema(current)
       if (current === 1) this.transaction(() => {
         this.db.exec('ALTER TABLE devices RENAME TO devices_v1;')
         this.db.exec(TEAM_DEVICES_SQL)
@@ -364,34 +356,6 @@ export class TeamStoreCore {
     if (!existsSync(this.lockPath)) return
     const value = JSON.parse(readFileSync(this.lockPath, 'utf8')) as { lockId?: unknown }
     if (value.lockId === this.lockId) unlinkSync(this.lockPath)
-  }
-  private migrateLegacyCruxSchema(version: number): void {
-    const tables = new Set(this.all("SELECT name FROM sqlite_schema WHERE type='table' AND (name GLOB 'hifox_*' OR name GLOB 'crux_*')").map((row) => text(row, 'name')))
-    const renames = LEGACY_CRUX_TABLE_RENAMES.filter(([legacyName]) => tables.has(legacyName))
-    if (renames.length === 0) return
-    this.transaction(() => {
-      for (const [legacyName, currentName, requiredSince] of LEGACY_CRUX_TABLE_RENAMES) {
-        if (tables.has(legacyName) && tables.has(currentName)) {
-          throw new TeamServiceError('CORRUPT_STORE', `Legacy and current table names coexist for ${currentName}`, 503)
-        }
-        if (version >= requiredSince && !tables.has(legacyName) && !tables.has(currentName)) {
-          throw new TeamServiceError('CORRUPT_STORE', `Required team database table ${currentName} is missing`, 503)
-        }
-      }
-      for (const [legacyName, currentName] of renames) this.db.exec(`ALTER TABLE ${legacyName} RENAME TO ${currentName};`)
-      if (tables.has('hifox_workspaces') || tables.has('hifox_inbox_preferences')) {
-        for (const trigger of TEAM_CRUX_WORKSPACE_LEGACY_TRIGGERS) this.db.exec(`DROP TRIGGER IF EXISTS ${trigger}`)
-        this.db.exec(TEAM_CRUX_WORKSPACE_TRIGGERS_SQL)
-      }
-      if (tables.has('hifox_task_progress_receipts')) {
-        this.db.exec('DROP INDEX IF EXISTS hifox_task_progress_receipts_bound;')
-        this.db.exec(TEAM_TASK_PROGRESS_RECEIPTS_INDEX_SQL)
-      }
-      if (tables.has('hifox_task_progress_commands')) {
-        this.db.exec('DROP INDEX IF EXISTS hifox_task_progress_commands_scope;')
-        this.db.exec(TEAM_TASK_PROGRESS_IDENTITIES_SQL)
-      }
-    })
   }
   private get(sql: string, ...values: SQLInputValue[]): Row | undefined { return this.db.prepare(sql).get(...values) }
   private all(sql: string, ...values: SQLInputValue[]): Row[] { return this.db.prepare(sql).all(...values) }
