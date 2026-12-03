@@ -7,8 +7,8 @@ import type {
   RequestPermissionRequest,
 } from '@agentclientprotocol/sdk/experimental/v2'
 
-import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from '../t3-core/_generated/meta.gen'
-import type { SessionNotification } from '../t3-core/compat'
+import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from '../core/_generated/meta.gen'
+import type { SessionNotification } from '../core/compat'
 
 export const ACP_V2_PROTOCOL_VERSION = PROTOCOL_VERSION
 export const ACP_V2_METHODS = {

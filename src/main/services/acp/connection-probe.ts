@@ -23,6 +23,8 @@ import { workcopyUseDirectory } from '../workcopy-use'
 import { assertRuntimeExecutionHost } from '../runtime-host'
 
 const HANDSHAKE_TIMEOUT_MS = 10_000
+/** v1 providers run through a second process and can spend several seconds loading Node and provider state. */
+const BRIDGED_HANDSHAKE_TIMEOUT_MS = 30_000
 /** 树终止后的兜底等待；taskkill /T 失败时保证探测调用仍然返回。 */
 const EXIT_GRACE_MS = 5_000
 const STDERR_TAIL_CHARS = 600
@@ -50,6 +52,17 @@ function capabilityLabels(capabilities: Awaited<ReturnType<AcpV2Client['initiali
 function authMethodIds(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.map((entry) => stringField(objectValue(entry).methodId)).filter((id): id is string => typeof id === 'string')
+}
+
+function handshakeTimeoutMs(config: AcpAgentConfig): number {
+  return config.id === 'dsh' || config.id === 'zcode' ? BRIDGED_HANDSHAKE_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS
+}
+
+function sanitizeStderr(value: string): string {
+  return value
+    .replace(/Bearer\s+[^\s"']+/giu, 'Bearer [redacted]')
+    .replace(/\b(api[_-]?key|token|password|secret)\b\s*[:=]\s*\S+/giu, '$1 [redacted]')
+    .trim()
 }
 
 /** 批处理 wrap 的直接子进程是 cmd.exe，必须 /T 才能带走真实 agent 进程树。 */
@@ -117,9 +130,9 @@ async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[
   let child: ChildProcess | undefined
   let client: AcpV2Client | undefined
   let result: RuntimeConnectionProbeResult
+  let stderrTail = ''
   try {
-    const deadline = Date.now() + HANDSHAKE_TIMEOUT_MS
-    let stderrTail = ''
+    const deadline = Date.now() + handshakeTimeoutMs(config)
     const options = {
       cwd,
       env: acpSpawnEnv(process.env, env ?? {}, process.platform),
@@ -140,7 +153,7 @@ async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[
     client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin }, {}, {
       initializeMs: Math.max(1, deadline - Date.now()),
     })
-    const { response, capabilities } = await client.initialize({ name: 'trellis-panel', version: '0.1.0' }, {})
+    const { response, capabilities } = await client.initialize({ name: 'crux', version: '0.1.0' }, {})
     result = {
       ok: true,
       agentInfo: { name: stringField(response.info.name), version: stringField(response.info.version) },
@@ -154,7 +167,10 @@ async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[
       errorCode: error.details.code,
       ...(error.type === 'E_INCOMPATIBLE' ? { protocolVersion: error.details.returnedVersion ?? undefined } : {}),
       error: errorMessage(error),
-    } : { ok: false, error: `启动失败：${errorMessage(error)}` }
+    } : {
+      ok: false,
+      error: `启动失败：${errorMessage(error)}${sanitizeStderr(stderrTail) ? `；stderr：${sanitizeStderr(stderrTail)}` : ''}`
+    }
   }
   try {
     if (nativeJobs) await nativeJobs.cleanupAll()

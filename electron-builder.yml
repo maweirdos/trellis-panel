@@ -1,4 +1,4 @@
-appId: com.mindfold.trellispanel
+appId: com.crux.desktop
 productName: Crux
 publish: null
 directories:
@@ -66,6 +66,10 @@ extraResources:
     to: adapters/zcode-acp
     filter:
       - package.json
+      - src/**
+  - from: adapters/acp-v1-bridge
+    to: adapters/acp-v1-bridge
+    filter:
       - src/**
 # worker_threads 无法从 asar 内加载文件：邻位 worker 产物解包到 app.asar.unpacked
 # （加载侧由 services/worker-path.ts 重写路径）

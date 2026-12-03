@@ -3,7 +3,7 @@ import * as Effect from 'effect/Effect'
 import type { AcpAgentConfig, AcpSessionStatus } from '../../../shared/types'
 import { resolveAdmittedLocalProvider } from './local-providers'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { make as makeKeyedLock } from './t3-core/keyed-lock'
+import { make as makeKeyedLock } from './core/keyed-lock'
 
 export type AcpRuntimeReleaseReason =
   | 'turn-settled'

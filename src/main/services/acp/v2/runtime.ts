@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { makeSessionStart } from '../t3-core/acp-session-start'
-import { sessionUpdateIsReplay } from '../t3-core/runtime-model'
+import { makeSessionStart } from '../core/acp-session-start'
+import { sessionUpdateIsReplay } from '../core/runtime-model'
 import type {
   AgentCapabilities,
   CloseSessionRequest,
@@ -71,7 +71,7 @@ export interface AcpV2RuntimeOptions {
   readonly env: Readonly<Record<string, string>>
   readonly store: AcpV2NativeStore
   readonly transport?: { readonly input: NodeJS.ReadableStream; readonly output: NodeJS.WritableStream }
-  /** Per-method request budgets; omitted entries take the T3-aligned `ACP_V2_DEFAULT_TIMEOUTS`. */
+  /** Per-method request budgets; omitted entries take `ACP_V2_DEFAULT_TIMEOUTS`. */
   readonly timeouts?: Partial<AcpV2TimeoutPolicy>
   readonly processOwner?: AcpJobOwner
   readonly mcpServers?: () => AcpV2McpServer[]
@@ -472,7 +472,7 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       if (this.disconnected) await client.close()
       this.assertOpen()
       this.client = client
-      const initialized = await client.initialize({ name: 'trellis-panel', version: '0.1.0' }, {})
+      const initialized = await client.initialize({ name: 'crux', version: '0.1.0' }, {})
       this.assertOpen()
       this.initialized = initialized
       this.capabilities = this.initialized.capabilities

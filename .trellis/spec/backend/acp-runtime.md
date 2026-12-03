@@ -345,6 +345,23 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   `execFile` directly: route through `cmd.exe /d /s /c`, and `findExecutable` must prefer
   extensioned executables over the extensionless POSIX sh shims npm also
   installs.
+- ACP v1 providers are admitted only through the bundled `adapters/acp-v1-bridge`
+  process. The host launches the bridge as an ACP v2 server, and the bridge starts
+  the selected v1 command after `--`. The bridge normalizes initialization,
+  configuration option IDs, session updates, permissions and the v2 session
+  lifecycle. It must preserve provider errors and unsupported capabilities rather
+  than inventing v2 support. `dsh --profile acp` is the supported DeepSeek Harness
+  v1 entry. The ZCode adapter remains a private app-server-to-ACP v1 adapter and
+  is chained through the same bridge.
+- The bridge is a transport compatibility layer, not a second runtime or model
+  loop. Its target command and arguments are fixed by the admitted runtime
+  snapshot, and Windows batch targets use the existing `cmd.exe /d /s /c` tree
+  launch and cleanup rules. A v1 provider is ready only after the bridge itself
+  completes the host's ACP v2 initialize probe. Connection probes allocate 30
+  seconds to bridged v1 providers because the bridge and provider each load a
+  Node process, while direct v2 providers retain the 10-second budget.
+  ACP v1 grouped configuration choices use `group` and are recursively mapped
+  to the v2 `groupId` shape before session state is admitted.
 - Native install/upgrade is the same explicit Setup action
   (`setupAcpRuntime`): `npm install -g <npmPackage>` through the validated
   external Node's npm-cli with `--loglevel=error` and a 600s timeout; install

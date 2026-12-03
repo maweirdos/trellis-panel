@@ -258,6 +258,15 @@ export function resolveAdapterEntry(): string | undefined {
   return regularFile(entry) ? entry : undefined
 }
 
+/** ACP v1 agents are launched through the bundled v1→v2 stdio bridge. */
+export function resolveAcpV1BridgeEntry(): string | undefined {
+  const base = app.isPackaged
+    ? join(process.resourcesPath, 'adapters', 'acp-v1-bridge')
+    : join(app.getAppPath(), 'adapters', 'acp-v1-bridge')
+  const entry = join(base, 'src', 'index.mjs')
+  return regularFile(entry) ? entry : undefined
+}
+
 /** bundled 条目的内部 CLI 检测：nativePaths 手动指定 > 环境变量 ZCODE_BIN > PATH > 标准安装位置表（复刻 Crux 发现顺序）。 */
 export function resolveZcodeExecutable(): { path: string; manual: boolean } | undefined {
   return resolveZcodeExecutableFor(getSettings().acp)
@@ -325,6 +334,10 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
         adapterVersion: version, setupBlockedReason: 'OpenCode 2.3.2 的 ACP server 返回 v1，不能用于 ACP v2；其 HTTP v2 API 是另一个 provider surface',
         diagnostics: [`${detected.manual ? '手动指定' : '自动检测'}：检测到 OpenCode：${detected.path}`,
           'OpenCode 当前不可用于 ACP v2', NATIVE_TOOLS_DIAGNOSTIC] }
+      if (config.id === 'dsh' && !node) return { ...base, available: false, health: 'executable_missing', setupRequired: false,
+        setupBlockedReason: 'DeepSeek Harness 通过 ACP v1→v2 bridge 启动，需要可用的 Node.js',
+        adapterVersion: version,
+        diagnostics: [`${detected.manual ? '手动指定' : '自动检测'}：检测到 ${spec.name}：${detected.path}`, nodeError || '未检测到可用 Node.js', '该 ACP v1 provider 通过内置 v1→v2 stdio bridge 启动', NATIVE_TOOLS_DIAGNOSTIC] }
       const candidate = await latestNativeVersion(spec.npmPackage, source, node, queryRegistry)
       const latestVersion = candidate
       const comparison = compareReleaseVersions(version, latestVersion)
@@ -333,12 +346,14 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
       return { ...base, available: true, health: 'not_checked', setupRequired: false, adapterVersion: version, latestVersion,
         updateStatus: comparison === undefined ? 'unknown' : comparison < 0 ? 'available' : comparison === 0 ? 'current' : 'ahead',
         setupBlockedReason,
-        diagnostics: [`${detected.manual ? '手动指定' : '自动检测'}：检测到 ${spec.name}：${detected.path}；协议与登录状态将在连接时验证`,
+         diagnostics: [`${detected.manual ? '手动指定' : '自动检测'}：检测到 ${spec.name}：${detected.path}；协议与登录状态将在连接时验证`,
+           ...(config.id === 'dsh' ? ['该 ACP v1 provider 通过内置 v1→v2 stdio bridge 启动'] : []),
           ...(manual && !detected.manual ? ['手动指定路径无效，已回退 PATH 自动检测'] : []),
           ...(setupBlockedReason ? [setupBlockedReason] : []), NATIVE_TOOLS_DIAGNOSTIC] }
     }
     if (isBundled(config)) {
       const entry = resolveAdapterEntry()
+      const bridgeEntry = resolveAcpV1BridgeEntry()
       const manual = settings?.nativePaths?.zcode
       const detected = resolveZcodeExecutableFor(settings)
       let zcodeNode: NodeRuntime | undefined
@@ -363,10 +378,10 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
       const safeLine = settings?.zcode?.enableAutomationTools === true
         ? '自动化计划工具（Cron*）已按设置放行'
         : '安全默认：自动化计划工具（Cron*）已禁用'
-      return { ...base, nodePath: zcodeNode?.path, available: !!entry && !!detected && !!zcodeNode,
-        health: !entry ? 'adapter_missing' : !zcodeNode || !detected ? 'executable_missing' : 'not_checked',
+      return { ...base, nodePath: zcodeNode?.path, available: !!entry && !!bridgeEntry && !!detected && !!zcodeNode,
+        health: !entry || !bridgeEntry ? 'adapter_missing' : !zcodeNode || !detected ? 'executable_missing' : 'not_checked',
         setupRequired: false, adapterVersion: version,
-        diagnostics: [entryLine, cliLine, zcodeNode ? `Node ${zcodeNode.version}（${zcodeNode.source === 'managed' ? '随应用提供' : zcodeNode.source === 'explicit' ? '自定义路径' : 'PATH 自动检测'}）` : zcodeNodeError, safeLine,
+         diagnostics: [entryLine, ...(bridgeEntry ? [] : ['ACP v1→v2 bridge 文件缺失，请重新安装应用']), cliLine, zcodeNode ? `Node ${zcodeNode.version}（${zcodeNode.source === 'managed' ? '随应用提供' : zcodeNode.source === 'explicit' ? '自定义路径' : 'PATH 自动检测'}）` : zcodeNodeError, 'ZCode ACP v1 适配器通过内置 v1→v2 stdio bridge 启动', safeLine,
           ...(manual && detected && !detected.manual ? ['手动指定路径无效，已回退自动检测'] : []), NATIVE_TOOLS_DIAGNOSTIC].filter((line) => line.length > 0) }
     }
     return { ...base, available: false, health: 'executable_missing', setupRequired: false, diagnostics: [LEGACY_CUSTOM_RUNTIME_ERROR] }
@@ -476,7 +491,12 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
     const spec = NATIVES[config.id]
     const detected = nativeExecutable(config.id)
     if (!detected) throw new Error(`未找到 ${spec.commandName}，请安装后重新探测（${spec.installHint}）`)
-    return [detected.path, ...spec.launchArgs]
+    const target = [detected.path, ...spec.launchArgs]
+    if (config.id !== 'dsh') return target
+    const bridge = resolveAcpV1BridgeEntry()
+    if (!bridge) throw new Error('ACP v1→v2 bridge 文件缺失，请重新安装应用')
+    const node = await externalNode()
+    return [node.path, bridge, '--', ...target]
   }
   if (isBundled(config)) {
     const node = await externalNode({ sqlite: true })
@@ -487,7 +507,9 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
     // 显式传参免 PATH 依赖。默认真实用户态（不传 --isolated）：模型目录与登录态复用本机
     // ~/.zcode（2026-10-22 用户决策）；隔离是适配器 --isolated 显式可选项，测试/诊断用。
     // translate.ts 依赖 Node 类型剥离：22.13–22.17 需显式旗标，22.18+ 冗余无害。
-    return [node.path, '--experimental-strip-types', entry, '--zcode-bin', zcode.path,
+    const bridge = resolveAcpV1BridgeEntry()
+    if (!bridge) throw new Error('ACP v1→v2 bridge 文件缺失，请重新安装应用')
+    return [node.path, bridge, '--', node.path, '--experimental-strip-types', entry, '--zcode-bin', zcode.path,
       ...(bundledAutomationAllowed() ? ['--enable-automation-tools'] : [])]
   }
   if (config.launchKind === 'local') {

@@ -43,10 +43,10 @@ import type {
   SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
 
-import { AcpClient as T3AcpClient, make as makeT3AcpClient, type AcpPromptOptions } from '../t3-core/client'
-import type * as T3Schema from '../t3-core/compat'
-import { AcpRequestError as T3AcpRequestError, AcpTransportError as T3AcpTransportError, type AcpError as T3AcpError } from '../t3-core/errors'
-import type { InitializeResponse as T3V2InitializeResponse } from '../t3-core/_generated/schema.gen'
+import { AcpClient as CoreAcpClient, make as makeCoreAcpClient, type AcpPromptOptions } from '../core/client'
+import type * as CoreSchema from '../core/compat'
+import { AcpRequestError as CoreAcpRequestError, AcpTransportError as CoreAcpTransportError, type AcpError as CoreAcpError } from '../core/errors'
+import type { InitializeResponse as CoreV2InitializeResponse } from '../core/_generated/schema.gen'
 import {
   ACP_V2_METHODS,
   type AcpClientNotification,
@@ -55,16 +55,16 @@ import {
 } from './contract'
 import { AcpProtocolError, incompatibleVersionError, invalidInitializeError } from './errors'
 
-type T3Service = T3AcpClient['Service']
+type CoreService = CoreAcpClient['Service']
 
 const MAX_INBOUND_FRAME_BYTES = 1024 * 1024
 const MAX_PENDING_REQUESTS = 64
 
 /**
  * Per-method request budgets applied at this adapter boundary, following the
- * T3 `AcpSessionRuntime` policy rather than the vendored RPC core. Session
- * setup and lifecycle use T3's 90s load budget; control calls keep the 30s
- * the previous hand-written wire used; cancel keeps T3's 15s. `session/prompt`
+ * `AcpSessionRuntime` policy rather than the vendored RPC core. Session
+ * setup and lifecycle use the 90s load budget; control calls keep the 30s
+ * the previous hand-written wire used; cancel keeps the 15s budget. `session/prompt`
  * deliberately has no entry: it legitimately waits for idle completion and is
  * bounded by the turn-level guard in the runtime instead.
  */
@@ -114,14 +114,14 @@ export interface AcpV2ClientHandlers {
 }
 
 /**
- * Promise facade over the vendored T3 `effect-acp` client. T3 owns framing,
+ * Promise facade over the vendored `effect-acp` client. The core client owns framing,
  * schema validation, RPC correlation, prompt-insertion acknowledgement and
  * idle completion; this adapter only maps the app's SDK types and errors.
  */
 export class AcpV2Client {
   private initialization: AcpVersionedInitialize | undefined
   private readonly scope = Scope.makeUnsafe()
-  private acp: T3Service | undefined
+  private acp: CoreService | undefined
   private readonly timeouts: AcpV2TimeoutPolicy
   private pendingRequests = 0
 
@@ -154,7 +154,7 @@ export class AcpV2Client {
       stderr: () => Sink.drain,
     })
     const acp = await Effect.runPromise(
-      makeT3AcpClient({ ...stdio, stdin: stdio.stdin.pipe(Stream.mapEffect(chunk => {
+      makeCoreAcpClient({ ...stdio, stdin: stdio.stdin.pipe(Stream.mapEffect(chunk => {
         let offset = 0
         for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, offset)) {
           if (frameBytes + newline - offset > MAX_INBOUND_FRAME_BYTES) return Effect.fail(oversizeFrame())
@@ -164,7 +164,7 @@ export class AcpV2Client {
         frameBytes += chunk.byteLength - offset
         return frameBytes > MAX_INBOUND_FRAME_BYTES ? Effect.fail(oversizeFrame()) : Effect.succeed(chunk)
       })) }, {
-        onTermination: (error: T3AcpError) => {
+        onTermination: (error: CoreAcpError) => {
           handlers.onProtocolError?.(toProtocolError(error))
           return Effect.void
         },
@@ -189,7 +189,7 @@ export class AcpV2Client {
           return (response ?? { outcome: { outcome: 'cancelled' } }) as never
         },
         catch: error =>
-          new T3AcpRequestError({
+          new CoreAcpRequestError({
             code: -32603,
             errorMessage: error instanceof Error ? error.message : String(error),
             operation: 'handle-request',
@@ -208,7 +208,7 @@ export class AcpV2Client {
           return (response ?? { action: 'cancel' }) as never
         },
         catch: error =>
-          new T3AcpRequestError({
+          new CoreAcpRequestError({
             code: -32603,
             errorMessage: error instanceof Error ? error.message : String(error),
             operation: 'handle-request',
@@ -229,9 +229,9 @@ export class AcpV2Client {
       info: clientInfo,
       capabilities: clientCapabilities,
     }
-    let response: T3V2InitializeResponse | { readonly protocolVersion: number }
+    let response: CoreV2InitializeResponse | { readonly protocolVersion: number }
     try {
-      response = await this.bounded(ACP_V2_METHODS.initialize, this.timeouts.initializeMs, this.requireT3().agent.initialize({
+      response = await this.bounded(ACP_V2_METHODS.initialize, this.timeouts.initializeMs, this.requireCore().agent.initialize({
         protocolVersion: PROTOCOL_VERSION,
         clientInfo: clientInfo as never,
         clientCapabilities: clientCapabilities as never,
@@ -267,32 +267,32 @@ export class AcpV2Client {
       throw unsupported(ACP_V2_METHODS.authLogin)
     }
     return this.operation(ACP_V2_METHODS.authLogin, () =>
-      Effect.map(this.requireT3().agent.authenticate(params as never), response => response as unknown as LoginAuthResponse | undefined))
+      Effect.map(this.requireCore().agent.authenticate(params as never), response => response as unknown as LoginAuthResponse | undefined))
   }
 
   logout(params: LogoutAuthRequest): Promise<LogoutAuthResponse | undefined> {
     return this.operation(ACP_V2_METHODS.authLogout, () =>
-      Effect.map(this.requireT3().agent.logout(params as never), response => response as unknown as LogoutAuthResponse | undefined))
+      Effect.map(this.requireCore().agent.logout(params as never), response => response as unknown as LogoutAuthResponse | undefined))
   }
 
   listProviders(params: ListProvidersRequest = {}): Promise<ListProvidersResponse> {
     return this.operation(ACP_V2_METHODS.providersList, () =>
-      Effect.map(this.requireT3().agent.listProviders(params as never), response => response as unknown as ListProvidersResponse))
+      Effect.map(this.requireCore().agent.listProviders(params as never), response => response as unknown as ListProvidersResponse))
   }
 
   setProvider(params: SetProviderRequest): Promise<SetProviderResponse | undefined> {
     return this.operation(ACP_V2_METHODS.providersSet, () =>
-      Effect.map(this.requireT3().agent.setProvider(params as never), response => response as unknown as SetProviderResponse | undefined))
+      Effect.map(this.requireCore().agent.setProvider(params as never), response => response as unknown as SetProviderResponse | undefined))
   }
 
   disableProvider(params: DisableProviderRequest): Promise<DisableProviderResponse | undefined> {
     return this.operation(ACP_V2_METHODS.providersDisable, () =>
-      Effect.map(this.requireT3().agent.disableProvider(params as never), response => response as unknown as DisableProviderResponse | undefined))
+      Effect.map(this.requireCore().agent.disableProvider(params as never), response => response as unknown as DisableProviderResponse | undefined))
   }
 
   newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
     return this.operation(ACP_V2_METHODS.sessionNew, () =>
-      Effect.map(this.requireT3().agent.createSession({
+      Effect.map(this.requireCore().agent.createSession({
         cwd: params.cwd,
         mcpServers: (params.mcpServers ?? []) as never,
       }), response =>
@@ -302,34 +302,34 @@ export class AcpV2Client {
 
   listSessions(params: ListSessionsRequest = {}): Promise<ListSessionsResponse> {
     return this.operation(ACP_V2_METHODS.sessionList, () =>
-      Effect.map(this.requireT3().agent.listSessions(params as never), response => response as unknown as ListSessionsResponse))
+      Effect.map(this.requireCore().agent.listSessions(params as never), response => response as unknown as ListSessionsResponse))
   }
 
   deleteSession(params: { readonly sessionId: SessionId }): Promise<void> {
     return this.operation(ACP_V2_METHODS.sessionDelete, () =>
-      Effect.asVoid(this.requireT3().agent.deleteSession(params as never)))
+      Effect.asVoid(this.requireCore().agent.deleteSession(params as never)))
   }
 
   forkSession(params: ForkSessionRequest): Promise<ForkSessionResponse> {
     return this.operation(ACP_V2_METHODS.sessionFork, () =>
-      Effect.map(this.requireT3().agent.forkSession(params as never), response =>
+      Effect.map(this.requireCore().agent.forkSession(params as never), response =>
         ({ sessionId: response.sessionId, configOptions: nativeConfigOptions(response.configOptions) }) as unknown as ForkSessionResponse))
   }
 
   resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     return this.operation(ACP_V2_METHODS.sessionResume, () =>
-      Effect.map(this.requireT3().agent.resumeSession(params as never), response =>
+      Effect.map(this.requireCore().agent.resumeSession(params as never), response =>
         response.configOptions == null ? {} : { configOptions: nativeConfigOptions(response.configOptions) }))
   }
 
   closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | undefined> {
     return this.operation(ACP_V2_METHODS.sessionClose, () =>
-      Effect.map(this.requireT3().agent.closeSession(params as never), response => response as unknown as CloseSessionResponse | undefined))
+      Effect.map(this.requireCore().agent.closeSession(params as never), response => response as unknown as CloseSessionResponse | undefined))
   }
 
   setConfigOption(params: SetSessionConfigOptionRequest): Promise<SetSessionConfigOptionResponse> {
     return this.operation(ACP_V2_METHODS.sessionSetConfigOption, () =>
-      Effect.map(this.requireT3().agent.setSessionConfigOption({
+      Effect.map(this.requireCore().agent.setSessionConfigOption({
         sessionId: params.sessionId,
         configId: params.configId,
         value: params.value,
@@ -342,9 +342,9 @@ export class AcpV2Client {
    * Promise still settles on idle completion or prompt failure, so callers can
    * acknowledge the write and keep waiting for the turn separately.
    */
-  prompt(params: PromptRequest, options: AcpPromptOptions & { onDispatch?(): void } = {}): Promise<T3Schema.PromptResponse> {
+  prompt(params: PromptRequest, options: AcpPromptOptions & { onDispatch?(): void } = {}): Promise<CoreSchema.PromptResponse> {
     return this.operation(ACP_V2_METHODS.sessionPrompt, () => {
-      const client = this.requireT3()
+      const client = this.requireCore()
       options.onDispatch?.()
       return client.agent.prompt(params as never, options)
     })
@@ -352,23 +352,23 @@ export class AcpV2Client {
 
   mcpMessage(params: MessageMcpRequest): Promise<MessageMcpResponse> {
     return this.operation(ACP_V2_METHODS.mcpMessage, () =>
-      Effect.map(this.requireT3().raw.request(ACP_V2_METHODS.mcpMessage, params as never), response => response as unknown as MessageMcpResponse))
+      Effect.map(this.requireCore().raw.request(ACP_V2_METHODS.mcpMessage, params as never), response => response as unknown as MessageMcpResponse))
   }
 
   cancelSession(params: CancelSessionNotification): Promise<void> {
     return this.operation(ACP_V2_METHODS.sessionCancel, () =>
-      Effect.asVoid(this.requireT3().agent.cancel(params as never)))
+      Effect.asVoid(this.requireCore().agent.cancel(params as never)))
   }
 
   cancel(): void {
-    // T3 binds prompt completion to session idle and fails it when the scope closes.
+    // Core client binds prompt completion to session idle and fails it when the scope closes.
   }
 
   async close(): Promise<void> {
     await Effect.runPromise(Scope.close(this.scope, Exit.void))
   }
 
-  private requireT3(): T3Service {
+  private requireCore(): CoreService {
     if (this.acp === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 client is not connected')
     return this.acp
   }
@@ -387,11 +387,11 @@ export class AcpV2Client {
 
   /**
    * The single request choke point: capability fences, then one per-method
-   * deadline. Methods return the T3 Effect itself so the timeout interrupts the
+   * deadline. Methods return the core Effect itself so the timeout interrupts the
    * RPC fiber and a late reply is discarded. Prompt has no deadline here; see
    * ACP_V2_DEFAULT_TIMEOUTS.
    */
-  private async operation<T>(method: string, run: () => Effect.Effect<T, T3AcpError>): Promise<T> {
+  private async operation<T>(method: string, run: () => Effect.Effect<T, CoreAcpError>): Promise<T> {
     if (this.initialization === undefined) throw new AcpProtocolError('E_PROTOCOL', `ACP ${method} call before initialization`, { method })
     try {
       if (method === ACP_V2_METHODS.providersList || method === ACP_V2_METHODS.providersSet || method === ACP_V2_METHODS.providersDisable) {
@@ -417,7 +417,7 @@ export class AcpV2Client {
     }
   }
 
-  private async bounded<T>(method: string, timeoutMs: number, effect: Effect.Effect<T, T3AcpError>): Promise<T> {
+  private async bounded<T>(method: string, timeoutMs: number, effect: Effect.Effect<T, CoreAcpError>): Promise<T> {
     const outcome = await Effect.runPromise(Effect.timeoutOption(effect, timeoutMs))
     if (Option.isNone(outcome)) throw timeoutError(method, timeoutMs)
     return outcome.value
@@ -427,7 +427,7 @@ export class AcpV2Client {
 const timeoutError = (method: string, timeoutMs: number): AcpProtocolError =>
   new AcpProtocolError('E_TIMEOUT', `ACP v2 request timed out after ${timeoutMs}ms: ${method}`, { method })
 
-const oversizeFrame = (): T3AcpTransportError => new T3AcpTransportError({
+const oversizeFrame = (): CoreAcpTransportError => new CoreAcpTransportError({
   operation: 'read-input-stream',
   cause: new AcpProtocolError('E_MESSAGE_TOO_LARGE', `ACP frame exceeds ${MAX_INBOUND_FRAME_BYTES} bytes`, { maxMessageBytes: MAX_INBOUND_FRAME_BYTES }),
 })
@@ -442,18 +442,18 @@ const unsupported = (method: string): AcpProtocolError =>
 const PROMPT_REJECTION_CODES = new Set([-32600, -32601, -32602, -32000, -32002])
 
 /**
- * T3's compat model names the option key `id`; the app, its projection and its
+ * The compat model names the option key `id`; the app, its projection and its
  * persisted v2 records use the SDK-native `configId`. Convert once here so the
  * runtime and persistence never see two shapes.
  */
 export const nativeConfigOptions = (
-  options: ReadonlyArray<T3Schema.SessionConfigOption> | null | undefined,
+  options: ReadonlyArray<CoreSchema.SessionConfigOption> | null | undefined,
 ): SessionConfigOption[] =>
   (options ?? []).map(({ id, ...option }) => ({ ...option, configId: id }) as SessionConfigOption)
 
 const toProtocolError = (error: unknown): AcpProtocolError => {
   if (error instanceof AcpProtocolError) return error
-  if (error instanceof T3AcpTransportError && error.cause instanceof AcpProtocolError) return error.cause
+  if (error instanceof CoreAcpTransportError && error.cause instanceof AcpProtocolError) return error.cause
   const message = error instanceof Error ? error.message : String(error)
   const tag = (error as { readonly _tag?: unknown } | null)?._tag
   const code = (error as { readonly code?: unknown } | null)?.code
@@ -467,7 +467,7 @@ const toProtocolError = (error: unknown): AcpProtocolError => {
   return new AcpProtocolError(type, message, {
     ...(typeof code === 'number' ? { code } : {}),
     ...(typeof method === 'string' ? { method } : {}),
-    ...(error instanceof T3AcpRequestError && error.method === ACP_V2_METHODS.sessionPrompt
+    ...(error instanceof CoreAcpRequestError && error.method === ACP_V2_METHODS.sessionPrompt
       && error.operation === 'receive-response' && PROMPT_REJECTION_CODES.has(error.code) ? { promptRejected: true } : {}),
     cause: error,
   })
@@ -481,7 +481,7 @@ const toProtocolError = (error: unknown): AcpProtocolError => {
  * version but the wrong shape, which is `E_PROTOCOL`, not a version conflict.
  */
 const negotiateFailure = (error: unknown): AcpProtocolError | undefined => {
-  if (error === null || typeof error !== 'object' || (error as T3AcpError)._tag !== 'AcpRequestError') return undefined
+  if (error === null || typeof error !== 'object' || (error as CoreAcpError)._tag !== 'AcpRequestError') return undefined
   const data = (error as { readonly data?: unknown }).data
   if (typeof data !== 'object' || data === null) return undefined
   const requestedVersion = (data as { readonly requestedVersion?: unknown }).requestedVersion

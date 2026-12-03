@@ -42,7 +42,7 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
 );
 
 /**
- * Trellis deviation (T3 keeps these separate): `session/prompt` insertion and
+ * Crux note: `session/prompt` insertion and
  * turn completion are distinct facts. `onInsertion` runs once the agent has
  * acknowledged the prompt write; the returned Effect still settles only when
  * the session reaches idle or the prompt fails.
@@ -330,7 +330,7 @@ function normalizeContentBlock(
     case "resource":
       return content as AcpSchema.ContentBlock;
     default:
-      return { type: "_t3_unknown", originalType: content.type, raw: content };
+      return { type: "_crux_unknown", originalType: content.type, raw: content };
   }
 }
 
@@ -351,7 +351,7 @@ function normalizeToolCallContent(
     >;
   }
   if (content.type !== "diff") {
-    return { type: "_t3_unknown", originalType: content.type, raw: content };
+    return { type: "_crux_unknown", originalType: content.type, raw: content };
   }
 
   return content as Extract<
@@ -579,7 +579,7 @@ function normalizeSessionUpdate(
       return {
         ...base,
         update: {
-          sessionUpdate: "_t3_unknown",
+          sessionUpdate: "_crux_unknown",
           originalSessionUpdate: update.sessionUpdate,
           raw: update,
         },
@@ -749,7 +749,7 @@ function toV2InitializeRequest(
   const capabilities = request.clientCapabilities;
   return {
     protocolVersion: 2,
-    info: request.clientInfo ?? { name: "t3-code", version: "unknown" },
+    info: request.clientInfo ?? { name: "crux", version: "unknown" },
     capabilities: {
       ...(capabilities?.auth?.terminal === true
         ? { auth: { terminal: {} } }

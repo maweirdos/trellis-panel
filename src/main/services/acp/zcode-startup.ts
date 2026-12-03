@@ -50,7 +50,7 @@ export function prepareBundledZcodeStartup(nodePath: string, cliPath: string): P
       if (!entry.isFile() || entry.isSymbolicLink()) return
       directory = cacheDirectory()
       const env: NodeJS.ProcessEnv = { ...process.env, TRELLIS_ZCODE_STARTUP_CACHE_DIR: directory }
-      delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL; delete env.TPANEL_DEBUG_PORT
+      delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL; delete env.CRUX_DEBUG_PORT
       const value: unknown = await new Promise((resolve, reject) => {
         execFile(nodePath, [loader, '--prepare', cliPath], { env, cwd: dirname(cliPath), windowsHide: true, timeout: 180_000, maxBuffer: 16 * 1024, encoding: 'utf8' }, (error, stdout) => {
           try {

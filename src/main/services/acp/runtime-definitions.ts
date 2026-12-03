@@ -49,7 +49,11 @@ export function matchesHistoricalRuntimePaths(record: { agentCommand: string; ag
   const previous = record.agentArgv
   if (!previous || previous.length !== argv.length || !matchesRuntimeRecordLaunch(record, previous)) return false
   if (config.launchKind === 'local') return previous.every((value, index) => value === argv[index])
-  const pathPositions = isManaged(config) ? [0, 1] : isNative(config) ? [0] : isBundled(config) ? [0, 2, 4] : []
+  const pathPositions = isManaged(config)
+    ? [0, 1]
+    : isNative(config)
+      ? config.id === 'dsh' ? [0, 1, 3] : [0]
+      : isBundled(config) ? [0, 1, 3, 5, 7] : []
   if (!pathPositions.length || pathPositions.some(index => !previous[index] || !argv[index])) return false
   return previous.every((value, index) => pathPositions.includes(index) || value === argv[index])
 }
