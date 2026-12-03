@@ -75,9 +75,8 @@ The daemon's internal sender does not depend on an attached GUI capability.
 
 ## Desktop execution
 
-`api.cruxProgress` exposes `status`, `start`, `report`, `retry` and `detach`.
-`src/shared/crux-task-progress.ts` owns their exact validated shapes. Browser
-hosting must not expose native execution as a simulated capability.
+`api.cruxProgress` exposes `status`, `report`, `retry` and `detach` on desktop and Web.
+`src/shared/crux-task-progress.ts` owns their exact validated shapes. Desktop task startup uses `api.productTask.start`.
 
 Capture the original origin, account, device, service project, space, task,
 epoch, canonical directory and native conversation identity. A subsequent page,

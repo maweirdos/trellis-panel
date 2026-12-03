@@ -18,7 +18,6 @@ export class BrowserTaskProgress {
   constructor(private readonly options: Options) {
     this.api = {
       status: (input) => this.status(input),
-      start: async () => ({ ok: false, code: IpcErrorCode.Unavailable, error: '网页版不能启动本机 Agent，请使用桌面端。' }),
       report: async (input) => this.mutate(input, async (server) => {
         const parsed = cruxProgressReportSchema.parse(input)
         if (parsed.takeover) {

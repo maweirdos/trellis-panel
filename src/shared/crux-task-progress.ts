@@ -30,7 +30,7 @@ export type CruxProgressReportInput = z.infer<typeof cruxProgressReportSchema>
 export type CruxProgressSession = z.infer<typeof cruxProgressSessionSchema>
 export type CruxProgressValue = z.infer<typeof cruxProgressValueSchema>
 export type CruxProgressResult = { ok: true; value: CruxProgressValue } | (IpcFail & { value?: CruxProgressValue; outcomeUnknown?: boolean })
-/** Native-only. Browser hosting leaves this capability absent. Poll status for bounded summaries. */
+/** Desktop and browser clients report bounded progress. Native execution has a separate contract. */
 export interface CruxProgressApi {
   status(input: CruxProgressQuery): Promise<CruxProgressResult>
   report(input: CruxProgressReportInput): Promise<CruxProgressResult>

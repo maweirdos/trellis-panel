@@ -8,6 +8,7 @@ import { ApiError, archiveCommand, authEvents, canRetry, isClientSession, pendin
 import { BrowserCreationApi } from './creation-browser-api'
 import type { CreationApi } from '../../../src/shared/creation-api'
 import { BrowserTaskProgress } from './task-progress-browser-api'
+import { ipcFail, IpcErrorCode } from '../../../src/shared/ipc-errors'
 import type { CruxProgressApi } from '../../../src/shared/crux-task-progress'
 import { BrowserCodeResources } from './code-resource-browser-api'
 import type { CruxCodeResourceApi } from '../../../src/shared/crux-code-resources'
@@ -354,10 +355,22 @@ function unsupportedNative(path: string): unknown {
 }
 // TrellisApi is the shared renderer's type boundary. Support Crux, creations and the trusted
 // team-management route; every desktop action rejects explicitly.
-const cruxProgress = new Proxy({} as CruxProgressApi, { get: (_target, property) => (...args: unknown[]) => {
-  const method = active && Reflect.get(active.progress.api, property)
-  return typeof method === 'function' ? Reflect.apply(method, active?.progress.api, args) : Promise.resolve({ ok: false, code: 'E_UNAVAILABLE', error: '浏览器工作区不支持此进度操作。' })
-} })
+function progressUnavailable(message = '浏览器工作区不支持此进度操作。') {
+  return Promise.resolve(ipcFail(IpcErrorCode.Unavailable, message))
+}
+const progressMethods: CruxProgressApi = {
+  status: input => active?.progress.api.status(input) ?? progressUnavailable(),
+  report: input => active?.progress.api.report(input) ?? progressUnavailable(),
+  retry: input => active?.progress.api.retry(input) ?? progressUnavailable(),
+  detach: input => active?.progress.api.detach(input) ?? progressUnavailable()
+}
+// Dynamic callers of older desktop actions also receive the browser failure envelope.
+const cruxProgress = new Proxy(progressMethods, {
+  get(target, property) {
+    if (Object.hasOwn(target, property)) return Reflect.get(target, property)
+    return () => progressUnavailable(active && property === 'start' ? '网页版不能启动本机 Agent，请使用桌面端。' : undefined)
+  }
+})
 const cruxResources = new Proxy({} as CruxCodeResourceApi, { get: (_target, property) => (...args: unknown[]) => {
   const method = active && Reflect.get(active.resources.api, property)
   return typeof method === 'function' ? Reflect.apply(method, active?.resources.api, args) : Promise.resolve({ ok: false, code: 'WORKSPACE_UNAVAILABLE', error: '浏览器工作区尚未连接' })
