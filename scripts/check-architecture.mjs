@@ -27,7 +27,9 @@ const hosts = new Map([
     .map(entry => ['adapters/' + entry.name, standalone]),
   ['adapters', standalone],
   ['resources/speech', standalone],
-  ['resources/daemon', standalone]
+  ['resources/daemon', standalone],
+  ['resources/open-artifact', { imports: [] }],
+  ['resources/brand', { imports: [] }]
 ])
 const roots = [...hosts.keys()].filter(dir => !dir.startsWith('adapters/')).concat('scripts')
 const pattern = '**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'
