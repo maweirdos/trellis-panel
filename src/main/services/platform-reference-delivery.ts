@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { PLATFORM_REFERENCE_BUDGET_BYTES, platformReferenceAggregateSchema, platformReferenceDeliveryReceiptSchema, platformReferenceScopeSchema,
-  executionInputResourceSchema, type PlatformReferenceAggregate, type PlatformReferenceDeliveryReceipt, type PlatformReferenceScope } from '../../shared/team-execution-input'
+  executionInputResourceSchema, type ExecutionInput, type PlatformReferenceAggregate, type PlatformReferenceDeliveryReceipt, type PlatformReferenceScope } from '../../shared/team-execution-input'
 import { taskInputCanonical } from '../../shared/team-canonical'
 import { teamTaskIdentity } from '../../shared/team-task-execution'
 import type { FixedExecutionRules } from './crux/task-input-rules'
@@ -48,8 +48,12 @@ function assertScope(fixed: FixedExecutionRules, scope: PlatformReferenceScope):
     || scope.inputDigest !== input.digest || scope.nodeId !== fixed.node.id) throw new Error('Platform aggregate differs from its trusted current execution scope')
 }
 
-async function buildPlatformInput(fixed: FixedExecutionRules, scope: PlatformReferenceScope, instruction: string, selectionIds: string[]) {
-  assertScope(fixed, scope)
+export function platformReferenceSelections(input: ExecutionInput, nodeId: string): string[] {
+  return input.resources.filter(({ selection }) => selection.nodeId === nodeId && selection.source.kind === 'confirmed-document'
+    && selection.required && selection.delivery === 'full').map(({ selection }) => selection.id)
+}
+
+export async function planPlatformExecutionContext(fixed: FixedExecutionRules, selectionIds: string[]) {
   const ids = new Set(selectionIds)
   if (ids.size !== selectionIds.length || ids.size > 24) throw new Error('Duplicate or oversized reference selection')
   const selected = fixed.rules.filter(rule => ids.has(rule.resource.selection.id))
@@ -62,10 +66,16 @@ async function buildPlatformInput(fixed: FixedExecutionRules, scope: PlatformRef
   })
   const control = await composeFixedExecutionAgentRules({ ...fixed, rules: fixed.rules.filter(rule => !ids.has(rule.resource.selection.id)) })
   const rendered = renderPlatformReferences(references)
+  return { control, rendered, references, referenceDigest: hash(rendered.text), referenceBytes: bytes(rendered.text) + PLATFORM_REFERENCE_FRAMING_BYTES }
+}
+
+async function buildPlatformInput(fixed: FixedExecutionRules, scope: PlatformReferenceScope, instruction: string, selectionIds: string[]) {
+  assertScope(fixed, scope)
+  const { control, rendered, references, referenceDigest, referenceBytes } = await planPlatformExecutionContext(fixed, selectionIds)
   const content = { version: 1 as const, scope, controlPacketDigest: control.manifest.packetDigest,
     controlInstructionDigest: control.manifest.instructionDigest, instructionDigest: hash(instruction), sources: rendered.sources,
-    renderedDigest: hash(rendered.text), renderedBytes: bytes(rendered.text), renderedChars: rendered.text.length,
-    framingBytes: PLATFORM_REFERENCE_FRAMING_BYTES, aggregateBytes: bytes(rendered.text) + PLATFORM_REFERENCE_FRAMING_BYTES }
+    renderedDigest: referenceDigest, renderedBytes: bytes(rendered.text), renderedChars: rendered.text.length,
+    framingBytes: PLATFORM_REFERENCE_FRAMING_BYTES, aggregateBytes: referenceBytes }
   const aggregate = platformReferenceAggregateSchema.parse({ ...content, digest: hash(taskInputCanonical(content)) })
   // Deliberately no independently usable PreparedExecutionAgentRules/assertCurrent value.
   return { control: { instructions: control.instructions, manifest: control.manifest }, references, aggregate }
@@ -103,7 +113,7 @@ export async function composePlatformExecutionPrompt(prepared: PlatformPreparedI
 
 type NativeIdentity = NonNullable<PlatformReferenceDeliveryReceipt['native']>
 /** Consume the original prepared authority before the fallible durable send barrier. */
-export function beginPlatformExecutionSend(prepared: PlatformPreparedInput, native: NativeIdentity): void {
+export function beginPlatformExecutionSend(prepared: PlatformPreparedInput, native: Pick<NativeIdentity, 'sessionId' | 'connectionGeneration'>): void {
   const owner = owners.get(prepared)
   if (!owner || owner.sendEntered || owner.target.sessionId !== native.sessionId
     || owner.target.connectionGeneration !== native.connectionGeneration) throw new Error('Original platform aggregate cannot enter another native send')

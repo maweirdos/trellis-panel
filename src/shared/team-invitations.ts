@@ -3,7 +3,9 @@ import { teamCommandIdSchema, teamIdSchema, teamMembershipRoleSchema, teamRoleSc
 import { teamLocalUsernameSchema } from './team-auth'
 
 export const teamInvitationTokenSchema = z.string().regex(/^ti_[A-Za-z0-9_-]{43}$/)
+/** `link` 为通用邀请链接：有效期内任何已登录该服务的账号均可加入，仅允许授予普通成员权限。 */
 export const teamInvitationRecipientSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('link') }).strict(),
   z.object({ kind: z.literal('local'), username: teamLocalUsernameSchema }).strict(),
   z.object({ kind: z.literal('person'), userId: teamIdSchema }).strict(),
   z.object({ kind: z.literal('oidc-subject'), subject: z.string().trim().min(1).max(512) }).strict()
@@ -35,3 +37,7 @@ export const teamInvitationSchema = z.object({
 }).strict()
 export type TeamInvitation = z.infer<typeof teamInvitationSchema>
 export type TeamInvitationRecipient = z.infer<typeof teamInvitationRecipientSchema>
+/** 通用链接不得授予组织管理/所有者或工作区管理员职责，防止链接外泄后被提权。 */
+export function isOpenInvitationRoleSafe(teamRoles: readonly string[], projectRoles: readonly string[]): boolean {
+  return teamRoles.length === 1 && teamRoles[0] === 'member' && !projectRoles.includes('admin')
+}

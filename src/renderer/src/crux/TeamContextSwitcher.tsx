@@ -1,22 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Laptop, Plus, Settings2 } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { ChevronDown, Laptop, Plus, Settings2, UserPlus } from 'lucide-react'
 import { clsx } from 'clsx'
 import { hasIpc } from '../api'
 import { useApp } from '../store'
 import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
 import { ConnectionPanel } from './ConnectionPanel'
 import { desktopAccountAdapter } from './account/desktop-account-adapter'
+import { MemberInvitationDialog } from './account/MemberInvitationDialog'
 import type { DesktopAccountGroup, DesktopWorkspaceChoice } from './account/model'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
-import { identityTone } from './identity-tone'
+import { identityTone, orgMonogram } from './identity-tone'
 import { useCrux } from './store'
-
-function orgMonogram(name: string): string {
-  const trimmed = name.trim()
-  if (!trimmed) return 'OR'
-  if (/^[A-Za-z0-9]/.test(trimmed)) return trimmed.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || trimmed.slice(0, 2).toUpperCase()
-  return trimmed.slice(0, 1)
-}
 
 function OrgIdentityIcon({ name, local = false }: { name: string; local?: boolean }): JSX.Element {
   if (local) {
@@ -29,19 +23,19 @@ function OrgIdentityIcon({ name, local = false }: { name: string; local?: boolea
       </span>
     )
   }
-  const monogram = orgMonogram(name)
+  const monogram = orgMonogram(name, 'O')
   return (
     <span
-      className="collab-tone-solid inline-grid h-5 w-5 shrink-0 place-items-center rounded-full text-my-2xs font-medium leading-none tracking-tight"
+      className="collab-tone-solid inline-grid h-5 w-5 shrink-0 place-items-center rounded-full text-my-2xs font-medium leading-none"
       data-tone={identityTone(name)}
       aria-hidden="true"
     >
-      <span style={monogram.length > 1 ? { transform: 'scale(0.86)' } : undefined}>{monogram}</span>
+      <span>{monogram}</span>
     </span>
   )
 }
 
-/** 顶栏组织切换器（[HO] 组织名 -> 设置 -> 切换组织列表 -> + 创建组织）。 */
+/** 顶栏团队切换器：专注「去哪干活」（当前团队设置 / 邀请成员 / 切换团队或本机 / 创建或加入团队）。账号管理与退出统一归属左下角头像菜单。 */
 export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = true, onManageSpaces }: {
   variant?: 'default' | 'global'
   selectOpensTasks?: boolean
@@ -52,15 +46,17 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
   const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [accountGroups, setAccountGroups] = useState<DesktopAccountGroup[]>([])
   const [orgDialog, setOrgDialog] = useState<{ open: boolean; step: 'organizations' | 'create-organization' }>({ open: false, step: 'organizations' })
+  const [inviteOpen, setInviteOpen] = useState(false)
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false)
   const request = useRef(0)
   useEffect(() => () => { request.current++ }, [])
 
   const global = variant === 'global'
   const current = snapshot?.spaces.find((space) => space.id === currentSpaceId)
-  const orgTitle = workspaceContext.state === 'local' ? '本机工作台' : workspaceContext.projectName ?? '团队组织'
+  const orgTitle = workspaceContext.state === 'local' ? '本机工作台' : workspaceContext.projectName ?? '团队'
   const displayTitle = global ? orgTitle : (current?.name ?? orgTitle)
   const status = workspaceContext.state === 'offline' ? '离线缓存' : workspaceContext.state === 'access-revoked' ? '登录已过期' : ''
+  const canInviteCurrent = hasIpc && workspaceContext.state === 'connected' && Boolean(workspaceContext.connectionId) && workspaceContext.canManage
 
   const refreshOnOpen = (): void => {
     if (!hasIpc) return
@@ -76,7 +72,7 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
 
   const switchToOrganization = async (group: DesktopAccountGroup, choice: DesktopWorkspaceChoice, close: () => void): Promise<void> => {
     if (switchingId) return
-    setSwitchingId(choice.workspaceId ?? choice.connectionId ?? group.accountId)
+    setSwitchingId(`${group.accountId}:${choice.workspaceId ?? choice.connectionId ?? ''}`)
     try {
       let connectionId = choice.connectionId
       if (!connectionId && choice.workspaceId && choice.organizationId && group.state === 'active') {
@@ -111,17 +107,18 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
   const allWorkspaces = accountGroups.flatMap((group) =>
     group.workspaces.map((choice) => ({ group, choice }))
   )
+  const multiAccount = accountGroups.filter((group) => group.state === 'active').length > 1
 
   return <>
     <div className={global ? 'no-drag my-header-team' : 'no-drag flex min-w-0 items-center gap-2'}>
-      <Dropdown width={240} gap={6} className={global ? 'my-header-team-menu' : undefined} placement={global ? 'bottom' : 'auto'} trigger={({ toggle, open }) => {
+      <Dropdown width={256} gap={6} className={global ? 'my-header-team-menu' : undefined} placement={global ? 'bottom' : 'auto'} trigger={({ toggle, open }) => {
         const button = (
           <Button
             variant="ghost"
             className={global ? 'my-header-team-trigger gap-2' : 'my-project-switcher min-w-0 gap-2'}
             onClick={() => { if (!open) refreshOnOpen(); toggle() }}
             aria-expanded={open}
-            aria-label={`组织菜单，${displayTitle}${status ? ` · ${status}` : ''}`}
+            aria-label={`团队菜单，${displayTitle}${status ? ` · ${status}` : ''}`}
           >
             <OrgIdentityIcon name={displayTitle} local={workspaceContext.state === 'local'} />
             <span className={global ? 'my-header-team-name my-item-title' : 'my-project-switcher-name max-w-64 truncate'}>{displayTitle}</span>
@@ -141,15 +138,24 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
               close()
             }}
           >
-            设置
+            团队与空间设置
           </DropdownItem>
+          {canInviteCurrent && (
+            <DropdownItem
+              className="my-org-menu-item"
+              icon={<UserPlus size={14} strokeWidth={1.75} />}
+              onClick={() => { close(); setInviteOpen(true) }}
+            >
+              邀请成员加入「{orgTitle}」
+            </DropdownItem>
+          )}
           <DropdownDivider />
-          <DropdownHeader>切换组织{reading ? ' · 同步中' : ''}</DropdownHeader>
+          <DropdownHeader>切换团队{reading ? ' · 同步中' : ''}</DropdownHeader>
           {allWorkspaces.map(({ group, choice }) => {
             const label = choice.organizationName ?? choice.workspaceName
             const isCurrent = workspaceContext.state !== 'local' && choice.current
-            const choiceId = choice.workspaceId ?? choice.connectionId ?? group.accountId
-            const itemKey = `${group.accountId}:${choice.workspaceId ?? choice.connectionId ?? label}`
+            const choiceKey = `${group.accountId}:${choice.workspaceId ?? choice.connectionId ?? ''}`
+            const itemKey = `${choiceKey}:${label}`
             return (
               <DropdownItem
                 key={itemKey}
@@ -157,7 +163,11 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
                 icon={<OrgIdentityIcon name={label} />}
                 selected={isCurrent}
                 disabled={Boolean(switchingId)}
-                trailing={switchingId === choiceId ? <span className="text-my-2xs text-my-tertiary">切换中…</span> : undefined}
+                trailing={switchingId === choiceKey
+                  ? <span className="text-my-2xs text-my-tertiary">切换中…</span>
+                  : multiAccount
+                    ? <span className="max-w-20 truncate text-my-2xs text-my-tertiary">{group.displayName}</span>
+                    : undefined}
                 onClick={() => void switchToOrganization(group, choice, close)}
               >
                 {label}
@@ -178,14 +188,6 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
           >
             本机工作台
           </DropdownItem>
-          {hasIpc && allWorkspaces.length === 0 && !reading && (
-            <DropdownItem
-              className="my-org-menu-item"
-              onClick={() => { close(); setOrgDialog({ open: true, step: 'organizations' }) }}
-            >
-              <span className="text-my-xs text-my-secondary">登录团队账号同步组织…</span>
-            </DropdownItem>
-          )}
           {hasIpc && <>
             <DropdownDivider />
             <DropdownItem
@@ -193,7 +195,7 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
               icon={<Plus size={14} strokeWidth={1.75} />}
               onClick={() => { close(); setOrgDialog({ open: true, step: 'create-organization' }) }}
             >
-              创建组织
+              创建或加入团队
             </DropdownItem>
           </>}
         </>}
@@ -207,16 +209,23 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
         onOpenChange={(open) => setOrgDialog((prev) => ({ ...prev, open }))}
       />
     )}
+    {hasIpc && (
+      <MemberInvitationDialog
+        open={inviteOpen}
+        currentConnectionId={workspaceContext.connectionId}
+        currentSpace={current ? { id: current.id, name: current.name } : undefined}
+        onClose={() => setInviteOpen(false)}
+      />
+    )}
     <Modal open={createSpaceOpen} placement="center" onClose={() => setCreateSpaceOpen(false)} width={760} ariaLabel="新建空间">
       <SpaceSetupWizard
         mode="create"
-        organizationName={orgTitle}
+        organizationName={workspaceContext.projectName}
         onCancel={() => setCreateSpaceOpen(false)}
         onComplete={(spaceId) => {
           setCurrentSpace(spaceId)
           setModule('tasks')
           setCreateSpaceOpen(false)
-          useApp.getState().setPage('crux')
         }}
       />
     </Modal>

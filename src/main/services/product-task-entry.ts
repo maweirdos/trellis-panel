@@ -6,11 +6,14 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, readdirSync } from 'nod
 import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { cruxWorkQuerySchema, type CruxWorkQuery } from '../../shared/crux-work'
-import { productTaskControlSchema, productTaskRetryPrepareSchema, productTaskPermissionSchema, productTaskPrepareSchema, productTaskStartSchema, productTaskViewSchema, productTaskEngineSchema, type ProductTaskEngine, type ProductTaskView } from '../../shared/product-task-entry'
-import { productTaskResultsQuerySchema, productTaskArtifactQuerySchema, productTaskFinishSchema, productTaskResultsSchema, productTaskReadSchema, productTaskSuccessorSchema, productTaskReturnSchema, type ProductTaskResults } from '../../shared/product-task-entry'
+import { productTaskControlSchema, productTaskRetryPrepareSchema, productTaskPermissionSchema, productTaskPrepareSchema, productTaskStartSchema, productTaskCorrectSchema, productTaskViewSchema, productTaskEngineSchema, productTaskContextPreflightSchema, type ProductTaskEngine, type ProductTaskView } from '../../shared/product-task-entry'
+import { productTaskResultsQuerySchema, productTaskArtifactQuerySchema, productTaskFinishSchema, productTaskResultsSchema, productTaskReadSchema,
+  productTaskSuccessorSchema, productTaskReturnSchema, PRODUCT_TASK_RULE_HISTORY_EXECUTIONS, PRODUCT_TASK_RULE_HISTORY_ROWS,
+  PRODUCT_TASK_RULE_HISTORY_REVIEWS, type ProductTaskResults } from '../../shared/product-task-entry'
 import { nativePreparationPinSchema, nativeTaskBindingSchema, nativeTaskPrepareSchema, type NativeTaskBinding } from '../../shared/native-task-preparation'
 import { nativeTaskExecutionResultSchema, nativeTaskStartSchema, type NativeTaskExecutionRequest, type NativeTaskExecutionResult } from '../../shared/native-task-execution'
 import { executionInputAgentDigestText, executionInputCommandSchema, executionInputViewSchema, executionInputDigestText, type ExecutionInputCommand } from '../../shared/team-execution-input'
+import { executionInputResourceViewSchema, type ExecutionInputSource } from '../../shared/team-execution-input'
 import { executionArtifactKindSchema, executionVersionRefSchema, executionOutputRefSchema, executionCodeSourceSchema, type ExecutionHandoffCheckpoint } from '../../shared/team-execution-artifacts'
 import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionView, type TeamExecutionRecord } from '../../shared/team-task-execution'
 import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../shared/team-task-development'
@@ -20,11 +23,19 @@ import type { DesktopTeamService } from './team-platform/service'
 import type { WorkcopyObservation } from '../../shared/workcopy-use'
 import { RUNTIME_BULK } from '../../shared/daemon-runtime'
 import { isAcpPermissionReviewable } from '../../shared/acp-permission-review'
+import { suggestCorrectionLesson } from './crux/task-outputs/lesson-suggestion'
+import { projectRuleDelivery } from './crux/task-outputs/rule-delivery'
+import type { TeamRuleDelivery } from '../../shared/team-rule-delivery'
+import { readExecutionInputRules } from './crux/task-input-rules'
+import { composeFixedExecutionAgentRules } from './agent-rules'
+import { planPlatformExecutionContext, platformReferenceSelections } from './platform-reference-delivery'
+import { checkedGit, parseNumstat } from './git-readonly-reader'
 
 const hash = (value: unknown): string => createHash('sha256').update(taskInputCanonical(value)).digest('hex')
 const sourceSchema = z.object({ pin: nativePreparationPinSchema, context: teamTaskDevelopmentContextSchema, generation: z.number().int().nonnegative() }).strict()
 export type ProductTaskSource = z.infer<typeof sourceSchema>
 type TeamPort = Pick<DesktopTeamService, 'executionRead' | 'executionHistory' | 'executionArtifact' | 'executionCommand' | 'executionReconcile' | 'executionInputCapture' | 'executionInputRead'>
+type RuleDeliveryTeamPort = TeamPort & Pick<DesktopTeamService, 'ruleDeliveryHistory'>
 export interface ProductTaskEntryPorts {
   directory: string
   sourcePart?: CruxTaskMaterialsApi['sourcePart']
@@ -38,7 +49,7 @@ export interface ProductTaskEntryPorts {
   sameAuthority(source: ProductTaskSource): Promise<void>
   legacy(query: CruxWorkQuery, source: ProductTaskSource): Promise<boolean>
   planningActive?(query: z.infer<typeof productTaskResultsQuerySchema>): boolean
-  team<T>(action: (service: TeamPort) => Promise<T>): Promise<T>
+  team<T>(action: (service: RuleDeliveryTeamPort) => Promise<T>): Promise<T>
   /** Retained-root confirmation reuses an already selected physical directory without a second directory picker. */
   choose(source: ProductTaskSource, retainedRoot?: string): Promise<string | null>
   inspect(root: string, context: TeamTaskDevelopmentContext): Promise<{ root: string; directoryIdentity: string; workcopy: WorkcopyObservation }>
@@ -64,6 +75,10 @@ const rowSchema = z.object({ version: z.literal(1), entryId: z.string().uuid(), 
   workflowPackagePolicy: z.literal('fixed-context/v1').optional(),
   /** Present only when Start fixes a new instruction; historical dispatch bodies stay unchanged. */
   instructionPolicy: z.literal('task-snapshot/v1').optional(),
+  contextPreflight: productTaskContextPreflightSchema.optional(),
+  contextPreflightError: z.string().max(1000).optional(),
+  shareOutputsCommandId: z.string().uuid().optional(),
+  correctionIntent: productTaskCorrectSchema.omit({ entryId: true }).optional(),
   attachments: z.array(agentAttachment).optional(),
   nativeIds: z.object({ preparationId: z.string().uuid(), dispatchId: z.string().uuid() }).strict().optional(),
   retry: z.object({ predecessorEntryId: z.string().uuid(), command: teamExecutionCommandSchema.options[1], receipt: teamExecutionReceiptSchema.nullable(),
@@ -238,6 +253,7 @@ export class ProductTaskEntryService {
     if (retained?.stopId) row.stopId = retained.stopId
     if (retained?.native?.cleanupConfirmed && row.native) row.native.cleanupConfirmed = true
     if (retained?.finish) row.finish = structuredClone(retained.finish)
+    if (retained?.shareOutputsCommandId) row.shareOutputsCommandId = retained.shareOutputsCommandId
     const text = JSON.stringify(rowSchema.parse(row))
     if (Buffer.byteLength(text) > 4 * 1024 * 1024 - 4096) throw Error('原任务记录超出保存上限。')
     writeAtomic(this.path(row.entryId), text); this.rows.set(row.entryId, structuredClone(row))
@@ -311,6 +327,20 @@ export class ProductTaskEntryService {
       ...(row?.retry ? { outputSelections: this.rows.get(row.retry.predecessorEntryId)?.start?.outputs ?? [] }
         : row?.rework ? { outputSelections: this.rows.get(row.rework.predecessorEntryId)?.start?.outputs.filter(output => node?.kind === 'agent' && node.outputs.some(declared => declared.id === output.outputId)) ?? [] } : {}),
       materials: bundle ? [...bundle.documents.map(d => ({ title: d.title, version: d.versionId })), ...bundle.rules.map(r => ({ title: r.title, version: `R${r.number}` })), ...(bundle.template ? [{ title: bundle.template.title, version: `R${bundle.template.number}` }] : [])] : [],
+      ...(row?.contextPreflight ? { contextPreflight: row.contextPreflight } : {}),
+      ...(row?.contextPreflightError ? { contextPreflightError: row.contextPreflightError } : {}),
+      ...(row?.phase === 'prepared' && row.engine.conversation && node?.kind === 'agent' && node.outputs.length &&
+        (!row.retry ? { outputReviewMode: 'optional' } :
+          this.rows.get(row.retry.predecessorEntryId)?.start?.waitForOutputReview ? { outputReviewMode: 'retained' } : {})),
+      ...(native?.corrections?.length ? { corrections: native.corrections } : {}),
+       ...(row?.correctionIntent && !row.stopId && !native?.corrections?.some(item => item.commandId === row.correctionIntent?.commandId)
+         ? { correctionPending: row.correctionIntent } : {}),
+       canCorrect: Boolean(row?.start?.waitForOutputReview && row.engine.conversation && !row.stopId && !row.shareOutputsCommandId
+         && !native?.cleanupConfirmed && (native?.state === 'running' || native?.state === 'idle') && native.native.promptWritten
+        && !blockers.length),
+      ...(native?.awaitingOutputReview ? { awaitingOutputReview: true } : {}),
+       ...(native?.awaitingOutputReview && native.outputReview ? { outputReview: native.outputReview } : {}),
+       ...(row?.shareOutputsCommandId && !row.stopId && !native?.cleanupConfirmed ? { outputSharePending: true } : {}),
       outputs: node?.kind === 'agent' ? node.outputs : [], promptWritten: native?.native.promptWritten ?? false,
       outcome: native?.native.outcome ?? null, cleanupConfirmed: native?.cleanupConfirmed ?? false,
       permissions: row?.stopId || native?.cleanupConfirmed || native?.native.outcome ? [] : native?.permissions
@@ -368,7 +398,7 @@ export class ProductTaskEntryService {
       if (current.phase !== 'preparation' || current.start || current.preparation?.preparationId !== preparationId) return { row: current, pending: false }
       if (receipt.state === 'completed' && receipt.result) {
         this.acceptBinding(current, nativeTaskBindingSchema.parse(receipt.result))
-        current.phase = 'prepared'; this.save(current)
+        await this.refreshContextPreflight(current, await this.fresh(current))
         return { row: current, pending: false }
       }
       return { row: current, pending: receipt.state === 'dispatching' }
@@ -797,8 +827,58 @@ export class ProductTaskEntryService {
     const binding = nativeTaskBindingSchema.parse(await this.ports.preparation(row.root, row.preparation, row.preparation.preparationId, () => this.ports.current(s)))
     this.assertCurrent(s)
     this.acceptBinding(row, binding)
-    row.phase = 'prepared'; this.save(row)
+    await this.refreshContextPreflight(row, s)
     return this.view(null, row)
+  }
+
+  private async refreshContextPreflight(row: Row, source: ProductTaskSource): Promise<void> {
+    try {
+      row.contextPreflight = await this.contextPreflight(row, source)
+      row.contextPreflightError = undefined
+    } catch (error) {
+      row.contextPreflight = undefined
+      row.contextPreflightError = (error instanceof Error ? error.message : '固定输入预算预检未完成。').slice(0, 1000)
+    }
+    this.assertCurrent(source)
+    row.phase = 'prepared'; this.save(row)
+  }
+
+  private executionInputSource(row: Row, source: ProductTaskSource): ExecutionInputSource {
+    if (!row.executionId) throw Error('原执行尚未确认，无法读取固定输入。')
+    const read = async (selectionId?: string) => this.ports.team(team => team.executionInputRead({
+      connectionId: source.pin.connectionId, task: taskRef(source), executionId: row.executionId as string, ...(selectionId ? { selectionId } : {})
+    }))
+    return {
+      read: async () => executionInputViewSchema.parse(await read()),
+      readResource: async selectionId => executionInputResourceViewSchema.parse(await read(selectionId))
+    }
+  }
+
+  private async contextPreflight(row: Row, source: ProductTaskSource): Promise<NonNullable<ProductTaskView['contextPreflight']>> {
+    if (!row.inputDigest || !row.preparation) throw Error('原固定输入尚未确认。')
+    const fixed = await readExecutionInputRules(this.executionInputSource(row, source), row.preparation.expected.nodeId)
+    if (fixed.view.input.digest !== row.inputDigest) throw Error('预检输入与原执行固定版本不一致。')
+    const platform = row.engine.agentId === 'pi' && !row.engine.conversation ? null
+      : await planPlatformExecutionContext(fixed, platformReferenceSelections(fixed.view.input, fixed.node.id))
+    const control = platform?.control ?? await composeFixedExecutionAgentRules(fixed)
+    const titles = new Map(fixed.rules.map(rule => [rule.resource.selection.id, rule.resource.title]))
+    const references = platform?.rendered.sources.map(item => ({
+      selection: item.resource.selection, sourceDigest: item.sourceDigest, sourceBytes: item.sourceBytes,
+      deliveredDigest: item.sourceDigest, deliveredBytes: item.sourceBytes, deliveredChars: item.sourceChars,
+      status: 'full' as const, reason: 'selected' as const,
+    })) ?? []
+    const entries = [...control.manifest.entries, ...references].sort((left, right) => left.selection.order - right.selection.order)
+    const value = {
+      inputDigest: row.inputDigest,
+      packetDigest: control.manifest.packetDigest,
+      serializedBytes: control.manifest.serializedBytes,
+      envelopeBytes: control.manifest.envelopeBytes,
+      referenceDigest: platform?.referenceDigest ?? null,
+      ...(platform ? { referenceBytes: platform.referenceBytes } : {}),
+      entries: entries.map(entry => ({ ...entry, title: titles.get(entry.selection.id) ?? entry.selection.id })),
+      needsConfirmation: entries.some(entry => !entry.selection.required && entry.selection.delivery === 'full' && entry.status !== 'full'),
+    }
+    return productTaskContextPreflightSchema.parse({ ...value, reviewDigest: hash(value) })
   }
   private acceptBinding(row: Row, binding: NativeTaskBinding): void {
     const expected = row.preparation?.expected, execution = binding.execution
@@ -837,17 +917,31 @@ export class ProductTaskEntryService {
         if (!retainedStart || input.instruction || hash(input.outputs) !== hash(retainedStart.outputs)) throw Error('重新准备保留原执行要求与产物选择。')
       }
       const node = definitionOf(row.source).nodes.find(n => n.id === row.preparation?.expected.nodeId)
-      if (!node || node.kind !== 'agent' || node.outputs.some(o => o.required && !input.outputs.some(s => s.outputId === o.id))) throw Error('请为所有必需产物选择输出。')
+      if (!node || node.kind !== 'agent' || node.outputs.some(output => output.required && !input.outputs.some(selection => selection.outputId === output.id))) throw Error('请为所有必需产物选择输出。')
       // Join the exact retained binding before dispatch. The accepted native
       // controller owns full live verification before creating/sending work.
       const binding = nativeTaskBindingSchema.parse(await this.ports.preparation(row.root, { operation: 'inspect', preparationId: row.preparation.preparationId }, randomUUID(), () => this.ports.current(s)))
       this.acceptBinding(row, binding)
       await this.fresh(row, s)
+      const storedPreflight = row.contextPreflight
+      const preflight = await this.contextPreflight(row, s)
+      this.assertCurrent(s)
+      if (storedPreflight?.reviewDigest !== preflight.reviewDigest) {
+        row.contextPreflight = preflight
+        row.contextPreflightError = undefined
+        this.save(row)
+        if (storedPreflight?.reviewDigest || preflight.needsConfirmation) throw Error('固定输入预检结果已变化，请核对当前预算后再启动。')
+      }
+      if (preflight.needsConfirmation && input.acknowledgeReducedInput !== preflight.reviewDigest) throw Error('请先确认本次按预检结果带入建议项。')
       const instruction = retainedStart ? retainedStart.instruction : taskInstruction(row.source, row.rework, input.instruction, row.attachments)
       verifyAgentAttachments(this.ports.directory, row.attachments)
       assertInstructionFits(instruction)
       row.start = nativeTaskStartSchema.parse({ operation: 'start', dispatchId: row.nativeIds?.dispatchId ?? randomUUID(), preparationId: row.preparation.preparationId,
         engine: row.engine, instruction, outputs: input.outputs, expectedConfigurationDigest: row.runtimeDigest,
+        contextPlan: { packetDigest: preflight.packetDigest, referenceDigest: preflight.referenceDigest ?? null,
+           ruleVersions: (row.source.context.inputs.current?.rules ?? []).map(({ packageId, versionId }) => ({ packageId, versionId })),
+          ...(preflight.needsConfirmation && { acknowledgeReducedInput: true }) },
+         ...(input.outputs.length && row.engine.conversation && (retainedStart ? retainedStart.waitForOutputReview : input.waitForOutputReview) && { waitForOutputReview: true }),
         ...(input.outputs.length ? { sharing: { task: taskRef(row.source), outputIds: input.outputs.map(output => output.outputId) } } : {}) })
       row.instructionPolicy = 'task-snapshot/v1'
       row.phase = 'dispatch'; this.save(row)
@@ -895,6 +989,10 @@ export class ProductTaskEntryService {
           ? { operation: 'stop', dispatchId: row.start.dispatchId } : { operation: 'reconcile', dispatchId: row.start.dispatchId, retryOutputs: true }, row.stopId ?? randomUUID()))
         row.phase = 'started'; this.save(row); return this.view(null, row)
       }
+      if (row.phase === 'prepared' && row.preparation) {
+        await this.refreshContextPreflight(row, await this.fresh(row))
+        return this.view(null, row)
+      }
       if (row.retry) {
         // Its original preparation may already hold the workcopy while the
         // caller waits. Join that exact command instead of admitting a retry
@@ -924,7 +1022,10 @@ export class ProductTaskEntryService {
       } else if (row.phase === 'preparation' && row.preparation) {
         const receipt = await this.ports.receipt(row.root, row.preparation.preparationId, () => { assertReceiptCurrent(); return true })
         assertReceiptCurrent()
-        if (receipt.state === 'completed' && receipt.result) { this.acceptBinding(row, nativeTaskBindingSchema.parse(receipt.result)); row.phase = 'prepared'; this.save(row) }
+        if (receipt.state === 'completed' && receipt.result) {
+          this.acceptBinding(row, nativeTaskBindingSchema.parse(receipt.result))
+          await this.refreshContextPreflight(row, await this.fresh(row))
+        }
       }
       // Persist committed facts before consulting any current-stage, input or
       // directory admission. A phase blocker must not hide an original receipt.
@@ -961,6 +1062,42 @@ export class ProductTaskEntryService {
         return this.prepareNative(row, s)
       }
       return this.view(null, row, [{ target: 'reconcile', message: '原操作回执尚未确认，请继续核对原结果。' }])
+    })
+  }
+  async correct(raw: unknown): Promise<ProductTaskView> {
+    const input = productTaskCorrectSchema.parse(raw)
+    return this.lock(input.entryId, async () => {
+      const row = this.row(input.entryId)
+      if (!row.start?.waitForOutputReview || row.stopId || row.shareOutputsCommandId || !row.engine.conversation || row.native?.cleanupConfirmed) throw Error('原执行当前无法登记纠偏。')
+      const original = row.correctionIntent
+      if (original && !row.native?.corrections?.some(item => item.commandId === original.commandId) &&
+        (original.commandId !== input.commandId || original.text !== input.text)) throw Error('请先核对原纠偏。')
+      const s = await this.fresh(row)
+      row.correctionIntent = { commandId: input.commandId, text: input.text }
+      this.invalidateNativeRead(row.entryId)
+      this.save(row)
+      row.native = this.acceptNative(row, await this.ports.execution(row.root, { operation: 'correct', dispatchId: row.start.dispatchId,
+        commandId: input.commandId, text: input.text }, input.commandId, () => this.ports.current(s) && !this.rows.get(row.entryId)?.stopId))
+      this.invalidateNativeRead(row.entryId)
+      this.assertCurrent(s); this.save(row)
+      return this.view(null, row)
+    })
+  }
+  async shareOutputs(raw: unknown): Promise<ProductTaskView> {
+    const { entryId } = productTaskControlSchema.parse(raw)
+    return this.lock(entryId, async () => {
+      const row = this.row(entryId)
+      if (!row.start?.waitForOutputReview || row.stopId || (!row.shareOutputsCommandId && !row.native?.awaitingOutputReview) ||
+        row.correctionIntent && !row.native?.corrections?.some(item => item.commandId === row.correctionIntent?.commandId)) throw Error('原执行当前无法同步所选成果。')
+      const s = await this.fresh(row)
+      row.shareOutputsCommandId ??= randomUUID()
+      this.invalidateNativeRead(entryId)
+      this.save(row)
+      row.native = this.acceptNative(row, await this.ports.execution(row.root, { operation: 'share-outputs', dispatchId: row.start.dispatchId },
+        row.shareOutputsCommandId, () => this.ports.current(s) && !this.rows.get(entryId)?.stopId))
+      this.invalidateNativeRead(entryId)
+      this.assertCurrent(s); this.save(row)
+      return this.view(null, row)
     })
   }
   async stop(raw: unknown): Promise<ProductTaskView> {
@@ -1015,8 +1152,8 @@ export class ProductTaskEntryService {
       && teamTaskIdentity(taskRef(retained.source)) === teamTaskIdentity(scope.task) ? this.row(retained.entryId) : null
     if (row?.start) {
       try {
-        row.native = this.acceptNative(row, await this.ports.execution(row.root, { operation: 'reconcile', dispatchId: row.start.dispatchId }, randomUUID()))
-        scope.assertCurrent(); this.save(row)
+        row = await this.liveNative(row)
+        scope.assertCurrent()
       } catch (error) {
         scope.assertCurrent()
         if (row.native?.outputSync && row.native.outputSync.state !== 'confirmed') row.native.outputSync = { ...row.native.outputSync, state: 'unknown',
@@ -1030,7 +1167,9 @@ export class ProductTaskEntryService {
     let execution = head.active ?? head.latest ?? null
     if (row?.rework && execution?.executionId === row.rework.predecessor.executionId && row.executionId !== execution.executionId) execution = null
     const predecessorId = execution?.predecessorExecutionId ?? row?.rework?.predecessor.executionId
-    const previous = predecessorId ? await this.ports.team(team => team.executionHistory({ connectionId: scope.connectionId, task: scope.task, executionId: predecessorId })) : null
+    const previous = predecessorId ? await this.ports.team(team => team.executionHistory({
+      connectionId: scope.connectionId, task: scope.task, executionId: predecessorId,
+    })).catch(() => null) : null
     scope.assertCurrent()
     if (row && execution && row.executionId !== execution.executionId) row = null
     const manifest = execution?.deliveries?.at(-1) ?? null
@@ -1040,6 +1179,14 @@ export class ProductTaskEntryService {
     const deliveredArtifacts = (execution?.artifacts ?? []).filter(artifact => artifact.disposition === 'confirmed' &&
       manifest?.entries.some(({ ref }) => ref.kind === 'confirmed-artifact' && ref.executionId === artifact.executionId &&
         ref.artifactId === artifact.artifactId && ref.versionId === artifact.versionId && ref.bodyDigest === artifact.bodyDigest))
+    const correctionLesson = execution ? await this.correctionLesson(scope, execution, row, fixedCheckpoint) : undefined
+    const correctionLessons = execution && row ? this.nativeCorrectionLessons(scope.task, execution, row) : []
+    scope.assertCurrent()
+    const inputBundle = row?.source.context.inputs.current
+    const localRules = execution?.inputBundle && row && inputBundle?.bundleId === execution.inputBundle.bundleId
+      && inputBundle.revision === execution.inputBundle.revision && inputBundle.digest === execution.inputBundle.digest
+      ? projectRuleDelivery({ execution, inputDigest: row.inputDigest, native: row.native, rules: inputBundle.rules }) : []
+    const ruleHistory = await this.ruleDeliveryResults(scope, [execution, previous], localRules, Boolean(predecessorId && !previous))
     return productTaskResultsSchema.parse({
       executionId: execution?.executionId ?? null, sync: row?.native?.outputSync ?? null,
       artifacts: (execution?.artifacts ?? []).filter(item => item.disposition === 'confirmed').map(item => ({
@@ -1055,6 +1202,9 @@ export class ProductTaskEntryService {
       handoffPreflight: this.handoffPreflight(Boolean(row?.start && scope.handlerId === scope.actorId && execution?.authority === 'active'),
         execution?.finalization?.outcome === 'completed' || row?.native?.finalized === true,
         manifest, fixedCheckpoint, deliveredArtifacts, row?.native?.outputSync ?? null),
+      ...(correctionLesson ? { correctionLesson } : {}),
+      ...(correctionLessons.length ? { correctionLessons } : {}),
+      ...ruleHistory,
       ...(previous?.finalization?.outcome === 'completed' && previous.finalization.manifest && previous.finalization.checkpoint ? { previous: {
         executionId: previous.executionId, manifest: previous.finalization.manifest, checkpoint: previous.finalization.checkpoint,
         artifacts: (previous.artifacts ?? []).filter(item => item.disposition === 'confirmed' && previous.finalization?.outputs.some(ref => ref.kind === 'confirmed-artifact' && ref.executionId === item.executionId && ref.versionId === item.versionId && ref.artifactId === item.artifactId && ref.bodyDigest === item.bodyDigest)).map(item => ({
@@ -1063,6 +1213,149 @@ export class ProductTaskEntryService {
         }))
       } } : {})
     })
+  }
+  private async ruleDeliveryResults(scope: { connectionId: string; task: TeamTaskRef; assertCurrent(): void },
+    executions: readonly (TeamExecutionRecord | null)[], local: readonly TeamRuleDelivery[], historyError: boolean): Promise<
+      Pick<ProductTaskResults, 'ruleDelivery' | 'ruleDeliveryReviews' | 'ruleReviewOptions' | 'ruleDeliveryReadError' | 'ruleDeliveryTruncated'>> {
+    const chain = executions.filter((item): item is TeamExecutionRecord => item !== null)
+    let previousId = historyError ? null : chain.at(-1)?.predecessorExecutionId
+    while (previousId && chain.length < PRODUCT_TASK_RULE_HISTORY_EXECUTIONS) {
+      if (chain.some(item => item.executionId === previousId)) {
+        historyError = true
+        break
+      }
+      const executionId = previousId
+      const previous = await this.ports.team(team => team.executionHistory({
+        connectionId: scope.connectionId, task: scope.task, executionId,
+      })).catch(() => null)
+      scope.assertCurrent()
+      if (!previous || previous.executionId !== executionId) {
+        historyError = true
+        break
+      }
+      chain.push(previous)
+      previousId = previous.predecessorExecutionId
+    }
+    const sources = chain.filter(item => item.inputBundle)
+    const reads = await Promise.allSettled(sources.map(execution =>
+      this.ports.team(team => team.ruleDeliveryHistory({ connectionId: scope.connectionId, task: scope.task, executionId: execution.executionId }))))
+    scope.assertCurrent()
+    const key = (item: Pick<TeamRuleDelivery, 'executionId' | 'generation' | 'nodeId' | 'attempt' | 'packageId' | 'versionId'>): string =>
+      JSON.stringify([item.executionId, item.generation, item.nodeId, item.attempt, item.packageId, item.versionId])
+    const rows = new Map(local.map(item => [key(item), item]))
+    const reviews: NonNullable<ProductTaskResults['ruleDeliveryReviews']> = []
+    const options: NonNullable<ProductTaskResults['ruleReviewOptions']> = []
+    let truncated = Boolean(previousId)
+    for (const [index, read] of reads.entries()) {
+      if (read.status !== 'fulfilled' || !read.value) continue
+      const history = read.value, execution = sources[index]
+      const versions = new Map(history.versions?.map(version => [version.versionId, version]))
+      const attempts = new Map<string, NonNullable<ProductTaskResults['ruleReviewOptions']>[number]['attempts'][number]>()
+      for (const item of history.deliveries) {
+        const version = versions.get(item.versionId)
+        const candidate = rows.get(key(item))
+        const useLocal = candidate?.packet === 'written' && item.packet !== 'written'
+        const visible = useLocal ? candidate : item
+        rows.set(key(item), {
+          executionId: item.executionId, generation: item.generation, nodeId: item.nodeId, attempt: item.attempt,
+          packageId: item.packageId, versionId: item.versionId, inputDigest: item.inputDigest, packetDigest: item.packetDigest,
+          title: version?.title ?? candidate?.title ?? '固定规则', version: version?.version ?? candidate?.version ?? null,
+          content: visible.content, packet: visible.packet, shared: !useLocal, ...(version?.withdrawn ? { withdrawn: true } : {}),
+        })
+        const attemptKey = `${item.nodeId}:${item.attempt}`
+        if (attempts.has(attemptKey)) continue
+        if (attempts.size >= 64) { truncated = true; continue }
+        const codeRevisions = [...new Set((execution.checkpoints ?? []).flatMap(checkpoint =>
+          checkpoint.nodeId === item.nodeId && checkpoint.attempt === item.attempt && checkpoint.source.kind === 'git-commit'
+            ? [checkpoint.source.commit] : []))]
+        const reports = (execution.artifacts ?? []).filter(artifact => artifact.disposition === 'confirmed' && artifact.kind === 'check-report' &&
+          artifact.nodeId === item.nodeId && artifact.attempt === item.attempt).map(artifact => ({
+          title: artifact.title, ref: { kind: 'confirmed-artifact' as const, executionId: item.executionId, artifactId: artifact.artifactId,
+            versionId: artifact.versionId, bodyDigest: artifact.bodyDigest },
+        }))
+        truncated ||= codeRevisions.length > 16 || reports.length > 64
+        attempts.set(attemptKey, { nodeId: item.nodeId, attempt: item.attempt, codeRevisions: codeRevisions.slice(-16), reports: reports.slice(-64) })
+      }
+      reviews.push(...history.reviews)
+      truncated ||= history.truncated === true
+      if (history.canReview && attempts.size) options.push({ executionId: history.executionId, ...history.canReview, attempts: [...attempts.values()] })
+    }
+    const delivery = [...rows.values()].sort((a, b) => (b.generation ?? 0) - (a.generation ?? 0) || b.attempt - a.attempt)
+      .slice(0, PRODUCT_TASK_RULE_HISTORY_ROWS)
+    const visibleKeys = new Set(delivery.map(key))
+    const visibleReviews = reviews.filter(review => visibleKeys.has(key(review))).sort((a, b) => b.updatedAt - a.updatedAt)
+    truncated ||= rows.size > delivery.length || visibleReviews.length > PRODUCT_TASK_RULE_HISTORY_REVIEWS
+    return {
+      ...(delivery.length ? { ruleDelivery: delivery } : {}),
+      ...(visibleReviews.length ? { ruleDeliveryReviews: visibleReviews.slice(0, PRODUCT_TASK_RULE_HISTORY_REVIEWS) } : {}),
+      ...(options.length ? { ruleReviewOptions: options } : {}),
+      ...(truncated ? { ruleDeliveryTruncated: true } : {}),
+      ...(historyError || reads.some(read => read.status === 'rejected') ? { ruleDeliveryReadError: '部分团队规则送达记录暂时无法读取。' } : {}),
+    }
+  }
+  private nativeCorrectionLessons(task: TeamTaskRef, execution: TeamExecutionRecord, row: Row): NonNullable<ProductTaskResults['correctionLessons']> {
+    if (!row.native?.scope || row.native.scope.attempt !== execution.attempt ||
+      row.native.scope.nodeId !== execution.nodeId || row.native.scope.generation !== execution.generation) return []
+    const repository = row.source.context.codeResource.resource
+    return (row.native.corrections ?? []).flatMap(item => {
+      if (item.state !== 'completed' || !item.engineAccepted || !item.nativeTurnId || !item.promptDigest || !item.changedFiles.length) return []
+      const correctionKey = hash([task, execution.executionId, execution.nodeId, execution.attempt, item.commandId, item.nativeTurnId, item.promptDigest])
+      const suggestion = suggestCorrectionLesson({ key: correctionKey, feedback: item.text, repositoryId: repository?.resourceId, changedFiles: item.changedFiles })
+      return suggestion ? [{
+        source: { task, executionId: execution.executionId, nodeId: execution.nodeId, attempt: execution.attempt, correctionKey },
+        ...(repository ? { repositoryScope: { id: repository.resourceId, name: repository.name } } : {}), suggestion,
+      }] : []
+    })
+  }
+  private async correctionLesson(
+    scope: { connectionId: string; task: TeamTaskRef; assertCurrent(): void },
+    execution: TeamExecutionRecord, row: Row | null, checkpoint: ExecutionHandoffCheckpoint | null,
+  ): Promise<ProductTaskResults['correctionLesson']> {
+    const fixed = checkpoint && checkpoint.executionId === execution.executionId && checkpoint.generation === execution.generation
+      && checkpoint.nodeId === execution.nodeId && checkpoint.attempt === execution.attempt ? checkpoint : null
+    const source = { task: scope.task, executionId: execution.executionId, nodeId: execution.nodeId, attempt: execution.attempt,
+      ...(fixed ? { checkpoint: { versionId: fixed.versionId, digest: fixed.digest } } : {}) }
+    const repository = row?.source.context.codeResource.resource
+    const base = { source, ...(repository ? { repositoryScope: { id: repository.resourceId, name: repository.name } } : {}) }
+    const rework = row?.rework
+    const finalization = execution.finalization
+    if (!row || !fixed || !rework || rework.predecessor.executionId !== execution.predecessorExecutionId
+      || finalization?.outcome !== 'completed' || finalization.checkpoint?.versionId !== fixed.versionId
+      || finalization.checkpoint.digest !== fixed.digest) return base
+
+    const key = hash([scope.task, execution.executionId, fixed.versionId, fixed.digest, rework.feedback.id, rework.feedback.bodyDigest])
+    const input = { key, feedback: rework.feedback.body, repositoryId: repository?.resourceId, changedFiles: [] as string[] }
+    const unscoped = suggestCorrectionLesson(input)
+    if (!unscoped) return base
+    try {
+      input.changedFiles = await this.correctionPaths(scope, execution, row, fixed, repository?.source.repositoryId)
+    } catch {
+      // Missing local Git objects or files leave directory scope for author review.
+      scope.assertCurrent()
+    }
+    return { ...base, suggestion: suggestCorrectionLesson(input) ?? unscoped }
+  }
+  private async correctionPaths(
+    scope: { connectionId: string; task: TeamTaskRef; assertCurrent(): void }, execution: TeamExecutionRecord, row: Row,
+    fixed: ExecutionHandoffCheckpoint, repositoryId: string | undefined,
+  ): Promise<string[]> {
+    const code = fixed.source
+    if (code.kind === 'selected-files') return Object.values(this.predecessorPaths(row, execution, fixed))
+    if (code.kind === 'none' || !repositoryId || code.repositoryId !== repositoryId) return []
+    const directory = await this.ports.inspect(row.root, row.source.context)
+    scope.assertCurrent()
+    if (directory.root !== row.root || directory.directoryIdentity !== row.directoryIdentity || directory.workcopy.id !== row.workcopy.id) return []
+
+    if (code.kind === 'git-commit') {
+      const result = await checkedGit(row.root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', code.base, code.commit, '--'], { maxBytes: 32 * 1024 })
+      return result.out.split('\0').filter(Boolean)
+    }
+    const patch = await this.ports.team(team => team.executionArtifact({ connectionId: scope.connectionId, task: scope.task, ref: code.patch }))
+    scope.assertCurrent()
+    if (Buffer.byteLength(patch.text) > 128 * 1024 || !patch.text.startsWith('diff --git ')
+      || createHash('sha256').update(patch.text, 'utf8').digest('hex') !== code.patch.bodyDigest) return []
+    const result = await checkedGit(row.root, ['apply', '--numstat', '-z', '-'], { stdin: patch.text, maxBytes: 32 * 1024 })
+    return parseNumstat(result.out).map(file => file.path)
   }
   async artifact(raw: unknown): ReturnType<DesktopTeamService['executionArtifact']> {
     const input = productTaskArtifactQuerySchema.parse(raw), { scope } = await this.resultScope({ workspaceKey: input.workspaceKey, taskId: input.taskId, spaceId: input.spaceId, taskCreatedAt: input.taskCreatedAt })

@@ -2,15 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { cruxRemoteCommandSchema, type CruxRemoteSnapshot } from '../../../shared/crux-remote'
 import { assertCruxSpaceMutation } from '../../../shared/crux-domain/commands'
-import { workTaskActionSchema, type WorkTaskAction, type WorkTaskActionValue } from '../../../shared/conversation/work-task-action'
+import { workTaskActionSchema, workTaskDraftResultSchema, type WorkTaskAction, type WorkTaskActionValue } from '../../../shared/conversation/work-task-action'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
 import {
-  applyConversationCommand, readConversationThread, readConversationThreadCommand,
+  readConversationThread, readConversationThreadCommand,
 } from '../daemon-client/conversation'
+import { runtimeCall } from '../daemon-client/runtime'
 import { checkedDirectory, directoryIdentity, hash, ownedDirectory, pathKey } from '../private-conversations/files'
 import { readOptional, writeRevision } from '../private-conversations/requirement-files'
 import { withDesktopTeamService } from '../team-desktop'
+import { DesktopTeamError } from '../team-platform/types'
 import { isActiveRun } from './orchestration/CommandPolicy'
 
 const directory = 'conversation-v2-work-task-actions'
@@ -21,25 +23,38 @@ const recordSchema = z.object({
   intentDigest: z.string(),
   workspaceKey: z.string(), actorId: z.string(), projectId: z.string(), connectionId: z.string(), instanceId: z.string(), epoch: z.string(),
   rootIdentity: z.string(), threadId: z.string(), spaceId: z.string(), commandId: z.string().uuid(),
-  generation: z.object({ commandId: z.string().uuid(), messageId: z.string().uuid(), selection: selectionSchema }).strict().nullable(),
+  generation: z.object({ commandId: z.string().uuid(), messageId: z.string().uuid(), selection: selectionSchema,
+    isolated: z.literal(true).optional() }).strict().nullable(),
   candidate: z.object({ title: z.string().max(300), description: z.string().max(32_000), revision: z.string() }).strict().nullable(),
+  confirmedCandidateRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  /** Frozen together with the confirmed text; retries must keep this exact target. */
+  confirmedSpaceId: z.string().min(1).max(200).optional(),
+  competingLink: z.literal(true).optional(),
   teamCommand: cruxRemoteCommandSchema.nullable(), failure: z.string().nullable(),
 }).strict()
 type Record = z.infer<typeof recordSchema>
 
-const summarize = [
-  '根据当前私有对话草拟一张任务。第一行使用「# 标题」，之后给出简明的任务正文。',
-  '写明要做什么、已有成果和后续工作。仅引用本对话有依据的结论。不要包含凭据、私人材料、或不必要的原文引用。',
-  '只输出候选文字。用户随后决定是否向选定团队分享它。',
-].join('\n')
 const canonical = taskInputCanonical
 const identical = (left: unknown, right: unknown): boolean => canonical(left) === canonical(right)
 
-function readLink(packet: CruxRemoteSnapshot, record: Record): WorkTaskActionValue | null {
-  const task = packet.snapshot.tasks.find(item => item.spaceId === record.spaceId &&
-    item.conversations?.some(link => link.id === record.threadId && link.actorId === record.actorId))
-  return task ? { state: 'bound', taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt } : null
+function candidateOf(title: string, description: string): NonNullable<Record['candidate']> {
+  const text = { title, description }
+  return { ...text, revision: hash(canonical(text)) }
 }
+
+const linkedTask = (packet: CruxRemoteSnapshot, record: Record) => packet.snapshot.tasks.find(task =>
+  task.conversations?.some(link => link.id === record.threadId && link.actorId === record.actorId))
+
+function readLink(packet: CruxRemoteSnapshot, record: Record, checkPublishedText = false): WorkTaskActionValue | null {
+  const task = linkedTask(packet, record)
+  if (!task || task.spaceId !== (record.confirmedSpaceId ?? record.spaceId)) return null
+  if (checkPublishedText && record.action === 'generate' &&
+    (!record.candidate || task.title !== record.candidate.title || task.description !== record.candidate.description)) return null
+  return { state: 'bound', taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }
+}
+
+const competingPublication = { state: 'conflict', detail: '此对话已有其他操作关联了任务，本次确认稿未发布。', canCheck: false } as const
+const confirmedOffline = { state: 'unknown', detail: '确认稿已保存在本机。连接恢复后可继续发送原稿。', canRetry: true } as const
 
 export class WorkConversationTaskActions {
   private readonly lanes = new Map<string, Promise<unknown>>()
@@ -93,6 +108,27 @@ export class WorkConversationTaskActions {
       writeRevision(this.profile, `${directory}/${name}`, bytes, revision, assertCurrent)
       revision = hash(bytes)
     }
+    const saveCandidate = (active: Record, final: string): WorkTaskActionValue => {
+      const parsed = /^#[\t ]+([^\r\n]+)\r?\n+([\s\S]+)$/u.exec(final)
+      const title = parsed?.[1]?.trim(), description = parsed?.[2]?.trim()
+      if (!title || title.length > 300 || !description || description.length > 32_000) {
+        return { state: 'failed', detail: '任务草稿缺少完整的标题或正文。' }
+      }
+      active.candidate = candidateOf(title, description)
+      save(active)
+      return { state: 'candidate', title, description, candidateRevision: active.candidate.revision }
+    }
+    const isolatedDraft = async (active: Record, start: boolean): Promise<WorkTaskActionValue> => {
+      const generation = active.generation
+      if (!generation?.isolated) return { state: 'unknown', detail: '未取得原任务草稿的身份。' }
+      const request = { threadId: active.threadId, commandId: generation.commandId }
+      const result = workTaskDraftResultSchema.parse(start
+        ? await runtimeCall(root, 'runtime.conversationWorkTaskDraftStart', { ...request, messageId: generation.messageId }, generation.commandId, current)
+        : await runtimeCall(root, 'runtime.conversationWorkTaskDraftRead', request, undefined, current))
+      assertCurrent()
+      if (result.state === 'completed') return saveCandidate(active, result.text)
+      return result.state === 'unknown' ? { ...result, canRetry: true } : result
+    }
     const validatePacket = (packet: CruxRemoteSnapshot): void => {
       assertCurrent()
       if (packet.actor.id !== owner.actorId || packet.projectId !== owner.projectId || packet.instanceId !== owner.instanceId
@@ -114,6 +150,7 @@ export class WorkConversationTaskActions {
     if (input.action === 'generate' || input.action === 'bind') {
       const intentDigest = hash(canonical(input))
       if (record && intentDigest !== record.intentDigest) throw Error('同一命令不能更改任务或共享范围。')
+      if (record?.teamCommand) return this.publish(record, update, validatePacket, current, false)
       const packet = await update()
       if (input.action === 'bind' && !record && input.expectedAuthorizationRevision !== undefined
         && packet.authorizationRevision !== input.expectedAuthorizationRevision) throw Error('团队授权已变化，请重新选择任务。')
@@ -121,7 +158,10 @@ export class WorkConversationTaskActions {
       const linked = packet.snapshot.tasks.find(task => task.conversations?.some(link => link.id === input.threadId && link.actorId === owner.actorId))
       if (linked && (linked.spaceId !== input.spaceId || input.action === 'bind' &&
         (linked.id !== input.taskId || linked.createdAt !== input.taskCreatedAt))) throw Error('原 Work 线程已关联另一张任务。')
-      if (linked) return { state: 'bound', taskId: linked.id, spaceId: linked.spaceId, taskCreatedAt: linked.createdAt }
+      if (linked) {
+        if (input.action === 'bind' || !record) return { state: 'bound', taskId: linked.id, spaceId: linked.spaceId, taskCreatedAt: linked.createdAt }
+        if (!record.teamCommand) return competingPublication
+      }
       if (!record) {
         record = { ...owner, action: input.action, intentDigest, threadId: input.threadId, spaceId: input.spaceId, commandId: input.commandId,
           generation: null, candidate: null, teamCommand: null, failure: null }
@@ -135,40 +175,67 @@ export class WorkConversationTaskActions {
             throw Error('请等待原对话当前操作结束后再整理任务。')
           }
           const { instanceId, model, options } = thread.thread.modelSelection
-          record.generation = { commandId: randomUUID(), messageId: randomUUID(), selection: { instanceId, model, ...(options?.length && { options: [...options] }) } }
+          record.generation = { commandId: randomUUID(), messageId: randomUUID(), isolated: true,
+            selection: { instanceId, model, ...(options?.length && { options: [...options] }) } }
         }
         save(record)
         if (record.generation) {
           assertCurrent()
-          const generation = record.generation
-          const sent = await applyConversationCommand(root, { command: { type: 'message.dispatch', threadId: input.threadId,
-            commandId: generation.commandId, messageId: generation.messageId, text: summarize, ...generation.selection } }, current)
-          if (!sent.ok && 'outcome' in sent && sent.outcome === 'not-admitted') { record.failure = sent.error; save(record) }
-          return sent.ok ? { state: 'working', detail: '正在整理任务草稿。' }
-            : { state: record.failure ? 'failed' : 'unknown', detail: sent.error }
+          return isolatedDraft(record, true)
         }
         return this.publish(record, update, validatePacket, current, true)
       }
     }
     if (!record) return { state: 'idle', detail: '还没有原任务操作。' }
+    if (record.competingLink) return competingPublication
     if (record.failure) return { state: 'failed', detail: record.failure }
-    if (input.action === 'publish') {
-      if (!record.candidate || record.candidate.revision !== input.candidateRevision) throw Error('请核对并确认原候选正文。')
-      if (!record.teamCommand) {
-        const packet = await update()
-        findSpace(packet, record.spaceId)
-        const linked = readLink(packet, record)
-        if (linked) return linked
-        record.teamCommand = this.teamCommand(packet, input.commandId, 'createTask', { spaceId: record.spaceId, creatorId: owner.actorId,
-          title: record.candidate.title, description: record.candidate.description, lightweightSource: 'conversation',
-          bindConversation: { id: record.threadId, title: record.candidate.title } })
-        save(record)
-        return this.publish(record, update, validatePacket, current, true)
+    if (input.action === 'publish' || input.action === 'retry' && !record.teamCommand && record.confirmedCandidateRevision) {
+      const candidate = record.candidate
+      if (record.action !== 'generate' || !candidate) throw Error('请核对并确认原候选正文。')
+      const edited = input.action === 'publish' ? input.candidate : undefined
+      const targetSpaceId = input.action === 'publish' ? input.targetSpaceId ?? record.spaceId : record.confirmedSpaceId ?? record.spaceId
+      const supplied = edited ? candidateOf(edited.title, edited.description) : candidate
+      const frozen = record.teamCommand || record.confirmedCandidateRevision
+      if (frozen) {
+        const frozenSpace = record.confirmedSpaceId ?? record.spaceId
+        if (supplied.revision !== candidate.revision || targetSpaceId !== frozenSpace
+          || input.action === 'publish' && !edited && input.candidateRevision !== candidate.revision) {
+          return { state: 'conflict', detail: '标题、正文及目标空间已确认，请核对原结果。', canCheck: true }
+        }
+        if (record.teamCommand) return this.publish(record, update, validatePacket, current, false)
+        if (record.confirmedCandidateRevision !== candidate.revision) throw Error('原确认正文的修订不一致。')
+      } else if (input.action !== 'publish' || candidate.revision !== input.candidateRevision) {
+        return { state: 'conflict', detail: '候选正文已在别处更新，请比较当前内容。', canCheck: true }
       }
+      const confirmed = { ...record, candidate: supplied, confirmedCandidateRevision: supplied.revision, confirmedSpaceId: targetSpaceId }
+      let packet: CruxRemoteSnapshot
+      try { packet = await update() }
+      catch (error) {
+        if (error instanceof DesktopTeamError && ['NETWORK_UNAVAILABLE', 'SERVICE_UNAVAILABLE', 'SERVICE_CLOSED'].includes(error.code)) {
+          if (!frozen) save(confirmed)
+          return confirmedOffline
+        }
+        throw error
+      }
+      findSpace(packet, targetSpaceId)
+      if (linkedTask(packet, record)) {
+        record.competingLink = true
+        save(record)
+        return competingPublication
+      }
+      confirmed.teamCommand = this.teamCommand(packet, input.commandId, 'createTask', { spaceId: targetSpaceId, creatorId: owner.actorId,
+        title: supplied.title, description: supplied.description, lightweightSource: 'conversation',
+        bindConversation: { id: record.threadId, title: supplied.title } })
+      save(confirmed)
+      return this.publish(confirmed, update, validatePacket, current, true)
     }
     if (record.teamCommand) return this.publish(record, update, validatePacket, current, input.action === 'retry')
+    if (record.confirmedCandidateRevision) {
+      return confirmedOffline
+    }
     if (record.candidate) return { state: 'candidate', candidateRevision: record.candidate.revision, title: record.candidate.title, description: record.candidate.description }
     if (!record.generation) return { state: 'unknown', detail: '未取得原转换记录。' }
+    if (record.generation.isolated) return isolatedDraft(record, input.action === 'retry')
     const receipt = await readConversationThreadCommand(root, { threadId: input.threadId, commandId: record.generation.commandId }, current)
     if (!receipt.ok || !receipt.receipt || receipt.receipt.dispatch === 'pending-reconciliation') return { state: 'unknown', detail: '原转换回合需要核对。' }
     if (['failed', 'cancelled'].includes(receipt.receipt.dispatch)) return { state: 'failed', detail: receipt.receipt.detail ?? '原转换回合未完成。' }
@@ -184,14 +251,7 @@ export class WorkConversationTaskActions {
     if (!run?.engineAcceptedAt || run.status !== 'completed' || run.outcomeUnknown || !final) {
       return { state: 'unknown', detail: '原转换结果或送达证据尚不完整。' }
     }
-    const parsed = /^#\s+([^\r\n]+)\r?\n+([\s\S]+)$/u.exec(final)
-    if (!parsed || parsed[1].trim().length > 300 || !parsed[2].trim() || parsed[2].trim().length > 32_000) {
-      return { state: 'failed', detail: '模型未返回完整的任务标题和正文。' }
-    }
-    const candidate = { title: parsed[1].trim(), description: parsed[2].trim() }
-    record.candidate = { ...candidate, revision: hash(canonical(candidate)) }
-    save(record)
-    return { state: 'candidate', ...candidate, candidateRevision: record.candidate.revision }
+    return saveCandidate(record, final)
   }
 
   private teamCommand(packet: CruxRemoteSnapshot, commandId: string, operation: 'updateTask' | 'createTask', input: unknown) {
@@ -207,14 +267,26 @@ export class WorkConversationTaskActions {
     if (original) {
       validate(original)
       if (original.revision !== command.expectedRevision + 1) throw Error('原任务回执版本不一致。')
-      const bound = readLink(original, record)
+      const bound = readLink(original, record, true)
       if (!bound) throw Error('回执缺少原线程关联。')
       const fresh = await update()
       if (!identical(readLink(fresh, record), bound)) throw Error('原任务关联已不可读或已变化。')
       return bound
     }
-    if (!send) return { state: 'unknown', detail: '尚未收到原团队命令回执。', canRetry: true }
     const packet = await update()
+    // A command can commit between receipt lookup and snapshot. Recheck the
+    // receipt if the snapshot now shows a binding before attributing it.
+    if (record.action === 'generate' && linkedTask(packet, record)) {
+      const late = await withDesktopTeamService(team => team.cruxReceipt(record.connectionId, command.commandId, record.instanceId))
+      if (!late) return competingPublication
+      validate(late)
+      const bound = readLink(late, record, true)
+      if (late.revision !== command.expectedRevision + 1 || !bound || !identical(readLink(packet, record), bound)) {
+        throw Error('原任务回执和当前关联不一致。')
+      }
+      return bound
+    }
+    if (!send) return { state: 'unknown', detail: '尚未收到原团队命令回执。', canRetry: true }
     if (packet.revision !== command.expectedRevision || packet.authorizationRevision !== command.expectedAuthorizationRevision) {
       return { state: 'unknown', detail: '原命令的工作区版本已变化，请继续核对原回执。' }
     }
@@ -226,7 +298,7 @@ export class WorkConversationTaskActions {
           epoch: packet.epoch, revision: packet.revision, authorizationRevision: packet.authorizationRevision })
       })
       validate(result.result)
-      const bound = readLink(result.result, record)
+      const bound = readLink(result.result, record, true)
       if (!bound) throw Error('原命令回执缺少能核对的任务关联。')
       return bound
     } catch (error) {

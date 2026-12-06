@@ -1,5 +1,5 @@
 import { useRef, useState, type JSX } from 'react'
-import { Columns2, Compass, FolderKanban, Gauge, Link2, Paperclip, Plus } from 'lucide-react'
+import { Columns2, Compass, FolderKanban, Gauge, Link2, Paperclip, Plus, SlidersHorizontal } from 'lucide-react'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
 import { ComposerMultiModelView, type ComposerMultiModelConfig } from './ComposerMultiModelPicker'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
@@ -12,7 +12,7 @@ export interface ComposerTaskSection {
   readonly onView?: () => void
   readonly actions?: readonly {
     readonly label: string
-    readonly icon: 'link' | 'create'
+    readonly icon: 'link' | 'create' | 'preferences'
     readonly onSelect: () => void
     readonly description?: string
     readonly disabledReason?: string
@@ -196,6 +196,7 @@ export function ComposerAddMenu({
                       key={action.label}
                       icon={action.icon === 'link'
                         ? <Link2 size={14} aria-hidden="true" />
+                        : action.icon === 'preferences' ? <SlidersHorizontal size={14} aria-hidden="true" />
                         : <FolderKanban size={14} aria-hidden="true" />}
                       description={action.disabledReason ?? taskSection.disabledReason ?? action.description ?? taskSection.description}
                       disabled={Boolean(action.disabledReason) || Boolean(taskSection.disabledReason)}

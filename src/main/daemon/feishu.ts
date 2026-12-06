@@ -7,6 +7,7 @@ import type { FeishuMessage, createFeishuVendor } from '../services/integrations
 import { hasFeishuDocReadScope } from '../services/integrations/feishu-workspace/vendor-auth'
 import { IntegrationError } from '../services/integrations/types'
 import { feishuMemberCodeSchema } from '../../shared/feishu-member'
+import type { ChannelGatewayPort, FlushedGroupBurst } from './bot-domain/channel-gateway'
 
 type Vendor = ReturnType<typeof createFeishuVendor>
 type FeishuMessageIdentity = { tenantKey: string; appId: string; senderOpenId: string }
@@ -41,6 +42,7 @@ interface FeishuOptions {
   linkMember(input: FeishuAdmission & { code: string }, signal: AbortSignal): Promise<boolean>
   recover(input: Pick<FeishuMessageWork, 'workspace' | 'spaceId' | 'scopeKey' | 'identity' | 'commandId' | 'assertCurrent'>, signal: AbortSignal): Promise<{ text: string; outcome: 'completed' | 'clarify' | 'denied' | 'unknown' }>
   run(input: FeishuMessageWork, signal: AbortSignal): Promise<{ text: string; outcome: 'completed' | 'clarify' | 'denied' | 'unknown' }>
+  botGateway?: ChannelGatewayPort
 }
 
 type Attempt = {
@@ -187,7 +189,7 @@ export function installFeishu(options: FeishuOptions) {
     })
   }
 
-  async function runMessage(row: StoredFeishuConnection, message: FeishuMessage, key: string, signal: AbortSignal): Promise<void> {
+  async function runMessage(row: StoredFeishuConnection, message: FeishuMessage, key: string, signal: AbortSignal, burst?: FlushedGroupBurst): Promise<void> {
     const { spaceId, scopeKey, agentId, providerId, modelId } = row.view
     if (!spaceId || !scopeKey) throw new DaemonError('E_DENIED', '飞书连接缺少原空间身份。')
     const assertCurrent = () => { signal.throwIfAborted(); assertOriginal(row) }
@@ -211,6 +213,37 @@ export function installFeishu(options: FeishuOptions) {
       }
       assertCurrent()
       setReceipt(key, { bindingId })
+      const commandId = burst?.commandId ?? stableId(key, 'effect')
+      if (burst && options.botGateway) {
+        const prior = options.botGateway.findTriageReceipt(commandId)
+        if (prior?.phase === 'completed') {
+          setReceipt(key, { phase: 'completed' })
+          return
+        }
+        if (prior?.phase === 'unknown') {
+          const recovered = await options.recover({
+            workspace: assertOriginal(row),
+            scopeKey,
+            spaceId,
+            identity: { ...identity, bindingId },
+            commandId,
+            assertCurrent,
+          }, signal)
+          options.botGateway.completeTriageReceipt(commandId, {
+            status: recovered.outcome === 'unknown' ? 'unknown' : recovered.outcome === 'denied' ? 'denied' : 'completed',
+            detail: recovered.text,
+          })
+          setReceipt(key, { phase: recovered.outcome === 'unknown' ? 'unknown' : recovered.outcome === 'denied' ? 'failed' : 'completed' })
+          if (recovered.text.trim()) await reply(recovered.text)
+          return
+        }
+        options.botGateway.recordTriageDispatch(commandId, {
+          channel: 'feishu',
+          connectionId: row.view.id,
+          chatId: message.chatId,
+          messageId: message.messageId,
+        })
+      }
       const history = await vendor.history(credentials(row), message, signal).catch(() => [])
       assertCurrent()
       let remaining = Math.max(0, 16000 - message.text.length)
@@ -228,13 +261,22 @@ export function installFeishu(options: FeishuOptions) {
         workspace: assertOriginal(row), scopeKey, spaceId, agentId, providerId: providerId ?? undefined, modelId: modelId ?? undefined,
         identity: { ...identity, bindingId }, runtimeId: row.view.runtimeId,
         source: { chatId: message.chatId, messageId: message.messageId, threadId: message.threadId },
-        text: message.text.slice(0, 16000), context, commandId: stableId(key, 'effect'), assertCurrent
+        text: message.text.slice(0, 16000), context, commandId, assertCurrent
       }, signal)
+      if (burst && options.botGateway) {
+        options.botGateway.completeTriageReceipt(commandId, {
+          status: result.outcome === 'unknown' ? 'unknown' : result.outcome === 'denied' ? 'denied' : 'completed',
+          detail: result.text,
+        })
+      }
       setReceipt(key, { phase: result.outcome === 'unknown' ? 'unknown' : result.outcome === 'denied' ? 'failed' : 'completed' })
       assertCurrent()
       if (result.text.trim() && await options.authorize(admission, signal) === bindingId) await reply(result.text)
     } catch {
       const receipt = store.read().receipts[key]
+      if (burst && options.botGateway) {
+        options.botGateway.markTriageUnknown(burst.commandId, '飞书群消息建单中断或回执未知')
+      }
       if (receipt?.phase === 'accepted') setReceipt(key, { phase: 'unknown' })
       if (receipt?.reply === 'dispatching') setReceipt(key, { reply: 'unknown' })
     }
@@ -251,11 +293,59 @@ export function installFeishu(options: FeishuOptions) {
     }
   }
 
+  async function runOwnerDmMessage(row: StoredFeishuConnection, message: FeishuMessage, key: string, signal: AbortSignal): Promise<void> {
+    const gateway = options.botGateway
+    const { spaceId, scopeKey } = row.view
+    if (!gateway || !spaceId || !scopeKey) return
+    const assertCurrent = () => { signal.throwIfAborted(); assertOriginal(row) }
+    try {
+      assertCurrent()
+      const identity = { tenantKey: message.tenantKey, appId: row.view.appId, senderOpenId: message.senderOpenId }
+      const admission = { workspace: assertOriginal(row), scopeKey, spaceId, identity, assertCurrent }
+      const bindingId = await options.authorize(admission, signal)
+      if (bindingId) setReceipt(key, { bindingId })
+      const dmResult = await gateway.handleOwnerDmWithPreflight({
+        channel: 'feishu',
+        connectionId: row.view.id,
+        senderId: message.senderOpenId,
+        isVerifiedOwnerBinding: Boolean(bindingId),
+        queryText: message.text,
+        messageId: message.messageId,
+      })
+      setReceipt(key, { phase: dmResult.allowed ? 'completed' : 'failed', reply: 'dispatching' })
+      assertCurrent()
+      await vendor.reply(credentials(row), message.messageId, dmResult.replyText.slice(0, 4000), stableId(key, 'owner-dm-reply'), signal)
+      setReceipt(key, { reply: 'sent' })
+    } catch {
+      const receipt = store.read().receipts[key]
+      if (receipt?.phase === 'accepted') setReceipt(key, { phase: 'unknown' })
+      if (receipt?.reply === 'dispatching') setReceipt(key, { reply: 'unknown' })
+    }
+  }
+
   async function receive(row: StoredFeishuConnection, message: FeishuMessage): Promise<void> {
     if (closed || probing || row.view.kind === 'organization') return
+    if (message.senderIsBot || (row.botOpenId && message.senderOpenId === row.botOpenId)) {
+      options.botGateway?.recordBotLoopDrop('feishu', row.view.id)
+      return
+    }
+    const threadKey = message.threadId || message.rootId || message.parentId || message.chatId
+    const isFollowUpBurst = Boolean(
+      message.isGroup &&
+      options.botGateway &&
+      row.view.allowedChatIds.includes(message.chatId) &&
+      options.botGateway.hasActiveBurst({
+        channel: 'feishu',
+        connectionId: row.view.id,
+        chatId: message.chatId,
+        threadKey,
+        senderId: message.senderOpenId,
+      }),
+    )
+    const isOwnerQueryDm = !message.isGroup && row.view.kind !== 'agent' && !bindingCode(message.text) && Boolean(options.botGateway)
     if (message.isGroup) {
-      if (!row.botOpenId || !row.view.allowedChatIds.includes(message.chatId) || !message.mentionedOpenIds.includes(row.botOpenId) || includesBindingCode(message.text)) return
-    } else if (row.view.kind !== 'agent' && !bindingCode(message.text)) return
+      if (!row.botOpenId || !row.view.allowedChatIds.includes(message.chatId) || (!message.mentionedOpenIds.includes(row.botOpenId) && !isFollowUpBurst) || includesBindingCode(message.text)) return
+    } else if (row.view.kind !== 'agent' && !bindingCode(message.text) && !isOwnerQueryDm) return
     const grant = assertOriginal(row)
     const now = Date.now()
     if (!Number.isFinite(message.at) || message.at < now - LIFETIME_MS || message.at > now + 5 * 60 * 1000) return
@@ -268,9 +358,66 @@ export function installFeishu(options: FeishuOptions) {
       state.receipts[key] = { at: now, connectionId: row.view.id, commandId: stableId(key, 'effect'), sourceMessageId: message.messageId,
         tenantKey: message.tenantKey, chatId: message.chatId, senderOpenId: message.senderOpenId, phase: 'accepted', reply: 'none' }
     })
+
+    if (message.isGroup && options.botGateway) {
+      const intake = options.botGateway.intakeGroupBurst({
+        channel: 'feishu',
+        connectionId: row.view.id,
+        connectionKind: row.view.kind,
+        chatId: message.chatId,
+        threadKey,
+        messageId: message.messageId,
+        senderId: message.senderOpenId,
+        senderIsBot: message.senderIsBot,
+        botOwnId: row.botOpenId,
+        isGroup: true,
+        isMentionedBot: Boolean(row.botOpenId && message.mentionedOpenIds.includes(row.botOpenId)),
+        text: message.text,
+        atMs: message.at,
+        onReactEyes: () => vendor.react(credentials(row), message.messageId, 'EYES').catch(() => undefined),
+        onFlush: async (burst) => {
+          if (closed) return
+          if (burst.blockedPii) {
+            setReceipt(key, { phase: 'failed' })
+            if (burst.blockNotice) {
+              await vendor.reply(credentials(row), burst.primaryMessageId, burst.blockNotice.slice(0, 4000), stableId(key, 'pii-block')).catch(() => undefined)
+            }
+            return
+          }
+          const controller = new AbortController()
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
+          const promise = Promise.resolve().then(() => runMessage(
+            row,
+            { ...message, messageId: burst.primaryMessageId, text: burst.fencedPrompt },
+            key,
+            signal,
+            burst,
+          )).catch(() => undefined).finally(() => active.delete(key))
+          active.set(key, { root: grant?.root ?? null, controller, promise })
+          await promise
+        },
+      })
+      if (intake.reason === 'mute_updated') {
+        setReceipt(key, { phase: 'completed' })
+        if (intake.replyNotice) {
+          void vendor.reply(credentials(row), message.messageId, intake.replyNotice.slice(0, 4000), stableId(key, 'notice')).catch(() => undefined)
+        }
+      } else if (!intake.accepted) {
+        setReceipt(key, { phase: 'failed' })
+        if (intake.replyNotice) {
+          void vendor.reply(credentials(row), message.messageId, intake.replyNotice.slice(0, 4000), stableId(key, 'notice')).catch(() => undefined)
+        }
+      } else if (intake.mergedIntoExisting) {
+        setReceipt(key, { phase: 'completed' })
+      }
+      return
+    }
+
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
-    const promise = Promise.resolve().then(() => runMessage(row, message, key, signal)).catch(() => undefined).finally(() => active.delete(key))
+    const promise = Promise.resolve().then(() =>
+      isOwnerQueryDm ? runOwnerDmMessage(row, message, key, signal) : runMessage(row, message, key, signal),
+    ).catch(() => undefined).finally(() => active.delete(key))
     active.set(key, { root: grant?.root ?? null, controller, promise })
   }
 
@@ -320,6 +467,20 @@ export function installFeishu(options: FeishuOptions) {
           : '还无法验证机器人，请核对飞书应用的发布、管理员审批和机器人能力。'
       }
     }))
+    if (options.botGateway) {
+      for (const row of state.connections) {
+        if (row.view.kind === 'organization') continue
+        options.botGateway.registerChannelConnection({
+          channel: 'feishu',
+          connectionId: row.view.id,
+          label: row.view.name || row.view.appId,
+          enabled: row.view.enabled,
+          connected: workers.get(row.view.id)?.state === 'connected',
+          mode: row.view.kind === 'agent' ? 'agent_dm' : 'group_duty',
+          allowedGroupCount: row.view.allowedChatIds.length,
+        })
+      }
+    }
   }
 
   function publicAttempt(input: { expectedRoot: string | null; attemptId: string; selectedScopeKey?: string }, account: boolean): Attempt {
@@ -738,6 +899,66 @@ export function installFeishu(options: FeishuOptions) {
 
   return {
     actions, poll,
+    async sendOwnerNotification(
+      input: { id: string; title: string; body: string },
+      signal?: AbortSignal,
+    ): Promise<{ sent: boolean; reason?: string }> {
+      if (closed) return { sent: false, reason: 'closed' }
+      options.assertOwner()
+      const state = store.read()
+      const enabledRows = state.connections.filter(
+        row => row.view.enabled && Boolean(row.view.appId) && Boolean(row.secret),
+      )
+      if (enabledRows.length === 0) {
+        return { sent: false, reason: 'no_enabled_feishu_connection' }
+      }
+
+      let targetRow: StoredFeishuConnection | undefined
+      let targetOpenId: string | undefined
+
+      const verifiedReceipts = Object.values(state.receipts)
+        .filter(item => Boolean(item.bindingId && item.senderOpenId))
+        .sort((left, right) => right.at - left.at)
+      for (const receipt of verifiedReceipts) {
+        const matched = enabledRows.find(
+          row => row.view.id === receipt.connectionId && row.view.kind !== 'organization',
+        )
+        if (matched && receipt.senderOpenId) {
+          targetRow = matched
+          targetOpenId = receipt.senderOpenId
+          break
+        }
+      }
+
+      if (!targetRow && state.account?.openId) {
+        const acct = state.account
+        targetRow =
+          enabledRows.find(row => row.view.appId === acct.appId && row.view.kind !== 'organization') ??
+          enabledRows.find(row => row.view.appId === acct.appId)
+        targetOpenId = targetRow ? acct.openId : undefined
+      }
+
+      if (!targetRow || !targetOpenId) {
+        return { sent: false, reason: 'no_verified_owner_channel' }
+      }
+
+      const text = `【Crux 小助手】${input.title}\n${input.body}`.trim().slice(0, 2000)
+      try {
+        await vendor.sendDirectText(
+          credentials(targetRow),
+          targetOpenId,
+          text,
+          stableId(input.id, 'bot-external-notify'),
+          signal,
+        )
+        return { sent: true }
+      } catch (error) {
+        return {
+          sent: false,
+          reason: error instanceof Error ? error.message : 'send_failed',
+        }
+      }
+    },
     async getDocumentReadContext(signal?: AbortSignal) {
       if (closed) return null
       const state = store.read()
@@ -768,6 +989,9 @@ export function installFeishu(options: FeishuOptions) {
     },
     async shutdown() {
       closed = true
+      if (options.botGateway) {
+        for (const id of workers.keys()) options.botGateway.unregisterConnection('feishu', id)
+      }
       for (const attempt of attempts.values()) cancel(attempt)
       for (const id of workers.keys()) stopWorker(id)
       for (const item of active.values()) item.controller.abort()

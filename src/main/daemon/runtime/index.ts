@@ -18,6 +18,7 @@ import { canonicalDirectory } from '../../services/acp/metadata'
 import { createRuntimeKnowledge } from './knowledge'
 import { CruxTaskProgressRuntime } from '../../services/crux/task-progress-runtime'
 import { installWorkcopyUse, resolveWorkcopy } from '../../services/workcopy-use'
+import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
 import { workcopyUseResultSchema, isBoundedWorkcopyCleanup } from '../../../shared/workcopy-use'
 import type { WorkcopyOwner } from '../../../shared/workcopy-use'
 import { prepareAcpRecovery } from '../../services/workcopy-use/acp-recovery'
@@ -34,6 +35,7 @@ import { isBoundedNativeTaskControl } from '../../../shared/native-task-executio
 import { NativeTaskProgressSender, type TaskReadRecovery } from '../../services/crux/task-progress-sender'
 import { DesktopTeamError, teamTransportFailureSchema } from '../../services/team-platform/types'
 import { writeExclusiveAtomic } from '../files'
+import type { BotConversationPort } from '../bot-domain/adopted-thread-driver'
 import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
 import { assertNativePreparationAvailable, countOwnedWorkflowApplications, hasWorkflowApplications, setWorkflowAdmissionClosed, shutdownWorkflowApplications } from '../../services/workflow-desktop'
 import { PI_VERSION } from '../../services/pi/protocol'
@@ -41,7 +43,9 @@ import { AdmissionService, isGlobalRuntimeMethod, type RuntimeDispatchContext } 
 import { ConversationReadService } from './conversation-read'
 import { RuntimeSessionService } from './session-runtime'
 import { LifecycleService, type RuntimeBlocker, type RuntimeStatus } from './lifecycle'
-import { ConversationRuntime } from './conversation'
+import { ConversationRuntime, type PersonalConversationSend } from './conversation'
+import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
+import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences'
 import { createNativeConversationDriverRegistry } from '../../services/conversation/providers/registry'
 import { loadDriverFingerprintKey } from '../../services/conversation/providers/core/catalog'
 import { createPiDriverRegistration } from '../../services/conversation/providers/pi/driver'
@@ -74,6 +78,10 @@ export interface DaemonRuntimePorts {
 export interface DaemonRuntime {
   activity(): DaemonActivity
   assertSessionsIdle(): void
+  botDatabase(): import('node:sqlite').DatabaseSync
+  botWorkcopies(): WorkcopyUseRegistry
+  onThreadDeleted(listener: (threadId: string) => void): () => void
+  botConversationPort(): BotConversationPort
   releaseWorkcopy(root: string, payload: RuntimeWire, commandId: string): Promise<RuntimeWire>
   dispatch<M extends RuntimeMethod>(method: M, payload: RuntimeRequest<M>, context: RuntimeDispatchContext): Promise<RuntimeResult<M>>
   status(): Promise<RuntimeStatus>
@@ -223,6 +231,31 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     assertReadable?(): Promise<void>
     assertCurrent(): void | Promise<void>
     assertSpawnCurrent(): void
+  }
+  const isPersonalWork = (authority: ConversationAuthority): boolean =>
+    authority.binding.kind === 'personal' && pathKey(authority.cwd) === pathKey(join(ports.userData ?? ports.directory, 'conversation-v2-workspace'))
+  function assertWorkTaskSource(authority: ConversationAuthority, text: string, sourceText?: string): void {
+    if (sourceText !== undefined && (!isPersonalWork(authority) || !text.includes(sourceText))) {
+      throw new DaemonError('E_DENIED', '任务草稿文字必须来自原 Work 消息。')
+    }
+  }
+  function personalSend(source: PersonalPreferenceSend | undefined, authority: ConversationAuthority,
+    commandId: string, kind: 'create' | 'dispatch'): PersonalConversationSend | undefined {
+    if (!source) return
+    const profile = ports.userData ?? ports.directory
+    if (!isPersonalWork(authority)) {
+      throw new DaemonError('E_DENIED', '个人习惯只用于原 Work 对话。')
+    }
+    const preferences = new PersonalPreferences(profile, async () => source.scope)
+    return {
+      commandId,
+      async load() {
+        if (!isPersonalPreferenceConnectionSelected(profile, source.connectionId)) return null
+        const available = await preferences.enabledForInjection()
+        return isPersonalPreferenceConnectionSelected(profile, source.connectionId) ? available : null
+      },
+      record: applied => preferences.recordUsage(source.scope, commandId, kind, applied),
+    }
   }
   async function conversationAuthority(context: RuntimeDispatchContext, raw: unknown, method: RuntimeBodyMethod): Promise<ScopedConversationAuthority> {
     const { workspace, native } = context
@@ -481,19 +514,31 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       return conversation.describeDriver(root, authority.projectId, instanceId, authority.assertSpawnCurrent, authority.binding.kind === 'task')
     }
     if (method === 'runtime.conversationCreate') {
-      const { role, ...input } = runtimeBodies[method].parse(raw)
+      const { role, personalPreferences, ...input } = runtimeBodies[method].parse(raw)
       if (context.commandId !== input.commandId) throw new DaemonError('E_DENIED', 'The conversation command ID does not match its admitted dispatch.')
       const authority = await scopedConversation()
       if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可发送消息。')
+      assertWorkTaskSource(authority, input.text, input.workTaskSourceText)
       if (role && (authority.binding.kind !== 'personal' ||
           pathKey(authority.cwd) === pathKey(join(ports.userData ?? ports.directory, 'conversation-v2-workspace')))) {
         throw new DaemonError('E_DENIED', '项目角色只能从当前工程开始对话。')
       }
       return conversation.createThread({ ...input, ...authority, knowledgePageId: input.knowledgePageId,
         ...(role && { role: { selection: role, readInstructions: () => readProjectRoleInstructions(authority.cwd, role) } }),
+        personalPreference: personalSend(personalPreferences, authority, input.commandId, 'create'),
         assertCurrent: authority.assertSpawnCurrent,
         assertAuthorityCurrent: authority.assertCurrent,
       })
+    }
+    if (method === 'runtime.conversationWorkTaskDraftStart' || method === 'runtime.conversationWorkTaskDraftRead') {
+      const authority = await scopedConversation()
+      if (!isPersonalWork(authority)) {
+        throw new DaemonError('E_DENIED', '任务草稿须从原 Work 对话打开。')
+      }
+      if (method === 'runtime.conversationWorkTaskDraftRead') return conversation.readWorkTaskDraft(runtimeBodies[method].parse(raw), authority)
+      const input = runtimeBodies[method].parse(raw)
+      if (input.commandId !== context.commandId) throw new DaemonError('E_CONFLICT', '请沿原命令整理任务草稿。')
+      return conversation.startWorkTaskDraft(input, authority)
     }
     if (method === 'runtime.conversationList') {
       const filter = runtimeBodies[method].parse(raw)
@@ -528,9 +573,12 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       return conversation.readEvents(input, await scopedConversation())
     }
     if (method === 'runtime.conversationApply') {
-      const { command, knowledgePageId, artifactMcp } = runtimeBodies[method].parse(raw)
+      const { command, knowledgePageId, artifactMcp, personalPreferences } = runtimeBodies[method].parse(raw)
       if (context.commandId !== command.commandId) throw new DaemonError('E_DENIED', 'The conversation command ID does not match its admitted dispatch.', 'not-admitted')
-      return conversation.command(command, { ...await scopedConversation(), knowledgePageId }, artifactMcp)
+      const authority = await scopedConversation()
+      if (command.type === 'message.dispatch') assertWorkTaskSource(authority, command.text, command.workTaskSourceText)
+      return conversation.command(command, { ...authority, knowledgePageId,
+        personalPreference: command.type === 'message.dispatch' ? personalSend(personalPreferences, authority, command.commandId, 'dispatch') : undefined }, artifactMcp)
     }
     if (method === 'runtime.conversationThreadCommand') {
       return conversation.readThreadCommand(runtimeBodies[method].parse(raw), await scopedConversation())
@@ -576,6 +624,10 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
   return {
     status: () => lifecycle.status(),
     blockers: () => lifecycle.blockers(),
+    botDatabase: () => conversation.databaseHandle(),
+    botWorkcopies: () => workcopies,
+    onThreadDeleted: listener => conversation.onThreadDeleted(listener),
+    botConversationPort: () => conversation.botConversationPort(),
     closeAdmission: () => lifecycle.closeAdmission(),
     shutdown: () => lifecycle.shutdown(),
     activity: () => lifecycle.activity(),
@@ -725,6 +777,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
             admission.assertCommand(bodyMethod, context.commandId, input)
             if (mutation) {
               value = method === 'runtime.workcopyUse' || method === 'runtime.conversationCreate' || method === 'runtime.conversationApply' ||
+                method === 'runtime.conversationWorkTaskDraftStart' ||
                 method === 'runtime.taskPlanningLaunch' || method === 'runtime.taskPlanningStop' ||
                 method === 'runtime.conversationAttachmentStage' || method === 'runtime.conversationAttachmentRelease' ? await action() : await commands.run(root, context.commandId as string, method, input, action,
                 preparation?.operation === 'prepare' && preparationAuthority

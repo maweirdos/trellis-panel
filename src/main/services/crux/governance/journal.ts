@@ -4,14 +4,15 @@ import { z } from 'zod'
 import { governanceCommandSchema, governanceReceiptSchema, governanceRecoveryScopeSchema, type GovernanceCommand, type GovernanceRecoveryScope, type GovernanceReceipt } from '../../../../shared/team-governance'
 import { taskInputCommandSchema, taskInputReceiptSchema, type TaskInputCommand, type TaskInputReceipt } from '../../../../shared/team-task-inputs'
 import { teamCommandIdSchema } from '../../../../shared/team-platform'
+import { lessonCommandSchema, lessonReceiptSchema, type LessonCommand, type LessonReceipt } from '../../../../shared/team-lessons'
 import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../daemon/files'
 import { resolveAuthorizedDocumentPath } from '../../documents/paths'
 import { DesktopTeamError } from '../../team-platform/types'
 import { governanceTextDigest, governanceTransportPinSchema, type GovernanceTransportPin } from '../../team-platform/governance-transport'
 
-const rowSchema = z.object({ commandId: teamCommandIdSchema, scope: governanceRecoveryScopeSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive().max(2 * 1024 * 1024), createdAt: z.number().int().nonnegative(), state: z.enum(['pending', 'unknown', 'rejected', 'committed']), error: z.string().max(2000).nullable(), receipt: z.union([governanceReceiptSchema, taskInputReceiptSchema]).nullable() }).strict()
+const rowSchema = z.object({ commandId: teamCommandIdSchema, scope: governanceRecoveryScopeSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive().max(2 * 1024 * 1024), createdAt: z.number().int().nonnegative(), state: z.enum(['pending', 'unknown', 'rejected', 'committed']), error: z.string().max(2000).nullable(), receipt: z.union([governanceReceiptSchema, taskInputReceiptSchema, lessonReceiptSchema]).nullable() }).strict()
 const indexSchema = z.object({ version: z.literal(1), pin: governanceTransportPinSchema, rows: z.array(rowSchema).max(512) }).strict()
-const fileSchema = z.object({ pin: governanceTransportPinSchema, scope: governanceRecoveryScopeSchema, command: z.union([governanceCommandSchema, taskInputCommandSchema]), createdAt: z.number().int().nonnegative() }).strict()
+const fileSchema = z.object({ pin: governanceTransportPinSchema, scope: governanceRecoveryScopeSchema, command: z.union([governanceCommandSchema, taskInputCommandSchema, lessonCommandSchema]), createdAt: z.number().int().nonnegative() }).strict()
 export type GovernanceJournalRow = z.infer<typeof rowSchema>
 export const governanceOwnerKey = (pin: GovernanceTransportPin): string => governanceTextDigest(JSON.stringify(pin))
 const stable = (value: unknown): string => Array.isArray(value) ? '[' + value.map(stable).join(',') + ']' : value !== null && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stable((value as Record<string, unknown>)[key])).join(',') + '}' : JSON.stringify(value)
@@ -41,12 +42,12 @@ export class GovernanceJournal {
     if (Buffer.byteLength(text) > 4 * 1024 * 1024) return unavailable()
     try { writeAtomic(this.path(`${governanceOwnerKey(this.pin)}/journal.json`), text) } catch { return unavailable() }
   }
-  command(row: GovernanceJournalRow): GovernanceCommand | TaskInputCommand {
+  command(row: GovernanceJournalRow): GovernanceCommand | TaskInputCommand | LessonCommand {
     const result = fileSchema.safeParse(this.decode(this.path(`commands/${teamCommandIdSchema.parse(row.commandId)}.json`), 2 * 1024 * 1024 + 16 * 1024))
     if (!result.success || !same(result.data.pin, this.pin) || !same(result.data.scope, row.scope) || result.data.command.commandId !== row.commandId || governanceTextDigest(JSON.stringify(result.data.command)) !== row.digest || Buffer.byteLength(JSON.stringify(result.data.command)) !== row.bytes) return unavailable()
-    return row.scope.lane === 'inputs' ? taskInputCommandSchema.parse(result.data.command) : governanceCommandSchema.parse(result.data.command)
+    return row.scope.lane === 'inputs' ? taskInputCommandSchema.parse(result.data.command) : row.scope.lane === 'lessons' ? lessonCommandSchema.parse(result.data.command) : governanceCommandSchema.parse(result.data.command)
   }
-  admit(scope: GovernanceRecoveryScope, command: GovernanceCommand | TaskInputCommand): { row: GovernanceJournalRow; existing: boolean } {
+  admit(scope: GovernanceRecoveryScope, command: GovernanceCommand | TaskInputCommand | LessonCommand): { row: GovernanceJournalRow; existing: boolean } {
     const index = this.read(), digest = governanceTextDigest(JSON.stringify(command))
     const prior = index.rows.find(row => row.commandId === command.commandId)
     if (prior) {
@@ -83,5 +84,5 @@ export class GovernanceJournal {
     if ((found.state === 'committed') !== (found.receipt !== null)) return unavailable()
     this.save(index)
   }
-  settle(row: GovernanceJournalRow, receipt: GovernanceReceipt | TaskInputReceipt): void { this.update(row, { state: 'committed', receipt, error: null }) }
+  settle(row: GovernanceJournalRow, receipt: GovernanceReceipt | TaskInputReceipt | LessonReceipt): void { this.update(row, { state: 'committed', receipt, error: null }) }
 }

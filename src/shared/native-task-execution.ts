@@ -32,16 +32,35 @@ export const nativeTaskStartSchema = z.object({ operation: z.literal('start'), d
   engine: nativeTaskEngineSchema,
   instruction: z.string().min(1).max(32000), databaseDelivery: databaseDelivery.optional(), outputs: z.array(nativeTaskOutputSelectionSchema).max(16),
   expectedConfigurationDigest: teamDigestSchema.optional(),
+  contextPlan: z.object({ packetDigest: teamDigestSchema, referenceDigest: teamDigestSchema.nullable(), acknowledgeReducedInput: z.literal(true).optional(),
+    ruleVersions: z.array(z.object({ packageId: uuid, versionId: uuid }).strict()).max(64).optional() }).strict().optional(),
+  waitForOutputReview: z.literal(true).optional(),
   sharing: z.object({ task: teamTaskRefSchema, outputIds: z.array(workflowIdSchema).min(1).max(16) }).strict().optional()
 }).strict().refine(value => new Set(value.outputs.map(item => item.outputId)).size === value.outputs.length, 'Duplicate output selection')
 export const nativeTaskSelectedCodeSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('none') }).strict(),
   z.object({ kind: z.literal('selected-files'), outputIds: z.array(workflowIdSchema).min(1).max(16) }).strict(),
   executionCodeSourceSchema.options[2],
   z.object({ kind: z.literal('git-patch'), repositoryId: z.string().min(1).max(300), base: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), outputId: workflowIdSchema }).strict()])
+export const nativeTaskCorrectionSchema = z.object({
+  commandId: uuid,
+  text: z.string().trim().min(1).max(32000),
+  textDigest: teamDigestSchema,
+  state: z.enum(['registered', 'queued', 'dispatching', 'running', 'completed', 'failed', 'cancelled', 'unknown']),
+  runId: z.string().min(1).max(200).nullable(),
+  nativeTurnId: z.string().min(1).max(200).nullable(),
+  engineAccepted: z.boolean(),
+  promptDigest: teamDigestSchema.nullable(),
+  changedFiles: z.array(z.string().min(1).max(4096)).max(64),
+  detail: z.string().max(500).nullable(),
+  registeredAt: z.number().int().nonnegative().safe(),
+  settledAt: z.number().int().nonnegative().safe().nullable(),
+}).strict()
 export const nativeTaskExecutionRequestSchema = z.discriminatedUnion('operation', [nativeTaskStartSchema,
   z.object({ operation: z.literal('report'), dispatchId: uuid, outputIds: z.array(workflowIdSchema).min(1).max(16),
     remainingWork: z.string().max(8192), code: nativeTaskSelectedCodeSchema, finalize: z.boolean().default(false) }).strict(),
   z.object({ operation: z.literal('permission'), dispatchId: uuid, requestId: z.string().min(1).max(200), optionId: z.string().min(1).max(1000) }).strict(),
+  z.object({ operation: z.literal('correct'), dispatchId: uuid, commandId: uuid, text: z.string().trim().min(1).max(32000) }).strict(),
+  z.object({ operation: z.literal('share-outputs'), dispatchId: uuid }).strict(),
   z.object({ operation: z.literal('stop'), dispatchId: uuid }).strict(),
   z.object({ operation: z.literal('reconcile'), dispatchId: uuid, retryOutputs: z.boolean().optional() }).strict(),
   z.object({ operation: z.literal('finish'), dispatchId: uuid, code: nativeTaskSelectedCodeSchema.optional() }).strict()
@@ -66,6 +85,11 @@ export const nativeTaskExecutionResultSchema = z.object({ dispatchId: uuid, prep
   checkpoint: z.object({ versionId: z.string(), digest: teamDigestSchema }).strict().nullable(),
   context: executionContextManifestSchema.nullable(), referenceDelivery: platformReferenceDeliveryReceiptSchema.optional(),
   conversation: z.strictObject({ threadId: z.string().min(1), runId: z.string().min(1) }).optional(),
+  legacyPlatformPromptDigest: teamDigestSchema.optional(),
+  corrections: z.array(nativeTaskCorrectionSchema).max(16).optional(),
+  managedSendEntered: z.literal(true).optional(),
+  awaitingOutputReview: z.literal(true).optional(),
+  outputReview: z.object({ reply: z.string().max(8000), truncated: z.boolean() }).strict().optional(),
   cleanupConfirmed: z.boolean(), pendingCommands: z.array(uuid).max(64),
   /** Fresh runtime projection of private non-send/cleanup evidence, never a client grant. */
   canRetry: z.boolean().optional(),
@@ -81,6 +105,7 @@ export const nativeTaskExecutionResultSchema = z.object({ dispatchId: uuid, prep
 export type NativeTaskStart = z.infer<typeof nativeTaskStartSchema>
 export type NativeTaskExecutionRequest = z.infer<typeof nativeTaskExecutionRequestSchema>
 export type NativeTaskExecutionResult = z.infer<typeof nativeTaskExecutionResultSchema>
+export type NativeTaskCorrection = z.infer<typeof nativeTaskCorrectionSchema>
 /** Reserved controls cannot launch, submit outputs, authorize a directory or select another task. */
 export function isBoundedNativeTaskControl(method: string, wire: unknown): boolean {
   if (method !== 'runtime.taskExecution' || !wire || typeof wire !== 'object' || !('inline' in wire)) return false

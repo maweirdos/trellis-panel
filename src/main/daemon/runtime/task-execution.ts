@@ -10,6 +10,8 @@ import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentit
 import { executionArtifactKindSchema, executionCodeSourceSchema, type ExecutionArtifactRef, type ExecutionCodeSource, type ExecutionDeliveryManifest } from '../../../shared/team-execution-artifacts'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import { executionContextManifestSchema, platformReferenceDeliveryReceiptSchema } from '../../../shared/team-execution-input'
+import { teamRuleDeliverySyncCommandSchema } from '../../../shared/team-rule-delivery-history'
+import { teamDigestSchema } from '../../../shared/team-platform'
 import { replayConversationTextEvents } from '../../../shared/acp-text-blocks'
 import type { NativeTaskBinding } from '../../../shared/native-task-preparation'
 import type { TimelineEvent } from '../../../shared/types'
@@ -24,8 +26,9 @@ import { BUILTINS } from '../../services/acp/setup'
 import { PI_VERSION } from '../../services/pi/protocol'
 import { observeWorkflowAcp } from '../../services/workflow-runtime/acp-events'
 import { prepareExecutionAgentRules } from '../../services/agent-rules'
-import { composePlatformExecutionPrompt, preparePlatformExecutionInput, transitionPlatformDelivery } from '../../services/platform-reference-delivery'
+import { beginPlatformExecutionSend, composePlatformExecutionPrompt, platformReferenceSelections, preparePlatformExecutionInput, transitionPlatformDelivery } from '../../services/platform-reference-delivery'
 import { captureSelectedFile, verifyHandoffSource } from '../../services/crux/task-outputs/handoff-source'
+import { projectSharedRuleDelivery, ruleDeliveryEvidence } from '../../services/crux/task-outputs/rule-delivery'
 import { readTaskSessionIntent } from '../../services/workcopy-use/task-session-intent'
 import { hasAcpJobOwner, isAcpJobOwnerCleaned } from '../../services/workcopy-use/acp-jobs'
 import { DesktopTeamError } from '../../services/team-platform/types'
@@ -35,7 +38,7 @@ import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../../services/workcopy-use/identity'
 import type { WorkspaceAdmission } from '../../services/workflow-admission'
 import type { TaskExecutionTransport } from '../../services/team-platform/task-execution-transport'
-import type { ManagedTaskConversationAuthority, ManagedTaskConversationPort } from './managed-task-conversation'
+import type { ManagedTaskConversationAuthority, ManagedTaskConversationPort, ManagedTaskConversationRun } from './managed-task-conversation'
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
 const MAX_RECORD_BYTES = 4 * 1024 * 1024
@@ -52,6 +55,12 @@ const recordSchema = z.object({ version: z.literal(1), request: nativeTaskStartS
   nativeIntents: z.array(z.object({ commandId: z.string().uuid(), request: nativeTaskExecutionRequestSchema }).strict()).max(128),
   context: executionContextManifestSchema.nullable(),
   managedAssigneeGeneration: z.number().int().positive().safe().optional(),
+  reviewedOutput: z.object({ commandId: z.string().uuid(), runId: z.string().min(1) }).strict().optional(),
+  ruleDeliveryOutbox: z.object({
+    deliveredDigest: teamDigestSchema.optional(),
+    pending: z.object({ command: teamRuleDeliverySyncCommandSchema, digest: teamDigestSchema,
+      attempts: z.number().int().nonnegative(), nextAttemptAt: z.number().int().nonnegative().nullable() }).strict().optional(),
+  }).strict().optional(),
   registration: z.object({ outputIds: z.array(z.string()).min(1).max(16), remainingWork: z.string().max(8192) }).strict().optional(),
   outputSync: nativeTaskOutputSyncSchema.optional(), finishRequested: z.boolean().optional(),
   codeObservation: z.object({ verification: z.literal('device-reported'), observedAt: z.number().int().nonnegative(),
@@ -63,6 +72,8 @@ const recordSchema = z.object({ version: z.literal(1), request: nativeTaskStartS
 type Record = z.infer<typeof recordSchema>
 type Report = z.infer<typeof reportSchema>
 type Candidate = z.infer<typeof candidateSchema>
+type Correction = NonNullable<NativeTaskExecutionResult['corrections']>[number]
+const awaitingCorrection = (entry: Correction): boolean => !['completed', 'failed', 'cancelled'].includes(entry.state)
 type Live = { admission?: WorkspaceAdmission; launch?: acp.PlatformAcpLaunch; start?: Promise<void>; capture?: Promise<void>; stop?: Promise<void>; unobserve?: () => void;
   managedCheck?: Promise<void>; startBoundary?: 'native-session' | 'prompt'; phase?: string }
 export interface NativeTaskExecutionPorts {
@@ -82,6 +93,7 @@ export class NativeTaskExecutions {
   private readonly live = new Map<string, Live>()
   private readonly exitedOrigins = new Set<string>()
   private readonly syncing = new Map<string, Promise<void>>()
+  private readonly syncingRules = new Set<string>()
   private timer?: ReturnType<typeof setTimeout>
   private closed = false
   constructor(private readonly ports: NativeTaskExecutionPorts) {
@@ -135,6 +147,7 @@ export class NativeTaskExecutions {
     const limit = MAX_RECORD_BYTES - (record.stopCommandId ? 0 : STOP_RECORD_HEADROOM_BYTES)
     if (Math.max(Buffer.byteLength(text), projectedBytes) > limit) throw new DaemonError('E_BUSY', 'Native execution metadata exceeds its bound or reserved Stop headroom')
     writeAtomic(this.path(record.request.dispatchId), text)
+    if (this.ruleDeliveryDue(record) !== undefined) this.wake()
   }
   private record(id: string): Record {
     const record = this.records.get(id)
@@ -207,6 +220,7 @@ export class NativeTaskExecutions {
       await this.start(root, request, authority)
     } else {
       const record = this.record(request.dispatchId)
+      if (request.operation === 'correct' && request.commandId !== commandId) throw new DaemonError('E_CONFLICT', '纠偏须使用原命令编号。')
       if (request.operation !== 'reconcile' && request.operation !== 'stop' && commandId) {
         if (record.stopCommandId === commandId) throw new DaemonError('E_CONFLICT', 'Original stop command cannot become another native intent')
         const original = record.nativeIntents.find(item => item.commandId === commandId)
@@ -225,6 +239,11 @@ export class NativeTaskExecutions {
         if (!record.stopCommandId) { this.save({ ...record, stopCommandId: commandId }); record.stopCommandId = commandId }
         await this.stop(record)
       } else if (request.operation === 'reconcile') await this.reconcile(record, request.retryOutputs === true)
+      else if (request.operation === 'correct') await this.correct(record, request)
+      else if (request.operation === 'share-outputs') {
+        if (!commandId) throw new DaemonError('E_INVALID_ARG', '同步成果须使用原命令编号。')
+        await this.shareReviewedOutputs(record, commandId)
+      }
       else if (request.operation === 'permission') {
         if (record.request.engine.conversation) throw new DaemonError('E_UNAVAILABLE', '正式会话请求须从原对话回答。')
         await this.assertUse(record)
@@ -250,6 +269,101 @@ export class NativeTaskExecutions {
       } else await this.report(record, request)
     }
     return this.result(this.record(request.dispatchId))
+  }
+  private async correct(record: Record, request: Extract<NativeTaskExecutionRequest, { operation: 'correct' }>): Promise<void> {
+    const conversation = this.ports.conversation, selected = record.request.engine.conversation, original = record.result.conversation
+    if (!conversation || !selected || !original) throw new DaemonError('E_UNAVAILABLE', '原执行没有可续接的托管会话。')
+    const existing = record.result.corrections?.find(item => item.commandId === request.commandId)
+    const digest = hash(request.text)
+    if (existing) {
+      if (existing.textDigest !== digest) throw new DaemonError('E_CONFLICT', '原纠偏命令不能改成另一段文字。')
+      this.observeCorrection(record, existing, conversation)
+      return
+    }
+    const authority = this.managedAuthority(record)
+    await authority.assertCurrent()
+    const nativeThreadId = record.result.native.backendSessionId
+    if (!record.request.waitForOutputReview || record.reviewedOutput || !record.result.native.promptWritten || !nativeThreadId
+      || !['running', 'idle'].includes(record.result.state)) throw new DaemonError('E_CONFLICT', '原执行当前无法登记纠偏。')
+    this.reconcileCorrections(record)
+    if (record.result.corrections?.some(awaitingCorrection)) throw new DaemonError('E_BUSY', '请先核对上一条纠偏结果。')
+    if ((record.result.corrections?.length ?? 0) >= 16) throw new DaemonError('E_BUSY', '原执行的纠偏记录已满。')
+    const correction: Correction = { commandId: request.commandId, text: request.text, textDigest: digest,
+      state: 'registered', runId: null, nativeTurnId: null, engineAccepted: false, promptDigest: null, changedFiles: [],
+      detail: null, registeredAt: Date.now(), settledAt: null }
+    record.result.corrections = [...record.result.corrections ?? [], correction]
+    record.result.awaitingOutputReview = undefined
+    record.result.outputReview = undefined
+    this.save(record)
+    try {
+      const scoped: ManagedTaskConversationAuthority = { ...authority, beforeManagedSend: sending => {
+        authority.assertSpawnCurrent()
+        const first = this.observeManagedStart(record)
+        if (first?.terminal !== 'completed' || !first.outputSettled) {
+          throw new DaemonError('E_CONFLICT', '原执行回合尚未成功结算。')
+        }
+        if (sending.nativeThreadId !== nativeThreadId || (correction.runId && correction.runId !== sending.runId)) {
+          throw new DaemonError('E_CONFLICT', '纠偏须接回原执行的原生会话。')
+        }
+        correction.runId = sending.runId
+        correction.promptDigest = sending.promptDigest
+        correction.state = 'dispatching'
+        this.save(record)
+      } }
+      const run = await conversation.correct({ authority: scoped, commandId: request.commandId, instanceId: selected.instanceId,
+        threadId: original.threadId, model: selected.model, ...(selected.options ? { options: selected.options } : {}), text: request.text })
+      if (run.threadId !== original.threadId || (correction.runId && correction.runId !== run.runId)) {
+        throw new DaemonError('E_CONFLICT', '纠偏回执与原线程或回合不一致。', 'unknown')
+      }
+      correction.runId = run.runId
+      this.observeCorrection(record, correction, conversation)
+    } catch (error) {
+      const observed = conversation.read(authority, request.commandId)
+      if (!observed && !correction.runId && error instanceof DaemonError && error.outcome === 'not-admitted') {
+        correction.state = 'failed'
+        correction.settledAt = Date.now()
+      } else {
+        correction.state = 'unknown'
+      }
+      correction.detail = (error instanceof Error ? error.message : '原纠偏结果待核对。').slice(0, 500)
+    }
+    this.save(record)
+    this.wake()
+  }
+  private observeCorrection(record: Record, correction: Correction,
+    conversation: ManagedTaskConversationPort): ManagedTaskConversationRun | undefined {
+    const authority = this.managedAuthority(record)
+    const original = record.result.conversation
+    const run = original && conversation.read(authority, correction.commandId)
+    if (!run || run.threadId !== original.threadId || (correction.runId && correction.runId !== run.runId)
+      || run.userTextDigest !== correction.textDigest) return
+    const previous = taskInputCanonical(correction)
+    correction.runId = run.runId
+    const accepted = run.engineAccepted && Boolean(run.nativeTurnId && correction.promptDigest && run.promptDigest === correction.promptDigest
+      && run.nativeThreadId === record.result.native.backendSessionId
+      && (!correction.nativeTurnId || correction.nativeTurnId === run.nativeTurnId))
+    if (accepted) {
+      correction.nativeTurnId = run.nativeTurnId ?? null
+      correction.engineAccepted = true
+    }
+    if (run.terminal && run.outputSettled && (run.terminal !== 'completed' || accepted)) {
+      correction.state = run.terminal
+      correction.settledAt ??= Date.now()
+      correction.changedFiles = run.terminal === 'completed' ? [...run.changedFiles] : []
+      correction.detail = run.terminal === 'completed' && !run.changedFiles.length ? '本回合没有可核实的文件修改。' : null
+    } else {
+      correction.state = !this.live.has(record.request.dispatchId) || run.dispatch === 'pending-reconciliation' || (run.terminal === 'completed' && !accepted)
+        ? 'unknown' : accepted ? 'running' : run.dispatch === 'dispatching' ? 'dispatching' : 'queued'
+    }
+    if (previous !== taskInputCanonical(correction)) this.save(record)
+    return accepted ? run : undefined
+  }
+  private reconcileCorrections(record: Record): void {
+    const conversation = this.ports.conversation
+    if (!conversation || !record.result.corrections?.length) return
+    for (const correction of record.result.corrections) {
+      if (awaitingCorrection(correction)) this.observeCorrection(record, correction, conversation)
+    }
   }
   private result(record: Record): NativeTaskExecutionResult {
     const native = record.request.engine.conversation ? undefined : acp.platformAcpSession(record.root, record.result.native.sessionId, record.request.dispatchId)
@@ -495,18 +609,25 @@ export class NativeTaskExecutions {
     const text = request.instruction + '\n\nSelected outputs to synchronize after execution (file paths are engineering-relative; assistant means the final reply). These selections do not replace the task requirements or forbid other files explicitly required by the task:\n'
       + JSON.stringify(request.outputs)
       + '\nFor an assistant-source output, the shared artifact contains your final reply text. Include the complete requested deliverable there: a report must include its actual commands, environment, and expected/actual results, not only a completion summary or links to local files. Progress messages are not the deliverable.'
-    const platformInput = request.engine.agentId === 'pi' ? undefined : await preparePlatformExecutionInput({
+    const platformInput = request.engine.agentId === 'pi' && !selected ? undefined : await preparePlatformExecutionInput({
       scope: { task: binding.input.task, epoch: binding.input.epoch, executionId: binding.execution.executionId,
         generation: binding.execution.generation, nodeId: binding.execution.nodeId, attempt: binding.execution.attempt, inputDigest: binding.input.digest },
       instruction: text,
       target: { sessionId: record.result.native.sessionId, connectionGeneration: z.string().parse(record.result.native.connectionGeneration),
         dispatchId: request.dispatchId, preparationId: request.preparationId },
-      referenceSelectionIds: binding.input.resources.filter(item => item.selection.nodeId === binding.execution.nodeId
-        && item.selection.source.kind === 'confirmed-document' && item.selection.required && item.selection.delivery === 'full').map(item => item.selection.id),
+      referenceSelectionIds: platformReferenceSelections(binding.input, binding.execution.nodeId),
       readCurrent: () => this.ports.preparation.executionRules(binding, () => this.assertOwned(record))
     })
     const prepared = platformInput ? undefined : await this.ports.preparation.withExecution(binding, () => this.assertOwned(record), async (_transport, source) => prepareExecutionAgentRules({ executionSource: source, nodeId: binding.execution.nodeId }))
-    record.context = platformInput?.control.manifest ?? prepared?.manifest ?? null
+    const manifest = platformInput?.control.manifest ?? prepared?.manifest ?? null
+    const contextPlan = request.contextPlan
+    if (contextPlan && (!manifest || manifest.packetDigest !== contextPlan.packetDigest
+      || (platformInput?.aggregate.renderedDigest ?? null) !== contextPlan.referenceDigest
+      || (!contextPlan.acknowledgeReducedInput && manifest.entries.some(({ selection, status }) =>
+        !selection.required && selection.delivery === 'full' && status !== 'full')))) {
+      throw new DaemonError('E_CONFLICT', '实际固定输入与开工前确认的预检结果不一致。')
+    }
+    record.context = manifest
     if (platformInput) record.result.referenceDelivery = { ...platformInput.aggregate, state: 'prepared' }
     this.save(record)
     if (selected && conversation && managed) {
@@ -522,7 +643,16 @@ export class NativeTaskExecutions {
       await this.ports.preparation.taskStartHook(binding, () => this.assertOwned(record), hookIdentity(), 'native-session')
       await this.ports.preparation.taskStartHook(binding, () => this.assertOwned(record), hookIdentity(), 'prompt')
       record.managedAssigneeGeneration = await this.ports.preparation.managedTaskAssignment(binding, () => this.assertOwned(record))
-      const scoped = this.managedAuthority(record, binding, managed.assertRouteCurrent)
+      const authority = this.managedAuthority(record, binding, managed.assertRouteCurrent)
+      const scoped: ManagedTaskConversationAuthority = { ...authority, beforeManagedSend: sending => {
+        authority.assertSpawnCurrent()
+        if (record.result.managedSendEntered || record.result.native.promptDigest !== sending.promptDigest) {
+          throw new DaemonError('E_CONFLICT', '正式执行最终提示与原派发不一致。')
+        }
+        beginPlatformExecutionSend(platformInput, target)
+        record.result.managedSendEntered = true
+        this.save(record)
+      } }
       await scoped.assertCurrent()
       live.phase = 'managed-conversation'
       record.nativeEntered = true
@@ -566,13 +696,14 @@ export class NativeTaskExecutions {
     const prompt = await acp.promptAcpSession(record.root, record.result.native.sessionId, text,
       { expectedConnectionGeneration: record.result.native.connectionGeneration ?? undefined }, () => !record.stopRequested, 0,
       { materials: { text: '', files: [], sources: [], changed: [] }, ...(platformInput ? { platformInput,
-          onPlatformDelivery: receipt => {
+          onPlatformDelivery: (receipt, promptDigest) => {
             const original = record.result.referenceDelivery
             if (!original || original.digest !== receipt.digest || receipt.native && (receipt.native.sessionId !== record.result.native.sessionId
               || receipt.native.turnId !== record.result.native.turnId || receipt.native.connectionGeneration !== record.result.native.connectionGeneration)) throw new Error('Original aggregate delivery identity changed')
             if (original.state === 'written' && receipt.state !== 'written') throw new Error('Observed native write cannot regress')
             // Keep observed write in memory even if the following disk write fails.
             record.result.referenceDelivery = receipt
+            if (promptDigest) record.result.legacyPlatformPromptDigest = promptDigest
             if (receipt.state === 'written') record.result.native.promptWritten = true
             this.save(record)
           } } : { executionContext: prepared }),
@@ -632,6 +763,35 @@ export class NativeTaskExecutions {
     }
   }
   private lease(record: Record): WorkcopyLease { if (!record.lease) throw new DaemonError('E_DENIED', 'Original native writer lease is unavailable'); return record.lease }
+  private observeManagedStart(record: Record): ManagedTaskConversationRun | undefined {
+    const conversation = this.ports.conversation, original = record.result.conversation
+    if (!conversation || !record.nativeEntered || !record.managedAssigneeGeneration) return
+    const run = conversation.read(this.managedAuthority(record), record.request.dispatchId)
+    if (!run) return
+    if (original && (original.threadId !== run.threadId || original.runId !== run.runId)) {
+      throw new DaemonError('E_CONFLICT', '托管执行回执不属于原线程和回合。')
+    }
+    record.result.conversation ??= { threadId: run.threadId, runId: run.runId }
+    const native = record.result.native
+    if (native.turnId && run.nativeTurnId && native.turnId !== run.nativeTurnId
+      || native.backendSessionId && run.nativeThreadId && native.backendSessionId !== run.nativeThreadId) {
+      throw new DaemonError('E_CONFLICT', '托管执行的原生会话或回合身份已变化。')
+    }
+    if (run.terminal && run.outputSettled) native.outcome ??= run.terminal
+    if (!record.result.managedSendEntered || !native.promptDigest || run.promptDigest !== native.promptDigest
+      || !run.nativeThreadId || !run.nativeTurnId || !native.connectionGeneration) return run
+    native.backendSessionId ??= run.nativeThreadId
+    native.turnId ??= run.nativeTurnId
+    const reference = record.result.referenceDelivery
+    if (reference && ['prepared', 'admitted', 'unknown'].includes(reference.state)) {
+      const identity = { sessionId: native.sessionId, connectionGeneration: native.connectionGeneration, turnId: native.turnId }
+      const admitted = reference.state === 'prepared' ? transitionPlatformDelivery(reference, { kind: 'admitted', native: identity }) : reference
+      const entered = admitted.state === 'admitted' ? transitionPlatformDelivery(admitted, { kind: 'send-entered', native: identity }) : admitted
+      record.result.referenceDelivery = run.engineAccepted ? transitionPlatformDelivery(entered, { kind: 'written', native: identity }) : entered
+    }
+    if (run.engineAccepted) native.promptWritten = true
+    return run
+  }
   private event(record: Record, event: TimelineEvent, live: Live): void {
     if (event.turnId !== record.result.native.turnId || event.connectionGeneration !== record.result.native.connectionGeneration || event.kind !== 'turn-done') return
     const result = z.object({ status: z.enum(['completed', 'failed', 'cancelled']), stopReason: z.string().optional() }).passthrough().safeParse(event.payload?.result)
@@ -687,12 +847,18 @@ export class NativeTaskExecutions {
       if (!captured.text.trim() || captured.byteLength > 1024 * 1024 || unchanged && !retainedCode) throw new DaemonError('E_CONFLICT', 'Selected output has no fresh successful native-turn bytes')
       const declared = binding.outputs.find(item => item.nodeId === binding.execution.nodeId && item.output.id === selected.outputId)
       const artifactKind = executionArtifactKindSchema.parse(declared?.output.kind)
-      writeExclusiveAtomic(this.outputPath(record, selected.outputId, true), captured.text)
+      const target = this.outputPath(record, selected.outputId, true)
+      if (record.reviewedOutput && existsSync(target)) {
+        if (hash(readBounded(target, 1024 * 1024)) !== captured.bodyDigest) {
+          throw new DaemonError('E_CONFLICT', '审核后选定的成果已变化，请保留原执行并核对。')
+        }
+      } else writeExclusiveAtomic(target, captured.text)
       candidates.push({ outputId: selected.outputId, bodyDigest: captured.bodyDigest, byteLength: captured.byteLength, artifactKind, capturedAt: Date.now() })
     }
     await assertSettled()
     await this.assertUse(record)
-    record.candidates = candidates; record.result.state = 'idle'
+    record.candidates = candidates; record.result.state = 'idle'; record.result.awaitingOutputReview = undefined
+    record.result.outputReview = undefined
     if (record.request.sharing) {
       record.registration = { outputIds: [...record.request.sharing.outputIds], remainingWork: '' }
       record.outputSync = { state: 'pending', attempts: 0, nextAttemptAt: Date.now(), error: null }
@@ -718,42 +884,31 @@ export class NativeTaskExecutions {
     }
     const task = (async () => {
       const authority = await checkAuthority()
-      if (record.result.state !== 'running') return
-      const run = conversation.read(authority, record.request.dispatchId)
+      const run = this.observeManagedStart(record)
       if (!run) return
-      const original = record.result.conversation
-      if (original && (original.threadId !== run.threadId || original.runId !== run.runId)) {
-        throw new DaemonError('E_CONFLICT', '托管执行回执不属于原线程和回合。')
-      }
-      record.result.conversation ??= { threadId: run.threadId, runId: run.runId }
-      const native = record.result.native
-      if (native.turnId && run.nativeTurnId && native.turnId !== run.nativeTurnId
-        || native.backendSessionId && run.nativeThreadId && native.backendSessionId !== run.nativeThreadId) {
-        throw new DaemonError('E_CONFLICT', '托管执行的原生会话或回合身份已变化。')
-      }
-      native.backendSessionId ??= run.nativeThreadId ?? null
-      native.turnId ??= run.nativeTurnId ?? null
-      if (run.engineAccepted && native.turnId) {
-        native.promptWritten = true
-        const reference = record.result.referenceDelivery
-        if (reference?.state === 'prepared' && native.connectionGeneration) {
-          const identity = { sessionId: native.sessionId, connectionGeneration: native.connectionGeneration, turnId: native.turnId }
-          const admitted = transitionPlatformDelivery(reference, { kind: 'admitted', native: identity })
-          record.result.referenceDelivery = transitionPlatformDelivery(
-            transitionPlatformDelivery(admitted, { kind: 'send-entered', native: identity }), { kind: 'written', native: identity })
-        }
-      }
+      this.reconcileCorrections(record)
       if (!run.terminal || !run.outputSettled) {
         this.save(record)
         return
       }
-      native.outcome = run.terminal
-      this.save(record)
-      if (run.terminal !== 'completed' || !native.promptWritten) {
-        record.result.state = 'failed'
+      if (run.terminal !== 'completed' || !record.result.native.promptWritten) {
+        record.result.state = run.terminal === 'completed' ? 'unknown' : 'failed'
         this.save(record)
         return
       }
+      if (record.request.waitForOutputReview) {
+        const pending = record.result.corrections?.find(awaitingCorrection)
+        const latest = record.result.corrections?.at(-1)
+        record.result.state = pending?.state === 'unknown' ? 'unknown' : pending ? 'running' : 'idle'
+        record.result.awaitingOutputReview = !pending && !record.reviewedOutput && (!latest || latest.state === 'completed') ? true : undefined
+        const settled = record.result.awaitingOutputReview && record.request.outputs.some(item => item.source.kind === 'assistant')
+          ? latest ? this.observeCorrection(record, latest, conversation) : run : undefined
+        const reply = settled?.finalText?.trim()
+        record.result.outputReview = reply ? { reply: reply.slice(0, 8000), truncated: reply.length > 8000 } : undefined
+        this.save(record)
+        return
+      }
+      if (record.result.state !== 'running') return
       await checkAuthority()
       live.capture = this.captureOutputs(record, run.finalText ?? '', async () => {
         await checkAuthority()
@@ -775,6 +930,40 @@ export class NativeTaskExecutions {
     } finally { live.managedCheck = undefined }
     if (authorityLost || record.candidates.length && record.request.sharing) await this.stop(record)
   }
+  private async shareReviewedOutputs(record: Record, commandId: string): Promise<void> {
+    const conversation = this.ports.conversation
+    const live = this.live.get(record.request.dispatchId)
+    const original = record.reviewedOutput
+    if (original && original.commandId !== commandId) throw new DaemonError('E_CONFLICT', '请核对原同步命令。')
+    if (original && record.candidates.length) return this.stop(record)
+    if (!conversation || !live?.admission || !record.request.waitForOutputReview || !record.request.sharing) {
+      throw new DaemonError('E_CONFLICT', '请从原运行核对完成的回合后同步成果。')
+    }
+    const authority = this.managedAuthority(record)
+    await authority.assertCurrent()
+    this.reconcileCorrections(record)
+    const correction = record.result.corrections?.at(-1)
+    const run = correction ? this.observeCorrection(record, correction, conversation) : this.observeManagedStart(record)
+    if (!run?.outputSettled || run.terminal !== 'completed' || !record.result.native.promptWritten
+      || correction && correction.state !== 'completed' || original && original.runId !== run.runId) {
+      throw new DaemonError('E_CONFLICT', '请先核对最新修正回合的完成依据。')
+    }
+    authority.assertSpawnCurrent()
+    if (live.capture) throw new DaemonError('E_BUSY', '原同步操作正在读取成果。')
+    record.reviewedOutput = { commandId, runId: run.runId }
+    this.save(record)
+    live.capture = this.captureOutputs(record, run.finalText ?? '', async () => {
+      await authority.assertCurrent()
+      const current = conversation.read(authority, correction?.commandId ?? record.request.dispatchId)
+      if (!current?.outputSettled || current.terminal !== 'completed' || current.runId !== run.runId
+        || current.promptDigest !== run.promptDigest) {
+        throw new DaemonError('E_UNKNOWN', '所审成果的原回合未能确认。', 'unknown')
+      }
+    })
+    try { await live.capture }
+    finally { live.capture = undefined }
+    await this.stop(record)
+  }
   private async stop(record: Record): Promise<void> {
     if (!record.stopCommandId) {
       const stopCommandId = randomUUID()
@@ -794,7 +983,9 @@ export class NativeTaskExecutions {
         if (record.nativeEntered) {
           const conversation = this.ports.conversation
           if (!conversation) throw new DaemonError('E_UNKNOWN', '正式会话清理端口不可用，保留原租约。', 'unknown')
-          await conversation.close(this.managedAuthority(record), record.request.dispatchId, record.request.engine.conversation.instanceId)
+          await conversation.close(this.managedAuthority(record), record.request.dispatchId, record.request.engine.conversation.instanceId,
+            record.result.corrections?.filter(awaitingCorrection).map(item => item.commandId))
+          this.reconcileCorrections(record)
         }
       } else {
         const native = acp.platformAcpSession(record.root, record.result.native.sessionId, record.request.dispatchId)
@@ -810,6 +1001,7 @@ export class NativeTaskExecutions {
         record.lease = null
       }
       record.result.cleanupConfirmed = true; record.result.state = 'stopped'; record.result.permissions = []
+      record.result.awaitingOutputReview = undefined; record.result.outputReview = undefined
       this.save(record); live?.admission?.release(); live?.unobserve?.()
     })()
     if (live) live.stop = cleanup
@@ -831,6 +1023,8 @@ export class NativeTaskExecutions {
           const { state: _state, native: _native, ...expected } = original
           const { state: _written, native, ...actual } = parsed.data
           if (taskInputCanonical(expected) !== taskInputCanonical(actual) || taskInputCanonical(native) !== taskInputCanonical(original.native)) continue
+          const promptDigest = teamDigestSchema.safeParse(event.payload.platformReferenceDeliveryPromptDigest)
+          if (promptDigest.success) record.result.legacyPlatformPromptDigest = promptDigest.data
           record.result.referenceDelivery = parsed.data; record.result.native.promptWritten = true
           break
         }
@@ -845,16 +1039,21 @@ export class NativeTaskExecutions {
       }
     }
     if (this.managedOwned(record)) await this.pollManaged(record)
-    this.save(record)
-    if (record.registration || record.report) {
-      if (retryOutputs && record.outputSync) {
-        record.outputSync.nextAttemptAt = Date.now()
-        record.outputSync.attempts = 0
-        this.save(record)
-      }
-      // Reconciliation never joins network writes; controls remain bounded.
-      this.wake()
+    else if (record.request.engine.conversation && record.nativeEntered && record.managedAssigneeGeneration) {
+      this.observeManagedStart(record)
+      this.reconcileCorrections(record)
     }
+    if (retryOutputs && record.ruleDeliveryOutbox?.pending && !this.syncingRules.has(record.request.dispatchId)) {
+      record.ruleDeliveryOutbox.pending.attempts = 0
+      record.ruleDeliveryOutbox.pending.nextAttemptAt = Date.now()
+    }
+    if (retryOutputs && record.outputSync && (record.registration || record.report)) {
+      record.outputSync.nextAttemptAt = Date.now()
+      record.outputSync.attempts = 0
+    }
+    this.save(record)
+    // Rule evidence can be the only outstanding write after Stop or a failed turn.
+    if (record.registration || record.report || this.ruleDeliveryDue(record)) this.wake()
   }
   private async mutate(record: Record, key: string, transport: TaskExecutionTransport, create: () => TeamExecutionCommand): Promise<z.infer<typeof teamExecutionReceiptSchema>> {
     let mutation = record.mutations.find(item => item.key === key)
@@ -1045,6 +1244,65 @@ export class NativeTaskExecutions {
     this.syncing.set(record.request.dispatchId, work)
     return work
   }
+  private ruleDeliveryDue(record: Record): { digest: string; at: number } | undefined {
+    if (!record.context || !record.request.contextPlan?.ruleVersions?.length) return
+    const evidence = ruleDeliveryEvidence(record.context, record.result)
+    if (!evidence) return
+    const digest = hash(taskInputCanonical([record.context.packetDigest, evidence.scope, evidence.state, evidence.native]))
+    const outbox = record.ruleDeliveryOutbox
+    if (outbox?.pending) {
+      const pending = outbox.pending
+      if (pending.nextAttemptAt !== null) return { digest, at: pending.nextAttemptAt }
+      if (pending.digest === digest) return
+      // A stronger observation can revive the original receipt check after a pause.
+      if (pending.attempts <= 6) return { digest, at: 0 }
+      return
+    }
+    if (outbox?.deliveredDigest !== digest) return { digest, at: 0 }
+  }
+  private async synchronizeRuleDelivery(record: Record, digest: string): Promise<void> {
+    const id = record.request.dispatchId
+    if (this.closed || this.syncingRules.has(id) || !record.context) return
+    this.syncingRules.add(id)
+    try {
+      const binding = this.binding(record)
+      const outbox = record.ruleDeliveryOutbox ?? {}
+      const evidenceId = randomUUID()
+      const deliveries = projectSharedRuleDelivery(record.context, record.result, binding, record.request.contextPlan?.ruleVersions ?? [], evidenceId)
+      if (!outbox.pending && !deliveries.length) {
+        record.ruleDeliveryOutbox = { deliveredDigest: digest }
+        this.save(record)
+        return
+      }
+      const retained = outbox.pending
+      const pending = retained ?? { command: teamRuleDeliverySyncCommandSchema.parse({
+        contractVersion: 1, commandId: randomUUID(), expectedEpoch: binding.request.pin.epoch,
+        task: binding.request.task, deliveries,
+      }), digest, attempts: 0, nextAttemptAt: Date.now() }
+      record.ruleDeliveryOutbox = { ...outbox, pending }
+      this.save(record)
+      try {
+        await this.ports.preparation.withReceipts(binding, async transport => {
+          const original = retained && await transport.ruleDeliveryReceipt(binding.execution.executionId, pending.command.commandId)
+          if (original && original.action !== 'sync') throw new DaemonError('E_CONFLICT', 'Original rule delivery receipt names another operation.')
+          if (!original) await transport.ruleDeliverySync(pending.command)
+        })
+        record.ruleDeliveryOutbox = { deliveredDigest: pending.digest }
+      } catch (error) {
+        const terminal = error instanceof DesktopTeamError && !error.outcomeUnknown && [
+          'RULE_DELIVERY_FORBIDDEN', 'RULE_DELIVERY_SCOPE_CONFLICT', 'RULE_DELIVERY_INPUT_CONFLICT', 'EXECUTION_FORBIDDEN',
+          'WORKSPACE_EPOCH_CHANGED', 'FORBIDDEN', 'DEVICE_REVOKED', 'NOT_FOUND',
+        ].includes(error.code)
+        const attempts = terminal ? 7 : pending.attempts + 1
+        record.ruleDeliveryOutbox = { ...outbox, pending: { ...pending, attempts,
+          nextAttemptAt: attempts < 6 ? Date.now() + Math.min(60_000, 1000 * 2 ** attempts) : null } }
+      }
+      this.save(record)
+    } finally {
+      this.syncingRules.delete(id)
+      if (this.ruleDeliveryDue(record) !== undefined) this.wake()
+    }
+  }
   /** Existing Daemon lifecycle calls this on startup; no native prompt is replayed. */
   startBackground(): void { this.wake() }
   private wake(): void {
@@ -1052,7 +1310,8 @@ export class NativeTaskExecutions {
     this.timer = setTimeout(() => {
       this.timer = undefined
       void this.pump().catch(() => { /* Retained intents survive storage/owner failure. */ }).finally(() => {
-        if ([...this.records.values()].some(record => record.outputSync?.nextAttemptAt != null || this.managedOwned(record))) this.wake()
+        if ([...this.records.values()].some(record => record.outputSync?.nextAttemptAt != null || this.managedOwned(record) ||
+          !this.syncingRules.has(record.request.dispatchId) && this.ruleDeliveryDue(record) !== undefined)) this.wake()
       })
     }, 1000)
     this.timer.unref()
@@ -1063,6 +1322,12 @@ export class NativeTaskExecutions {
     this.ports.assertOwner()
     const records = [...this.records.values()]
     await Promise.allSettled(records.filter(record => this.managedOwned(record)).map(record => this.pollManaged(record)))
+    for (const record of records) {
+      if (this.syncingRules.size >= 4) break
+      if (this.syncingRules.has(record.request.dispatchId)) continue
+      const due = this.ruleDeliveryDue(record)
+      if (due && due.at <= Date.now()) void this.synchronizeRuleDelivery(record, due.digest).catch(() => { /* The durable outbox survives an unavailable owner. */ })
+    }
     const pending = records.filter(record => (record.registration || record.report)
       && (!record.outputSync || record.outputSync.nextAttemptAt !== null && record.outputSync.nextAttemptAt <= Date.now()))
     await Promise.allSettled(pending.slice(0, 4).map(record => this.synchronize(record)))

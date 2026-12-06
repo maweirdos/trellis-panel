@@ -1,0 +1,2899 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-density="standard">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Crux v4 · 融合 Codex 精致工作台与 HiFox 协作主干的终极 UI/UX 原型</title>
+<style>
+/* ==========================================================================
+   Crux v4 Design Tokens — Pure Neutral Charcoal (Dark) + Crisp Codex Paper (Light)
+   Strictly honors DESIGN.md & .trellis/spec/frontend/css-design.md:
+   - Zero-blue neutral surfaces (bg-shell -> bg-canvas -> bg-panel -> bg-elevated)
+   - --radius-base: 10px, --radius-composer: 16px, concentric inner controls
+   - 3 densities (small / standard / large) sharing identical radius tokens
+   - Accent color <= 5% effective UI area
+   ========================================================================== */
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius-sm: 6px;
+  --radius-base: 10px;
+  --radius-composer: 16px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 190ms;
+
+  /* Standard density */
+  --row-h: 32px;
+  --pad-panel: 16px;
+  --gap-sm: 6px;
+  --gap-md: 10px;
+  --gap-lg: 16px;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-base: 13.5px;
+  --fs-md: 15px;
+  --fs-lg: 19px;
+  --titlebar-h: 42px;
+  --rail-w: 48px;
+  --sidebar-w: 234px;
+  --inspector-w: 274px;
+}
+
+[data-density="small"] {
+  --row-h: 28px;
+  --pad-panel: 12px;
+  --gap-sm: 4px;
+  --gap-md: 8px;
+  --gap-lg: 12px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 14px;
+  --fs-lg: 17px;
+}
+
+[data-density="large"] {
+  --row-h: 36px;
+  --pad-panel: 20px;
+  --gap-sm: 8px;
+  --gap-md: 12px;
+  --gap-lg: 20px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15.5px;
+  --fs-lg: 20px;
+}
+
+/* Light Theme: Crisp Neutral Codex Paper */
+[data-theme="light"] {
+  --bg-shell: #f6f6f6;
+  --bg-canvas: #fafafa;
+  --bg-panel: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+  --bg-hover: rgba(0, 0, 0, 0.042);
+  --bg-active: rgba(0, 0, 0, 0.072);
+  --bg-subtle: rgba(0, 0, 0, 0.028);
+
+  --border-subtle: rgba(0, 0, 0, 0.075);
+  --border-strong: rgba(0, 0, 0, 0.13);
+  --border-focus: rgba(0, 0, 0, 0.30);
+
+  --txt-primary: #171717;
+  --txt-secondary: #5c5c5c;
+  --txt-muted: #8c8c8c;
+
+  --btn-primary-bg: #171717;
+  --btn-primary-fg: #ffffff;
+  --btn-primary-hover: #2c2c2c;
+
+  --accent-info: #2563eb;
+  --accent-info-bg: rgba(37, 99, 235, 0.09);
+  --accent-success: #15803d;
+  --accent-success-bg: rgba(21, 128, 61, 0.095);
+  --accent-warning: #b45309;
+  --accent-warning-bg: rgba(180, 83, 9, 0.10);
+  --accent-danger: #dc2626;
+  --accent-danger-bg: rgba(220, 38, 38, 0.095);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.11), 0 0 0 1px rgba(0, 0, 0, 0.075);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.09);
+  --diff-add-bg: rgba(21, 128, 61, 0.085);
+  --diff-del-bg: rgba(220, 38, 38, 0.075);
+}
+
+/* Dark Theme: Pure Zero-Blue Charcoal */
+[data-theme="dark"] {
+  --bg-shell: #0d0d0d;
+  --bg-canvas: #121212;
+  --bg-panel: #161616;
+  --bg-elevated: #1c1c1c;
+  --bg-input: #181818;
+  --bg-hover: rgba(255, 255, 255, 0.055);
+  --bg-active: rgba(255, 255, 255, 0.092);
+  --bg-subtle: rgba(255, 255, 255, 0.035);
+
+  --border-subtle: rgba(255, 255, 255, 0.078);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-focus: rgba(255, 255, 255, 0.34);
+
+  --txt-primary: #ececec;
+  --txt-secondary: #a1a1a1;
+  --txt-muted: #6e6e6e;
+
+  --btn-primary-bg: #ececec;
+  --btn-primary-fg: #111111;
+  --btn-primary-hover: #ffffff;
+
+  --accent-info: #5c9bff;
+  --accent-info-bg: rgba(92, 155, 255, 0.13);
+  --accent-success: #34c77b;
+  --accent-success-bg: rgba(52, 199, 123, 0.13);
+  --accent-warning: #e5a93b;
+  --accent-warning-bg: rgba(229, 169, 59, 0.14);
+  --accent-danger: #f06060;
+  --accent-danger-bg: rgba(240, 96, 96, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.085);
+  --shadow-modal: 0 24px 68px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.10);
+  --diff-add-bg: rgba(52, 199, 123, 0.11);
+  --diff-del-bg: rgba(240, 96, 96, 0.11);
+}
+
+/* ==========================================================================
+   Reset & Base Utilities
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: var(--bg-shell);
+  color: var(--txt-primary);
+  font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+button { cursor: pointer; border: none; background: transparent; padding: 0; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+select option { background: var(--bg-elevated); color: var(--txt-primary); }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svg-icon { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; vertical-align: -2px; }
+.svg-icon-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; vertical-align: -2px; }
+.svg-icon-lg { width: 17px; height: 17px; flex-shrink: 0; display: inline-block; }
+
+.inline-code {
+  font-family: var(--font-mono); font-size: 0.89em;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+}
+
+/* ==========================================================================
+   App Shell & Minimal TitleBar
+   ========================================================================== */
+.app-shell {
+  display: flex; flex-direction: column;
+  width: 100vw; height: 100vh;
+  background: var(--bg-shell);
+}
+
+.titlebar {
+  height: var(--titlebar-h); flex-shrink: 0;
+  display: grid; grid-template-columns: 1fr minmax(230px, 360px) 1fr;
+  align-items: center; padding: 0 10px; gap: 10px;
+  background: var(--bg-shell);
+  border-bottom: 1px solid var(--border-subtle);
+  user-select: none;
+}
+.tb-left, .tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tb-right { justify-content: flex-end; }
+.tb-center { display: flex; justify-content: center; }
+
+.brand-mark {
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--btn-primary-bg); color: var(--btn-primary-fg);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 12px; flex-shrink: 0;
+}
+
+.popover-anchor { position: relative; }
+.org-btn {
+  height: 28px; padding: 0 8px 0 6px; border-radius: var(--radius-base);
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-sm); font-weight: 600; color: var(--txt-primary);
+  transition: background var(--dur-fast);
+}
+.org-btn:hover { background: var(--bg-hover); }
+.pill-mini {
+  font-size: 10.5px; font-weight: 500; padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-active); color: var(--txt-secondary);
+  white-space: nowrap;
+}
+.pill-mini.offline { background: var(--accent-warning-bg); color: var(--accent-warning); }
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: var(--radius-base);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--txt-secondary); position: relative; flex-shrink: 0;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.icon-btn:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.icon-btn.active { background: var(--bg-active); color: var(--txt-primary); }
+
+.search-bar {
+  width: 100%; height: 28px; padding: 0 7px 0 10px;
+  border-radius: var(--radius-base);
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  display: flex; align-items: center; gap: 7px;
+  color: var(--txt-muted); font-size: var(--fs-sm);
+  transition: border-color var(--dur-fast);
+}
+.search-bar:hover { border-color: var(--border-strong); color: var(--txt-secondary); }
+.search-bar .label { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kbd {
+  font-family: var(--font-mono); font-size: 10.5px;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+  color: var(--txt-muted); white-space: nowrap; flex-shrink: 0; line-height: 1.35;
+}
+
+.tb-pill {
+  height: 28px; padding: 0 9px; border-radius: var(--radius-base);
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-xs); font-weight: 500; color: var(--txt-secondary);
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  white-space: nowrap; flex-shrink: 0;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
+}
+.tb-pill:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--txt-primary); }
+.tb-pill.live { color: var(--txt-primary); border-color: var(--border-strong); }
+
+.live-dot {
+  width: 7px; height: 7px; border-radius: 99px;
+  background: var(--accent-info);
+  box-shadow: 0 0 0 3px var(--accent-info-bg);
+  flex-shrink: 0;
+}
+.live-dot.warn { background: var(--accent-warning); box-shadow: 0 0 0 3px var(--accent-warning-bg); }
+.live-dot.ok { background: var(--accent-success); box-shadow: 0 0 0 3px var(--accent-success-bg); }
+
+.seg-mini {
+  display: inline-flex; align-items: center; padding: 2px;
+  border-radius: var(--radius-base);
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.seg-mini button {
+  height: 22px; padding: 0 7px; border-radius: 7px;
+  font-size: 11px; color: var(--txt-secondary); white-space: nowrap;
+}
+.seg-mini button.active { background: var(--bg-active); color: var(--txt-primary); font-weight: 600; }
+
+/* ==========================================================================
+   Workspace Body: Single-Responsibility Icon Rail + Sidebar + Stage + Inspector
+   ========================================================================== */
+.workspace-body {
+  flex: 1; min-height: 0;
+  display: flex; overflow: hidden;
+}
+
+.icon-rail {
+  width: var(--rail-w); flex-shrink: 0;
+  background: var(--bg-shell);
+  border-right: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column;
+  justify-content: space-between; align-items: center;
+  padding: 8px 0 10px; user-select: none;
+}
+.rail-group { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
+.rail-btn {
+  width: 34px; height: 34px; border-radius: var(--radius-base);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--txt-secondary); position: relative;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.rail-btn:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.rail-btn.active { background: var(--bg-active); color: var(--txt-primary); }
+.rail-badge {
+  position: absolute; top: 3px; right: 3px;
+  min-width: 14px; height: 14px; padding: 0 3.5px;
+  border-radius: 99px; background: var(--accent-info); color: #fff;
+  font-size: 9.5px; font-weight: 650;
+  display: flex; align-items: center; justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.rail-online-dot {
+  position: absolute; bottom: 5px; right: 5px;
+  width: 7px; height: 7px; border-radius: 99px;
+  background: var(--accent-success);
+  box-shadow: 0 0 0 2px var(--bg-shell);
+}
+
+/* Secondary Sidebar (Strictly Single-Responsibility per Rail Icon!) */
+.sidebar {
+  width: var(--sidebar-w); flex-shrink: 0;
+  background: var(--bg-canvas);
+  border-right: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; min-height: 0;
+  user-select: none;
+}
+.sidebar-head {
+  height: 44px; flex-shrink: 0; padding: 0 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.sidebar-title { font-size: 14.5px; font-weight: 650; letter-spacing: -0.01em; }
+.sidebar-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 2px 8px 12px; display: flex; flex-direction: column; gap: 2px;
+}
+.sidebar-foot {
+  padding: 8px 10px; border-top: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+
+.nav-label {
+  padding: 10px 8px 4px; font-size: 11px; font-weight: 600;
+  color: var(--txt-muted); display: flex; align-items: center; justify-content: space-between;
+}
+.nav-item {
+  height: var(--row-h); padding: 0 9px; border-radius: var(--radius-base);
+  display: flex; align-items: center; gap: 8px;
+  font-size: var(--fs-sm); color: var(--txt-secondary);
+  width: 100%; text-align: left;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.nav-item.active { background: var(--bg-active); color: var(--txt-primary); font-weight: 550; }
+.nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-item .count {
+  font-size: 11px; color: var(--txt-muted); padding: 0 6px; height: 18px; line-height: 18px;
+  border-radius: 99px; background: var(--bg-subtle); font-variant-numeric: tabular-nums;
+}
+.nav-item .count.unread { background: var(--accent-info-bg); color: var(--accent-info); font-weight: 600; }
+.nav-indent { padding-left: 26px; }
+
+.space-badge { width: 8px; height: 8px; border-radius: 3px; flex-shrink: 0; }
+.space-badge.drug { background: var(--accent-info); }
+.space-badge.ins { background: var(--accent-success); }
+.space-badge.sup { background: var(--accent-warning); }
+
+.chat-row {
+  padding: 7px 9px; border-radius: var(--radius-base);
+  display: flex; flex-direction: column; gap: 2px;
+  width: 100%; text-align: left;
+  transition: background var(--dur-fast);
+}
+.chat-row:hover { background: var(--bg-hover); }
+.chat-row.active { background: var(--bg-active); }
+.chat-row-top { display: flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--txt-primary); }
+.chat-row-sub { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--txt-muted); padding-left: 14px; }
+
+.status-dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; }
+.status-dot.running { background: var(--accent-info); }
+.status-dot.waiting { background: var(--accent-warning); }
+.status-dot.done { background: var(--accent-success); }
+.status-dot.idle { background: var(--txt-muted); }
+
+/* ==========================================================================
+   Main Stage & Shared Primitives
+   ========================================================================== */
+.main-stage {
+  flex: 1; min-width: 0; min-height: 0;
+  background: var(--bg-panel);
+  display: flex; overflow: hidden; position: relative;
+}
+
+.btn {
+  height: 30px; padding: 0 11px; border-radius: var(--radius-base);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: var(--fs-sm); font-weight: 500;
+  border: 1px solid var(--border-subtle); background: var(--bg-panel); color: var(--txt-primary);
+  white-space: nowrap; flex-shrink: 0;
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform 90ms;
+}
+.btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.btn:active { transform: translateY(0.5px); }
+.btn-primary { background: var(--btn-primary-bg); color: var(--btn-primary-fg); border-color: transparent; }
+.btn-primary:hover { background: var(--btn-primary-hover); }
+.btn-ghost { background: transparent; border-color: transparent; color: var(--txt-secondary); }
+.btn-ghost:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.btn-sm { height: 26px; padding: 0 9px; font-size: var(--fs-xs); }
+.btn-info { background: var(--accent-info-bg); color: var(--accent-info); border-color: transparent; }
+.btn-info:hover { filter: brightness(1.06); }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 22px; padding: 0 8px; border-radius: var(--radius-pill);
+  font-size: 11px; font-weight: 500;
+  background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+  color: var(--txt-secondary); white-space: nowrap; flex-shrink: 0;
+}
+.tag.info { background: var(--accent-info-bg); color: var(--accent-info); border-color: transparent; }
+.tag.success { background: var(--accent-success-bg); color: var(--accent-success); border-color: transparent; }
+.tag.warning { background: var(--accent-warning-bg); color: var(--accent-warning); border-color: transparent; }
+.tag.danger { background: var(--accent-danger-bg); color: var(--accent-danger); border-color: transparent; }
+
+.card {
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base); padding: var(--pad-panel);
+  box-shadow: var(--shadow-card);
+}
+.card-compact { padding: 10px 12px; }
+.card-subtle { background: var(--bg-canvas); border: 1px solid var(--border-subtle); border-radius: var(--radius-base); padding: 12px 14px; }
+
+.filter-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.filter-pill {
+  height: 28px; padding: 0 11px; border-radius: var(--radius-pill);
+  font-size: var(--fs-xs); font-weight: 500; color: var(--txt-secondary);
+  display: inline-flex; align-items: center; gap: 5px;
+  transition: background var(--dur-fast), color var(--dur-fast);
+  white-space: nowrap;
+}
+.filter-pill:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.filter-pill.active { background: var(--bg-active); color: var(--txt-primary); font-weight: 600; }
+
+.input, .select {
+  height: 32px; padding: 0 10px; border-radius: var(--radius-base);
+  border: 1px solid var(--border-subtle); background: var(--bg-input);
+  color: var(--txt-primary); font-size: var(--fs-sm);
+}
+.input:focus, .select:focus { border-color: var(--border-focus); outline: none; }
+
+.tabs-bar { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid var(--border-subtle); }
+.tab-btn {
+  padding: 7px 10px; font-size: var(--fs-sm); font-weight: 500; color: var(--txt-secondary);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.tab-btn:hover { color: var(--txt-primary); }
+.tab-btn.active { color: var(--txt-primary); border-bottom-color: var(--txt-primary); font-weight: 600; }
+
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.row-gap { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.row-nowrap { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.stack-sm { display: flex; flex-direction: column; gap: 6px; }
+.stack-md { display: flex; flex-direction: column; gap: 10px; }
+.stack-lg { display: flex; flex-direction: column; gap: 16px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+
+.agent-avatar {
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--bg-active); border: 1px solid var(--border-subtle);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 700; color: var(--txt-primary); flex-shrink: 0;
+}
+.agent-avatar.dev { background: var(--accent-info-bg); color: var(--accent-info); border-color: transparent; }
+.agent-avatar.pm { background: var(--accent-success-bg); color: var(--accent-success); border-color: transparent; }
+.agent-avatar.qa { background: var(--accent-warning-bg); color: var(--accent-warning); border-color: transparent; }
+
+.callout-ok {
+  padding: 10px 12px; border-radius: var(--radius-base);
+  background: var(--accent-success-bg); color: var(--accent-success);
+  font-size: var(--fs-xs); line-height: 1.55;
+  display: flex; align-items: flex-start; gap: 8px;
+}
+
+/* ==========================================================================
+   View 1: Codex-Grade Chat Workbench (Center Breathable Stream + Right Inspector)
+   ========================================================================== */
+.chat-workbench {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; overflow: hidden;
+}
+.chat-column {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+  background: var(--bg-panel);
+}
+.pane-header {
+  height: 44px; flex-shrink: 0; padding: 0 16px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.chat-stream {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 20px 24px;
+}
+.chat-measure {
+  max-width: 740px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 18px;
+}
+
+.msg-user {
+  align-self: flex-end; max-width: 82%;
+  background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+  border-radius: 14px; padding: 10px 14px;
+  font-size: var(--fs-sm); line-height: 1.6;
+}
+.msg-agent { display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-base); line-height: 1.68; }
+.msg-agent-meta { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--txt-muted); }
+
+/* Codex Image 1 Signature Inline File-Change Card */
+.file-change-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base);
+  background: var(--bg-canvas);
+  overflow: hidden;
+  margin-top: 4px;
+}
+.fc-head {
+  padding: 9px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.fc-row {
+  padding: 7px 12px; font-size: var(--fs-xs);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer; transition: background var(--dur-fast);
+}
+.fc-row:last-child { border-bottom: none; }
+.fc-row:hover { background: var(--bg-hover); }
+
+/* Codex Image 1 Signature Right Context & Engineering Inspector Rail */
+.inspector-rail {
+  width: var(--inspector-w); flex-shrink: 0;
+  background: var(--bg-canvas);
+  border-left: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; min-height: 0;
+  overflow-y: auto; padding: 12px; gap: 10px;
+}
+.insp-card {
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base); padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  flex-shrink: 0;
+}
+.insp-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 12px; font-weight: 600; color: var(--txt-secondary);
+}
+.insp-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 7px; border-radius: 7px; font-size: 12px;
+  width: 100%; text-align: left; color: var(--txt-primary);
+  transition: background var(--dur-fast);
+}
+.insp-row:hover { background: var(--bg-hover); }
+
+/* Full-Height Code Diff & Local Services Stage (Replaces Cramped 210px Strip!) */
+.diff-stage {
+  flex: 1.15; min-width: 0; min-height: 0;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  display: flex; flex-direction: column;
+}
+.diff-body {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+}
+.diff-box {
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.6;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-base);
+  background: var(--bg-panel); overflow: hidden;
+}
+.diff-file-bar {
+  padding: 7px 12px; background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between;
+  font-weight: 600; font-size: 12px;
+}
+.diff-line { padding: 1px 12px; white-space: pre-wrap; word-break: break-all; }
+.diff-line.add { background: var(--diff-add-bg); color: var(--accent-success); }
+.diff-line.del { background: var(--diff-del-bg); color: var(--accent-danger); }
+
+/* Composer (16px outer radius, concentric 10px inner controls, single-line bar) */
+.composer-area {
+  padding: 10px 20px 14px; flex-shrink: 0;
+}
+.composer-measure { max-width: 740px; margin: 0 auto; position: relative; }
+.composer {
+  background: var(--bg-input); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-composer); padding: 10px 12px 8px;
+  display: flex; flex-direction: column; gap: 8px;
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-fast);
+}
+.composer:focus-within { border-color: var(--border-focus); }
+.composer textarea {
+  width: 100%; resize: none; border: none; background: transparent; outline: none;
+  min-height: 36px; max-height: 100px; font-size: var(--fs-sm); line-height: 1.5;
+}
+.composer textarea::placeholder { color: var(--txt-muted); }
+.composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+.composer-tools { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+.c-chip {
+  height: 26px; padding: 0 8px; border-radius: var(--radius-base);
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11.5px; color: var(--txt-secondary); white-space: nowrap;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.c-chip:hover { background: var(--bg-hover); color: var(--txt-primary); }
+.c-chip.locked { background: var(--bg-subtle); color: var(--txt-muted); }
+.c-chip.active-dir { background: var(--bg-active); color: var(--txt-primary); font-weight: 500; }
+.send-btn {
+  width: 28px; height: 28px; border-radius: var(--radius-base);
+  background: var(--btn-primary-bg); color: var(--btn-primary-fg);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.send-btn:hover { opacity: 0.88; }
+
+/* Working Directory Popover (Downward, Zero Obstruction) */
+.wd-popover {
+  position: absolute; top: calc(100% + 6px); left: 88px; width: 356px;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-base); box-shadow: var(--shadow-pop);
+  padding: 12px; z-index: 60; display: flex; flex-direction: column; gap: 9px;
+}
+.wd-radio {
+  display: flex; align-items: flex-start; gap: 9px; padding: 8px 9px;
+  border-radius: var(--radius-base); border: 1px solid transparent;
+  width: 100%; text-align: left;
+}
+.wd-radio:hover { background: var(--bg-hover); }
+.wd-radio.selected { background: var(--bg-subtle); border-color: var(--border-strong); }
+.radio-dot {
+  width: 15px; height: 15px; border-radius: 99px; border: 1.5px solid var(--border-strong);
+  display: inline-flex; align-items: center; justify-content: center; margin-top: 2px; flex-shrink: 0;
+}
+.wd-radio.selected .radio-dot { border-color: var(--txt-primary); }
+.wd-radio.selected .radio-dot::after { content: ""; width: 7px; height: 7px; border-radius: 99px; background: var(--txt-primary); }
+.folder-item {
+  padding: 6px 8px; border-radius: 7px; font-size: 11.5px; color: var(--txt-secondary);
+  border: 1px solid var(--border-subtle); background: var(--bg-panel);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left;
+}
+.folder-item:hover { border-color: var(--border-strong); color: var(--txt-primary); }
+.folder-item.selected { border-color: var(--accent-info); background: var(--accent-info-bg); color: var(--txt-primary); }
+
+/* Tooltip for locked workdir */
+.tip-anchor { position: relative; }
+.tip-box {
+  position: absolute; bottom: calc(100% + 8px); left: 0; width: 268px;
+  padding: 8px 10px; border-radius: var(--radius-base);
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop); color: var(--txt-primary);
+  font-size: 11.5px; line-height: 1.45; pointer-events: none;
+  opacity: 0; transform: translateY(3px); transition: opacity var(--dur-fast), transform var(--dur-fast);
+  z-index: 50;
+}
+.tip-anchor:hover .tip-box, .tip-anchor.open .tip-box { opacity: 1; transform: translateY(0); }
+
+/* ==========================================================================
+   View 2: HiFox Image 3 Ultra-Thin Space Kanban + Auto-Collapse Empty Columns
+   ========================================================================== */
+.board-shell {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg-panel);
+}
+.board-top-crumb {
+  height: 40px; flex-shrink: 0; padding: 0 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.board-filter-bar {
+  height: 42px; flex-shrink: 0; padding: 0 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.board-canvas {
+  flex: 1; min-height: 0; overflow-x: auto; padding: 4px 18px 18px;
+  display: flex; gap: 12px; align-items: stretch;
+}
+.k-col {
+  flex: 1; min-width: 244px; max-width: 308px;
+  background: var(--bg-canvas); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base); padding: 10px;
+  display: flex; flex-direction: column; gap: 8px; min-height: 0;
+}
+.k-col-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 2px 4px; font-size: var(--fs-sm); font-weight: 600;
+}
+.k-col-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.k-card {
+  background: var(--bg-panel); border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-base); padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 7px;
+  width: 100%; text-align: left; box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-fast), transform var(--dur-fast);
+}
+.k-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+
+/* HiFox Image 3 Collapsed Empty Columns Panel */
+.k-collapsed-rail {
+  width: 168px; flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 8px; padding-top: 2px;
+}
+.k-collapsed-pill {
+  padding: 9px 12px; border-radius: var(--radius-base);
+  background: var(--bg-canvas); border: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: var(--fs-sm); color: var(--txt-secondary);
+}
+.k-collapsed-pill:hover { border-color: var(--border-strong); color: var(--txt-primary); }
+
+/* Full-Width 5:5 Task Split (Sidebar Auto-Collapses -> Huge Breathing Room!) */
+.task-split-grid {
+  flex: 1; min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(420px, 1fr) minmax(420px, 1.05fr);
+  overflow: hidden;
+}
+.task-pane {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--bg-canvas);
+}
+.task-pane + .task-pane { border-left: 1px solid var(--border-subtle); background: var(--bg-panel); }
+.pane-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; }
+
+/* ==========================================================================
+   View 3: Codex Image 2 Clean Knowledge / Materials Space
+   ========================================================================== */
+.docs-stage {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--bg-panel); overflow: hidden;
+}
+.docs-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 32px; }
+.docs-inner { max-width: 1020px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.doc-list-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px 88px;
+  align-items: center; gap: 12px;
+  padding: 11px 14px; border-radius: var(--radius-base);
+  border: 1px solid transparent; width: 100%; text-align: left;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.doc-list-row:hover { background: var(--bg-hover); }
+.doc-list-row.active { background: var(--bg-subtle); border-color: var(--border-subtle); }
+
+/* ==========================================================================
+   Centered Standard Page (Agents / Inbox / Integrations / Machine / Settings)
+   ========================================================================== */
+.page-scroll { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; padding: 22px 28px 36px; background: var(--bg-panel); }
+.page-container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.page-title { font-size: var(--fs-lg); font-weight: 650; margin: 0; letter-spacing: -0.015em; }
+.page-desc { font-size: var(--fs-sm); color: var(--txt-secondary); margin: 4px 0 0; }
+
+.agents-split {
+  flex: 1; min-width: 0; min-height: 0;
+  display: grid; grid-template-columns: minmax(340px, 1fr) 440px;
+  overflow: hidden; background: var(--bg-panel);
+}
+.agent-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border-radius: var(--radius-base); background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle); width: 100%; text-align: left;
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.agent-card:hover { border-color: var(--border-strong); }
+.agent-card.active { border-color: var(--txt-primary); background: var(--bg-panel); }
+.agent-drawer {
+  border-left: 1px solid var(--border-subtle); background: var(--bg-canvas);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+.layer-card {
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-base);
+  background: var(--bg-panel); overflow: hidden; flex-shrink: 0;
+}
+.layer-head {
+  padding: 9px 12px; background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: var(--fs-sm); font-weight: 600;
+}
+.layer-body { padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+
+/* Dropdowns & Modals */
+.dd-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; min-width: 296px;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-base); box-shadow: var(--shadow-pop);
+  padding: 6px; z-index: 90; display: flex; flex-direction: column; gap: 2px;
+}
+.dd-menu.right { left: auto; right: 0; min-width: 340px; }
+.dd-label { padding: 6px 8px 4px; font-size: 11px; color: var(--txt-muted); font-weight: 600; }
+.dd-item {
+  padding: 8px 9px; border-radius: 7px; font-size: var(--fs-sm); color: var(--txt-primary);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left;
+}
+.dd-item:hover { background: var(--bg-hover); }
+.dd-item.active { background: var(--bg-active); }
+
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0, 0, 0, 0.50);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 120; padding: 20px;
+}
+.modal-card {
+  width: 100%; max-width: 840px; max-height: 86vh;
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  border-radius: 14px; box-shadow: var(--shadow-modal);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.modal-head {
+  padding: 14px 18px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.modal-body { padding: 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+
+.clean-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.clean-table th, .clean-table td {
+  text-align: left; padding: 10px 11px;
+  border-bottom: 1px solid var(--border-subtle); vertical-align: top; line-height: 1.5;
+}
+.clean-table th { color: var(--txt-muted); font-weight: 600; background: var(--bg-subtle); }
+
+.toast {
+  position: fixed; bottom: 18px; right: 18px; max-width: 420px;
+  padding: 10px 14px; border-radius: var(--radius-base);
+  background: var(--bg-elevated); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-pop); font-size: var(--fs-sm);
+  display: flex; align-items: center; gap: 8px; z-index: 160;
+}
+
+.chat-empty-stage {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 24px 24px 160px; gap: 16px;
+}
+</style>
+</head>
+<body>
+<div id="app" class="app-shell"></div>
+
+<script>
+/* ==========================================================================
+   Safe Rendering & Crisp Inline SVG Icons
+   ========================================================================== */
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatRich(str) {
+  let s = escapeHtml(str);
+  s = s.replace(/^### (.+)$/gm, '<div style="font-size:14.5px;font-weight:650;margin:8px 0 2px;color:var(--txt-primary)">$1</div>');
+  s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+  return s;
+}
+
+const ICONS = {
+  chat: '<path d="M21 12a8.5 8.5 0 0 1-12.4 7.5L3 21l1.5-5.6A8.5 8.5 0 1 1 21 12Z"/>',
+  team: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+  docs: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  monitor: '<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/>',
+  checkSquare: '<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="m8.5 12 2.4 2.4 4.8-5"/>',
+  bot: '<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4M9 12.5h.01M15 12.5h.01M9.5 16h5"/>',
+  spark: '<path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7L12 3Z"/>',
+  folder: '<path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H10l2 2h6.5A2.5 2.5 0 0 1 21 8.5v9A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>',
+  shield: '<path d="M12 3 5 6v5.5c0 4.5 3 8.4 7 9.5 4-1.1 7-5 7-9.5V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>',
+  git: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4.5-12 2-12 7"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  chevronRight: '<path d="m9 6 6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  send: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="m5 12.5 4.2 4.2L19 7"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l2.5-2.5a5 5 0 0 0-7.1-7.1L11.5 5.3"/><path d="M14 11a5 5 0 0 0-7.5-.5L4 13a5 5 0 0 0 7.1 7.1l1.4-1.4"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  inspector: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  fileText: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  arrowLeft: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>'
+};
+
+function icon(name, cls = 'svg-icon') {
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
+}
+
+/* ==========================================================================
+   Realistic Medical R&D Data (宏思医疗 honsky)
+   ========================================================================== */
+const PERSONAS = {
+  dev: { id: 'dev', org: '宏思医疗 honsky', role: '研发 · 林澄', user: '林澄', avatar: '林', offline: false, machine: 'LAPTOP-LIN（仅本人）', desc: 'Codex 式三栏编码 + 空间任务协作 + 全高 Diff 审阅' },
+  pm: { id: 'pm', org: '宏思医疗 honsky', role: '产品/测试 · 周明', user: '周明', avatar: '周', offline: false, machine: 'MACBOOK-ZHOU（零代码仓）', desc: '只用看板、资料空间（PRD/WeKnora）与白盒验收' },
+  local: { id: 'local', org: '本机单机模式', role: '离线可用', user: '本机用户', avatar: '本', offline: true, machine: 'LAPTOP-LIN（纯离线）', desc: '无需登录团队：小助手 + 本机工作目录 + 本地文档离线直出' }
+};
+
+const SPACES = [
+  { id: 'drug', code: 'DRUG', name: '药库研发', color: 'drug', visibility: '私有', repos: ['honsky-frontend', 'honsky-stock-api'] },
+  { id: 'ins', code: 'INS', name: '医保结算', color: 'ins', visibility: '公开', repos: ['honsky-insurance-svc'] },
+  { id: 'sup', code: 'SUP', name: '客户支持', color: 'sup', visibility: '公开', repos: [] },
+  { id: 'plat', code: 'PLAT', name: '基础平台', color: 'drug', visibility: '公开', repos: ['trellis-panel'] }
+];
+
+const LOCAL_FOLDERS = [
+  { name: 'honsky-frontend', path: 'D:/work/honsky-frontend', branch: 'feat/drug-108-return-guard', space: '药库研发' },
+  { name: 'honsky-stock-api', path: 'D:/work/honsky-stock-api', branch: 'main', space: '药库研发' },
+  { name: 'trellis-panel', path: 'D:/my_demo/trellis-panel', branch: 'main', space: '基础平台 / 本机' }
+];
+
+const AGENTS = [
+  {
+    id: 'assistant', name: '小助手', spaceId: null, spaceLabel: '内置 · 离线可用', roleTag: '零门槛通用',
+    avatarChar: '助', tone: '', desc: '开箱即用，无需建空间或代码仓，支持离线问答、写本地文档与临时指定工作目录。',
+    instructionsVersion: '内置标准', tokens: '0.6k tokens',
+    instructions: '作为个人日常协作者，所有对话默认严格本人私有；随时可将成熟讨论一键沉淀为空间任务。',
+    resources: [{ name: '我的本机文档（离线）', scope: '仅本人' }],
+    declaredRepos: [],
+    overrideSlot: false,
+    customSlot: { machine: 'LAPTOP-LIN（我的本机）', runtime: 'Claude Code', model: 'Claude Sonnet 4.6', approval: '交互确认' }
+  },
+  {
+    id: 'drug-dev', name: '药库开发 Agent', spaceId: 'drug', spaceLabel: '药库研发', roleTag: '代码开发',
+    avatarChar: '开', tone: 'dev', desc: '专注药库出入库与退库拦截开发；仅共享岗位规范与知识库，默认继承当前操作者的本机执行槽。',
+    instructionsVersion: 'v4 · 11-20', tokens: '1.8k tokens',
+    instructions: '1. 强制优先读取任务锁定的固定版本 PRD 与 `.trellis/spec/backend/stock-guard.md`；\n2. 已结算/部分结算单据必须走 `settlement_status` 行级幂等锁；\n3. 完成后输出变更摘要等待开发者审阅，绝不绕过人工同步到团队动态。',
+    resources: [
+      { name: '药库研发 · 空间文档库', scope: '空间授权' },
+      { name: 'WeKnora · 药库合规知识库', scope: '组织公共' },
+      { name: 'trellis-check · 医疗代码质检技能', scope: '空间技能' },
+      { name: 'GitLab MCP（honsky/stock-*）', scope: '空间授权' }
+    ],
+    declaredRepos: ['honsky-frontend', 'honsky-stock-api'],
+    overrideSlot: false,
+    customSlot: { machine: 'LAPTOP-LIN（我的本机）', runtime: 'Codex', model: 'GPT-5.3 Codex', approval: '工作区内自动执行' }
+  },
+  {
+    id: 'drug-pm', name: '药库产品助手', spaceId: 'drug', spaceLabel: '药库研发', roleTag: '需求与 PRD',
+    avatarChar: '产', tone: 'pm', desc: '梳理医疗业务边界、核对 WeKnora 合规条款并冻结固定版本 PRD，全程零本地代码仓配置。',
+    instructionsVersion: 'v2 · 11-18', tokens: '1.2k tokens',
+    instructions: '结合 WeKnora 历史合规规则拆解需求，输出可逐条勾选的验收清单，并冻结不可变 PRD 快照。',
+    resources: [
+      { name: '药库研发 · 空间文档库', scope: '空间授权' },
+      { name: 'WeKnora · 医院上线规范库', scope: '组织公共' }
+    ],
+    declaredRepos: [],
+    overrideSlot: false,
+    customSlot: { machine: 'MACBOOK-ZHOU（我的本机）', runtime: 'Claude Code', model: 'Claude Sonnet 4.6', approval: '只读分析' }
+  },
+  {
+    id: 'drug-qa', name: '白盒测试 Agent', spaceId: 'drug', spaceLabel: '药库研发', roleTag: '白盒验收',
+    avatarChar: '测', tone: 'qa', desc: '按冻结版 PRD 与提交 Diff 生成回归报告；本岗位单独指定运行在团队隔离 Docker 共享机。',
+    instructionsVersion: 'v3 · 11-19', tokens: '1.4k tokens',
+    instructions: '逐条核验锁定 PRD 条款与本次 Diff 覆盖率，确保「模型完成回复」不等于「业务已验收」。',
+    resources: [
+      { name: '药库研发 · 空间文档库', scope: '空间授权' },
+      { name: '白盒边界用例模板', scope: '空间技能' }
+    ],
+    declaredRepos: ['honsky-frontend'],
+    overrideSlot: true,
+    customSlot: { machine: 'honsky-runner-01（团队 Docker 共享机）', runtime: 'Pi', model: 'GPT-5.3 Codex', approval: '容器只读 + 执行单测' }
+  }
+];
+
+const INITIAL_TASKS = [
+  {
+    id: 'DRUG-108', spaceId: 'drug', title: '已结算药库单据禁止退库与二次红冲',
+    type: '需求', status: '开发中', priority: 'P0 紧急', sprint: '2026-Q4 药库合规迭代',
+    assignee: '林澄', agentId: 'drug-dev', updated: '5分钟前',
+    summary: '医院月结完成后，若操作员对历史入库单触发退库，必须在前后端同时拦截，并展示结算批次号与合规申诉入口。',
+    materials: [
+      { id: 'doc-prd-108', title: 'PRD v3 · 已结算单据退库拦截规范', ver: 'v3 已锁定' },
+      { id: 'doc-design-108', title: '退库锁定弹窗与禁用态设计稿', ver: 'v2 已锁定' },
+      { id: 'snap-04', title: '执行输入快照 #04', ver: '不可变' }
+    ],
+    clarifications: [
+      '部分结算单据同样视为已锁定，不允许拆单退库（周明已确认）',
+      '审批通过后的冲红必须走新单据号，不得覆盖原入库流水（吴昊确认）'
+    ],
+    checklist: [
+      { text: 'ReturnOrderService 增加 settlement_status 强校验与行锁', done: true },
+      { text: 'ReturnModal.vue 展示锁定批次号并禁用提交按钮', done: true },
+      { text: '补齐已结算 / 部分结算 / 并发双击 3 组单元测试', done: true },
+      { text: '测试按 PRD v3 实测验收通过', done: false }
+    ],
+    activities: [
+      { author: '周明（产品）', time: '昨天 17:10', kind: 'comment', text: '已将 **PRD v3** 与 **设计稿 v2** 锁定为交付材料；后续草稿演进不影响本任务基线。' },
+      { author: '林澄 · 同步自私密对话', time: '今天 10:28', kind: 'summary', text: '已在 `worktree/drug-108` 完成 3 个文件修改与 14 条单测，待复核 Diff 后移交测试。' }
+    ]
+  },
+  {
+    id: 'DRUG-105', spaceId: 'drug', title: 'HONSKY-662 药品金额统一保留四位小数防尾差',
+    type: '缺陷', status: '待验收', priority: 'P1 高', sprint: '2026-Q4 药库合规迭代',
+    assignee: '陈敏', agentId: 'drug-qa', updated: '28分钟前',
+    summary: '统一入库、盘点、汇总报表 3 处金额字段精度为 4 位小数，彻底修复跨月对账 0.01 元尾差。',
+    materials: [{ id: 'doc-prd-105', title: 'PRD v1 · 医疗金额四位小数口径', ver: 'v1 已锁定' }],
+    clarifications: ['打印展示 2 位，底层存储与汇总强制保留 4 位'],
+    checklist: [
+      { text: '金额格式化统一迁至 Decimal.js', done: true },
+      { text: '白盒测试 Agent 12 组精度回归通过', done: true }
+    ],
+    activities: [{ author: '林澄', time: '昨天 19:02', kind: 'comment', text: '代码已合并，请测试按 PRD v1 验收。' }]
+  },
+  {
+    id: 'DRUG-112', spaceId: 'drug', title: '飞书反馈：采购入库单导出 CSV 列头错位',
+    type: '缺陷', status: '待分拣', priority: 'P1 高', sprint: '未排期',
+    assignee: '未指派', agentId: 'drug-pm', updated: '42分钟前',
+    summary: '来自飞书群「药库客户反馈」@任务助手自动采集：商品名含英文逗号时 CSV 导出错列。',
+    materials: [], clarifications: ['待产品确认是否同步修 Excel 模板'],
+    checklist: [{ text: '确认复现路径并纳入待开发', done: false }],
+    activities: [{ author: '飞书任务助手', time: '今天 09:42', kind: 'summary', text: '自动建单进入待分拣，已保留群消息快照。' }]
+  },
+  {
+    id: 'INS-42', spaceId: 'ins', title: '医保异地结算超时冲红幂等补偿',
+    type: '需求', status: '开发中', priority: 'P1 高', sprint: '2026-Q4 医保稳定性',
+    assignee: '林澄', agentId: 'drug-dev', updated: '昨天',
+    summary: '医保局接口超时 15 秒无返回时自动写入补偿队列，防重复扣费。',
+    materials: [{ id: 'wk-2', title: '医保超时重试标准 V3.2', ver: 'WeKnora 引用' }],
+    clarifications: ['最多自动重试 3 次，失败转人工工单'],
+    checklist: [{ text: '设计补偿状态机', done: false }],
+    activities: [{ author: '吴昊', time: '前天 15:30', kind: 'comment', text: '已挂载企业 WeKnora 规范。' }]
+  }
+];
+
+const INITIAL_CHATS = [
+  {
+    id: 'chat-108', agentId: 'drug-dev', title: 'DRUG-108 已结算退库拦截实现', taskId: 'DRUG-108',
+    status: 'waiting', statusText: '等你审阅 Diff', runTime: '1分12秒', queueTime: '4秒',
+    workdirLabel: 'worktree/drug-108', workdirFull: 'D:/work/.crux-worktrees/honsky-frontend/drug-108',
+    branch: 'feat/drug-108-return-guard', updatedAt: '5分钟前',
+    filesChanged: [
+      { path: 'src/services/ReturnOrderService.ts', add: 14, del: 2, diff: [
+        { t: 'ctx', l: '  async createReturnOrder(orderId: string) {' },
+        { t: 'del', l: '-   const order = await this.repo.findById(orderId);' },
+        { t: 'add', l: '+   const order = await this.repo.findByIdForUpdate(orderId);' },
+        { t: 'add', l: '+   if (["SETTLED", "PARTIAL_SETTLED"].includes(order.settlementStatus)) {' },
+        { t: 'add', l: '+     throw new BizError("STOCK_SETTLED_LOCKED", order.settlementBatchNo);' },
+        { t: 'add', l: '+   }' },
+        { t: 'ctx', l: '    return this.repo.createReturnRecord(order);' },
+        { t: 'ctx', l: '  }' }
+      ]},
+      { path: 'src/views/stock/ReturnModal.vue', add: 22, del: 4, diff: [
+        { t: 'ctx', l: '  <div v-if="order.isSettledLocked" class="lock-banner">' },
+        { t: 'add', l: '+   已于批次 {{ order.settlementBatchNo }} 完成财务结算，禁止直接退库' },
+        { t: 'add', l: '+   <button @click="openRedOffsetFlow">发起合规红冲申请</button>' },
+        { t: 'ctx', l: '  </div>' }
+      ]},
+      { path: 'tests/returnGuard.spec.ts', add: 48, del: 0, diff: [
+        { t: 'add', l: '+ it("blocks PARTIAL_SETTLED stock return with batchNo", async () => {' },
+        { t: 'add', l: '+   await expect(svc.createReturnOrder("ORD-991")).rejects.toThrow("STOCK_SETTLED_LOCKED");' },
+        { t: 'add', l: '+ });' }
+      ]}
+    ],
+    specs: ['.trellis/spec/backend/stock-guard.md', '.trellis/spec/frontend/css-design.md'],
+    btwList: [
+      { id: 'btw-1', title: '为什么选悲观锁而不是乐观锁？', answer: '退库与月结并发窗口极短但资金一致性最高，行锁实测 <18ms，避免前端报错重试。' },
+      { id: 'btw-2', title: 'STOCK_SETTLED_LOCKED 错误码前端映射表在哪？', answer: '在 `src/constants/bizErrorMap.ts:42`，已自动对齐多语言提示。' }
+    ],
+    messages: [
+      { role: 'user', text: '请按任务锁定的 **PRD v3** 实现已结算单据禁止退库，前后端都要拦住，并补齐单元测试。' },
+      {
+        role: 'agent', time: '10:26 · 执行 1分12秒（排队 4秒）',
+        text: '已按任务冻结的 **PRD v3** 与项目规范 `.trellis/spec/backend/stock-guard.md` 完成全部实现，改动严格隔离在独立 Worktree（`worktree/drug-108`）：\n\n- **后端幂等拦截**：`ReturnOrderService.ts` 改为 `findByIdForUpdate` 行锁读取，同时阻断 `SETTLED` 与 `PARTIAL_SETTLED`；\n- **前端锁定态**：`ReturnModal.vue` 明确展示结算批次号与「合规红冲申请」入口；\n- **自动化校验**：新增 3 组边界单测，14/14 全部通过。\n\n请点下方卡片的 **查看变更** 在全高视图中审阅 Diff，确认后可一键同步进展到 `DRUG-108` 团队动态。',
+        showChangeCard: true
+      }
+    ]
+  },
+  {
+    id: 'chat-pm-108', agentId: 'drug-pm', title: 'DRUG-108 边界澄清与 PRD v3 冻结', taskId: 'DRUG-108',
+    status: 'done', statusText: '已完成', runTime: '38秒', queueTime: '1秒',
+    workdirLabel: '临时目录（自动）', workdirFull: '系统托管临时目录（零本地代码仓）',
+    branch: '', updatedAt: '昨天', filesChanged: [], specs: ['WeKnora · 医院上线规范库'], btwList: [],
+    messages: [
+      { role: 'user', text: '结合 WeKnora 医院月结规范，核对部分结算单据能否拆单退库，并生成可冻结的 PRD v3。' },
+      { role: 'agent', time: '昨天 16:18 · 执行 38秒', text: '依据 **WeKnora《医院药库月结规范》第 4.2 条**：部分结算单据已产生财务凭证，**一律禁止拆单退库**。\n\n已整理并冻结 **PRD v3**，研发与测试后续引用的是不可变快照。', showChangeCard: false }
+    ]
+  },
+  {
+    id: 'chat-local', agentId: 'assistant', title: '离线梳理 trellis-panel 导航架构', taskId: null,
+    status: 'done', statusText: '离线就绪', runTime: '22秒', queueTime: '0秒',
+    workdirLabel: 'trellis-panel', workdirFull: 'D:/my_demo/trellis-panel',
+    branch: 'main', updatedAt: '今天 09:15',
+    filesChanged: [
+      { path: 'src/renderer/src/my/layout/MyApp.tsx', add: 8, del: 12, diff: [
+        { t: 'del', l: '- const [shellMode, setShellMode] = useState<"work"|"code">("work");' },
+        { t: 'add', l: '+ const workdir = useSessionWorkdir(activeChatId); // 下沉为会话工作目录属性' },
+        { t: 'add', l: '+ const inspectorOpen = useInspectorToggle();' }
+      ]}
+    ],
+    specs: ['AGENTS.md', 'DESIGN.md'],
+    btwList: [{ id: 'btw-l1', title: '未登录团队时数据存在哪？', answer: '全部保存在本机 SQLite 与本地目录，登录后可选择将单条对话沉淀到团队空间。' }],
+    messages: [
+      { role: 'user', text: '我还没登录团队，帮我离线扫描一下 `trellis-panel` 里的顶栏 `Work / Code` 切换入口。' },
+      { role: 'agent', time: '今天 09:15 · 纯离线执行 22秒', text: '已在本机离线扫描 `D:/my_demo/trellis-panel`，定位到 `MyApp.tsx` 中的双模式切换。你可以直接点右侧或下方 **查看变更** 审阅改动，或者随时登录后转为空间任务。', showChangeCard: true }
+    ]
+  }
+];
+
+const DOCS_LIST = [
+  { id: 'doc-prd-108', title: 'PRD v3 · 已结算单据退库拦截规范', ownerScope: 'space', spaceName: '药库研发', type: 'PRD', lockBadge: 'v3 已锁定 · DRUG-108', author: '周明', updated: '昨天 16:20',
+    content: '**固定版本基线保护**：本文档已被任务 `DRUG-108` 冻结引用。后续作者继续撰写 v4 草稿，或删除原始讨论对话，均不会破坏开发与测试的输入快照。\n\n### 核心验收规则\n1. 已结算（`SETTLED`）与部分结算（`PARTIAL_SETTLED`）单据均禁止直接退库；\n2. 前端拦截弹窗必须展示财务结算批次号与「申请红冲」入口；\n3. 后端返回统一错误码 `STOCK_SETTLED_LOCKED`，禁止静默覆写原流水。' },
+  { id: 'doc-design-108', title: '退库锁定弹窗与禁用态设计稿', ownerScope: 'space', spaceName: '药库研发', type: '设计稿', lockBadge: 'v2 已锁定 · DRUG-108', author: '周明', updated: '昨天 17:05',
+    content: '遵循 Crux 零蓝中性视觉体系：使用 10px 标准圆角、1px 细描边与语义警告色提示财务锁定批次号。' },
+  { id: 'wk-1', title: '二级以上医院药库月结与财务对账规范（2026版）', ownerScope: 'weknora', spaceName: '企业 WeKnora', type: '规范', lockBadge: 'WeKnora 权威库', author: '医疗合规办', updated: '2小时前',
+    content: '全组织只读引用的医疗合规知识库，产品、测试、开发无需打开任何代码目录即可直接检索并作为不可变快照发送给 Agent。\n\n### 关键条款\n- **第 4.2 条**：已入财务结算凭证的单据严禁物理删除或直接退库；\n- **第 5.1 条**：药库金额底层统一 4 位小数，禁止前端浮点累加。' },
+  { id: 'wk-2', title: '医保异地直结接口超时重试标准（国家局 V3.2）', ownerScope: 'weknora', spaceName: '企业 WeKnora', type: '规范', lockBadge: 'WeKnora 权威库', author: '架构组', updated: '昨天',
+    content: '超时 15 秒无返回时以原交易 `msgid` 发起幂等查询，最多自动重试 3 次，失败转人工工单。' },
+  { id: 'my-doc-1', title: '我的架构草稿 · 药库并发锁压测笔记', ownerScope: 'mine', spaceName: '我的文档（离线）', type: '草稿', lockBadge: '本机离线可读', author: '林澄', updated: '今天 08:40',
+    content: '仅保存在本机的个人草稿，支持断网编辑；成熟后可一键发布到「药库研发」空间并冻结版本号。\n\n- 200 req/s 下 `FOR UPDATE` 行锁平均耗时 18ms，无死锁。' },
+  { id: 'snap-04', title: 'DRUG-108 执行输入快照 #04', ownerScope: 'space', spaceName: '药库研发', type: '执行快照', lockBadge: '不可变审计记录', author: '系统自动生成', updated: '今天 09:30',
+    content: '完整记录 `DRUG-108` 开工时绑定的 PRD v3、设计稿 v2 及 `.trellis/spec/backend/stock-guard.md` 哈希指纹，确保交付可回溯。' }
+];
+
+const INBOX_ITEMS = [
+  { id: 'inb-1', kind: 'agent', unread: true, title: '药库开发 Agent 已完成 DRUG-108 改动，等你审阅 3 处 Diff', sub: '药库研发 · 执行 1分12秒（排队 4秒）· 14/14 单测通过', time: '5分钟前', target: 'chat', chatId: 'chat-108', openDiff: true },
+  { id: 'inb-2', kind: 'agent', unread: true, title: '飞书任务助手采集到 1 条待分拣故障（DRUG-112）', sub: '药库研发 · CSV 导出列头错位 · 保留原群消息快照', time: '42分钟前', target: 'board', taskId: 'DRUG-112' },
+  { id: 'inb-3', kind: 'handoff', unread: true, title: '周明 冻结了 DRUG-108 的交付材料（PRD v3 + 设计稿 v2）', sub: '药库研发 · 你的开发基线已锁定', time: '昨天 17:10', target: 'task', taskId: 'DRUG-108' }
+];
+
+/* ==========================================================================
+   Application State
+   ========================================================================== */
+const state = {
+  theme: 'light', // Crisp Codex Light default (Dark toggleable anytime!)
+  density: 'standard',
+  persona: 'dev',
+  rail: 'chat', // chat | team | docs | org | integrations | machine | settings
+  sidebarOpen: true,
+
+  // Global Default Local Execution Slot (Inherited by all Space Agents!)
+  globalSlot: {
+    machine: 'LAPTOP-LIN（我的本机 · 仅本人）',
+    runtime: 'Codex',
+    model: 'GPT-5.3 Codex',
+    approval: '工作区内自动执行（写外目录询问）'
+  },
+
+  // Rail 1: Chat Workbench (Codex Image 1)
+  selectedChatId: 'chat-108',
+  chatIsNew: false,
+  newChatAgentId: 'drug-dev',
+  inspectorOpen: true,
+  diffStageOpen: false,
+  diffFileIdx: 0,
+  diffTab: 'diff', // diff | services | spec
+  wdPopoverOpen: false,
+  newChatWdMode: 'agent_default',
+  newChatManualPath: 'D:/work/honsky-frontend',
+  showLockedTip: false,
+
+  // Rail 2: Team Collaboration (HiFox Image 3 Single-Space Accordion)
+  teamSub: 'space_tasks', // inbox | my_tasks | agents | space_tasks | task_split | automations | skills
+  expandedSpaceId: 'drug', // Strictly 1 space expanded at a time!
+  boardTypeFilter: '全部',
+  selectedTaskId: 'DRUG-108',
+  taskTab: 'activity',
+  taskDiffMode: false, // Inside task split, toggle Left pane between Task Detail and Full-Height Diff!
+  selectedAgentId: 'drug-dev',
+  inboxFilter: 'all',
+
+  // Rail 3: Docs Space (Codex Image 2)
+  docsScope: 'all', // all | mine | space | weknora
+  docsType: '全部',
+  docsSearch: '',
+  selectedDocId: null, // null = clean gallery list (Image 2), string = reader open!
+
+  // Topbar overlays & modals
+  orgMenuOpen: false,
+  liveMenuOpen: false,
+  showCmdModal: false,
+  cmdQuery: '',
+  showBindModal: false,
+  showV4GuideModal: false,
+  preflightRan: false,
+  toastMsg: '',
+  toastTimer: null,
+
+  // Mutable live collections
+  tasks: JSON.parse(JSON.stringify(INITIAL_TASKS)),
+  chats: JSON.parse(JSON.stringify(INITIAL_CHATS)),
+  agents: JSON.parse(JSON.stringify(AGENTS)),
+  inbox: JSON.parse(JSON.stringify(INBOX_ITEMS))
+};
+
+function applyQueryBoot() {
+  const q = new URLSearchParams(window.location.search);
+  const t = q.get('t'); if (t === 'dark' || t === 'light') state.theme = t;
+  const d = q.get('d'); if (['small', 'standard', 'large'].includes(d)) state.density = d;
+  const p = q.get('p');
+  if (['dev', 'pm', 'local'].includes(p)) {
+    state.persona = p;
+    if (p === 'pm') { state.selectedChatId = 'chat-pm-108'; state.selectedAgentId = 'drug-pm'; }
+    if (p === 'local') { state.selectedChatId = 'chat-local'; state.selectedAgentId = 'assistant'; state.rail = 'chat'; }
+  }
+  const v = q.get('v');
+  if (v === 'chat') { state.rail = 'chat'; state.chatIsNew = false; }
+  else if (v === 'newchat') { state.rail = 'chat'; state.chatIsNew = true; state.wdPopoverOpen = true; }
+  else if (v === 'diff') { state.rail = 'chat'; state.chatIsNew = false; state.diffStageOpen = true; state.inspectorOpen = false; state.sidebarOpen = false; }
+  else if (v === 'board') { state.rail = 'team'; state.teamSub = 'space_tasks'; }
+  else if (v === 'task') { state.rail = 'team'; state.teamSub = 'task_split'; state.sidebarOpen = false; }
+  else if (v === 'agents') { state.rail = 'team'; state.teamSub = 'agents'; }
+  else if (v === 'docs') { state.rail = 'docs'; state.selectedDocId = null; }
+  else if (v === 'docread') { state.rail = 'docs'; state.selectedDocId = 'doc-prd-108'; }
+  else if (v === 'integrations') { state.rail = 'integrations'; state.preflightRan = true; }
+  else if (v === 'machine') { state.rail = 'machine'; }
+
+  if (q.get('live') === '1') state.liveMenuOpen = true;
+  if (q.get('guide') === '1') state.showV4GuideModal = true;
+}
+
+function showToast(msg) {
+  state.toastMsg = msg;
+  if (state.toastTimer) clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => { state.toastMsg = ''; render(); }, 3400);
+  render();
+}
+function getAgent(id) { return state.agents.find(a => a.id === id) || state.agents[0]; }
+function getTask(id) { return state.tasks.find(t => t.id === id) || state.tasks[0]; }
+function getChat(id) { return state.chats.find(c => c.id === id) || state.chats[0]; }
+function getEffectiveSlot(ag) { return ag.overrideSlot ? ag.customSlot : state.globalSlot; }
+
+/* ==========================================================================
+   TitleBar + Leftmost Single-Responsibility Icon Rail
+   ========================================================================== */
+function renderTitleBar() {
+  const p = PERSONAS[state.persona];
+  const liveCount = state.persona === 'local' ? 0 : 2;
+  return `
+  <header class="titlebar">
+    <div class="tb-left">
+      <div class="brand-mark">C</div>
+      <div class="popover-anchor">
+        <button class="org-btn" onclick="toggleOrgMenu(event)">
+          <span class="trunc">${escapeHtml(p.org)}</span>
+          <span class="pill-mini ${p.offline ? 'offline' : ''}">${escapeHtml(p.role)}</span>
+          ${icon('chevronDown', 'svg-icon-sm')}
+        </button>
+        ${state.orgMenuOpen ? `
+        <div class="dd-menu" onclick="event.stopPropagation()">
+          <div class="dd-label">切换工作视角 / 离线模式</div>
+          ${Object.values(PERSONAS).map(x => `
+            <button class="dd-item ${state.persona === x.id ? 'active' : ''}" onclick="switchPersona('${x.id}')">
+              <div>
+                <div style="font-weight:600">${escapeHtml(x.org)} · ${escapeHtml(x.role)}</div>
+                <div style="font-size:11px;color:var(--txt-muted)">${escapeHtml(x.desc)}</div>
+              </div>
+              ${state.persona === x.id ? icon('check', 'svg-icon-sm') : ''}
+            </button>
+          `).join('')}
+        </div>` : ''}
+      </div>
+      <button class="icon-btn ${state.sidebarOpen ? '' : 'active'}" title="展开或折叠侧边栏" onclick="toggleSidebar()">${icon('sidebar')}</button>
+    </div>
+
+    <div class="tb-center">
+      <button class="search-bar" onclick="openCmd()">
+        ${icon('search', 'svg-icon-sm')}
+        <span class="label">搜索任务、对话、岗位 Agent 或资料...</span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+    </div>
+
+    <div class="tb-right">
+      ${liveCount > 0 ? `
+      <div class="popover-anchor">
+        <button class="tb-pill live" onclick="toggleLiveMenu(event)">
+          <span class="live-dot warn"></span>
+          <span>并行 Agent · ${liveCount}</span>
+        </button>
+        ${state.liveMenuOpen ? `
+        <div class="dd-menu right" onclick="event.stopPropagation()">
+          <div class="dd-label">多 Agent 实时运行态势（不丢当前上下文一键直达）</div>
+          <button class="dd-item" onclick="jumpLiveChat('chat-108', true)">
+            <div>
+              <div style="font-weight:600;display:flex;align-items:center;gap:6px;"><span class="status-dot waiting"></span> 药库开发 Agent · DRUG-108</div>
+              <div style="font-size:11px;color:var(--txt-muted);margin-top:2px;">已修改 3 个文件（+84 -6）· 等待你审阅 Diff</div>
+            </div>
+            <span class="tag warning">去审阅</span>
+          </button>
+          <button class="dd-item" onclick="openTeamTaskSplit('DRUG-105')">
+            <div>
+              <div style="font-weight:600;display:flex;align-items:center;gap:6px;"><span class="status-dot running"></span> 白盒测试 Agent · DRUG-105</div>
+              <div style="font-size:11px;color:var(--txt-muted);margin-top:2px;">Docker 共享机回归中（12/12 边界用例）</div>
+            </div>
+            <span class="tag info">进行中</span>
+          </button>
+          <button class="dd-item" onclick="openTeamBoardTriage()">
+            <div>
+              <div style="font-weight:600;display:flex;align-items:center;gap:6px;"><span class="status-dot done"></span> 飞书任务助手 · DRUG-112</div>
+              <div style="font-size:11px;color:var(--txt-muted);margin-top:2px;">1 条新故障已进药库待分拣</div>
+            </div>
+            <span class="tag">去分拣</span>
+          </button>
+        </div>` : ''}
+      </div>` : ''}
+
+      <button class="tb-pill" onclick="openV4Guide()">
+        ${icon('spark', 'svg-icon-sm')}
+        <span>v4 设计说明</span>
+      </button>
+
+      <div class="seg-mini" title="三档界面密度">
+        <button class="${state.density === 'small' ? 'active' : ''}" onclick="setDensity('small')">紧凑</button>
+        <button class="${state.density === 'standard' ? 'active' : ''}" onclick="setDensity('standard')">标准</button>
+        <button class="${state.density === 'large' ? 'active' : ''}" onclick="setDensity('large')">舒适</button>
+      </div>
+      <button class="icon-btn" title="切换深浅主题（Codex 纸白 / Crux 炭黑）" onclick="toggleTheme()">
+        ${state.theme === 'light' ? icon('moon') : icon('sun')}
+      </button>
+    </div>
+  </header>`;
+}
+
+function renderIconRail() {
+  const unread = state.inbox.filter(i => i.unread).length;
+  const isLocal = state.persona === 'local';
+  const top = [
+    { id: 'chat', label: '对话工作台（按 Agent 分组 · Codex 三栏）', ic: 'chat', badge: 0 },
+    { id: 'team', label: '团队协作（统一收件箱 · 空间任务 · 岗位 Agent）', ic: 'team', badge: isLocal ? 0 : unread },
+    { id: 'docs', label: '资料空间（我的文档 · 空间固定版本 · 企业 WeKnora）', ic: 'docs', badge: 0 },
+    { id: 'org', label: '组织与成员权限', ic: 'users', badge: 0 }
+  ];
+  const bot = [
+    { id: 'integrations', label: '应用集成与权限预检', ic: 'grid' },
+    { id: 'machine', label: '本机执行槽与目录映射（在线）', ic: 'monitor', online: true },
+    { id: 'settings', label: '设置与安全护栏', ic: 'settings' }
+  ];
+  return `
+  <nav class="icon-rail" aria-label="单职责主导航">
+    <div class="rail-group">
+      ${top.map(it => `
+        <button class="rail-btn ${state.rail === it.id ? 'active' : ''}" title="${it.label}" onclick="switchRail('${it.id}')">
+          ${icon(it.ic, 'svg-icon-lg')}
+          ${it.badge > 0 ? `<span class="rail-badge">${it.badge}</span>` : ''}
+        </button>
+      `).join('')}
+    </div>
+    <div class="rail-group">
+      ${bot.map(it => `
+        <button class="rail-btn ${state.rail === it.id ? 'active' : ''}" title="${it.label}" onclick="switchRail('${it.id}')">
+          ${icon(it.ic, 'svg-icon-lg')}
+          ${it.online ? '<span class="rail-online-dot"></span>' : ''}
+        </button>
+      `).join('')}
+    </div>
+  </nav>`;
+}
+
+/* ==========================================================================
+   Single-Responsibility Sidebars (Zero Duplicate Entries Across Rail Tabs!)
+   ========================================================================== */
+function renderSidebar() {
+  if (!state.sidebarOpen) return '';
+  if (state.rail === 'chat') return renderChatSidebar();
+  if (state.rail === 'team') return renderTeamSidebar();
+  if (state.rail === 'docs') return renderDocsSidebar();
+  return '';
+}
+
+function renderChatSidebar() {
+  const isLocal = state.persona === 'local';
+  const agents = isLocal ? state.agents.filter(a => a.id === 'assistant') : state.agents;
+  return `
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <span class="sidebar-title">对话</span>
+      <button class="btn btn-sm btn-primary" onclick="startNewChat(state.newChatAgentId)">${icon('plus', 'svg-icon-sm')} 新对话</button>
+    </div>
+    <div class="sidebar-scroll">
+      ${agents.map(ag => {
+        const list = state.chats.filter(c => c.agentId === ag.id);
+        return `
+          <div class="nav-label">
+            <span style="display:flex;align-items:center;gap:6px;color:var(--txt-primary)">
+              <span class="agent-avatar ${ag.tone}" style="width:18px;height:18px;font-size:10px;border-radius:5px;">${ag.avatarChar}</span>
+              ${escapeHtml(ag.name)}
+            </span>
+            <button class="icon-btn" style="width:20px;height:20px;" title="与 ${escapeHtml(ag.name)} 新开会话" onclick="startNewChat('${ag.id}')">${icon('plus', 'svg-icon-sm')}</button>
+          </div>
+          ${list.length ? list.map(c => `
+            <button class="chat-row ${!state.chatIsNew && state.selectedChatId === c.id ? 'active' : ''}" onclick="openChat('${c.id}')">
+              <div class="chat-row-top">
+                <span class="status-dot ${c.status}"></span>
+                <span class="trunc">${escapeHtml(c.title)}</span>
+              </div>
+              <div class="chat-row-sub">
+                <span>${c.taskId ? escapeHtml(c.taskId) : '自由对话'}</span>
+                <span>${escapeHtml(c.updatedAt)}</span>
+              </div>
+            </button>
+          `).join('') : `
+            <button class="nav-item" style="color:var(--txt-muted);font-size:12px;" onclick="startNewChat('${ag.id}')">
+              <span>+ 开始第一条对话</span>
+            </button>
+          `}
+        `;
+      }).join('')}
+      ${isLocal ? `
+        <div class="card-subtle" style="margin:10px 4px 0;font-size:12px;">
+          <div style="font-weight:600;margin-bottom:4px;">纯离线单机模式</div>
+          <div style="color:var(--txt-secondary);margin-bottom:8px;">小助手与本地目录审阅离线可用，随时可登录加入团队。</div>
+          <button class="btn btn-sm btn-primary" style="width:100%" onclick="switchPersona('dev')">登录宏思医疗</button>
+        </div>
+      ` : ''}
+    </div>
+    <div class="sidebar-foot">
+      <button class="nav-item" style="height:26px;padding:0 6px;font-size:11.5px;" onclick="switchRail('machine')">
+        <span class="live-dot ok"></span>
+        <span class="trunc">默认槽 · ${escapeHtml(state.globalSlot.runtime)}</span>
+      </button>
+    </div>
+  </aside>`;
+}
+
+/* Single-Space Auto-Accordion Team Sidebar (Zero Header Sandwich + Zero Tree Bloat!) */
+function renderTeamSidebar() {
+  if (state.persona === 'local') {
+    return `
+    <aside class="sidebar">
+      <div class="sidebar-head"><span class="sidebar-title">团队协作</span></div>
+      <div class="sidebar-scroll" style="padding:12px;">
+        <div class="card-subtle stack-sm">
+          <div style="font-weight:600">当前处于本机单机模式</div>
+          <div style="font-size:12px;color:var(--txt-secondary)">加入组织后，这里将按空间管理任务看板、岗位 Agent 与自动化流水线。</div>
+          <button class="btn btn-sm btn-primary" onclick="switchPersona('dev')">登录并切换到宏思医疗</button>
+        </div>
+      </div>
+    </aside>`;
+  }
+
+  const unread = state.inbox.filter(i => i.unread).length;
+  const triageCount = state.tasks.filter(t => t.status === '待分拣').length;
+  return `
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <span class="sidebar-title">团队协作</span>
+      <button class="icon-btn" title="新建空间任务" onclick="openBindModal('create')">${icon('plus')}</button>
+    </div>
+    <div class="sidebar-scroll">
+      <button class="nav-item ${state.teamSub === 'inbox' ? 'active' : ''}" onclick="setTeamSub('inbox')">
+        ${icon('inbox')}
+        <span class="label">收件箱（统一未读）</span>
+        ${unread > 0 ? `<span class="count unread">${unread}</span>` : ''}
+      </button>
+      <button class="nav-item ${state.teamSub === 'my_tasks' ? 'active' : ''}" onclick="setTeamSub('my_tasks')">
+        ${icon('checkSquare')}
+        <span class="label">我的任务</span>
+        <span class="count">${state.tasks.length}</span>
+      </button>
+      <button class="nav-item ${state.teamSub === 'agents' ? 'active' : ''}" onclick="setTeamSub('agents')">
+        ${icon('bot')}
+        <span class="label">全部岗位 Agent</span>
+        <span class="count">${state.agents.length}</span>
+      </button>
+
+      <div class="nav-label">
+        <span>我的空间（单空间自动折叠）</span>
+      </div>
+      ${SPACES.map(sp => {
+        const open = state.expandedSpaceId === sp.id;
+        return `
+          <button class="nav-item" onclick="toggleSpaceAccordion('${sp.id}')">
+            ${icon(open ? 'chevronDown' : 'chevronRight', 'svg-icon-sm')}
+            <span class="space-badge ${sp.color}"></span>
+            <span class="label" style="font-weight:${open ? '650' : '500'};color:${open ? 'var(--txt-primary)' : 'var(--txt-secondary)'}">${escapeHtml(sp.name)}</span>
+            <span class="count">${sp.code}</span>
+          </button>
+          ${open ? `
+            <button class="nav-item nav-indent ${state.teamSub === 'space_tasks' ? 'active' : ''}" onclick="setTeamSub('space_tasks')">
+              ${icon('checkSquare', 'svg-icon-sm')}
+              <span class="label">任务</span>
+              ${sp.id === 'drug' && triageCount > 0 ? `<span class="count unread">${triageCount}</span>` : ''}
+            </button>
+            <button class="nav-item nav-indent ${state.teamSub === 'agents' ? 'active' : ''}" onclick="setTeamSub('agents')">
+              ${icon('bot', 'svg-icon-sm')}
+              <span class="label">岗位 Agents</span>
+            </button>
+            <button class="nav-item nav-indent ${state.teamSub === 'automations' ? 'active' : ''}" onclick="setTeamSub('automations')">
+              ${icon('bolt', 'svg-icon-sm')}
+              <span class="label">自动化</span>
+            </button>
+            <button class="nav-item nav-indent ${state.teamSub === 'skills' ? 'active' : ''}" onclick="setTeamSub('skills')">
+              ${icon('spark', 'svg-icon-sm')}
+              <span class="label">空间技能</span>
+            </button>
+            <button class="nav-item nav-indent" onclick="jumpToSpaceDocs()">
+              ${icon('docs', 'svg-icon-sm')}
+              <span class="label">空间资料 ↗</span>
+            </button>
+          ` : ''}
+        `;
+      }).join('')}
+    </div>
+    <div class="sidebar-foot">
+      <span style="font-size:11px;color:var(--txt-muted)">对话请从最左「对话」进入</span>
+    </div>
+  </aside>`;
+}
+
+/* Codex Image 2 Docs Space Sidebar */
+function renderDocsSidebar() {
+  const isLocal = state.persona === 'local';
+  return `
+  <aside class="sidebar">
+    <div class="sidebar-head">
+      <span class="sidebar-title">资料空间</span>
+      <button class="icon-btn" title="新建草稿文档" onclick="showToast('已创建新的本地草稿文档（离线可用）')">${icon('plus')}</button>
+    </div>
+    <div class="sidebar-scroll">
+      <button class="nav-item ${state.docsScope === 'all' ? 'active' : ''}" onclick="setDocsScope('all')">
+        ${icon('folder')} <span class="label">全部</span>
+      </button>
+      <button class="nav-item ${state.docsScope === 'mine' ? 'active' : ''}" onclick="setDocsScope('mine')">
+        ${icon('fileText')} <span class="label">我的文档（离线）</span>
+      </button>
+      ${!isLocal ? `
+        <button class="nav-item ${state.docsScope === 'space' ? 'active' : ''}" onclick="setDocsScope('space')">
+          ${icon('lock')} <span class="label">空间固定版本</span>
+        </button>
+        <button class="nav-item ${state.docsScope === 'weknora' ? 'active' : ''}" onclick="setDocsScope('weknora')">
+          ${icon('globe')} <span class="label">企业 WeKnora</span>
+        </button>
+      ` : ''}
+
+      <div class="nav-label"><span>最近打开</span></div>
+      ${DOCS_LIST.filter(d => !isLocal || d.ownerScope === 'mine').slice(0, 4).map(d => `
+        <button class="nav-item ${state.selectedDocId === d.id ? 'active' : ''}" onclick="openDocReader('${d.id}')">
+          ${icon('fileText', 'svg-icon-sm')}
+          <span class="label">${escapeHtml(d.title)}</span>
+        </button>
+      `).join('')}
+    </div>
+    <div class="sidebar-foot">
+      <span style="font-size:11px;color:var(--txt-muted)">全程零本地代码仓要求</span>
+    </div>
+  </aside>`;
+}
+
+/* ==========================================================================
+   Rail 1 Stage: Codex Image 1 Chat Workbench + Collapsible Inspector + Full-Height Diff
+   ========================================================================== */
+function renderChatStage() {
+  if (state.chatIsNew) return renderNewChatCanvas();
+
+  const chat = getChat(state.selectedChatId);
+  const agent = getAgent(chat.agentId);
+  const task = chat.taskId ? getTask(chat.taskId) : null;
+  const hasFiles = chat.filesChanged && chat.filesChanged.length > 0;
+  const totalAdd = (chat.filesChanged || []).reduce((s, f) => s + f.add, 0);
+  const totalDel = (chat.filesChanged || []).reduce((s, f) => s + f.del, 0);
+
+  return `
+  <div class="chat-workbench">
+    <!-- Center Breathable Conversation Column -->
+    <section class="chat-column">
+      <div class="pane-header">
+        <div class="row-nowrap">
+          <span class="agent-avatar ${agent.tone}">${agent.avatarChar}</span>
+          <span class="trunc" style="font-weight:600;font-size:13.5px;">${escapeHtml(chat.title)}</span>
+          <span class="tag" style="height:20px;font-size:10.5px;">仅本人私有</span>
+        </div>
+        <div class="row-nowrap">
+          ${task && state.persona !== 'local' ? `
+            <button class="btn btn-sm" onclick="openTeamTaskSplit('${task.id}')">${icon('team', 'svg-icon-sm')} ${escapeHtml(task.id)} 分屏</button>
+          ` : state.persona !== 'local' ? `
+            <button class="btn btn-sm" onclick="openBindModal('create')">${icon('plus', 'svg-icon-sm')} 转任务</button>
+          ` : ''}
+          ${hasFiles ? `
+            <button class="btn btn-sm ${state.diffStageOpen ? 'btn-info' : ''}" onclick="toggleDiffStage()">
+              ${icon('git', 'svg-icon-sm')} ${state.diffStageOpen ? '收起 Diff' : `变更 (+${totalAdd} -${totalDel})`}
+            </button>
+          ` : ''}
+          <button class="icon-btn ${state.inspectorOpen && !state.diffStageOpen ? 'active' : ''}" title="切换右侧上下文与工程检视栏" onclick="toggleInspector()">
+            ${icon('inspector')}
+          </button>
+        </div>
+      </div>
+
+      <div class="chat-stream">
+        <div class="chat-measure">
+          ${chat.messages.map(m => {
+            if (m.role === 'user') {
+              return `<div class="msg-user">${formatRich(m.text)}</div>`;
+            }
+            return `
+            <div class="msg-agent">
+              <div class="msg-agent-meta">
+                <span class="agent-avatar ${agent.tone}" style="width:20px;height:20px;font-size:10px;">${agent.avatarChar}</span>
+                <span style="font-weight:600;color:var(--txt-primary)">${escapeHtml(agent.name)}</span>
+                <span>${escapeHtml(m.time)}</span>
+              </div>
+              <div style="white-space:pre-line">${formatRich(m.text)}</div>
+
+              ${m.showChangeCard && hasFiles ? `
+              <div class="file-change-card">
+                <div class="fc-head">
+                  <div class="row-gap">
+                    ${icon('fileText', 'svg-icon-sm')}
+                    <span style="font-weight:600;font-size:12.5px;">已编辑 ${chat.filesChanged.length} 个文件</span>
+                    <span class="mono" style="font-size:12px;color:var(--accent-success)">+${totalAdd}</span>
+                    <span class="mono" style="font-size:12px;color:var(--accent-danger)">-${totalDel}</span>
+                  </div>
+                  <div class="row-gap">
+                    <button class="btn btn-sm btn-ghost" onclick="showToast('已模拟回滚至上一安全检查点')">撤销</button>
+                    <button class="btn btn-sm btn-primary" onclick="openDiffFile(0)">查看变更</button>
+                  </div>
+                </div>
+                ${chat.filesChanged.map((f, idx) => `
+                  <div class="fc-row" onclick="openDiffFile(${idx})">
+                    <span class="mono trunc">${escapeHtml(f.path)}</span>
+                    <span class="mono" style="flex-shrink:0">
+                      <span style="color:var(--accent-success)">+${f.add}</span>
+                      <span style="color:var(--accent-danger);margin-left:5px;">-${f.del}</span>
+                    </span>
+                  </div>
+                `).join('')}
+              </div>` : ''}
+
+              ${task && state.persona !== 'local' ? `
+                <div class="row-gap" style="margin-top:2px;">
+                  <button class="btn btn-sm" onclick="syncConclusionToTask('${task.id}')">${icon('check', 'svg-icon-sm')} 将本条结论同步到 ${escapeHtml(task.id)} 任务动态</button>
+                </div>
+              ` : ''}
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      ${renderLockedComposer(chat, agent)}
+    </section>
+
+    <!-- Either Full-Height Diff Stage OR Codex Right Inspector Rail (Anti-Cramp Mutual Exclusion!) -->
+    ${state.diffStageOpen && hasFiles ? renderFullHeightDiffStage(chat) : state.inspectorOpen ? renderRightInspector(chat, task, agent) : ''}
+  </div>`;
+}
+
+/* Codex Image 1 Signature Right Collapsible Inspector Rail */
+function renderRightInspector(chat, task, agent) {
+  const slot = getEffectiveSlot(agent);
+  const hasFiles = chat.filesChanged && chat.filesChanged.length > 0;
+  const totalAdd = (chat.filesChanged || []).reduce((s, f) => s + f.add, 0);
+  const totalDel = (chat.filesChanged || []).reduce((s, f) => s + f.del, 0);
+
+  return `
+  <aside class="inspector-rail">
+    ${hasFiles ? `
+    <div class="insp-card">
+      <div class="insp-head">
+        <span>更改</span>
+        <button class="btn btn-sm btn-ghost" style="height:22px;padding:0 6px;" onclick="openDiffFile(0)">全高展开</button>
+      </div>
+      <button class="insp-row" onclick="openDiffFile(0)">
+        <span class="row-nowrap" style="gap:6px;">
+          ${icon('git', 'svg-icon-sm')}
+          <span class="mono trunc" style="font-size:11.5px;">${escapeHtml(chat.workdirLabel)}</span>
+        </span>
+        <span class="mono" style="font-size:11px;flex-shrink:0">
+          <span style="color:var(--accent-success)">+${totalAdd}</span>
+          <span style="color:var(--accent-danger);margin-left:3px;">-${totalDel}</span>
+        </span>
+      </button>
+      <div style="font-size:11px;color:var(--txt-muted);padding:0 7px;">
+        点击进入全屏高度 Diff 审阅与本地服务日志，不再挤在输入框上方矮缝里。
+      </div>
+    </div>` : ''}
+
+    ${task && state.persona !== 'local' ? `
+    <div class="insp-card">
+      <div class="insp-head">
+        <span>关联任务与固定材料</span>
+        <button class="btn btn-sm btn-ghost" style="height:22px;padding:0 6px;" onclick="openTeamTaskSplit('${task.id}')">展开详情</button>
+      </div>
+      <div style="padding:2px 6px;" class="stack-sm">
+        <div class="row-between">
+          <span class="mono" style="font-size:11.5px;font-weight:600">${escapeHtml(task.id)}</span>
+          <span class="tag info" style="height:19px;font-size:10px;">${escapeHtml(task.status)}</span>
+        </div>
+        <div style="font-size:12px;color:var(--txt-secondary);line-height:1.45;">${escapeHtml(task.title)}</div>
+        ${task.materials.slice(0, 2).map(m => `
+          <button class="insp-row" style="background:var(--bg-subtle);" onclick="openDocReader('${m.id}')">
+            <span class="trunc" style="font-size:11.5px;">${escapeHtml(m.title)}</span>
+            <span class="tag success" style="height:18px;font-size:9.5px;padding:0 5px;">锁定</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>` : ''}
+
+    <div class="insp-card">
+      <div class="insp-head">
+        <span>侧边聊天（BTW · 不污染主上下文）</span>
+      </div>
+      ${(chat.btwList || []).map(b => `
+        <button class="insp-row" onclick="showToast('BTW 回答：${escapeHtml(b.answer)}')">
+          <span class="row-nowrap" style="gap:6px;">
+            ${icon('chat', 'svg-icon-sm')}
+            <span class="trunc" style="font-size:12px;">${escapeHtml(b.title)}</span>
+          </span>
+        </button>
+      `).join('')}
+      <div style="display:flex;gap:5px;margin-top:2px;">
+        <input id="insp-btw-in" class="input" style="flex:1;height:27px;font-size:11.5px;" placeholder="顺手追问一句..." />
+        <button class="btn btn-sm" onclick="addBtw('${chat.id}')">问</button>
+      </div>
+    </div>
+
+    <div class="insp-card">
+      <div class="insp-head">
+        <span>规范与执行来源</span>
+        <span class="tag success" style="height:18px;font-size:10px;">去重注入</span>
+      </div>
+      <div class="stack-sm" style="padding:0 4px;">
+        ${(chat.specs || []).map(sp => `
+          <div class="row-nowrap" style="font-size:11.5px;color:var(--txt-secondary);">
+            ${icon('fileText', 'svg-icon-sm')} <span class="mono trunc">${escapeHtml(sp)}</span>
+          </div>
+        `).join('')}
+        <div style="font-size:11px;color:var(--txt-muted);margin-top:4px;padding-top:6px;border-top:1px solid var(--border-subtle);">
+          执行槽：${escapeHtml(slot.machine)} · ${escapeHtml(slot.runtime)}
+        </div>
+      </div>
+    </div>
+  </aside>`;
+}
+
+/* Full-Height Code Diff & Local Services Stage */
+function renderFullHeightDiffStage(chat) {
+  const files = chat.filesChanged || [];
+  const f = files[state.diffFileIdx] || files[0];
+  return `
+  <section class="diff-stage">
+    <div class="pane-header">
+      <div class="tabs-bar" style="border-bottom:none">
+        <button class="tab-btn ${state.diffTab === 'diff' ? 'active' : ''}" onclick="setDiffTab('diff')">代码 Diff (${files.length})</button>
+        <button class="tab-btn ${state.diffTab === 'services' ? 'active' : ''}" onclick="setDiffTab('services')">本地服务 (2)</button>
+        <button class="tab-btn ${state.diffTab === 'spec' ? 'active' : ''}" onclick="setDiffTab('spec')">.trellis 规范</button>
+      </div>
+      <div class="row-nowrap">
+        <span class="mono trunc" style="font-size:11.5px;color:var(--txt-muted);max-width:140px;">${escapeHtml(chat.branch)}</span>
+        <button class="btn btn-sm" onclick="closeDiffStage()">返回检视栏</button>
+      </div>
+    </div>
+
+    <div class="diff-body">
+      ${state.diffTab === 'diff' && f ? `
+        <div class="filter-pills">
+          ${files.map((item, idx) => `
+            <button class="filter-pill ${idx === state.diffFileIdx ? 'active' : ''}" onclick="setDiffFileIdx(${idx})">
+              <span class="mono">${escapeHtml(item.path.split('/').pop())}</span>
+              <span class="mono" style="color:var(--accent-success)">+${item.add}</span>
+            </button>
+          `).join('')}
+        </div>
+        <div class="diff-box">
+          <div class="diff-file-bar">
+            <span>${escapeHtml(f.path)}</span>
+            <span><span style="color:var(--accent-success)">+${f.add}</span> <span style="color:var(--accent-danger);margin-left:4px;">-${f.del}</span></span>
+          </div>
+          ${f.diff.map(d => `<div class="diff-line ${d.t === 'add' ? 'add' : d.t === 'del' ? 'del' : ''}">${escapeHtml(d.l)}</div>`).join('')}
+        </div>
+        <div class="row-between">
+          <span style="font-size:12px;color:var(--txt-muted)">目录：${escapeHtml(chat.workdirFull)}</span>
+          <button class="btn btn-sm btn-primary" onclick="showToast('已标记全部 3 个文件审阅通过')">标记已审阅</button>
+        </div>
+      ` : state.diffTab === 'services' ? `
+        <div class="card card-compact row-between">
+          <div>
+            <div style="font-weight:600">honsky-frontend · Vite Dev</div>
+            <div class="mono" style="font-size:11.5px;color:var(--txt-muted)">http://localhost:5173 · 隔离 Worktree</div>
+          </div>
+          <span class="tag success">运行中</span>
+        </div>
+        <div class="card card-compact row-between">
+          <div>
+            <div style="font-weight:600">honsky-stock-api · 单测与接口校验</div>
+            <div class="mono" style="font-size:11.5px;color:var(--txt-muted)">14/14 全部通过 · 耗时 1.4s</div>
+          </div>
+          <span class="tag success">健康</span>
+        </div>
+      ` : `
+        <div class="card card-compact stack-sm">
+          <div class="row-between"><span class="mono" style="font-weight:600">.trellis/spec/backend/stock-guard.md</span><span class="tag info">单次去重注入</span></div>
+          <div style="font-size:12px;color:var(--txt-secondary)">系统级规范只注入一次，避免像 HiFox 早期那样在 AGENTS.md 与首轮消息重复注入浪费 6.5k tokens。</div>
+        </div>
+      `}
+    </div>
+  </section>`;
+}
+
+function renderLockedComposer(chat, agent) {
+  const slot = getEffectiveSlot(agent);
+  return `
+  <div class="composer-area">
+    <div class="composer-measure">
+      <div class="composer">
+        <textarea id="chat-input" rows="2" placeholder="继续向 ${escapeHtml(agent.name)} 发送指令..."></textarea>
+        <div class="composer-bar">
+          <div class="composer-tools">
+            <button class="c-chip" onclick="showToast('已打开资料空间快照选择器（不可变引用）')">${icon('plus', 'svg-icon-sm')} 快照</button>
+            <span class="c-chip" title="${escapeHtml(slot.machine)}">${icon('monitor', 'svg-icon-sm')} ${escapeHtml(slot.runtime)} · 本机</span>
+            <div class="tip-anchor ${state.showLockedTip ? 'open' : ''}">
+              <button class="c-chip locked" onclick="toggleLockedTip()">
+                ${icon('lock', 'svg-icon-sm')} <span class="mono">${escapeHtml(chat.workdirLabel)}</span>
+              </button>
+              <div class="tip-box">
+                对话进行中，工作目录已锁定（<span class="mono">${escapeHtml(chat.workdirFull)}</span>）。请开新对话以切换目录。
+              </div>
+            </div>
+          </div>
+          <div class="composer-tools">
+            <span class="c-chip">${escapeHtml(slot.model)}</span>
+            <button class="send-btn" onclick="sendChatMsg('${chat.id}')">${icon('send', 'svg-icon-sm')}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderNewChatCanvas() {
+  const ag = getAgent(state.newChatAgentId);
+  const slot = getEffectiveSlot(ag);
+  const wdLabel = state.newChatWdMode === 'agent_default'
+    ? (ag.declaredRepos.length ? '跟随 Agent 默认（自动 Worktree）' : '跟随 Agent 默认（自动临时目录）')
+    : state.newChatManualPath.split('/').pop();
+
+  return `
+  <section class="chat-column">
+    <div class="pane-header">
+      <div class="row-nowrap">
+        <span class="agent-avatar ${ag.tone}">${ag.avatarChar}</span>
+        <span style="font-weight:600">${escapeHtml(ag.name)}</span>
+        <span style="color:var(--txt-muted)">/</span>
+        <span style="color:var(--txt-secondary);font-size:13px;">新会话</span>
+      </div>
+      <span class="tag">开聊后自动锁定工作目录 · 随时可转任务</span>
+    </div>
+
+    <div class="chat-empty-stage">
+      <span class="agent-avatar ${ag.tone}" style="width:46px;height:46px;font-size:19px;border-radius:13px;">${ag.avatarChar}</span>
+      <div style="text-align:center;max-width:520px;">
+        <div style="font-size:18px;font-weight:650;">与 ${escapeHtml(ag.name)} 开始对话</div>
+        <div style="font-size:12.5px;color:var(--txt-secondary);margin-top:4px;">
+          岗位规范与空间知识库已就绪；代码目录按需通过下方「工作目录」挂载，不割裂团队协作。
+        </div>
+      </div>
+
+      <div style="width:100%;max-width:650px;position:relative;">
+        <div class="composer">
+          <textarea id="new-chat-input" rows="3" placeholder="今天想推进什么工作？首条消息发出后将锁定所选工作目录..."></textarea>
+          <div class="composer-bar">
+            <div class="composer-tools">
+              <button class="c-chip" onclick="showToast('可从资料空间选择不可变文档快照')">${icon('plus', 'svg-icon-sm')}</button>
+              <span class="c-chip">${icon('monitor', 'svg-icon-sm')} ${escapeHtml(slot.runtime)} · 本机</span>
+              <button class="c-chip active-dir" onclick="toggleWdPopover(event)">
+                ${icon('folder', 'svg-icon-sm')} <span>${escapeHtml(wdLabel)}</span> ${icon('chevronDown', 'svg-icon-sm')}
+              </button>
+            </div>
+            <div class="composer-tools">
+              <span class="c-chip">${escapeHtml(slot.model)}</span>
+              <button class="send-btn" onclick="createNewChat()">${icon('send', 'svg-icon-sm')}</button>
+            </div>
+          </div>
+        </div>
+
+        ${state.wdPopoverOpen ? `
+        <div class="wd-popover" onclick="event.stopPropagation()">
+          <div class="row-between">
+            <span style="font-size:13px;font-weight:650;">选择工作目录</span>
+            <button class="icon-btn" style="width:22px;height:22px;" onclick="toggleWdPopover()">${icon('x', 'svg-icon-sm')}</button>
+          </div>
+          <button class="wd-radio ${state.newChatWdMode === 'agent_default' ? 'selected' : ''}" onclick="setWdMode('agent_default')">
+            <span class="radio-dot"></span>
+            <div>
+              <div style="font-weight:600;font-size:12.5px;">跟随 Agent 默认设置</div>
+              <div style="font-size:11.5px;color:var(--txt-muted);margin-top:2px;">
+                ${ag.declaredRepos.length ? `自动为 ${ag.declaredRepos[0]} 建独立 Worktree，安全不串分支` : '自动使用系统临时目录（零本地配置）'}
+              </div>
+            </div>
+          </button>
+          <div class="wd-radio ${state.newChatWdMode === 'manual' ? 'selected' : ''}" onclick="setWdMode('manual')" style="flex-direction:column;cursor:pointer;">
+            <div style="display:flex;align-items:flex-start;gap:9px;width:100%;">
+              <span class="radio-dot"></span>
+              <div>
+                <div style="font-weight:600;font-size:12.5px;">手动指定本机目录</div>
+                <div style="font-size:11.5px;color:var(--txt-muted);margin-top:2px;">仅对本次对话生效，开聊后锁定</div>
+              </div>
+            </div>
+            <div class="stack-sm" style="width:100%;padding-left:24px;margin-top:4px;">
+              ${LOCAL_FOLDERS.map(f => `
+                <button class="folder-item ${state.newChatWdMode === 'manual' && state.newChatManualPath === f.path ? 'selected' : ''}" onclick="event.stopPropagation();pickManualPath('${f.path}')">
+                  <span class="mono trunc">${escapeHtml(f.path)}</span>
+                  <span style="font-size:10.5px;color:var(--txt-muted);flex-shrink:0">${escapeHtml(f.branch)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        </div>` : ''}
+      </div>
+    </div>
+  </section>`;
+}
+
+/* ==========================================================================
+   Rail 2 Stage: HiFox Image 3 Ultra-Thin Kanban + Auto-Collapse Task Split
+   ========================================================================== */
+function renderTeamStage() {
+  if (state.persona === 'local') {
+    return `<div class="page-scroll"><div class="page-container">
+      <div class="card stack-md" style="max-width:560px;margin:40px auto;text-align:center;">
+        <h2 class="page-title">本机单机模式下不强制创建组织与空间</h2>
+        <p class="page-desc">你可以一直在「对话」和「资料空间」里离线干活；需要团队协作时一键登录即可启用空间看板。</p>
+        <div><button class="btn btn-primary" onclick="switchPersona('dev')">登录并进入宏思医疗团队空间</button></div>
+      </div>
+    </div></div>`;
+  }
+  if (state.teamSub === 'inbox') return renderInboxView();
+  if (state.teamSub === 'agents') return renderAgentsView();
+  if (state.teamSub === 'task_split') return renderTaskSplitView();
+  if (state.teamSub === 'automations' || state.teamSub === 'skills') return renderSpaceUtilityView(state.teamSub);
+  return renderKanbanBoard(state.teamSub === 'my_tasks');
+}
+
+/* HiFox Image 3 Ultra-Thin Header Kanban (ZERO 4-Layer Sandwich!) */
+function renderKanbanBoard(onlyMine) {
+  const sp = SPACES.find(s => s.id === state.expandedSpaceId) || SPACES[0];
+  let list = onlyMine ? state.tasks : state.tasks.filter(t => t.spaceId === sp.id);
+  if (state.boardTypeFilter !== '全部') {
+    list = list.filter(t => state.boardTypeFilter === '待分拣' ? t.status === '待分拣' : t.type === state.boardTypeFilter);
+  }
+
+  const allCols = ['待分拣', '开发中', '待验收', '待规划', '已完成'];
+  const nonEmptyCols = allCols.filter(c => list.some(t => t.status === c));
+  const emptyCols = allCols.filter(c => !list.some(t => t.status === c));
+
+  return `
+  <div class="board-shell">
+    <!-- Row 1: Ultra-Thin Breadcrumb Only (NO Extra Space Tab Sandwich!) -->
+    <div class="board-top-crumb">
+      <div class="row-nowrap">
+        <span class="space-badge ${sp.color}"></span>
+        <span style="font-weight:600;font-size:13.5px;">${onlyMine ? '我的任务（跨空间）' : `${escapeHtml(sp.name)} › 任务`}</span>
+        <span class="tag" style="height:20px;font-size:10.5px;">单空间折叠 · 顶栏零叠层</span>
+      </div>
+      <div class="row-nowrap">
+        <button class="btn btn-sm btn-primary" onclick="openBindModal('create')">${icon('plus', 'svg-icon-sm')} 新建任务</button>
+      </div>
+    </div>
+
+    <!-- Row 2: Single Crisp Filter Bar (Directly Mirrors HiFox Image 3) -->
+    <div class="board-filter-bar">
+      <div class="filter-pills">
+        ${['全部', '需求', '缺陷', '待分拣'].map(f => `
+          <button class="filter-pill ${state.boardTypeFilter === f ? 'active' : ''}" onclick="setBoardFilter('${f}')">${f}</button>
+        `).join('')}
+      </div>
+      <span style="font-size:12px;color:var(--txt-muted)">点击任意卡片自动收起侧栏进入 5:5 宽屏协作</span>
+    </div>
+
+    <!-- Row 3: Breathing Kanban + HiFox Image 3 Collapsed Empty Columns Rail -->
+    <div class="board-canvas">
+      ${nonEmptyCols.map(col => {
+        const cards = list.filter(t => t.status === col);
+        return `
+        <div class="k-col">
+          <div class="k-col-head">
+            <span class="row-gap">
+              <span class="status-dot ${col === '开发中' ? 'running' : col === '待分拣' ? 'waiting' : 'done'}"></span>
+              <span>${col}</span>
+              <span class="num" style="color:var(--txt-muted);font-weight:500">${cards.length}</span>
+            </span>
+            <button class="icon-btn" style="width:22px;height:22px;" onclick="openBindModal('create')">${icon('plus', 'svg-icon-sm')}</button>
+          </div>
+          <div class="k-col-body">
+            ${cards.map(t => `
+              <button class="k-card" onclick="openTeamTaskSplit('${t.id}')">
+                <div class="row-between">
+                  <span class="mono" style="font-size:11px;color:var(--txt-muted)">${escapeHtml(t.id)}</span>
+                  <span class="tag ${t.priority.includes('P0') ? 'danger' : 'warning'}" style="height:19px;font-size:10px;">${escapeHtml(t.priority)}</span>
+                </div>
+                <div style="font-weight:600;font-size:13px;line-height:1.45;">${escapeHtml(t.title)}</div>
+                <div class="row-between" style="font-size:11.5px;color:var(--txt-muted)">
+                  <span>${escapeHtml(t.assignee)} · ${escapeHtml(getAgent(t.agentId).name)}</span>
+                  <span>${t.materials.length ? `锁定材料 ${t.materials.length}` : '待补材料'}</span>
+                </div>
+              </button>
+            `).join('')}
+          </div>
+        </div>`;
+      }).join('')}
+
+      ${emptyCols.length ? `
+      <div class="k-collapsed-rail">
+        <div style="font-size:11.5px;color:var(--txt-muted);padding:4px 4px 2px;font-weight:600;">折叠的空列（不占主宽度）</div>
+        ${emptyCols.map(col => `
+          <div class="k-collapsed-pill">
+            <span>${col}</span>
+            <span class="num" style="color:var(--txt-muted)">0</span>
+          </div>
+        `).join('')}
+      </div>` : ''}
+    </div>
+  </div>`;
+}
+
+/* Auto-Sidebar-Collapsed 5:5 Task Split (640px + 640px -> Spacious & Seamless Full-Height Diff Flip!) */
+function renderTaskSplitView() {
+  const task = getTask(state.selectedTaskId);
+  const chat = state.chats.find(c => c.taskId === task.id) || state.chats[0];
+  const agent = getAgent(chat.agentId);
+  const hasFiles = chat.filesChanged && chat.filesChanged.length > 0 && state.persona !== 'pm';
+  const doneCount = task.checklist.filter(i => i.done).length;
+
+  return `
+  <div class="task-split-grid">
+    <!-- Left Half: Either Task Detail OR Full-Height Code Diff (Zero 210px Cramped Strip!) -->
+    ${state.taskDiffMode && hasFiles ? `
+      <section class="task-pane">
+        <div class="pane-header" style="background:var(--bg-panel)">
+          <div class="row-nowrap">
+            <button class="btn btn-sm" onclick="toggleTaskDiffMode()">${icon('arrowLeft', 'svg-icon-sm')} 返回 ${escapeHtml(task.id)} 任务详情</button>
+            <span class="mono" style="font-size:12px;color:var(--txt-muted)">${escapeHtml(chat.branch)}</span>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="advanceTaskStatus('${task.id}')">审阅完毕 · 提交验收</button>
+        </div>
+        ${renderFullHeightDiffStage(chat).replace('<section class="diff-stage">', '<div style="flex:1;display:flex;flex-direction:column;min-height:0;">').replace('</section>', '</div>')}
+      </section>
+    ` : `
+      <section class="task-pane">
+        <div class="pane-header" style="background:var(--bg-panel)">
+          <div class="row-nowrap">
+            <button class="btn btn-sm btn-ghost" onclick="backToBoard()">${icon('arrowLeft', 'svg-icon-sm')} 看板</button>
+            <span class="mono" style="font-size:12px;font-weight:600">${escapeHtml(task.id)}</span>
+            <span style="color:var(--txt-muted)">·</span>
+            <span class="trunc" style="font-size:12px;color:var(--txt-secondary)">${escapeHtml(task.sprint)}</span>
+          </div>
+          <div class="row-nowrap">
+            <button class="btn btn-sm btn-primary" onclick="advanceTaskStatus('${task.id}')">
+              ${task.status === '开发中' ? '提交测试验收' : task.status === '待验收' ? '验收通过' : '开始处理'}
+            </button>
+          </div>
+        </div>
+
+        <div class="pane-scroll">
+          <div class="stack-md">
+            <h1 class="page-title">${escapeHtml(task.title)}</h1>
+            <div class="row-gap">
+              <span class="tag info">${escapeHtml(task.status)}</span>
+              <span class="tag ${task.priority.includes('P0') ? 'danger' : 'warning'}">${escapeHtml(task.priority)}</span>
+              <span class="tag">负责人：${escapeHtml(task.assignee)}</span>
+              <span class="tag success">${escapeHtml(agent.name)} · ${escapeHtml(chat.statusText)}</span>
+            </div>
+            <div style="font-size:var(--fs-sm);color:var(--txt-secondary);line-height:1.65;">${escapeHtml(task.summary)}</div>
+          </div>
+
+          <div class="card card-compact stack-sm">
+            <div class="row-between">
+              <span style="font-size:12.5px;font-weight:650;display:flex;align-items:center;gap:6px;">${icon('lock', 'svg-icon-sm')} 固定版本交付材料（不可变基线）</span>
+              <span class="tag success" style="height:19px;font-size:10px;">改草稿/删对话不破坏</span>
+            </div>
+            <div class="row-gap">
+              ${task.materials.map(m => `
+                <button class="btn btn-sm" onclick="openDocReader('${m.id}')">${icon('fileText', 'svg-icon-sm')} ${escapeHtml(m.title)} <span style="color:var(--txt-muted)">${escapeHtml(m.ver)}</span></button>
+              `).join('') || '<span style="font-size:12px;color:var(--txt-muted)">暂未冻结材料</span>'}
+            </div>
+          </div>
+
+          <div class="stack-md">
+            <div class="tabs-bar">
+              <button class="tab-btn ${state.taskTab === 'activity' ? 'active' : ''}" onclick="setTaskTab('activity')">动态与团队评论 (${task.activities.length})</button>
+              <button class="tab-btn ${state.taskTab === 'checklist' ? 'active' : ''}" onclick="setTaskTab('checklist')">验收清单 (${doneCount}/${task.checklist.length})</button>
+            </div>
+            ${state.taskTab === 'activity' ? `
+              <div class="stack-sm">
+                ${task.activities.map(a => `
+                  <div class="card card-compact stack-sm">
+                    <div class="row-between" style="font-size:11.5px;color:var(--txt-muted)">
+                      <span style="font-weight:600;color:var(--txt-primary)">${escapeHtml(a.author)}</span>
+                      <span>${escapeHtml(a.time)}</span>
+                    </div>
+                    <div style="font-size:13px;line-height:1.55;">${formatRich(a.text)}</div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="stack-sm">
+                ${task.checklist.map((c, idx) => `
+                  <button class="card card-compact" style="display:flex;align-items:center;gap:9px;width:100%;text-align:left;" onclick="toggleChecklist('${task.id}', ${idx})">
+                    <span class="tag ${c.done ? 'success' : ''}" style="width:20px;height:20px;padding:0;justify-content:center;">${c.done ? icon('check', 'svg-icon-sm') : ''}</span>
+                    <span style="font-size:13px;${c.done ? 'text-decoration:line-through;color:var(--txt-muted)' : ''}">${escapeHtml(c.text)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            `}
+          </div>
+        </div>
+      </section>
+    `}
+
+    <!-- Right Half: Live Private Task Chat -->
+    <section class="task-pane">
+      <div class="pane-header">
+        <div class="row-nowrap">
+          <span class="agent-avatar ${agent.tone}">${agent.avatarChar}</span>
+          <div style="min-width:0">
+            <div class="trunc" style="font-size:13px;font-weight:600;">${escapeHtml(agent.name)} · 私密执行对话</div>
+            <div style="font-size:11px;color:var(--txt-muted)">仅本人可见 · 执行 ${escapeHtml(chat.runTime)} · 排队 ${escapeHtml(chat.queueTime)}</div>
+          </div>
+        </div>
+        ${hasFiles ? `
+          <button class="btn btn-sm ${state.taskDiffMode ? 'btn-info' : ''}" onclick="toggleTaskDiffMode()">
+            ${icon('git', 'svg-icon-sm')} ${state.taskDiffMode ? '切回任务详情' : '全高审阅 3 处 Diff'}
+          </button>
+        ` : `<span class="tag">临时目录托管 · 零本地仓</span>`}
+      </div>
+
+      <div class="chat-stream" style="padding:16px 18px;">
+        <div class="stack-lg">
+          ${chat.messages.map(m => m.role === 'user'
+            ? `<div class="msg-user">${formatRich(m.text)}</div>`
+            : `<div class="msg-agent">
+                <div class="msg-agent-meta"><span style="font-weight:600;color:var(--txt-primary)">${escapeHtml(agent.name)}</span><span>${escapeHtml(m.time)}</span></div>
+                <div style="white-space:pre-line">${formatRich(m.text)}</div>
+                ${m.showChangeCard && hasFiles ? `
+                  <div class="file-change-card">
+                    <div class="fc-head">
+                      <span style="font-weight:600;font-size:12.5px;">已编辑 ${chat.filesChanged.length} 个文件（+84 -6）</span>
+                      <button class="btn btn-sm btn-primary" onclick="toggleTaskDiffMode()">在左侧全高审阅 Diff</button>
+                    </div>
+                  </div>
+                ` : ''}
+                <div><button class="btn btn-sm" onclick="syncConclusionToTask('${task.id}')">${icon('check', 'svg-icon-sm')} 同步本条结论到任务动态</button></div>
+              </div>`
+          ).join('')}
+        </div>
+      </div>
+
+      ${renderLockedComposer(chat, agent)}
+    </section>
+  </div>`;
+}
+
+/* ==========================================================================
+   Rail 3 Stage: Codex Image 2 Clean Knowledge / Materials Space
+   ========================================================================== */
+function renderDocsStage() {
+  const isLocal = state.persona === 'local';
+  if (state.selectedDocId) {
+    const doc = DOCS_LIST.find(d => d.id === state.selectedDocId) || DOCS_LIST[0];
+    return `
+    <div class="docs-stage">
+      <div class="pane-header">
+        <div class="row-nowrap">
+          <button class="btn btn-sm btn-ghost" onclick="closeDocReader()">${icon('arrowLeft', 'svg-icon-sm')} 返回资料列表</button>
+          <span class="tag success">${escapeHtml(doc.lockBadge)}</span>
+          <span class="tag">${escapeHtml(doc.spaceName)}</span>
+        </div>
+        <div class="row-nowrap">
+          <button class="btn btn-sm" onclick="startNewChat('drug-pm');showToast('已将不可变快照引用至新对话')">${icon('chat', 'svg-icon-sm')} 引用快照去对话</button>
+          ${!isLocal ? `<button class="btn btn-sm btn-primary" onclick="openBindModal('create')">从本文档生成任务</button>` : ''}
+        </div>
+      </div>
+      <div class="docs-scroll">
+        <div style="max-width:740px;margin:0 auto;" class="stack-md">
+          <h1 class="page-title" style="font-size:22px;">${escapeHtml(doc.title)}</h1>
+          <div style="font-size:12px;color:var(--txt-muted)">作者：${escapeHtml(doc.author)} · 更新于 ${escapeHtml(doc.updated)} · 零本地代码仓要求</div>
+          <div class="card" style="line-height:1.78;font-size:14px;white-space:pre-line;">${formatRich(doc.content)}</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  let list = DOCS_LIST.filter(d => !isLocal || d.ownerScope === 'mine');
+  if (state.docsScope !== 'all') list = list.filter(d => d.ownerScope === state.docsScope);
+  if (state.docsType !== '全部') list = list.filter(d => d.type === state.docsType);
+  if (state.docsSearch.trim()) {
+    const q = state.docsSearch.trim().toLowerCase();
+    list = list.filter(d => d.title.toLowerCase().includes(q) || d.spaceName.toLowerCase().includes(q));
+  }
+
+  const scopeTitle = { all: '全部', mine: '我的文档（离线）', space: '空间固定版本', weknora: '企业 WeKnora' }[state.docsScope];
+
+  return `
+  <div class="docs-stage">
+    <div class="docs-scroll">
+      <div class="docs-inner">
+        <!-- Codex Image 2 Exact Crisp Header -->
+        <div class="row-between">
+          <h1 class="page-title" style="font-size:24px;">${scopeTitle}</h1>
+          <div class="row-gap">
+            <input class="input" style="width:230px;border-radius:999px;height:32px;" placeholder="搜索资料、PRD 或 WeKnora..." value="${escapeHtml(state.docsSearch)}" oninput="setDocsSearch(this.value)" />
+            <button class="btn btn-primary" style="border-radius:999px;" onclick="showToast('已新建草稿文档（可随时发布并冻结版本）')">创建 ${icon('chevronDown', 'svg-icon-sm')}</button>
+          </div>
+        </div>
+
+        <!-- Single Row Type Filter Pills (Identical Cleanliness to Codex Image 2) -->
+        <div class="filter-pills">
+          ${['全部', 'PRD', '设计稿', '规范', '执行快照', '草稿'].map(tp => `
+            <button class="filter-pill ${state.docsType === tp ? 'active' : ''}" onclick="setDocsType('${tp}')">${tp}</button>
+          `).join('')}
+        </div>
+
+        <div class="stack-sm">
+          ${list.map(d => `
+            <button class="doc-list-row" onclick="openDocReader('${d.id}')">
+              <div class="row-nowrap" style="gap:11px;">
+                <span class="agent-avatar" style="width:30px;height:30px;border-radius:8px;">${icon('fileText', 'svg-icon-sm')}</span>
+                <div style="min-width:0">
+                  <div class="trunc" style="font-weight:600;font-size:13.5px;">${escapeHtml(d.title)}</div>
+                  <div style="font-size:11.5px;color:var(--txt-muted)">${escapeHtml(d.updated)} · ${escapeHtml(d.spaceName)}</div>
+                </div>
+              </div>
+              <div><span class="tag ${d.ownerScope === 'space' ? 'success' : d.ownerScope === 'weknora' ? 'info' : ''}">${escapeHtml(d.lockBadge)}</span></div>
+              <div style="font-size:12px;color:var(--txt-secondary)">${escapeHtml(d.author)}</div>
+              <div style="text-align:right;font-size:12px;color:var(--txt-muted)">${escapeHtml(d.type)}</div>
+            </button>
+          `).join('') || '<div class="card-subtle" style="color:var(--txt-muted)">当前筛选条件下暂无资料。</div>'}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ==========================================================================
+   Supporting Views: Inbox / Agents (Global Slot Inheritance!) / Org / Integrations / Machine / Settings
+   ========================================================================== */
+function renderInboxView() {
+  const list = state.inbox.filter(i => state.inboxFilter === 'all' || i.kind === state.inboxFilter);
+  return `
+  <div class="page-scroll"><div class="page-container">
+    <div class="row-between">
+      <div>
+        <h1 class="page-title">统一收件箱</h1>
+        <p class="page-desc">同时汇集「Agent 等你审阅」与「团队任务交接」，彻底消除 HiFox 未读拆在两处漏看的问题。</p>
+      </div>
+      <button class="btn" onclick="markAllRead()">全部标为已读</button>
+    </div>
+    <div class="filter-pills">
+      <button class="filter-pill ${state.inboxFilter === 'all' ? 'active' : ''}" onclick="setInboxFilter('all')">全部 (${state.inbox.length})</button>
+      <button class="filter-pill ${state.inboxFilter === 'agent' ? 'active' : ''}" onclick="setInboxFilter('agent')">Agent 等你拍板 (2)</button>
+      <button class="filter-pill ${state.inboxFilter === 'handoff' ? 'active' : ''}" onclick="setInboxFilter('handoff')">任务交接与锁定材料 (1)</button>
+    </div>
+    <div class="stack-sm">
+      ${list.map(i => `
+        <button class="card card-compact row-between" style="width:100%;text-align:left;" onclick="openInboxTarget('${i.id}')">
+          <div style="display:flex;align-items:flex-start;gap:10px;min-width:0">
+            <span class="status-dot ${i.unread ? 'running' : 'idle'}" style="margin-top:6px;"></span>
+            <div style="min-width:0">
+              <div style="font-weight:600">${escapeHtml(i.title)}</div>
+              <div style="font-size:12px;color:var(--txt-secondary);margin-top:2px;">${escapeHtml(i.sub)}</div>
+            </div>
+          </div>
+          <span style="font-size:11.5px;color:var(--txt-muted);flex-shrink:0">${escapeHtml(i.time)}</span>
+        </button>
+      `).join('')}
+    </div>
+  </div></div>`;
+}
+
+function renderAgentsView() {
+  const sel = getAgent(state.selectedAgentId);
+  const slot = getEffectiveSlot(sel);
+  return `
+  <div class="agents-split">
+    <div style="overflow-y:auto;padding:20px 24px;" class="stack-lg">
+      <div class="row-between">
+        <div>
+          <h1 class="page-title">岗位 Agent 名录</h1>
+          <p class="page-desc">共享「岗位能力」，个人电脑由左下角「全局本机执行槽」统一继承，绝不再逐个重复配置，也永不泄露私人电脑。</p>
+        </div>
+        <button class="btn btn-primary" onclick="showToast('已打开按空间模板创建岗位 Agent 向导')">${icon('plus', 'svg-icon-sm')} 创建岗位</button>
+      </div>
+
+      <div class="callout-ok row-between">
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${icon('monitor')}
+          <span><strong>我的全局默认执行槽：</strong>${escapeHtml(state.globalSlot.machine)} · ${escapeHtml(state.globalSlot.runtime)} · ${escapeHtml(state.globalSlot.model)}（全部岗位自动继承）</span>
+        </div>
+        <button class="btn btn-sm" onclick="switchRail('machine')">去修改</button>
+      </div>
+
+      <div class="stack-sm">
+        ${state.agents.map(ag => {
+          const eff = getEffectiveSlot(ag);
+          return `
+          <button class="agent-card ${state.selectedAgentId === ag.id ? 'active' : ''}" onclick="selectAgent('${ag.id}')">
+            <span class="agent-avatar ${ag.tone}" style="width:36px;height:36px;font-size:14px;border-radius:10px;">${ag.avatarChar}</span>
+            <div style="flex:1;min-width:0">
+              <div class="row-gap">
+                <span style="font-weight:650">${escapeHtml(ag.name)}</span>
+                <span class="tag" style="height:19px;font-size:10px;">${escapeHtml(ag.spaceLabel)}</span>
+                <span class="tag ${ag.overrideSlot ? 'info' : 'success'}" style="height:19px;font-size:10px;">
+                  ${ag.overrideSlot ? `单独指定：${escapeHtml(eff.runtime)}` : `继承默认槽 · ${escapeHtml(eff.runtime)}`}
+                </span>
+              </div>
+              <div class="trunc" style="font-size:12px;color:var(--txt-secondary);margin-top:3px;">${escapeHtml(ag.desc)}</div>
+            </div>
+            ${icon('chevronRight', 'svg-icon-sm')}
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+
+    <aside class="agent-drawer">
+      <div class="pane-header" style="background:var(--bg-panel)">
+        <div class="row-nowrap">
+          <span class="agent-avatar ${sel.tone}">${sel.avatarChar}</span>
+          <div>
+            <div style="font-weight:650;font-size:14px;">${escapeHtml(sel.name)}</div>
+            <div style="font-size:11px;color:var(--txt-muted)">${escapeHtml(sel.spaceLabel)} · ${escapeHtml(sel.roleTag)}</div>
+          </div>
+        </div>
+        <button class="btn btn-sm btn-primary" onclick="startNewChat('${sel.id}')">${icon('chat', 'svg-icon-sm')} 对话</button>
+      </div>
+      <div class="drawer-body">
+        <div class="layer-card">
+          <div class="layer-head">
+            <span>层 1 · 共享岗位定义（安全共享给空间）</span>
+            <span class="tag info" style="height:19px;font-size:10px;">不含私人凭据</span>
+          </div>
+          <div class="layer-body">
+            <div class="row-between" style="font-size:12px;">
+              <span style="font-weight:600">岗位指令</span>
+              <span class="mono" style="color:var(--txt-muted);font-size:11px;">${escapeHtml(sel.instructionsVersion)} · ${escapeHtml(sel.tokens)}</span>
+            </div>
+            <div style="font-size:12px;color:var(--txt-secondary);background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:8px;padding:8px 10px;white-space:pre-line;line-height:1.5;">${formatRich(sel.instructions)}</div>
+            <div style="font-size:12px;font-weight:600;margin-top:2px;">知识库 · 技能 · MCP（带作用域预检）</div>
+            ${sel.resources.map(r => `
+              <div class="row-between" style="font-size:12px;padding:6px 8px;background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:8px;">
+                <span class="trunc">${escapeHtml(r.name)}</span>
+                <span class="tag success" style="height:19px;font-size:10px;">${escapeHtml(r.scope)} · 已预检</span>
+              </div>
+            `).join('')}
+            <div class="row-between" style="font-size:12px;padding-top:4px;">
+              <span style="color:var(--txt-muted)">声明的逻辑仓库</span>
+              <span class="mono">${sel.declaredRepos.length ? sel.declaredRepos.join(', ') : '无（纯协作岗位）'}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="layer-card">
+          <div class="layer-head">
+            <span>层 2 · 我的执行槽绑定</span>
+            <button class="btn btn-sm" style="height:22px;" onclick="toggleAgentOverride('${sel.id}')">
+              ${sel.overrideSlot ? '恢复继承全局默认' : '单独覆写机器/Runtime'}
+            </button>
+          </div>
+          <div class="layer-body">
+            ${!sel.overrideSlot ? `
+              <div style="font-size:12px;color:var(--txt-secondary);line-height:1.55;">
+                已自动继承你的全局本机默认槽：<strong>${escapeHtml(state.globalSlot.machine)} · ${escapeHtml(state.globalSlot.runtime)}</strong>。无需重复配置；同事使用此岗位时自动走各自电脑。
+              </div>
+            ` : `
+              <div class="row-between" style="font-size:12px;">
+                <span style="color:var(--txt-secondary)">指定机器</span>
+                <select class="select" style="width:230px;height:28px;font-size:12px;" onchange="updateCustomSlot('${sel.id}','machine',this.value)">
+                  <option value="LAPTOP-LIN（我的本机）" ${sel.customSlot.machine.includes('LAPTOP') ? 'selected' : ''}>LAPTOP-LIN（我的本机）</option>
+                  <option value="honsky-runner-01（团队 Docker 共享机）" ${sel.customSlot.machine.includes('Docker') ? 'selected' : ''}>honsky-runner-01（团队 Docker 共享机）</option>
+                </select>
+              </div>
+              <div class="row-between" style="font-size:12px;">
+                <span style="color:var(--txt-secondary)">Runtime（切换自动清旧参数）</span>
+                <select class="select" style="width:230px;height:28px;font-size:12px;" onchange="switchCustomRuntime('${sel.id}',this.value)">
+                  <option value="Codex" ${sel.customSlot.runtime === 'Codex' ? 'selected' : ''}>Codex</option>
+                  <option value="Claude Code" ${sel.customSlot.runtime === 'Claude Code' ? 'selected' : ''}>Claude Code</option>
+                  <option value="Pi" ${sel.customSlot.runtime === 'Pi' ? 'selected' : ''}>Pi</option>
+                </select>
+              </div>
+              <div class="row-between" style="font-size:12px;">
+                <span style="color:var(--txt-secondary)">审批策略</span>
+                <span class="tag">${escapeHtml(sel.customSlot.approval)}</span>
+              </div>
+            `}
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>`;
+}
+
+function renderSpaceUtilityView(kind) {
+  return `
+  <div class="page-scroll"><div class="page-container">
+    <div class="row-between">
+      <div>
+        <h1 class="page-title">${kind === 'automations' ? '药库研发 · 空间自动化' : '药库研发 · 空间技能'}</h1>
+        <p class="page-desc">${kind === 'automations' ? '飞书建单与白盒回归流水线，严守人工最终验收闸门。' : '三层作用域清晰标记，杜绝误挂他人私有技能运行必败（HiFox HF-16022）。'}</p>
+      </div>
+      <button class="btn btn-primary" onclick="showToast('已打开新建配置')">${icon('plus', 'svg-icon-sm')} 新建</button>
+    </div>
+    <div class="stack-md">
+      ${kind === 'automations' ? `
+        <div class="card row-between"><div><div style="font-weight:600">飞书群「药库客户反馈」@任务助手 → 自动进药库「待分拣」</div><div style="font-size:12px;color:var(--txt-secondary);margin-top:3px;">附带原消息快照，由药库产品助手预整理复现步骤。</div></div><span class="tag success">已启用</span></div>
+        <div class="card row-between"><div><div style="font-weight:600">任务流转至「待验收」→ 召唤白盒测试 Agent 在团队 Docker 机跑回归</div><div style="font-size:12px;color:var(--txt-secondary);margin-top:3px;">强制消费锁定版 PRD，输出报告由测试人工拍板。</div></div><span class="tag success">已启用</span></div>
+      ` : `
+        <div class="card row-between"><div><div style="font-weight:600">trellis-check · 医疗代码质检</div><div style="font-size:12px;color:var(--txt-secondary);margin-top:3px;">核查事务锁、四位小数精度与前端零蓝设计规范。</div></div><span class="tag info">空间授权 · 已预检</span></div>
+        <div class="card row-between"><div><div style="font-weight:600">白盒边界用例模板</div><div style="font-size:12px;color:var(--txt-secondary);margin-top:3px;">自动按锁定 PRD 枚举已结算、并发与越权场景。</div></div><span class="tag info">空间授权 · 已预检</span></div>
+      `}
+    </div>
+  </div></div>`;
+}
+
+function renderOrgView() {
+  const rows = [
+    { name: '林澄', role: '资深研发', spaces: '药库研发 · 医保结算 · 基础平台', slot: 'LAPTOP-LIN（仅本人可用）' },
+    { name: '周明', role: '产品经理', spaces: '药库研发 · 客户支持', slot: 'MACBOOK-ZHOU（零本地代码仓）' },
+    { name: '陈敏', role: '测试工程师', spaces: '药库研发 · 医保结算', slot: '团队 Docker 共享机验收' },
+    { name: '吴昊', role: '技术架构师', spaces: '全空间管理员', slot: 'WORKSTATION-WU（仅本人可用）' }
+  ];
+  return `
+  <div class="page-scroll"><div class="page-container">
+    <div class="row-between">
+      <div>
+        <h1 class="page-title">宏思医疗 · 组织与成员权限</h1>
+        <p class="page-desc">日常闲聊留给飞书/钉钉，Crux 专注人机协作与空间任务交付，不做低质 IM 群聊。</p>
+      </div>
+      <button class="btn btn-primary" onclick="showToast('已复制组织邀请链接')">${icon('plus', 'svg-icon-sm')} 邀请同事</button>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden;">
+      <table class="clean-table">
+        <thead><tr><th>成员</th><th>职责</th><th>加入空间</th><th>默认执行机器边界</th></tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr><td style="font-weight:600">${r.name}</td><td>${r.role}</td><td>${r.spaces}</td><td style="color:var(--txt-secondary)">${r.slot}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  </div></div>`;
+}
+
+function renderIntegrationsView() {
+  return `
+  <div class="page-scroll"><div class="page-container">
+    <div class="row-between">
+      <div>
+        <h1 class="page-title">应用集成（三层归属 + 一键权限预检）</h1>
+        <p class="page-desc">组织连接池 / 空间绑定 / 个人授权分层清晰，接入前自动预检权限防 403 哑弹。</p>
+      </div>
+      <button class="btn btn-primary" onclick="runPreflight()">${icon('shield', 'svg-icon-sm')} 运行一键权限预检</button>
+    </div>
+    ${state.preflightRan ? `
+      <div class="card stack-sm">
+        <div class="row-between"><span style="font-weight:650">权限预检诊断（0.8s 完成）</span><span class="tag warning">3 通过 · 1 缺权限</span></div>
+        <div class="grid-2">
+          <div class="card-subtle row-between"><span>飞书 <code class="inline-code">im:message</code> 权限</span><span class="tag success">通过</span></div>
+          <div class="card-subtle row-between"><span>WeKnora 企业知识库 API</span><span class="tag success">有效 28 天</span></div>
+          <div class="card-subtle row-between"><span>GitLab 自部署 Webhook</span><span class="tag success">12ms 连通</span></div>
+          <div class="card-subtle row-between"><span>飞书 <code class="inline-code">im:chat:readonly</code></span><button class="btn btn-sm btn-info" onclick="showToast('已复制权限清单给飞书管理员')">复制缺失清单</button></div>
+        </div>
+      </div>
+    ` : ''}
+    <div class="grid-3">
+      <div class="card stack-sm"><div class="row-between"><span style="font-weight:600">1. 组织连接池</span><span class="tag info">组织级</span></div><div style="font-size:12.5px;color:var(--txt-secondary)">飞书企业应用 · 企业 WeKnora · GitLab 自部署（管理员统一维护）。</div></div>
+      <div class="card stack-sm"><div class="row-between"><span style="font-weight:600">2. 空间资源绑定</span><span class="tag">空间级</span></div><div style="font-size:12.5px;color:var(--txt-secondary)">药库研发绑定：飞书群「药库客户反馈」· GitLab <code class="inline-code">honsky/stock-*</code>。</div></div>
+      <div class="card stack-sm"><div class="row-between"><span style="font-weight:600">3. 我的个人授权</span><span class="tag success">仅本人</span></div><div style="font-size:12.5px;color:var(--txt-secondary)">本人 GitLab 提交 Token 与飞书身份，绝不随共享 Agent 暴露。</div></div>
+    </div>
+  </div></div>`;
+}
+
+function renderMachineView() {
+  return `
+  <div class="page-scroll"><div class="page-container">
+    <div class="row-between">
+      <div>
+        <h1 class="page-title">本机执行槽与目录映射</h1>
+        <p class="page-desc">一次配好「我的默认本机执行槽」供全部岗位 Agent 继承；本地项目以「逻辑仓名 → 本机路径」解耦，跨 Windows/macOS 永不路径报错。</p>
+      </div>
+      <span class="tag success">LAPTOP-LIN 在线 · 独立防裂租约</span>
+    </div>
+
+    <div class="grid-2">
+      <div class="card stack-md">
+        <div class="row-between"><span style="font-weight:650">我的全局默认执行槽（仅本人）</span><span class="tag success">禁止共享给空间</span></div>
+        <div class="row-between" style="font-size:13px;">
+          <span style="color:var(--txt-secondary)">默认 Runtime</span>
+          <select class="select" style="width:200px;height:28px;" onchange="switchGlobalRuntime(this.value)">
+            <option value="Codex" ${state.globalSlot.runtime === 'Codex' ? 'selected' : ''}>Codex</option>
+            <option value="Claude Code" ${state.globalSlot.runtime === 'Claude Code' ? 'selected' : ''}>Claude Code</option>
+            <option value="Pi" ${state.globalSlot.runtime === 'Pi' ? 'selected' : ''}>Pi</option>
+          </select>
+        </div>
+        <div class="row-between" style="font-size:13px;"><span style="color:var(--txt-secondary)">默认模型</span><span class="tag">${escapeHtml(state.globalSlot.model)}</span></div>
+        <div class="row-between" style="font-size:13px;"><span style="color:var(--txt-secondary)">安全审批</span><span>${escapeHtml(state.globalSlot.approval)}</span></div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="row-between"><span style="font-weight:650">团队共享隔离容器机</span><span class="tag info">空间可安全复用</span></div>
+        <div style="font-size:12.5px;color:var(--txt-secondary);line-height:1.6;">
+          <strong>honsky-runner-01（Docker 隔离机）</strong> 供白盒测试与无人值守自动化使用，无任何个人敏感凭据，内置 Codex / Claude Code / Pi。
+        </div>
+        <div class="row-gap"><span class="tag success">在线 · 并发 1/8</span><span class="tag">沙箱隔离</span></div>
+      </div>
+    </div>
+
+    <div class="card stack-md">
+      <div class="row-between">
+        <div>
+          <div style="font-weight:650">逻辑仓库 → 我的本机路径映射</div>
+          <div style="font-size:12px;color:var(--txt-secondary)">岗位 Agent 只声明逻辑仓库名，你在 Windows 映到 <code class="inline-code">D:/work</code>，同事在 macOS 映到 <code class="inline-code">~/code</code>。</div>
+        </div>
+        <button class="btn btn-sm" onclick="showToast('已打开本机目录选择器')">${icon('plus', 'svg-icon-sm')} 添加映射</button>
+      </div>
+      <table class="clean-table">
+        <thead><tr><th>逻辑仓库名</th><th>本机路径</th><th>所属空间</th><th>隔离策略</th></tr></thead>
+        <tbody>
+          ${LOCAL_FOLDERS.map(f => `<tr><td class="mono" style="font-weight:600">${escapeHtml(f.name)}</td><td class="mono" style="color:var(--txt-secondary)">${escapeHtml(f.path)}</td><td>${escapeHtml(f.space)}</td><td><span class="tag success">自动 Worktree</span></td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  </div></div>`;
+}
+
+function renderSettingsView() {
+  return `
+  <div class="page-scroll"><div class="page-container" style="max-width:740px;">
+    <h1 class="page-title">设置与治理红线</h1>
+    <div class="card stack-md">
+      <div class="row-between">
+        <span>主题外观</span>
+        <div class="seg-mini">
+          <button class="${state.theme === 'light' ? 'active' : ''}" onclick="setTheme('light')">浅色 Codex 纸白</button>
+          <button class="${state.theme === 'dark' ? 'active' : ''}" onclick="setTheme('dark')">深色 Crux 炭黑</button>
+        </div>
+      </div>
+      <div class="row-between">
+        <span>界面密度</span>
+        <div class="seg-mini">
+          <button class="${state.density === 'small' ? 'active' : ''}" onclick="setDensity('small')">紧凑</button>
+          <button class="${state.density === 'standard' ? 'active' : ''}" onclick="setDensity('standard')">标准</button>
+          <button class="${state.density === 'large' ? 'active' : ''}" onclick="setDensity('large')">舒适</button>
+        </div>
+      </div>
+    </div>
+    <div class="card stack-sm">
+      <div style="font-weight:650;margin-bottom:4px;">系统强制治理护栏</div>
+      <div class="row-between"><span>个人电脑禁止设为空间公开执行机</span><span class="tag success">强制开启</span></div>
+      <div class="row-between"><span>所有 AI 对话默认严格本人私有</span><span class="tag success">强制开启</span></div>
+      <div class="row-between"><span>任务锁定材料不可变快照保护</span><span class="tag success">强制开启</span></div>
+    </div>
+  </div></div>`;
+}
+
+/* ==========================================================================
+   Modals (v4 Architecture Blueprint / Cmd+K / Create Task)
+   ========================================================================== */
+function renderModals() {
+  let out = '';
+  if (state.showV4GuideModal) {
+    out += `
+    <div class="modal-backdrop" onclick="closeModals()">
+      <div class="modal-card" onclick="event.stopPropagation()">
+        <div class="modal-head">
+          <div>
+            <div style="font-size:15px;font-weight:650;">Crux v4 终极 UI/UX 融合方案说明</div>
+            <div style="font-size:12px;color:var(--txt-secondary)">集 Codex 桌面端精致工程感 + HiFox 空间协作主干 + Crux 底层五大治理于一体</div>
+          </div>
+          <button class="icon-btn" onclick="closeModals()">${icon('x')}</button>
+        </div>
+        <div class="modal-body">
+          <table class="clean-table">
+            <thead><tr><th style="width:22%">核心交互升级</th><th style="width:54%">为什么比 v3 和纯 HiFox 更舒服？</th><th style="width:24%">直达体验</th></tr></thead>
+            <tbody>
+              <tr>
+                <td style="font-weight:600">1. 单职责左图标栏</td>
+                <td>保留最左 48px 图标栏（对齐 Codex 图 1/2），但彻底消灭入口重复：「对话」「团队协作」「资料空间」各管各的侧栏，绝不重叠。</td>
+                <td><button class="btn btn-sm btn-info" onclick="closeModals();switchRail('chat')">看对话工作台</button></td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">2. 右侧检视栏 + 全高 Diff</td>
+                <td>吸收 Codex 图 1 精髓：对话内给「已编辑 N 个文件」内联卡，右侧可折叠检视栏收拢「更改 / 关联任务 / BTW 侧聊 / 规范」，点「查看变更」全高展开 Diff，彻底告别 210px 矮缝。</td>
+                <td><button class="btn btn-sm btn-info" onclick="closeModals();jumpLiveChat('chat-108',true)">体验全高 Diff</button></td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">3. 单空间折叠 + 零千层饼</td>
+                <td>吸收 HiFox 图 3 精髓：空间子项留在左树且同一时间仅展开 1 个活跃空间；看板顶部保持极薄两行 + 空列折叠，绝不叠 4 层千层饼顶栏。</td>
+                <td><button class="btn btn-sm btn-info" onclick="closeModals();switchRail('team');setTeamSub('space_tasks')">看药库看板</button></td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">4. Codex 式资料空间</td>
+                <td>吸收 Codex 图 2 精髓：独立「资料空间」左侧按归属切换（我的/空间/WeKnora），主区一行类型筛选胶囊，产品/测试零代码仓直达固定版本 PRD。</td>
+                <td><button class="btn btn-sm btn-info" onclick="closeModals();switchRail('docs')">看资料空间</button></td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">5. 顶栏并行 Agent 态势 + 全局默认槽</td>
+                <td>顶栏轻量「并行 Agent · 2」胶囊随时掌控后台运行进度；本机执行槽一次配好全员岗位自动继承，不重复填表。</td>
+                <td><button class="btn btn-sm btn-info" onclick="closeModals();switchRail('team');setTeamSub('agents')">看岗位名录</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (state.showCmdModal) {
+    const q = state.cmdQuery.trim().toLowerCase();
+    const list = [
+      ...state.tasks.map(t => ({ k: '任务', t: `${t.id} · ${t.title}`, fn: `closeModals();openTeamTaskSplit('${t.id}')` })),
+      ...state.chats.map(c => ({ k: '对话', t: c.title, fn: `closeModals();switchRail('chat');openChat('${c.id}')` })),
+      { k: '资料', t: '打开 Codex 式资料空间（我的 / 空间 / WeKnora）', fn: `closeModals();switchRail('docs')` },
+      { k: '模式', t: '切换纯离线本机单机模式', fn: `closeModals();switchPersona('local')` },
+      { k: '主题', t: '切换深色炭黑 / 浅色 Codex 纸白主题', fn: `closeModals();toggleTheme()` }
+    ].filter(x => !q || x.t.toLowerCase().includes(q) || x.k.toLowerCase().includes(q));
+    out += `
+    <div class="modal-backdrop" onclick="closeModals()">
+      <div class="modal-card" style="max-width:540px;" onclick="event.stopPropagation()">
+        <div class="modal-head" style="padding:10px 14px;">
+          <div class="row-nowrap" style="flex:1;">
+            ${icon('search')}
+            <input id="cmd-in" class="input" style="border:none;flex:1;background:transparent;padding:0;" placeholder="跳到任务、对话、资料或切换视角..." value="${escapeHtml(state.cmdQuery)}" oninput="setCmdQ(this.value)" />
+          </div>
+          <span class="kbd">ESC</span>
+        </div>
+        <div class="modal-body" style="padding:8px;gap:2px;">
+          ${list.map(x => `<button class="dd-item" onclick="${x.fn}"><span>${escapeHtml(x.t)}</span><span class="tag">${x.k}</span></button>`).join('')}
+        </div>
+      </div>
+    </div>`;
+  }
+
+  if (state.showBindModal) {
+    out += `
+    <div class="modal-backdrop" onclick="closeModals()">
+      <div class="modal-card" style="max-width:460px;" onclick="event.stopPropagation()">
+        <div class="modal-head"><span style="font-weight:650">新建空间任务</span><button class="icon-btn" onclick="closeModals()">${icon('x')}</button></div>
+        <div class="modal-body">
+          <div class="stack-sm">
+            <label style="font-size:12px;color:var(--txt-secondary)">目标空间</label>
+            <select id="new-t-sp" class="select">${SPACES.map(s => `<option value="${s.id}">${escapeHtml(s.name)} (${s.code})</option>`).join('')}</select>
+          </div>
+          <div class="stack-sm">
+            <label style="font-size:12px;color:var(--txt-secondary)">任务标题</label>
+            <input id="new-t-title" class="input" value="落地 Crux v4 融合布局与工作目录解耦" />
+          </div>
+          <div class="row-gap" style="justify-content:flex-end;">
+            <button class="btn" onclick="closeModals()">取消</button>
+            <button class="btn btn-primary" onclick="confirmNewTask()">创建并进入协作</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+  return out;
+}
+
+/* ==========================================================================
+   Main Dispatcher & Render Loop
+   ========================================================================== */
+function renderMain() {
+  if (state.rail === 'chat') return renderChatStage();
+  if (state.rail === 'team') return renderTeamStage();
+  if (state.rail === 'docs') return renderDocsStage();
+  if (state.rail === 'org') return renderOrgView();
+  if (state.rail === 'integrations') return renderIntegrationsView();
+  if (state.rail === 'machine') return renderMachineView();
+  return renderSettingsView();
+}
+
+function render() {
+  document.documentElement.setAttribute('data-theme', state.theme);
+  document.documentElement.setAttribute('data-density', state.density);
+  document.getElementById('app').innerHTML = `
+    ${renderTitleBar()}
+    <div class="workspace-body" onclick="closePopovers()">
+      ${renderIconRail()}
+      ${renderSidebar()}
+      <main class="main-stage">${renderMain()}</main>
+    </div>
+    ${renderModals()}
+    ${state.toastMsg ? `<div class="toast">${icon('check', 'svg-icon-sm')} <span>${escapeHtml(state.toastMsg)}</span></div>` : ''}
+  `;
+  if (state.showCmdModal) {
+    const el = document.getElementById('cmd-in');
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  }
+}
+
+/* ==========================================================================
+   Handlers
+   ========================================================================== */
+function closePopovers() {
+  let ch = false;
+  if (state.orgMenuOpen) { state.orgMenuOpen = false; ch = true; }
+  if (state.liveMenuOpen) { state.liveMenuOpen = false; ch = true; }
+  if (state.wdPopoverOpen) { state.wdPopoverOpen = false; ch = true; }
+  if (state.showLockedTip) { state.showLockedTip = false; ch = true; }
+  if (ch) render();
+}
+function closeModals() { state.showCmdModal = false; state.showBindModal = false; state.showV4GuideModal = false; render(); }
+function toggleOrgMenu(e) { e.stopPropagation(); state.liveMenuOpen = false; state.orgMenuOpen = !state.orgMenuOpen; render(); }
+function toggleLiveMenu(e) { e.stopPropagation(); state.orgMenuOpen = false; state.liveMenuOpen = !state.liveMenuOpen; render(); }
+function toggleSidebar() { state.sidebarOpen = !state.sidebarOpen; render(); }
+function toggleTheme() { state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); }
+function setTheme(t) { state.theme = t; render(); }
+function setDensity(d) { state.density = d; render(); }
+function openCmd() { state.showCmdModal = true; state.cmdQuery = ''; render(); }
+function setCmdQ(v) { state.cmdQuery = v; render(); }
+function openV4Guide() { state.showV4GuideModal = true; render(); }
+function openBindModal(m) { state.showBindModal = m; render(); }
+
+function switchPersona(pid) {
+  state.persona = pid; state.orgMenuOpen = false;
+  if (pid === 'pm') {
+    state.selectedChatId = 'chat-pm-108'; state.selectedAgentId = 'drug-pm'; state.diffStageOpen = false;
+  } else if (pid === 'local') {
+    state.selectedChatId = 'chat-local'; state.selectedAgentId = 'assistant'; state.rail = 'chat'; state.chatIsNew = false; state.sidebarOpen = true;
+  } else {
+    state.selectedChatId = 'chat-108'; state.selectedAgentId = 'drug-dev';
+  }
+  showToast(`已切换为：${PERSONAS[pid].org}（${PERSONAS[pid].role}）`);
+}
+
+function switchRail(r) {
+  state.rail = r; state.wdPopoverOpen = false;
+  if (r === 'chat' || r === 'team' || r === 'docs') state.sidebarOpen = true;
+  if (r === 'team' && state.teamSub === 'task_split') state.teamSub = 'space_tasks';
+  render();
+}
+
+function openChat(cid) { state.rail = 'chat'; state.selectedChatId = cid; state.chatIsNew = false; state.diffStageOpen = false; render(); }
+function startNewChat(aid) { state.rail = 'chat'; state.newChatAgentId = aid || 'drug-dev'; state.chatIsNew = true; state.wdPopoverOpen = false; state.sidebarOpen = true; render(); }
+function toggleInspector() { state.diffStageOpen = false; state.inspectorOpen = !state.inspectorOpen; render(); }
+function toggleDiffStage() {
+  state.diffStageOpen = !state.diffStageOpen;
+  if (state.diffStageOpen) { state.inspectorOpen = false; state.sidebarOpen = false; }
+  else { state.sidebarOpen = true; state.inspectorOpen = true; }
+  render();
+}
+function openDiffFile(idx) { state.diffFileIdx = idx; state.diffTab = 'diff'; state.diffStageOpen = true; state.inspectorOpen = false; state.sidebarOpen = false; render(); }
+function closeDiffStage() { state.diffStageOpen = false; state.inspectorOpen = true; state.sidebarOpen = true; render(); }
+function setDiffTab(t) { state.diffTab = t; render(); }
+function setDiffFileIdx(i) { state.diffFileIdx = i; render(); }
+function toggleLockedTip() { state.showLockedTip = !state.showLockedTip; render(); }
+function toggleWdPopover(e) { if (e) e.stopPropagation(); state.wdPopoverOpen = !state.wdPopoverOpen; render(); }
+function setWdMode(m) { state.newChatWdMode = m; render(); }
+function pickManualPath(p) { state.newChatWdMode = 'manual'; state.newChatManualPath = p; state.wdPopoverOpen = false; showToast(`已为本次会话指定目录：${p}`); }
+
+function jumpLiveChat(cid, openDiff) {
+  state.liveMenuOpen = false; state.rail = 'chat'; state.selectedChatId = cid; state.chatIsNew = false;
+  state.diffStageOpen = Boolean(openDiff); state.inspectorOpen = !openDiff;
+  render();
+}
+
+function sendChatMsg(cid) {
+  const el = document.getElementById('chat-input');
+  const txt = el ? el.value.trim() : '';
+  if (!txt) return;
+  const c = getChat(cid);
+  c.messages.push({ role: 'user', text: txt });
+  c.messages.push({ role: 'agent', time: '刚刚 · 执行 8秒', text: `收到！已在锁定工作目录 \`${c.workdirLabel}\` 中处理「${txt}」，更新随时可在右侧检视栏全高审阅。`, showChangeCard: false });
+  render();
+}
+
+function addBtw(cid) {
+  const el = document.getElementById('insp-btw-in');
+  const txt = el ? el.value.trim() : '';
+  if (!txt) return;
+  const c = getChat(cid);
+  c.btwList.push({ id: 'btw-' + Date.now(), title: txt, answer: '已就地回答，未消耗主会话上下文。' });
+  showToast('已就地回答侧边追问（未污染主上下文）');
+}
+
+function createNewChat() {
+  const el = document.getElementById('new-chat-input');
+  const txt = (el && el.value.trim()) || '梳理药库退库接口并发锁逻辑';
+  const ag = getAgent(state.newChatAgentId);
+  const manual = state.newChatWdMode === 'manual';
+  const id = 'chat-' + Date.now();
+  state.chats.unshift({
+    id, agentId: ag.id, title: txt.slice(0, 18), taskId: null, status: 'done', statusText: '已就绪',
+    runTime: '10秒', queueTime: '0秒',
+    workdirLabel: manual ? state.newChatManualPath.split('/').pop() : (ag.declaredRepos.length ? 'worktree/session' : '临时目录（自动）'),
+    workdirFull: manual ? state.newChatManualPath : (ag.declaredRepos.length ? `D:/work/.crux-worktrees/${ag.declaredRepos[0]}/session` : '系统托管临时目录'),
+    branch: manual || ag.declaredRepos.length ? 'feat/draft' : '', updatedAt: '刚刚',
+    filesChanged: [], specs: ['.trellis/spec/backend/stock-guard.md'], btwList: [],
+    messages: [
+      { role: 'user', text: txt },
+      { role: 'agent', time: '刚刚 · 执行 10秒', text: `已按「${ag.name}」的岗位规范启动分析并锁定工作目录。若需团队协作，点右上角 **转为空间任务** 即可。`, showChangeCard: false }
+    ]
+  });
+  state.selectedChatId = id; state.chatIsNew = false; state.wdPopoverOpen = false;
+  showToast('会话已创建并锁定工作目录');
+}
+
+function setTeamSub(sub) { state.rail = 'team'; state.teamSub = sub; state.sidebarOpen = true; render(); }
+function toggleSpaceAccordion(sid) { state.expandedSpaceId = sid; state.teamSub = 'space_tasks'; render(); }
+function setBoardFilter(f) { state.boardTypeFilter = f; render(); }
+function openTeamBoardTriage() { state.liveMenuOpen = false; state.rail = 'team'; state.expandedSpaceId = 'drug'; state.teamSub = 'space_tasks'; state.boardTypeFilter = '待分拣'; state.sidebarOpen = true; render(); }
+function openTeamTaskSplit(tid) {
+  state.liveMenuOpen = false; state.rail = 'team'; state.teamSub = 'task_split'; state.selectedTaskId = tid;
+  state.taskDiffMode = false; state.sidebarOpen = false; // Auto-collapse sidebar -> huge 5:5 breathing room!
+  render();
+}
+function backToBoard() { state.teamSub = 'space_tasks'; state.sidebarOpen = true; render(); }
+function toggleTaskDiffMode() { state.taskDiffMode = !state.taskDiffMode; render(); }
+function setTaskTab(t) { state.taskTab = t; render(); }
+function toggleChecklist(tid, idx) { const t = getTask(tid); t.checklist[idx].done = !t.checklist[idx].done; render(); }
+function advanceTaskStatus(tid) {
+  const t = getTask(tid);
+  if (t.status === '开发中') { t.status = '待验收'; showToast(`${tid} 已提交测试验收`); }
+  else if (t.status === '待验收') { t.status = '已完成'; t.checklist.forEach(c => c.done = true); showToast(`${tid} 已验收通过`); }
+  else { t.status = '开发中'; showToast(`${tid} 已开始处理`); }
+}
+function syncConclusionToTask(tid) {
+  const t = getTask(tid);
+  t.activities.unshift({ author: `${PERSONAS[state.persona].user} · 同步自私密对话`, time: '刚刚', kind: 'summary', text: '已确认 3 处代码 Diff 与 14 条单测全部通过，准备提交按 **PRD v3** 验收。' });
+  showToast(`已将结论同步到 ${tid} 团队动态（原对话仍严格本人私有）`);
+}
+
+function setInboxFilter(f) { state.inboxFilter = f; render(); }
+function markAllRead() { state.inbox.forEach(i => i.unread = false); showToast('统一收件箱已全部已读'); }
+function openInboxTarget(id) {
+  const it = state.inbox.find(x => x.id === id); if (!it) return;
+  it.unread = false;
+  if (it.target === 'chat') jumpLiveChat(it.chatId, it.openDiff);
+  else if (it.target === 'board') openTeamBoardTriage();
+  else openTeamTaskSplit(it.taskId);
+}
+
+function selectAgent(id) { state.selectedAgentId = id; render(); }
+function toggleAgentOverride(id) { const a = getAgent(id); a.overrideSlot = !a.overrideSlot; showToast(a.overrideSlot ? '已启用单岗位独立执行槽覆写' : '已恢复继承你的全局默认执行槽'); }
+function updateCustomSlot(id, k, v) { getAgent(id).customSlot[k] = v; showToast('已更新该岗位独立执行机器'); }
+function switchCustomRuntime(id, rt) {
+  const a = getAgent(id); a.customSlot.runtime = rt;
+  a.customSlot.model = rt === 'Claude Code' ? 'Claude Sonnet 4.6' : 'GPT-5.3 Codex';
+  a.customSlot.approval = rt === 'Claude Code' ? '交互确认（已清洗旧 Codex 参数）' : rt === 'Codex' ? '工作区内自动执行' : '容器只读 + 执行单测';
+  showToast(`已切换为 ${rt} 并自动清洗不兼容参数（防 409）`);
+}
+function switchGlobalRuntime(rt) {
+  state.globalSlot.runtime = rt;
+  state.globalSlot.model = rt === 'Claude Code' ? 'Claude Sonnet 4.6' : 'GPT-5.3 Codex';
+  showToast(`已更新全局默认 Runtime 为 ${rt}，所有未覆写岗位自动同步`);
+}
+
+function setDocsScope(sc) { state.docsScope = sc; state.selectedDocId = null; render(); }
+function setDocsType(tp) { state.docsType = tp; render(); }
+function setDocsSearch(v) { state.docsSearch = v; render(); }
+function openDocReader(id) { state.rail = 'docs'; state.selectedDocId = id; state.sidebarOpen = true; render(); }
+function closeDocReader() { state.selectedDocId = null; render(); }
+function jumpToSpaceDocs() { state.rail = 'docs'; state.docsScope = 'space'; state.selectedDocId = null; state.sidebarOpen = true; render(); }
+
+function runPreflight() { state.preflightRan = true; showToast('权限预检完成：已标出 1 项缺失的飞书群读取权限'); }
+function confirmNewTask() {
+  const sp = document.getElementById('new-t-sp').value;
+  const title = document.getElementById('new-t-title').value.trim() || '新建空间任务';
+  const id = sp.toUpperCase() + '-' + (120 + state.tasks.length);
+  state.tasks.unshift({
+    id, spaceId: sp, title, type: '需求', status: '开发中', priority: 'P1 高', sprint: '2026-Q4 当前迭代',
+    assignee: PERSONAS[state.persona].user, agentId: 'drug-dev', updated: '刚刚',
+    summary: '新建团队空间任务，支持冻结固定版本材料与私密对话推进。',
+    materials: [], clarifications: ['待补充确认'], checklist: [{ text: '确认固定版本交付材料', done: false }],
+    activities: [{ author: PERSONAS[state.persona].user, time: '刚刚', kind: 'comment', text: '创建了本任务。' }]
+  });
+  state.showBindModal = false;
+  openTeamTaskSplit(id);
+  showToast(`已创建任务 ${id}`);
+}
+
+window.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); state.showCmdModal = !state.showCmdModal; state.cmdQuery = ''; render(); }
+  else if (e.key === 'Escape') { closeModals(); closePopovers(); }
+});
+
+applyQueryBoot();
+render();
+</script>
+</body>
+</html>

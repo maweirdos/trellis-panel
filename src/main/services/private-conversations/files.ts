@@ -55,7 +55,7 @@ export function saveSelectedFile(file: string, bytes: Buffer, current: () => voi
     }
   }
 }
-function components(root: string, file: string, create = false): string {
+export function components(root: string, file: string, create = false): string {
   const base = checkedDirectory(root)
   if (!file || isAbsolute(file) || file.includes('\0') || file.replaceAll('\\', '/').split('/').some(part => !part || part === '.' || part === '..' || part.includes(':') || /[ .]$/.test(part))) throw new Error('会话文件路径无效')
   const target = resolve(base, file)

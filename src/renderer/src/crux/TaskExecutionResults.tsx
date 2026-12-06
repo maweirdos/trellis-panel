@@ -3,6 +3,7 @@ import { ArrowLeft, BookOpen, ChevronRight, FileText, RefreshCw, X } from 'lucid
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import type { ProductTaskResults } from '@shared/product-task-entry'
+import { supportsCorrectionLessons } from '@shared/team-governance'
 import type { ExecutionArtifactRef } from '@shared/team-execution-artifacts'
 import { Button, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
 
@@ -23,6 +24,8 @@ import { productTaskApi } from './development/ProductTaskEntry'
 import { useTaskSource } from './pages/task-detail/use-task-source'
 import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts'
 import { SpaceGovernancePanel, type GovernanceEditorDraft, type GovernanceLessonSource } from './governance/SpaceGovernancePanel'
+import { CorrectionLessonDraft } from './governance/CorrectionLessonDraft'
+import { TaskRuleDelivery } from './TaskRuleDelivery'
 import { api } from '../api'
 
 const syncLabels = { captured: '本地已保存', pending: '待同步', unknown: '同步结果待核对', denied: '共享权限不可用', failed: '同步未完成', 'needs-code': '共享成果已确认 · 待补齐代码来源', confirmed: '共享成果已确认' } as const
@@ -93,6 +96,12 @@ export function TaskExecutionResults({ task, refreshRevision = 0, onRead }: { ta
     {value?.previous && <ResultsDisclosure label="上次固定交付" className="text-my-xs text-my-secondary"><div className="mt-2 space-y-1">
       {value.previous.artifacts.map(item => <div key={item.ref.versionId} className="flex min-w-0 items-center gap-2"><FileText size={14} className="shrink-0 text-my-icon-secondary" /><span className="my-item-title min-w-0 flex-1 break-words">{kindNames[item.kind] ?? item.title}</span><Button size="sm" variant="ghost" disabled={!source.available} onClick={() => void read(item.ref, kindNames[item.kind] ?? item.title, item.kind)}>阅读上次固定版本</Button></div>)}
     </div></ResultsDisclosure>}
+    {!completed && value && supportsCorrectionLessons(governance) && snapshot && source.canWrite() &&
+      [...(value.correctionLessons ?? []), ...(value.correctionLesson ? [value.correctionLesson] : [])].map(lesson =>
+        <CorrectionLessonDraft key={`${lesson.source.executionId}:${lesson.source.nodeId}:${lesson.source.attempt}:${lesson.source.correctionKey ?? 'manual'}`}
+          api={governance} context={context} snapshot={snapshot} task={task} {...lesson} canWrite={source.canWrite} />)}
+    {value && <TaskRuleDelivery value={value} task={task} context={context} source={source} loading={loading}
+      reload={() => setRefresh(current => current + 1)} openReport={(ref, title) => void read(ref, title, 'check-report')} />}
     {value?.sync?.error && <p role="status" className="break-words text-my-xs text-my-warning-text">{value.sync.error}</p>}
     {error && <p role="alert" className="break-words text-my-xs text-my-danger-text">{error}</p>}
     <ModalPresence value={source.available ? selected : null}>{(currentSelected) => <Modal open placement="center" width={editingRule ? 1040 : currentSelected.kind === 'source-patch' ? 1020 : 800} ariaLabel={editingRule ? '沉淀规范' : currentSelected.title} onClose={() => { if (editingRule) backToResult(); else { reading.current++; setSelected(null); setLesson(null) } }}>

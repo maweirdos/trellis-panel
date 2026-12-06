@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ChevronRight } from 'lucide-react'
-import type { GovernanceCommand, GovernancePending, GovernanceReceipt, GovernanceRecoveryScope, TeamGovernanceApi } from '@shared/team-governance'
+import { supportsCorrectionLessons, type GovernanceCommand, type GovernancePending, type GovernanceReceipt, type GovernanceRecoveryScope, type TeamGovernanceApi } from '@shared/team-governance'
 import type { TaskInputCommand, TaskInputReceipt } from '@shared/team-task-inputs'
+import type { LessonCommand, LessonReceipt } from '@shared/team-lessons'
 import { Button, DisclosureGrid } from '../../my/ui'
 
-export function useGovernanceCommands(api: TeamGovernanceApi, scope: GovernanceRecoveryScope, confirmed: () => void): {
+type Lane = GovernanceRecoveryScope['lane']
+type CommandByLane = { governance: GovernanceCommand; inputs: TaskInputCommand; lessons: LessonCommand }
+type ReceiptByLane = { governance: GovernanceReceipt; inputs: TaskInputReceipt; lessons: LessonReceipt }
+type Commands<L extends Lane> = {
   busy: boolean; locked: boolean; pending: GovernancePending[]; error: string; notice: string;
-  submit(command: GovernanceCommand | TaskInputCommand): Promise<GovernanceReceipt | TaskInputReceipt | null>;
+  submit(command: CommandByLane[L]): Promise<ReceiptByLane[L] | null>;
   recover(commandId: string, retry: boolean): Promise<void>; refreshPending(): Promise<void>
-} {
+}
+
+export function useGovernanceCommands<L extends Lane>(api: TeamGovernanceApi, scope: GovernanceRecoveryScope & { lane: L }, confirmed: () => void): Commands<L>
+export function useGovernanceCommands(api: TeamGovernanceApi, scope: GovernanceRecoveryScope, confirmed: () => void): Commands<Lane> {
   const [busy, setBusy] = useState(false), [pending, setPending] = useState<GovernancePending[]>([]), [error, setError] = useState(''), [notice, setNotice] = useState('')
   const generation = useRef(0), inFlight = useRef(false), onConfirmed = useRef(confirmed); onConfirmed.current = confirmed
   const key = JSON.stringify(scope)
@@ -33,11 +40,18 @@ export function useGovernanceCommands(api: TeamGovernanceApi, scope: GovernanceR
     } catch (cause) { if (captured === generation.current) setError(cause instanceof Error ? cause.message : '操作结果未能确认，请核对原操作。'); return null }
     finally { if (captured === generation.current) { inFlight.current = false; setBusy(false) } }
   }
-  const submit = async (command: GovernanceCommand | TaskInputCommand): Promise<GovernanceReceipt | TaskInputReceipt | null> => {
-    const work = async (): Promise<GovernanceReceipt | TaskInputReceipt> => {
-      const reply = scope.lane === 'inputs'
-        ? await api.adopt({ workspaceKey: scope.workspaceKey, spaceId: scope.spaceId, taskId: scope.taskId, taskCreatedAt: scope.taskCreatedAt, command: command as TaskInputCommand })
-        : await api.command({ workspaceKey: scope.workspaceKey, spaceId: scope.spaceId, command: command as GovernanceCommand })
+  const submit = async (command: GovernanceCommand | TaskInputCommand | LessonCommand): Promise<GovernanceReceipt | TaskInputReceipt | LessonReceipt | null> => {
+    const work = async (): Promise<GovernanceReceipt | TaskInputReceipt | LessonReceipt> => {
+      const { workspaceKey, spaceId } = scope
+      let reply
+      if (scope.lane === 'lessons') {
+        if (!supportsCorrectionLessons(api)) throw Error('请在桌面应用中操作纠偏便签。')
+        reply = await api.lessonCommand({ workspaceKey, spaceId, command: command as LessonCommand })
+      } else {
+        reply = scope.lane === 'inputs'
+          ? await api.adopt({ workspaceKey, spaceId, taskId: scope.taskId, taskCreatedAt: scope.taskCreatedAt, command: command as TaskInputCommand })
+          : await api.command({ workspaceKey, spaceId, command: command as GovernanceCommand })
+      }
       if (!reply.ok) { await refreshPending(); throw new Error(reply.error + (reply.outcomeUnknown ? ' 请核对原操作。' : '')) }
       return reply.value.result
     }
@@ -53,7 +67,7 @@ export function useGovernanceCommands(api: TeamGovernanceApi, scope: GovernanceR
   return { busy, locked: busy || pending.some(row => row.state !== 'rejected'), pending, error, notice, submit, recover, refreshPending }
 }
 
-export function GovernanceRecovery({ commands }: { commands: ReturnType<typeof useGovernanceCommands> }): JSX.Element {
+export function GovernanceRecovery({ commands }: { commands: Pick<Commands<Lane>, 'busy' | 'pending' | 'error' | 'notice' | 'recover'> }): JSX.Element {
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({})
   return <div className="space-y-2">
     {commands.error && <p role="alert" className="text-my-xs text-my-danger-text">{commands.error}</p>}

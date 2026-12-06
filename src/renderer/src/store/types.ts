@@ -76,6 +76,7 @@ export interface SessionSlice {
   snapshot: ProjectSnapshot | null
   setSnapshot: (snapshot: ProjectSnapshot) => void
   settings: Settings | null
+  settingsRevision: number
   openError: string | null
   starting: boolean
   /** bootstrap 完成（项目已打开）——之前的桥接聚焦先暂存，避免被 openProjectPath 重置 */
@@ -88,7 +89,8 @@ export interface SessionSlice {
   pickAndOpen: (options?: { keepPage?: boolean }) => Promise<void>
   closeProject: () => Promise<void>
   refresh: () => Promise<void>
-  saveSettings: (patch: Partial<Settings>) => Promise<void>
+  saveSettings: (patch: Partial<Settings>) => Promise<boolean>
+  refreshSettings: () => Promise<void>
   toggleTheme: () => void
   showTask: (dirName: string | null, archived?: boolean) => void
 }
@@ -128,6 +130,11 @@ export interface UiSlice {
   expandTaskWorkspace: (origin: TaskExpandOrigin, materialPath?: string) => void
   /** 工作区 → 返回来源页面的预览抽屉（恢复任务选中与滚动位置由调用方 rAF 处理）。 */
   returnFromWorkspace: () => TaskExpandOrigin | null
+  modelSettingsReturn: { draftKey: string; privateCodeChat: boolean; owner: string; id: string } | null
+  modelSettingsResumeDraft: UiSlice['modelSettingsReturn']
+  openModelSettingsFromChat: (draftKey: string, privateCodeChat: boolean, owner: string) => void
+  returnToChatFromModelSettings: (owner: string, originalId: string) => boolean
+  consumeModelSettingsResume: (draftKey: string, owner: string, originalId: string) => boolean
 }
 
 export interface ToastSlice {

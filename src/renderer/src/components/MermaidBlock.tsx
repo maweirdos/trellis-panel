@@ -9,7 +9,7 @@ let initialized = false
 function isDark(): boolean {
   // 外壳主题事实是 .my-root 上的 data-my-theme（?my=1 预览下 html.dark 不可靠）
   const shellTheme = document.querySelector('.my-root')?.getAttribute('data-my-theme')
-  if (shellTheme === 'light' || shellTheme === 'dark') return shellTheme === 'dark'
+  if (shellTheme) return shellTheme !== 'light'
   return document.documentElement.classList.contains('dark')
 }
 

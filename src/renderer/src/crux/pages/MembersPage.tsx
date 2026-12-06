@@ -1,11 +1,10 @@
 /** 本地名册与团队成员入口；团队邀请必须使用服务端真实回执。 */
 import { useRef, useState } from 'react'
-import { Check, Copy, Link2, Loader2, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Link2, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { CruxMember, CruxRole } from '@shared/crux'
 import { api } from '../../api'
 import { confirmDialog } from '../../components/Dialogs'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Switch, Tooltip } from '../../my/ui'
-import { useCollaborationPlatform } from '../collaboration-platform-store'
+import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../../my/ui'
 import { FlowIcon } from '../icons'
 import { MemberInvitationDialog } from '../account/MemberInvitationDialog'
 import { statusOf, useCrux } from '../store'
@@ -21,27 +20,13 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
   const busy = useCrux((state) => state.busy)
   const workspace = useCrux((state) => state.workspaceContext)
   const shared = workspace.state !== 'local'
-  const orgInviteLink = useCollaborationPlatform((state) => state.orgInviteLink)
-  const updateOrgInviteLink = useCollaborationPlatform((state) => state.updateOrgInviteLink)
-  const regenerateOrgInviteLink = useCollaborationPlatform((state) => state.regenerateOrgInviteLink)
   const [editing, setEditing] = useState<CruxMember | 'new' | null>(null)
   const [inviting, setInviting] = useState(false)
-  const [copiedLink, setCopiedLink] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [onlySpace, setOnlySpace] = useState(false)
   if (!snapshot) return null
   const space = snapshot.spaces.find((item) => item.id === currentSpaceId)
   const canInvite = Boolean(workspace.connectionId ? workspace.canManage : webInvitation?.canManage)
-  const inviteUrl = `crux://invite/${orgInviteLink.code}?role=${orgInviteLink.defaultRole}`
-  const copyInviteLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(inviteUrl)
-      setCopiedLink(true)
-      window.setTimeout(() => setCopiedLink(false), 1800)
-    } catch {
-      // 忽略剪贴板权限受限
-    }
-  }
   const spaceMemberIds = new Set(space?.memberIds ?? [])
   const owners = snapshot.members.filter((member) => member.role === 'owner').length
   const members = snapshot.members.filter((member) => (!onlySpace || spaceMemberIds.has(member.id)) &&
@@ -61,35 +46,44 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <PageHeader title="同事" description={shared ? `已登录的团队成员 · ${snapshot.members.length} 人，当前空间 ${spaceMemberIds.size} 人` : `本机同事名册 · ${snapshot.members.length} 人，当前空间 ${spaceMemberIds.size} 人 · 添加不会发送邀请`}
         actions={shared ? <Button variant="primary" size="sm" disabled={busy || !canInvite} onClick={() => { if (workspace.connectionId) setInviting(true); else webInvitation?.open() }}><Plus size={14} />邀请成员</Button> : <Button variant="primary" size="sm" disabled={busy} onClick={() => setEditing('new')}><Plus size={14} />添加同事</Button>} />
-      <section className="my-card flex flex-wrap items-center gap-3 px-4 py-3" aria-label="组织邀请链接">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <Link2 size={15} className="shrink-0 text-my-icon-secondary" />
-          <div className="min-w-0 flex-1">
-            <div className="my-item-title">组织邀请链接</div>
-            <div className="my-item-description truncate font-mono">{orgInviteLink.enabled ? inviteUrl : '邀请链接已暂停，开启后新成员可凭链接申请加入'}</div>
+      {shared ? (
+        <section className="my-card flex flex-wrap items-center gap-3 px-4 py-3" aria-label="团队成员邀请">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="collab-tone-avatar grid h-8 w-8 shrink-0 place-items-center rounded-my-base" data-tone="indigo" aria-hidden="true">
+              <Link2 size={15} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="my-item-title">邀请链接</div>
+              <div className="my-item-description">
+                {canInvite
+                  ? '一键生成通用邀请链接发给同事，对方注册或登录后即可加入；也可指定用户名授予管理员权限。'
+                  : '仅团队管理员可创建或撤销成员邀请链接。'}
+              </div>
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            className="w-28"
-            value={orgInviteLink.defaultRole}
-            onChange={(value) => updateOrgInviteLink({ defaultRole: value === 'admin' ? 'admin' : 'member' })}
-            options={[
-              { value: 'member', label: '默认成员' },
-              { value: 'admin', label: '默认管理员' }
-            ]}
-          />
-          <Button size="sm" variant="outline" disabled={!orgInviteLink.enabled} onClick={() => void copyInviteLink()}>
-            {copiedLink ? <><Check size={13} />已复制</> : <><Copy size={13} />复制链接</>}
+          <Button
+            size="sm"
+            variant="surface"
+            disabled={busy || !canInvite}
+            onClick={() => { if (workspace.connectionId) setInviting(true); else webInvitation?.open() }}
+          >
+            <Plus size={13} />
+            创建邀请链接
           </Button>
-          <Tooltip label="重置邀请链接">
-            <Button size="sm" variant="ghost" aria-label="重置邀请链接" onClick={regenerateOrgInviteLink}>
-              <RefreshCw size={13} />重置
-            </Button>
-          </Tooltip>
-          <Switch label="启用组织邀请链接" checked={orgInviteLink.enabled} onChange={(enabled) => updateOrgInviteLink({ enabled })} />
-        </div>
-      </section>
+        </section>
+      ) : (
+        <section className="my-card flex flex-wrap items-center gap-3 px-4 py-3" aria-label="本机同事名册说明">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="collab-tone-avatar grid h-8 w-8 shrink-0 place-items-center rounded-my-base" data-tone="emerald" aria-hidden="true">
+              <Link2 size={15} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="my-item-title">当前处于本机工作台</div>
+              <div className="my-item-description">本机名册仅用于离线分配与模拟协作；如需向真实同事发送邀请链接，请先登录团队账号并创建或加入团队。</div>
+            </div>
+          </div>
+        </section>
+      )}
       <div className="flex flex-wrap items-center gap-3">
         <SearchInput size="sm" value={keyword} onChange={setKeyword} placeholder="搜索姓名、邮箱或职位" ariaLabel="搜索同事" className="w-64" />
         <label className="flex cursor-pointer items-center gap-2 text-my-xs text-my-secondary">
@@ -196,7 +190,7 @@ function MemberEditorForm({ member, spaceId, spaceName, onClose }: { member: Cru
           <Field label="姓名"><input className={inputClass} autoFocus value={name} onChange={(event) => setName(event.target.value)} /></Field>
           <Field label="邮箱（可选，仅作联系记录）"><input className={inputClass} type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
           <Field label="职位（可选）"><input className={inputClass} value={title} onChange={(event) => setTitle(event.target.value)} /></Field>
-          <Field label="名册角色" hint={lastOwner ? '需保留至少一位 Owner；先为另一位成员设置 Owner 后才能调整。' : '组织角色不自动加入任何空间。'}>
+          <Field label="名册角色" hint={lastOwner ? '需保留至少一位 Owner；先为另一位成员设置 Owner 后才能调整。' : '团队角色不自动加入任何空间。'}>
             <Select
               className="w-full"
               disabled={lastOwner}

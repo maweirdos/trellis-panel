@@ -33,7 +33,10 @@ import { installGitlabDomain } from './gitlab'
 import { installDingTalkDomain } from './dingtalk-domain'
 import { installFeishuDomain } from './feishu-domain'
 import { DaemonError } from './errors'
-import { LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '../../shared/daemon/lifecycle'
+import { installBotDomain, createCodexPreflightExecutor, createBotWatchProbes, type BotDomain } from './bot-domain'
+import { getSettings } from '../services/store'
+import { botRequests } from '../../shared/bot-domain'
+import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '../../shared/daemon/lifecycle'
 
 export interface DaemonApplicationInput {
   context: DaemonContext; repository: DaemonRepository; settings: ProtectedSettingsOwner
@@ -50,6 +53,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
   let jira: ReturnType<typeof installJiraDomain> | undefined, gitlab: ReturnType<typeof installGitlabDomain> | undefined
   let dingtalk: ReturnType<typeof installDingTalkDomain> | undefined
   let feishu: ReturnType<typeof installFeishuDomain> | undefined
+  let bots: BotDomain | undefined
   let providerCommands: RuntimeCommands | undefined, scheduler: IntegrationScheduler | undefined
   let legacy: ReturnType<typeof createLegacyIntegrationActions> | undefined
   let polling: Promise<void> | undefined
@@ -106,8 +110,39 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         assertOwner,
         getFeishuDocumentContext: (signal) => feishu?.getDocumentReadContext(signal) ?? Promise.resolve(null)
       })
-      dingtalk = installDingTalkDomain({ context, assertOwner, scope, runtime, domain: providers, currentGrant: id => repository.grant(id), assertAdmission(grant) { assertAdmission(); if (rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', 'Native task intake is closed for a protected workspace ownership change.') } })
-      feishu = installFeishuDomain({ context, assertOwner, scope, domain: providers, assertWorkspaceAdmission(grant) {
+      const installedBots = installBotDomain({
+        database: runtime.botDatabase(),
+        userData: context.userData,
+        daemonDirectory: context.directory,
+        workcopies: runtime.botWorkcopies(),
+        defaultRepoRoot: () => scope?.current()?.root ?? null,
+        ownerActorId: () => context.identity.userId,
+        onThreadDeleted: runtime.onThreadDeleted,
+        conversation: runtime.botConversationPort(),
+        preflightExecutor: createCodexPreflightExecutor({
+          daemonDirectory: context.directory,
+          assertOwner,
+          modelOverride: () => getSettings().dispatch?.codexModel,
+        }),
+        watchProbes: createBotWatchProbes(),
+        onExternalNotify: async (event) => {
+          await feishu?.sendOwnerNotification({
+            id: event.id,
+            title: event.title,
+            body: event.body,
+          }).catch(() => {})
+        },
+        assertOwner,
+      })
+      try {
+        await installedBots.start()
+      } catch (error) {
+        await installedBots.shutdown().catch(() => {})
+        throw error
+      }
+      bots = installedBots
+      dingtalk = installDingTalkDomain({ context, assertOwner, scope, runtime, domain: providers, botGateway: installedBots.channelGateway, currentGrant: id => repository.grant(id), assertAdmission(grant) { assertAdmission(); if (rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', 'Native task intake is closed for a protected workspace ownership change.') } })
+      feishu = installFeishuDomain({ context, assertOwner, scope, domain: providers, botGateway: installedBots.channelGateway, assertWorkspaceAdmission(grant) {
         if (closed || rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', '原工作区暂不接收飞书任务操作。')
       } })
       initialized = true
@@ -124,8 +159,18 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
   }
   const domains: DaemonDomainPort = {
     activity: () => {
-      const snapshot = runtime?.activity() ?? { state: 'idle' as const, sessions: [], otherWork: operations }
-      return sessionAdmissions && snapshot.state === 'idle' ? { ...snapshot, state: 'interruptible' as const } : snapshot
+      const base = runtime?.activity() ?? { state: 'idle' as const, sessions: [], otherWork: operations }
+      const bot = bots?.activity()
+      const merged = !bot ? base : {
+        state: base.state === 'uncertain' || bot.state === 'uncertain'
+          ? ('uncertain' as const)
+          : base.state === 'interruptible' || bot.state === 'interruptible'
+            ? ('interruptible' as const)
+            : ('idle' as const),
+        sessions: [...base.sessions, ...bot.sessions].slice(0, 100),
+        otherWork: base.otherWork + bot.otherWork,
+      }
+      return sessionAdmissions && merged.state === 'idle' ? { ...merged, state: 'interruptible' as const } : merged
     },
     admitLifecycle(interrupt) {
       assertOwner()
@@ -134,9 +179,11 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       if (!interrupt) {
         if (sessionAdmissions) throw new DaemonError('E_BUSY', '有正在接纳的会话请求，需要确认中断后重启。')
         runtime?.assertSessionsIdle()
+        bots?.assertIdleForRestart()
       }
       closed = true
       scheduler?.closeAdmission()
+      bots?.closeAdmission()
       runtime?.closeAdmission()
     },
     shutdownForLifecycle(interrupt) {
@@ -149,18 +196,26 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       if (rollbackRoots.has(grant.root) || changingRoots.has(grant.root)) throw new DaemonError('E_BUSY', 'Another native operation owns this workspace admission.')
       changingRoots.add(grant.root)
       try {
-        if (dingtalk?.hasActiveWork() || feishu?.hasActiveWork(grant.root) || providerCommands?.count(grant.root) || await runtime?.ownsWorkspace(grant.root)) throw new DaemonError('E_CONFLICT', 'Original runtime/provider operations still own this grant; replacement or revocation is blocked.')
+        if (dingtalk?.hasActiveWork() || feishu?.hasActiveWork(grant.root) || bots?.hasActiveWork(grant.root) || providerCommands?.count(grant.root) || await runtime?.ownsWorkspace(grant.root)) throw new DaemonError('E_CONFLICT', 'Original runtime/provider operations still own this grant; replacement or revocation is blocked.')
         return change()
       } finally { changingRoots.delete(grant.root) }
     },
     ready: () => initialized && !closed,
-    blockers: () => runtime ? runtime.blockers() : Promise.resolve([]),
+    blockers: async () => {
+      const runtimeBlockers = runtime ? await runtime.blockers() : []
+      const botBlockers = bots ? bots.blockers() : []
+      return [...runtimeBlockers, ...botBlockers].slice(0, 32)
+    },
     recoverWorkcopy: input => {
       if (!runtime?.recoverWorkcopy) throw new DaemonError('E_UNAVAILABLE', '当前后台尚未安装工作副本恢复能力。')
       return runtime.recoverWorkcopy(input)
     },
-    handles: method => method in nativeStateRequests || method in runtimeRequests || method in providerWireContracts || method === 'integration.execute' || method === 'provider.read.cancel',
+    handles: method => method in nativeStateRequests || method in runtimeRequests || method in providerWireContracts || method in botRequests || method === 'integration.execute' || method === 'provider.read.cancel',
     async dispatch(request, actor, nativeGui) {
+      if (bots && BOT_LIFECYCLE_CONTROLS.includes(request.method)) {
+        assertOwner()
+        return bots.dispatch(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui))
+      }
       if (runtime && scope && LIFECYCLE_RUNTIME_CONTROLS.includes(request.method)) {
         assertOwner()
         const method = request.method as import('../../shared/daemon-runtime').RuntimeMethod
@@ -221,13 +276,16 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
             ...request, native: { actor, assertProduct: () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui) }
           }))
         }
+        if (bots?.handles(request.method)) {
+          return bots.dispatch(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui))
+        }
         if (closed) throw new DaemonError('E_UNAVAILABLE', 'Provider admission is closed for native shutdown.')
         if (request.method === JIRA_DAEMON.rollback) {
           const grant = request.workspace
           if (!grant) throw new DaemonError('E_DENIED', 'Protected rollback requires its native workspace grant.')
           rollbackRoots.add(grant.root)
           try {
-            if (dingtalk?.hasActiveWork() || feishu?.hasActiveWork(grant.root) || providerCommands?.count(grant.root) || repository.jobs(grant.workspaceId).some(job => ['queued', 'dispatched', 'running', 'cancel-requested', 'unknown'].includes(job.state)) || await runtime.ownsWorkspace(grant.root)) throw new DaemonError('E_CONFLICT', 'Native sessions, workflows, provider jobs or pending operations still own this workspace; rollback is blocked.')
+            if (dingtalk?.hasActiveWork() || feishu?.hasActiveWork(grant.root) || bots?.hasActiveWork(grant.root) || providerCommands?.count(grant.root) || repository.jobs(grant.workspaceId).some(job => ['queued', 'dispatched', 'running', 'cancel-requested', 'unknown'].includes(job.state)) || await runtime.ownsWorkspace(grant.root)) throw new DaemonError('E_CONFLICT', 'Native sessions, workflows, provider jobs or pending operations still own this workspace; rollback is blocked.')
             return await scope.run(grant, () => providers?.dispatch(request, actor))
           } finally { rollbackRoots.delete(grant.root) }
         }
@@ -241,6 +299,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         const results = await Promise.allSettled([
           dingtalk?.poll(),
           feishu?.poll(),
+          bots?.poll(),
           currentJira.jira.pollDue((grant, action) => scope ? scope.run(grant, action) : Promise.reject(new DaemonError('E_UNAVAILABLE', 'Native workspace scope is unavailable.'))),
           currentGitlab.poll(binding => repository.grant(binding.plan.target.workspaceId))
         ])
@@ -257,12 +316,13 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       const workflows = probeWorkspaceAdmissions()
       const ding = dingtalk?.probeIdle()
       const feishuProbe = feishu?.probeIdle()
+      const botProbe = bots?.probeIdle()
       let stopped = false
       try {
         const assertIdle = (): void => {
           assertOwner()
           if (closed || !initialized || !runtime || !scheduler || initializing || polling || operations || rollbackRoots.size || changingRoots.size
-            || scheduler.hasRunning() || repository.allJobs().some(activeJob) || providerCommands?.count() || dingtalk?.hasActiveWork() || feishu?.hasActiveWork() || ding?.busy() || workflows.busy()) throw new DaemonError('E_BUSY', 'Original native application work, initialization, polling or admission is still active; idle-only shutdown was refused.')
+            || scheduler.hasRunning() || repository.allJobs().some(activeJob) || providerCommands?.count() || dingtalk?.hasActiveWork() || feishu?.hasActiveWork() || bots?.hasActiveWork() || ding?.busy() || workflows.busy() || botProbe?.busy()) throw new DaemonError('E_BUSY', 'Original native application work, initialization, polling or admission is still active; idle-only shutdown was refused.')
         }
         assertIdle()
         // Healthy ready connections are allowed. The real RuntimeHost checks
@@ -278,13 +338,14 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         stopped = true
       } finally {
         if (!closed || stopped) {
-          workflows.release(); ding?.release(); feishuProbe?.release()
+          workflows.release(); ding?.release(); feishuProbe?.release(); botProbe?.release()
           if (idleProbe === probe) idleProbe = undefined
         }
       }
     },
     async shutdown() {
       closed = true; scheduler?.closeAdmission()
+      bots?.closeAdmission()
       cancellation.close()
       legacy?.shutdown()
       runtime?.closeAdmission()
@@ -293,6 +354,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       const cleanup = [
         Promise.resolve().then(() => dingtalk?.closeAdmission()).then(() => dingtalk?.shutdown()),
         Promise.resolve().then(() => feishu?.shutdown()),
+        Promise.resolve().then(() => bots?.shutdown()),
         Promise.resolve().then(() => runtime?.shutdown()),
         Promise.resolve().then(() => providerCommands?.drain()),
         polling?.catch(() => { process.emitWarning('An optional provider poll failed while shutdown was waiting.', { code: 'TRELLIS_PROVIDER_POLL_FAILED' }) })

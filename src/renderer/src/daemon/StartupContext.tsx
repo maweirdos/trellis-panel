@@ -1,9 +1,10 @@
 import { createContext, useContext, useLayoutEffect, useMemo, type ReactNode } from 'react'
+import type { ResolvedThemeMode } from '@shared/theme'
 
 /** Renderer presentation only; this never grants native readiness/attachment. */
 export interface StartupContentSlot { commits: Set<symbol> }
 export interface StartupPresentation {
-  initialTheme: 'light' | 'dark'
+  initialTheme: ResolvedThemeMode
   register(slot: StartupContentSlot): () => void
   changed(): void
 }

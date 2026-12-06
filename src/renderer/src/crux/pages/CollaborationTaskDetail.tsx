@@ -871,7 +871,7 @@ function TaskDetails({
                                 taskCreatedAt={task.createdAt}
                                 actorId={actorId}
                                 materialsApi={materialsApi}
-                                refreshRevision={materialRefresh}
+                                refreshRevision={materialRefresh + resourceRefresh}
                                 workspaceRevision={context.revision}
                                 canAdopt={canAdoptInputs}
                                 onRead={setWorkflowInputs}

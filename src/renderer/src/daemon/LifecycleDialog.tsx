@@ -5,6 +5,7 @@ import type { DaemonLifecycleDecision, DaemonLifecycleDialogApi, DaemonLifecycle
 import { Button, DisclosureGrid } from '../my/ui'
 import { BrandMark } from '../my/BrandMark'
 import { normalizeUiFontSize } from '../my/appearance'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './quit.css'
 import './lifecycle.css'
 
@@ -40,11 +41,12 @@ export function DaemonLifecycleDialog(): JSX.Element {
   const fontSize = normalizeUiFontSize(bridge?.appearance.fontSize)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const theme = bridge?.appearance.theme ?? 'system'
-  const effectiveTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
+  const effectiveTheme = resolveThemePreference(theme, systemDark)
 
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle('dark', effectiveTheme === 'dark')
-    document.documentElement.style.colorScheme = effectiveTheme
+    document.documentElement.dataset.myTheme = effectiveTheme
+    document.documentElement.classList.toggle('dark', isDarkTheme(effectiveTheme))
+    document.documentElement.style.colorScheme = themeColorScheme(effectiveTheme)
   }, [effectiveTheme])
 
   useEffect(() => {

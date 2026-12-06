@@ -5,6 +5,7 @@ import type { ConversationProjectedWorkItem } from '../../../shared/conversation
 import { patchRows } from '../my/git/patch'
 import { UnifiedDiff } from '../my/git/UnifiedDiff'
 import { useMy } from '../my/store'
+import { themeColorScheme } from '@shared/theme'
 import { READABLE_DIFF_THEME } from './readableDiffTheme'
 
 type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
@@ -36,7 +37,7 @@ function parseTurnFileDiffs(patch: string, name: string): FileDiffMetadata[] {
 }
 
 export function ConversationTurnFileChange({ item }: { readonly item: FileChangeItem }): JSX.Element {
-  const theme = useMy((state) => state.theme)
+  const theme = themeColorScheme(useMy((state) => state.theme))
   const { diffStr, fileName } = item
   const files = useMemo(() => diffStr ? parseTurnFileDiffs(diffStr, fileName) : [], [diffStr, fileName])
   const options = useMemo<FileDiffOptions<undefined, undefined>>(() => ({

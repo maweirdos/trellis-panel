@@ -79,7 +79,7 @@ export class BrowserGovernance {
       }),
       candidates: raw => this.run(async () => {
         const input = taskInputScopeSchema.parse(raw), owner = this.owner({ ...input, lane: 'inputs' })
-        const value = await this.get(owner, `${this.base(owner.scope)}/candidates?${this.query(owner.scope)}`, taskInputCandidatesSchema)
+        const value = await this.get(owner, `${this.base(owner.scope)}/recommended-candidates?${this.query(owner.scope)}`, taskInputCandidatesSchema)
         this.identity(owner, value); this.taskIdentity(owner, value)
         if (value.documents.some(doc => doc.spaceId !== input.spaceId || doc.taskCreatedAt !== input.taskCreatedAt)) this.invalid()
         return value
@@ -124,6 +124,7 @@ export class BrowserGovernance {
   private readonly invalidate = (): void => { this.live = false; this.generation++; this.retained.clear(); this.lifetime.abort() }
   private signature(ctx: CruxWorkspaceContext): string { return JSON.stringify([ctx.key, ctx.actorId, ctx.projectId, ctx.instanceId, ctx.epoch, ctx.state]) }
   private owner(scope: GovernanceRecoveryScope): Owner {
+    if (scope.lane === 'lessons') throw new ApiError('UNSUPPORTED_WEB_ACTION', '请在桌面应用中核对纠偏便签。')
     const ctx = this.options.context()
     if (!this.live || !this.options.isCurrent() || !isClientSession(this.options.session) || ctx.state !== 'connected' || ctx.key !== scope.workspaceKey || ctx.projectId !== this.options.projectId || ctx.actorId !== this.options.session.person.userId || !ctx.instanceId || !ctx.epoch) throw new ApiError('OWNER_CHANGED', '原工作区或登录身份不可用，请恢复后核对。')
     return { scope: governanceRecoveryScopeSchema.parse(scope), instanceId: ctx.instanceId, epoch: ctx.epoch, accountId: ctx.actorId, generation: this.generation }

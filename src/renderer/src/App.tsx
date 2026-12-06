@@ -5,6 +5,7 @@ import { useApp } from './store'
 import { api, hasIpc } from './api'
 import { useMy } from './my/store'
 import { readWindowTheme, UI_PREFERENCES_KEY } from './my/appearance'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import { TitleBar } from './components/TitleBar'
 import { ApplicationDock } from './applications/ApplicationDock'
 import { Onboarding } from './components/Onboarding'
@@ -195,7 +196,7 @@ function AppWindow(): JSX.Element {
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const hasWindowTheme = new URLSearchParams(window.location.search).has('theme')
   const themePreference = settings?.theme ?? (hasWindowTheme || docMode || capsuleMode || quickTodoMode ? windowTheme : startup?.initialTheme ?? theme)
-  const effectiveTheme = themePreference === 'system' ? (systemDark ? 'dark' : 'light') : themePreference
+  const effectiveTheme = resolveThemePreference(themePreference, systemDark)
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -310,8 +311,9 @@ function AppWindow(): JSX.Element {
   }, [docMode, capsuleMode, quickTodoMode])
 
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle('dark', effectiveTheme !== 'light')
-    document.documentElement.style.colorScheme = effectiveTheme
+    document.documentElement.dataset.myTheme = effectiveTheme
+    document.documentElement.classList.toggle('dark', isDarkTheme(effectiveTheme))
+    document.documentElement.style.colorScheme = themeColorScheme(effectiveTheme)
     document.documentElement.classList.toggle('is-capsule', capsuleMode || quickTodoMode)
     if (useMy.getState().theme !== effectiveTheme) useMy.setState({ theme: effectiveTheme })
   }, [effectiveTheme, capsuleMode, quickTodoMode])

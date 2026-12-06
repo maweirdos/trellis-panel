@@ -1148,10 +1148,6 @@
       {
         "file": "licenses/cytoscape-3.35.0-LICENSE",
         "digest": "eb319c6e6f233607f71e8e2f450391751883cfc0eeb3ca7ef574c13d1d9c2203"
-      },
-      {
-        "file": "licenses/cytoscape-3.35.0-license-update.mjs",
-        "digest": "4a5a644717fc90d678e8fbbc537a08452d0566726710eef47b196abd6363e635"
       }
     ]
   },

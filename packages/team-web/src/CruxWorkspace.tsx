@@ -6,6 +6,7 @@ import { Toasts } from '../../../src/renderer/src/components/Toasts'
 import { useApp } from '../../../src/renderer/src/store'
 import { useMy } from '../../../src/renderer/src/my/store'
 import type { CruxPendingCommand } from '../../../src/shared/crux'
+import type { ResolvedThemeMode } from '../../../src/shared/theme'
 import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
 import type { TeamProject, TeamSession } from './contracts'
 import { isClientSession } from './client'
@@ -16,7 +17,7 @@ import { useTeamManagement } from './WorkspaceSetup'
 import { WorkspaceTaskLocation } from './WorkspaceTaskLocation'
 import './crux-workspace.css'
 
-export type CruxWorkspaceProps = { project: TeamProject; session: TeamSession; theme: 'light' | 'dark'; authEpoch?: number; invitedSpaceId?: string; onInvitedSpaceOpened?: () => void }
+export type CruxWorkspaceProps = { project: TeamProject; session: TeamSession; theme: ResolvedThemeMode; authEpoch?: number; invitedSpaceId?: string; onInvitedSpaceOpened?: () => void }
 const runSharedCommand = useCrux.getState().run
 
 export function CruxWorkspace({ project, session, theme, authEpoch = 0, invitedSpaceId, onInvitedSpaceOpened }: CruxWorkspaceProps): JSX.Element {

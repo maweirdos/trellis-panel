@@ -7,6 +7,7 @@ import {
   governanceCommandSchema, governanceListQuerySchema, governancePackageSchema, governanceReceiptSchema, governanceVersionSchema,
   type GovernanceCommand, type GovernancePackage, type GovernanceReceipt, type GovernanceVersion, type GovernanceLessonOrigin
 } from '../../../src/shared/team-governance'
+import type { LessonCommand, LessonRecord } from '../../../src/shared/team-lessons'
 import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamServiceError } from './errors'
@@ -43,10 +44,10 @@ export class TeamGovernance {
     return { principal, projectId, space, workspaceRevision: governanceStored(z.number().int().nonnegative().safe(), row.revision) }
   }
 
-  manager(ctx: GovernanceContext): boolean {
-    if (!ctx.space.memberIds.includes(ctx.principal.person.userId)) return false
-    if (ctx.space.ownerId === ctx.principal.person.userId) return true
-    const row = this.host.get('SELECT pm.rolesJson,tm.rolesJson AS teamRoles FROM project_members pm JOIN projects p ON p.projectId=pm.projectId JOIN team_members tm ON tm.teamId=p.teamId AND tm.userId=pm.userId WHERE pm.projectId=? AND pm.userId=? AND pm.active=1 AND tm.active=1', ctx.projectId, ctx.principal.person.userId)
+  manager(ctx: GovernanceContext, actor = ctx.principal.person.userId): boolean {
+    if (!ctx.space.memberIds.includes(actor)) return false
+    if (ctx.space.ownerId === actor) return true
+    const row = this.host.get('SELECT pm.rolesJson,tm.rolesJson AS teamRoles FROM project_members pm JOIN projects p ON p.projectId=pm.projectId JOIN team_members tm ON tm.teamId=p.teamId AND tm.userId=pm.userId WHERE pm.projectId=? AND pm.userId=? AND pm.active=1 AND tm.active=1', ctx.projectId, actor)
     return !!row && [row.rolesJson, row.teamRoles].some(raw => governanceStored(z.array(z.string()), raw).some(role => role === 'admin' || role === 'owner'))
   }
 
@@ -180,7 +181,49 @@ export class TeamGovernance {
     return origin
   }
 
-  private saveVersion(ctx: GovernanceContext, packageId: string, number: number, input: Extract<GovernanceCommand, { action: 'create' | 'saveDraft' }>, lessonOrigin?: GovernanceLessonOrigin): GovernanceVersion {
+  lessonTarget(ctx: GovernanceContext, packageId: string, revision: number) {
+    const pkg = this.package(ctx, packageId)
+    governanceCas(pkg.revision, revision)
+    if (pkg.draft.settings.kind !== 'rule') governanceFail('GOVERNANCE_KIND_CONFLICT', 'A correction can only update a rule')
+    return { ...pkg, draft: { ...pkg.draft, settings: pkg.draft.settings } }
+  }
+
+  /** Runs in the outer lesson transaction after the submitted candidate revision is checked. */
+  publishLesson(ctx: GovernanceContext, input: Extract<LessonCommand, { action: 'approve' }>, lesson: LessonRecord): { packageId: string; versionId: string } {
+    const actor = ctx.principal.person.userId
+    const envelope = { commandId: input.commandId, expectedEpoch: input.expectedEpoch, spaceId: ctx.space.id }
+    const content = { title: lesson.title, text: lesson.text }
+    let draft: GovernanceReceipt
+    if (input.packageId === null) {
+      const create = governanceCommandSchema.options[0].parse({ ...envelope, ...content, action: 'create',
+        maintainerIds: input.maintainerIds ?? [actor], approverIds: input.approverIds ?? [actor],
+        settings: { kind: 'rule', applicability: lesson.applicability, obligation: 'recommended', priority: 0, conflictKey: '' } })
+      this.authorize(ctx, create)
+      if (!create.approverIds.includes(actor)) governanceFail('GOVERNANCE_FORBIDDEN', 'Only the designated approver publishes this version', 403)
+      draft = this.apply(ctx, create, lesson.lessonId)
+    } else {
+      if (input.expectedPackageRevision === null) governanceFail('GOVERNANCE_REVISION_CONFLICT', 'Compare the current package before approving into it')
+      const pkg = this.lessonTarget(ctx, input.packageId, input.expectedPackageRevision)
+      if (!pkg.approverIds.includes(actor)) governanceFail('GOVERNANCE_FORBIDDEN', 'Only the designated approver publishes this version', 403)
+      const maintainer = lesson.target?.preparedById ?? actor
+      this.participants(ctx, [maintainer])
+      if (!this.manager(ctx, maintainer) && !pkg.maintainerIds.includes(maintainer)) {
+        governanceFail('GOVERNANCE_FORBIDDEN', 'The current maintainer must prepare the compared revision', 403)
+      }
+      const save: Extract<GovernanceCommand, { action: 'saveDraft' }> = { ...envelope, ...content, action: 'saveDraft',
+        packageId: pkg.packageId, expectedRevision: pkg.revision, settings: { ...pkg.draft.settings, applicability: lesson.applicability } }
+      draft = this.apply(ctx, save, lesson.lessonId)
+    }
+    if (!draft.versionId) governanceFail('CORRUPT_STORE', 'Lesson draft did not produce a fixed version', 503)
+    const fixed = { ...envelope, packageId: draft.packageId, versionId: draft.versionId }
+    const submitted = this.apply(ctx, { ...fixed, action: 'submit', expectedRevision: draft.revision })
+    const publish = { ...fixed, action: 'publish', expectedRevision: submitted.revision } as const
+    this.authorize(ctx, publish)
+    this.apply(ctx, publish)
+    return { packageId: fixed.packageId, versionId: fixed.versionId }
+  }
+
+  private saveVersion(ctx: GovernanceContext, packageId: string, number: number, input: Extract<GovernanceCommand, { action: 'create' | 'saveDraft' }>, lessonOrigin?: GovernanceLessonOrigin, correctionLessonId?: string): GovernanceVersion {
     const count = this.host.get('SELECT COUNT(*) AS count FROM governance_versions WHERE packageId=?', packageId)
     if (!count || typeof count.count !== 'number' || count.count >= 1000) governanceFail('CAPACITY_EXCEEDED', 'Package version capacity reached', 413)
     const bytes = Buffer.from(input.text, 'utf8'), bodyDigest = governanceHash(bytes)
@@ -192,19 +235,19 @@ export class TeamGovernance {
     this.host.persistBody(bytes, bodyDigest)
     this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', bodyDigest, bytes.length, Date.now())
     const version = governanceVersionSchema.parse({ packageId, versionId: randomUUID(), number, title: input.title, bodyDigest, byteLength: bytes.length, settings: input.settings, authorId: ctx.principal.person.userId, createdAt: Date.now(),
-      ...(lessonOrigin ? { lessonOrigin } : {}) })
+      ...(lessonOrigin ? { lessonOrigin } : {}), ...(correctionLessonId ? { correctionLessonId } : {}) })
     this.host.run('INSERT INTO governance_versions(versionId,packageId,number,bodyDigest,recordJson) VALUES(?,?,?,?,?)', version.versionId, packageId, number, bodyDigest, JSON.stringify(version))
     return version
   }
 
-  private apply(ctx: GovernanceContext, input: GovernanceCommand): GovernanceReceipt {
+  private apply(ctx: GovernanceContext, input: GovernanceCommand, correctionLessonId?: string): GovernanceReceipt {
     let pkg: GovernancePackage
     let versionId: string | null = null
     if (input.action === 'create') {
       if (this.packages(ctx).length >= 128) governanceFail('CAPACITY_EXCEEDED', 'Space package capacity reached', 413)
       const packageId = randomUUID(), timestamp = Date.now()
       this.host.run('INSERT INTO governance_packages(packageId,projectId,spaceId,revision,recordJson) VALUES(?,?,?,?,?)', packageId, ctx.projectId, ctx.space.id, 1, '{}')
-      const draft = this.saveVersion(ctx, packageId, 1, input)
+      const draft = this.saveVersion(ctx, packageId, 1, input, undefined, correctionLessonId)
       pkg = { packageId, projectId: ctx.projectId, spaceId: ctx.space.id, kind: input.settings.kind, ownerId: ctx.principal.person.userId, maintainerIds: input.maintainerIds, approverIds: input.approverIds, revision: 1, status: 'draft', publicationActive: false, draft, submittedVersionId: null, published: null, withdrawnVersionIds: [], publishedBy: null, publishedAt: null, createdAt: timestamp, updatedAt: timestamp }
       versionId = draft.versionId
     } else {
@@ -212,7 +255,9 @@ export class TeamGovernance {
       governanceCas(pkg.revision, input.expectedRevision)
       if (input.action === 'saveDraft') {
         if (input.settings.kind !== pkg.kind) governanceFail('GOVERNANCE_KIND_CONFLICT', 'Package kind cannot change')
-        pkg.draft = this.saveVersion(ctx, pkg.packageId, governanceNext(pkg.draft.number), input, this.lessonOrigin(ctx, pkg, input))
+        const lessonOrigin = correctionLessonId ? undefined : this.lessonOrigin(ctx, pkg, input)
+        const correctionOrigin = correctionLessonId ?? (lessonOrigin ? undefined : pkg.draft.correctionLessonId)
+        pkg.draft = this.saveVersion(ctx, pkg.packageId, governanceNext(pkg.draft.number), input, lessonOrigin, correctionOrigin)
         pkg.submittedVersionId = null; pkg.status = 'draft'; versionId = pkg.draft.versionId
       } else if (input.action === 'setAccess') {
         pkg.maintainerIds = input.maintainerIds; pkg.approverIds = input.approverIds

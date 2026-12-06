@@ -991,6 +991,7 @@
   transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 [data-my-theme='dark'] .collab-avatar-trigger-veil,
+[data-my-theme='midnight'] .collab-avatar-trigger-veil,
 .dark .collab-avatar-trigger-veil {
   background: var(--my-bg-backdrop);
   color: var(--my-txt-primary);

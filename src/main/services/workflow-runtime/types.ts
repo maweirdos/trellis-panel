@@ -46,7 +46,7 @@ export type WorkflowPreparedPrompt = {
   /** Atomic current-node input; mutually exclusive with the legacy context. */
   platformInput?: import('../platform-reference-delivery').PlatformPreparedInput
   /** Synchronous durable barrier immediately before the native send boundary. */
-  onPlatformDelivery?: (receipt: import('../../../shared/team-execution-input').PlatformReferenceDeliveryReceipt) => void
+  onPlatformDelivery?: (receipt: import('../../../shared/team-execution-input').PlatformReferenceDeliveryReceipt, dispatchedPromptDigest?: string) => void
   assertActive: () => void
   onAdmitted?: (identity: WorkflowAcpTurnIdentity) => void
   onPromptWritten?: (identity: WorkflowAcpTurnIdentity) => void

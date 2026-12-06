@@ -21,6 +21,7 @@ import { createGuiBootstrap, desktopUiPreferences, takeoverDiagnostics, type Gui
 import { registerBootstrapIpc } from './ipc/bootstrap'
 import { createOnboarding } from './onboarding'
 import { ipcEvent } from '../shared/ipc-channels'
+import { normalizeThemePreference } from '../shared/theme'
 import type { DaemonStatus } from '../shared/daemon'
 import { FLOATING_TASK_WINDOWS } from '../shared/floating-window'
 import type { CapsuleApi, WindowDeps } from './ipc/deps'
@@ -117,7 +118,7 @@ function openDocWindow(opts: Parameters<WindowDeps['openDocWindow']>[0]): {
     resizable: true,
     show: false,
     alwaysOnTop: true,
-    backgroundColor: mainWindowAppearance(opts.theme === 'light' ? 'light' : 'dark').backgroundColor,
+    backgroundColor: mainWindowAppearance(normalizeThemePreference(opts.theme, 'dark')).backgroundColor,
     title: opts.title,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

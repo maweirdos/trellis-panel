@@ -4,8 +4,10 @@ import type { TeamAuthFeedback } from '@shared/team-auth-feedback'
 import type { TeamRole } from '@shared/team-platform'
 import { DEFAULT_TEAM_ORIGIN } from '../../team-service-origin'
 
-export type AccountFlowStep = 'auth' | 'organizations' | 'create-organization' | 'accept-invitation' | 'space-setup'
+export type AccountFlowStep = 'auth' | 'organizations' | 'org-choice' | 'create-organization' | 'accept-invitation' | 'space-setup'
 export type AccountAuthMode = 'login' | 'register'
+export type AccountOrgSetupTab = 'create' | 'invite'
+export type AccountServiceStatus = 'idle' | 'checking' | 'ready' | 'error'
 export type AccountAuthProvider = 'local' | 'gitlab' | 'oidc'
 export type OrganizationMembershipRole = 'owner' | 'admin' | 'member'
 export type AccountOperation = 'load' | 'authenticate' | 'organization' | 'switch' | 'logout' | 'pending'
@@ -27,6 +29,8 @@ export interface DesktopWorkspaceChoice {
 
 export interface DesktopAccountGroup {
   accountId: string
+  userId?: string
+  localUsername?: string | null
   displayName: string
   provider: AccountAuthProvider | 'unknown'
   origin: string
@@ -44,6 +48,8 @@ export interface DesktopConnectedAccountSnapshot {
 
 export interface DesktopAccountSession {
   accountId: string
+  userId?: string
+  localUsername?: string | null
   displayName: string
   provider: AccountAuthProvider
   origin: string
@@ -68,6 +74,8 @@ export interface DesktopScopeInvitation {
   workspaceId: string
   workspaceName: string
   space: { id: string; name: string } | null
+  recipientKind: 'link' | 'local' | 'person' | 'oidc-subject'
+  recipientUsername: string | null
   organizationRoles: OrganizationMembershipRole[]
   workspaceRoles: TeamRole[]
   status: 'pending' | 'accepted' | 'expired' | 'revoked'
@@ -81,15 +89,33 @@ export interface DesktopScopeSnapshot {
 export interface DesktopMemberInvitationInput {
   accountId: string
   workspaceId: string
-  username: string
+  /** 留空表示创建通用邀请链接；填写表示创建仅限该用户名的专属邀请链接。 */
+  username?: string
   organizationRoles: Array<Exclude<OrganizationMembershipRole, 'owner'>>
   workspaceRoles: TeamRole[]
   spaceId?: string
+  expiresInMs?: number
 }
 
 export interface DesktopMemberInvitationResult {
   invitationId: string
   url: string
+  expiresAt: number
+  recipientKind: 'link' | 'local'
+}
+
+export interface DesktopManagedInvitation {
+  invitationId: string
+  organizationId: string
+  organizationName: string
+  workspaceId: string
+  space: { id: string; name: string } | null
+  recipientKind: 'link' | 'local' | 'person' | 'oidc-subject'
+  recipientUsername: string | null
+  organizationRoles: OrganizationMembershipRole[]
+  workspaceRoles: TeamRole[]
+  status: 'pending' | 'accepted' | 'expired' | 'revoked'
+  createdAt: number
   expiresAt: number
 }
 

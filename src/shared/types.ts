@@ -4,6 +4,7 @@
  * @mindfoldhq/trellis-core task/schema).
  */
 import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
+import type { ThemePreference } from './theme'
 import type { FlowDef } from './workflow/flow-v1'
 import type { DocumentWindowApi } from './document-windows'
 import type {
@@ -648,7 +649,7 @@ export interface AiChatResult {
 
 export interface Settings {
   recentProjects: string[]
-  theme: 'dark' | 'light' | 'system'
+  theme: ThemePreference
   cliCommand: string
   jira: JiraConfig
   /** pluggable git platform connector (GitLab first) */
@@ -1038,6 +1039,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   gitlabWorkspace?: import('./gitlab-integration').GitlabWorkspaceApi
   dingtalkWorkspace?: import('./dingtalk-integration').DingTalkApi
   feishuWorkspace?: import('./feishu-integration').FeishuApi
+  bot?: import('./bot-domain').BotDesktopApi
   /** 置顶文档小窗：打开/聚焦（支持多开，key 去重）；theme 跟随面板主题 */
   docOpen: (opts: { key: string; title: string; file: string; theme: string }) => Promise<{
     ok: boolean
@@ -1249,6 +1251,9 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   conversationProjectWorkbench: import('./conversation/project-workbench').ProjectWorkbenchApi
   conversationWorkTaskAction: (input: import('./conversation/work-task-action').WorkTaskAction) => Promise<
     import('./private-conversations').ConversationResult<import('./conversation/work-task-action').WorkTaskActionValue>
+  >
+  conversationPersonalPreferences: (input: import('./conversation/preferences').PersonalPreferenceAction) => Promise<
+    import('./private-conversations').ConversationResult<import('./conversation/preferences').PersonalPreferenceList | import('./conversation/preferences').PersonalPreferenceUsage>
   >
   conversationCodeTaskAction?: (input: import('./conversation/code-task-action').CodeTaskAction) => Promise<
     import('./private-conversations').ConversationResult<import('./conversation/code-task-action').CodeTaskActionValue>

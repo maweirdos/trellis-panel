@@ -1,5 +1,6 @@
 /** Application appearance, shared by Settings and every renderer window. */
 import type { BootstrapApi } from '@shared/bootstrap'
+import { normalizeThemePreference, type ThemePreference } from '@shared/theme'
 
 export const UI_PREFERENCES_KEY = 'crux.my.ui'
 
@@ -48,9 +49,9 @@ export function readStoredUiFontSize(): UiFontSize | undefined {
   } catch { return undefined }
 }
 
-export function readWindowTheme(): 'light' | 'dark' | 'system' {
+export function readWindowTheme(): ThemePreference {
   const value = new URLSearchParams(window.location.search).get('theme')
-  return value === 'light' || value === 'system' ? value : 'dark'
+  return normalizeThemePreference(value, 'dark')
 }
 
 /** Missing/unreadable legacy storage cannot overwrite an existing native snapshot

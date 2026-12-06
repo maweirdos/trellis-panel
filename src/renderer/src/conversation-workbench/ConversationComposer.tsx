@@ -23,7 +23,7 @@ import {
 import type { PromptSuggestion } from './promptSuggestion'
 import { shouldAttachPastedText } from './useComposerAttachments'
 import { CONVERSATION_TEXT_LIMIT, updateComposerDraft } from './useComposerDraft'
-import type { ConversationModelCatalog } from './useConversationModelCatalog'
+import { unavailableModelReason, type ConversationModelCatalog } from './useConversationModelCatalog'
 import { detectComposerTrigger, useComposerMenuItems, type ComposerMentionableThread, type ComposerMenuItem } from './useComposerMenuItems'
 import { conversationError } from './conversation-error'
 import type { ComposerModel, useComposerSend } from './useComposerSend'
@@ -48,6 +48,7 @@ export interface ConversationComposerProps {
   readonly catalog: ConversationModelCatalog
   readonly model: ComposerModel | null
   readonly onModelChange: (model: ComposerModel | null) => void
+  readonly onCurrentModelSelected?: () => void
   readonly lockedInstanceId?: string
   readonly running: boolean
   readonly activeRunId?: string | null
@@ -74,6 +75,8 @@ export interface ConversationComposerProps {
   readonly collapsed?: boolean
   readonly quietDisabled?: boolean
   readonly suppressModelStatusHint?: boolean
+  /** Provides the route to model settings for the no-model notice and the picker; chat supplies a draft return point. */
+  readonly onOpenModelSettings?: () => void
   readonly onPaste?: React.ClipboardEventHandler<HTMLDivElement>
   readonly onDrop?: React.DragEventHandler<HTMLFormElement>
   readonly onDragOver?: React.DragEventHandler<HTMLFormElement>
@@ -166,11 +169,11 @@ function resolveComposerDispatchMode(running: boolean, canSteer: boolean, altern
 }
 
 export function ConversationComposer({
-  interactive, root, send, catalog, model, onModelChange, lockedInstanceId, running, activeRunId = null, canStop, onStop,
+  interactive, root, send, catalog, model, onModelChange, onCurrentModelSelected, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
   canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
   canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner,
-  dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onPaste, onDrop, onDragOver, previousPrompt,
+  dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
   runtimeMode = 'approval-required', interactionMode = 'default', onRuntimeModeChange, onInteractionModeChange, modesDisabled = false,
@@ -306,6 +309,7 @@ export function ConversationComposer({
   const isSearchingSkills = describeForSkill && Boolean(selectedInstance) && (!selectedInstance?.read || selectedInstance.read.status === 'loading')
   const canSteerDraft = canSteer && send.attachments.length === 0 && !model?.options?.length
   const wrongLockedInstance = Boolean(model && lockedInstanceId && model.instanceId !== lockedInstanceId)
+  const unavailableModel = model ? unavailableModelReason(catalog, model) : undefined
   const runtimeModeLabel = runtimeMode === 'full-access'
     ? '完全访问'
     : runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto'
@@ -323,7 +327,7 @@ export function ConversationComposer({
     : Boolean(interactive && !disabledReason && !overLimit && !attachmentPending && !findingReference && !staleAttachment &&
       send.hasSendableContent &&
       (state.phase === 'idle' || (state.phase === 'rejected' && state.restored)))
-  const allowSend = fanoutActive ? canAttemptSend : Boolean(canAttemptSend && model && !wrongLockedInstance)
+  const allowSend = fanoutActive ? canAttemptSend : Boolean(canAttemptSend && model && !unavailableModel && !wrongLockedInstance)
   const canInterrupt = running && canStop
   const [stopPhase, markStopPending] = useStopPhase({
     scopeKey: send.draftKey,
@@ -361,7 +365,7 @@ export function ConversationComposer({
       return
     }
     if (!canAttemptSend) return
-    if (!model) {
+    if (!model || unavailableModel) {
       setSubmitPromptNotice({ key: send.draftKey, kind: 'no-model' })
       return
     }
@@ -373,9 +377,15 @@ export function ConversationComposer({
     void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
   }
   const activeSubmitNotice = submitPromptNotice && submitPromptNotice.key === send.draftKey
-    && ((submitPromptNotice.kind === 'no-model' && !model) || (submitPromptNotice.kind === 'wrong-instance' && wrongLockedInstance))
+    && ((submitPromptNotice.kind === 'no-model' && (!model || unavailableModel)) || (submitPromptNotice.kind === 'wrong-instance' && wrongLockedInstance))
     ? submitPromptNotice
     : null
+  useEffect(() => {
+    if (submitPromptNotice && model && !wrongLockedInstance && !unavailableModel && catalogStatus === 'ready' &&
+      selectedInstance?.read?.status === 'ready' && !selectedInstance.read.descriptor.provisional) {
+      setSubmitPromptNotice(null)
+    }
+  }, [catalogStatus, model, selectedInstance, submitPromptNotice, unavailableModel, wrongLockedInstance])
   const diagnostic = state.phase === 'unknown' || state.phase === 'rejected' ? state.reason : undefined
   const activeDockedNotice: ComposerDockedNotice | null = (() => {
     if (dockedNotice?.priority === 'chassis') {
@@ -476,11 +486,28 @@ export function ConversationComposer({
       }
     }
     if (activeSubmitNotice) {
+      const configure = activeSubmitNotice.kind === 'no-model' ? onOpenModelSettings : undefined
+      const findingModels = catalogStatus === 'idle' || catalogStatus === 'loading'
+        || catalogStatus === 'ready' && !catalog.models.length && catalog.instances.some(item => !item.read || item.read.status === 'loading')
+      const canPick = catalog.models.some(item => !lockedInstanceId || item.instanceId === lockedInstanceId)
+      const retryCatalog = catalogStatus === 'failed'
+      const draftSaved = dockedNotice?.id !== 'draft:in-memory'
+      const recoveryTitle = !draftSaved ? '当前草稿仅在本次打开期间保留'
+        : findingModels ? '正在查看可用模型，草稿已留住'
+        : retryCatalog ? '模型目录读取失败，草稿已留住'
+        : '还没连上模型，写好的内容已留住'
       return {
         id: `submit:${activeSubmitNotice.kind}`,
         tone: 'warning',
-        title: activeSubmitNotice.kind === 'wrong-instance' ? '请选择此会话所用实例中的模型' : '请先选择一个可用模型',
-        action: { label: '选择模型', onClick: () => modelTrigger.current?.click() },
+        title: !draftSaved || configure && !canPick ? recoveryTitle : activeSubmitNotice.kind === 'wrong-instance'
+          ? '请选择此会话所用实例中的模型' : '请先选择一个可用模型',
+        description: !draftSaved ? dockedNotice?.description : undefined,
+        diagnostic: retryCatalog ? catalog.error : unavailableModel,
+        action: configure && !canPick && retryCatalog
+          ? { label: '重新读取', onClick: () => void refresh(true) }
+          : configure && !canPick ? { label: '配置模型', onClick: configure }
+            : { label: '选择模型', onClick: () => modelTrigger.current?.click() },
+        ...(configure && (canPick || retryCatalog) ? { secondaryAction: { label: '配置模型', onClick: configure } } : {}),
         onDismiss: () => setSubmitPromptNotice(null),
       }
     }
@@ -852,7 +879,8 @@ export function ConversationComposer({
         />
         <div className="spacer" />
         <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
-          onChange={onModelChange} disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
+          onChange={onModelChange} onCurrentModelSelected={onCurrentModelSelected} onOpenModelSettings={onOpenModelSettings}
+          disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
         {contextControl}
         {speech.available && <button type="button" className="my-icon-control shrink-0"
           title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}

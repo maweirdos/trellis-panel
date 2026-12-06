@@ -1,0 +1,29 @@
+.bot-assistant-drawer {
+  width: 344px;
+  min-width: 312px;
+  max-width: 380px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--my-bg-sidebar);
+  border-left: 1px solid var(--my-border-subtle);
+}
+
+@media (max-width: 1100px) {
+  .bot-assistant-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: var(--my-z-panel, 30);
+    width: min(360px, 100%);
+    max-width: 100%;
+    box-shadow: var(--my-shadow-overlay-200);
+  }
+}
+
+.bot-assistant-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}

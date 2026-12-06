@@ -242,6 +242,9 @@ interface ModelPickerProps {
   readonly catalog: ConversationModelCatalog
   readonly value: ComposerModel | null
   readonly onChange: (model: ComposerModel) => void
+  readonly onCurrentModelSelected?: () => void
+  /** Opens model settings. Chat passes a return point back to its unsent draft; other surfaces keep plain navigation. */
+  readonly onOpenModelSettings?: () => void
   readonly anchor: RefObject<HTMLElement>
   readonly triggerRef?: RefObject<HTMLButtonElement>
   readonly lockedInstanceId?: string
@@ -255,6 +258,8 @@ export function ConversationModelPicker({
   catalog,
   value,
   onChange,
+  onCurrentModelSelected,
+  onOpenModelSettings,
   anchor,
   triggerRef,
   lockedInstanceId,
@@ -433,9 +438,10 @@ export function ConversationModelPicker({
         if (!picked) return
         if (rootKey) recordModelUsed(rootKey, picked.instanceId, picked.id)
         if (!isSameComposerModel(value, picked)) onChange(picked)
+        else onCurrentModelSelected?.()
         close()
       }}
-      onOpenModelSettings={() => useApp.getState().setPage('models')}
+      onOpenModelSettings={onOpenModelSettings ?? (() => useApp.getState().setPage('models'))}
       tuning={primaryTuning}
       extraTunings={extraTunings}
       loading={loading}

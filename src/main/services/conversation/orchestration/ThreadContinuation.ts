@@ -46,6 +46,54 @@ export class ThreadContinuation {
     }
   }
 
+  /** 在外部事务内原子写入激活目标，供 Bot 半途托管与原生目标表同库同提交 */
+  setGoalAtomic(threadId: string, objective: string, at = new Date().toISOString()): ConversationGoal {
+    const goal: ConversationGoal = { source: 'application', objective, status: 'active', updatedAt: at }
+    this.database.prepare(`INSERT INTO conversation_v2_thread_goals (thread_id, objective, status, updated_at)
+      VALUES (?, ?, 'active', ?) ON CONFLICT(thread_id) DO UPDATE SET objective = excluded.objective,
+      status = 'active', updated_at = excluded.updated_at`).run(threadId, objective, at)
+    return goal
+  }
+
+  /** 在外部事务内原子暂停目标 */
+  pauseGoalAtomic(threadId: string, at = new Date().toISOString()): ConversationGoal | null {
+    const existing = this.readGoal(threadId)
+    if (!existing) return null
+    this.database.prepare(`UPDATE conversation_v2_thread_goals SET status = 'paused', updated_at = ?
+      WHERE thread_id = ?`).run(at, threadId)
+    return { ...existing, status: 'paused', updatedAt: at }
+  }
+
+  /** 在外部事务内原子清除目标 */
+  clearGoalAtomic(threadId: string): boolean {
+    const result = this.database.prepare('DELETE FROM conversation_v2_thread_goals WHERE thread_id = ?').run(threadId)
+    return Number(result.changes) > 0
+  }
+
+  /** 核对会话是否仍存在阻塞型运行态（进行中队列、待拍板原生请求或未确认结果） */
+  hasBlockingState(threadId: string): {
+    blocked: boolean
+    hasPendingRequest: boolean
+    hasUnknownOutcome: boolean
+    hasRunningOutbox: boolean
+  } {
+    const outbox = this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
+      WHERE thread_id = ? AND status IN ('pending', 'running') AND effect_type <> 'provider-runtime.continue' LIMIT 1`).get(threadId)
+    const request = this.database.prepare(`SELECT 1 FROM conversation_v2_projection_runtime_requests
+      WHERE thread_id = ? AND status IN ('pending', 'responding', 'pending-reconciliation') LIMIT 1`).get(threadId)
+    const unknownRun = this.database.prepare(`SELECT 1 FROM conversation_v2_projection_runs
+      WHERE thread_id = ? AND json_extract(payload_json, '$.outcomeUnknown') = 1 LIMIT 1`).get(threadId)
+    const hasRunningOutbox = Boolean(outbox)
+    const hasPendingRequest = Boolean(request)
+    const hasUnknownOutcome = Boolean(unknownRun)
+    return {
+      blocked: hasRunningOutbox || hasPendingRequest || hasUnknownOutcome,
+      hasPendingRequest,
+      hasUnknownOutcome,
+      hasRunningOutbox,
+    }
+  }
+
   latestForCompaction(threadId: string): ThreadRunRow {
     const blocked = this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
       WHERE thread_id = ? AND status IN ('pending', 'running') AND effect_type <> 'provider-runtime.continue'

@@ -8,6 +8,7 @@ import { DaemonError } from './errors'
 import { createFeishuTaskAssistant } from '../services/integrations/feishu-assistant'
 import { feishuRuntimes } from '../services/integrations/feishu-assistant/runtime'
 import { installFeishu } from './feishu'
+import type { ChannelGatewayPort } from './bot-domain/channel-gateway'
 import type { DaemonContext } from './context'
 import type { ProviderDomain } from './provider-domain'
 import type { DaemonWorkspaceScope } from './workspace-scope'
@@ -16,6 +17,7 @@ export function installFeishuDomain(input: {
   context: DaemonContext
   scope: DaemonWorkspaceScope
   domain: ProviderDomain
+  botGateway?: ChannelGatewayPort
   assertOwner(): void
   assertWorkspaceAdmission(grant: WorkspaceGrant): void
 }) {
@@ -37,7 +39,8 @@ export function installFeishuDomain(input: {
     recover: assistant.recover,
     run: (request, signal) => request.agentId
       ? assistant.runAgent({ ...request, agentId: request.agentId }, signal)
-      : assistant.run(request, signal)
+      : assistant.run(request, signal),
+    botGateway: input.botGateway,
   })
   const requests: ProviderSchemaParsers<typeof feishuRequests> = feishuRequests
   const responses: ProviderSchemaParsers<typeof feishuResults> = feishuResults

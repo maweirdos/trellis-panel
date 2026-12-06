@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Settings } from '../../shared/types'
+import { THEME_PREFERENCES } from '../../shared/theme'
 import { canonicalWorkflowJson } from '../../shared/workflow'
 import { acpRuntimeDefaultsMapSchema } from '../../shared/acp-launch-options'
 import { assertLegacyAcpAgentsUnchanged, defaultSettings, mergeSettings } from '../services/store'
@@ -20,7 +21,7 @@ const UI_KEYS = ['recentProjects', 'theme', 'desktop'] as const
 const uiPreferencesSchema = z.object({
   version: z.literal(1), revision: z.number().int().positive().safe(),
   recentProjects: z.array(z.string().max(4096)).max(10).optional(),
-  theme: z.enum(['dark', 'light', 'system']).optional(),
+  theme: z.enum(THEME_PREFERENCES).optional(),
   desktop: z.object({ autoStart: z.boolean(), globalShortcut: z.string().max(200), autoUpdate: z.boolean(), quickTodoShortcut: z.string().max(200), explorerContextMenu: z.boolean().optional(), continueThreadsAfterRestart: z.boolean().optional() }).optional()
 }).strict()
 const emptyIntegrations = (): IntegrationState => ({ version: 2, connections: [], bindings: [], receipts: [], legacyImports: {} })
@@ -38,7 +39,7 @@ function settingsShape(value: unknown): z.ZodType {
 }
 const knownSettingsShape = settingsShape(defaultSettings())
 const explicitSettingsShape = z.object({
-  theme: z.enum(['dark', 'light', 'system']).optional(), recentProjects: z.array(z.string().max(4096)).max(10).optional(),
+  theme: z.enum(THEME_PREFERENCES).optional(), recentProjects: z.array(z.string().max(4096)).max(10).optional(),
   jira: z.object({ passwordEncrypted: z.boolean().optional() }).passthrough().optional(),
   gitlab: z.object({ passwordEncrypted: z.boolean().optional() }).passthrough().optional(),
   weknora: z.object({ apiKeyEncrypted: z.boolean().optional(), mcpTokenEncrypted: z.boolean().optional() }).passthrough().optional(),

@@ -7,6 +7,7 @@ import { daemonManager } from './daemon-client/manager'
 import { readDaemonLaunchPreferences } from './daemon-client/preferences'
 import { APPLICATION_ICON } from './notifications'
 import { getSettings } from './store'
+import { resolveThemePreference } from '../../shared/theme'
 
 type Pending = { state: DaemonQuitState; resolve: (decision: DaemonQuitDecision) => void }
 let window: BrowserWindow | null = null, pending: Pending | null = null
@@ -32,9 +33,8 @@ export async function showDaemonQuitDialog(error: string | null = null): Promise
   const preference = status?.preferences ?? await readDaemonLaunchPreferences()
   const state: DaemonQuitState = { attemptId: randomUUID(), keepRunning: preference.keepRunning, daemonAvailable: status !== null, activeJobs: status?.activeJobs ?? 0, error }
   const main = parent?.()
-  const theme = getSettings().theme
-  const isDark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
-  const backgroundColor = isDark ? '#151515' : '#ffffff'
+  const theme = resolveThemePreference(getSettings().theme, nativeTheme.shouldUseDarkColors)
+  const backgroundColor = theme === 'light' ? '#ffffff' : theme === 'midnight' ? '#121317' : '#151515'
   window = new BrowserWindow({ icon: APPLICATION_ICON, width: 450, height: error ? 284 : 228, resizable: false, minimizable: false, maximizable: false, frame: false, show: false,
     ...(main?.isVisible() ? { parent: main, modal: true } : { alwaysOnTop: true }), backgroundColor, title: '确定退出 Crux？',
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false } })

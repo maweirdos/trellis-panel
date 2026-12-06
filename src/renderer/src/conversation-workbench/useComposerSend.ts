@@ -8,6 +8,7 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conve
 import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { conversationHistoryReferenceSchema } from '../../../shared/conversation/thread-relations'
+import { WORK_TASK_SOURCE_TEXT_LIMIT } from '../../../shared/conversation/work-task-action'
 import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
@@ -59,6 +60,7 @@ interface Submission {
   readonly source?: ComposerDraftContent
   readonly draftId?: string
   readonly wireText?: string
+  readonly workTaskSourceText?: string
   readonly workTask?: ComposerWorkTaskSelection
   readonly codeTask?: ComposerCodeTaskSelection
 }
@@ -88,6 +90,7 @@ export interface ComposerSendInput {
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
   readonly agentContext?: ConversationAgentContext | null
+  readonly workTaskSource?: boolean
   readonly interactive: boolean
   readonly running: boolean
   readonly canSteer: boolean
@@ -118,6 +121,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
   const references = historyReferences(submittedContent(submission))
   const options = model.options?.length ? model.options.map(option => ({ id: option.id, value: option.value })) : undefined
   const text = submission.wireText ?? message.text
+  const workTaskSource = submission.workTaskSourceText === undefined ? {} : { workTaskSourceText: submission.workTaskSourceText }
   if (!threadId) {
     const trimmedSource = submission.sourceText.trim()
     const leadingSlash = trimmedSource ? parseLeadingSlashCommand(trimmedSource, { allowSideChat: true }) : null
@@ -126,7 +130,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
       : trimmedSource
     const rawSeed = cleanSource || submittedContent(submission).attachments[0]?.name || message.text
     const title = Array.from(rawSeed.slice(0, 160)).slice(0, 80).join('').trimEnd()
-    return api.conversationCreate({ cwd: root, commandId, messageId: message.id, text,
+    return api.conversationCreate({ cwd: root, commandId, messageId: message.id, text, ...workTaskSource,
       title, instanceId: model.instanceId, model: model.id, ...(options ? { options } : {}),
       ...(submission.role ? { role: submission.role } : {}),
       ...(submission.runtimeMode ? { runtimeMode: submission.runtimeMode } : {}),
@@ -135,7 +139,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
       ...(task ? { task } : {}), ...attachments })
   }
   const result = await api.conversationApply({ cwd: root, ...(task ? { task } : {}), command: {
-    type: 'message.dispatch', threadId, commandId, messageId: message.id, text,
+    type: 'message.dispatch', threadId, commandId, messageId: message.id, text, ...workTaskSource,
     instanceId: model.instanceId, model: model.id, deliveryIntent, ...(options ? { options } : {}), ...attachments,
     ...(references.length && { references }),
   } })
@@ -173,7 +177,7 @@ export function parseSideChatCommand(text: string): { readonly prompt: string } 
 }
 
 export function useComposerSend({
-  root, threadId, scopeKey, task, role, runtimeMode, interactionMode, agentContext, interactive, running, canSteer, onAccepted, onSideChat, onSideChatError,
+  root, threadId, scopeKey, task, role, runtimeMode, interactionMode, agentContext, workTaskSource, interactive, running, canSteer, onAccepted, onSideChat, onSideChatError,
 }: ComposerSendInput) {
   const key = composerDraftKey(root, threadId, !threadId && role ? JSON.stringify([scopeKey, 'project-role', role.id]) : scopeKey)
   const currentKey = useRef(key)
@@ -275,6 +279,7 @@ export function useComposerSend({
       ...(!threadId && !task && interactionMode ? { interactionMode } : {}),
       ...(!threadId && agentContext ? { agentTags: encodeConversationAgentTags({ id: agentContext.id, name: agentContext.name, spaceName: agentContext.spaceName }) } : {}),
       model: selection, sourceText: current.text, source: draftContent(current),
+      ...(workTaskSource && { workTaskSourceText: current.text.trim().slice(-WORK_TASK_SOURCE_TEXT_LIMIT) }),
       draftId: current.draftId ?? undefined,
       ...(!threadId && current.workTask ? { workTask: current.workTask } : {}),
       ...(!threadId && isComposerCodeTaskSelection(current.codeTask) ? { codeTask: current.codeTask } : {}),

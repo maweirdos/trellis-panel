@@ -1,6 +1,7 @@
 import type { AppSlice, SessionSlice } from '../types'
 import type { Settings, ProjectSnapshot } from '../../../../shared/types'
 import { WEKNORA_DEFAULTS } from '../../../../shared/types'
+import { nextQuickToggleTheme, resolveThemePreference } from '../../../../shared/theme'
 import { api } from '../../api'
 import { loadInbox, reconcileInbox } from '../inbox-storage'
 import { loadLastNavigationLocation, loadStartupNavigationLocation } from '../../my/navigation-preferences'
@@ -63,6 +64,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
   return {
     snapshot: null,
     settings: null,
+    settingsRevision: 0,
     openError: null,
     starting: true,
     bootstrapped: false,
@@ -159,12 +161,21 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
 
     saveSettings: async (patch) => {
       const next = normalizeSettings(await api.setSettings(patch))
-      set({ settings: next })
+      set((state) => ({ settings: next, settingsRevision: state.settingsRevision + 1 }))
+      return true
+    },
+
+    refreshSettings: async () => {
+      const next = normalizeSettings(await api.getSettings())
+      set((state) => ({ settings: next, settingsRevision: state.settingsRevision + 1 }))
     },
 
     toggleTheme: () => {
       const cur = get().settings
-      if (cur) void get().saveSettings({ theme: cur.theme === 'dark' ? 'light' : 'dark' })
+      if (!cur) return
+      const systemDark = typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches
+      const resolved = resolveThemePreference(cur.theme, systemDark)
+      void get().saveSettings({ theme: nextQuickToggleTheme(resolved) })
     },
 
     showTask: (dirName, archived = false) => set({

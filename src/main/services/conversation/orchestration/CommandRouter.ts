@@ -87,6 +87,7 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
   offerDelegatedCompletionDelivery(parentThreadId: string, parentRunId?: string): void
   scheduleControl(command: ConversationThreadCommand, authority: TAuthority, turn: TTurn, steerRunId?: string): void
   scheduleNext(threadId: string, authority: TAuthority): void
+  onGoalCleared?(threadId: string): void
 }
 
 /**
@@ -178,9 +179,12 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       case 'thread.goal.set':
       case 'thread.goal.pause':
       case 'thread.goal.resume':
-      case 'thread.goal.clear':
+      case 'thread.goal.clear': {
         if (this.p.commands.isArchived(command.threadId)) throw new DaemonError('E_CONFLICT', '请先恢复已归档的会话。')
-        return this.p.commands.commit(command, authority, this.p.continuation.planGoal(command))
+        const receipt = this.p.commands.commit(command, authority, this.p.continuation.planGoal(command))
+        if (command.type === 'thread.goal.clear') this.p.onGoalCleared?.(command.threadId)
+        return receipt
+      }
       case 'thread.compact':
         return this.p.acceptCompaction(command, authority, 'manual')
       case 'thread.handoff': {

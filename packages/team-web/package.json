@@ -10,9 +10,10 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "postbuild": "npm run licenses",
+    "postbuild": "node scripts/licenses.mjs --dist-only",
     "typecheck": "node ../../scripts/typecheck-team-package.mjs",
-    "licenses": "node scripts/licenses.mjs"
+    "licenses": "node scripts/licenses.mjs",
+    "licenses:check": "node scripts/licenses.mjs --check"
   },
   "dependencies": {
     "@tiptap/core": "3.32.2",

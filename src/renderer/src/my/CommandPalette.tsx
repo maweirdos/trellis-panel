@@ -1,6 +1,7 @@
 // 全局命令面板（Ctrl+K）：统一复用 CommandPaletteSurface，覆盖任务、Agent、空间、导航与全局操作。
 import { useCallback, useEffect, useMemo, type JSX, type ReactNode } from 'react'
 import { Calendar, Columns3, Copy, FolderKanban, Layers, ListTodo, Moon, Plus, Sparkles, Star, Sun } from 'lucide-react'
+import { nextQuickToggleTheme, themeLabel } from '@shared/theme'
 import { useApp, type Page } from '../store'
 import { useMy } from './store'
 import { NavIcon, PriorityIcon, StateGroupIcon } from './icons'
@@ -401,30 +402,64 @@ export function CommandPalette(): JSX.Element {
         },
         run: () => { close(); useAgentChatBridge.getState().startAgentChat(null) }
       },
-      {
-        id: 'a-theme',
-        category: 'actions',
-        section: '快捷操作',
-        label: '切换浅色 / 深色主题',
-        icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />,
-        hint: `当前: ${theme === 'dark' ? '深色' : '浅色'}`,
-        actionVerb: '切换',
-        keywords: 'theme dark light 主题 深色 浅色 外观',
-        preview: {
-          eyebrow: '外观偏好',
-          icon: theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />,
-          title: '切换浅色 / 深色主题',
-          summary: '立即在浅色与深色语义色板间切换，全应用表面、边框与阴影同步响应。',
-          meta: [
-            { label: '当前主题', value: theme === 'dark' ? '深色' : '浅色' },
-            { label: '切换后', value: theme === 'dark' ? '浅色' : '深色' }
-          ]
-        },
-        run: () => {
-          useMy.getState().toggleTheme()
-          close()
+      ...(() => {
+        const nextTheme = nextQuickToggleTheme(theme)
+        const nextThemeIcon = nextTheme === 'light' ? <Sun size={14} /> : nextTheme === 'midnight' ? <Sparkles size={14} /> : <Moon size={14} />
+        const nextThemePreviewIcon = nextTheme === 'light' ? <Sun size={15} /> : nextTheme === 'midnight' ? <Sparkles size={15} /> : <Moon size={15} />
+        const items: CommandPaletteItem[] = [
+          {
+            id: 'a-theme',
+            category: 'actions',
+            section: '快捷操作',
+            label: `切换至${themeLabel(nextTheme)}主题`,
+            icon: nextThemeIcon,
+            hint: `当前: ${themeLabel(theme)}`,
+            actionVerb: '切换',
+            keywords: 'theme dark light midnight yokera 主题 深色 浅色 曜夜 冷岩 外观',
+            preview: {
+              eyebrow: '外观偏好',
+              icon: nextThemePreviewIcon,
+              title: '切换界面主题',
+              summary: '在浅色、深色（中性炭黑）与曜夜（冷蓝岩灰）三套语义色板间切换，全应用表面、边框与阴影同步响应。',
+              meta: [
+                { label: '当前主题', value: themeLabel(theme) },
+                { label: '切换后', value: themeLabel(nextTheme) }
+              ]
+            },
+            run: () => {
+              useMy.getState().toggleTheme()
+              close()
+            }
+          }
+        ]
+        if (theme !== 'midnight' && nextTheme !== 'midnight') {
+          items.push({
+            id: 'a-theme-midnight',
+            category: 'actions',
+            section: '快捷操作',
+            label: '切换至曜夜暗色主题',
+            icon: <Sparkles size={14} />,
+            hint: '冷蓝岩灰 · Yokera 风格',
+            actionVerb: '启用',
+            keywords: 'theme dark midnight yokera slate 曜夜 冷岩 暗色 主题 外观',
+            preview: {
+              eyebrow: '外观偏好',
+              icon: <Sparkles size={15} />,
+              title: '曜夜暗色主题（Midnight）',
+              summary: '启用冷蓝岩灰暗色色板，搭配顶边微光、深景深阴影与高反差冷白主按钮。',
+              meta: [
+                { label: '当前主题', value: themeLabel(theme) },
+                { label: '切换后', value: '曜夜' }
+              ]
+            },
+            run: () => {
+              useMy.getState().setTheme('midnight')
+              close()
+            }
+          })
         }
-      },
+        return items
+      })(),
       ...(Boolean(projectRoot) || !hasIpc ? [{
         id: 'a-new',
         category: 'actions',

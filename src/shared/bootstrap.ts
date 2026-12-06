@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { IpcFail } from './ipc-errors'
 import { processOwnerSchema, type DaemonResult } from './daemon'
 import { workcopyOwnerSchema, type WorkcopyOwner } from './workcopy-use'
+import { RESOLVED_THEME_MODES } from './theme'
 
 const daemonTakeoverBlockerSchema = z.object({
   domain: z.enum(['runtime', 'workflow', 'application', 'work-copy', 'scheduler', 'stop']),
@@ -60,7 +61,7 @@ export type BootstrapMigration = z.infer<typeof bootstrapMigrationSchema>
 export const bootstrapSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   phase: bootstrapPhaseSchema,
-  ui: z.object({ theme: z.enum(['light', 'dark']), fontSize: desktopAppearanceSchema.shape.fontSize.optional(), warning: z.string().optional() }).strict(),
+  ui: z.object({ theme: z.enum(RESOLVED_THEME_MODES), fontSize: desktopAppearanceSchema.shape.fontSize.optional(), warning: z.string().optional() }).strict(),
   failure: z.object({
     code: z.string(), message: z.string(), outcome: z.string(),
     stage: z.enum(['native', 'desktop']), retryable: z.boolean(),

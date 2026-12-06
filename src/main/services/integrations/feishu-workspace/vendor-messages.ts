@@ -49,6 +49,7 @@ export interface FeishuMessage {
   rootId?: string
   isGroup: boolean
   mentionedOpenIds: string[]
+  senderIsBot?: boolean
 }
 
 export interface FeishuHistoryMessage { messageId: string; text: string; at: number; senderOpenId?: string }

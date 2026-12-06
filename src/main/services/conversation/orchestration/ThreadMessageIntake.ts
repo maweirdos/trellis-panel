@@ -33,6 +33,7 @@ export interface NewThreadRequest extends ConversationAttachmentReferences {
   readonly spaceId: string
   readonly title: string
   readonly text: string
+  readonly workTaskSourceText?: string
   readonly role?: ConversationProjectRoleSelection
   readonly tags?: readonly string[]
   readonly driverKind: ProviderDriverKind
@@ -115,6 +116,7 @@ export class ThreadMessageIntake {
     const message = decodeMessageEvent({
       createdBy: 'user', creationSource: 'web', id: messageId, threadId, runId, nodeId: null,
       role: 'user', text: input.text, attachments: attachmentClaim?.attachments ?? [], streaming: false, createdAt: timestamp, updatedAt: timestamp,
+      ...(input.workTaskSourceText !== undefined && { workTaskSourceText: input.workTaskSourceText }),
     })
     const events: OrchestrationV2DomainEvent[] = [
       { id: randomUUID() as never, threadId: threadId as never, occurredAt: timestamp, type: 'thread.created', payload: thread },

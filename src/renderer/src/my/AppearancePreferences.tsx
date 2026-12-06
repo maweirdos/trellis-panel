@@ -11,11 +11,16 @@ export function ThemePreferences({ theme, disabled, onChange }: {
   disabled?: boolean
   onChange: (theme: Settings['theme']) => void
 }): JSX.Element {
-  return <PreferenceRow label="主题" hint="选择深色、浅色或跟随系统。">
+  return <PreferenceRow label="主题" hint="选择浅色、深色、曜夜或跟随系统。">
     <div className="appearance-themes" role="group" aria-label="主题">
-      {([['light', '浅色'], ['dark', '深色'], ['system', '跟随系统']] as const).map(([value, label]) => (
+      {([
+        ['light', '浅色', '纯净纸白浅色主题'],
+        ['dark', '深色', '纯净中性炭黑暗色主题'],
+        ['midnight', '曜夜', '冷蓝岩灰与微光顶边暗色主题'],
+        ['system', '跟随系统', '自动跟随系统浅色或深色外观']
+      ] as const).map(([value, label, description]) => (
         <button key={value} type="button" className="appearance-theme" aria-pressed={theme === value}
-          disabled={disabled} onClick={() => onChange(value)}>
+          title={description} disabled={disabled} onClick={() => onChange(value)}>
           <span className="appearance-theme-preview" aria-hidden="true">
             {(value === 'system' ? ['light', 'dark'] : [value]).map((preview) => <span key={preview} className="appearance-theme-preview-window" data-my-theme={preview}>
               <span className="appearance-theme-preview-sidebar"><i /><i /><i /></span>

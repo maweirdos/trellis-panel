@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { BookOpen, GitBranch, Plus, RefreshCw } from 'lucide-react'
-import { GOVERNANCE_PRESETS, createEngineeringImplementationPreset, type GovernanceCommand, type GovernanceLessonOrigin, type GovernancePackage, type GovernanceSettings, type GovernanceVersion, type TeamGovernanceApi } from '@shared/team-governance'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { BookOpen, ChevronRight, FolderGit2, GitBranch, Plus, RefreshCw } from 'lucide-react'
+import { GOVERNANCE_PRESETS, createEngineeringImplementationPreset, supportsCorrectionLessons, type GovernanceCommand, type GovernanceLessonOrigin, type GovernancePackage, type GovernanceSettings, type GovernanceVersion, type TeamGovernanceApi } from '@shared/team-governance'
+import { RULE_TREE_AUTO_GROUP_THRESHOLD, RULE_TREE_MANUAL_TOGGLE_THRESHOLD, buildRuleTree, detectRuleOverlaps, filterRuleItems, type RuleOverlapHint } from '@shared/team-rule-tree'
 import { cruxTaskStageSchema } from '@shared/crux-schema'
-import { Button, Checkbox, SummaryDisclosure } from '../../my/ui'
+import { Button, Checkbox, DisclosureGrid, SearchInput, Segmented, SummaryDisclosure } from '../../my/ui'
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, inputClass, textareaClass, Select } from '../ui'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 import { productTaskApi } from '../development/ProductTaskEntry'
 import { useInteractionGuard } from '../../utils/interaction-scope'
+import { CorrectionLessonQueue } from './CorrectionLessonQueue'
 
 export type GovernanceLessonSource = Pick<GovernanceLessonOrigin, 'task' | 'artifact'> & { title: string }
 export type GovernanceEditorDraft = { base: GovernancePackage | null; epoch: string; title: string; text: string; settings: GovernanceSettings; maintainerIds: string[]; approverIds: string[];
@@ -17,7 +19,7 @@ export type SpaceGovernancePanelProps = { api: TeamGovernanceApi; workspaceKey: 
   lessonSource?: GovernanceLessonSource; lessonDraft?: Editor | null; onLessonDraftChange?(draft: Editor | null): void; active?: boolean }
 const statusLabel: Record<GovernancePackage['status'], string> = { draft: '草稿', review: '待评审', published: '已发布', disabled: '已停用' }
 const stageLabel: Record<string, string> = { accepted: '已接受', needs_info: '待补充', design_ready: '待设计', designing: '设计中', design_review: '设计评审', dev_ready: '待开发', planning: '技术规划', developing: '开发中', testing: '测试中', acceptance: '验收中', done: '完成' }
-const emptyRule = (): GovernanceSettings => ({ kind: 'rule', applicability: { modules: [], paths: [], stages: [], taskTypeIds: [] }, obligation: 'required', priority: 100, conflictKey: '' })
+const emptyRule = (): GovernanceSettings => ({ kind: 'rule', applicability: { modules: [], paths: [], stages: [], taskTypeIds: [], repos: [], actions: [], exclusions: [] }, obligation: 'required', priority: 100, conflictKey: '' })
 const preset = (key: 'small-change' | 'standard'): GovernanceSettings => ({ kind: 'workflow-template', preset: key, nodes: GOVERNANCE_PRESETS[key].map(node => ({ ...node, inputs: [...node.inputs], outputs: [...node.outputs] })) })
 const split = (value: string): string[] => [...new Set(value.split(/[,，\n]/).map(part => part.trim()).filter(Boolean))]
 
@@ -29,6 +31,10 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   const setEditor = (value: Editor | null): void => { if (onLessonDraftChange) onLessonDraftChange(value); else setLocalEditor(value) }
   const [preview, setPreview] = useState<{ version: GovernanceVersion; text: string; pkg: GovernancePackage; epoch: string } | null>(null), [withdraw, setWithdraw] = useState<GovernancePackage | null>(null), [reason, setReason] = useState('')
   const [selecting, setSelecting] = useState(false), [sourceReady, setSourceReady] = useState(false)
+  const [lessonRefresh, setLessonRefresh] = useState(0)
+  const [query, setQuery] = useState(''), [viewMode, setViewMode] = useState<'auto' | 'flat' | 'tree'>('auto')
+  const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({})
+  const [collapsedModules, setCollapsedModules] = useState<Record<string, boolean>>({})
   const sourceAvailability = useCallback((ready: boolean): void => setSourceReady(ready), [])
   const canInteract = useInteractionGuard(), activeRef = useRef(active); activeRef.current = active
   const form = useRef<HTMLFormElement>(null)
@@ -39,7 +45,7 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     const generation = alive.current, requestId = ++loadId.current
     setLoading(true); setError('')
     try {
-      const reply = await api.list({ workspaceKey, spaceId, limit: 24, ...(more && cursor ? { cursor } : {}) })
+      const reply = await api.list({ workspaceKey, spaceId, limit: 100, ...(more && cursor ? { cursor } : {}) })
       if (generation !== alive.current || requestId !== loadId.current || !owns()) return
       if (!reply.ok) { setError(reply.error); if (/FORBIDDEN|UNAUTHORIZED|OWNER|BINDING|GOVERNANCE_UNAVAILABLE|ACCESS_LOCKED/.test(reply.code)) { setPackages([]); setPreview(null); setAccessLocked(true) }; return }
       setPackages(old => more ? [...old, ...reply.value.page.items.filter(pkg => !old.some(prior => prior.packageId === pkg.packageId))] : reply.value.page.items)
@@ -90,12 +96,53 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   const mutate = (pkg: GovernancePackage, action: 'submit' | 'publish' | 'disable'): void => {
     if (!owns() || commands.locked || !epoch) return
     const base = { commandId: crypto.randomUUID(), expectedEpoch: epoch, spaceId, packageId: pkg.packageId, expectedRevision: pkg.revision }
-    void commands.submit(action === 'disable' ? { ...base, action } : { ...base, action, versionId: pkg.draft.versionId })
+    const versionId = action === 'publish' ? pkg.submittedVersionId ?? pkg.draft.versionId : pkg.draft.versionId
+    void commands.submit(action === 'disable' ? { ...base, action } : { ...base, action, versionId })
   }
   const updateSettings = (settings: GovernanceSettings): void => { if (editor) setEditor({ ...editor, settings }) }
   const locked = !active || loading || selecting || commands.locked || Boolean(error) || accessLocked
+  const visiblePackages = useMemo(
+    () => packages.filter(pkg => !lessonSource || pkg.kind === 'rule' && (!editor || pkg.packageId === editor.base?.packageId)),
+    [packages, lessonSource, editor]
+  )
+  const overlaps = useMemo(() => (lessonSource ? new Map<string, RuleOverlapHint>() : detectRuleOverlaps(visiblePackages)), [lessonSource, visiblePackages])
+  const filteredPackages = useMemo(
+    () => filterRuleItems(visiblePackages, query, pkg => ({ title: pkg.draft.title, settings: pkg.draft.settings })),
+    [visiblePackages, query]
+  )
+  const ruleTree = useMemo(
+    () => buildRuleTree(filteredPackages, pkg => ({
+      id: pkg.packageId,
+      title: pkg.draft.title,
+      settings: pkg.draft.settings,
+      required: pkg.draft.settings.kind === 'rule' && pkg.draft.settings.obligation === 'required',
+      priority: pkg.draft.settings.kind === 'rule' ? pkg.draft.settings.priority : 0,
+    })),
+    [filteredPackages]
+  )
+  const showToolbar = visiblePackages.length >= RULE_TREE_MANUAL_TOGGLE_THRESHOLD || Boolean(query.trim())
+  const effectiveViewMode: 'flat' | 'tree' = viewMode === 'auto'
+    ? (visiblePackages.length >= RULE_TREE_AUTO_GROUP_THRESHOLD ? 'tree' : 'flat')
+    : viewMode
+  const searching = Boolean(query.trim())
+  const isRepoExpanded = (repoKey: string): boolean => searching || !collapsedRepos[repoKey]
+  const isModuleExpanded = (repoKey: string, moduleKey: string): boolean => searching || !collapsedModules[`${repoKey}\0${moduleKey}`]
+  const toggleAllGroups = (expand: boolean): void => {
+    if (expand) { setCollapsedRepos({}); setCollapsedModules({}); return }
+    const nextRepos: Record<string, boolean> = {}
+    for (const repo of ruleTree.repos) nextRepos[repo.repoKey] = true
+    setCollapsedRepos(nextRepos)
+  }
+  const renderPackageRow = (pkg: GovernancePackage): JSX.Element => {
+    const editable = canManage || pkg.maintainerIds.includes(actorId), publisher = pkg.approverIds.includes(actorId)
+    const overlap = overlaps.get(pkg.packageId)
+    const scopePaths = pkg.draft.settings.kind === 'rule' ? pkg.draft.settings.applicability.paths.slice(0, 2).join('、') : ''
+    return <li key={pkg.packageId} className="flex min-w-0 flex-wrap items-center gap-3 py-3"><span className="text-my-tertiary">{pkg.kind === 'rule' ? <BookOpen size={17} /> : <GitBranch size={17} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="text-my-sm font-medium text-my-primary">{pkg.draft.title}</span><span className="my-chip text-my-secondary">{statusLabel[pkg.status]}</span>{pkg.draft.settings.kind === 'rule' && <span className="text-my-xs tabular-nums text-my-tertiary">{pkg.draft.settings.obligation === 'required' ? '必需' : '建议'} · 优先级 {pkg.draft.settings.priority}</span>}{overlap && <span title={overlap.reason} className="my-chip text-my-warning-text">{overlap.kind === 'conflict-key' ? '同冲突键' : '疑似重叠'}</span>}</div><p className="mt-1 truncate text-my-xs text-my-tertiary">草稿 v{pkg.draft.number}{pkg.published ? ` · 已发布 v${pkg.published.number}` : ' · 尚未发布'}{scopePaths ? ` · ${scopePaths}` : ''}</p></div><div className="flex w-full flex-wrap gap-1 sm:w-auto"><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false)}>查看草稿</Button>{pkg.published && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false, pkg.published?.versionId)}>已发布正文</Button>}{editable && <><Button size="sm" disabled={locked || !!editor} onClick={() => void select(pkg, true)}>{lessonSource ? '选择此规范' : '编辑'}</Button>{pkg.status === 'draft' && <Button size="sm" disabled={locked || !!editor} onClick={() => mutate(pkg, 'submit')}>提交评审</Button>}</>}{publisher && pkg.status === 'review' && <Button size="sm" variant="soft" disabled={locked || !!editor} onClick={() => mutate(pkg, 'publish')}>批准并发布</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && pkg.status !== 'disabled' && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => mutate(pkg, 'disable')}>停用</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && !pkg.withdrawnVersionIds.includes(pkg.published.versionId) && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => { setWithdraw(pkg); setReason('') }}>撤回版本</Button>}</div></li>
+  }
   return <section aria-label={lessonSource ? '从任务成果沉淀规范' : '空间规则与流程模板'} className="my-card min-w-0 shrink-0 space-y-4 p-4">
-    <header className="flex flex-wrap items-center gap-2"><div className="min-w-44 flex-1"><h3 className="text-my-sm font-medium text-my-primary">{lessonSource ? '选择现有规范' : '规则与流程模板'}</h3>{!lessonSource && <p className="mt-1 text-my-xs text-my-tertiary">发布固定版本，由任务明确采纳。</p>}</div><Button size="sm" variant="ghost" disabled={loading || commands.busy} onClick={() => { void load(); void commands.refreshPending() }}><RefreshCw size={14} />刷新</Button>{canManage && !lessonSource && <><Button size="sm" disabled={locked || !!editor} onClick={() => create('rule')}><Plus size={14} />新建规则</Button><Button size="sm" disabled={locked || !!editor} onClick={() => create('workflow-template')}><GitBranch size={14} />新建流程</Button></>}</header>
+    <header className="flex flex-wrap items-center gap-2"><div className="min-w-44 flex-1"><h3 className="text-my-sm font-medium text-my-primary">{lessonSource ? '选择现有规范' : '规则与流程模板'}</h3>{!lessonSource && <p className="mt-1 text-my-xs text-my-tertiary">发布固定版本，由任务明确采纳。</p>}</div><Button size="sm" variant="ghost" disabled={loading || commands.busy} onClick={() => { void load(); void commands.refreshPending(); setLessonRefresh(value => value + 1) }}><RefreshCw size={14} />刷新</Button>{canManage && !lessonSource && <><Button size="sm" disabled={locked || !!editor} onClick={() => create('rule')}><Plus size={14} />新建规则</Button><Button size="sm" disabled={locked || !!editor} onClick={() => create('workflow-template')}><GitBranch size={14} />新建流程</Button></>}</header>
+    {!lessonSource && active && !accessLocked && supportsCorrectionLessons(api) && <CorrectionLessonQueue api={api} workspaceKey={workspaceKey}
+      spaceId={spaceId} actorId={actorId} canManage={canManage} refreshRevision={lessonRefresh} onPublished={() => void load()} />}
     {lessonSource && <div className={editor?.compared ? 'grid min-w-0 gap-3 md:grid-cols-2' : ''}><LessonEvidence origin={lessonSource} workspaceKey={workspaceKey} title={lessonSource.title} active={active && !accessLocked} autoRead onAvailability={sourceAvailability} />
       {editor?.compared && <section aria-label="比较基线" className="min-w-0 space-y-2 rounded-my-base border border-my-line bg-my-layer-1 p-3"><h4 className="my-item-title">比较基线 · {editor.compared.version.title} · v{editor.compared.version.number}</h4><div className="my-scrollbar max-h-56 overflow-auto"><TeamMarkdown text={editor.compared.text} identity={`${spaceId}:${editor.compared.version.versionId}:base`} /></div><SummaryDisclosure className="text-my-xs text-my-secondary" summary="基线版本"><p className="break-all">{editor.compared.version.versionId}</p><p className="break-all">{editor.compared.version.bodyDigest}</p></SummaryDisclosure></section>}
     </div>}
@@ -103,10 +150,67 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     {loading && !packages.length && <p role="status" className="text-my-xs text-my-secondary">正在读取空间版本…</p>}
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重试</Button></p>}
     {!loading && !error && !packages.length && <p className="text-my-sm text-my-tertiary">尚未发布空间规则或流程模板。</p>}
-    <ul className="divide-y divide-my-line">{packages.filter(pkg => !lessonSource || pkg.kind === 'rule' && (!editor || pkg.packageId === editor.base?.packageId)).map(pkg => {
-      const editable = canManage || pkg.maintainerIds.includes(actorId), publisher = pkg.approverIds.includes(actorId)
-      return <li key={pkg.packageId} className="flex min-w-0 flex-wrap items-center gap-3 py-3"><span className="text-my-tertiary">{pkg.kind === 'rule' ? <BookOpen size={17} /> : <GitBranch size={17} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="text-my-sm font-medium text-my-primary">{pkg.draft.title}</span><span className="my-chip text-my-secondary">{statusLabel[pkg.status]}</span>{pkg.draft.settings.kind === 'rule' && <span className="text-my-xs text-my-tertiary">{pkg.draft.settings.obligation === 'required' ? '必需' : '建议'} · 优先级 {pkg.draft.settings.priority}</span>}</div><p className="mt-1 text-my-xs text-my-tertiary">草稿 v{pkg.draft.number}{pkg.published ? ` · 已发布 v${pkg.published.number}` : ' · 尚未发布'}</p></div><div className="flex w-full flex-wrap gap-1 sm:w-auto"><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false)}>查看草稿</Button>{pkg.published && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false, pkg.published?.versionId)}>已发布正文</Button>}{editable && <><Button size="sm" disabled={locked || !!editor} onClick={() => void select(pkg, true)}>{lessonSource ? '选择此规范' : '编辑'}</Button>{pkg.status === 'draft' && <Button size="sm" disabled={locked || !!editor} onClick={() => mutate(pkg, 'submit')}>提交评审</Button>}</>}{publisher && pkg.status === 'review' && <Button size="sm" variant="primary" disabled={locked || !!editor} onClick={() => mutate(pkg, 'publish')}>批准并发布</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && pkg.status !== 'disabled' && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => mutate(pkg, 'disable')}>停用</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && !pkg.withdrawnVersionIds.includes(pkg.published.versionId) && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => { setWithdraw(pkg); setReason('') }}>撤回版本</Button>}</div></li>
-    })}</ul>
+    {showToolbar && <div className="flex flex-wrap items-center gap-2">
+      <SearchInput size="sm" value={query} onChange={setQuery} placeholder="按标题、仓库、目录或动作筛选规则…" className="min-w-48 flex-1" />
+      {visiblePackages.length >= RULE_TREE_MANUAL_TOGGLE_THRESHOLD && <Segmented value={effectiveViewMode} size="sm" ariaLabel="规则列表视图">
+        <button type="button" aria-pressed={effectiveViewMode === 'flat'} onClick={() => setViewMode('flat')} className="my-segment my-segment-label">平铺</button>
+        <button type="button" aria-pressed={effectiveViewMode === 'tree'} onClick={() => setViewMode('tree')} className="my-segment my-segment-label">分组</button>
+      </Segmented>}
+      {effectiveViewMode === 'tree' && ruleTree.repos.length > 0 && !searching && <div className="flex items-center gap-1">
+        <Button size="sm" variant="ghost" onClick={() => toggleAllGroups(true)}>全部展开</Button>
+        <Button size="sm" variant="ghost" onClick={() => toggleAllGroups(false)}>全部收起</Button>
+      </div>}
+    </div>}
+    {overlaps.size > 0 && <p role="status" className="text-my-xs text-my-warning-text tabular-nums">
+      发现 {overlaps.size} 条同冲突键或作用域高度相似的规则（已标记于条目右侧），建议核对后合并或区分适用目录。
+    </p>}
+    {searching && !filteredPackages.length && <p className="text-my-xs text-my-tertiary">没有匹配“{query}”的规则或流程模板。</p>}
+    {effectiveViewMode === 'flat' ? (
+      <ul className="divide-y divide-my-line">{filteredPackages.map(renderPackageRow)}</ul>
+    ) : (
+      <div className="space-y-2">{ruleTree.repos.map(repo => {
+        const repoOpen = isRepoExpanded(repo.repoKey)
+        const animateTree = filteredPackages.length <= 40
+        return <section key={repo.repoKey} className="overflow-hidden rounded-my-base border border-my-line">
+          <button
+            type="button"
+            aria-expanded={repoOpen}
+            onClick={() => setCollapsedRepos(prev => ({ ...prev, [repo.repoKey]: repoOpen }))}
+            className="flex w-full cursor-pointer items-center gap-2 bg-my-panel-header px-3 py-2 text-left transition-colors hover:bg-[var(--my-bg-layer-transparent-hover)]"
+          >
+            <ChevronRight size={13} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={repoOpen || undefined} />
+            <FolderGit2 size={14} className="shrink-0 text-my-icon-secondary" />
+            <span className="min-w-0 flex-1 truncate text-my-sm font-medium text-my-primary">{repo.repoLabel}</span>
+            <span className="text-my-xs tabular-nums text-my-tertiary">{repo.totalCount} 项</span>
+          </button>
+          <DisclosureGrid open={repoOpen} animated={animateTree} innerClassName="space-y-2 border-t border-my-line bg-my-panel px-3 py-2">
+            {repo.modules.map(mod => {
+              const modId = `${repo.repoKey}\0${mod.moduleKey}`
+              const modOpen = isModuleExpanded(repo.repoKey, mod.moduleKey)
+              const onlySingleModule = repo.modules.length === 1 && mod.moduleKey === '__general__'
+              if (onlySingleModule) {
+                return <ul key={mod.moduleKey} className="divide-y divide-my-line">{mod.items.map(renderPackageRow)}</ul>
+              }
+              return <div key={mod.moduleKey} className="space-y-1">
+                <button
+                  type="button"
+                  aria-expanded={modOpen}
+                  onClick={() => setCollapsedModules(prev => ({ ...prev, [modId]: modOpen }))}
+                  className="flex w-full cursor-pointer items-center gap-1.5 rounded-my-base px-1.5 py-1 text-left text-my-xs text-my-secondary hover:bg-[var(--my-bg-layer-transparent-hover)] hover:text-my-primary"
+                >
+                  <ChevronRight size={12} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={modOpen || undefined} />
+                  <span className="min-w-0 flex-1 truncate font-medium">{mod.moduleLabel}</span>
+                  <span className="tabular-nums text-my-tertiary">{mod.items.length}</span>
+                </button>
+                <DisclosureGrid open={modOpen} animated={animateTree} innerClassName="pl-4">
+                  <ul className="divide-y divide-my-line">{mod.items.map(renderPackageRow)}</ul>
+                </DisclosureGrid>
+              </div>
+            })}
+          </DisclosureGrid>
+        </section>
+      })}</div>
+    )}
     {cursor && <Button size="sm" disabled={loading || commands.busy} onClick={() => void load(true)}>加载更多</Button>}
     {lessonSource && !loading && !packages.some(pkg => pkg.kind === 'rule') && <p role="status" className="text-my-sm text-my-secondary">此空间尚无可更新的规范，请先在空间设置中建立规则。</p>}
     {preview && <div className="space-y-2 rounded-my-base border border-my-line p-4"><header className="flex items-center gap-2"><h4 className="flex-1 text-my-sm font-medium text-my-primary">{preview.version.title} · v{preview.version.number}</h4><Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭预览</Button></header><div className="my-scrollbar max-h-96 overflow-auto"><TeamMarkdown text={preview.text} identity={`${spaceId}:${preview.version.packageId}:${preview.version.versionId}`} /></div><>{preview.version.lessonOrigin && <LessonEvidence origin={preview.version.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}</><SummaryDisclosure summary="固定版本信息"><p className="break-all">{preview.version.bodyDigest}</p><p>{preview.version.byteLength} 字节</p></SummaryDisclosure></div>}
@@ -170,8 +274,10 @@ function PeoplePicker({ label, people, selected, change }: { label: string; peop
   return <fieldset className="rounded-my-base border border-my-line p-3"><legend className="px-1 text-my-xs text-my-secondary">{label}</legend><div className="flex flex-wrap gap-3">{people.map(person => <label key={person.id} className="flex cursor-pointer items-center gap-2 text-my-xs text-my-secondary"><Checkbox checked={selected.includes(person.id)} ariaLabel={`${label} ${person.name}`} onChange={checked => change(checked ? [...selected, person.id] : selected.filter(id => id !== person.id))} /><span>{person.name}</span></label>)}</div></fieldset>
 }
 function RuleSettings({ settings, change }: { settings: Extract<GovernanceSettings, { kind: 'rule' }>; change(settings: GovernanceSettings): void }): JSX.Element {
+  const [repos, setRepos] = useState(settings.applicability.repos?.join(', ') ?? ''), [actions, setActions] = useState(settings.applicability.actions?.join(', ') ?? ''), [exclusions, setExclusions] = useState(settings.applicability.exclusions?.join(', ') ?? '')
+  const updateApplicability = (part: Partial<Extract<GovernanceSettings, { kind: 'rule' }>['applicability']>): void => change({ ...settings, applicability: { ...settings.applicability, ...part } })
   const [modules, setModules] = useState(settings.applicability.modules.join(', ')), [paths, setPaths] = useState(settings.applicability.paths.join(', '))
-  return <div className="grid gap-3 md:grid-cols-2"><Field label="约束级别"><Select ariaLabel="约束级别" value={settings.obligation} onChange={val => change({ ...settings, obligation: val === 'required' ? 'required' : 'recommended' })} options={[{ value: 'required', label: '必需' }, { value: 'recommended', label: '建议' }]} /></Field><Field label="优先级"><input className={inputClass} aria-label="规则优先级" type="number" min={0} max={1000} value={settings.priority} onChange={event => change({ ...settings, priority: Number(event.target.value) })} /></Field><Field label="适用模块（逗号分隔）"><input className={inputClass} aria-label="适用模块" value={modules} onChange={event => setModules(event.target.value)} onBlur={() => change({ ...settings, applicability: { ...settings.applicability, modules: split(modules) } })} /></Field><Field label="代码路径（逗号分隔）"><input className={inputClass} aria-label="代码路径" value={paths} onChange={event => setPaths(event.target.value)} onBlur={() => change({ ...settings, applicability: { ...settings.applicability, paths: split(paths) } })} /></Field><Field label="同类约束标识"><input className={inputClass} aria-label="同类约束标识" maxLength={100} value={settings.conflictKey} onChange={event => change({ ...settings, conflictKey: event.target.value })} /></Field><fieldset className="space-y-2"><legend className="text-my-xs text-my-secondary">适用阶段（未选则适用全程）</legend><div className="flex flex-wrap gap-2">{cruxTaskStageSchema.options.map(stage => <label key={stage} className="flex cursor-pointer items-center gap-1.5 text-my-xs text-my-secondary"><Checkbox checked={settings.applicability.stages.includes(stage)} ariaLabel={`适用阶段 ${stageLabel[stage]}`} onChange={checked => change({ ...settings, applicability: { ...settings.applicability, stages: checked ? [...settings.applicability.stages, stage] : settings.applicability.stages.filter(item => item !== stage) } })} /><span>{stageLabel[stage]}</span></label>)}</div></fieldset></div>
+  return <div className="grid gap-3 md:grid-cols-2"><Field label="约束级别"><Select ariaLabel="约束级别" value={settings.obligation} onChange={val => change({ ...settings, obligation: val === 'required' ? 'required' : 'recommended' })} options={[{ value: 'required', label: '必需' }, { value: 'recommended', label: '建议' }]} /></Field><Field label="优先级"><input className={inputClass} aria-label="规则优先级" type="number" min={0} max={1000} value={settings.priority} onChange={event => change({ ...settings, priority: Number(event.target.value) })} /></Field><Field label="所属仓库（逗号分隔）"><input className={inputClass} aria-label="所属仓库" value={repos} onChange={event => setRepos(event.target.value)} onBlur={() => updateApplicability({ repos: split(repos) })} /></Field><Field label="适用动作（逗号分隔）"><input className={inputClass} aria-label="适用动作" value={actions} onChange={event => setActions(event.target.value)} onBlur={() => updateApplicability({ actions: split(actions) })} /></Field><Field label="明确排除（逗号分隔）"><input className={inputClass} aria-label="明确排除" value={exclusions} onChange={event => setExclusions(event.target.value)} onBlur={() => updateApplicability({ exclusions: split(exclusions) })} /></Field><Field label="仓库内代码路径（逗号分隔）"><input className={inputClass} aria-label="仓库内代码路径" value={paths} onChange={event => setPaths(event.target.value)} onBlur={() => updateApplicability({ paths: split(paths) })} /></Field><Field label="适用模块（逗号分隔）"><input className={inputClass} aria-label="适用模块" value={modules} onChange={event => setModules(event.target.value)} onBlur={() => updateApplicability({ modules: split(modules) })} /></Field><Field label="同类约束标识"><input className={inputClass} aria-label="同类约束标识" maxLength={100} value={settings.conflictKey} onChange={event => change({ ...settings, conflictKey: event.target.value })} /></Field><fieldset className="space-y-2"><legend className="text-my-xs text-my-secondary">适用阶段（未选则适用全程）</legend><div className="flex flex-wrap gap-2">{cruxTaskStageSchema.options.map(stage => <label key={stage} className="flex cursor-pointer items-center gap-1.5 text-my-xs text-my-secondary"><Checkbox checked={settings.applicability.stages.includes(stage)} ariaLabel={`适用阶段 ${stageLabel[stage]}`} onChange={checked => updateApplicability({ stages: checked ? [...settings.applicability.stages, stage] : settings.applicability.stages.filter(item => item !== stage) })} /><span>{stageLabel[stage]}</span></label>)}</div></fieldset></div>
 }
 function WorkflowSettings({ settings, change }: { settings: Extract<GovernanceSettings, { kind: 'workflow-template' }>; change(settings: GovernanceSettings): void }): JSX.Element {
   const engineering = createEngineeringImplementationPreset()

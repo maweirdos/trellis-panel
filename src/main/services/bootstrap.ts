@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { z } from 'zod'
 import { desktopAppearanceSchema, type BootstrapMigration, type BootstrapSnapshot, type DesktopAppearance } from '../../shared/bootstrap'
+import { resolveThemePreference, THEME_PREFERENCES } from '../../shared/theme'
 import { daemonFailure } from '../daemon/errors'
 import { readBounded, writeAtomic } from '../daemon/files'
 
 const preferencesSchema = z.object({
   version: z.literal(1), revision: z.number().int().positive().safe(),
-  theme: z.enum(['dark', 'light', 'system']).optional()
+  theme: z.enum(THEME_PREFERENCES).optional()
 })
 const appearanceSnapshotSchema = desktopAppearanceSchema.extend({ version: z.literal(1) }).strict()
 const appearanceFile = (): string => join(app.getPath('userData'), 'daemon-v1', app.isPackaged ? 'production' : 'development', 'desktop-appearance.json')
@@ -39,7 +40,7 @@ export function desktopUiPreferences(): BootstrapSnapshot['ui'] {
   try {
     if (!existsSync(file)) return { theme: 'dark', ...appearance }
     const prefs = preferencesSchema.parse(JSON.parse(readBounded(file, 256 * 1024)))
-    return { theme: prefs.theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : prefs.theme ?? 'dark', ...appearance }
+    return { theme: resolveThemePreference(prefs.theme ?? 'dark', nativeTheme.shouldUseDarkColors), ...appearance }
   } catch {
     return { theme: 'dark', ...appearance, warning: '桌面外观偏好暂不可读，已使用默认外观；原文件已保留。' }
   }

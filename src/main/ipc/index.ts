@@ -55,6 +55,7 @@ import { registerWorkflowIpc } from './workflow'
 import { registerTeamDesktopIpc } from './team-desktop'
 import { registerAcpIpc } from './acp'
 import { registerPrivateConversationsIpc } from './private-conversations'
+import { registerBotIpc } from './bot'
 import { registerConversationIpc } from './conversation'
 import { registerCodeTaskActionIpc } from './code-task-action'
 import { registerSpeechIpc } from './speech'
@@ -80,7 +81,7 @@ export function registerIpc(deps: WindowDeps): void {
   registerTeamContentIpc()
   const codeResources = registerCruxCodeResourcesIpc()
   registerCruxTaskMaterialsIpc()
-  registerCruxGovernanceIpc(ipcInvoke.cruxGovernance)
+  registerCruxGovernanceIpc(ipcInvoke.cruxGovernance, deps.getMain)
   const taskWorkspace = registerCruxWorkIpc({ getProjectRoot, getProjectGeneration, getMain: deps.getMain, creationReferences: taskCreationReferences, creationFiles: taskCreationFiles,
     taskCodeResource: (query) => codeResources.taskForPreparation(query.workspaceKey, query.taskId) })
   const taskProgress = registerCruxProgressIpc(deps.getMain)
@@ -122,6 +123,7 @@ export function registerIpc(deps: WindowDeps): void {
   registerFlowIpc()
   registerWorkflowIpc()
   registerTeamDesktopIpc(deps.getMain)
+  registerBotIpc(deps)
   registerAcpIpc()
   registerConversationIpc(deps.getMain)
   registerCodeTaskActionIpc(deps.getMain)

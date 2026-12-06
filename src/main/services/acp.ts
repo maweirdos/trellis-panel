@@ -2156,13 +2156,15 @@ async function promptOwnedAcpSession(projectRoot: string, sessionId: string, tex
     if (platformInput) await verifyPlatformCodexModel(session, true)
     assertActive()
     if (session.meta.taskProgress || session.meta.platformExecution) markTaskSessionPrompt(workcopyUseDirectory(), projectRoot, sessionId, false)
+    const dispatchedPromptDigest = platformDelivery
+      ? createHash('sha256').update(JSON.stringify([materialText, context]), 'utf8').digest('hex') : undefined
     if (platformDelivery) {
       // Persist the conservative unknown marker before entering startTurn. An
       // exception or crash after this point cannot authorize prompt replay.
       if (!platformInput) throw new Error('Original platform aggregate is unavailable')
-      beginPlatformExecutionSend(platformInput, { sessionId, turnId, connectionGeneration: generation })
+      beginPlatformExecutionSend(platformInput, { sessionId, connectionGeneration: generation })
       platformDelivery = transitionPlatformDelivery(platformDelivery, { kind: 'send-entered', native: { sessionId, turnId, connectionGeneration: generation } })
-      workflow?.onPlatformDelivery?.(platformDelivery)
+      workflow?.onPlatformDelivery?.(platformDelivery, dispatchedPromptDigest)
     }
     if (session.meta.privateConversation?.planningPolicy) await verifyPlanningSession(session)
     assertActive()
@@ -2182,7 +2184,7 @@ async function promptOwnedAcpSession(projectRoot: string, sessionId: string, tex
         // Record write before any unrelated callback or persistence can fail.
         platformDelivery = transitionPlatformDelivery(platformDelivery, { kind: 'written', native: { sessionId, turnId, connectionGeneration: generation } })
         const receipt = platformDelivery
-        publishWorkflowObservation(() => { workflow?.onPlatformDelivery?.(receipt); return [] })
+        publishWorkflowObservation(() => { workflow?.onPlatformDelivery?.(receipt, dispatchedPromptDigest); return [] })
       }
       if (privateRequestId && session.meta.privateConversation?.request?.id === privateRequestId) session.meta.privateConversation.request.sent = true
       if (session.meta.taskProgress || session.meta.platformExecution) markTaskSessionPrompt(workcopyUseDirectory(), projectRoot, sessionId, true)
@@ -2217,6 +2219,7 @@ async function promptOwnedAcpSession(projectRoot: string, sessionId: string, tex
         ...(promptRequestId ? { promptRequestId } : {}),
         ...(executionContext ? { executionContext: { ...executionContext.manifest, state: 'emitted-to-host', sessionId, turnId, connectionGeneration: generation } } : {}),
         ...(platformDelivery ? { platformReferenceDelivery: platformDelivery } : {}),
+        ...(dispatchedPromptDigest ? { platformReferenceDeliveryPromptDigest: dispatchedPromptDigest } : {}),
         ...(actionDisplay ? { privateAction: { requestId: privateRequestId, expandedPrompt: trimmed } } : {}),
         ...(agentContext ? { agentContext: session.meta.agentContext } : {}), ...(images.length ? { images } : {}) })
       if (!session.meta.title) {

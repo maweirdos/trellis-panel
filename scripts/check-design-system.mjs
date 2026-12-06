@@ -6,12 +6,19 @@ import { BRAND_ICON_SIZES, BRAND_ICO_SIZES, BRAND_COMPACT_SIZES, brandMarkSvg, b
 
 const read = file => readFileSync(file, 'utf8')
 const root = 'src/renderer/src/'
+const webRoot = 'packages/team-web/src/'
+const uiRoots = [root, webRoot]
+const uiFiles = pattern => uiRoots.flatMap(dir => globSync(dir + pattern))
 const tokens = read(root + 'my/my-tokens.css')
-const sources = [...globSync(root + '**/*.{ts,tsx,css}')].map(read).join('\n') + read('tailwind.config.js')
-const allowedRoots = new Set([root + 'App.tsx', root + 'daemon/BootstrapGate.tsx', root + 'daemon/QuitDialog.tsx', root + 'daemon/LifecycleDialog.tsx'])
-for (const file of globSync(root + '**/*.tsx')) {
-  if (!allowedRoots.has(file.replace(/\\/g, '/'))) assert.doesNotMatch(read(file), /className=["'][^"']*\bmy-root\b/, `only App, BootstrapGate, QuitDialog and LifecycleDialog own typography roots: ${file}`)
-  assert.doesNotMatch(read(file), /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
+const sources = uiFiles('**/*.{ts,tsx,css}').map(read).join('\n') + read('tailwind.config.js')
+const allowedRoots = new Set([
+  root + 'App.tsx', root + 'daemon/BootstrapGate.tsx', root + 'daemon/QuitDialog.tsx', root + 'daemon/LifecycleDialog.tsx',
+  webRoot + 'CruxWorkspace.tsx', webRoot + 'People.tsx'
+])
+for (const file of uiFiles('**/*.tsx')) {
+  const normalized = file.replace(/\\/g, '/')
+  if (!allowedRoots.has(normalized)) assert.doesNotMatch(read(file), /className=["'][^"']*\bmy-root\b/, `only declared host shells own typography roots: ${file}`)
+  if (normalized.startsWith(root)) assert.doesNotMatch(read(file), /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
 }
 assert.doesNotMatch(sources, /border-(?:left|inline-start)(?:-color)?\s*:[^;}]*--my-(?:txt|border|bg)-(?:danger|warning|success|info|blue)/, 'severity never uses a colored leading border')
 assert.doesNotMatch(sources, /--leaf-|(?:bg|text|border)-leaf\b|@fontsource-variable\/inter/)
@@ -23,10 +30,14 @@ const declared = new Set([...sources.matchAll(/(--my-[\w-]+)['"]?\s*:/g)].map(ma
 for (const [, reference] of sources.matchAll(/var\((--my-[\w-]+)\s*\)/g)) assert.ok(declared.has(reference), `undefined token ${reference}`)
 const tokenTree = postcss.parse(tokens)
 const base = Object.fromEntries(tokenTree.nodes.find(node => node.type === 'rule' && node.selector.replace(/\s/g, '') === ':root,.my-root').nodes.map(node => [node.prop, node.value]))
-const themes = Object.fromEntries(['light', 'dark'].map(theme => {
+const themes = Object.fromEntries(['light', 'dark', 'midnight'].map(theme => {
   const rule = tokenTree.nodes.find(node => node.type === 'rule' && node.selector.includes(`[data-my-theme='${theme}']`))
+  assert.ok(rule, `missing theme token rule for ${theme}`)
   return [theme, { ...base, ...Object.fromEntries(rule.nodes.map(node => [node.prop, node.value])) }]
 }))
+for (const name of Object.keys(themes.dark)) {
+  assert.ok(name in themes.midnight, `midnight theme missing dark token ${name}`)
+}
 for (const [theme, values] of Object.entries(themes)) {
   const visit = (name, trail = []) => {
     assert.ok(!trail.includes(name), `${theme} circular token ${[...trail, name].join(' -> ')}`)
@@ -59,7 +70,7 @@ for (const [theme, values] of Object.entries(themes)) {
   }
 }
 const canonicalRadius = value => /^0(?:px|rem|em|%)?$/.test(value) || value === 'inherit' || radiusNames.has(value.match(/^var\((--my-[\w-]+)\)$/)?.[1])
-for (const file of globSync(root + '**/*.css')) {
+for (const file of uiFiles('**/*.css')) {
   const tree = postcss.parse(read(file))
   tree.walkRules(rule => {
     if (!/:(?:hover|focus|focus-within|focus-visible|active)\b/.test(rule.selector)) return
@@ -79,8 +90,8 @@ for (const file of globSync(root + '**/*.css')) {
     assert.ok(postcss.list.space(declaration.value).every(canonicalRadius), `radius must use a canonical token, zero or inherit: ${file}:${declaration.source.start.line} ${declaration.value}`)
   })
 }
-for (const file of globSync(root + '**/*.{ts,tsx}')) {
-  assert.doesNotMatch(read(file), /(?:["'`]--my-[\w-]*radius[\w-]*["'`]\s*:|\.setProperty\(\s*["'`]--my-[\w-]*radius[\w-]*["'`])/, `do not override radius tokens in renderer code: ${file}`)
+for (const file of uiFiles('**/*.{ts,tsx}')) {
+  assert.doesNotMatch(read(file), /(?:["'`]--my-[\w-]*radius[\w-]*["'`]\s*:|\.setProperty\(\s*["'`]--my-[\w-]*radius[\w-]*["'`])/, `do not override radius tokens in UI code: ${file}`)
 }
 assert.doesNotMatch(sources, /\brounded(?:-[a-z]+)?-\[[^\]]+\]/, 'use shared rounded utilities rather than arbitrary radius classes')
 const tailwindConfig = new Function(read('tailwind.config.js').replace(/\bexport\s+default\b/, 'return'))()
@@ -89,7 +100,7 @@ for (const key of registeredMyRadii) {
   const mapped = tailwindConfig.theme.extend.borderRadius[key]
   assert.ok(canonicalRadius(mapped), `tailwind rounded-${key} must map to a canonical radius token: ${mapped}`)
 }
-for (const file of globSync(root + '**/*.{ts,tsx,css}')) {
+for (const file of uiFiles('**/*.{ts,tsx,css}')) {
   for (const match of read(file).matchAll(/\brounded-(?:[trblse]{1,2}-)?(my-[\w-]+)\b/g)) {
     assert.ok(registeredMyRadii.has(match[1]), `unregistered Tailwind radius class "${match[0]}" (missing "${match[1]}" in tailwind.config.js): ${file}`)
   }
@@ -133,4 +144,4 @@ for (const size of BRAND_ICON_SIZES) {
   assert.equal(png.readUInt32BE(16), size)
   assert.equal(png.readUInt32BE(20), size)
 }
-console.log('PASS canonical tokens, dependency graph, no legacy brand, same-source brand assets, unified 10px radius')
+console.log('PASS canonical tokens, dependency graph, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web)')

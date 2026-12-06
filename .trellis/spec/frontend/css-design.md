@@ -66,14 +66,17 @@ brand, typography or radius values. Keep theme values in `my-tokens.css` only.
   rail; `--my-bg-sidebar` belongs to contextual navigation; canvas belongs to the
   content. `--my-bg-panel`, `--my-bg-panel-header` and `--my-bg-input` separate
   grouped settings, section headings and fields. Theme values live only in
-  `my-tokens.css` and keep strict zero-blue neutral (`R = G = B`) surface/text
-  steps: Light lifts off muddy grey onto crisp paper white (`#f5f5f5` shell →
-  `#f9f9f9` sidebar → `#ffffff` canvas/panel/input, `#141414` ink); Dark uses a
-  relaxed, anti-glare neutral charcoal ladder (`#121212` shell → `#161616`
+  `my-tokens.css` with three canonical themes: Light (`light`) lifts off muddy grey onto crisp paper white (`#f5f5f5` shell →
+  `#f9f9f9` sidebar → `#ffffff` canvas/panel/input, `#141414` ink, strict `R = G = B`); Dark (`dark`) uses a
+  relaxed, anti-glare strict `R = G = B` neutral charcoal ladder (`#121212` shell → `#161616`
   sidebar/inspector tray → `#1b1b1b` canvas → `#222222` panel → `#2a2a2a`
   elevated/layer-3 icon tile, `#e6e6e6` / `#b8b8b8` / `#9e9e9e` text, `#161616`
   input + `#333333` border, clean `6%` white `--my-surface-rim` top catchlight
-  without an outer haze ring). Icon tiles inside `bg-my-panel`/`bg-my-layer-2`
+  without an outer haze ring); Midnight (`midnight`, derived from Yokera's dark UI)
+  provides a cool obsidian-slate alternative (`#121317` shell → `#17191f` sidebar/input →
+  `#1c1e24` canvas → `#24272f` panel → `#2a2d36` panel-header → `#2f323c` elevated/layer-3,
+  `#f3f4f7` / `#b8bcc8` / `#9a9fae` cool-white ink, `#fafafb` on `#0a0b0d` primary CTA,
+  `11%` specular top rim and Yokera-calibrated status accents `#4da3ff` / `#30d158` / `#ff9f0a` / `#ff453a`). Icon tiles inside `bg-my-panel`/`bg-my-layer-2`
   cards use `bg-my-layer-3` rather than an inverted darker `bg-my-layer-1`.
   `my-app-window` and `my-shell-layout` paint the shell with shared inset/radius/border tokens.
   Utility-window roots do not acquire that frame.
@@ -373,9 +376,10 @@ colored left stripe. Run static `npm run check:ui`, typecheck/build and inspect 
 
 ## 3. Theme and typography contracts
 
-Application roots carry `.my-root`, `data-my-theme="light|dark"` and
+Application roots carry `.my-root`, `data-my-theme="light|dark|midnight"` and
 `data-my-font-size="small|standard|large"`. Root document colors also follow
-`html.dark` for initial paint. A nested `.my-root` must not reset a parent's
+`html.dark` and `html[data-my-theme]` for initial paint (`midnight` keeps `html.dark`
+and `color-scheme: dark`). A nested `.my-root` must not reset a parent's
 font step: use an ordinary content container inside the App-owned root.
 
 The accent is pure-flat neutral inversion (no gradients or bevel highlights):

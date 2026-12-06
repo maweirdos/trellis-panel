@@ -9,6 +9,7 @@ import { StartupSplash } from './StartupSplash'
 import { startStartupBrandHandoff } from './startup-brand-handoff'
 import { StartupContext, type StartupContentSlot } from './StartupContext'
 import { syncNativeUiFontSize, UI_PREFERENCES_KEY } from '../my/appearance'
+import { isDarkTheme, normalizeResolvedThemeMode, themeColorScheme } from '@shared/theme'
 
 const labels: Record<BootstrapSnapshot['phase'], string> = {
   'window-ready': '正在连接后台', connecting: '正在连接后台', preparing: '正在准备本机状态',
@@ -356,7 +357,7 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
   const [legacyBlocked, setLegacyBlocked] = useState(false)
   const [appFailure, setAppFailure] = useState<{ error: unknown } | null>(null)
   const [handoff, setHandoff] = useState<'covered' | 'revealing' | 'revealed'>('covered')
-  const theme = state?.ui.theme ?? (new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark')
+  const theme = state?.ui.theme ?? normalizeResolvedThemeMode(new URLSearchParams(window.location.search).get('theme'), 'dark')
   const appEligible = !!bridge && state?.phase === 'ready' && !state.failure && !error
   const revealEnabled = useRef(false)
   const handoffPhase = useRef(handoff)
@@ -499,8 +500,9 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
 
   useLayoutEffect(() => {
     if (state?.phase === 'ready') return
-    document.documentElement.classList.toggle('dark', theme === 'dark')
-    document.documentElement.style.colorScheme = theme
+    document.documentElement.dataset.myTheme = theme
+    document.documentElement.classList.toggle('dark', isDarkTheme(theme))
+    document.documentElement.style.colorScheme = themeColorScheme(theme)
   }, [theme, state?.phase])
 
   const action = async (kind: 'retry' | 'exit' | 'minimize' | 'maximize'): Promise<void> => {

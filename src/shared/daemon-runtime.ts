@@ -17,6 +17,8 @@ import { runRefSchema } from './workflow'
 import { nativeWorkflowCutoverRequestSchema } from './native-workflow-cutover'
 import { nativeTaskPreparationRequestSchema } from './native-task-preparation'
 import { nativeTaskExecutionRequestSchema, nativeTaskStartSchema } from './native-task-execution'
+import { personalPreferenceSendSchema } from './conversation/preferences'
+import { workTaskDraftReadSchema, workTaskDraftStartSchema, workTaskSourceTextSchema } from './conversation/work-task-action'
 import {
   conversationInteractionModeSchema,
   conversationModelOptionsSchema,
@@ -54,6 +56,8 @@ export const CONVERSATION_RUNTIME_METHODS: ReadonlySet<string> = new Set([
   'runtime.conversationModels',
   'runtime.conversationTaskScope',
   'runtime.conversationCreate',
+  'runtime.conversationWorkTaskDraftStart',
+  'runtime.conversationWorkTaskDraftRead',
   'runtime.conversationList',
   'runtime.conversationSearch',
   'runtime.conversationCheckpointDiff',
@@ -97,7 +101,7 @@ export const runtimeBodies = {
   'runtime.conversationDrivers': taskConversation,
   'runtime.conversationDescribeDriver': taskConversation.extend({ instanceId: z.string().min(1).max(64).regex(/^[\w.-]+$/) }),
   'runtime.conversationCreate': taskConversation.extend({
-    title: z.string().max(500).optional(), text: z.string().max(120000),
+    title: z.string().max(500).optional(), text: z.string().max(120000), workTaskSourceText: workTaskSourceTextSchema.optional(),
     model: z.string().min(1).max(8192), instanceId: z.string().min(1).max(64),
     commandId: z.string().uuid(), messageId: z.string().uuid().optional(),
     runtimeMode: conversationRuntimeModeSchema.optional(),
@@ -107,9 +111,12 @@ export const runtimeBodies = {
     tags: z.array(z.string().trim().min(1).max(64).refine(value => !/[\p{Cc}]/u.test(value), 'Invalid thread tag.')).max(16).optional(),
     knowledgePageId: z.uuid().optional(),
     artifactMcp: openArtifactMcpGrantSchema.optional(),
+    personalPreferences: personalPreferenceSendSchema.optional(),
     ...conversationAttachmentReferenceFields,
   }),
   'runtime.conversationList': taskConversation.extend({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }),
+  'runtime.conversationWorkTaskDraftStart': workTaskDraftStartSchema,
+  'runtime.conversationWorkTaskDraftRead': workTaskDraftReadSchema,
   'runtime.conversationSearch': taskConversation.extend({
     query: z.string().trim().min(1).max(160),
     archived: z.boolean().optional(),
@@ -129,7 +136,8 @@ export const runtimeBodies = {
     afterSequence: conversationSequence,
     limit: conversationPageLimit,
   }),
-  'runtime.conversationApply': taskConversation.extend({ command: conversationThreadCommandSchema, knowledgePageId: z.uuid().optional(), artifactMcp: openArtifactMcpGrantSchema.optional() }),
+  'runtime.conversationApply': taskConversation.extend({ command: conversationThreadCommandSchema, knowledgePageId: z.uuid().optional(),
+    artifactMcp: openArtifactMcpGrantSchema.optional(), personalPreferences: personalPreferenceSendSchema.optional() }),
   'runtime.conversationThreadCommand': taskConversation.extend({ threadId: id, commandId: z.string().uuid() }),
   'runtime.conversationEventDelta': taskConversation.extend({
     threadId: id,
@@ -238,7 +246,7 @@ export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
   'runtime.workcopyCleanup',
   'runtime.knowledge',
   'runtime.conversationAttachmentStage', 'runtime.conversationAttachmentRelease',
-  'runtime.conversationCreate', 'runtime.conversationApply', 'runtime.new', 'runtime.handoffCreate', 'runtime.handoffCancel', 'runtime.prompt', 'runtime.cancel', 'runtime.end', 'runtime.resume', 'runtime.configure', 'runtime.recover', 'runtime.bind', 'runtime.permission',
+  'runtime.conversationCreate', 'runtime.conversationApply', 'runtime.conversationWorkTaskDraftStart', 'runtime.new', 'runtime.handoffCreate', 'runtime.handoffCancel', 'runtime.prompt', 'runtime.cancel', 'runtime.end', 'runtime.resume', 'runtime.configure', 'runtime.recover', 'runtime.bind', 'runtime.permission',
   'runtime.profileSave', 'runtime.profileDelete', 'runtime.historyUpdate', 'runtime.historyRetry', 'runtime.historyDelete', 'runtime.historyRegenerateTitle', 'runtime.setup', 'runtime.probe',
   'runtime.workflow.preview', 'runtime.workflow.start', 'runtime.workflow.stop', 'runtime.workflow.previewRevision', 'runtime.workflow.acceptRevision', 'runtime.workflow.cancelRevision'
 ]

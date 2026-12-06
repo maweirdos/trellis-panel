@@ -1,6 +1,7 @@
-import { Suspense, useLayoutEffect, useRef, type JSX } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '../../api'
 import { ErrorBoundary } from '../../components/ErrorBoundary'
+import { modelSettingsOwner } from '../../conversation-workbench/model-settings-navigation'
 import { useApp } from '../../store'
 import { projectRootKey } from '../navigation'
 import { getSettingsDestination } from '../settings-catalog'
@@ -19,6 +20,12 @@ export type SettingsRoutePage = 'settings' | 'models' | 'gateway'
 export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePage }): JSX.Element {
   const settingsView = useMy((state) => state.settingsView)
   const root = useApp((state) => projectRootKey(state.snapshot?.meta.root))
+  const modelSettingsReturn = useApp((state) => state.modelSettingsReturn)
+  const returnToChatFromModelSettings = useApp((state) => state.returnToChatFromModelSettings)
+  const refreshSettings = useApp((state) => state.refreshSettings)
+  const [returnBusy, setReturnBusy] = useState(false)
+  const returnPending = useRef(false)
+  const [returnFailure, setReturnFailure] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const destination = getSettingsDestination(activePage, settingsView)
   const Icon = destination.icon
@@ -59,6 +66,30 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
                     >
                       打开设置向导
                     </Button>
+                  )}
+                  {activePage === 'models' && modelSettingsReturn !== null && (
+                    <div className="settings-page-action flex flex-col items-end gap-1">
+                      <Button
+                        variant="outline"
+                        disabled={returnBusy}
+                        onClick={() => {
+                          if (returnPending.current) return
+                          returnPending.current = true
+                          setReturnBusy(true)
+                          setReturnFailure(null)
+                          refreshSettings()
+                            .then(() => returnToChatFromModelSettings(modelSettingsOwner(modelSettingsReturn.privateCodeChat), modelSettingsReturn.id))
+                            .then((returned) => {
+                              if (!returned) setReturnFailure('未能回到原会话，请从会话列表重新打开。')
+                            })
+                            .catch(() => setReturnFailure('未能核对模型配置，请稍后再试。'))
+                            .finally(() => { returnPending.current = false; setReturnBusy(false) })
+                        }}
+                      >
+                        {returnBusy ? '正在核对模型配置…' : '回到刚才那句话'}
+                      </Button>
+                      {returnFailure && <p role="alert" className="text-my-xs text-my-danger-text">{returnFailure}</p>}
+                    </div>
                   )}
                 </header>
                 <Suspense fallback={<PageLoading />}>

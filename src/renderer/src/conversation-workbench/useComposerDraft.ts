@@ -107,28 +107,39 @@ function notify(key: string): void {
 }
 
 function persistDraft(key: string, serialized: string | null): boolean {
+  let storage: Storage
+  let isNew: boolean
   try {
-    const storage = window.localStorage
+    storage = window.localStorage
     if (serialized === null) {
       storage.removeItem(key)
       return true
     }
-    const needsSlot = storage.getItem(key) === null
+    isNew = storage.getItem(key) === null
     storage.setItem(key, serialized)
-    if (!needsSlot) return true
-    const storedKeys = Object.keys(storage).filter((entry) => entry.startsWith(storagePrefix))
-    let excess = storedKeys.length - maxStoredDrafts
-    for (const candidate of storedKeys) {
-      if (excess <= 0) break
-      if (candidate === key || listeners.has(candidate)) continue
+  } catch { return false }
+  if (!isNew) return true
+  // The new draft is already saved. Cleanup cannot change that result.
+  let storedKeys: string[]
+  try {
+    if (storage.length <= maxStoredDrafts) return true
+    storedKeys = Object.keys(storage).filter((entry) => entry.startsWith(storagePrefix))
+  } catch { return true }
+  let excess = storedKeys.length - maxStoredDrafts
+  for (const candidate of storedKeys) {
+    if (excess <= 0) break
+    if (candidate === key || listeners.has(candidate) || entries.get(candidate)?.inMemory) continue
+    try {
       const draft = readStoredDraft(storage.getItem(candidate))
       if (hasComposerDraftContent(draft) || draft.workTask || draft.codeTask || draft.stash || draft.state.phase !== 'idle') continue
       storage.removeItem(candidate)
       entries.delete(candidate)
       excess--
+    } catch {
+      // Keep the untouched candidate counted; a later save can try again.
     }
-    return true
-  } catch { return false }
+  }
+  return true
 }
 
 function reconcileStoredDraft(key: string, serialized: string | null): void {
@@ -161,9 +172,13 @@ export function updateComposerDraft(key: string, update: (current: ComposerDraft
   const serialized = hasComposerDraftContent(persistedDraft) || persistedDraft.workTask || persistedDraft.codeTask || persistedDraft.draftId || persistedDraft.model || persistedDraft.stash || persistedDraft.state.phase !== 'idle'
     ? JSON.stringify(persistedDraft)
     : null
-  if (serialized === null && draft.state.phase === 'idle') entries.delete(key)
-  else entries.set(key, { serialized, draft })
-  if (!persistDraft(key, serialized)) entries.set(key, { serialized, draft, inMemory: true })
+  const cleared = serialized === null && draft.state.phase === 'idle'
+  if (persistDraft(key, serialized)) {
+    if (cleared) entries.delete(key)
+    else entries.set(key, { serialized, draft })
+  } else {
+    entries.set(key, { serialized, draft, inMemory: true })
+  }
   notify(key)
   return draft
 }
@@ -178,16 +193,25 @@ function onStorage(event: StorageEvent): void {
 
 if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
 
+function subscribeToDraft(key: string, listener: () => void): () => void {
+  const group = listeners.get(key) ?? new Set()
+  group.add(listener)
+  listeners.set(key, group)
+  return () => {
+    group.delete(listener)
+    if (!group.size) listeners.delete(key)
+  }
+}
+
 export function useComposerDraft(key: string): ComposerDraft {
-  const subscribe = useCallback((listener: () => void) => {
-    const group = listeners.get(key) ?? new Set()
-    group.add(listener)
-    listeners.set(key, group)
-    return () => {
-      group.delete(listener)
-      if (!group.size) listeners.delete(key)
-    }
-  }, [key])
+  const subscribe = useCallback((listener: () => void) => subscribeToDraft(key, listener), [key])
   const read = useCallback(() => readComposerDraft(key), [key])
   return useSyncExternalStore(subscribe, read, () => emptyDraft)
+}
+
+/** Tracks whether the current draft could not be persisted and only lives in this window. */
+export function useComposerDraftInMemory(key: string): boolean {
+  const subscribe = useCallback((listener: () => void) => subscribeToDraft(key, listener), [key])
+  const read = useCallback(() => entries.get(key)?.inMemory === true, [key])
+  return useSyncExternalStore(subscribe, read, () => false)
 }

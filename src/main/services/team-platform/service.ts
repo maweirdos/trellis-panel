@@ -5,12 +5,12 @@ import { z } from 'zod'
 import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot } from '../../../shared/crux-remote'
 import { assertCruxSpaceMutation } from '../../../shared/crux-domain/commands'
 import { desktopAuthoredPublicationSchema, desktopConnectionIdSchema, desktopDocumentInputSchema, desktopFeedbackInputSchema, desktopFeedbackListSchema, desktopListInputSchema, desktopPairingInputSchema, desktopPublicationBaseSchema, desktopVersionsInputSchema, type DesktopAuthoredPublicationInput, type DesktopFeedbackInput, type DesktopMaterialPublicationInput, type DesktopTeamApi, type DesktopTeamConnection, type DesktopTeamConnectionContext, type DesktopTeamDocument, type DesktopTeamEventSync, type DesktopTeamOutbox, type DesktopTeamOutboxPage, type DesktopTeamPairing, type DesktopTeamSnapshot } from '../../../shared/team-desktop'
-import { desktopTeamAccountIdSchema, desktopTeamAuthOptionsSchema, desktopTeamConnectWorkspaceSchema, desktopTeamCreateInvitationSchema, desktopTeamCreatedInvitationSchema, desktopTeamCreatedOrganizationSchema, desktopTeamCreatedWorkspaceSchema, desktopTeamCreateOrganizationSchema, desktopTeamCreateWorkspaceSchema, desktopTeamInvitationAcceptSchema, desktopTeamInvitationSchema, desktopTeamLoginSchema, desktopTeamPageOptionsSchema, desktopTeamRegisterSchema, type DesktopTeamAccount, type DesktopTeamAuthOptions, type DesktopTeamConnectWorkspaceInput, type DesktopTeamCreateInvitationInput, type DesktopTeamCreatedInvitation, type DesktopTeamCreatedOrganization, type DesktopTeamCreatedWorkspace, type DesktopTeamCreateOrganizationInput, type DesktopTeamCreateWorkspaceInput, type DesktopTeamInvitationAcceptInput, type DesktopTeamInvitationInput, type DesktopTeamLoginInput, type DesktopTeamPageOptions, type DesktopTeamRegisterInput } from '../../../shared/team-desktop-account'
+import { desktopTeamAccountIdSchema, desktopTeamAuthOptionsSchema, desktopTeamConnectWorkspaceSchema, desktopTeamCreateInvitationSchema, desktopTeamCreatedInvitationSchema, desktopTeamCreatedOrganizationSchema, desktopTeamCreatedWorkspaceSchema, desktopTeamCreateOrganizationSchema, desktopTeamCreateWorkspaceSchema, desktopTeamInvitationAcceptSchema, desktopTeamInvitationListSchema, desktopTeamInvitationRevokeSchema, desktopTeamInvitationSchema, desktopTeamLoginSchema, desktopTeamPageOptionsSchema, desktopTeamRegisterSchema, type DesktopTeamAccount, type DesktopTeamAuthOptions, type DesktopTeamConnectWorkspaceInput, type DesktopTeamCreateInvitationInput, type DesktopTeamCreatedInvitation, type DesktopTeamCreatedOrganization, type DesktopTeamCreatedWorkspace, type DesktopTeamCreateOrganizationInput, type DesktopTeamCreateWorkspaceInput, type DesktopTeamInvitationAcceptInput, type DesktopTeamInvitationInput, type DesktopTeamInvitationListInput, type DesktopTeamInvitationRevokeInput, type DesktopTeamLoginInput, type DesktopTeamPageOptions, type DesktopTeamRegisterInput } from '../../../shared/team-desktop-account'
 import { TEAM_MAX_DOCUMENT_BYTES, TEAM_MAX_REQUEST_BYTES, createTeamProjectSchema, createTeamSchema, deviceApproveInputSchema, deviceEnrollmentInputSchema, publicationInputSchema, teamCommandIdSchema, teamCommandReplySchema, teamDeviceApprovalSchema, teamDeviceEnrollmentSchema, teamDeviceSchema, teamEventPageSchema, teamFeedbackInputSchema, teamFeedbackSchema, teamIdSchema, teamMaterialVersionSchema, teamPageSchema, teamProjectSchema, teamPublishedDocumentSchema, teamSessionSchema, teamTeamSchema, type TeamCommandReply, type TeamMaterialVersion, type TeamPage, type TeamFeedback, type TeamProject, type TeamSession, type TeamTeam } from '../../../shared/team-platform'
 import { JIRA_OAUTH_CALLBACK_PATH } from '../../../shared/integrations'
 import { jiraOAuthRelaySchema, jiraOAuthRelayCreateSchema, type JiraOAuthRelay, type JiraOAuthRelayCreate } from '../../../shared/jira-auth'
 import { teamAuthOptionsSchema, teamLocalAuthReplySchema, teamLocalLoginSchema, teamLocalRegisterSchema } from '../../../shared/team-auth'
-import { teamInvitationAcceptSchema, teamInvitationCreateSchema, teamInvitationInspectSchema, teamInvitationSchema, teamInvitationTokenSchema, type TeamInvitation } from '../../../shared/team-invitations'
+import { teamInvitationAcceptSchema, teamInvitationCreateSchema, teamInvitationInspectSchema, teamInvitationRevokeSchema, teamInvitationSchema, teamInvitationTokenSchema, type TeamInvitation } from '../../../shared/team-invitations'
 import { protectSecret, revealSecret } from '../integrations/credentials'
 import { proxiedFetch } from '../proxy'
 import { DesktopTeamStore } from './store-client'
@@ -29,8 +29,9 @@ import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../../shared/team-task-development'
 import { desktopExecutionScopeSchema, desktopExecutionCommandSchema, desktopExecutionHistorySchema, desktopExecutionIntentSchema, desktopExecutionPendingInputSchema, desktopExecutionPendingPageSchema, teamTaskIdentity } from '../../../shared/team-task-execution'
 import { executionInputCommandSchema, executionInputSelectionIdSchema, executionInputResourceViewSchema, type ExecutionInputView } from '../../../shared/team-execution-input'
-import { TaskExecutionTransport } from './task-execution-transport'
+import { TaskExecutionTransport, type TeamRuleDeliveryReply } from './task-execution-transport'
 import { executionArtifactRefSchema } from '../../../shared/team-execution-artifacts'
+import { teamRuleDeliveryReviewCommandSchema, type TeamRuleDeliveryReviewCommand } from '../../../shared/team-rule-delivery-history'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const lockedCodes = new Set(['UNAUTHENTICATED', 'UNAUTHORIZED', 'FORBIDDEN', 'DEVICE_REVOKED', 'ACCOUNT_DISABLED', 'AUTHENTICATION_REQUIRED', 'CREDENTIAL_UNAVAILABLE', 'BINDING_CHANGED'])
@@ -180,6 +181,21 @@ export class DesktopTeamService implements DesktopTeamApi {
       } })
       return receipt
     })
+  }
+  async ruleDeliveryHistory(raw: z.infer<typeof desktopExecutionHistorySchema>): ReturnType<TaskExecutionTransport['ruleDeliveryHistory']> {
+    const input = desktopExecutionHistorySchema.parse(raw)
+    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.ruleDeliveryHistory(input.executionId))
+  }
+  async ruleDeliveryReview(raw: { connectionId: string; task: z.infer<typeof desktopExecutionScopeSchema>['task']; command: TeamRuleDeliveryReviewCommand }): Promise<TeamRuleDeliveryReply> {
+    const input = desktopExecutionScopeSchema.extend({ command: teamRuleDeliveryReviewCommandSchema }).strict().parse(raw)
+    if (teamTaskIdentity(input.task) !== teamTaskIdentity(input.command.task)) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', '规则验收与原任务不一致')
+    return this.serial<TeamRuleDeliveryReply>(`rule-review:${input.command.commandId}`, () => this.withExecution({ connectionId: input.connectionId, task: input.task }, async transport => {
+      const command = input.command
+      const receipt = await transport.ruleDeliveryReceipt(command.executionId, command.commandId)
+      if (receipt?.action === 'review') return { status: 'duplicate', commandId: command.commandId, result: receipt }
+      if (receipt) throw new DesktopTeamError('COMMAND_CONFLICT', '此命令编号属于另一项原操作。')
+      return transport.ruleDeliveryReview(command)
+    }))
   }
   /** Main-only content transport; the original device and selection are checked around every request. */
   async withContentTransport<T>(raw: NativeContentPin, assertCurrent: () => Promise<void>, action: (request: TeamContentRequest) => Promise<T>): Promise<T> {
@@ -392,6 +408,7 @@ export class DesktopTeamService implements DesktopTeamApi {
       accountId,
       origin,
       person: reply.value.session.person,
+      localUsername: body.username.trim().toLowerCase(),
       state: 'active',
       revision,
       createdAt: existing?.createdAt ?? now,
@@ -531,23 +548,31 @@ export class DesktopTeamService implements DesktopTeamApi {
         if (envelope.commandId !== input.commandId || envelope.accountId !== account.accountId || envelope.origin !== account.origin || canonicalTeamJson(envelope.input) !== canonicalTeamJson(input)) throw new Error('Invitation intent tuple changed')
       } catch { throw new DesktopTeamError('CREDENTIAL_UNAVAILABLE', '原邀请密钥无法由系统凭据库解密；不会生成第二条邀请') }
       workspace = workspace ?? await this.workspaceForAccount(account, input.workspaceId)
+      const sortedOrgRoles = [...input.organizationRoles].sort()
+      const sortedProjectRoles = [...input.projectRoles].sort()
+      const recipient = input.recipientUsername
+        ? { kind: 'local' as const, username: input.recipientUsername }
+        : { kind: 'link' as const }
       const body = teamInvitationCreateSchema.parse({
         commandId: input.commandId,
         teamId: workspace.teamId,
         projectId: workspace.projectId,
         ...(input.spaceId ? { spaceId: input.spaceId } : {}),
-        teamRoles: input.organizationRoles,
-        projectRoles: input.projectRoles,
-        recipient: { kind: 'local', username: input.recipientUsername },
+        teamRoles: sortedOrgRoles,
+        projectRoles: sortedProjectRoles,
+        recipient,
         token: envelope.token,
         expiresInMs: input.expiresInMs
       })
       const result = await this.accountRequest(account, '/api/invitations', teamCommandReplySchema(teamInvitationSchema), body, true)
       const invitation = result.result
       const sameSpace = invitation.space?.id === (input.spaceId ?? undefined)
-      const sameOrganizationRoles = canonicalTeamJson(invitation.teamRoles) === canonicalTeamJson(input.organizationRoles)
-      const sameProjectRoles = canonicalTeamJson(invitation.projectRoles) === canonicalTeamJson(input.projectRoles)
-      if (result.commandId !== input.commandId || invitation.teamId !== workspace.teamId || invitation.projectId !== workspace.projectId || invitation.status !== 'pending' || invitation.recipient.kind !== 'local' || invitation.recipient.username !== input.recipientUsername || !sameSpace || !sameOrganizationRoles || !sameProjectRoles) throw new DesktopTeamError('RECEIPT_MISMATCH', '邀请创建回执不属于原账号、角色、工作区或接收方', true)
+      const sameOrganizationRoles = canonicalTeamJson([...invitation.teamRoles].sort()) === canonicalTeamJson(sortedOrgRoles)
+      const sameProjectRoles = canonicalTeamJson([...invitation.projectRoles].sort()) === canonicalTeamJson(sortedProjectRoles)
+      const sameRecipient = input.recipientUsername
+        ? (invitation.recipient.kind === 'local' && invitation.recipient.username === input.recipientUsername)
+        : invitation.recipient.kind === 'link'
+      if (result.commandId !== input.commandId || invitation.teamId !== workspace.teamId || invitation.projectId !== workspace.projectId || invitation.status !== 'pending' || !sameRecipient || !sameSpace || !sameOrganizationRoles || !sameProjectRoles) throw new DesktopTeamError('RECEIPT_MISMATCH', '邀请创建回执不属于原账号、角色、工作区或接收方', true)
       try { intent = invitationIntentRecordSchema.parse(await this.store.call({ op: 'complete-invitation-intent', input: { commandId: input.commandId, receipt: invitation } })) }
       catch { throw new DesktopTeamError('ACKNOWLEDGEMENT_UNKNOWN', '邀请已由服务端提交，但本地加密意图确认丢失；请使用同一命令重试核对', true) }
       if (!intent.receipt || intent.receipt.invitationId !== invitation.invitationId) throw new DesktopTeamError('RECEIPT_MISMATCH', '本地邀请意图没有保存原提交回执', true)
@@ -555,6 +580,25 @@ export class DesktopTeamService implements DesktopTeamApi {
       url.searchParams.set('invitation', invitation.invitationId)
       url.hash = new URLSearchParams({ token: envelope.token }).toString()
       return desktopTeamCreatedInvitationSchema.parse({ invitation, url: url.href })
+    })
+  }
+  async invitations(raw: DesktopTeamInvitationListInput): Promise<TeamPage<TeamInvitation>> {
+    return this.tracked(async () => {
+      const input = desktopTeamInvitationListSchema.parse(raw), account = await this.account(input.accountId, true)
+      const query = new URLSearchParams({ teamId: input.organizationId, limit: String(input.limit) })
+      if (input.cursor) query.set('cursor', input.cursor)
+      return this.accountRequest(account, `/api/invitations?${query}`, teamPageSchema(teamInvitationSchema), undefined, false)
+    })
+  }
+  async revokeInvitation(raw: DesktopTeamInvitationRevokeInput): Promise<TeamCommandReply<TeamInvitation>> {
+    return this.tracked(async () => {
+      const input = desktopTeamInvitationRevokeSchema.parse(raw), account = await this.account(input.accountId, true)
+      const body = teamInvitationRevokeSchema.parse({ commandId: input.commandId })
+      const result = await this.accountRequest(account, `/api/invitations/${encodeURIComponent(input.invitationId)}/revoke`, teamCommandReplySchema(teamInvitationSchema), body, true)
+      if (result.commandId !== input.commandId || result.result.invitationId !== input.invitationId || result.result.status !== 'revoked') {
+        throw new DesktopTeamError('RECEIPT_MISMATCH', '撤销邀请回执不属于原命令或目标邀请', true)
+      }
+      return result
     })
   }
   private invitationLink(account: AccountRecord, raw: string): { invitationId: string; token: string } {

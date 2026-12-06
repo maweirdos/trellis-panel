@@ -21,6 +21,9 @@ function command(text: string): Command {
   if (!body) throw new IntegrationError('任务内容为空', 'invalid')
   return { kind: 'create', text: body, run }
 }
+const OWNER_READONLY_QUERY_RE = /^(?:查看|查一下|帮我看看|总结|汇总|看看)?(?:今日摘要|今天卡点|卡点|待拍板|托管进度|任务进度|工作进度)/u
+const OWNER_PREFLIGHT_RE = /^(?:预做|帮我预做|隔离预做|在副本里改|帮我在副本(?:里)?改)[:：\s]+(.+)$/su
+
 export function allowed(assistant: DingAssistant, message: DingMessage): boolean {
   return assistant.policy.allowedSenders.includes(message.senderStaffId) && (message.conversationType === '1' ? assistant.policy.allowDirect : assistant.policy.allowedGroups.includes(message.conversationId))
 }
@@ -49,6 +52,11 @@ export function createDingTalkInbox(ports: DingTalkPorts, remote: DingTalkRest) 
     const frame = z.object({ data: z.string().max(128 * 1024) }).parse(raw)
     const message = dingMessageSchema.parse(JSON.parse(frame.data))
     const state = repository.read(), app = state.apps.find(item => item.id === appId && item.revision === appRevision && item.state === 'credentials-verified')
+    if (message.senderIsBot || message.senderStaffId === message.robotCode) {
+      const targetAssistantId = state.assistants.find(item => item.appId === appId && item.appRevision === appRevision && item.enabled)?.id ?? appId
+      ports.botGateway?.recordBotLoopDrop?.('dingtalk', targetAssistantId)
+      return false
+    }
     if (!app || message.chatbotCorpId !== app.corpId || message.senderCorpId !== app.corpId || message.robotCode !== app.robotCode) return false
     // The message identity is case-sensitive. Frame delivery IDs and session
     // webhooks may change on redelivery and are deliberately not the dedup key.
@@ -61,6 +69,95 @@ export function createDingTalkInbox(ports: DingTalkPorts, remote: DingTalkRest) 
     if (!assistant) return false
     ports.workspace.assertWorkspace(assistant.workspace)
     const admitted = accepted.length === 1
+
+    if (ports.botGateway && admitted && message.conversationType === '2' && !message.text.content.trim().startsWith('/')) {
+      const intake = ports.botGateway.intakeGroupBurst({
+        channel: 'dingtalk',
+        connectionId: assistant.id,
+        connectionKind: 'dingtalk_assistant',
+        chatId: message.conversationId,
+        threadKey: message.conversationId,
+        messageId: message.msgId,
+        senderId: message.senderStaffId,
+        senderIsBot: message.senderIsBot,
+        botOwnId: message.robotCode,
+        isGroup: true,
+        isMentionedBot: true,
+        text: message.text.content,
+        atMs: message.createAt,
+        onFlush: (burst) => {
+          if (closed) return
+          if (burst.blockedPii) {
+            if (burst.blockNotice && message.sessionWebhook && message.sessionWebhookExpiredTime && message.sessionWebhookExpiredTime > Date.now()) {
+              void remote.reply(app, message.sessionWebhook, burst.blockNotice).catch(() => {})
+            }
+            return
+          }
+          const enqueuedText = `/task create ${burst.fencedPrompt}`
+          const mergedMsg: DingMessage = { ...message, msgId: burst.primaryMessageId, text: { content: enqueuedText } }
+          const mergedDigest = digest({ id: mergedMsg.msgId, appId, corpId: mergedMsg.chatbotCorpId, sender: mergedMsg.senderStaffId, group: mergedMsg.conversationId, kind: mergedMsg.conversationType, text: enqueuedText, createAt: mergedMsg.createAt })
+          repository.change(next => {
+            if (next.inbox.length >= 10000) return
+            if (next.inbox.some(item => item.appId === appId && (item.originalMessageId === mergedMsg.msgId || item.commandId === burst.commandId))) return
+            next.inbox.push({
+              id: randomUUID(), assistantId: assistant.id, assistantRevision: assistant.revision, appId, appRevision,
+              originalMessageId: mergedMsg.msgId, senderStaffId: mergedMsg.senderStaffId, conversationId: mergedMsg.conversationId, receivedAt: Date.now(),
+              state: 'received', taskRef: null, taskDir: null, execution: null, commandId: burst.commandId,
+              taskOperationId: null, message: mergedMsg, digest: mergedDigest, deadline: Date.now() + assistant.policy.maxTurnMinutes * 60000,
+              workspace: assistant.workspace, policy: { ...assistant.policy, execution: 'tasks-only', allowTaskUpdates: false },
+              reply: assistant.policy.replyEnabled ? 'pending' : 'disabled',
+              detail: '群聊突发消息已防抖合并并隔离封装，等待本机只读梳理建单',
+            })
+            const current = next.assistants.find(item => item.id === assistant.id)
+            if (current) current.lastMessageAt = Date.now()
+          })
+          ports.changed?.()
+        },
+      })
+      if ((intake.reason === 'mute_updated' || !intake.accepted) && intake.replyNotice && message.sessionWebhook && message.sessionWebhookExpiredTime && message.sessionWebhookExpiredTime > Date.now()) {
+        void remote.reply(app, message.sessionWebhook, intake.replyNotice).catch(() => {})
+      }
+      return true
+    }
+
+    if (ports.botGateway && message.conversationType === '1' && OWNER_PREFLIGHT_RE.test(message.text.content.trim()) && ports.botGateway.handleOwnerDmWithPreflight) {
+      const isVerifiedOwnerBinding = admitted && state.accounts.some(acc =>
+        acc.appId === appId && acc.appRevision === appRevision && acc.staffId === message.senderStaffId && acc.state === 'linked',
+      )
+      void ports.botGateway.handleOwnerDmWithPreflight({
+        channel: 'dingtalk',
+        connectionId: assistant.id,
+        senderId: message.senderStaffId,
+        isVerifiedOwnerBinding,
+        queryText: message.text.content,
+        messageId: message.msgId,
+      }).then((dmResult) => {
+        if (message.sessionWebhook && message.sessionWebhookExpiredTime && message.sessionWebhookExpiredTime > Date.now()) {
+          return remote.reply(app, message.sessionWebhook, dmResult.replyText).catch(() => {})
+        }
+        return undefined
+      }).catch(() => {})
+      return true
+    }
+
+    if (ports.botGateway && message.conversationType === '1' && OWNER_READONLY_QUERY_RE.test(message.text.content.trim())) {
+      const isVerifiedOwnerBinding = admitted && state.accounts.some(acc =>
+        acc.appId === appId && acc.appRevision === appRevision && acc.staffId === message.senderStaffId && acc.state === 'linked',
+      )
+      const dmResult = ports.botGateway.handleOwnerDm({
+        channel: 'dingtalk',
+        connectionId: assistant.id,
+        senderId: message.senderStaffId,
+        isVerifiedOwnerBinding,
+        queryText: message.text.content,
+        messageId: message.msgId,
+      })
+      if (message.sessionWebhook && message.sessionWebhookExpiredTime && message.sessionWebhookExpiredTime > Date.now()) {
+        void remote.reply(app, message.sessionWebhook, dmResult.replyText).catch(() => {})
+      }
+      return true
+    }
+
     repository.change(next => {
       if (next.inbox.length >= 10000) throw new IntegrationError('消息去重账本已满，停止 ACK；请处理容量，不能清空后重复执行', 'io')
       const currentApp = next.apps.find(item => item.id === appId && item.revision === appRevision)

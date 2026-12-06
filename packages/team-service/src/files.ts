@@ -13,17 +13,25 @@ export function writeExclusiveFile(path: string, data: string | Buffer): void {
       closeSync(descriptor)
     }
   } catch (error) {
-    rmSync(path, { force: true })
+    try { rmSync(path, { force: true }) } catch { /* preserve original write/flush error */ }
     throw error
   }
 }
 
 export function withStagedFile(path: string, data: string | Buffer, publish: () => void): void {
   writeExclusiveFile(path, data)
+  let failed = false
   try {
     publish()
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    rmSync(path, { force: true })
+    if (failed) {
+      try { rmSync(path, { force: true }) } catch { /* preserve publish error */ }
+    } else {
+      rmSync(path, { force: true })
+    }
   }
 }
 

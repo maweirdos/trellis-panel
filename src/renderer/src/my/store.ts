@@ -1,6 +1,7 @@
 // 应用级外壳状态。路由唯一事实是主 store 的 useApp.page，这里只管
 // 视图偏好（布局/分组/排序/筛选）、弹层（peek/命令面板/新建）与数据镜像。
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
+import { nextQuickToggleTheme, normalizeResolvedThemeMode } from '@shared/theme'
 import { api } from '../api'
 import { rememberVisit } from './personal-history'
 import { useApp, type Page } from '../store'
@@ -193,13 +194,13 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
     }
   },
 
-  theme: useApp.getState().settings?.theme === 'light' ? 'light' : 'dark',
+  theme: normalizeResolvedThemeMode(useApp.getState().settings?.theme, 'dark'),
   setTheme: (t) => {
     set({ theme: t })
     if (api) void useApp.getState().saveSettings({ theme: t })
   },
   toggleTheme: () => {
-    const next = get().theme === 'dark' ? 'light' : 'dark'
+    const next = nextQuickToggleTheme(get().theme)
     get().setTheme(next)
   },
 

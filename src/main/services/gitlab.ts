@@ -194,6 +194,10 @@ interface GlMr {
   web_url: string
   source_branch: string
   target_branch: string
+  updated_at?: string
+  merge_status?: string
+  head_pipeline?: GlPipeline | null
+  pipeline?: GlPipeline | null
 }
 
 interface GlPipeline {
@@ -256,4 +260,91 @@ export async function gitlabCreateMr(
 
 export function clearGitlabStatusCache(): void {
   statusCache.clear()
+}
+
+export interface GitlabWatchInspection {
+  readonly ok: boolean
+  readonly error?: string
+  readonly mr: (GitLabMrInfo & { updatedAt?: string; mergeStatus?: string }) | null
+  readonly pipeline: GitLabPipelineInfo | null
+}
+
+/** 轻量无缓存只读探测：供 Bot 零 Token 盯梢按需查询流水线/MR 最新状态 */
+export async function gitlabInspectWatchTarget(cfg: GitLabConfig, targetRef: string): Promise<GitlabWatchInspection> {
+  if (!cfg.enabled || !cfg.baseUrl || !cfg.project) {
+    return { ok: false, error: 'GitLab 未启用或配置不完整', mr: null, pipeline: null }
+  }
+  const ref = targetRef.trim()
+  if (!ref) {
+    return { ok: false, error: '盯梢目标为空', mr: null, pipeline: null }
+  }
+  const proj = await getProject(cfg)
+  if (!proj) {
+    return { ok: false, error: '未找到 GitLab 项目', mr: null, pipeline: null }
+  }
+  const encId = String(proj.id)
+
+  const pipelineMatch = /(?:pipelines\/|^pipeline[:#\s]+)([0-9]+)/i.exec(ref)
+  if (pipelineMatch?.[1]) {
+    const pRes = await glGet<GlPipeline>(cfg, `/projects/${encId}/pipelines/${pipelineMatch[1]}`)
+    if (!pRes.ok) return { ok: false, error: pRes.error, mr: null, pipeline: null }
+    const p = pRes.data
+    return {
+      ok: true,
+      mr: null,
+      pipeline: p ? { id: p.id, status: p.status, ref: p.ref, webUrl: p.web_url } : null,
+    }
+  }
+
+  const mrMatch = /(?:merge_requests\/|^(?:MR|PR)\s*[!#]?|^!|^#)([0-9]+)$/i.exec(ref)
+  if (mrMatch?.[1]) {
+    const mrRes = await glGet<GlMr>(cfg, `/projects/${encId}/merge_requests/${mrMatch[1]}`)
+    if (!mrRes.ok || !mrRes.data) {
+      return { ok: false, error: mrRes.error ?? '未找到对应 MR', mr: null, pipeline: null }
+    }
+    const m = mrRes.data
+    let p = m.head_pipeline ?? m.pipeline ?? null
+    if (!p && m.source_branch) {
+      const pipeRes = await glGet<GlPipeline[]>(cfg, `/projects/${encId}/pipelines?ref=${encodeURIComponent(m.source_branch)}&per_page=1`)
+      p = pipeRes.data?.[0] ?? null
+    }
+    return {
+      ok: true,
+      mr: {
+        iid: m.iid,
+        title: m.title,
+        state: m.state,
+        webUrl: m.web_url,
+        sourceBranch: m.source_branch,
+        targetBranch: m.target_branch,
+        ...(m.updated_at ? { updatedAt: m.updated_at } : {}),
+        ...(m.merge_status ? { mergeStatus: m.merge_status } : {}),
+      },
+      pipeline: p ? { id: p.id, status: p.status, ref: p.ref, webUrl: p.web_url } : null,
+    }
+  }
+
+  const [mrRes, pipeRes] = await Promise.all([
+    glGet<GlMr[]>(cfg, `/projects/${encId}/merge_requests?source_branch=${encodeURIComponent(ref)}&per_page=1`),
+    glGet<GlPipeline[]>(cfg, `/projects/${encId}/pipelines?ref=${encodeURIComponent(ref)}&per_page=1`),
+  ])
+  if (!mrRes.ok && !pipeRes.ok) {
+    return { ok: false, error: pipeRes.error ?? mrRes.error, mr: null, pipeline: null }
+  }
+  const m = mrRes.data?.[0]
+  const p = pipeRes.data?.[0] ?? m?.head_pipeline ?? m?.pipeline ?? null
+  return {
+    ok: true,
+    mr: m ? {
+      iid: m.iid,
+      title: m.title,
+      state: m.state,
+      webUrl: m.web_url,
+      sourceBranch: m.source_branch,
+      targetBranch: m.target_branch,
+      ...(m.updated_at ? { updatedAt: m.updated_at } : {}),
+      ...(m.merge_status ? { mergeStatus: m.merge_status } : {}),
+    } : null,
+    pipeline: p ? { id: p.id, status: p.status, ref: p.ref, webUrl: p.web_url } : null,
+  }
 }

@@ -9,6 +9,7 @@ import type {
   DesktopAccountGroup,
   DesktopAccountSession,
   DesktopConnectedAccountSnapshot,
+  DesktopManagedInvitation,
   DesktopMemberInvitationInput,
   DesktopMemberInvitationResult,
   DesktopScopeInvitation,
@@ -38,6 +39,8 @@ export interface DesktopAccountAdapter {
   acceptInvitation(session: DesktopAccountSession, commandId: string, invitation: DesktopScopeInvitation): Promise<DesktopScopeSnapshot>
   ensureDeviceConnection(input: { session: DesktopAccountSession; organizationId: string; workspaceId: string; currentConnectionId: string | null }): Promise<{ connectionId: string }>
   createMemberInvitation(input: DesktopMemberInvitationInput & { commandId: string }): Promise<DesktopMemberInvitationResult>
+  listMemberInvitations?(accountId: string, organizationId: string): Promise<DesktopManagedInvitation[]>
+  revokeMemberInvitation?(input: { accountId: string; commandId: string; invitationId: string }): Promise<void>
   disconnect(connectionId: string): Promise<void>
   retryPending(commandId: string): Promise<void>
   discardPending(commandId: string): Promise<void>
@@ -80,6 +83,8 @@ function sessionOf(account: DesktopTeamAccount): DesktopAccountSession {
   const provider = providerOf(account.person.provider)
   return {
     accountId: account.accountId,
+    userId: account.person.userId,
+    localUsername: account.localUsername ?? null,
     displayName: account.person.displayName,
     provider: provider === 'unknown' ? 'local' : provider,
     origin: account.origin
@@ -173,6 +178,8 @@ function invitationSummary(invitation: TeamInvitation, url: string): DesktopScop
     workspaceId: invitation.projectId,
     workspaceName: invitation.projectName,
     space: invitation.space ? { id: invitation.space.id, name: invitation.space.name } : null,
+    recipientKind: invitation.recipient.kind,
+    recipientUsername: invitation.recipient.kind === 'local' ? invitation.recipient.username : null,
     organizationRoles: [...invitation.teamRoles],
     workspaceRoles: [...invitation.projectRoles],
     status: invitation.status,
@@ -234,6 +241,8 @@ export const desktopAccountAdapter: DesktopAccountAdapter = {
       }))
       return {
         accountId: account.accountId,
+        userId: account.person.userId,
+        localUsername: account.localUsername ?? null,
         displayName: account.person.displayName,
         provider: providerOf(account.person.provider),
         origin: account.origin,
@@ -263,6 +272,7 @@ export const desktopAccountAdapter: DesktopAccountAdapter = {
       } else {
         groups.push({
           accountId,
+          userId: context?.person.userId ?? connection.ownerId ?? undefined,
           displayName: context?.person.displayName ?? '历史设备连接',
           provider: providerOf(context?.person.provider),
           origin: connection.origin,
@@ -363,20 +373,60 @@ export const desktopAccountAdapter: DesktopAccountAdapter = {
   },
 
   async createMemberInvitation(input) {
+    const recipientUsername = input.username?.trim().toLowerCase() || undefined
     const created = replyValue(await requireBridge().createInvitation({
       accountId: input.accountId,
       commandId: input.commandId,
       workspaceId: input.workspaceId,
       ...(input.spaceId ? { spaceId: input.spaceId } : {}),
-      recipientUsername: input.username,
+      ...(recipientUsername ? { recipientUsername } : {}),
       organizationRoles: input.organizationRoles,
       projectRoles: input.workspaceRoles,
-      expiresInMs: 24 * 60 * 60_000
+      expiresInMs: input.expiresInMs ?? (recipientUsername ? 24 * 60 * 60_000 : 7 * 24 * 60 * 60_000)
     }))
-    if (!sameRoleSet(created.invitation.teamRoles, input.organizationRoles) || !sameRoleSet(created.invitation.projectRoles, input.workspaceRoles)) {
-      throw new DesktopAccountReplyError({ code: 'RECEIPT_MISMATCH', error: '邀请已返回，但组织或工作区职责与原提交不一致；不能声明创建成功。', outcomeUnknown: true })
+    const expectedKind = recipientUsername ? 'local' : 'link'
+    if (
+      created.invitation.recipient.kind !== expectedKind
+      || !sameRoleSet(created.invitation.teamRoles, input.organizationRoles)
+      || !sameRoleSet(created.invitation.projectRoles, input.workspaceRoles)
+    ) {
+      throw new DesktopAccountReplyError({ code: 'RECEIPT_MISMATCH', error: '邀请已返回，但接收方式或工作区职责与原提交不一致；不能声明创建成功。', outcomeUnknown: true })
     }
-    return { invitationId: created.invitation.invitationId, url: created.url, expiresAt: created.invitation.expiresAt }
+    return {
+      invitationId: created.invitation.invitationId,
+      url: created.url,
+      expiresAt: created.invitation.expiresAt,
+      recipientKind: expectedKind
+    }
+  },
+
+  async listMemberInvitations(accountId, organizationId) {
+    const bridge = requireBridge()
+    const items = await collectPages<TeamInvitation>((cursor) => bridge.invitations({ accountId, organizationId, cursor, limit: 100 }))
+    return items
+      .map((item): DesktopManagedInvitation => ({
+        invitationId: item.invitationId,
+        organizationId: item.teamId,
+        organizationName: item.teamName,
+        workspaceId: item.projectId,
+        space: item.space ? { id: item.space.id, name: item.space.name } : null,
+        recipientKind: item.recipient.kind,
+        recipientUsername: item.recipient.kind === 'local' ? item.recipient.username : null,
+        organizationRoles: [...item.teamRoles],
+        workspaceRoles: [...item.projectRoles],
+        status: item.status,
+        createdAt: item.createdAt,
+        expiresAt: item.expiresAt
+      }))
+      .sort((left, right) => right.createdAt - left.createdAt)
+  },
+
+  async revokeMemberInvitation(input) {
+    replyValue(await requireBridge().revokeInvitation({
+      accountId: input.accountId,
+      commandId: input.commandId,
+      invitationId: input.invitationId
+    }))
   },
 
   async disconnect(connectionId) {

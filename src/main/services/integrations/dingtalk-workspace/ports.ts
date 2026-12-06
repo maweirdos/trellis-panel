@@ -25,12 +25,73 @@ export interface DingTalkPersonalPort {
   claim(input: { nativeSubject: string; appId: string; appRevision: number; authorizationId: string }, signal: AbortSignal): Promise<{ unionId: string; staffId: string; corpId: string; displayName: string; serviceBinding: string }>
   unlink(account: DingAccount, signal: AbortSignal): Promise<void>
 }
+export interface DingTalkBotGatewayPort {
+  hasActiveBurst(input: {
+    channel: 'dingtalk'
+    connectionId: string
+    chatId: string
+    threadKey: string
+    senderId: string
+  }): boolean
+  intakeGroupBurst(input: {
+    channel: 'dingtalk'
+    connectionId: string
+    connectionKind?: 'dingtalk_assistant'
+    chatId: string
+    threadKey: string
+    messageId: string
+    senderId: string
+    senderIsBot?: boolean
+    botOwnId?: string | null
+    isGroup: boolean
+    isMentionedBot?: boolean
+    text: string
+    atMs?: number
+    onFlush: (burst: {
+      primaryMessageId: string
+      mergedText: string
+      fencedPrompt: string
+      blockedPii: boolean
+      blockNotice: string | null
+      commandId: string
+    }) => Promise<void> | void
+  }): { accepted: boolean; reason: string; replyNotice?: string }
+  handleOwnerDm(input: {
+    channel: 'dingtalk'
+    connectionId: string
+    senderId: string
+    isVerifiedOwnerBinding: boolean
+    queryText: string
+    messageId: string
+  }): { allowed: boolean; outcome: 'completed' | 'denied' | 'clarify'; replyText: string }
+  handleOwnerDmWithPreflight?(input: {
+    channel: 'dingtalk'
+    connectionId: string
+    senderId: string
+    isVerifiedOwnerBinding: boolean
+    queryText: string
+    messageId: string
+  }): Promise<{ allowed: boolean; outcome: 'completed' | 'denied' | 'clarify'; replyText: string; preflightId?: string }>
+  registerChannelConnection(status: {
+    channel: 'dingtalk'
+    connectionId: string
+    label: string
+    enabled: boolean
+    connected: boolean
+    mode: 'group_duty' | 'agent_dm' | 'owner_dm'
+    allowedGroupCount: number
+  }): void
+  unregisterConnection(channel: 'dingtalk', connectionId: string): void
+  recordBotLoopDrop?(channel: 'dingtalk', connectionId: string): void
+}
+
 export interface DingTalkPorts {
   repository: DingTalkRepository
   workspace: DingTalkWorkspacePort
   stream?: DingTalkStreamFactory
   execution?: DingTalkExecutionPort
   personal?: DingTalkPersonalPort
+  botGateway?: DingTalkBotGatewayPort
   openBrowser?(url: string): Promise<void>
   fetch?: (input: string, init: RequestInit) => Promise<Response>
   changed?(): void

@@ -9,6 +9,12 @@ import { taskInputCanonical } from './team-canonical'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)
+const recommendationReasonSchema = z.enum(['repository', 'path', 'action', 'unknown-scope', 'excluded', 'unmatched-repository', 'unmatched-path', 'unmatched-action', 'unmatched-stage'])
+const ruleRecommendationSchema = z.object({
+  packageId: z.string().min(1).max(256), versionId: z.string().min(1).max(256),
+  recommended: z.boolean(), reasons: z.array(recommendationReasonSchema).max(16),
+  matchedAction: z.string().min(1).max(120).optional(), matchedExclusion: z.string().min(1).max(120).optional()
+}).strict()
 export const taskInputScopeSchema = governanceScopeSchema.extend({ ...teamTaskMaterialScopeSchema.shape, taskId: teamTaskProgressResourceIdSchema }).strict()
 const task = { projectId: teamIdSchema, taskId: teamTaskProgressResourceIdSchema, ...teamTaskMaterialScopeSchema.shape }
 const versionSelection = z.object({ packageId: teamIdSchema, versionId: teamIdSchema }).strict()
@@ -28,7 +34,9 @@ export const taskInputReadSchema = z.object({
   legacySummary: z.object({ title: z.string().max(1000), description: z.string().max(1024 * 1024), bodyDigest: teamDigestSchema, byteLength: counter.max(1024 * 1024), workspaceRevision: counter }).strict().nullable()
 }).strict()
 export const taskInputCandidatesSchema = z.object({
-  ...governanceIdentityShape, ...task, documents: z.array(taskMaterialInputReferenceSchema).max(4), rules: z.array(governanceVersionSchema).max(64), templates: z.array(governanceVersionSchema).max(64), blockers: z.array(z.string().max(1000)).max(128)
+  ...governanceIdentityShape, ...task, documents: z.array(taskMaterialInputReferenceSchema).max(4),
+  rules: z.array(governanceVersionSchema).max(64), templates: z.array(governanceVersionSchema).max(64),
+  ruleRecommendations: z.array(ruleRecommendationSchema).max(64), blockers: z.array(z.string().max(1000)).max(128)
 }).strict()
 export const taskInputReceiptSchema = z.object({
   ...governanceIdentityShape, ...task, commandId: teamCommandIdSchema, action: z.enum(['adopt', 'withdrawDocument']),

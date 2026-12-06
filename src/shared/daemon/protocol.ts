@@ -7,7 +7,8 @@ import { integrationNativeRequests, integrationNativeResults, integrationNativeM
 import { providerCancellationRequests, providerCancellationResults } from '../provider-cancellation'
 import { workcopyOwnerSchema } from '../workcopy-use'
 import { processOwnerSchema, workspaceGrantSchema } from './identity'
-import { daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
+import { BOT_LIFECYCLE_CONTROLS, daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
+import { botRequests, botResults, BOT_MUTATING_METHODS } from '../bot-domain'
 export { processOwnerSchema, workspaceGrantSchema, type ProcessOwner, type WorkspaceGrant } from './identity'
 
 export const DAEMON_PROTOCOL_VERSION = 1 as const
@@ -72,6 +73,7 @@ export const daemonPayloads = {
   ...providerWireContracts,
   ...integrationNativeRequests,
   ...providerCancellationRequests,
+  ...botRequests,
   'daemon.status': empty,
   'daemon.preferences.get': empty,
   'daemon.preferences.set': z.object({ revision: z.number().int().positive().safe(), keepRunning: z.boolean(), startup: z.enum(['client', 'login', 'manual']) }).strict(),
@@ -105,10 +107,11 @@ export const DAEMON_CONTROL_METHODS: readonly DaemonMethod[] = [
   'runtime.cancel', 'runtime.end', 'runtime.handoffCancel', 'runtime.permission',
   'runtime.workflow.stop', 'runtime.workflow.cancelRevision',
   'jira.workspace.cancelRead', 'jira.workspace.cancel',
-  'gitlab.workspace.cancelJob', 'dingtalk.workspace.cancelExecution'
+  'gitlab.workspace.cancelJob', 'dingtalk.workspace.cancelExecution',
+  ...(BOT_LIFECYCLE_CONTROLS as readonly DaemonMethod[])
 ]
 export type DaemonPayload<M extends DaemonMethod> = z.input<(typeof daemonPayloads)[M]>
-export const MUTATING_DAEMON_METHODS: readonly DaemonMethod[] = [...NATIVE_STATE_MUTATIONS, ...RUNTIME_MUTATING_METHODS, ...PROVIDER_MUTATING_METHODS, ...integrationNativeMutations, 'daemon.preferences.set', 'daemon.startup.reconcile', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.workcopyRecovery', 'workspace.grant', 'workspace.revoke', 'jobs.enqueue', 'jobs.cancel']
+export const MUTATING_DAEMON_METHODS: readonly DaemonMethod[] = [...NATIVE_STATE_MUTATIONS, ...RUNTIME_MUTATING_METHODS, ...PROVIDER_MUTATING_METHODS, ...integrationNativeMutations, ...BOT_MUTATING_METHODS, 'daemon.preferences.set', 'daemon.startup.reconcile', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.workcopyRecovery', 'workspace.grant', 'workspace.revoke', 'jobs.enqueue', 'jobs.cancel']
 export const daemonRequestSchema = z.object({
   type: z.literal('request'), version: z.literal(DAEMON_PROTOCOL_VERSION), requestId: z.string().uuid(),
   commandId: z.string().uuid().optional(), expectedEpoch: z.string().uuid(),
@@ -128,6 +131,7 @@ export const daemonResults = {
   ...providerWireContracts,
   ...integrationNativeResults,
   ...providerCancellationResults,
+  ...botResults,
   'daemon.status': daemonStatusSchema, 'daemon.preferences.get': daemonPreferencesSchema,
   'daemon.preferences.set': daemonPreferencesSchema, 'daemon.stop': z.object({ state: z.literal('stopping') }).strict(),
   'daemon.lifecycle.admit': z.object({ admitted: z.literal(true) }).strict(),

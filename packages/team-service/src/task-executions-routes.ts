@@ -2,11 +2,12 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { teamIdSchema } from '../../../src/shared/team-platform'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
-import { teamExecutionCommandSchema, teamExecutionReadQuerySchema } from '../../../src/shared/team-task-execution'
+import { teamExecutionCommandSchema, teamExecutionReadQuerySchema, teamTaskIdentity } from '../../../src/shared/team-task-execution'
 import type { TeamAuthentication } from './auth'
 import type { TeamStore } from './store-client'
 import { TeamServiceError } from './errors'
 import { executionInputCommandSchema, executionInputReadQuerySchema, executionInputSelectionIdSchema } from '../../../src/shared/team-execution-input'
+import { teamRuleDeliveryReviewCommandSchema, teamRuleDeliverySyncCommandSchema, teamRuleDeliveryTaskQuerySchema } from '../../../src/shared/team-rule-delivery-history'
 
 const paramsSchema = z.object({ projectId: teamIdSchema, taskId: teamTaskProgressResourceIdSchema }).strict()
 const path = '/api/projects/:projectId/crux/tasks/:taskId/executions'
@@ -55,5 +56,30 @@ export async function registerTaskExecutionRoutes(api: FastifyInstance, store: T
     const { executionId, selectionId, ...params } = inputParams.extend({ selectionId: executionInputSelectionIdSchema }).strict().parse(request.params)
     const { purpose, contractVersion: _version, ...scope } = executionInputReadQuerySchema.parse(request.query)
     return { ok: true, value: await store.call('executionInputResource', { actor: auth.principal(request).actor, executionId, selectionId, task: { ...params, ...scope }, purpose }) }
+  })
+  const ruleDeliveryPath = path + '/:executionId/rule-delivery'
+  api.get(ruleDeliveryPath, async request => {
+    const { executionId, ...params } = inputParams.parse(request.params)
+    const query = z.object({ ...teamRuleDeliveryTaskQuerySchema.shape, contractVersion: z.coerce.number().pipe(z.literal(1)) }).strict().parse(request.query)
+    const { contractVersion: _version, ...taskQuery } = query
+    return { ok: true, value: await store.call('ruleDeliveryRead', { actor: auth.principal(request).actor, ...params, executionId, ...taskQuery }) }
+  })
+  api.post(ruleDeliveryPath + '/sync', async request => {
+    const { executionId, ...params } = inputParams.parse(request.params)
+    const command = teamRuleDeliverySyncCommandSchema.parse(request.body)
+    if (command.task.projectId !== params.projectId || command.task.taskId !== params.taskId
+      || !command.deliveries.every(item => item.executionId === executionId)) throw new TeamServiceError('RULE_DELIVERY_SCOPE_CONFLICT', 'Route and original sync command differ', 409)
+    return { ok: true, value: await store.call('ruleDeliverySyncCommand', { actor: auth.principal(request).actor, ...params, executionId, body: command }) }
+  })
+  api.post(ruleDeliveryPath + '/reviews', async request => {
+    const { executionId, ...params } = inputParams.parse(request.params)
+    const command = teamRuleDeliveryReviewCommandSchema.parse(request.body)
+    if (command.task.projectId !== params.projectId || command.task.taskId !== params.taskId || command.executionId !== executionId) throw new TeamServiceError('RULE_DELIVERY_SCOPE_CONFLICT', 'Route and original review command differ', 409)
+    return { ok: true, value: await store.call('ruleDeliveryReviewCommand', { actor: auth.principal(request).actor, ...params, executionId, body: command }) }
+  })
+  api.get(ruleDeliveryPath + '/commands/:commandId', async request => {
+    const { executionId, commandId, ...params } = inputParams.extend({ commandId: teamIdSchema }).strict().parse(request.params)
+    const taskQuery = teamRuleDeliveryTaskQuerySchema.parse(request.query)
+    return { ok: true, value: await store.call('ruleDeliveryReceipt', { actor: auth.principal(request).actor, ...params, executionId, commandId, ...taskQuery }) }
   })
 }

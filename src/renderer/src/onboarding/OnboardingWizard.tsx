@@ -1,5 +1,6 @@
 import { useCallback, useState, type JSX } from 'react'
-import { ArrowLeft, ArrowRight, Check, Laptop, Moon, ShieldCheck, Sun, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Laptop, Moon, ShieldCheck, Sparkles, Sun, Users } from 'lucide-react'
+import { themeLabel, type ResolvedThemeMode } from '@shared/theme'
 import { useApp } from '../store'
 import { useCrux } from '../crux/store'
 import { ConnectionPanel } from '../crux/ConnectionPanel'
@@ -47,7 +48,7 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
     setError('')
     try { await onFinish(outcome) } catch { setError('未能保存设置进度，请重试。') } finally { setFinishing(false) }
   }
-  const chooseTheme = async (theme: 'light' | 'dark'): Promise<void> => {
+  const chooseTheme = async (theme: ResolvedThemeMode): Promise<void> => {
     if (savingTheme) return
     setSavingTheme(true); setError('')
     try { await saveSettings({ theme }) } catch { setError('外观未能保存，请重试。') } finally { setSavingTheme(false) }
@@ -78,13 +79,13 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
       {step === 0 && <div className="onboarding-welcome">
         <span className="onboarding-section-label">界面语言</span><p>简体中文</p>
         <span className="onboarding-section-label">外观</span>
-        <div className="onboarding-theme-grid">{([['light', '浅色', Sun], ['dark', '深色', Moon]] as const).map(([value, label, Icon]) => <button type="button" key={value} className="onboarding-theme-choice" aria-pressed={settings?.theme === value} disabled={savingTheme} onClick={() => void chooseTheme(value)}><span className={`onboarding-theme-preview is-${value}`}><span /><span /><span /></span><span><Icon size={16} />{label}{settings?.theme === value && <Check size={15} />}</span></button>)}</div>
+        <div className="onboarding-theme-grid">{([['light', '浅色', Sun], ['dark', '深色', Moon], ['midnight', '曜夜', Sparkles]] as const).map(([value, label, Icon]) => <button type="button" key={value} className="onboarding-theme-choice" aria-pressed={settings?.theme === value} disabled={savingTheme} onClick={() => void chooseTheme(value)}><span className={`onboarding-theme-preview is-${value}`} data-my-theme={value}><span /><span /><span /></span><span><Icon size={16} />{label}{settings?.theme === value && <Check size={15} />}</span></button>)}</div>
       </div>}
       {step === 1 && <ModelSetupStep footerSlot={footerSlot} onBusyChange={setChildBusy} onContinue={() => { setSkippedModel(false); next() }} onSkip={() => { setSkippedModel(true); next() }} />}
       {step === 2 && <div className="onboarding-permissions"><div><ShieldCheck size={20} /><span><strong>按会话选择权限</strong><small>Pi 默认使用工作区模式；涉及写入等操作时会请求授权。</small></span></div><div><Laptop size={20} /><span><strong>外部 Agent 使用自己的权限设置</strong><small>Codex、Claude Code 等引擎的可选模式以实际会话显示为准。</small></span></div></div>}
       {step === 3 && <AgentDiscoveryStep onInventory={setAgentSummary} onBusyChange={setChildBusy} />}
       {step === 4 && <div className="onboarding-account"><div><Laptop size={20} /><span><strong>本机个人使用</strong><small>无需账号，数据保存在这台电脑。</small></span>{workspace.state === 'local' && <Check size={16} />}</div><div><Users size={20} /><span><strong>团队协作</strong><small>{workspace.state === 'local' ? '在桌面登录或注册，创建或加入工作区。' : teamLabel}</small></span><Button variant="outline" onClick={() => setAccountOpen(true)}>{workspace.state === 'local' ? '登录 / 注册' : '管理账号'}</Button></div></div>}
-      {step === 5 && <div className="onboarding-summary"><div><span>外观</span><strong>{settings?.theme === 'system' ? '跟随系统' : settings?.theme === 'light' ? '浅色' : '深色'}</strong></div><div><span>模型</span><strong>{settings?.ai.enabled && settings.ai.model ? `${provider ? `${provider.name} · ` : ''}${settings.ai.model} · 连接状态以实际测试为准` : '尚未配置'}</strong></div><div><span>工作方式</span><strong>按会话控制权限</strong></div><div><span>本机 Agent</span><strong>{agentSummary ? `发现 ${agentSummary.detected} 项可启动条件，连接状态以实际检查为准` : '尚未检查'}</strong></div><div><span>团队</span><strong>{teamLabel}</strong></div></div>}
+      {step === 5 && <div className="onboarding-summary"><div><span>外观</span><strong>{themeLabel(settings?.theme ?? 'dark')}</strong></div><div><span>模型</span><strong>{settings?.ai.enabled && settings.ai.model ? `${provider ? `${provider.name} · ` : ''}${settings.ai.model} · 连接状态以实际测试为准` : '尚未配置'}</strong></div><div><span>工作方式</span><strong>按会话控制权限</strong></div><div><span>本机 Agent</span><strong>{agentSummary ? `发现 ${agentSummary.detected} 项可启动条件，连接状态以实际检查为准` : '尚未检查'}</strong></div><div><span>团队</span><strong>{teamLabel}</strong></div></div>}
     </OnboardingShell>
     <ConnectionPanel hideTrigger open={accountOpen} returnToOnboarding initialStep={workspace.state === 'local' ? 'auth' : 'accounts'} onOpenChange={setAccountOpen} />
   </>

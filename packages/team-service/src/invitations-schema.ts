@@ -7,3 +7,10 @@ CREATE TABLE IF NOT EXISTS invitations(
 );
 CREATE INDEX IF NOT EXISTS invitations_team ON invitations(teamId,invitationId);
 `
+/** 通用邀请链接可被多人接受，每位接受者单独记录；单人邀请仍沿用 invitations.acceptedBy。 */
+export const TEAM_INVITATION_ACCEPTANCES_SQL = `
+CREATE TABLE IF NOT EXISTS invitation_acceptances(
+ invitationId TEXT NOT NULL REFERENCES invitations(invitationId),userId TEXT NOT NULL REFERENCES people(userId),acceptedAt INTEGER NOT NULL,
+ PRIMARY KEY(invitationId,userId)
+);
+`

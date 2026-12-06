@@ -7,6 +7,8 @@ import { useApp } from '../store'
 import { canReadTaskSpace } from '../crux/pages/task-detail/use-task-source'
 import { Select } from '../components/Select'
 import { Button, Modal, ModalPresence } from '../my/ui'
+import { Field, inputClass, textareaClass } from '../crux/ui'
+import { X } from 'lucide-react'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { updateComposerDraft } from './useComposerDraft'
 import type { ComposerSendState, ComposerWorkTaskSelection } from './useComposerSend'
@@ -200,15 +202,19 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
   const [spaceId, setSpaceId] = useState(intent?.spaceId ?? preselection?.spaceId ?? (spaces.some(space => space.id === selectedSpace) ? selectedSpace ?? '' : spaces[0]?.id ?? ''))
   const [targetId, setTargetId] = useState(intent?.target?.id ?? preselection?.id ?? '')
   const [value, setValue] = useState<WorkTaskActionValue>()
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [conflict, setConflict] = useState<Extract<WorkTaskActionValue, { state: 'conflict' }>>()
+  const [serverCandidate, setServerCandidate] = useState<Extract<WorkTaskActionValue, { state: 'candidate' }>>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const live = useRef(false)
   const pending = useRef(false)
-  const invoke = async (original: Intent, action: 'begin' | 'status' | 'publish' | 'retry'): Promise<void> => {
+  const invoke = async (original: Intent, action: 'begin' | 'status' | 'publish' | 'retry', finalText?: { title: string; description: string; targetSpaceId: string }): Promise<void> => {
     const bridge = api.conversationWorkTaskAction
     if (!bridge || !threadId || !current() || pending.current) return
     pending.current = true
-    if (action !== 'status') setBusy(true)
+    setBusy(true)
     setError('')
     const base = { cwd: root, threadId, workspaceKey: context.key, commandId: original.commandId }
     try {
@@ -221,15 +227,41 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
           : { ...base, action: 'generate', spaceId: original.spaceId }
       } else if (action === 'publish') {
         if (value?.state !== 'candidate') throw Error('请确认当前候选。')
-        input = { ...base, action, candidateRevision: value.candidateRevision }
+        const edited = { title: finalText?.title ?? value.title, description: finalText?.description ?? value.description,
+          targetSpaceId: finalText?.targetSpaceId ?? spaceId }
+        if (!edited.title.trim() || !edited.description.trim()) throw Error('请填写任务标题和正文。')
+        input = { ...base, action, candidateRevision: value.candidateRevision,
+          candidate: { title: edited.title, description: edited.description }, targetSpaceId: edited.targetSpaceId }
       } else input = { ...base, action }
       const reply = await bridge(input)
       if (!live.current || !current()) return
       if (!reply.ok) { setError(reply.error); return }
+      if (reply.value.state === 'conflict') {
+        setConflict(reply.value)
+        setServerCandidate(undefined)
+        if (!value) setValue(reply.value)
+        if (!reply.value.canCheck) void useCrux.getState().bootstrap()
+        return
+      }
+      if (reply.value.state === 'candidate') {
+        if (value?.state === 'candidate' && (conflict || title !== value.title || description !== value.description)) {
+          if (conflict || reply.value.candidateRevision !== value.candidateRevision) {
+            setConflict({ state: 'conflict', detail: '请比较原窗口编辑与当前候选。', canCheck: true })
+            setServerCandidate(reply.value)
+          }
+          return
+        }
+        setTitle(reply.value.title)
+        setDescription(reply.value.description)
+        setConflict(undefined)
+      }
       setValue(reply.value)
       if (reply.value.state === 'bound') void useCrux.getState().bootstrap()
     } catch (cause) {
-      if (live.current) setError(cause instanceof Error ? cause.message : '任务操作原结果待核对。')
+      if (live.current) {
+        const message = cause instanceof Error ? cause.message : '任务操作原结果待核对。'
+        setError(message)
+      }
     } finally {
       pending.current = false
       if (live.current) setBusy(false)
@@ -261,12 +293,32 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
     localStorage.removeItem(key)
     setIntent(undefined)
     setValue(undefined)
+    setTitle(''); setDescription(''); setConflict(undefined)
+    setServerCandidate(undefined)
     setError('')
   }
-  const title = mode === 'create' ? '从此对话创建任务' : '关联已有团队任务'
-  return <Modal open placement="center" ariaLabel={title} onClose={close}>
-    <div className="space-y-4">
-      <h2 className="my-item-title">{title}</h2>
+  const openTask = (): void => {
+    const crux = useCrux.getState()
+    if (!value || value.state !== 'bound' || !crux.snapshot || crux.loadError) return
+    const task = crux.snapshot.tasks.find(item => item.id === value.taskId)
+    const space = crux.snapshot.spaces.find(item => item.id === task?.spaceId)
+    if (!task || task.createdAt !== value.taskCreatedAt || !space || !canReadTaskSpace(crux.snapshot, crux.workspaceContext, task.spaceId)
+      || !task.conversations?.some(link => link.id === threadId && link.actorId === context.actorId)) {
+      setError('当前账号已无权查看原任务。')
+      return
+    }
+    close()
+    crux.setModule('tasks')
+    crux.openTask(value.taskId)
+    useApp.getState().setPage('crux')
+  }
+  const dialogTitle = mode === 'create' ? '从此对话创建任务' : '关联已有团队任务'
+  return <Modal open placement="center" width={560} ariaLabel={dialogTitle} onClose={close}>
+    <div className="space-y-4 p-5">
+      <div className="flex items-center gap-3">
+        <h2 className="my-item-title flex-1">{dialogTitle}</h2>
+        <button type="button" className="my-icon-control" aria-label="关闭" onClick={close}><X size={15} aria-hidden="true" /></button>
+      </div>
       {!value || value.state === 'idle' ? <>
         <Select ariaLabel="任务空间" value={spaceId} options={spaces.map(space => ({ value: space.id, label: space.name }))}
           onChange={id => { setSpaceId(id); setTargetId('') }} disabled={Boolean(intent)} />
@@ -279,9 +331,42 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
           {mode === 'create' ? '用当前模型整理草稿' : threadId ? '确认关联' : '发送后关联'}
         </Button>
       </> : value.state === 'candidate' ? <>
-        <h3 className="my-item-title">{value.title}</h3>
-        <p className="my-chat-prose max-h-64 overflow-auto whitespace-pre-wrap">{value.description}</p>
-        <Button variant="primary" disabled={busy || !intent} onClick={() => { if (intent) void invoke(intent, 'publish') }}>确认分享并创建任务</Button>
+        <p className="my-item-description">发布前可以修改。只有这里的标题和正文会共享给「{spaces.find(space => space.id === spaceId)?.name ?? '所选空间'}」，原私聊不会进入任务。</p>
+        <fieldset disabled={busy} className="space-y-3">
+          {mode === 'create' && <Select ariaLabel="任务空间" value={spaceId} options={spaces.map(space => ({ value: space.id, label: space.name }))}
+            onChange={id => setSpaceId(id)} />}
+          <Field label="任务标题"><input className={inputClass} aria-label="任务标题" maxLength={300} value={title}
+            onChange={event => setTitle(event.target.value)} /></Field>
+          <Field label="任务正文"><textarea className={`${textareaClass} min-h-40`} aria-label="任务正文" maxLength={32_000} rows={8} value={description}
+            onChange={event => setDescription(event.target.value)} /></Field>
+        </fieldset>
+        {conflict && <div role="alert" className="space-y-2">
+          <p className="my-item-description">{conflict.detail}</p>
+          {serverCandidate &&
+            <div className="space-y-2 rounded-my-base bg-panel p-3">
+              <p className="my-item-description">当前生效的候选</p>
+              <p className="my-item-title">{serverCandidate.title}</p>
+              <p className="my-chat-prose max-h-40 overflow-auto whitespace-pre-wrap">{serverCandidate.description}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={busy} onClick={() => {
+                  setTitle(serverCandidate.title)
+                  setDescription(serverCandidate.description)
+                  setValue(serverCandidate)
+                  setConflict(undefined)
+                  setServerCandidate(undefined)
+                }}>用当前候选继续</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => {
+                  setValue(serverCandidate)
+                  setConflict(undefined)
+                  setServerCandidate(undefined)
+                }}>已比较，保留我的编辑</Button>
+              </div>
+            </div>}
+          {conflict.canCheck && !serverCandidate && <Button variant="outline" disabled={busy} onClick={() => { if (intent) void invoke(intent, 'status') }}>核对当前结果</Button>}
+        </div>}
+        <Button variant="primary" disabled={busy || !!conflict || !intent || !title.trim() || !description.trim() || !spaces.some(space => space.id === spaceId)}
+          onClick={() => { if (intent) void invoke(intent, 'publish', { title, description, targetSpaceId: spaceId }) }}>确认分享并创建任务</Button>
+        {error && !conflict && intent && <Button variant="outline" disabled={busy} onClick={() => void invoke(intent, 'status')}>核对原结果</Button>}
       </> : value.state === 'bound' ? <p role="status">已关联任务 {value.taskId}</p>
         : <>
           <p role="status">{value.detail}</p>
@@ -291,6 +376,12 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
             {value.canRetry && <Button variant="ghost" disabled={busy} onClick={() => void invoke(intent, 'retry')}>重试原团队命令</Button>}
           </div>}
         </>}
+      {value?.state === 'bound' && <Button variant="primary" onClick={openTask}>打开任务</Button>}
+      {conflict && value?.state !== 'candidate' && (title || description) && <div className="space-y-2">
+        <p className="my-item-description">本窗口的编辑仍可复制。</p>
+        <Field label="我的标题"><input className={inputClass} readOnly value={title} /></Field>
+        <Field label="我的正文"><textarea className={textareaClass} readOnly rows={5} value={description} /></Field>
+      </div>}
       {error && <p role="alert">{error}</p>}
     </div>
   </Modal>

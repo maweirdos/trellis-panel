@@ -8,8 +8,15 @@ import { ExecutionInputTransport } from './execution-input-transport'
 import type { ExecutionInputCommand } from '../../../shared/team-execution-input'
 import { DesktopTeamError } from './types'
 import { executionArtifactRefSchema, executionArtifactViewSchema, type ExecutionArtifactRef } from '../../../shared/team-execution-artifacts'
+import {
+  teamRuleDeliveryHistoryReadSchema, teamRuleDeliveryReceiptSchema, teamRuleDeliveryReviewCommandSchema,
+  teamRuleDeliverySyncCommandSchema, type TeamRuleDeliveryReceipt,
+  type TeamRuleDeliveryReviewCommand, type TeamRuleDeliverySyncCommand,
+} from '../../../shared/team-rule-delivery-history'
+import { teamCommandReplySchema } from '../../../shared/team-platform'
 
 type Request = <S extends z.ZodType>(path: string, schema: S, body?: unknown) => Promise<z.output<S>>
+export type TeamRuleDeliveryReply = { status: 'committed' | 'duplicate'; commandId: string; result: TeamRuleDeliveryReceipt }
 /** Fixed HTTP routes and original semantic payload; this adapter never starts native work. */
 export class TaskExecutionTransport {
   private readonly base: string
@@ -80,5 +87,48 @@ export class TaskExecutionTransport {
     const command = this.commandInput(raw), value = await this.request(`${this.base}/reconcile`, teamExecutionReceiptSchema.nullable(), command)
     if (value) this.receipt(command, value)
     return value
+  }
+  private ruleDeliveryBase(executionId: string): string {
+    return `${this.base}/${executionId}/rule-delivery`
+  }
+  async ruleDeliveryHistory(executionId: string): Promise<z.infer<typeof teamRuleDeliveryHistoryReadSchema>> {
+    const query = new URLSearchParams({ contractVersion: '1', instanceId: this.task.instanceId, spaceId: this.task.spaceId, taskCreatedAt: this.task.taskCreatedAt }).toString()
+    const value = await this.request(`${this.ruleDeliveryBase(executionId)}?${query}`, teamRuleDeliveryHistoryReadSchema)
+    if (value.executionId !== executionId || teamTaskIdentity(value.task) !== teamTaskIdentity(this.task)) {
+      throw new DesktopTeamError('RECEIPT_MISMATCH', '规则送达历史不属于原执行。')
+    }
+    return value
+  }
+  private ruleDeliveryCommand<T>(commandId: string, reply: { status: 'committed' | 'duplicate'; commandId: string; result: T }): void {
+    if (reply.commandId !== commandId) throw new DesktopTeamError('RECEIPT_MISMATCH', '规则送达回执命令不一致。', true)
+  }
+  async ruleDeliverySync(command: TeamRuleDeliverySyncCommand): Promise<{ status: 'committed' | 'duplicate'; commandId: string; result: TeamRuleDeliveryReceipt }> {
+    const input = teamRuleDeliverySyncCommandSchema.parse(command)
+    this.scope(input.task, true)
+    const reply = await this.request(this.ruleDeliveryBase(input.deliveries[0]?.executionId ?? '') + '/sync', teamCommandReplySchema(teamRuleDeliveryReceiptSchema), input)
+    this.ruleDeliveryCommand(input.commandId, reply)
+    this.validateRuleDeliveryReceipt(input.commandId, input.deliveries[0].executionId, reply.result, 'sync')
+    return reply
+  }
+  async ruleDeliveryReview(command: TeamRuleDeliveryReviewCommand): Promise<TeamRuleDeliveryReply> {
+    const input = teamRuleDeliveryReviewCommandSchema.parse(command)
+    this.scope(input.task, true)
+    const reply = await this.request(this.ruleDeliveryBase(input.executionId) + '/reviews', teamCommandReplySchema(teamRuleDeliveryReceiptSchema), input)
+    this.ruleDeliveryCommand(input.commandId, reply)
+    this.validateRuleDeliveryReceipt(input.commandId, input.executionId, reply.result, 'review')
+    return reply
+  }
+  async ruleDeliveryReceipt(executionId: string, commandId: string): Promise<TeamRuleDeliveryReceipt | null> {
+    const query = new URLSearchParams({ instanceId: this.task.instanceId, spaceId: this.task.spaceId, taskCreatedAt: this.task.taskCreatedAt }).toString()
+    const value = await this.request(`${this.ruleDeliveryBase(executionId)}/commands/${commandId}?${query}`, teamRuleDeliveryReceiptSchema.nullable())
+    if (!value) return null
+    this.validateRuleDeliveryReceipt(commandId, executionId, value)
+    return value
+  }
+  private validateRuleDeliveryReceipt(commandId: string, executionId: string, value: TeamRuleDeliveryReceipt, action?: TeamRuleDeliveryReceipt['action']): void {
+    if (value.commandId !== commandId || value.executionId !== executionId || teamTaskIdentity(value.task) !== teamTaskIdentity(this.task)
+      || value.actorId !== this.actorId || value.deviceId !== this.deviceId || (action && value.action !== action)) {
+      throw new DesktopTeamError('RECEIPT_MISMATCH', '规则送达回执不属于原命令或任务。', true)
+    }
   }
 }

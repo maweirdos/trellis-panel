@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BootstrapGate } from './daemon/BootstrapGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { readWindowTheme } from './my/appearance'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './my/my.css'
 import './styles.css'
 import { installScrollEdgeFades } from './my/scroll-edge-fade'
@@ -27,8 +28,10 @@ const DaemonLifecycleDialog = React.lazy(() => import('./daemon/LifecycleDialog'
 const mode = new URLSearchParams(window.location.search).get('mode')
 const auxiliary = mode === 'doc' || mode === 'capsule' || mode === 'quicktodo'
 if (auxiliary) {
-  const theme = readWindowTheme()
-  document.documentElement.classList.toggle('dark', theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+  const effectiveTheme = resolveThemePreference(readWindowTheme(), window.matchMedia('(prefers-color-scheme: dark)').matches)
+  document.documentElement.dataset.myTheme = effectiveTheme
+  document.documentElement.classList.toggle('dark', isDarkTheme(effectiveTheme))
+  document.documentElement.style.colorScheme = themeColorScheme(effectiveTheme)
 }
 
 function WindowRoot(): JSX.Element {

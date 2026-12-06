@@ -1,6 +1,7 @@
 import '../shared/csp-validation'
 import { contextBridge, ipcRenderer } from 'electron'
 import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
+import { normalizeThemePreference } from '../shared/theme'
 import type { DocumentWindowApi, DocumentOriginReturn } from '../shared/document-windows'
 import type {
   DocumentChangedEvent,
@@ -284,6 +285,25 @@ const api = {
   gitlabWorkspace: createGitlabWorkspaceBridge((channel, input) => ipcRenderer.invoke(channel, input)),
   dingtalkWorkspace: createDingTalkBridge((channel, input) => ipcRenderer.invoke(channel, input)),
   feishuWorkspace: createFeishuBridge((channel, input) => ipcRenderer.invoke(channel, input)),
+  bot: {
+    snapshot: () => ipcRenderer.invoke(ipcInvoke.bot.snapshot),
+    adoptThread: (input) => ipcRenderer.invoke(ipcInvoke.bot.adoptThread, input),
+    takeOverThread: (input) => ipcRenderer.invoke(ipcInvoke.bot.takeOverThread, input),
+    toggleDailyBrief: (input) => ipcRenderer.invoke(ipcInvoke.bot.toggleDailyBrief, input),
+    dismissBriefItem: (input) => ipcRenderer.invoke(ipcInvoke.bot.dismissBriefItem, input),
+    createWatch: (input) => ipcRenderer.invoke(ipcInvoke.bot.createWatch, input),
+    cancelWatch: (input) => ipcRenderer.invoke(ipcInvoke.bot.cancelWatch, input),
+    triggerSchedule: (input) => ipcRenderer.invoke(ipcInvoke.bot.triggerSchedule, input),
+    respondNeedsYou: (input) => ipcRenderer.invoke(ipcInvoke.bot.respondNeedsYou, input),
+    cancelRun: (input) => ipcRenderer.invoke(ipcInvoke.bot.cancelRun, input),
+    recordDesktopActivity: (input) => ipcRenderer.invoke(ipcInvoke.bot.recordDesktopActivity, input),
+    setImMirror: (input) => ipcRenderer.invoke(ipcInvoke.bot.setImMirror, input),
+    listPreflights: (input) => ipcRenderer.invoke(ipcInvoke.bot.listPreflights, input),
+    refreshPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.refreshPreflight, input),
+    adoptPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.adoptPreflight, input),
+    discardPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.discardPreflight, input),
+    cancelPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.cancelPreflight, input),
+  } satisfies NonNullable<TrellisApi['bot']>,
   crux: {
     workspaceStatus: () => invokeCrux('workspaceStatus'),
     workspacePending: () => invokeCrux('workspacePending'),
@@ -364,6 +384,8 @@ const api = {
     start: input => ipcRenderer.invoke(ipcInvoke.productTask.start, input),
     stop: input => ipcRenderer.invoke(ipcInvoke.productTask.stop, input),
     permission: input => ipcRenderer.invoke(ipcInvoke.productTask.permission, input),
+    correct: input => ipcRenderer.invoke(ipcInvoke.productTask.correct, input),
+    shareOutputs: input => ipcRenderer.invoke(ipcInvoke.productTask.shareOutputs, input),
     reconcile: input => ipcRenderer.invoke(ipcInvoke.productTask.reconcile, input),
     results: input => ipcRenderer.invoke(ipcInvoke.productTask.results, input),
     artifact: input => ipcRenderer.invoke(ipcInvoke.productTask.artifact, input),
@@ -397,8 +419,11 @@ const api = {
     inputRevision: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.inputRevision, input),
     pending: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.pending, input),
     reconcile: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.reconcile, input),
-    retry: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.retry, input)
-  } satisfies import('../shared/team-governance').TeamGovernanceApi,
+    retry: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.retry, input),
+    lessons: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessons, input),
+    lessonRead: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessonRead, input),
+    lessonCommand: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessonCommand, input)
+  } satisfies import('../shared/team-governance').DesktopTeamGovernanceApi,
   taskOutputs: {
     read: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.read, input),
     preview: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.preview, input),
@@ -598,6 +623,8 @@ const api = {
     ipcRenderer.invoke(ipcInvoke.conversation.projectWorkbench, input),
   conversationWorkTaskAction: (input: Parameters<TrellisApi['conversationWorkTaskAction']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.workTaskAction, input),
+  conversationPersonalPreferences: (input: Parameters<TrellisApi['conversationPersonalPreferences']>[0]) =>
+    ipcRenderer.invoke(ipcInvoke.conversation.personalPreferences, input),
   conversationCodeTaskAction: (input: Parameters<NonNullable<TrellisApi['conversationCodeTaskAction']>>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.codeTaskAction, input),
   conversationTaskScope: (task: Parameters<TrellisApi['conversationTaskScope']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.taskScope, task),
@@ -691,6 +718,8 @@ const api = {
     executionCommand: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.executionCommand, input),
     executionReconcile: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.executionReconcile, input),
     executionPending: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.executionPending, input),
+    ruleDeliveryHistory: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.ruleDeliveryHistory, input),
+    ruleDeliveryReview: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.ruleDeliveryReview, input),
     authOptions: (origin) => ipcRenderer.invoke(ipcInvoke.teamDesktop.authOptions, origin),
     accounts: () => ipcRenderer.invoke(ipcInvoke.teamDesktop.accounts),
     login: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.login, input),
@@ -701,6 +730,8 @@ const api = {
     workspaces: (id, options) => ipcRenderer.invoke(ipcInvoke.teamDesktop.workspaces, id, options),
     createWorkspace: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.createWorkspace, input),
     createInvitation: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.createInvitation, input),
+    invitations: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.invitations, input),
+    revokeInvitation: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.revokeInvitation, input),
     inspectInvitation: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.inspectInvitation, input),
     acceptInvitation: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.acceptInvitation, input),
     connectWorkspace: (input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.connectWorkspace, input),
@@ -960,7 +991,7 @@ if (isLifecycleDialog) {
   const density = process.argv.find(value => value.startsWith('--daemon-lifecycle-density='))?.split('=')[1]
   const lifecycleBridge: DaemonLifecycleDialogApi = {
     appearance: {
-      theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+      theme: normalizeThemePreference(theme, 'system'),
       ...(density === 'small' || density === 'standard' || density === 'large' ? { fontSize: density } : {})
     },
     state: () => ipcRenderer.invoke(ipcInvoke.daemonLifecycleDialog.state),

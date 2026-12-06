@@ -489,6 +489,8 @@ export class ThreadCommands {
       createdBy: completion ? 'agent' : 'user', creationSource: completion ? 'server' : 'web', id: messageId, threadId, runId, nodeId: null,
       role: completion || manualContinuation ? 'system' : 'user',
       text: manualContinuation ? manualContinuation.promptText : text,
+      ...(input.type === 'message.dispatch' && input.workTaskSourceText !== undefined && !completion && !manualContinuation &&
+        { workTaskSourceText: input.workTaskSourceText }),
       attachments: attachmentClaim?.attachments ?? [], streaming: false, createdAt: requestedAt, updatedAt: requestedAt,
       ...(completion && { delegatedCompletion: { parentRunId: completion.intent.parentRunId,
         generation: completion.intent.generation, taskIds: completion.intent.nodeIds } }),
@@ -684,7 +686,7 @@ export class ThreadCommands {
       const attachmentClaim = prepareConversationAttachmentClaim(this.attachmentStore, authority, input, threadId)
       assertPromptAttachments(attachmentClaim?.attachments, promptAttachments)
       const attachments = input.attachmentIds === undefined ? message.attachments : attachmentClaim?.attachments ?? []
-      const payload = { ...message, text: input.text, attachments, updatedAt: occurredAt }
+      const payload = { ...message, text: input.text, workTaskSourceText: undefined, attachments, updatedAt: occurredAt }
       return this.commit(input, authority, {
         target: { run_id: runId, message_id: message.id },
         events: [decodeEvent({ id: randomUUID(), threadId, runId, occurredAt, type: 'message.updated', payload })],

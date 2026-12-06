@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { WorkspaceGrant } from '../../shared/daemon'
-import { createDingTalkWorkspace, DingTalkRepository, createStableDingTalkStreamFactory, type DingTalkStreamNetwork, type StableDingTalkClient } from '../services/integrations/dingtalk-workspace'
+import { createDingTalkWorkspace, DingTalkRepository, createStableDingTalkStreamFactory, type DingTalkBotGatewayPort, type DingTalkStreamNetwork, type StableDingTalkClient } from '../services/integrations/dingtalk-workspace'
 import { DingTalkRest } from '../services/integrations/dingtalk-workspace/rest'
 import { protectSecret, revealSecret } from '../services/integrations/credentials'
 import { proxyEnabled } from '../services/proxy'
@@ -23,6 +23,7 @@ export interface DingTalkCompositionInput {
   /** Optional ws-compatible proxy adapter. Without it, configured proxies are
    * explicitly unavailable; Stream never silently opens a direct connection. */
   streamNetwork?: DingTalkStreamNetwork
+  botGateway?: DingTalkBotGatewayPort
   changed?(): void
 }
 export function createDingTalkComposition(input: DingTalkCompositionInput) {
@@ -51,6 +52,7 @@ export function createDingTalkComposition(input: DingTalkCompositionInput) {
   })
   const workspace = createDingTalkWorkspace({
     repository, stream, execution, changed: input.changed,
+    botGateway: input.botGateway,
     networkKey: () => digest(getSettings().proxy),
     workspace: {
       current(expectedRoot) {

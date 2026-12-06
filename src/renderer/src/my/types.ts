@@ -1,6 +1,7 @@
 // 外壳领域类型。
+import type { ResolvedThemeMode } from '@shared/theme'
 
-export type ThemeMode = 'light' | 'dark'
+export type ThemeMode = ResolvedThemeMode
 
 export type StateGroup = 'backlog' | 'unstarted' | 'started' | 'completed' | 'cancelled'
 

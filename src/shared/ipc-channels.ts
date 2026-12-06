@@ -16,6 +16,7 @@
 import { JIRA_IPC } from './jira-integration'
 import { EXTERNAL_WORK_IPC } from './external-work'
 import { workTaskActionChannel } from './conversation/work-task-action'
+import { personalPreferencesChannel } from './conversation/preferences'
 import { codeTaskActionChannel } from './conversation/code-task-action'
 import { GITLAB_IPC } from './gitlab-integration'
 import { DINGTALK_IPC } from './dingtalk-integration'
@@ -70,6 +71,25 @@ export const ipcInvoke = {
   gitlabWorkspace: GITLAB_IPC,
   dingtalkWorkspace: DINGTALK_IPC,
   feishuWorkspace: FEISHU_IPC,
+  bot: {
+    snapshot: 'bot:snapshot',
+    adoptThread: 'bot:adoptThread',
+    takeOverThread: 'bot:takeOverThread',
+    toggleDailyBrief: 'bot:toggleDailyBrief',
+    dismissBriefItem: 'bot:dismissBriefItem',
+    createWatch: 'bot:createWatch',
+    cancelWatch: 'bot:cancelWatch',
+    triggerSchedule: 'bot:triggerSchedule',
+    respondNeedsYou: 'bot:respondNeedsYou',
+    cancelRun: 'bot:cancelRun',
+    recordDesktopActivity: 'bot:recordDesktopActivity',
+    setImMirror: 'bot:setImMirror',
+    listPreflights: 'bot:listPreflights',
+    refreshPreflight: 'bot:refreshPreflight',
+    adoptPreflight: 'bot:adoptPreflight',
+    discardPreflight: 'bot:discardPreflight',
+    cancelPreflight: 'bot:cancelPreflight',
+  },
   daemonQuit: { state: 'daemonQuit:state', decide: 'daemonQuit:decide' },
   daemonLifecycleDialog: { state: 'daemonLifecycleDialog:state', decide: 'daemonLifecycleDialog:decide' },
   daemon: {
@@ -216,7 +236,8 @@ export const ipcInvoke = {
   },
   productTask: {
     read: 'productTask:read', prepare: 'productTask:prepare', retryPrepare: 'productTask:retryPrepare', start: 'productTask:start',
-    stop: 'productTask:stop', permission: 'productTask:permission', reconcile: 'productTask:reconcile',
+    stop: 'productTask:stop', permission: 'productTask:permission', reconcile: 'productTask:reconcile', correct: 'productTask:correct',
+    shareOutputs: 'productTask:shareOutputs',
     results: 'productTask:results', artifact: 'productTask:artifact', finish: 'productTask:finish'
   },
   cruxWork: {
@@ -228,7 +249,8 @@ export const ipcInvoke = {
     list: 'crux-governance:list', read: 'crux-governance:read', command: 'crux-governance:command',
     inputs: 'crux-governance:inputs', candidates: 'crux-governance:candidates', adopt: 'crux-governance:adopt',
     inputRevision: 'crux-governance:inputRevision', pending: 'crux-governance:pending',
-    reconcile: 'crux-governance:reconcile', retry: 'crux-governance:retry'
+    reconcile: 'crux-governance:reconcile', retry: 'crux-governance:retry',
+    lessons: 'crux-governance:lessons', lessonRead: 'crux-governance:lessonRead', lessonCommand: 'crux-governance:lessonCommand'
   },
   taskOutputs: { read: 'task-outputs:read', preview: 'task-outputs:preview', confirm: 'task-outputs:confirm', compare: 'task-outputs:compare', recover: 'task-outputs:recover' },
   cruxProgress: {
@@ -375,9 +397,10 @@ export const ipcInvoke = {
   },
   teamDesktop: {
     executionRead: 'teamDesktop:executionRead', executionHistory: 'teamDesktop:executionHistory', executionCommand: 'teamDesktop:executionCommand', executionReconcile: 'teamDesktop:executionReconcile', executionPending: 'teamDesktop:executionPending',
+    ruleDeliveryHistory: 'teamDesktop:ruleDeliveryHistory', ruleDeliveryReview: 'teamDesktop:ruleDeliveryReview',
     authOptions: 'teamDesktop:authOptions', accounts: 'teamDesktop:accounts', login: 'teamDesktop:login', register: 'teamDesktop:register', logout: 'teamDesktop:logout',
     organizations: 'teamDesktop:organizations', createOrganization: 'teamDesktop:createOrganization', workspaces: 'teamDesktop:workspaces', createWorkspace: 'teamDesktop:createWorkspace',
-    createInvitation: 'teamDesktop:createInvitation', inspectInvitation: 'teamDesktop:inspectInvitation', acceptInvitation: 'teamDesktop:acceptInvitation', connectWorkspace: 'teamDesktop:connectWorkspace',
+    createInvitation: 'teamDesktop:createInvitation', invitations: 'teamDesktop:invitations', revokeInvitation: 'teamDesktop:revokeInvitation', inspectInvitation: 'teamDesktop:inspectInvitation', acceptInvitation: 'teamDesktop:acceptInvitation', connectWorkspace: 'teamDesktop:connectWorkspace',
     connections: 'teamDesktop:connections', connectionContext: 'teamDesktop:connectionContext', beginPairing: 'teamDesktop:beginPairing', openPairing: 'teamDesktop:openPairing', pollPairing: 'teamDesktop:pollPairing',
     disconnect: 'teamDesktop:disconnect', heartbeat: 'teamDesktop:heartbeat', queueAuthoredPublication: 'teamDesktop:queueAuthoredPublication', queueFeedback: 'teamDesktop:queueFeedback',
     outbox: 'teamDesktop:outbox', cancelQueued: 'teamDesktop:cancelQueued', dispatch: 'teamDesktop:dispatch', reconcile: 'teamDesktop:reconcile',
@@ -555,6 +578,7 @@ export const ipcInvoke = {
     attachmentRead: 'conversation:attachment-read',
     projectWorkbench: 'conversation:projectWorkbench',
     workTaskAction: workTaskActionChannel,
+    personalPreferences: personalPreferencesChannel,
     codeTaskAction: codeTaskActionChannel,
   },
   acp: {

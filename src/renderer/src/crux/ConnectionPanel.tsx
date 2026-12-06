@@ -50,7 +50,7 @@ export function ConnectionPanel({ trigger = 'compact', open: controlledOpen, onO
     <Modal open={open} onClose={() => requestCloseRef.current?.()} fullScreen ariaLabel="账号与组织">
       <AccountFlow
         open={open}
-        initialStep={initialStep ?? (workspaceContext.state === 'local' ? 'organizations' : 'organizations')}
+        initialStep={initialStep ?? 'organizations'}
         returnToOnboarding={returnToOnboarding}
         currentConnectionId={workspaceContext.connectionId}
         currentIsLocal={workspaceContext.state === 'local'}

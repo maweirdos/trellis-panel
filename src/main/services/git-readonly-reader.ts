@@ -5,6 +5,8 @@ import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { IpcErrorCode } from '../../shared/ipc-errors'
+import type { ProjectWorkbenchFileStat } from '../../shared/conversation/project-workbench'
+import { DaemonError } from '../daemon/errors'
 
 export const GIT_METADATA_CAP = 2 * 1024 * 1024
 export const GIT_DIFF_CAP = 128 * 1024
@@ -88,6 +90,26 @@ export async function checkedGit(root: string, args: string[], options?: ReadOpt
   const result = await readGit(root, args, options)
   if (result.code !== 0) throw new GitReadError(IpcErrorCode.Io, result.err.trim() || 'Git 读取失败')
   return result
+}
+
+export function parseNumstat(stdout: string): ProjectWorkbenchFileStat[] {
+  const fields = stdout.split('\0')
+  const files: ProjectWorkbenchFileStat[] = []
+  for (let index = 0; index < fields.length - 1; index++) {
+    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[index])
+    if (!match) throw new DaemonError('E_IO', 'Git 差异统计格式无效。')
+    const previousPath = match[3] === '' ? fields[++index] : null
+    const path = previousPath !== null ? fields[++index] : match[3]
+    if (!path || previousPath === '') throw new DaemonError('E_IO', 'Git 差异路径格式无效。')
+    files.push({
+      path,
+      previousPath,
+      additions: match[1] === '-' ? 0 : Number(match[1]),
+      deletions: match[2] === '-' ? 0 : Number(match[2]),
+      binary: match[1] === '-' || match[2] === '-',
+    })
+  }
+  return files
 }
 
 /** Rebuild zero-stat stage-0 entries only in OS TEMP; Git performs its own built-in content normalization. */

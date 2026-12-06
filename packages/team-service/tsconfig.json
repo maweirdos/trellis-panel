@@ -11,5 +11,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "../../src/shared/team-platform.ts"]
+  "include": ["src/**/*.ts", "../../src/shared/team-platform.ts", "../../src/shared/team-rule-delivery.ts"]
 }

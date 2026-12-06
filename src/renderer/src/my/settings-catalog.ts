@@ -31,7 +31,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
   {
     id: 'profile',
     title: '个人资料',
-    description: '设置这台设备上显示的个人头像。',
+    description: '查看当前账号身份，并设置这台设备上显示的个人头像。',
     icon: CircleUser,
     page: 'settings',
     view: 'profile',

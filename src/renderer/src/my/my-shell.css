@@ -284,13 +284,44 @@
   box-shadow: var(--my-module-button-active-shadow);
 }
 .my-root .my-rail-account-avatar {
-  background: var(--my-module-button-active-bg) !important;
-  color: var(--my-txt-primary) !important;
+  color: var(--my-txt-primary);
   font-weight: var(--my-weight-semibold);
-  box-shadow: inset 0 0 0 1px var(--my-module-button-active-border), var(--my-shadow-raised-100);
+  box-shadow: inset 0 0 0 1px var(--my-border-subtle), var(--my-shadow-raised-100);
   transform-origin: center;
   backface-visibility: hidden;
   transition: scale var(--my-motion-fast) var(--my-ease-out);
+}
+.my-root .my-rail-account-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-8) var(--my-space-8) var(--my-space-8);
+}
+.my-root .my-rail-account-head-avatar {
+  box-shadow: inset 0 0 0 1px var(--my-border-subtle);
+}
+.my-root .my-rail-account-status {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  margin-top: var(--my-space-2);
+  min-width: 0;
+}
+.my-root .my-rail-account-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  flex: 0 0 auto;
+  border-radius: var(--my-radius-round);
+  background: var(--my-txt-tertiary);
+}
+.my-root .my-rail-account-dot[data-tone='connected'] {
+  background: var(--my-bg-success-primary);
+}
+.my-root .my-rail-account-dot[data-tone='offline'] {
+  background: var(--my-bg-warning-primary);
+}
+.my-root .my-rail-account-dot[data-tone='revoked'] {
+  background: var(--my-bg-danger-primary);
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .my-root .my-rail-account-trigger:hover:not(:active):not([aria-expanded='true']) .my-rail-account-avatar {

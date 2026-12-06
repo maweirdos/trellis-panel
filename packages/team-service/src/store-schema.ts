@@ -1,5 +1,5 @@
 import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
-import { TEAM_INVITATIONS_SQL } from './invitations-schema'
+import { TEAM_INVITATIONS_SQL, TEAM_INVITATION_ACCEPTANCES_SQL } from './invitations-schema'
 import { TEAM_CRUX_WORKSPACE_SQL } from './crux-workspace-schema'
 import { TEAM_LOCAL_AUTH_SQL } from './local-auth-schema'
 import { TEAM_CREATIONS_SQL } from './creations-schema'
@@ -14,7 +14,9 @@ import { TEAM_EXECUTION_INPUTS_SQL } from './execution-inputs-schema'
 import { TEAM_JIRA_BUSINESS_HOOKS_SQL } from './jira-business-hooks-schema'
 import { TEAM_CUTOVERS_SQL } from './cutovers-schema'
 import { TEAM_FEISHU_MEMBERS_SQL } from './integrations/feishu-member-schema'
-export const TEAM_SCHEMA_VERSION = 25
+import { TEAM_LESSONS_SQL } from './lessons-schema'
+import { TEAM_RULE_DELIVERY_SQL } from './rule-delivery-schema'
+export const TEAM_SCHEMA_VERSION = 28
 export const TEAM_INVITATION_SPACES_SQL = `CREATE TABLE IF NOT EXISTS invitation_spaces(invitationId TEXT PRIMARY KEY REFERENCES invitations(invitationId),spaceId TEXT NOT NULL,spaceName TEXT NOT NULL,workspaceRevision INTEGER NOT NULL,workspaceEpoch TEXT NOT NULL);`
 export const TEAM_INVITATION_SPACE_IDENTITY_SQL = `
 ALTER TABLE invitation_spaces ADD COLUMN spaceCreatedAt TEXT;
@@ -104,4 +106,7 @@ ${TEAM_EXECUTION_INPUTS_SQL}
 ${TEAM_JIRA_BUSINESS_HOOKS_SQL}
 ${TEAM_CUTOVERS_SQL}
 ${TEAM_FEISHU_MEMBERS_SQL}
+${TEAM_INVITATION_ACCEPTANCES_SQL}
+${TEAM_LESSONS_SQL}
+${TEAM_RULE_DELIVERY_SQL}
 `

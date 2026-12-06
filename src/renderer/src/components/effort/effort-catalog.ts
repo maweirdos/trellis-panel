@@ -161,10 +161,10 @@ export function findEffortStyleOption(style: EffortEmblemStyle): EffortStyleOpti
 export function readDocumentDarkMode(): boolean {
   if (typeof document === 'undefined') return false
   const myRootTheme = document.querySelector('.my-root')?.getAttribute('data-my-theme')
-  if (myRootTheme === 'dark') return true
-  if (myRootTheme === 'light') return false
+  if (myRootTheme) return myRootTheme !== 'light'
+  const rootTheme = document.documentElement.getAttribute('data-my-theme')
+  if (rootTheme) return rootTheme !== 'light'
   return document.documentElement.classList.contains('dark')
-    || document.documentElement.getAttribute('data-my-theme') === 'dark'
 }
 
 export function useIsDarkTheme(): boolean {

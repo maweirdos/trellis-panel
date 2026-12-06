@@ -1,12 +1,14 @@
 import { nativeTheme, type BrowserWindow } from 'electron'
 import type { Settings } from '../../shared/types'
+import { resolveThemePreference } from '../../shared/theme'
 
 // Native DWM decoration cannot consume renderer CSS variables. Mirror only the
-// existing canvas / border-subtle roles from my/my-tokens.css (light and dark).
+// existing canvas / shell / border-subtle roles from my/my-tokens.css.
 // Keep this mapping together when those semantic tokens change.
 const MAIN_WINDOW_COLORS = {
   light: { backgroundColor: '#ffffff', accentColor: '#e2e2e2' },
-  dark: { backgroundColor: '#121212', accentColor: '#2a2a2a' }
+  dark: { backgroundColor: '#121212', accentColor: '#2a2a2a' },
+  midnight: { backgroundColor: '#121317', accentColor: '#2c303a' }
 } as const
 
 interface MainWindowAppearance {
@@ -18,7 +20,7 @@ export function mainWindowAppearance(
   theme: Settings['theme'],
   platform: NodeJS.Platform = process.platform
 ): MainWindowAppearance {
-  const colors = MAIN_WINDOW_COLORS[theme === 'system' ? (nativeTheme.shouldUseDarkColors ? 'dark' : 'light') : theme]
+  const colors = MAIN_WINDOW_COLORS[resolveThemePreference(theme, nativeTheme.shouldUseDarkColors)]
   return platform === 'win32' ? colors : { backgroundColor: colors.backgroundColor }
 }
 

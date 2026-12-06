@@ -3,6 +3,7 @@ import { Check, Copy, TriangleAlert, WrapText } from 'lucide-react'
 import type { highlightChatCode } from '../conversation-workbench/highlightChatCode'
 import type { ChatCodeBlockProps } from './MarkdownView'
 import { useMy } from '../my/store'
+import { themeColorScheme } from '@shared/theme'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 /**
@@ -13,7 +14,7 @@ import { useCopyFeedback } from '../utils/use-copy-feedback'
 export function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
   const copy = useCopyFeedback(code)
   const [wrapped, setWrapped] = useState(true)
-  const appearance = useMy(state => state.theme)
+  const appearance = themeColorScheme(useMy(state => state.theme))
   const [highlight, setHighlight] = useState<{
     code: string
     language: string

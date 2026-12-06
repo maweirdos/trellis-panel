@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { X } from 'lucide-react'
 import type { ConversationFile } from '@shared/private-conversations'
 import { Button } from '../my/ui'
+import { themeColorScheme } from '@shared/theme'
 import { useMy } from '../my/store'
 import './conversation-table-preview.css'
 import './conversation-docx-preview.css'
@@ -53,7 +54,7 @@ export default function ConversationDocxPreview({ file, load, validate, cancel, 
     return stop
   }, [file.id, file.revision, file.sourceIdentity, attempt])
   const fontSize = density === 'small' ? 13 : density === 'large' ? 15 : 14
-  const colorScheme = theme === 'dark' ? 'dark' : 'light'
+  const colorScheme = themeColorScheme(theme)
   const document = state.kind === 'ready' ? `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>html{color-scheme:${colorScheme}}body{font:${fontSize}px/1.6 system-ui,sans-serif;color:CanvasText;background:Canvas;overflow-wrap:anywhere}table{border-collapse:collapse;max-width:100%}th,td{border:1px solid GrayText;padding:.4em .65em;text-align:left;vertical-align:top}h1,h2,h3,h4,h5,h6{line-height:1.2}</style></head><body>${state.html}</body></html>` : ''
   return <section className="conversation-table-preview" aria-labelledby="conversation-docx-heading">
     <div className="flex flex-wrap items-center gap-2"><h2 ref={heading} id="conversation-docx-heading" tabIndex={-1} className="my-item-title min-w-0 flex-1 break-all">{file.name}</h2><Button size="sm" variant="ghost" onClick={onClose} aria-label="关闭 DOCX 预览"><X size={14} />关闭</Button></div>

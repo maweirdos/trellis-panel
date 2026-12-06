@@ -1,6 +1,12 @@
 import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import type { PersonalAssistantIntent } from '../../../shared/bot-intent'
+import { AdoptThreadModal, AdoptedThreadBar } from '../bot-assistant/AdoptedThreadBar'
+import { AssistantCompanionDrawer, type AssistantDrawerTab } from '../bot-assistant/AssistantCompanionDrawer'
+import { AssistantIntentHint } from '../bot-assistant/AssistantIntentHint'
+import { DailyBriefCard } from '../bot-assistant/DailyBriefCard'
+import { usePersonalAssistant } from '../bot-assistant/usePersonalAssistant'
 import { buildArtifactCommentsReference } from '../../../shared/conversation/artifactCommentMessage'
 import {
   displayConversationThreadTitle,
@@ -81,10 +87,13 @@ import { useThreadNotifications } from './useThreadNotifications'
 import { useConversationNavigation } from './conversation-navigation-store'
 import { conversationArtifactSurface, conversationCheckpointsSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { SideThreadPane } from './SideThreadPane'
-import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft } from './useComposerDraft'
+import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import { conversationError } from './conversation-error'
 import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
-import { useConversationModelCatalog } from './useConversationModelCatalog'
+import { invalidateConversationModelCatalog, unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
+import { modelSettingsOwner } from './model-settings-navigation'
+import { PersonalPreferencesPanel } from './PersonalPreferencesPanel'
+import { usePersonalPreferenceNotice } from './usePersonalPreferences'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
@@ -439,6 +448,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [citationRoute, setCitationRoute] = useState<CitationRouteRequest | null>(null)
   const panelTrigger = useRef<HTMLButtonElement>(null)
   const panelReturnFocus = useRef<HTMLElement | null>(null)
+  const assistantDrawerTriggerRef = useRef<HTMLButtonElement>(null)
+  const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false)
+  const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>('needsYou')
+  const [adoptModalOpen, setAdoptModalOpen] = useState(false)
+  const [dismissedIntentText, setDismissedIntentText] = useState<string | null>(null)
+  const [habitSavedNotice, setHabitSavedNotice] = useState<{ readonly id: string; readonly revision: string; readonly text: string } | null>(null)
+  const [habitNoticeHover, setHabitNoticeHover] = useState(false)
   const panelId = useId()
   const mounted = useRef(false)
   const [panelExpanded, setPanelExpanded] = useState(false)
@@ -451,6 +467,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const previousActiveSurfaceId = useRef<string | undefined>(undefined)
   const appRoot = useApp((state) => state.snapshot?.meta.root ?? null)
   const recentProjects = useApp((state) => state.settings?.recentProjects ?? [])
+  const settingsRevision = useApp((state) => state.settingsRevision)
   const canOpenLocalProject = useMy((state) => state.canOpenLocalProject)
 
   useLayoutEffect(() => {
@@ -462,6 +479,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelScopeKey = taskScope ? rootKey : JSON.stringify([
     rootKey, workspaceContext.key, workspaceContext.actorId, workspaceContext.instanceId, workspaceContext.epoch,
   ])
+  // Existing unscoped drafts belong to the local profile. Connected accounts use their own draft keys.
+  const draftScopeKey = workspaceContext.state === 'local' ? rootKey : panelScopeKey
   const readScopeKey = JSON.stringify([conversationPanelScope(panelScopeKey), workspaceContext.authorizationRevision ?? 0])
   const finishCitationRoute = useCallback((request: CitationRouteRequest, found: boolean): void => {
     if (currentCitationRoute.current !== request) return
@@ -602,10 +621,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const effectiveRuntimeMode: RuntimeMode = projection ? (projection.thread.runtimeMode ?? 'approval-required') : draftRuntimeMode
   const effectiveInteractionMode: ProviderInteractionMode = projection ? (projection.thread.interactionMode ?? 'default') : draftInteractionMode
   const activeRun = projection?.runs.slice().reverse().find(item => item.status !== 'queued' && isActiveRun(item))
-  const catalog = useConversationModelCatalog(root, writable, rootKey, task)
+  const [settingsCatalogId, setSettingsCatalogId] = useState<string>()
+  const catalog = useConversationModelCatalog(root, writable, settingsCatalogId ? JSON.stringify([rootKey, settingsCatalogId]) : rootKey, task)
   const instanceId = selectedThread?.modelSelection.instanceId
   const instance = catalog.instances.find(item => item.instanceId === instanceId)
   const descriptor = instance?.read?.status === 'ready' ? instance.read.descriptor : undefined
+  const usableModels = useMemo(() => {
+    const ready = new Set(catalog.instances.filter(item => item.read?.status === 'ready' &&
+      !item.read.descriptor.provisional && item.read.descriptor.actions.chat.state !== 'unsupported').map(item => item.instanceId))
+    return catalog.models.filter(model => ready.has(model.instanceId))
+  }, [catalog.instances, catalog.models])
   const canSteer = Boolean(activeRun && descriptor?.actions.steer?.state === 'verified')
   const [sideCleanup, setSideCleanup] = useState<{ owner: string; threadId: string; commandId: string; reason: string }>()
   const [sideInputFailure, setSideInputFailure] = useState<{ owner: string; reason: string }>()
@@ -996,11 +1021,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [onProjectRoleOpened, projectRoleRequest, supportsProjectRole, writable])
 
   const composer = useComposerSend({
-    root, threadId: target?.threadId ?? null, scopeKey: rootKey, interactive: writable, task,
+    root, threadId: target?.threadId ?? null, scopeKey: draftScopeKey, interactive: writable, task,
     role: draftRole,
     runtimeMode: supportsPersonalModes && !target ? draftRuntimeMode : undefined,
     interactionMode: supportsPersonalModes && !target ? draftInteractionMode : undefined,
     agentContext: activeAgentContext,
+    workTaskSource: source === 'work' && !taskScope,
     running: Boolean(activeRun), canSteer, onAccepted,
     onSideChat: projection && !archivedThread ? input => { setSideInputFailure(undefined); return sideChat.open(input) } : undefined,
     onSideChatError: reason => { if (panelKey) setSideInputFailure({ owner: panelKey, reason }) },
@@ -1217,15 +1243,36 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   // 而不是等到用户点开模型选择器或点击发送时才首次拉起 Runtime。
   const catalogRefresh = catalog.refresh
   const catalogEnsure = catalog.ensure
+  const modelSettingsResumeDraft = useApp(state => state.modelSettingsResumeDraft)
   useEffect(() => {
-    if (!writable) return
-    void catalogRefresh()
-  }, [writable, rootKey, catalogRefresh])
+    invalidateConversationModelCatalog()
+  }, [settingsRevision])
+  const currentComposerDraftKey = useRef(composer.draftKey)
+  currentComposerDraftKey.current = composer.draftKey
+  const resumingAfterModelSettings = modelSettingsResumeDraft?.draftKey === composer.draftKey &&
+    modelSettingsResumeDraft.owner === modelSettingsOwner(code)
+  useLayoutEffect(() => {
+    if (!writable || !resumingAfterModelSettings || !modelSettingsResumeDraft) return
+    setSettingsCatalogId(modelSettingsResumeDraft.id)
+    const frame = requestAnimationFrame(() => {
+      if (canInteract() && currentComposerDraftKey.current === composer.draftKey &&
+        modelSettingsOwner(code) === modelSettingsResumeDraft.owner) composerRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [writable, resumingAfterModelSettings, modelSettingsResumeDraft, composer.draftKey, code, canInteract])
 
   useEffect(() => {
-    if (!writable || catalog.instances.length === 0) return
+    if (!writable || resumingAfterModelSettings && settingsCatalogId !== modelSettingsResumeDraft?.id) return
+    void catalogRefresh()
+  }, [writable, settingsRevision, catalogRefresh, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft?.id])
+
+  useEffect(() => {
+    if (!writable || catalog.status !== 'ready') return
+    if (resumingAfterModelSettings && (settingsCatalogId !== modelSettingsResumeDraft?.id || target && !instanceId)) return
+    if (catalog.instances.length === 0) return
     const preferredInstances = new Set<string>()
     if (instanceId) preferredInstances.add(instanceId)
+    else if (composer.model) preferredInstances.add(composer.model.instanceId)
     const normalizedRoot = projectRootKey(root)
     if (normalizedRoot) {
       const prefs = readModelPickerPreferences(normalizedRoot)
@@ -1238,47 +1285,74 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       if (fallback) preferredInstances.add(fallback.instanceId)
     }
     for (const targetInstance of preferredInstances) {
-      if (catalog.instances.some(item => item.instanceId === targetInstance)) {
+      const entry = catalog.instances.find(item => item.instanceId === targetInstance)
+      if (entry && (!entry.read || entry.read.status === 'ready' && !entry.read.descriptor.provisional)) {
         void catalogEnsure(targetInstance)
       }
     }
-  }, [writable, root, instanceId, catalog.instances, catalogEnsure])
+    if (!instanceId && !usableModels.length &&
+      !catalog.instances.some(item => item.read?.status === 'loading')) {
+      const preferred = catalog.instances.filter(item => preferredInstances.has(item.instanceId))
+      if (preferred.every(item => item.read)) {
+        const next = catalog.instances.find(item => !item.read)
+        if (next) void catalogEnsure(next.instanceId)
+      }
+    }
+  }, [writable, root, target, instanceId, composer.model, catalog.status, catalog.instances, catalogEnsure,
+    resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft?.id, usableModels.length])
 
-  // 新建草稿尚未选模型时，自动回填当前项目最近使用或默认模型，让用户进界面即可直接输入发送；
-  // 若首次回填来自静态兜底目录而未能命中用户偏好模型，待真实目录到达且用户未改选时自动升级回偏好模型。
+  // 自动选模依据实例真实目录。较早返回的实例可先提供默认模型，待最近使用的目录就绪后再恢复偏好。
   const autoSelectedDraftRef = useRef<{ scopeToken: string; pendingRecentUpgrade: boolean; selectedKey: string } | null>(null)
   useEffect(() => {
-    if (!writable || target || activeAgentContext || catalog.models.length === 0) return
+    if (!writable || activeAgentContext || usableModels.length === 0) return
+    if (composer.state.phase !== 'idle' && !(composer.state.phase === 'rejected' && composer.state.restored)) return
     const scopeToken = `${rootKey}:${composer.draftKey}`
     const prevAuto = autoSelectedDraftRef.current
     const currentKey = composer.model ? modelPickerKey(composer.model.instanceId, composer.model.id) : null
-    if (composer.model && (!prevAuto || prevAuto.scopeToken !== scopeToken || !prevAuto.pendingRecentUpgrade || prevAuto.selectedKey !== currentKey)) {
-      return
-    }
-    if (!composer.model && prevAuto?.scopeToken === scopeToken && !prevAuto.pendingRecentUpgrade) return
-
     const normalizedRoot = projectRootKey(root)
     const prefs = normalizedRoot ? readModelPickerPreferences(normalizedRoot) : undefined
+    const models = instanceId ? usableModels.filter(model => model.instanceId === instanceId) : usableModels
     const matchedRecent = prefs?.recent
-      .map(entry => catalog.models.find(model => modelPickerKey(model.instanceId, model.id) === entry))
-      .find((item): item is NonNullable<typeof item> => Boolean(item))
-    const hasProvisionalRead = catalog.instances.some(item => item.read?.status === 'ready' && item.read.descriptor.provisional)
+      .map(key => models.find(model => modelPickerKey(model.instanceId, model.id) === key))
+      .find(model => model !== undefined)
+    if (resumingAfterModelSettings && modelSettingsResumeDraft) {
+      if (settingsCatalogId !== modelSettingsResumeDraft.id || target && !instanceId) return
+      const selected = composer.model ?? (selectedThread ? {
+        instanceId: selectedThread.modelSelection.instanceId, id: selectedThread.modelSelection.model,
+        displayName: selectedThread.modelSelection.model, options: selectedThread.modelSelection.options,
+      } : null)
+      const matching = selected && models.find(model => model.instanceId === selected.instanceId && model.id === selected.id)
+      const chosen = matching || matchedRecent || models.find(model => model.isDefault) || models[0]
+      if (!chosen || !useApp.getState().consumeModelSettingsResume(composer.draftKey, modelSettingsOwner(code), modelSettingsResumeDraft.id)) return
+      if (!matching || selected && unavailableModelReason(catalog, selected)) {
+        composer.setModel({ instanceId: chosen.instanceId, id: chosen.id, displayName: chosen.displayName })
+      }
+      return
+    }
+    if (target) return
+    if (composer.model && (!prevAuto || prevAuto.scopeToken !== scopeToken || prevAuto.selectedKey !== currentKey ||
+      !(prevAuto.pendingRecentUpgrade || unavailableModelReason(catalog, composer.model)))) return
+
+    const recentInstance = prefs?.recent[0]?.split('\u0000', 1)[0]
+    const recentRead = catalog.instances.find(item => item.instanceId === recentInstance)?.read
     const chosen = matchedRecent
-      ?? catalog.models.find(model => model.instanceId === 'codex' && model.isDefault)
-      ?? catalog.models.find(model => model.isDefault)
-      ?? catalog.models[0]
+      ?? models.find(model => model.instanceId === 'codex' && model.isDefault)
+      ?? models.find(model => model.isDefault)
+      ?? models[0]
     if (chosen) {
       const nextKey = modelPickerKey(chosen.instanceId, chosen.id)
       autoSelectedDraftRef.current = {
         scopeToken,
-        pendingRecentUpgrade: Boolean(!matchedRecent && prefs?.recent.length && hasProvisionalRead),
+        pendingRecentUpgrade: Boolean(recentInstance && nextKey !== prefs?.recent[0] && (!recentRead ||
+          recentRead.status === 'loading' || recentRead.status === 'ready' && recentRead.descriptor.provisional)),
         selectedKey: nextKey,
       }
       if (nextKey !== currentKey) {
         composer.setModel({ instanceId: chosen.instanceId, id: chosen.id, displayName: chosen.displayName })
       }
     }
-  }, [writable, target, composer.model, composer.draftKey, composer.setModel, activeAgentContext, catalog.instances, catalog.models, root, rootKey])
+  }, [writable, target, instanceId, selectedThread, composer.model, composer.state, composer.draftKey, composer.setModel, activeAgentContext,
+    catalog, usableModels, root, rootKey, code, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft])
   const canPreselectTask = composer.state.phase === 'idle' || (composer.state.phase === 'rejected' && composer.state.restored)
   const workTask = useWorkTaskActions({
     root, threadId: hostThreadId, isWork: source === 'work', enabled: source === 'work' && writable && !archivedThread && (!target || Boolean(projection)),
@@ -1387,7 +1461,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       setProjectRole(role)
     }
     select(null)
-    updateComposerDraft(composerDraftKey(root, null, rootKey), current => {
+    updateComposerDraft(composerDraftKey(root, null, draftScopeKey), current => {
       const clearRejected = current.state.phase === 'rejected' && current.state.restored
       const nextText = text ? (current.text || text) : current.text
       if (!clearRejected && nextText === current.text) return current
@@ -1407,7 +1481,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const threadId = newConversation ? null : targetRef.current?.threadId ?? null
     if (!newConversation && (!threadId || projection?.thread.id !== threadId || archivedThread)) return false
     let appended = false
-    updateComposerDraft(composerDraftKey(root, threadId, rootKey), current => {
+    updateComposerDraft(composerDraftKey(root, threadId, draftScopeKey), current => {
       if (current.state.phase !== 'idle' && (current.state.phase !== 'rejected' || !current.state.restored)) return current
       const next = [current.text, text].filter(part => part.trim()).join('\n\n')
       if (next.length > CONVERSATION_TEXT_LIMIT) return current
@@ -1716,15 +1790,118 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     [selectedThread, selectedThreadAgent],
   )
   useThreadNotifications(interactive ? projection : undefined, selectedThreadTitle)
-  const embeddedFilteredThreads = useMemo(() => {
-    const list = threads ?? []
-    if (!embeddedCrux) return list
-    if (activeAgentContext) {
-      const matched = list.filter((thread) => resolveConversationThreadAgent(thread, knownAgents)?.id === activeAgentContext.id)
-      return matched.length > 0 || query.trim() ? matched : list
+  const isPersonalAssistantHost = Boolean(hasIpc && !compact && !taskScope)
+  const isPersonalBriefHost = Boolean(isPersonalAssistantHost && (embeddedCrux?.assistantMode || (source === 'work' && !activeAgentContext)))
+  const assistant = usePersonalAssistant(isPersonalAssistantHost)
+  const currentAdoptedRoute = useMemo(
+    () => (target?.threadId ? assistant.snapshot?.adoptedRoutes.find(item => item.threadId === target.threadId) : undefined),
+    [assistant.snapshot?.adoptedRoutes, target?.threadId],
+  )
+  const assistantActiveCount = useMemo(() => {
+    const snap = assistant.snapshot
+    if (!snap) return 0
+    return (
+      snap.needsYou.length +
+      snap.adoptedRoutes.filter(item => item.adoptedState === 'driving' || item.adoptedState === 'waiting_active_turn').length +
+      snap.schedules.filter(item => item.status === 'idle' || item.status === 'running').length
+    )
+  }, [assistant.snapshot])
+
+  function toggleAssistantDrawer(tab?: AssistantDrawerTab): void {
+    if (!canInteract()) return
+    if (assistantDrawerOpen && (!tab || tab === assistantDrawerTab)) {
+      setAssistantDrawerOpen(false)
+      requestAnimationFrame(() => assistantDrawerTriggerRef.current?.focus({ preventScroll: true }))
+      return
     }
-    return list.filter((thread) => !resolveConversationThreadAgent(thread, knownAgents))
-  }, [activeAgentContext, embeddedCrux, knownAgents, query, threads])
+    if (panel.active) hidePanel(false)
+    if (tab) setAssistantDrawerTab(tab)
+    setAssistantDrawerOpen(true)
+  }
+
+  useEscLayer(interactive && assistantDrawerOpen, {
+    kind: 'overlay',
+    id: `${panelId}:assistant-drawer`,
+    onClose: () => {
+      setAssistantDrawerOpen(false)
+      requestAnimationFrame(() => assistantDrawerTriggerRef.current?.focus({ preventScroll: true }))
+    },
+    deferWhenInputFocused: true,
+  })
+
+  useEffect(() => {
+    if (!habitSavedNotice || habitNoticeHover) return
+    const timer = window.setTimeout(() => setHabitSavedNotice(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [habitNoticeHover, habitSavedNotice])
+
+  const embeddedFilteredThreads = useMemo(() => {
+    const raw = threads ?? []
+    const scoped = !embeddedCrux
+      ? raw
+      : activeAgentContext
+        ? (() => {
+            const matched = raw.filter((thread) => resolveConversationThreadAgent(thread, knownAgents)?.id === activeAgentContext.id)
+            return matched.length > 0 || query.trim() ? matched : raw
+          })()
+        : raw.filter((thread) => !resolveConversationThreadAgent(thread, knownAgents))
+    if (!assistant.pinnedThreadId || activeAgentContext) return scoped
+    const pinnedIdx = scoped.findIndex(item => item.id === assistant.pinnedThreadId)
+    if (pinnedIdx <= 0) return scoped
+    return [scoped[pinnedIdx], ...scoped.slice(0, pinnedIdx), ...scoped.slice(pinnedIdx + 1)]
+  }, [activeAgentContext, assistant.pinnedThreadId, embeddedCrux, knownAgents, query, threads])
+
+  const defaultAdoptObjective = useMemo(() => {
+    const lastUser = projection?.messages.filter(m => m.role === 'user').at(-1)?.text.trim()
+    if (lastUser) return `围绕「${lastUser.slice(0, 80)}」把当前任务收尾并验证通过，完事通知我`
+    if (selectedThreadTitle) return `完成「${selectedThreadTitle}」当前目标并验证通过后停下等我验收`
+    return '接着把刚才梳理的最后一步处理并核对清楚，完事停下通知我'
+  }, [projection?.messages, selectedThreadTitle])
+
+  const handleAssistantIntent = useCallback(async (intent: PersonalAssistantIntent): Promise<void> => {
+    if (intent.kind === 'once_wait') {
+      const created = await assistant.createWatch({
+        title: intent.title,
+        waitEventKind: intent.waitEventKind,
+        waitTargetRef: intent.waitTargetRef,
+        ttlMinutes: intent.ttlMinutes,
+      })
+      if (created) {
+        composer.setDraft('')
+        setDismissedIntentText(null)
+        setAssistantDrawerTab('watches')
+        if (panel.active) hidePanel(false)
+        setAssistantDrawerOpen(true)
+      }
+      return
+    }
+    if (intent.kind === 'daily_brief') {
+      const updated = await assistant.toggleDailyBrief(intent.enabled)
+      if (updated) {
+        composer.setDraft('')
+        setDismissedIntentText(null)
+      }
+      return
+    }
+    if (intent.kind === 'remember_habit' && typeof api.conversationPersonalPreferences === 'function') {
+      const id = crypto.randomUUID()
+      const res = await api.conversationPersonalPreferences({
+        action: 'save',
+        workspaceKey: workspaceContext.key,
+        id,
+        text: intent.text,
+        expectedRevision: null,
+      })
+      if (res.ok && 'preferences' in res.value) {
+        const savedItem = res.value.preferences.find(item => item.id === id)
+        composer.setDraft('')
+        setDismissedIntentText(null)
+        if (savedItem) {
+          setHabitSavedNotice({ id, revision: savedItem.revision, text: intent.text })
+        }
+      }
+    }
+  }, [assistant, composer, panel.active, workspaceContext.key])
 
   const relatedWork = <ConversationRelations
     relations={projection?.relations}
@@ -1915,6 +2092,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   })
 
   const isChassisUnavailable = !hasIpc || Boolean(read?.error)
+  const composerDraftInMemory = useComposerDraftInMemory(composer.draftKey)
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
+  const preferenceNotice = usePersonalPreferenceNotice(writable && source === 'work' && !taskScope && !activeAgentContext && !selectedThreadAgent)
   const composerDockedNotice: ComposerDockedNotice | null = (() => {
     // P0：底座阻塞（IPC 缺失 / 会话读取失败 / 后台版本不一致），压制一切次级提示且不可关闭
     if (!hasIpc) {
@@ -1945,6 +2125,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           label: '重新读取',
           onClick: reload,
         },
+      }
+    }
+    // The draft still exists in this window, but a restart would lose it; say so without hiding it.
+    if (composerDraftInMemory) {
+      const hasContent = hasComposerDraftContent(readComposerDraft(composer.draftKey))
+      return {
+        id: 'draft:in-memory',
+        tone: 'warning',
+        title: hasContent ? '当前草稿仅在本次打开期间保留' : '草稿没能从本机清掉',
+        description: hasContent ? '本机存储暂时无法写入。关窗前请复制草稿。' : '清空操作未保存，重开应用时可能恢复旧草稿。',
       }
     }
     // P1：当前会话操作、侧聊或回滚还原反馈
@@ -2234,7 +2424,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     collapsed={Boolean(inlineMessageEdit)}
     quietDisabled={isChassisUnavailable}
     suppressModelStatusHint={isChassisUnavailable}
-    onModelChange={composer.setModel} lockedInstanceId={instanceId}
+    onOpenModelSettings={aggregatedMode ? () => useApp.getState().openModelSettingsFromChat(composer.draftKey, code, modelSettingsOwner(code)) : undefined}
+    onCurrentModelSelected={() => { autoSelectedDraftRef.current = null }}
+    onModelChange={(nextModel) => {
+      autoSelectedDraftRef.current = null
+      composer.setModel(nextModel)
+    }} lockedInstanceId={instanceId}
     running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
     canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
     onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
@@ -2264,6 +2459,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       ...(workTask.linkedTask ? { onView: () => workTask.view() } : { actions: [
         { label: '关联已有团队任务…', icon: 'link', onSelect: () => workTask.open('bind'), disabledReason: workTask.linkedReason ?? workTask.bindReason },
         { label: '从此对话创建任务…', icon: 'create', onSelect: () => workTask.open('create'), disabledReason: workTask.linkedReason ?? workTask.createReason },
+        { label: '个人习惯…', icon: 'preferences', onSelect: () => setPreferencesOpen(true),
+          description: preferenceNotice?.count ? `发送时带上 ${preferenceNotice.count} 条已启用的习惯` : '查看和管理本机保存的个人习惯' },
         ...(workTask.pendingTitle ? [{
           label: `取消待关联 · ${workTask.pendingTitle}`, icon: 'link' as const, onSelect: workTask.clearPending, disabledReason: workTask.bindReason,
         }] : workTask.needsReselection ? [{
@@ -2312,6 +2509,32 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
+    {isPersonalAssistantHost && projection && (
+      <AdoptThreadModal
+        open={adoptModalOpen}
+        threadTitle={selectedThreadTitle ?? '当前对话'}
+        defaultObjective={defaultAdoptObjective}
+        busy={assistant.busy}
+        onClose={() => setAdoptModalOpen(false)}
+        onConfirm={async ({ objective, maxTurns }) => {
+          const adopted = await assistant.adoptThread({
+            threadId: projection.thread.id,
+            objective,
+            maxTurns,
+            workspaceRoot: root,
+          })
+          if (adopted) {
+            setAdoptModalOpen(false)
+            if (isPersonalBriefHost) {
+              setAssistantDrawerTab('adopted')
+              if (panel.active) hidePanel(false)
+              setAssistantDrawerOpen(true)
+            }
+          }
+        }}
+      />
+    )}
+    {preferencesOpen && <PersonalPreferencesPanel onClose={() => setPreferencesOpen(false)} />}
     {aggregatedMode && (
       <ConversationQuickSearchModal
         open={quickSearchOpen}
@@ -2811,17 +3034,31 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                     embeddedFilteredThreads.slice(0, 20).map((thread) => {
                       const binding = resolveConversationThreadAgent(thread, knownAgents)
                       const cleanTitle = displayConversationThreadTitle(thread, binding)
+                      const isPinnedMain = !activeAgentContext && assistant.pinnedThreadId === thread.id
                       return (
-                        <button
-                          key={thread.id}
-                          type="button"
-                          data-selected={thread.id === target?.threadId || undefined}
-                          onClick={() => { close(); select({ threadId: thread.id }) }}
-                          className="my-menu-item justify-between"
-                        >
-                          <span className="min-w-0 flex-1 truncate">{cleanTitle}</span>
-                          {thread.id === target?.threadId && <Check size={13} className="shrink-0 text-my-success-text" />}
-                        </button>
+                        <div key={thread.id} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            data-selected={thread.id === target?.threadId || undefined}
+                            onClick={() => { close(); select({ threadId: thread.id }) }}
+                            className="my-menu-item flex-1 justify-between"
+                          >
+                            <span className="min-w-0 flex-1 truncate">{cleanTitle}</span>
+                            {isPinnedMain && <span className="shrink-0 text-my-2xs text-my-secondary">主对话</span>}
+                            {thread.id === target?.threadId && <Check size={13} className="shrink-0 text-my-success-text" />}
+                          </button>
+                          {isPersonalBriefHost && !activeAgentContext && (
+                            <button
+                              type="button"
+                              className="my-icon-control shrink-0"
+                              title={isPinnedMain ? '取消置顶主对话' : '置顶为个人主对话'}
+                              aria-label={isPinnedMain ? '取消置顶主对话' : '置顶为个人主对话'}
+                              onClick={() => assistant.setPinnedThreadId(isPinnedMain ? null : thread.id)}
+                            >
+                              <Pin size={12} className={isPinnedMain ? 'text-my-primary' : 'text-my-icon-tertiary'} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       )
                     })
                   )}
@@ -2842,12 +3079,30 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {projection && <button type="button" className="my-icon-control"
             title="在当前对话中查找 (Ctrl+F)" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
             onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>}
+          {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
+            <Button size="sm" variant="ghost" onClick={() => setAdoptModalOpen(true)}>
+              交给小助手
+            </Button>
+          )}
+          {isPersonalBriefHost && (
+            <button
+              ref={assistantDrawerTriggerRef}
+              type="button"
+              className={assistantActiveCount > 0 ? 'my-control my-control-sm my-button-soft' : 'my-control my-control-sm my-button-ghost'}
+              aria-expanded={assistantDrawerOpen}
+              onClick={() => toggleAssistantDrawer()}
+            >
+              <span className="tabular-nums">
+                {assistantActiveCount > 0 ? `${assistantActiveCount} 项进行中` : '小助手工作台'}
+              </span>
+            </button>
+          )}
           {projection && (projectAvailable || projection.relations.children.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
             title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
             onClick={() => {
               if (!canInteract()) return
               if (panel.active) hidePanel()
-              else { panelReturnFocus.current = panelTrigger.current; panel.show() }
+              else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
             }}><PanelRight size={16} aria-hidden="true" /></button>}
         </>} />
       : <ConversationWorkspaceHeader leading={<>
@@ -2914,12 +3169,30 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             title="在当前对话中查找 (Ctrl+F)" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
             onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>}
           {!compact && <ThreadNotificationMenu />}
+          {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
+            <Button size="sm" variant="ghost" onClick={() => setAdoptModalOpen(true)}>
+              交给小助手
+            </Button>
+          )}
+          {isPersonalBriefHost && (
+            <button
+              ref={assistantDrawerTriggerRef}
+              type="button"
+              className={assistantActiveCount > 0 ? 'my-control my-control-sm my-button-soft' : 'my-control my-control-sm my-button-ghost'}
+              aria-expanded={assistantDrawerOpen}
+              onClick={() => toggleAssistantDrawer()}
+            >
+              <span className="tabular-nums">
+                {assistantActiveCount > 0 ? `${assistantActiveCount} 项进行中` : '小助手工作台'}
+              </span>
+            </button>
+          )}
           {projection && (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
             title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
             onClick={() => {
               if (!canInteract()) return
               if (panel.active) hidePanel()
-              else { panelReturnFocus.current = panelTrigger.current; panel.show() }
+              else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
             }}><PanelRight size={17} aria-hidden="true" /></button>}
         </>} />}
       projectIntake={projectIntake && <ProjectConversationIntake root={root} enabled={writable}
@@ -2933,6 +3206,36 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           if (added) focusComposer()
           return added
         }} />}>
+        {isPersonalAssistantHost && (
+          <AdoptedThreadBar
+            route={currentAdoptedRoute}
+            takeOverNotice={assistant.lastTakeOverNotice}
+            busy={assistant.busy}
+            onTakeOver={(route) => void assistant.takeOverThread({
+              threadId: route.threadId,
+              expectedLeaseGeneration: route.leaseGeneration,
+            }).then(() => reload())}
+            onDismissNotice={assistant.clearTakeOverNotice}
+            onOpenDrawer={() => toggleAssistantDrawer('needsYou')}
+          />
+        )}
+        {isPersonalBriefHost && (
+          <DailyBriefCard
+            brief={assistant.snapshot?.dailyBrief}
+            busy={assistant.busy}
+            onFillDraft={(draftText) => {
+              composer.setDraft(draftText)
+              focusComposerStable()
+            }}
+            onSelectThread={(threadId) => select({ threadId })}
+            onDismiss={assistant.dismissBriefItem}
+            onRefresh={() => void assistant.refresh()}
+            onTriggerBrief={async () => {
+              const scheduleId = assistant.snapshot?.dailyBrief.scheduleId
+              return scheduleId ? assistant.triggerSchedule(scheduleId) : false
+            }}
+          />
+        )}
         {projection && (
           <ThreadFindBar
             open={threadFindOpen}
@@ -3082,6 +3385,42 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </>} />}
           {!showFloatingComposer && annotationBarNode}
         </div>
+        {!showFloatingComposer && isPersonalBriefHost && writable && (
+          <>
+            <AssistantIntentHint
+              draftText={composer.draft}
+              busy={assistant.busy}
+              dismissedText={dismissedIntentText}
+              onExecute={handleAssistantIntent}
+              onDismiss={(text) => setDismissedIntentText(text)}
+            />
+            {habitSavedNotice && (
+              <div className="my-conversation-column mb-1.5">
+                <div
+                  role="status"
+                  onMouseEnter={() => setHabitNoticeHover(true)}
+                  onMouseLeave={() => setHabitNoticeHover(false)}
+                  className="flex items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-1.5 text-my-xs text-my-secondary"
+                >
+                  <span className="truncate">已记住习惯：{habitSavedNotice.text}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button size="sm" variant="ghost" onClick={() => {
+                      const targetId = habitSavedNotice.id
+                      const expectedRevision = habitSavedNotice.revision
+                      setHabitSavedNotice(null)
+                      if (typeof api.conversationPersonalPreferences === 'function') {
+                        void api.conversationPersonalPreferences({ action: 'delete', workspaceKey: workspaceContext.key, id: targetId, expectedRevision })
+                      }
+                    }}>撤销</Button>
+                    <button type="button" className="my-icon-control" aria-label="关闭提示" onClick={() => setHabitSavedNotice(null)}>
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
         {!showFloatingComposer && composerNode}
     </ChatView>
     {canRenderRightPanel && projection && hostThreadId &&
@@ -3167,6 +3506,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             activeRun={Boolean(activeRun)} writable={writable && !archivedThread}>{relatedWork}</ConversationProjectSurfaces>
             : relatedWork}
       </ConversationRightPanel>}
+    {isPersonalBriefHost && (
+      <AssistantCompanionDrawer
+        open={assistantDrawerOpen}
+        activeTab={assistantDrawerTab}
+        onTabChange={setAssistantDrawerTab}
+        onClose={() => {
+          setAssistantDrawerOpen(false)
+          requestAnimationFrame(() => assistantDrawerTriggerRef.current?.focus({ preventScroll: true }))
+        }}
+        onSelectThread={(threadId) => select({ threadId })}
+        assistant={assistant}
+      />
+    )}
     {interactive && !hostThreadId && draftArtifact && (
       <aside className="conversation-right-surface" aria-label="产物画布">
         <OpenArtifactFrame

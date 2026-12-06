@@ -36,6 +36,7 @@ import {
   type CruxTask,
   type CruxTaskStatus
 } from '@shared/crux'
+import { supportsCorrectionLessons } from '@shared/team-governance'
 import { api } from '../../api'
 import { StateGroupIcon } from '../../my/icons'
 import {
@@ -74,6 +75,8 @@ import { statusDisplayName, statusOf, useCrux } from '../store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
 import { Drawer, formatCollaborationTime, MemberChip, PriorityBadge } from '../ui'
 import { EmbeddedTaskPost, type TaskFocusTarget } from './TaskDetailDrawer'
+import { CorrectionLessonQueue } from '../governance/CorrectionLessonQueue'
+import { InboxPreflightQueue } from '../../bot-assistant/PreflightReviewList'
 
 type SnoozeOption = '20m' | '2h' | 'tomorrow' | 'nextweek'
 type ClearMode = 'all' | 'by-status'
@@ -1658,6 +1661,8 @@ export function InboxPage(): JSX.Element | null {
   const [focusTarget, setFocusTarget] = useState<TaskFocusTarget | undefined>(undefined)
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set())
   const [resolvedBanner, setResolvedBanner] = useState<ResolvedBannerState | null>(null)
+  const [lessonQueues, setLessonQueues] = useState<Record<string, boolean>>({})
+  const [hasPreflights, setHasPreflights] = useState(false)
 
   const baselineRef = useRef<ThreadBaseline | null>(null)
   const inFlightKeysRef = useRef<Set<string>>(new Set())
@@ -1684,6 +1689,7 @@ export function InboxPage(): JSX.Element | null {
     setFocusTarget(undefined)
     setResolvedBanner(null)
     setClearModalOpen(false)
+    setLessonQueues({})
     baselineRef.current = null
   }, [owner])
 
@@ -2378,6 +2384,11 @@ export function InboxPage(): JSX.Element | null {
     triageCount === 0 &&
     (tab === 'cleared' || buckets.cleared.length === 0) &&
     (spaceScope === 'all' || crossSpaceSummary.otherSpaces.length === 0)
+  const lessonApi = workspaceContext.state === 'connected' && (tab === 'important' && (intent === 'all' || intent === 'action'))
+    && Object.hasOwn(api, 'cruxGovernance') && supportsCorrectionLessons(api.cruxGovernance) ? api.cruxGovernance : undefined
+  const lessonSpaces = lessonApi && actorId ? spaceScope === 'all' ? visibleSpaces : activeSpace ? [activeSpace] : [] : []
+  const hasLessons = lessonSpaces.some(space => lessonQueues[space.id])
+  const showPreflightQueue = tab === 'important' && (intent === 'all' || intent === 'action')
 
   const zeroTitle = hasActiveFilter
     ? '当前筛选条件下没有提醒'
@@ -2573,7 +2584,16 @@ export function InboxPage(): JSX.Element | null {
             </div>
           )}
 
-          {orderedThreads.length === 0 ? (
+          {lessonApi && actorId && lessonSpaces.map(space => <CorrectionLessonQueue key={`${owner}:${space.id}`} api={lessonApi}
+            workspaceKey={workspaceContext.key} spaceId={space.id} spaceName={space.name} actorId={actorId} keyword={keyword}
+            canManage={workspaceContext.canManage || space.ownerId === actorId}
+            onVisibleChange={visible => setLessonQueues(previous => previous[space.id] === visible ? previous : { ...previous, [space.id]: visible })} />)}
+
+          {showPreflightQueue && (
+            <InboxPreflightQueue keyword={keyword} onVisibleChange={setHasPreflights} />
+          )}
+
+          {orderedThreads.length === 0 ? (hasLessons || (showPreflightQueue && hasPreflights)) ? null : (
             <>
               <section className="collab-inbox-zero-card" aria-label={zeroTitle}>
                 <div className="flex min-w-0 flex-1 items-center gap-3.5">

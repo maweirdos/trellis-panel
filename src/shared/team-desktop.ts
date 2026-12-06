@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { deviceEnrollmentInputSchema, teamCommandIdSchema, teamFeedbackInputSchema, teamIdSchema, teamMaterialKindSchema, teamVisibilitySchema, type TeamCommandReply, type TeamDevice, type TeamEventPage, type TeamFeedback, type TeamMaterialVersion, type TeamPage, type TeamPerson, type TeamProject, type TeamPublishedDocument, type TeamTeam } from './team-platform'
 import type { TeamInvitation } from './team-invitations'
-import type { DesktopTeamAccount, DesktopTeamAuthOptions, DesktopTeamConnectWorkspaceInput, DesktopTeamCreateInvitationInput, DesktopTeamCreatedInvitation, DesktopTeamCreatedOrganization, DesktopTeamCreatedWorkspace, DesktopTeamCreateOrganizationInput, DesktopTeamCreateWorkspaceInput, DesktopTeamInvitationAcceptInput, DesktopTeamInvitationInput, DesktopTeamLoginInput, DesktopTeamPageOptions, DesktopTeamRegisterInput } from './team-desktop-account'
+import type { DesktopTeamAccount, DesktopTeamAuthOptions, DesktopTeamConnectWorkspaceInput, DesktopTeamCreateInvitationInput, DesktopTeamCreatedInvitation, DesktopTeamCreatedOrganization, DesktopTeamCreatedWorkspace, DesktopTeamCreateOrganizationInput, DesktopTeamCreateWorkspaceInput, DesktopTeamInvitationAcceptInput, DesktopTeamInvitationInput, DesktopTeamInvitationListInput, DesktopTeamInvitationRevokeInput, DesktopTeamLoginInput, DesktopTeamPageOptions, DesktopTeamRegisterInput } from './team-desktop-account'
 
 export const desktopConnectionIdSchema = z.string().uuid()
 export const desktopPairingInputSchema = deviceEnrollmentInputSchema.extend({ origin: z.string().min(1).max(2048) }).strict()
@@ -54,6 +54,8 @@ export interface DesktopTeamApi {
   executionCommand(input: z.infer<typeof import('./team-task-execution').desktopExecutionCommandSchema>): Promise<z.infer<typeof import('./team-task-execution').teamExecutionCommandReplySchema>>
   executionReconcile(input: z.infer<typeof import('./team-task-execution').desktopExecutionCommandSchema>): Promise<import('./team-task-execution').TeamExecutionReceipt | null>
   executionPending(input: z.input<typeof import('./team-task-execution').desktopExecutionPendingInputSchema>): Promise<z.infer<typeof import('./team-task-execution').desktopExecutionPendingPageSchema>>
+  ruleDeliveryHistory(input: z.infer<typeof import('./team-task-execution').desktopExecutionHistorySchema>): Promise<import('./team-rule-delivery-history').TeamRuleDeliveryHistoryRead>
+  ruleDeliveryReview(input: { connectionId: z.infer<typeof desktopConnectionIdSchema>; task: import('./team-task-execution').TeamTaskRef; command: import('./team-rule-delivery-history').TeamRuleDeliveryReviewCommand }): Promise<{ status: 'committed' | 'duplicate'; commandId: string; result: import('./team-rule-delivery-history').TeamRuleDeliveryReceipt }>
   authOptions(origin: string): Promise<DesktopTeamAuthOptions>
   accounts(): Promise<DesktopTeamAccount[]>
   login(input: DesktopTeamLoginInput): Promise<DesktopTeamAccount>
@@ -64,6 +66,8 @@ export interface DesktopTeamApi {
   workspaces(accountId: string, options?: DesktopTeamPageOptions): Promise<TeamPage<TeamProject>>
   createWorkspace(input: DesktopTeamCreateWorkspaceInput): Promise<TeamCommandReply<DesktopTeamCreatedWorkspace>>
   createInvitation(input: DesktopTeamCreateInvitationInput): Promise<DesktopTeamCreatedInvitation>
+  invitations(input: DesktopTeamInvitationListInput): Promise<TeamPage<TeamInvitation>>
+  revokeInvitation(input: DesktopTeamInvitationRevokeInput): Promise<TeamCommandReply<TeamInvitation>>
   inspectInvitation(input: DesktopTeamInvitationInput): Promise<TeamInvitation>
   acceptInvitation(input: DesktopTeamInvitationAcceptInput): Promise<TeamCommandReply<TeamInvitation>>
   connectWorkspace(input: DesktopTeamConnectWorkspaceInput): Promise<DesktopTeamConnection>

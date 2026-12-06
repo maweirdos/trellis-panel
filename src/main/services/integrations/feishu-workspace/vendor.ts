@@ -124,6 +124,26 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
         token, signal, mutates: true, payload: { msg_type: 'text', content: JSON.stringify({ text }), uuid }
       })
       if (!replyResponse.safeParse(result).success) throw new IntegrationError('飞书回复结果无法确认', 'uncertain')
+    },
+    async sendDirectText(credentials: FeishuCredentials, openId: string, text: string, uuid: string, signal?: AbortSignal): Promise<void> {
+      if (!openIdSchema.safeParse(openId).success || !z.uuid().safeParse(uuid).success || !text.trim() || text.length > 4000) {
+        throw new IntegrationError('飞书主动推送参数无效', 'invalid')
+      }
+      const token = await tenantToken(credentials, signal)
+      const result = await http.api(`${MESSAGES_PATH}?receive_id_type=open_id`, {
+        token,
+        signal,
+        mutates: true,
+        payload: { receive_id: openId, msg_type: 'text', content: JSON.stringify({ text }), uuid },
+      })
+      if (!replyResponse.safeParse(result).success) throw new IntegrationError('飞书主动推送结果无法确认', 'uncertain')
+    },
+    async react(credentials: FeishuCredentials, messageId: string, emojiType = 'EYES', signal?: AbortSignal): Promise<void> {
+      if (!messageIdSchema.safeParse(messageId).success || !emojiType.trim()) return
+      const token = await tenantToken(credentials, signal)
+      await http.api(`${MESSAGES_PATH}/${messageId}/reactions`, {
+        token, signal, mutates: true, payload: { reaction_type: { emoji_type: emojiType.trim() } }
+      })
     }
   }
 }

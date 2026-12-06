@@ -14,6 +14,26 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   taskMaterialTarget: null,
   setTaskMaterialTarget: (path) => set({ taskMaterialTarget: path }),
   specDocumentTarget: null,
+  modelSettingsReturn: null,
+  modelSettingsResumeDraft: null,
+  openModelSettingsFromChat: (draftKey, privateCodeChat, owner) => {
+    if (get().page !== 'chat') return
+    set({ modelSettingsReturn: { draftKey, privateCodeChat, owner, id: crypto.randomUUID() } })
+    get().setPage('models')
+  },
+  returnToChatFromModelSettings: (owner, originalId) => {
+    const { page, modelSettingsReturn: destination, setPage } = get()
+    if (page !== 'models' || !destination || destination.id !== originalId || destination.owner !== owner) return false
+    setPage('chat', { privateCodeChat: destination.privateCodeChat })
+    set({ modelSettingsResumeDraft: destination })
+    return true
+  },
+  consumeModelSettingsResume: (draftKey, owner, originalId) => {
+    const { page, modelSettingsResumeDraft: destination } = get()
+    if (page !== 'chat' || destination?.draftKey !== draftKey || destination.owner !== owner || destination.id !== originalId) return false
+    set({ modelSettingsResumeDraft: null })
+    return true
+  },
   openSpecDocument: (path) => {
     const projectRoot = get().snapshot?.meta.root
     if (!projectRoot) return
@@ -42,7 +62,10 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
     set({ sidebarCollapsed: collapsed })
   },
 
-  setPage: (page, options) => set((state) => ({ page, privateCodeChat: page === 'chat' && options?.privateCodeChat === true, navigationRevision: state.navigationRevision + 1, openTaskDir: null, openTaskArchived: false, taskExpandOrigin: null, taskMaterialTarget: null, specDocumentTarget: null })),
+  setPage: (page, options) => set((state) => ({ page, privateCodeChat: page === 'chat' && options?.privateCodeChat === true, navigationRevision: state.navigationRevision + 1,
+    modelSettingsReturn: page === 'models' && (state.page === 'chat' || state.page === 'models') ? state.modelSettingsReturn : null,
+    modelSettingsResumeDraft: null,
+    openTaskDir: null, openTaskArchived: false, taskExpandOrigin: null, taskMaterialTarget: null, specDocumentTarget: null })),
 
   setIntakeOpen: (on) => set({ intakeOpen: on }),
 

@@ -4,7 +4,7 @@ import type { ProjectWorkbenchFileStat, ProjectWorkbenchStats } from '../../../s
 import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
 import { DaemonError } from '../../daemon/errors'
 import { assertGitReadSafety, gitReadonlyFileDiff } from '../devtools-git'
-import { checkedGit, GIT_DIFF_CAP, readGit } from '../git-readonly-reader'
+import { checkedGit, GIT_DIFF_CAP, parseNumstat, readGit } from '../git-readonly-reader'
 import { gitWorkspace } from '../git-workspace'
 import { checkedDirectory, pathKey, readRegular } from '../private-conversations/files'
 import { workbenchPath } from './files'
@@ -69,26 +69,6 @@ export async function workbenchGitStatus(root: string, current: () => void) {
   if (!result.ok) throw new WorkbenchError(result.code, result.error)
   if (pathKey(result.snapshot.repoRoot) !== pathKey(root)) throw new DaemonError('E_CONFLICT', '原 Git 工作树已变化。')
   return result.snapshot
-}
-
-export function parseNumstat(stdout: string): ProjectWorkbenchFileStat[] {
-  const fields = stdout.split('\0')
-  const files: ProjectWorkbenchFileStat[] = []
-  for (let index = 0; index < fields.length - 1; index++) {
-    const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(fields[index])
-    if (!match) throw new DaemonError('E_IO', 'Git 差异统计格式无效。')
-    const previousPath = match[3] === '' ? fields[++index] : null
-    const path = previousPath !== null ? fields[++index] : match[3]
-    if (!path || previousPath === '') throw new DaemonError('E_IO', 'Git 差异路径格式无效。')
-    files.push({
-      path,
-      previousPath,
-      additions: match[1] === '-' ? 0 : Number(match[1]),
-      deletions: match[2] === '-' ? 0 : Number(match[2]),
-      binary: match[1] === '-' || match[2] === '-',
-    })
-  }
-  return files
 }
 
 function sum(files: ProjectWorkbenchFileStat[]): ProjectWorkbenchStats {

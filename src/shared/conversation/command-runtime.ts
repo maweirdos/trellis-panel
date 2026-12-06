@@ -5,6 +5,7 @@ import { conversationAttachmentReferenceFields } from './attachments'
 import type { ChatAttachment } from './chatAttachment'
 import type { ProviderRequestKind, RuntimeMode, ProviderInteractionMode } from './providerPolicy'
 import { modelSelectionIdSchema } from '../model-selection'
+import { workTaskSourceTextSchema } from './work-task-action'
 import {
   conversationForkSourceSchema, conversationHistoryReferencesSchema,
   type ConversationThreadRelation, type ConversationThreadRelations,
@@ -29,6 +30,7 @@ export const conversationModelOptionsSchema = z.array(z.strictObject({
 export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({
     ...base, ...conversationAttachmentReferenceFields, type: z.literal('message.dispatch'), messageId: id, text, model, instanceId,
+    workTaskSourceText: workTaskSourceTextSchema.optional(),
     deliveryIntent: z.enum(['auto', 'steer']).optional(), options: conversationModelOptionsSchema.optional(),
     references: conversationHistoryReferencesSchema.optional(),
     manualContinuationOfRunId: id.optional(),

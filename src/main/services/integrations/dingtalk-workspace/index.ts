@@ -8,7 +8,7 @@ import { createDingTalkInbox } from './inbox'
 import { digest, type DingState } from './repository'
 export { DingTalkRepository } from './repository'
 export { createStableDingTalkStreamFactory } from './stream'
-export type { DingTalkActions, DingTalkPorts, DingTalkExecutionPort, DingTalkPersonalPort, DingTalkWorkspacePort, DingTalkProtectionPort } from './ports'
+export type { DingTalkActions, DingTalkPorts, DingTalkBotGatewayPort, DingTalkExecutionPort, DingTalkPersonalPort, DingTalkWorkspacePort, DingTalkProtectionPort } from './ports'
 export type { DingTalkStreamFactory, DingTalkStreamNetwork, StableDingTalkClient } from './stream'
 
 /** Native composition: construct once inside the leased daemon, then start its
@@ -83,7 +83,23 @@ export function createDingTalkWorkspace(ports: DingTalkPorts) {
           else streams.set(id, { key: entry.key, close: stream.close })
         } catch { streams.delete(id); repository.change(next => { for (const assistant of next.assistants) if (assistant.appId === id && assistant.appRevision === entry.app.revision) { assistant.state = 'blocked'; assistant.detail = 'Stream SDK 或代理适配不可用，请检查依赖与网络设置' } }); notify() }
       }
-    })().finally(() => { synchronizing = undefined })
+    })().finally(() => {
+      synchronizing = undefined
+      if (ports.botGateway) {
+        const latest = repository.read()
+        for (const assistant of latest.assistants) {
+          ports.botGateway.registerChannelConnection({
+            channel: 'dingtalk',
+            connectionId: assistant.id,
+            label: assistant.name,
+            enabled: assistant.enabled,
+            connected: assistant.state === 'registered' && streams.has(assistant.appId),
+            mode: assistant.policy.allowedGroups.length > 0 ? 'group_duty' : 'owner_dm',
+            allowedGroupCount: assistant.policy.allowedGroups.length,
+          })
+        }
+      }
+    })
     return synchronizing
   }
   function invalidateDependents(state: DingState, appId: string, detail: string): void {
@@ -269,7 +285,15 @@ export function createDingTalkWorkspace(ports: DingTalkPorts) {
       if (!closed) timer = setInterval(() => { if (idleProbes.size) return; try { inbox.tick(); void syncStreams().catch(() => {}) } catch { /* State corruption/owner loss closes admission on the next explicit operation. */ } }, 1500)
     },
     async closeAdmission() { closed = true; inbox.closeAdmission(); if (timer) clearInterval(timer); await synchronizing; for (const stream of streams.values()) await stream.close(); streams.clear() },
-    async shutdown() { closed = true; if (timer) clearInterval(timer); await synchronizing; for (const stream of streams.values()) await stream.close(); streams.clear(); await inbox.close() },
+    async shutdown() {
+      closed = true
+      if (ports.botGateway) {
+        for (const assistant of repository.read().assistants) {
+          ports.botGateway.unregisterConnection('dingtalk', assistant.id)
+        }
+      }
+      if (timer) clearInterval(timer); await synchronizing; for (const stream of streams.values()) await stream.close(); streams.clear(); await inbox.close()
+    },
     /** Native-only delivery evidence hook. Call only after a verified vendor
      * callback or actual documented query; an IPC caller cannot invoke it. */
     recordDeliveryEvidence(input: { appId: string; processQueryKey: string; outcome: 'delivered' | 'failed'; evidence: string }) {

@@ -39,6 +39,7 @@ const retainedLists = new Map<string, CatalogRead>()
 const retainedReads = new Map<string, DescriptorRead>()
 const revalidatedLists = new Set<string>()
 const revalidatedReads = new Set<string>()
+const externallyInvalidatedScopes = new Set<string>()
 
 const STORAGE_PREFIX = 'crux.conversation.catalog.v1:'
 const STORAGE_INDEX_KEY = 'crux.conversation.catalog.v1:__index'
@@ -144,6 +145,7 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
   const readsRef = useRef(reads)
   readsRef.current = reads
   const pending = useRef(new Set<string>())
+  const queuedListRefresh = useRef<string>()
   const provisionalAttempts = useRef(new Map<string, number>())
   const provisionalTimers = useRef(new Map<string, number>())
   const mountedRef = useRef(true)
@@ -158,11 +160,20 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
   }, [key])
 
   const list = listByScope.get(key) ?? (!source ? hydrateScopeList(key) : undefined)
+  const catalogInvalidated = !source && externallyInvalidatedScopes.has(key)
+  useEffect(() => {
+    if (!source) externallyInvalidatedScopes.delete(key)
+  }, [key, source, catalogInvalidated])
 
   const refresh = useCallback(async (force = false): Promise<void> => {
-    if (!interactive || pending.current.has(key)) return
+    if (!interactive) return
+    if (pending.current.has(key)) {
+      if (force) queuedListRefresh.current = key
+      return
+    }
     const currentList = listByScopeRef.current.get(key) ?? (!source ? hydrateScopeList(key) : undefined)
-    if (!force && currentList?.status === 'ready' && (source || revalidatedLists.has(key))) return
+    const invalidated = !source && externallyInvalidatedScopes.has(key)
+    if (!force && currentList?.status === 'ready' && (source || revalidatedLists.has(key)) && !invalidated) return
     pending.current.add(key)
     const request = Symbol()
     const keepVisible = !force && currentList?.status === 'ready'
@@ -183,6 +194,7 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
       pending.current.delete(key)
     }
     if (!source) {
+      if (invalidated) externallyInvalidatedScopes.delete(key)
       if (next.status === 'ready') {
         revalidatedLists.add(key)
         retainedLists.set(key, next)
@@ -201,13 +213,18 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
       }
       return new Map(previous).set(key, next)
     })
+    if (queuedListRefresh.current === key) {
+      queuedListRefresh.current = undefined
+      void refresh(true)
+    }
   }, [interactive, key, root, task, source])
 
   const ensure = useCallback(async (instanceId: string, force = false): Promise<void> => {
     const readKey = JSON.stringify([key, instanceId])
     const current = readsRef.current.get(readKey) ?? (!source ? hydrateInstanceRead(key, instanceId) : undefined)
+    const invalidated = !source && externallyInvalidatedScopes.has(key)
     const isAuthoritative = current?.status === 'ready' && !current.descriptor.provisional && (Boolean(source) || revalidatedReads.has(readKey))
-    if (!interactive || pending.current.has(readKey) || current?.status === 'loading' || (!force && isAuthoritative)) return
+    if (!interactive || pending.current.has(readKey) || current?.status === 'loading' || (!force && isAuthoritative && !invalidated)) return
     const existingTimer = provisionalTimers.current.get(readKey)
     if (existingTimer !== undefined) {
       window.clearTimeout(existingTimer)
@@ -229,6 +246,7 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
       pending.current.delete(readKey)
     }
     if (!source) {
+      if (invalidated) externallyInvalidatedScopes.delete(key)
       if (next.status === 'ready') {
         retainedReads.set(readKey, next)
         if (!next.descriptor.provisional) {
@@ -292,6 +310,14 @@ export type ConversationModelCatalog = Omit<ReturnType<typeof useConversationMod
 
 export function isSameComposerModel(left: ComposerModel | null, right: ComposerModel): boolean {
   return left?.instanceId === right.instanceId && left.id === right.id
+}
+
+export function invalidateConversationModelCatalog(): void {
+  externallyInvalidatedScopes.clear()
+  retainedLists.clear()
+  retainedReads.clear()
+  revalidatedLists.clear()
+  revalidatedReads.clear()
 }
 
 export function turnOptionsForModel(descriptor: ConversationDriverDescriptor, model: ComposerModel): readonly ConversationDriverOption[] {

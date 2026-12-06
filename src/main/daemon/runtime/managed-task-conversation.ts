@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import type { ConversationAuthority } from '../../../shared/conversation/desktop'
 import type { ProviderOptionSelections } from '../../../shared/conversation/model'
 import type { NativeTaskStart } from '../../../shared/native-task-execution'
+import type { ConversationThreadCommandState } from '../../../shared/conversation/command-runtime'
+import { teamRelativePathSchema } from '../../../shared/team-platform'
 import { DaemonError } from '../errors'
 import { directoryIdentity, pathKey } from '../../services/private-conversations/files'
 import type { ConversationDriverRegistry } from '../../services/conversation/providers/registry'
@@ -23,6 +25,7 @@ export interface ManagedTaskConversationAuthority extends ConversationAuthority 
   }
   assertCurrent(): Promise<void>
   assertSpawnCurrent(): void
+  beforeManagedSend?(input: { runId: string; nativeThreadId: string; promptDigest: string }): void
 }
 
 export interface ManagedTaskConversationRoute {
@@ -38,6 +41,10 @@ export interface ManagedTaskConversationRun {
   readonly nativeThreadId?: string
   readonly nativeTurnId?: string
   readonly engineAccepted: boolean
+  readonly dispatch: ConversationThreadCommandState['dispatch']
+  readonly promptDigest?: string
+  readonly userTextDigest?: string
+  readonly changedFiles: readonly string[]
   readonly terminal?: 'completed' | 'failed' | 'cancelled'
   readonly outputSettled: boolean
   readonly finalText?: string
@@ -54,7 +61,17 @@ export interface ManagedTaskConversationPort {
     text: string
   }): Promise<Pick<ManagedTaskConversationRun, 'threadId' | 'runId'>>
   read(authority: ConversationAuthority, commandId: string): ManagedTaskConversationRun | null
-  close(authority: ConversationAuthority, commandId: string, instanceId: string): Promise<void>
+  /** Queue one durable correction on the original managed thread. The same commandId never sends twice. */
+  correct(input: {
+    authority: ManagedTaskConversationAuthority
+    threadId: string
+    commandId: string
+    instanceId: string
+    model: string
+    options?: ProviderOptionSelections
+    text: string
+  }): Promise<{ threadId: string; runId: string }>
+  close(authority: ConversationAuthority, commandId: string, instanceId: string, correctionIds?: readonly string[]): Promise<void>
 }
 
 export function managedTaskConversationPort(input: {
@@ -100,34 +117,61 @@ export function managedTaskConversationPort(input: {
       return { threadId: result.threadId, runId: result.runId }
     },
     read(authority, commandId) {
-      const original = receipt(authority, commandId)
-      if (!original) return null
-      const { threadId, runId } = original
-      const snapshot = kernel.readThread(threadId, authority.ownerId, authority.spaceId, authority.projectId)
-      const run = snapshot?.runs.find(item => item.id === runId)
-      if (!run) return null
-      const terminal = original.dispatch === 'completed' && run.status === 'completed' ? 'completed'
+      const evidence = kernel.readManagedTaskRun(authority, commandId)
+      if (!evidence) return null
+      const { receipt: original, run, messages, turnItems, promptDigest } = evidence
+      const terminal = original.dispatch === 'completed' && run.status === 'completed' && !run.outcomeUnknown ? 'completed'
         : run.status === 'cancelled' || run.status === 'interrupted' ? 'cancelled'
           : original.dispatch === 'failed' ? 'failed' : undefined
-      const finalMessages = snapshot?.messages.filter(item => item.runId === runId && item.role === 'assistant') ?? []
+      const finalMessages = messages.filter(item => item.role === 'assistant' && item.nodeId === null)
       const outputSettled = Boolean(terminal && !run.lifecycle?.backgroundRunning && !finalMessages.some(item => item.streaming))
+      const text = messages.find(item => item.role === 'user' && item.id === run.userMessageId)?.text
+      const changedFiles = new Set<string>()
+      if (terminal === 'completed' && outputSettled) {
+        for (const item of turnItems) {
+          if (item.type !== 'file_change' || !item.diffStr) continue
+          for (const change of item.changes ?? []) {
+            if (['add', 'update'].includes(change.operation) && teamRelativePathSchema.safeParse(change.path).success) changedFiles.add(change.path)
+          }
+        }
+      }
       return {
-        threadId, runId, nativeThreadId: run.providerThreadId ?? undefined, nativeTurnId: run.nativeTurnId,
+        threadId: original.threadId, runId: run.id, nativeThreadId: run.providerThreadId ?? undefined, nativeTurnId: run.nativeTurnId,
+        dispatch: original.dispatch, promptDigest,
+        userTextDigest: text === undefined ? undefined : createHash('sha256').update(text, 'utf8').digest('hex'),
+        changedFiles: changedFiles.size > 64 ? [] : [...changedFiles].sort(),
         engineAccepted: Boolean(run.engineAcceptedAt), terminal, outputSettled,
-        ...(terminal === 'completed' && outputSettled && { finalText: finalMessages.map(item => item.text).join('\n\n') }),
+        ...(terminal === 'completed' && outputSettled && { finalText: finalMessages.at(-1)?.text }),
       }
     },
-    async close(authority, commandId, instanceId) {
+    async correct({ authority, threadId, commandId, instanceId, model, options, text }) {
+      await authority.assertCurrent()
+      authority.assertSpawnCurrent()
+      const result = await kernel.command({ type: 'message.dispatch', commandId, threadId,
+        messageId: createHash('sha256').update(`correction:${commandId}`, 'utf8').digest('hex').slice(0, 32),
+        text, model, instanceId, ...(options?.length ? { options: options.map(option => ({ id: option.id, value: option.value })) } : {}) },
+      { ...authority, assertCurrent: authority.assertCurrent })
+      if (!result.runId) throw new DaemonError('E_UNKNOWN', '原纠偏尚未取得回合编号，请沿原命令核对。', 'unknown')
+      return { threadId: result.threadId, runId: result.runId }
+    },
+    async close(authority, commandId, instanceId, correctionIds = []) {
       const identity = directoryIdentity(authority.cwd)
       const assertCurrent = (): void => {
         input.assertOwner()
         if (directoryIdentity(authority.cwd) !== identity) throw new DaemonError('E_CONFLICT', '原任务工作副本的物理身份已变化。')
       }
       const original = receipt(authority, commandId)
+      const cleanupAuthority = { ...authority, assertCurrent, assertSpawnCurrent: assertCurrent }
+      for (const correctionId of correctionIds) {
+        const pending = kernel.readManagedTaskRun(authority, correctionId)?.receipt
+        if (!pending?.runId || pending.threadId !== original?.threadId || ['completed', 'failed', 'cancelled'].includes(pending.dispatch)) continue
+        await kernel.command({ type: 'run.interrupt', threadId: pending.threadId, runId: pending.runId, commandId: `execution-stop:${correctionId}` }, cleanupAuthority).catch(error => {
+          if (!(error instanceof DaemonError) || error.code !== 'E_CONFLICT') throw error
+        })
+      }
       const stopId = `execution-stop:${commandId}`
       const confirmed = await kernel.cleanupTaskConversation({ receipt: original, instanceId, commandId: stopId },
-        { ...authority, assertCurrent, assertSpawnCurrent: assertCurrent },
-      )
+        cleanupAuthority)
       if (!confirmed) throw new DaemonError('E_UNKNOWN', '原任务引擎尚未确认关闭，保留工作副本租约。', 'unknown')
     },
   }

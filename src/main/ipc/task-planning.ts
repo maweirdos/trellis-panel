@@ -18,7 +18,9 @@ import type { PrivateConversations } from '../services/private-conversations/ser
 import { handle } from './registry'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import { workTaskActionChannel } from '../../shared/conversation/work-task-action'
+import { personalPreferencesChannel } from '../../shared/conversation/preferences'
 import { WorkConversationTaskActions } from '../services/conversation/work-task-action'
+import { PersonalPreferences, personalPreferenceIdentity } from '../services/conversation/personal-preferences'
 
 /** Desktop main owns every task, account, physical-root and fixed-material join. */
 export function registerTaskPlanningIpc(_conversations: PrivateConversations, getMain: () => BrowserWindow | null, overrides?: TaskPlanningPorts): TaskPlanningService {
@@ -45,6 +47,25 @@ export function registerTaskPlanningIpc(_conversations: PrivateConversations, ge
     }
   }
   const workTask = new WorkConversationTaskActions(dataDir)
+  const personalPreferences = new PersonalPreferences(dataDir, () => personalPreferenceIdentity(dataDir))
+  handle(personalPreferencesChannel, async (event, input: unknown) => {
+    const main = getMain()
+    const document = main && captureAppWindowDocument(main, event)
+    if (!main || !document) return ipcFail(IpcErrorCode.Denied, '个人习惯只能由原生主窗口管理。')
+    try {
+      const action = input && typeof input === 'object' && 'action' in input ? String(input.action) : ''
+      const clearUsage = action === 'usage' && Boolean(input && typeof input === 'object' && 'clear' in input && input.clear)
+      const value = clearUsage ? await personalPreferences.clearUsage(input)
+        : action === 'save' ? await personalPreferences.save(input)
+        : action === 'delete' ? await personalPreferences.delete(input)
+        : action === 'usage' ? await personalPreferences.usage(input) : await personalPreferences.list(input)
+      if (getMain() !== main || !document()) return ipcFail(IpcErrorCode.Conflict, '原页面已变化，请回到原窗口核对。')
+      return { ok: true as const, value }
+    } catch (error) {
+      return ipcFail(error instanceof z.ZodError ? IpcErrorCode.InvalidArg : IpcErrorCode.Conflict,
+        error instanceof z.ZodError ? '个人习惯参数无效。' : error instanceof Error ? error.message : '个人习惯未能保存，请重试。')
+    }
+  })
   handle(workTaskActionChannel, async (event, input: unknown) => {
     const main = getMain()
     const document = main && captureAppWindowDocument(main, event)

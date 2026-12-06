@@ -12,11 +12,15 @@ import { executionArtifactRefSchema } from './team-execution-artifacts'
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)
 const names = z.array(z.string().trim().min(1).max(300)).max(32)
+const shortNames = z.array(z.string().trim().min(1).max(120)).max(32).refine(values => new Set(values).size === values.length, 'Duplicate condition')
 const people = z.array(teamIdSchema).min(1).max(32).refine(ids => new Set(ids).size === ids.length, 'Duplicate person')
 export const governanceIdentityShape = { instanceId: teamIdSchema, epoch: teamIdSchema, authorizationRevision: counter }
 export const governanceSpaceIdSchema = teamTaskProgressResourceIdSchema
 export const governanceScopeSchema = z.object({ workspaceKey: z.string().min(1).max(2048), spaceId: governanceSpaceIdSchema }).strict()
-export const governanceApplicabilitySchema = z.object({ modules: names, paths: names, stages: z.array(cruxTaskStageSchema).max(11), taskTypeIds: z.array(governanceSpaceIdSchema).max(32) }).strict()
+export const governanceApplicabilitySchema = z.object({
+  modules: names, paths: names, stages: z.array(cruxTaskStageSchema).max(11), taskTypeIds: z.array(governanceSpaceIdSchema).max(32),
+  repos: shortNames.optional(), actions: shortNames.optional(), exclusions: shortNames.optional()
+}).strict()
 export const governanceNodeSchema = z.object({
   stage: cruxTaskStageSchema, label: z.string().trim().min(1).max(100),
   inputs: z.array(teamTaskMaterialKindSchema).max(4), outputs: z.array(teamTaskMaterialKindSchema).max(4),
@@ -71,8 +75,8 @@ export const governanceLessonOriginSchema = z.object({
 export const governanceVersionSchema = z.object({
   packageId: teamIdSchema, versionId: teamIdSchema, number: serial, title: z.string().trim().min(1).max(300),
   bodyDigest: teamDigestSchema, byteLength: serial.max(1024 * 1024), settings: governanceSettingsSchema, authorId: teamIdSchema, createdAt: counter,
-  lessonOrigin: governanceLessonOriginSchema.optional()
-}).strict().refine(value => !value.lessonOrigin || value.settings.kind === 'rule', 'Only rules retain a lesson origin')
+  lessonOrigin: governanceLessonOriginSchema.optional(), correctionLessonId: teamIdSchema.optional()
+}).strict().refine(value => (!value.lessonOrigin && !value.correctionLessonId) || value.settings.kind === 'rule', 'Only rules retain a lesson origin')
 export const governancePackageSchema = z.object({
   projectId: teamIdSchema, spaceId: governanceSpaceIdSchema, packageId: teamIdSchema, kind: z.enum(['rule', 'workflow-template']),
   ownerId: teamIdSchema, maintainerIds: people, approverIds: people, revision: serial,
@@ -109,9 +113,10 @@ export const governanceCommandInputSchema = governanceScopeSchema.extend({ comma
 const taskIdentity = { taskId: teamTaskProgressResourceIdSchema, taskCreatedAt: z.string().min(1).max(100) }
 export const governanceRecoveryScopeSchema = z.discriminatedUnion('lane', [
   governanceScopeSchema.extend({ lane: z.literal('governance') }).strict(),
-  governanceScopeSchema.extend({ lane: z.literal('inputs'), ...taskIdentity }).strict()
+  governanceScopeSchema.extend({ lane: z.literal('inputs'), ...taskIdentity }).strict(),
+  governanceScopeSchema.extend({ lane: z.literal('lessons') }).strict()
 ])
-export const governanceRecoveryInputSchema = z.discriminatedUnion('lane', [governanceRecoveryScopeSchema.options[0].extend({ commandId: teamCommandIdSchema }).strict(), governanceRecoveryScopeSchema.options[1].extend({ commandId: teamCommandIdSchema }).strict()])
+export const governanceRecoveryInputSchema = z.discriminatedUnion('lane', [governanceRecoveryScopeSchema.options[0].extend({ commandId: teamCommandIdSchema }).strict(), governanceRecoveryScopeSchema.options[1].extend({ commandId: teamCommandIdSchema }).strict(), governanceRecoveryScopeSchema.options[2].extend({ commandId: teamCommandIdSchema }).strict()])
 export const governancePendingSchema = z.object({ commandId: teamCommandIdSchema, action: z.string().min(1).max(50), state: z.enum(['pending', 'unknown', 'rejected']), createdAt: counter, error: z.string().max(2000).nullable(), canRetry: z.boolean(), outcomeUnknown: z.boolean() }).strict()
 export type GovernanceScope = z.infer<typeof governanceScopeSchema>
 export type GovernanceSettings = z.infer<typeof governanceSettingsSchema>
@@ -133,6 +138,14 @@ export interface TeamGovernanceApi {
   adopt(input: TaskInputScope & { command: TaskInputCommand }): Promise<GovernanceReply<TeamCommandReply<TaskInputReceipt>>>
   inputRevision(input: TaskInputScope & { revision: number }): Promise<GovernanceReply<TaskInputBundle>>
   pending(input: GovernanceRecoveryScope): Promise<GovernanceReply<GovernancePending[]>>
-  reconcile(input: z.infer<typeof governanceRecoveryInputSchema>): Promise<GovernanceReply<GovernanceReceipt | TaskInputReceipt | null>>
-  retry(input: z.infer<typeof governanceRecoveryInputSchema>): Promise<GovernanceReply<{ status: 'committed' | 'duplicate'; commandId: string; result: GovernanceReceipt | TaskInputReceipt }>>
+  reconcile(input: z.infer<typeof governanceRecoveryInputSchema>): Promise<GovernanceReply<GovernanceReceipt | TaskInputReceipt | import('./team-lessons').LessonReceipt | null>>
+  retry(input: z.infer<typeof governanceRecoveryInputSchema>): Promise<GovernanceReply<{ status: 'committed' | 'duplicate'; commandId: string; result: GovernanceReceipt | TaskInputReceipt | import('./team-lessons').LessonReceipt }>>
+}
+export interface DesktopTeamGovernanceApi extends TeamGovernanceApi {
+  lessons(input: z.input<typeof import('./team-lessons').lessonListDesktopSchema>): Promise<GovernanceReply<import('./team-lessons').LessonList>>
+  lessonRead(input: z.input<typeof import('./team-lessons').lessonReadInputSchema>): Promise<GovernanceReply<import('./team-lessons').LessonRecord>>
+  lessonCommand(input: z.input<typeof import('./team-lessons').lessonCommandInputSchema>): Promise<GovernanceReply<z.infer<typeof import('./team-lessons').lessonCommandReplySchema>>>
+}
+export function supportsCorrectionLessons(api: TeamGovernanceApi | undefined): api is DesktopTeamGovernanceApi {
+  return Boolean(api && Object.hasOwn(api, 'lessons') && Object.hasOwn(api, 'lessonRead') && Object.hasOwn(api, 'lessonCommand'))
 }

@@ -15,6 +15,11 @@ export const LIFECYCLE_RUNTIME_CONTROLS: readonly string[] = [
   'runtime.taskPlanningStop',
   'runtime.workflow.stop', 'runtime.workflow.cancelRevision'
 ]
+export const BOT_LIFECYCLE_CONTROLS: readonly string[] = [
+  'bot.run.cancel', 'bot.relay.revoke', 'bot.approval.respond',
+  'bot.assistant.takeOverThread', 'bot.assistant.cancelWatch',
+  'bot.preflight.cancel',
+]
 export const LIFECYCLE_SESSION_ADMISSIONS: readonly string[] = [
   'runtime.privateSend', 'runtime.prompt', 'runtime.new', 'runtime.resume',
   'runtime.handoffCreate', 'runtime.recover', 'runtime.privateRecoverModel',

@@ -7,6 +7,7 @@ import { api, hasIpc } from '../api'
 import { Button, Checkbox } from '../my/ui'
 import { BrandMark } from '../my/BrandMark'
 import { normalizeUiFontSize, readStoredUiFontSize, readWindowTheme, UI_PREFERENCES_KEY, type UiFontSize } from '../my/appearance'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './quit.css'
 
 export function DaemonQuitDialog(): JSX.Element {
@@ -53,11 +54,12 @@ export function DaemonQuitDialog(): JSX.Element {
     return () => window.removeEventListener('storage', onStorage)
   }, [])
 
-  const effectiveTheme = windowTheme === 'system' ? (systemDark ? 'dark' : 'light') : windowTheme
+  const effectiveTheme = resolveThemePreference(windowTheme, systemDark)
 
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle('dark', effectiveTheme === 'dark')
-    document.documentElement.style.colorScheme = effectiveTheme
+    document.documentElement.dataset.myTheme = effectiveTheme
+    document.documentElement.classList.toggle('dark', isDarkTheme(effectiveTheme))
+    document.documentElement.style.colorScheme = themeColorScheme(effectiveTheme)
   }, [effectiveTheme])
 
   // 2. 获取 Daemon 退出状态

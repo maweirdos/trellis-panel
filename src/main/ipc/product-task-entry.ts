@@ -210,6 +210,6 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       finally { if (!event.sender.isDestroyed()) event.sender.removeListener('did-start-navigation', onNavigate) }
     })
   }
-  for (const operation of ['read', 'prepare', 'retryPrepare', 'start', 'stop', 'permission', 'reconcile', 'results', 'artifact', 'finish'] as const) register(operation)
+  for (const operation of ['read', 'prepare', 'retryPrepare', 'start', 'stop', 'permission', 'reconcile', 'correct', 'shareOutputs', 'results', 'artifact', 'finish'] as const) register(operation)
   return service
 }

@@ -1,9 +1,10 @@
 import { effectiveTaskDescription, fixedPostInput } from '../../../src/shared/crux'
 import { randomUUID } from 'node:crypto'
+import { posix } from 'node:path'
 import { readDatabaseDeliveryDescriptor } from '../../../src/shared/database-delivery'
 import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { z } from 'zod'
-import type { CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
+import type { CruxTask, CruxTaskStage, CruxTransitionTaskInput } from '../../../src/shared/crux'
 import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '../../../src/shared/crux-schema'
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { GovernanceVersion } from '../../../src/shared/team-governance'
@@ -17,12 +18,58 @@ import {
 } from '../../../src/shared/team-task-inputs'
 import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
 import type { StoreActor, StorePrincipal } from './store-types'
+import type { TeamTaskCodeResourceDto } from '../../../src/shared/team-code-resources'
 
 type Context = GovernanceContext & { task: CruxTask }
 export type TaskContentRule = { version: GovernanceVersion; text: string }
 function conflicts(rule: GovernanceVersion, other: GovernanceVersion): boolean {
   const a = rule.settings, b = other.settings
   return a.kind === 'rule' && b.kind === 'rule' && a.obligation === 'required' && b.obligation === 'required' && !!a.conflictKey && a.conflictKey === b.conflictKey && a.priority === b.priority && rule.packageId !== other.packageId && rule.bodyDigest !== other.bodyDigest
+}
+
+type RuleRecommendation = TaskInputCandidates['ruleRecommendations'][number]
+
+const wordBreaks = new Intl.Segmenter('zh', { granularity: 'word' })
+function actionTerms(value: string): string[] {
+  const terms: string[] = []
+  let fragment = ''
+  for (const { segment, isWordLike } of wordBreaks.segment(value.normalize('NFKC').toLowerCase())) {
+    if (isWordLike && /^\p{Script=Han}$/u.test(segment) && !/^[和与及或的]$/.test(segment)) {
+      fragment += segment
+      continue
+    }
+    if (fragment.length > 1) terms.push(fragment)
+    fragment = ''
+    if (isWordLike && segment.length > 1) terms.push(segment)
+  }
+  if (fragment.length > 1) terms.push(fragment)
+  return [...new Set(terms)]
+}
+
+function actionMatches(expected: string, text: string): boolean {
+  const normalized = expected.normalize('NFKC').trim().toLowerCase()
+  if (normalized.length < 2) return false
+  const terms = actionTerms(normalized)
+  return text.includes(normalized) || terms.length > 1 && terms.every(term => text.includes(term))
+}
+
+function exclusionMatches(expected: string, text: string): boolean {
+  if (actionMatches(expected, text)) return true
+  // Patient-facing payment display is distinct from the internal amount calculation.
+  if (!/^患者(?:端)?(?:收费|实付)(?:金额)?(?:展示|显示)$/.test(expected.trim())) return false
+  return text.split(/[\n。；;！？]+/).some(clause => /患者/.test(clause) && /收费|实付/.test(clause) && /展示|显示/.test(clause))
+}
+
+/** Match an explicit engineering-relative path mentioned in the task, never a repository name. */
+function taskPaths(value: string): string[] {
+  const result = new Set<string>()
+  for (const match of value.matchAll(/(?<![\p{L}\p{N}_./\\:-])(?:[\p{L}\p{N}_@.-]+[/\\])+[\p{L}\p{N}_@.-]*/gu)) {
+    const candidate = match[0].replaceAll('\\', '/').replace(/\/$/, '')
+    if (candidate.split('/').some(part => part === '.' || part === '..')) continue
+    result.add(candidate)
+    if (result.size === 64) break
+  }
+  return [...result]
 }
 
 export class TeamTaskInputs {
@@ -100,6 +147,42 @@ export class TeamTaskInputs {
     return version.settings.kind !== 'rule' || version.settings.applicability.taskTypeIds.length === 0 || version.settings.applicability.taskTypeIds.includes(task.typeId ?? '')
   }
 
+  private ruleRecommendation(rule: GovernanceVersion, resourceId: string | null, actionText: string, knownPaths: string[], stage?: CruxTaskStage): RuleRecommendation {
+    if (rule.settings.kind !== 'rule') throw Error('Rule recommendation requires a rule')
+    const applicability = rule.settings.applicability
+    const decision = (recommended: boolean, ...reasons: RuleRecommendation['reasons']): RuleRecommendation =>
+      ({ packageId: rule.packageId, versionId: rule.versionId, recommended, reasons })
+    const unconstrained = !applicability.repos?.length && !applicability.paths.length && !applicability.actions?.length && !applicability.exclusions?.length && !applicability.stages.length
+    if (unconstrained) return decision(true)
+
+    const reasons: RuleRecommendation['reasons'] = []
+    if (applicability.repos?.length) {
+      if (resourceId === null) return decision(false, 'unknown-scope')
+      if (!applicability.repos.includes(resourceId)) return decision(false, 'unmatched-repository')
+      reasons.push('repository')
+    }
+    const matchedExclusion = applicability.exclusions?.find(exclusion => exclusionMatches(exclusion, actionText))
+    if (matchedExclusion) return { ...decision(false, ...reasons, 'excluded'), matchedExclusion }
+    if (applicability.stages.length) {
+      if (!stage) return decision(false, ...reasons, 'unknown-scope')
+      if (!applicability.stages.includes(stage)) return decision(false, ...reasons, 'unmatched-stage')
+    }
+    if (applicability.paths.length) {
+      if (!knownPaths.length) return decision(false, ...reasons, 'unknown-scope')
+      const withinScope = knownPaths.every(path => applicability.paths.some(pattern => {
+        const relative = pattern.replaceAll('\\', '/')
+        return posix.matchesGlob(path, relative) || posix.matchesGlob(`${path}/`, relative)
+      }))
+      if (!withinScope) return decision(false, ...reasons, 'unmatched-path')
+      reasons.push('path')
+    }
+    const matchedAction = applicability.actions?.find(action => actionMatches(action, actionText))
+    if (applicability.actions?.length) {
+      if (!matchedAction) return decision(false, ...reasons, 'unmatched-action')
+      reasons.push('action')
+    }
+    return { ...decision(true, ...reasons), ...(matchedAction ? { matchedAction } : {}) }
+  }
   private publishedCandidates(ctx: Context, includeTemplates = true): { rules: GovernanceVersion[]; templates: GovernanceVersion[] } {
     const rules: GovernanceVersion[] = [], templates: GovernanceVersion[] = []
     for (const pkg of this.governance.packages(ctx)) {
@@ -136,7 +219,7 @@ export class TeamTaskInputs {
     return this.contentRule(ctx, teamIdSchema.parse(raw.packageId), teamIdSchema.parse(raw.versionId))
   }
 
-  private candidatesFor(ctx: Context): TaskInputCandidates {
+  private candidatesFor(ctx: Context, codeResource: TeamTaskCodeResourceDto | null = null): TaskInputCandidates {
     const documents: TaskMaterialInputReference[] = [], blockers: string[] = []
     const rows = this.host.all('SELECT recordJson FROM task_material_documents WHERE projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=? ORDER BY documentId LIMIT 5', ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt)
     if (rows.length > 4) governanceFail('CAPACITY_EXCEEDED', 'Task document catalog exceeds its bounded kinds', 413)
@@ -149,15 +232,28 @@ export class TeamTaskInputs {
       } else if (doc.kind === 'prd') blockers.push('PRD 尚未批准，不能以任务摘要或空输入替代。')
     }
     const { rules, templates } = this.publishedCandidates(ctx)
+    const taskText = [ctx.task.title, ctx.task.description ?? '', ...(ctx.task.acceptanceCriteria ?? [])].join('\n')
+    const actionText = taskText.normalize('NFKC').toLowerCase(), knownPaths = taskPaths(taskText)
+    const resourceId = codeResource?.availability === 'available' ? codeResource.resource?.resourceId ?? null : null
+    const ruleRecommendations = rules.map(rule => this.ruleRecommendation(rule, resourceId, actionText, knownPaths, ctx.task.workflow?.stage))
     for (const rule of rules) {
       if (rule.settings.kind !== 'rule' || rule.settings.obligation !== 'required') continue
       this.governance.text(rule)
       if (rules.some(other => conflicts(rule, other))) blockers.push(`必需规则「${rule.title}」存在同优先级冲突，请规则负责人处理。`)
     }
-    return taskInputCandidatesSchema.parse({ ...this.host.identity(), ...this.scope(ctx), documents, rules, templates, blockers: [...new Set(blockers)] })
+    return taskInputCandidatesSchema.parse({ ...this.host.identity(), ...this.scope(ctx), documents, rules, templates, ruleRecommendations, blockers: [...new Set(blockers)] })
   }
 
   candidates(principal: StorePrincipal, raw: Record<string, unknown>): TaskInputCandidates { return this.candidatesFor(this.context(principal, raw, this.query(raw))) }
+
+  /** Server-side projection for trusted desktop services; it grants no renderer authority. */
+  candidatesWithCodeResource(principal: StorePrincipal, raw: Record<string, unknown>, codeResource: TeamTaskCodeResourceDto | null): TaskInputCandidates {
+    const ctx = this.context(principal, raw, this.query(raw))
+    if (codeResource && (codeResource.taskId !== ctx.task.id || codeResource.spaceId !== ctx.task.spaceId || codeResource.taskCreatedAt !== ctx.task.createdAt)) {
+      governanceFail('TASK_INPUT_SCOPE_CONFLICT', 'Task code resource identity changed; do not retarget rule matching')
+    }
+    return this.candidatesFor(ctx, codeResource)
+  }
 
   /** Exact original bundle, independent of the task's latest adoption. */
   fixedExecutionBundle(principal: StorePrincipal, task: import('../../../src/shared/team-task-execution').TeamTaskRef, ref: import('../../../src/shared/team-task-execution').TeamExecutionRecord['inputBundle']): TaskInputBundle {

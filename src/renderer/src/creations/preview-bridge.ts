@@ -221,8 +221,10 @@ export function buildPreviewDocument(body: string, nonce: string): string {
 export function readPreviewTheme(element: Element): PreviewTheme {
   const style = getComputedStyle(element)
   const token = (name: string) => style.getPropertyValue(name).trim()
+  const scopedTheme = element.closest('[data-my-theme]')?.getAttribute('data-my-theme')
+  const isDark = scopedTheme ? scopedTheme !== 'light' : document.documentElement.classList.contains('dark')
   return {
-    colorScheme: element.closest('[data-my-theme]')?.getAttribute('data-my-theme') === 'dark' || (!element.closest('[data-my-theme]') && document.documentElement.classList.contains('dark')) ? 'dark' : 'light',
+    colorScheme: isDark ? 'dark' : 'light',
     accent: token('--my-label-indigo-bg-strong'), onAccent: token('--my-txt-on-color'), surface: token('--my-bg-surface-1'), ink: token('--my-txt-primary'),
     font: style.fontFamily, fontSize: style.fontSize, radius: token('--my-radius-sm'), markerSize: token('--my-space-24'),
     stroke: token('--my-space-2'), space: token('--my-space-4')

@@ -112,6 +112,13 @@ export class TeamExecutionInputs {
     const row = this.host.get('SELECT snapshotJson FROM crux_workspaces WHERE projectId=?', command.task.projectId)
     if (!row) fail('EXECUTION_INPUT_UNAVAILABLE', 'Original Agent configuration is unavailable', 404)
     const snapshot = stored(cruxSnapshotSchema, row.snapshotJson), pending = new Map<string, Buffer>()
+    const assignment = snapshot.tasks.find(task => task.id === command.task.taskId && task.spaceId === command.task.spaceId &&
+      task.createdAt === command.task.taskCreatedAt)?.executor
+    const crew = assignment?.kind === 'crew' ? snapshot.crews.find(item => item.id === assignment.id &&
+      item.spaceId === command.task.spaceId && !item.archived) : undefined
+    const crewAgentIds = new Set(crew?.members.filter(member => member.kind === 'agent').map(member => member.id))
+    if (crew?.captain.kind === 'agent') crewAgentIds.add(crew.captain.id)
+    if (assignment?.kind === 'crew' && !crew) fail('EXECUTION_INPUT_ROLE_CONFLICT', 'The assigned crew is unavailable')
     const captureBody = (text: string): { bodyDigest: string; byteLength: number } => {
       const bytes = Buffer.from(text, 'utf8'), bodyDigest = hash(bytes)
       if (bytes.toString('utf8') !== text || bytes.length > 128 * 1024) fail('EXECUTION_INPUT_TOO_LARGE', 'Captured Agent or skill must be exact UTF-8 within 128 KiB', 413)
@@ -120,6 +127,10 @@ export class TeamExecutionInputs {
     const agents = command.roles.map(selected => {
       const agent = snapshot.agents.find(item => item.id === selected.agentId && item.spaceId === command.task.spaceId && item.enabled && !item.archived)
       if (!agent || new Set(agent.skillIds).size !== agent.skillIds.length) fail('EXECUTION_INPUT_ROLE_CONFLICT', 'Selected Agent is unavailable')
+      if (assignment?.kind === 'agent' && agent.id !== assignment.id || crew && !crewAgentIds.has(agent.id) ||
+        agent.exclusiveCrewId && agent.exclusiveCrewId !== crew?.id) {
+        fail('EXECUTION_INPUT_ROLE_CONFLICT', 'Each captured Agent must belong to the original task assignment')
+      }
       const content = executionInputAgentContentSchema.parse({ agentId: agent.id, instructions: agent.instructions, skills: agent.skillIds.map(skillId => {
         const skill = snapshot.skills.find(item => item.id === skillId && (!item.spaceId || item.spaceId === command.task.spaceId))
         if (!skill) fail('EXECUTION_INPUT_SKILL_UNAVAILABLE', 'A selected skill cannot be resolved')

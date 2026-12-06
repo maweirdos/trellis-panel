@@ -14,6 +14,7 @@ export function CruxChatPage(): JSX.Element {
   const setInspectAgentId = useAgentChatBridge((s) => s.setInspectAgentId)
 
   const embeddedCrux = useMemo(() => ({
+    assistantMode: true,
     onClose: () => {
       setModule(returnModule === 'chat' ? 'all-agents' : returnModule)
     },

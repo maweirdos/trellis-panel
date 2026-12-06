@@ -30,10 +30,13 @@ import { captureAppWindowDocument } from '../services/window-navigation'
 import { registerProjectWorkbenchIpc } from './project-workbench'
 import { openArtifactService } from '../services/open-artifact/service'
 import { parseArtifactsSlashCommand } from '../services/open-artifact/intent'
+import { personalPreferenceScope } from '../services/conversation/personal-preferences'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../services/crux/connection-service'
+import type { PersonalPreferenceSend } from '../../shared/conversation/preferences'
 import { handle } from './registry'
 
 const rootSchema = workspaceGrantSchema.shape.root.regex(/^[^\u0000-\u001f\u007f]+$/u)
-const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true, artifactMcp: true })
+const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true, artifactMcp: true, personalPreferences: true })
 const createSchema = createBody.extend({
   ...desktopConversationTaskFields,
   cwd: rootSchema,
@@ -44,7 +47,7 @@ const threadIdSchema = runtimeBodies['runtime.conversationRead'].shape.threadId.
 const commandIdSchema = runtimeBodies['runtime.conversationCommand'].shape.commandId
 const desktopTaskScope = { cwd: rootSchema, ...desktopConversationTaskFields }
 const eventsSchema = runtimeBodies['runtime.conversationEvents'].extend({ ...desktopTaskScope, threadId: threadIdSchema })
-const applySchema = runtimeBodies['runtime.conversationApply'].omit({ knowledgePageId: true, artifactMcp: true }).extend(desktopTaskScope)
+const applySchema = runtimeBodies['runtime.conversationApply'].omit({ knowledgePageId: true, artifactMcp: true, personalPreferences: true }).extend(desktopTaskScope)
 const threadCommandSchema = runtimeBodies['runtime.conversationThreadCommand'].extend(desktopTaskScope)
 const deltaSchema = runtimeBodies['runtime.conversationEventDelta'].extend(desktopTaskScope)
 const historySchema = runtimeBodies['runtime.conversationHistory'].extend(desktopTaskScope)
@@ -105,6 +108,17 @@ const attachmentStage = z.union([
 const attachmentRelease = runtimeBodies['runtime.conversationAttachmentRelease'].extend(desktopTaskScope)
 const attachmentRead = runtimeBodies['runtime.conversationAttachmentRead'].extend(desktopTaskScope)
 const workDirectoryName = 'conversation-v2-workspace'
+/** Only plain Work conversations may attach this trusted per-send identity. */
+async function personalPreferenceOwner(scope: ConversationScope, cwd: string): Promise<PersonalPreferenceSend | undefined> {
+  const profile = app.getPath('userData')
+  if (scope.isProject || scope.task || pathKey(cwd) !== pathKey(join(profile, workDirectoryName))) return
+  try {
+    const generation = cruxStableWorkspaceGeneration()
+    const context = await cruxWorkspaceStatus()
+    if (!scope.isCurrent() || generation !== cruxStableWorkspaceGeneration()) return
+    return { scope: personalPreferenceScope(profile, context), connectionId: context.connectionId }
+  } catch { /* The original Work message remains usable when its optional preferences cannot be read. */ }
+}
 
 type ConversationScope = {
   root: string
@@ -488,6 +502,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     }
     return inScope(scope, async () => {
       const slash = parseArtifactsSlashCommand(body.text)
+      const personalPreferences = slash ? undefined : await personalPreferenceOwner(scope, cwd)
       let artifactMcp
       if (slash) {
         try {
@@ -501,7 +516,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
         } catch { /* fall back to normal dialogue if daemon fails */ }
       }
       const result = await createConversationThread(scope.root, withTask(scope, {
-        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}),
+        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}), ...(personalPreferences && { personalPreferences }),
       }), scope.isCurrent)
       if (result.ok && result.threadId && slash) {
         openArtifactService().bindSessionAlias(body.commandId, result.threadId)
@@ -576,13 +591,16 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!parsed.success) return invalid(parsed.error)
     const commandIdCheck = commandIdSchema.safeParse(parsed.data.command.commandId)
     if (!commandIdCheck.success) return invalid(commandIdCheck.error)
-    const { cwd, ...body } = parsed.data
+    const { cwd, ...parsedBody } = parsed.data
+    const body = { ...parsedBody, command: { ...parsedBody.command } }
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, async () => {
       let artifactMcp
+      let personalPreferences: PersonalPreferenceSend | undefined
       if (body.command.type === 'message.dispatch') {
         const threadId = body.command.threadId
         const slash = parseArtifactsSlashCommand(body.command.text)
+        if (!slash) personalPreferences = await personalPreferenceOwner(scope, cwd)
         const service = openArtifactService()
         if (slash) {
           try {
@@ -601,7 +619,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
         }
       }
       const result = await applyConversationCommand(scope.root, withTask(scope, {
-        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}),
+        ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}), ...(personalPreferences && { personalPreferences }),
       }), scope.isCurrent)
       if (
         result.ok

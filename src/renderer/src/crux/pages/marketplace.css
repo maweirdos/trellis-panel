@@ -234,6 +234,7 @@
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200), 0 0 0 1px var(--my-border-subtle-1);
 }
 [data-my-theme='dark'] .collab-market-card[data-selected='true'],
+[data-my-theme='midnight'] .collab-market-card[data-selected='true'],
 .dark .collab-market-card[data-selected='true'] {
   background: var(--my-bg-elevated);
 }
@@ -327,6 +328,7 @@
   background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--my-txt-primary) 3%, var(--my-bg-panel)) 28%, color-mix(in oklab, var(--my-txt-primary) 3%, var(--my-bg-panel)));
 }
 [data-my-theme='dark'] .collab-market-card[data-selected='true'] .collab-market-card-actions,
+[data-my-theme='midnight'] .collab-market-card[data-selected='true'] .collab-market-card-actions,
 .dark .collab-market-card[data-selected='true'] .collab-market-card-actions {
   background: linear-gradient(90deg, transparent, var(--my-bg-elevated) 28%, var(--my-bg-elevated));
 }

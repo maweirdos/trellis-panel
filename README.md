@@ -83,9 +83,11 @@ npm run dev        # 开发调试
 npm run build      # 生产构建
 npm run dist:dir   # 便携目录版 → release/win-unpacked/
 npm run dist       # NSIS 安装包 → release/Crux-Setup-<version>.exe
-npm run typecheck  # 类型检查
-npm run check:acpx # ACP 依赖与补丁校验
-npm run check:ui   # 静态界面规范检查
+npm run typecheck          # 桌面端类型检查（自动先执行 ACP v2 与架构边界校验）
+npm run check:acpx         # ACP v2 依赖锁定与防 acpx 回流校验
+npm run check:architecture # 双宿主模块边界与静态循环依赖校验
+npm run check:ui           # 桌面与团队 Web 静态设计系统及品牌资产校验
+npm run check:all          # 一键运行桌面与团队双包的全量静态检查与许可校验
 ```
 
 示例项目：`examples/demo-project/`（含 Mermaid/ASCII 产物、Jira 关联任务），可直接用面板打开体验。
@@ -96,7 +98,7 @@ npm run check:ui   # 静态界面规范检查
 
 自有测试代码仅供本地验证，不提交或追踪。遵守根目录 [AGENTS.md](AGENTS.md) 的 local-only 规则；临时脚本、夹具、截图和日志放在 OS TEMP，使用独立临时数据目录并清理自有进程。
 
-代码变更按范围运行 `npm run typecheck`、`npm run build`、`npm run check:acpx` 和 `npm run check:ui`。各子包在自己的目录执行其 `typecheck` 和 `build`。需要验证的产品行为与人工验收标准见 `.trellis/spec/`；静态检查不能代替真实原生、供应商或打包环境验收。
+代码变更按范围运行 `npm run check:all`（或分别运行 `npm run typecheck`、`npm run build`、`npm run check:acpx`、`npm run check:architecture` 和 `npm run check:ui`）。各子包在自己的目录执行其 `typecheck`、`build` 和 `licenses:check`。需要验证的产品行为与人工验收标准见 `.trellis/spec/`；静态检查不能代替真实原生、供应商或打包环境验收。
 
 ## 架构
 

@@ -7,10 +7,12 @@
   "engines": { "node": ">=24.12.0" },
   "scripts": {
     "build": "node build.mjs",
+    "postbuild": "node scripts/licenses.mjs --check",
     "typecheck": "node ../../scripts/typecheck-team-package.mjs",
     "start": "node dist/cli.mjs",
     "backup": "node dist/backup.mjs",
-    "licenses": "node scripts/licenses.mjs"
+    "licenses": "node scripts/licenses.mjs",
+    "licenses:check": "node scripts/licenses.mjs --check"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.3",

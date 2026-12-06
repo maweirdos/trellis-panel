@@ -1,6 +1,6 @@
 ---
 name: "Crux"
-description: "纯净中性炭黑与清透纸白主题，严格零蓝紫偏色，提供紧凑、标准、舒适三档界面密度。"
+description: "清透纸白（light）、纯净中性炭黑（dark）与曜夜冷蓝岩灰（midnight，参考 Yokera 暗色 UI）三套正式主题，提供紧凑、标准、舒适三档界面密度。"
 colors:
   light-bg-accent-primary: "#141414"
   light-bg-accent-primary-hover: "#2b2b2b"
@@ -143,6 +143,78 @@ colors:
   dark-txt-success-primary: "#6cd088"
   dark-bg-warning-subtle: "#501d01"
   dark-txt-warning-primary: "#fe9a00"
+  midnight-bg-accent-primary: "#e4e7ef"
+  midnight-bg-accent-primary-hover: "#f3f4f7"
+  midnight-bg-accent-primary-active: "#cfd4e0"
+  midnight-button-primary-bg: "#fafafb"
+  midnight-button-primary-hover: "#e6e8ed"
+  midnight-button-primary-active: "#d5d8e0"
+  midnight-button-primary-text: "#0a0b0d"
+  midnight-button-soft-bg: "#343844"
+  midnight-button-soft-hover: "#3e4250"
+  midnight-button-soft-active: "#474c5b"
+  midnight-button-soft-text: "#f3f4f7"
+  midnight-button-surface-bg: "#2a2e38"
+  midnight-button-surface-hover: "#323743"
+  midnight-button-surface-active: "#3a404e"
+  midnight-txt-on-accent: "#0a0b0d"
+  midnight-bg-shell: "#121317"
+  midnight-bg-sidebar: "#17191f"
+  midnight-bg-canvas: "#1c1e24"
+  midnight-bg-panel: "#24272f"
+  midnight-bg-panel-header: "#2a2d36"
+  midnight-bg-input: "#17191f"
+  midnight-bg-composer: "#21242c"
+  midnight-bg-elevated: "#2f323c"
+  midnight-bg-brand-badge: "#2e323c"
+  midnight-bg-brand-plate: "#f3f4f7"
+  midnight-txt-on-brand-plate: "#121317"
+  midnight-bg-layer-1: "#202229"
+  midnight-bg-layer-2-active: "color-mix(in oklab, #eef2ff 10%, #24272f)"
+  midnight-bg-layer-3: "#2f323c"
+  midnight-bg-layer-3-hover: "color-mix(in oklab, #eef2ff 6%, #2f323c)"
+  midnight-bg-layer-3-active: "color-mix(in oklab, #eef2ff 10%, #2f323c)"
+  midnight-bg-layer-transparent: "transparent"
+  midnight-bg-layer-transparent-hover: "color-mix(in oklab, #eef2ff 6%, transparent)"
+  midnight-bg-layer-transparent-active: "color-mix(in oklab, #eef2ff 10%, transparent)"
+  midnight-bg-layer-disabled: "color-mix(in oklab, #eef2ff 10%, transparent)"
+  midnight-bg-navigation-hover: "color-mix(in oklab, #eef2ff 5.5%, transparent)"
+  midnight-bg-navigation-selected: "#2d313b"
+  midnight-border-shell: "#262933"
+  midnight-border-input: "#343844"
+  midnight-border-subtle: "color-mix(in oklab, #eef2ff 8%, transparent)"
+  midnight-border-subtle-1: "color-mix(in oklab, #eef2ff 12%, transparent)"
+  midnight-border-strong: "color-mix(in oklab, #eef2ff 15%, transparent)"
+  midnight-border-strong-1: "color-mix(in oklab, #eef2ff 22%, transparent)"
+  midnight-border-disabled: "color-mix(in oklab, #eef2ff 5%, transparent)"
+  midnight-txt-primary: "#f3f4f7"
+  midnight-txt-chat: "#eceef2"
+  midnight-settings-label: "color-mix(in oklab, #f3f4f7 72%, #b8bcc8)"
+  midnight-item-title: "color-mix(in oklab, #f3f4f7 72%, #b8bcc8)"
+  midnight-item-description: "#9a9fae"
+  midnight-txt-secondary: "#b8bcc8"
+  midnight-txt-tertiary: "#9a9fae"
+  midnight-txt-placeholder: "color-mix(in oklab, #f3f4f7 44%, transparent)"
+  midnight-txt-disabled: "color-mix(in oklab, #f3f4f7 38%, transparent)"
+  midnight-txt-icon-primary: "#f3f4f7"
+  midnight-txt-icon-secondary: "#b8bcc8"
+  midnight-txt-icon-tertiary: "#9a9fae"
+  midnight-focus-ring: "color-mix(in oklab, #fafafb 36%, transparent)"
+  midnight-selection-bg: "color-mix(in oklab, #4da3ff 24%, transparent)"
+  midnight-bg-backdrop: "rgba(10, 11, 13, 0.62)"
+  midnight-bg-danger-primary: "#c82a23"
+  midnight-bg-danger-primary-hover: "#ae231d"
+  midnight-bg-danger-primary-active: "#921d18"
+  midnight-bg-danger-subtle: "color-mix(in oklab, #ff453a 15%, transparent)"
+  midnight-border-danger-strong: "#ff453a"
+  midnight-txt-danger-primary: "#ff6961"
+  midnight-txt-on-color: "#fafafb"
+  midnight-bg-info-subtle: "color-mix(in oklab, #4da3ff 15%, transparent)"
+  midnight-txt-info-primary: "#6eb5ff"
+  midnight-bg-success-subtle: "color-mix(in oklab, #30d158 15%, transparent)"
+  midnight-txt-success-primary: "#4ad96d"
+  midnight-bg-warning-subtle: "color-mix(in oklab, #ff9f0a 15%, transparent)"
+  midnight-txt-warning-primary: "#ffb340"
 typography:
   micro:
     fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
@@ -466,13 +538,113 @@ components:
     rounded: "{rounded.full}"
     width: "32px"
     height: "20px"
+  button-primary-midnight:
+    backgroundColor: "{colors.midnight-button-primary-bg}"
+    textColor: "{colors.midnight-button-primary-text}"
+    typography: "{typography.control}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-soft-midnight:
+    backgroundColor: "{colors.midnight-button-soft-bg}"
+    textColor: "{colors.midnight-button-soft-text}"
+    typography: "{typography.control-quiet}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-surface-midnight:
+    backgroundColor: "{colors.midnight-button-surface-bg}"
+    textColor: "{colors.midnight-txt-primary}"
+    typography: "{typography.control-surface}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-neutral-midnight:
+    backgroundColor: "{colors.midnight-button-surface-bg}"
+    textColor: "{colors.midnight-txt-primary}"
+    typography: "{typography.control-surface}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-ghost-midnight:
+    backgroundColor: "{colors.midnight-bg-layer-transparent}"
+    textColor: "{colors.midnight-txt-secondary}"
+    typography: "{typography.control-quiet}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-outline-midnight:
+    backgroundColor: "{colors.midnight-bg-layer-transparent}"
+    textColor: "{colors.midnight-txt-secondary}"
+    typography: "{typography.control-quiet}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  button-danger-midnight:
+    backgroundColor: "{colors.midnight-bg-danger-primary}"
+    textColor: "{colors.midnight-txt-on-color}"
+    typography: "{typography.control}"
+    rounded: "{rounded.base}"
+    padding: "0 12px"
+    height: "32px"
+  input-midnight:
+    backgroundColor: "{colors.midnight-bg-input}"
+    textColor: "{colors.midnight-txt-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.base}"
+    padding: "9px 11px"
+    height: "34px"
+  navigation-midnight:
+    backgroundColor: "{colors.midnight-bg-layer-transparent}"
+    textColor: "{colors.midnight-txt-secondary}"
+    typography: "{typography.navigation}"
+    rounded: "{rounded.base}"
+    padding: "4px 8px"
+  navigation-selected-midnight:
+    backgroundColor: "{colors.midnight-bg-navigation-selected}"
+    textColor: "{colors.midnight-txt-primary}"
+    typography: "{typography.control}"
+    rounded: "{rounded.base}"
+    padding: "4px 8px"
+  chip-midnight:
+    backgroundColor: "{colors.midnight-bg-layer-1}"
+    textColor: "{colors.midnight-txt-secondary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.base}"
+    padding: "0 6px"
+  settings-panel-midnight:
+    backgroundColor: "{colors.midnight-bg-canvas}"
+    textColor: "{colors.midnight-txt-primary}"
+    rounded: "{rounded.base}"
+  item-title-midnight:
+    textColor: "{colors.midnight-item-title}"
+    typography: "{typography.item-title}"
+  item-description-midnight:
+    textColor: "{colors.midnight-item-description}"
+    typography: "{typography.item-description}"
+  settings-panel-header-midnight:
+    backgroundColor: "{colors.midnight-bg-layer-1}"
+    textColor: "{colors.midnight-txt-primary}"
+    typography: "{typography.settings-section}"
+    padding: "8px 18px"
+  switch-midnight:
+    backgroundColor: "{colors.midnight-bg-input}"
+    rounded: "{rounded.full}"
+    padding: "3px"
+    width: "32px"
+    height: "20px"
+  switch-checked-midnight:
+    backgroundColor: "{colors.midnight-bg-accent-primary}"
+    rounded: "{rounded.full}"
+    width: "32px"
+    height: "20px"
 ---
 
 # 设计系统：Crux (Design System: Crux)
 
 ## 1. 概述与核心哲学 (Overview & Core Philosophy)
 
-Crux 采用中性石墨与纸白双主题体系，以精密对齐、结构化分组边界和清晰的控件反馈组织桌面端研发操作。界面提供紧凑（Small）、标准（Standard）、舒适（Large）三档界面密度，默认使用标准档；三档共享页面骨架、语义颜色系统与交互物理规则。
+Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark`）与曜夜冷蓝岩灰（`midnight`，参考 Yokera 暗色 UI），以精密对齐、结构化分组边界和清晰的控件反馈组织桌面端研发操作。界面提供紧凑（Small）、标准（Standard）、舒适（Large）三档界面密度，默认使用标准档；三档共享页面骨架、语义颜色系统与交互物理规则。
 
 本系统以 Linear、Apple Notes 和顶级专业生产力工具为视觉基线，追求**毫米级的微观排版、物理景深层级、紧凑的信息组织与极度克制的审美质感**。设计必须兼顾用户体验（UX）、开发者体验（DX）与智能体协作体验（AX），拒绝粗糙的留白堆叠与扁平苍白。
 
@@ -495,7 +667,8 @@ Crux 采用中性石墨与纸白双主题体系，以精密对齐、结构化分
 - **环境微阴影与高光内描边 (Ambient Shadow & Inset Border)**：
   - 卡片与面板禁用生硬的大面积模糊黑影。
   - 浅色模式下采用双层微阴影配合半透明内微描边：`box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 1px 3px 0 rgba(0, 0, 0, 0.02); border: 1px solid rgba(0, 0, 0, 0.06);`。
-  - 深色模式下通过舒展的多级石墨灰阶递进拉开空间，使用克制的细描边（`border: 1px solid color-mix(in oklab, #ffffff 7%, transparent)`）配合轻柔顶边微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06)`），**禁止**在卡片外缘叠加额外 `0.5px` 半透明白圈或高亮 `16%` 顶边，避免产生“亮线牢笼感”与边缘泛灰雾。
+  - 深色模式（`dark`）通过舒展的多级中性石墨灰阶递进拉开空间，使用克制的细描边（`border: 1px solid color-mix(in oklab, #ffffff 7%, transparent)`）配合轻柔顶边微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06)`），**禁止**在卡片外缘叠加额外 `0.5px` 半透明白圈或高亮 `16%` 顶边，避免产生“亮线牢笼感”与边缘泛灰雾。
+  - 曜夜暗色模式（`midnight`，参考 Yokera 暗色体系）采用微冷蓝岩灰阶梯（`#121317 → #17191f → #1c1e24 → #24272f → #2f323c`），以 `8%` 冷白发丝边（`color-mix(in oklab, #eef2ff 8%, transparent)`）配合更通透的顶部折射微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.11)`）和深景深分层阴影，呈现冷峻克制的类玻璃暗色质感，同时维持不透明实色浮层以保障 Windows ClearType 锐利中文渲染。
 - **发丝级微描边 (Hairline Border)**：边框采用极低透明度（浅色 `rgba(0, 0, 0, 0.06)`，深色 `color-mix(in oklab, #ffffff 7%, transparent)`）的 1px 发丝微线，避免纯实色灰线或高亮度白线对背景的生硬割裂。
 - **边缘渐隐遮罩 (Edge Fade / Scrim)**：在横向滚动的标签栏、工作区顶栏工具条及长列表边缘，使用基于滚动位置动态感知的 CSS `mask-image`（配合 `.my-fade-scroll` / `.my-fade-scroll-x` 与全局 `installScrollEdgeFades()`）。**严禁静态常驻双向渐隐**——仅当某侧真实存在滚出可视区的内容时才在该侧启用 16px 边缘渐隐，处于顶部/底部/左侧/右侧尽头或未溢出时保持 100% 实色清晰，绝不淡化首尾可见条目。
 - **磨砂边界与 Windows 清晰字形守卫 (Backdrop Blur & ClearType Guard)**：仅对低文字密度的底部悬浮条（如 `.my-floating-stage-bar`）与半透明遮罩使用克制的背景模糊；文字密集型浮层（下拉菜单、模态弹窗、工具提示与详情抽屉）统一使用不透明实色表面（`bg-elevated` / `bg-panel`）配合细描边与微阴影，且**所有进场动画终点收口为 `transform: none` 并使用 `animation-fill-mode: backwards`**（退场保留 `both`），动画结束立即释放 GPU 合成层（避免 `forwards` 锁留 `matrix(1,0,0,1,0,0)`）以保留 Windows ClearType 次像素锐利中文渲染。
@@ -565,7 +738,39 @@ Crux 采用中性石墨与纸白双主题体系，以精密对齐、结构化分
 - 主操作按钮分两档消费专用令牌：强决策终结点（W4）使用 `--my-button-primary-*`（浅色 `#141414` 底 + `#ffffff` 字；深色纯平柔雾白 `#e2e2e2` 底 + `#141414` 墨字，悬停 `#efefef`，禁用渐变），工作区顶栏常驻主动作（W3）使用 `--my-button-soft-*`（浅色纯白微浮键帽 `#ffffff` + `14%` 细边 + 微投影 + `#141414` 字；深色 `#2c2c2c` + `13%` 顶微光 + `#e6e6e6` 字），并遵守**单屏唯一主焦点原则**：当右侧详情抽屉打开并承载主操作时，背景列表顶部的主操作自动降级为 `outline`，防止浅色黑块压迫与深色多亮块眩光。开关开启态、进度条与微型角标消费柔和银灰 `--my-bg-accent-primary`（深色 `#d8d8d8`）。
 - 暗色语义标签与识别头像（`--my-label-*-bg/text/icon`）保持足够明度差并配同色系 `1px` 细内轮廓（`color-mix(in oklab, currentColor 22%, transparent)`），避免深彩底融进暗色卡片而发浑。
 - 导航悬停使用 `bg-navigation-hover`，选中使用 `bg-navigation-selected`；普通悬停不覆盖选中态。
-- 浅色主题选择器为 `:root:not(.dark)` 或 `[data-my-theme='light']`；深色为 `:root.dark` 或 `[data-my-theme='dark']`。组件在两种主题中消费相同的语义变量。
+- 浅色主题选择器为 `:root:not(.dark)` 或 `[data-my-theme='light']`；中性深色为 `:root.dark` 或 `[data-my-theme='dark']`；曜夜暗色为 `:root[data-my-theme='midnight']` 或 `[data-my-theme='midnight']`（同时在 `<html>` 上保留 `.dark` 与 `color-scheme: dark`，使所有暗色语义与 Tailwind `dark:*` 规则无缝继承）。组件在三套主题中消费完全相同的语义变量。
+
+### 3.1 曜夜暗色主题标准令牌（`midnight` · 提取自 Yokera 暗色 UI）
+
+`midnight` 在保留 Crux 五级表面层级、10px 统一圆角和 W0–W4 视觉轻重体系的前提下，完整吸收 Yokera 暗色界面的冷蓝岩灰基调（Hue 约 `225°–232°`）、顶部微光边线、深景深面板阴影、高反差纯白主按钮与高饱和语义状态色，并与原 `dark`（严苛零偏色中性炭黑）并存，供用户按偏好自由切换：
+
+| 分类 | 语义令牌（CSS 变量） | 标准色值 / 表达式 | 视觉职责与对比度保障 |
+| --- | --- | --- | --- |
+| **表面阶梯** | `--my-bg-shell` | `#121317` | 应用最外壳底色、顶栏与左侧模块栏（对应 Yokera `--bg`） |
+| **表面阶梯** | `--my-bg-sidebar` | `#17191f` | 上下文侧栏、抽屉托盘与设置页画布 |
+| **表面阶梯** | `--my-bg-canvas` / `--my-bg-surface-1` | `#1c1e24` | 主工作区画布与设置卡片主体 |
+| **表面阶梯** | `--my-bg-layer-1` | `#202229` | 轻凹分组区域与次级容器底色 |
+| **表面阶梯** | `--my-bg-composer` | `#21242c` | 主对话编写器浮空托盘（高于画布一档） |
+| **表面阶梯** | `--my-bg-panel` / `--my-bg-layer-2` | `#24272f` | 内容卡片、任务面板与交互容器（对应 Yokera 主卡片灰蓝） |
+| **表面阶梯** | `--my-bg-panel-header` / `--my-bg-surface-2` | `#2a2d36` | 分组标题栏与次级强调底面 |
+| **表面阶梯** | `--my-bg-elevated` / `--my-bg-layer-3` | `#2f323c` | 弹出菜单、模态浮层、工具提示与卡片内图标槽 |
+| **输入与导航** | `--my-bg-input` / `--my-border-input` | `#17191f` / `#343844` | 下沉式输入框与搜索条 |
+| **输入与导航** | `--my-bg-navigation-selected` | `#2d313b` | 侧栏当前选中项实底 |
+| **文字阶梯** | `--my-txt-primary` / `--my-txt-chat` | `#f3f4f7` / `#eceef2` | 冷白主文字与会话正文（相对画布对比度 `15.15:1` / `14.34:1`） |
+| **文字阶梯** | `--my-txt-secondary` | `#b8bcc8` | 次要说明与菜单选项（相对浮层 `6.74:1`，高于弱化文字 `≥ 1.9`） |
+| **文字阶梯** | `--my-txt-tertiary` | `#9a9fae` | 辅助元数据、时间戳与菜单分组头（相对浮层 `4.84:1 ≥ AA`） |
+| **文字阶梯** | `--my-txt-placeholder` | `color-mix(in oklab, #f3f4f7 44%, transparent)` | 输入占位提示（相对编写器 `3.91:1`，处于 `2.2:1–4.5:1` 护眼区间） |
+| **边线与微光** | `--my-border-subtle` / `--my-border-strong` | `color-mix(in oklab, #eef2ff 8% / 15%, transparent)` | 冷白发丝描边（源自 Yokera `--line` / `--line-heavy`） |
+| **边线与微光** | `--my-surface-rim` | `inset 0 1px 0 rgba(255, 255, 255, 0.11)` | 卡片与浮层顶边微光折痕（柔和克制版 Yokera `--edge-top`） |
+| **主次按钮** | `--my-button-primary-bg` / `-text` | `#fafafb` / `#0a0b0d` | W4 高反差冷白实心主按钮（对比度 `18.88:1`，源自 Yokera `--primary-bg/fg`） |
+| **主次按钮** | `--my-button-soft-bg` / `-hover` | `#343844` / `#3e4250` | W3 微浮键帽按钮与审批次按钮（配 `15%` 细边与 `12%` 顶微光） |
+| **景深阴影** | `--my-shadow-raised-100` | `0 0 0 0.5px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.38)` | 行级/分段控件微投影（源自 Yokera `--shadow-row`） |
+| **景深阴影** | `--my-shadow-overlay-200` | `0 0 0 0.5px rgba(0, 0, 0, 0.52), 0 10px 24px -8px rgba(0, 0, 0, 0.46), 0 28px 64px -20px rgba(0, 0, 0, 0.64)` | 弹窗与菜单深景深阴影（源自 Yokera `--shadow-pane`） |
+| **语义状态** | Info / Running（运行中） | `#4da3ff`（文字 `#6eb5ff`） | 源自 Yokera `--cdx-running`，相对面板 `6.91:1` |
+| **语义状态** | Success / Ready（已完成） | `#30d158`（文字 `#4ad96d`） | 源自 Yokera `--cdx-success`，相对面板 `8.13:1` |
+| **语义状态** | Warning / Decision（待决策） | `#ff9f0a`（文字 `#ffb340`） | 源自 Yokera `--cdx-warning`，相对面板 `8.37:1` |
+| **语义状态** | Danger / Error（高危/失败） | `#ff453a`（实心按钮 `#c82a23` / 文字 `#ff6961`） | 源自 Yokera `--cdx-danger`；实心危险按钮加深至 `#c82a23` 保障白字 `5.28:1 ≥ AA` |
+| **原生窗口** | Windows DWM `backgroundColor` / `accentColor` | `#121317` / `#2c303a` | 与 `src/main/services/window-appearance.ts` 同步，消除白边闪烁 |
 
 ## 4. 字体排印规范 (Typography)
 
@@ -631,7 +836,7 @@ UI 行高为 1.45，标题为 1.2，文档为 1.6，会话正文为 1.75。列�
 
 静态设置面板使用表面色、分组底色与一像素边界区分层次，不加投影。选中的分段控件使用 `shadow-raised-100`；工具提示使用 `shadow-raised-200`；菜单与模态面板使用 `shadow-overlay-200`。顶栏下拉菜单通过展开背景与焦点表达状态。遮罩使用 `bg-backdrop`；投影随深浅主题取值。
 
-设置画布与导航共用 `bg-sidebar`；`PreferenceSection` 面板使用 `bg-surface-1`，分组标题使用 `bg-surface-2`。深色分别为 `#161616`、`#1b1b1b`、`#262626`；浅色分别为 `#f9f9f9`、`#ffffff`、`#f7f7f7`。
+设置画布与导航共用 `bg-sidebar`；`PreferenceSection` 面板使用 `bg-surface-1`，分组标题使用 `bg-surface-2`。浅色分别为 `#f9f9f9`、`#ffffff`、`#f7f7f7`；中性深色（`dark`）分别为 `#161616`、`#1b1b1b`、`#262626`；曜夜暗色（`midnight`）分别为 `#17191f`、`#1c1e24`、`#2a2d36`。
 
 ## 7. 几何形状与圆角规范 (Shapes & Radii)
 

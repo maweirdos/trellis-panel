@@ -9,7 +9,10 @@ import {
   taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema, taskInputReadSchema,
   taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
 } from '../../../shared/team-task-inputs'
+import { teamTaskCodeResourceDtoSchema } from '../../../shared/team-code-resources'
 import { TEAM_MAX_REQUEST_BYTES, teamCommandIdSchema, teamIdSchema } from '../../../shared/team-platform'
+import { lessonCommandSchema, lessonCommandReplySchema, lessonListSchema, lessonReceiptSchema, lessonRecordSchema,
+  type LessonCommand, type LessonReceipt, type LessonRecord } from '../../../shared/team-lessons'
 import { DesktopTeamError } from './types'
 import type { TaskMaterialInputReference } from '../../../shared/task-material-inputs'
 
@@ -36,6 +39,26 @@ export function validateGovernanceReceipt(pin: GovernanceTransportPin, command: 
     if (command.action === 'create' ? value.revision !== 1 : 'expectedRevision' in command && value.revision !== command.expectedRevision + 1) mismatch(true)
     if ('versionId' in command && value.versionId !== command.versionId) mismatch(true)
   }
+}
+
+/** Lesson commands bind the same service epoch and space; approve additionally names the exact lesson and package revision. */
+export function validateLessonCommand(pin: GovernanceTransportPin, raw: LessonCommand): LessonCommand {
+  const command = lessonCommandSchema.parse(raw)
+  if (command.expectedEpoch !== pin.epoch) throw new DesktopTeamError('BINDING_CHANGED', '原便签命令的服务世代已变化。')
+  if (command.action === 'save' && (command.source.task.instanceId !== pin.instanceId
+    || command.source.task.projectId !== pin.projectId || command.source.task.spaceId !== pin.spaceId)) {
+    throw new DesktopTeamError('BINDING_CHANGED', '便签来源与原工作区不一致。')
+  }
+  if (Buffer.byteLength(JSON.stringify(command), 'utf8') > TEAM_MAX_REQUEST_BYTES) throw new DesktopTeamError('CAPACITY_EXCEEDED', '便签命令超过传输限额。')
+  return command
+}
+export function validateLessonReceipt(pin: GovernanceTransportPin, command: LessonCommand, receipt: LessonReceipt): void {
+  const value = lessonReceiptSchema.parse(receipt)
+  if (value.instanceId !== pin.instanceId || value.epoch !== pin.epoch || value.projectId !== pin.projectId || value.spaceId !== pin.spaceId || value.commandId !== command.commandId || value.action !== command.action || value.actorId !== pin.actorId || value.deviceId !== pin.deviceId) mismatch(true)
+  if (value.lessonId !== command.lessonId || value.revision !== (command.expectedRevision === null ? 1 : command.expectedRevision + 1)) mismatch(true)
+  if (command.action === 'approve'
+    ? !value.packageId || !value.versionId || command.packageId !== null && command.packageId !== value.packageId
+    : value.packageId !== null || value.versionId !== null) mismatch(true)
 }
 
 export class GovernanceTransport {
@@ -88,6 +111,57 @@ export class GovernanceTransport {
     const task = this.task(raw), value = await this.request(`${this.taskBase(task)}/candidates?${this.query(task)}`, taskInputCandidatesSchema)
     this.identity(value); this.taskResult(task, value)
     if (value.documents.some(doc => doc.spaceId !== task.spaceId || doc.taskCreatedAt !== task.taskCreatedAt)) mismatch()
+    if (value.ruleRecommendations.some(item => !value.rules.some(rule => rule.packageId === item.packageId && rule.versionId === item.versionId))) mismatch()
+    return value
+  }
+
+  /** Rule matching uses the server's task-bound code resource, not renderer-supplied repository identity. */
+  async candidatesWithCodeResource(raw: TaskInputScope, codeResource: z.infer<typeof teamTaskCodeResourceDtoSchema>): Promise<z.infer<typeof taskInputCandidatesSchema>> {
+    if (codeResource.taskId !== raw.taskId || codeResource.spaceId !== raw.spaceId || codeResource.taskCreatedAt !== raw.taskCreatedAt) mismatch()
+    const task = this.task(raw)
+    const value = await this.request(`${this.taskBase(task)}/recommended-candidates?${this.query(task)}`, taskInputCandidatesSchema)
+    this.identity(value); this.taskResult(task, value)
+    if (value.documents.some(doc => doc.spaceId !== task.spaceId || doc.taskCreatedAt !== task.taskCreatedAt)) mismatch()
+    if (value.ruleRecommendations.some(item => !value.rules.some(rule => rule.packageId === item.packageId && rule.versionId === item.versionId))) mismatch()
+    return value
+  }
+  async lessons(input: { status?: string; taskId?: string; cursor?: string; limit?: number } = {}): Promise<z.infer<typeof lessonListSchema>> {
+    const query = new URLSearchParams()
+    if (input.status) query.set('status', input.status)
+    if (input.taskId) query.set('taskId', input.taskId)
+    if (input.cursor) query.set('cursor', input.cursor)
+    if (input.limit !== undefined) query.set('limit', String(input.limit))
+    const value = await this.request(`${this.base}/lessons?${query}`, lessonListSchema)
+    this.identity(value)
+    if (value.projectId !== this.pin.projectId || value.spaceId !== this.pin.spaceId) mismatch()
+    for (const item of value.page.items) {
+      this.lessonIdentity(item)
+      if (input.status && item.status !== input.status || input.taskId && item.source.task.taskId !== input.taskId) mismatch()
+    }
+    return value
+  }
+  private lessonIdentity(value: LessonRecord): void {
+    // The record retains its capture epoch. The list envelope and mutation use the current epoch.
+    if (value.instanceId !== this.pin.instanceId || value.projectId !== this.pin.projectId || value.spaceId !== this.pin.spaceId
+      || value.source.task.instanceId !== this.pin.instanceId || value.source.task.projectId !== this.pin.projectId
+      || value.source.task.spaceId !== this.pin.spaceId) mismatch()
+  }
+  async lessonRead(lessonId: string): Promise<LessonRecord> {
+    const value = await this.request(`${this.base}/lessons/${teamIdSchema.parse(lessonId)}`, lessonRecordSchema)
+    this.lessonIdentity(value)
+    if (value.lessonId !== lessonId) mismatch()
+    return value
+  }
+  async lessonCommand(raw: LessonCommand): Promise<z.infer<typeof lessonCommandReplySchema>> {
+    const command = validateLessonCommand(this.pin, raw)
+    const value = await this.request(`${this.base}/lessons/commands`, lessonCommandReplySchema, command)
+    if (value.commandId !== command.commandId) mismatch(true)
+    validateLessonReceipt(this.pin, command, value.result)
+    return value
+  }
+  async lessonReceipt(commandId: string): Promise<LessonReceipt | null> {
+    const value = await this.request(`${this.base}/lessons/commands/${encodeURIComponent(commandId)}`, z.union([lessonReceiptSchema, z.null()]))
+    if (value) this.identity(value)
     return value
   }
   async inputRevision(raw: TaskInputScope, revision: number): Promise<z.infer<typeof taskInputBundleSchema>> {

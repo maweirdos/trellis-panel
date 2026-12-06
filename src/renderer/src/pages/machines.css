@@ -2527,7 +2527,8 @@
 }
 
 :root.dark .mc-ktrack-pill,
-[data-my-theme='dark'] .mc-ktrack-pill {
+[data-my-theme='dark'] .mc-ktrack-pill,
+[data-my-theme='midnight'] .mc-ktrack-pill {
   background: var(--my-bg-shell);
   border-color: var(--my-border-subtle);
   box-shadow:
@@ -2536,7 +2537,8 @@
 }
 
 :root.dark .mc-ktrack-pill::after,
-[data-my-theme='dark'] .mc-ktrack-pill::after {
+[data-my-theme='dark'] .mc-ktrack-pill::after,
+[data-my-theme='midnight'] .mc-ktrack-pill::after {
   box-shadow:
     inset 0 1.5px 3.5px rgba(0, 0, 0, 0.44),
     inset 0 -0.5px 1px color-mix(in oklab, var(--my-neutral-white) 6%, transparent);
@@ -2677,7 +2679,8 @@
 }
 
 :root.dark .mc-emblem-logo,
-[data-my-theme='dark'] .mc-emblem-logo {
+[data-my-theme='dark'] .mc-emblem-logo,
+[data-my-theme='midnight'] .mc-emblem-logo {
   color: var(--my-neutral-black);
 }
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { IpcFail } from './ipc-errors'
+import type { ThemePreference } from './theme'
 
 export const daemonLifecycleConfirmationSchema = z.object({
   attemptId: z.string().min(1).max(128),
@@ -16,7 +17,7 @@ export const daemonLifecycleDecisionSchema = z.object({
 export type DaemonLifecycleDecision = z.infer<typeof daemonLifecycleDecisionSchema>
 
 export interface DaemonLifecycleAppearance {
-  readonly theme: 'light' | 'dark' | 'system'
+  readonly theme: ThemePreference
   readonly fontSize?: 'small' | 'standard' | 'large'
 }
 

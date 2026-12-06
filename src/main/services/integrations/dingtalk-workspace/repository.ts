@@ -13,6 +13,7 @@ export const dingMessageSchema = z.object({
   conversationId: z.string().min(1).max(256), conversationType: z.enum(['1', '2']),
   robotCode: z.string().min(1).max(256), msgtype: z.literal('text'),
   text: z.object({ content: z.string().min(1).max(16000) }), createAt: z.number().int().nonnegative().safe(),
+  senderIsBot: z.boolean().optional(),
   sessionWebhook: z.string().max(8192).optional(), sessionWebhookExpiredTime: z.number().int().nonnegative().safe().optional()
 })
 const inbox = dingInboxSchema.extend({ message: dingMessageSchema, digest: z.string().length(64), commandId: z.string().uuid(), taskOperationId: z.string().uuid().nullable(), deadline: z.number().int().nonnegative().safe(), workspace: dingWorkspaceGrantSchema, policy: dingPolicySchema })

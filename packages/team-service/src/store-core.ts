@@ -17,7 +17,7 @@ import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION
 import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
 import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
 import { TeamCollaboration } from './collaboration'
-import { TEAM_INVITATIONS_SQL } from './invitations-schema'
+import { TEAM_INVITATIONS_SQL, TEAM_INVITATION_ACCEPTANCES_SQL } from './invitations-schema'
 import { TeamInvitations } from './invitations'
 import { TeamCruxWorkspace } from './crux-workspace'
 import { TEAM_CRUX_WORKSPACE_SQL, TEAM_CRUX_WORKSPACE_TRIGGERS_SQL } from './crux-workspace-schema'
@@ -38,6 +38,10 @@ import { TeamGovernance, type GovernanceHost } from './governance'
 import { TeamTaskInputs } from './task-inputs'
 import { TeamDatabaseDelivery } from './database-delivery'
 import { TEAM_GOVERNANCE_SQL } from './governance-schema'
+import { TEAM_LESSONS_SQL } from './lessons-schema'
+import { TEAM_RULE_DELIVERY_SQL } from './rule-delivery-schema'
+import { TeamRuleDelivery } from './rule-delivery'
+import { TeamLessons } from './lessons'
 import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../../src/shared/team-task-development'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamTaskExecutions } from './task-executions'
@@ -124,6 +128,12 @@ export class TeamStoreCore {
     inputs: (p, task) => this.taskInputs.read(p, { projectId: task.projectId, taskId: task.taskId, query: { spaceId: task.spaceId, taskCreatedAt: task.taskCreatedAt } })
   })
   private readonly taskInputs = new TeamTaskInputs(this.governanceHost, this.governance, (...args) => this.databaseDelivery.validate(...args))
+  private readonly lessons = new TeamLessons(this.governanceHost, this.governance, {
+    historyForPrincipal: (...args) => this.executions.historyForPrincipal(...args),
+  })
+  private readonly ruleDelivery = new TeamRuleDelivery(this.governanceHost, {
+    historyForPrincipal: (...args) => this.executions.historyForPrincipal(...args),
+  }, this.governance)
   private readonly db: DatabaseSync
   private readonly directory: string
   private readonly lockId = randomUUID()
@@ -335,6 +345,9 @@ export class TeamStoreCore {
       if (current >= 1 && current <= 22) this.transaction(() => { this.db.exec(TEAM_CUTOVERS_SQL); this.db.exec('PRAGMA user_version=23') })
       if (current >= 1 && current <= 23) this.transaction(() => { this.db.exec(TASK_SOURCE_PARTS_SQL); this.db.exec('PRAGMA user_version=24') })
       if (current >= 1 && current <= 24) this.transaction(() => { this.db.exec(TEAM_FEISHU_MEMBERS_SQL); this.db.exec('PRAGMA user_version=25') })
+      if (current >= 1 && current <= 25) this.transaction(() => { this.db.exec(TEAM_INVITATION_ACCEPTANCES_SQL); this.db.exec('PRAGMA user_version=26') })
+      if (current >= 1 && current <= 26) this.transaction(() => { this.db.exec(TEAM_LESSONS_SQL); this.db.exec('PRAGMA user_version=27') })
+      if (current >= 1 && current <= 27) this.transaction(() => { this.db.exec(TEAM_RULE_DELIVERY_SQL); this.db.exec('PRAGMA user_version=28') })
       this.meta('instanceId'); this.meta('epoch'); this.meta('cursorSecret'); this.meta('authorizationRevision')
       const blobPath = join(this.directory, 'blobs')
       mkdirSync(blobPath, { mode: 0o700, recursive: true })
@@ -445,7 +458,7 @@ export class TeamStoreCore {
         return { status: 'duplicate', commandId, result }
       }
       const result = apply(principal)
-      if (['cruxCommand', 'feishuTaskCommand', 'taskInputCommand', 'governanceCommand', 'taskMaterialCommand'].includes(kind)) this.executions.reconcileAuthorities()
+      if (['cruxCommand', 'feishuTaskCommand', 'taskInputCommand', 'governanceCommand', 'lessonCommand', 'taskMaterialCommand'].includes(kind)) this.executions.reconcileAuthorities()
       this.run('INSERT INTO commands(userId,commandId,kind,requestHash,resultJson,createdAt) VALUES(?,?,?,?,?,?)', principal.person.userId, commandId, kind, requestHash, JSON.stringify(result), now())
       return { status: 'committed', commandId, result }
     })
@@ -779,8 +792,17 @@ export class TeamStoreCore {
     if (operation === 'governanceRead') return this.governance.read(principal, raw)
     if (operation === 'governanceCommand') return this.governance.command(actor, raw)
     if (operation === 'governanceReceipt') return this.governance.receipt(principal, raw)
+    if (operation === 'lessonList') return this.lessons.list(principal, raw)
+    if (operation === 'lessonRead') return this.lessons.read(principal, raw)
+    if (operation === 'lessonCommand') return this.lessons.command(actor, raw)
+    if (operation === 'lessonReceipt') return this.lessons.receipt(principal, raw)
+    if (operation === 'ruleDeliveryRead') return this.ruleDelivery.read(principal, raw)
+    if (operation === 'ruleDeliverySyncCommand') return this.ruleDelivery.sync(actor, raw)
+    if (operation === 'ruleDeliveryReviewCommand') return this.ruleDelivery.review(actor, raw)
+    if (operation === 'ruleDeliveryReceipt') return this.ruleDelivery.receipt(principal, raw)
     if (operation === 'taskInputRead') return this.taskInputs.read(principal, raw)
     if (operation === 'taskInputCandidates') return this.taskInputs.candidates(principal, raw)
+    if (operation === 'taskInputRecommendedCandidates') return this.taskInputs.candidatesWithCodeResource(principal, raw, this.codeResources.readTask(principal, { projectId: z.string().uuid().parse(raw.projectId), taskId: teamTaskProgressResourceIdSchema.parse(raw.taskId) }))
     if (operation === 'taskInputRevision') return this.taskInputs.revision(principal, raw)
     if (operation === 'taskInputReadDocument') return this.taskInputs.readDocument(principal, raw)
     if (operation === 'taskInputCommand') return this.taskInputs.command(actor, raw)
@@ -834,6 +856,8 @@ export class TeamStoreCore {
       else if (kind === 'cutoverCommand') this.cutovers.authorizeReceipt(principal, result)
       else if (kind === 'importCommand') this.imports.authorizeReceipt(principal, result)
       else if (kind === 'governanceCommand') this.governance.authorizeReceipt(principal, result)
+      else if (kind === 'lessonCommand') this.lessons.authorizeReceipt(principal, result)
+      else if (kind === 'ruleDeliverySyncCommand' || kind === 'ruleDeliveryReviewCommand') this.ruleDelivery.authorizeReceipt(principal, result)
       else if (kind === 'taskInputCommand') this.taskInputs.authorizeReceipt(principal, result)
       else if (kind === 'collaborationCommand') this.collaboration.authorize(principal, resultId('entityId'))
       else if (kind === 'publish') this.project(principal, id(result.projectId))
