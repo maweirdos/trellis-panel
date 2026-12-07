@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { canonicalWorkflowJson } from '../../../../shared/workflow'
 import { JIRA_LIMITS } from '../../../../shared/jira-integration'
 import { readBounded, writeAtomic } from '../../../daemon/files'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
 import { previewMaterialSchema, repositoryStateSchema, JiraWorkspaceError, type JiraRepositoryState, type JiraPreviewMaterial } from './types'
 
 export function digest(value: unknown): string { return createHash('sha256').update(canonicalWorkflowJson(value)).digest('hex') }
@@ -54,14 +55,14 @@ export class JiraWorkspaceRepository {
     if (digest({ preview, workspace: checked.workspace, items: checked.items }) !== expected) throw new JiraWorkspaceError('E_CONFLICT', 'Preview content digest does not match its retained material.')
     const text = JSON.stringify(checked)
     if (Buffer.byteLength(text) > JIRA_LIMITS.evidenceBytes) throw new JiraWorkspaceError('E_BUSY', 'Preview exceeds its retained byte budget. Reduce the query.')
-    writeAtomic(this.previewPath(checked.preview.id), text)
+    writeAtomic(this.previewPath(checked.preview.id), compressTextIfSmaller(text))
     this.change((state) => { state.previews.push(checked.preview) })
   }
   preview(id: string): JiraPreviewMaterial {
     this.assertOwner()
     if (!this.load().previews.some((preview) => preview.id === id)) throw new JiraWorkspaceError('E_CONFLICT', 'The retained preview is unavailable.')
     try {
-      const material = previewMaterialSchema.parse(JSON.parse(readBounded(this.previewPath(id), JIRA_LIMITS.evidenceBytes)))
+      const material = previewMaterialSchema.parse(JSON.parse(decompressTextIfNeeded(readBounded(this.previewPath(id), JIRA_LIMITS.evidenceBytes))))
       const { digest: expected, ...preview } = material.preview
       if (material.preview.id !== id || digest({ preview, workspace: material.workspace, items: material.items }) !== expected) throw new Error('digest')
       return material

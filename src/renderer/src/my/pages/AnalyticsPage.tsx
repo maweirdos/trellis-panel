@@ -120,7 +120,7 @@ function MetricCard({ label, value }: { label: string; value: number }): JSX.Ele
 
 export function AnalyticsPage(): JSX.Element {
   const [section, setSection] = useState<'snapshot' | 'flow' | 'workflow'>('snapshot')
-  const { data } = useMy()
+  const data = useMy((s) => s.data)
   const issues = data.issues
 
   const states = useMemo(() => new Map<string, WorkItemState>(data.states.map((s) => [s.id, s])), [data.states])

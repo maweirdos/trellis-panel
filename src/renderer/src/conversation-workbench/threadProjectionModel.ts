@@ -457,6 +457,38 @@ function completedWorkLog(
   return rows
 }
 
+interface CachedRunDerivation {
+  readonly run: ConversationRun
+  readonly prompt: ConversationMessage | undefined
+  readonly turnItems: readonly ConversationProjectedWorkItem[] | undefined
+  readonly relations: readonly ConversationThreadRelations['children'][number][] | undefined
+  readonly assistants: readonly ConversationMessage[] | undefined
+  readonly omittedPromptId: string | null
+  readonly placedAssistantIds: readonly string[]
+  readonly rows: readonly ConversationTimelineRow[]
+}
+
+const runRowCache = new WeakMap<ConversationRun, CachedRunDerivation>()
+const standaloneMessageRowCache = new WeakMap<ConversationMessage, ConversationTimelineRow>()
+
+function sameRefList<T>(a: readonly T[] | undefined, b: readonly T[] | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function getStandaloneMessageRow(message: ConversationMessage): ConversationTimelineRow {
+  let cached = standaloneMessageRowCache.get(message)
+  if (!cached) {
+    cached = { kind: 'message', id: message.id, message }
+    standaloneMessageRowCache.set(message, cached)
+  }
+  return cached
+}
+
 /** Projects snapshot + delta into rows; a repeated id replaces its own row instead of duplicating it. */
 export function deriveTimelineRows(
   messages: readonly ConversationMessage[],
@@ -465,13 +497,37 @@ export function deriveTimelineRows(
   relations: ConversationThreadRelations['children'] = [],
 ): readonly ConversationTimelineRow[] {
   const rows: ConversationTimelineRow[] = []
+  const rowIndexById = new Map<string, number>()
   const place = (row: ConversationTimelineRow): void => {
-    const index = rows.findIndex((candidate) => candidate.id === row.id)
-    if (index === -1) rows.push(row)
-    else rows[index] = row
+    const index = rowIndexById.get(row.id)
+    if (index === undefined) {
+      rowIndexById.set(row.id, rows.length)
+      rows.push(row)
+    } else {
+      rows[index] = row
+    }
   }
   const assistantPlaced = new Set<string>()
   const omittedPromptIds = new Set<string>()
+
+  // 预建 O(1) 分组索引：将原本 O(Runs × (Messages + TurnItems) + Rows²) 降至线性 O(Runs + Messages + TurnItems)
+  const messageById = new Map<string, ConversationMessage>()
+  const assistantByRun = new Map<string, ConversationMessage[]>()
+  for (const message of messages) {
+    messageById.set(message.id, message)
+    if (message.role === 'assistant' && message.runId) {
+      const bucket = assistantByRun.get(message.runId)
+      if (bucket) bucket.push(message)
+      else assistantByRun.set(message.runId, [message])
+    }
+  }
+  const turnItemsByRun = new Map<string, ConversationProjectedWorkItem[]>()
+  for (const item of turnItems) {
+    if (!item.runId) continue
+    const bucket = turnItemsByRun.get(item.runId)
+    if (bucket) bucket.push(item)
+    else turnItemsByRun.set(item.runId, [item])
+  }
   const byParentRun = new Map<string, ConversationThreadRelations['children'][number][]>()
   for (const item of relations) {
     if (!item.parentRunId || (item.kind !== 'delegated' && item.kind !== 'native-activity')) continue
@@ -479,109 +535,142 @@ export function deriveTimelineRows(
     if (current) current.push(item)
     else byParentRun.set(item.parentRunId, [item])
   }
+
   for (const run of runs) {
-    const prompt = messages.find((item) => item.id === run.userMessageId)
+    const prompt = run.userMessageId ? messageById.get(run.userMessageId) : undefined
+    const runTurnItems = turnItemsByRun.get(run.id)
+    const parentRelations = byParentRun.get(run.id)
+    const runAssistants = assistantByRun.get(run.id)
+
+    // 结构共享：未发生变化的已结束历史回合直接复用上次生成的 row 对象引用，避免流式轮询期间全量 Date.parse 与击穿 React.memo。
+    const cached = runRowCache.get(run)
+    if (
+      cached
+      && cached.prompt === prompt
+      && sameRefList(cached.turnItems, runTurnItems)
+      && sameRefList(cached.relations, parentRelations)
+      && sameRefList(cached.assistants, runAssistants)
+      && !cached.placedAssistantIds.some((id) => assistantPlaced.has(id))
+    ) {
+      if (cached.omittedPromptId) omittedPromptIds.add(cached.omittedPromptId)
+      for (const id of cached.placedAssistantIds) assistantPlaced.add(id)
+      for (const row of cached.rows) place(row)
+      continue
+    }
+
+    const runRows: ConversationTimelineRow[] = []
+    let omittedPromptId: string | null = null
     if (prompt) {
       if (prompt.role === 'system' && prompt.notification?.summary) {
+        omittedPromptId = prompt.id
         omittedPromptIds.add(prompt.id)
       } else {
-        place({ kind: 'message', id: prompt.id, message: prompt })
+        const promptRow = getStandaloneMessageRow(prompt)
+        runRows.push(promptRow)
+        place(promptRow)
       }
     }
     const turn: Array<{ row: ConversationTimelineEntry; time?: number }> = []
     const append = (row: ConversationTimelineEntry, startedAt: string | { readonly epochMilliseconds: number } | null | undefined): void => {
       turn.push({ row, time: timelineTime(startedAt) })
     }
-    for (const item of turnItems) {
-      if (item.runId !== run.id) continue
-      if (item.type === 'dynamic_tool' && item.title) {
-        const status = item.status
-        const rawInput = item.input && typeof item.input === 'object' && !Array.isArray(item.input)
-          ? item.input as Record<string, unknown>
-          : null
-        const detail = typeof rawInput?.summary === 'string' && rawInput.summary.trim()
-          ? rawInput.summary.trim()
-          : undefined
-        const mono = rawInput?.mono === true
-        append({
-          kind: 'work',
-          id: item.id,
-          text: item.title,
-          ...(detail ? { detail } : {}),
-          ...(mono ? { mono: true } : {}),
-          toolName: item.toolName,
-          state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-            : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
-          ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
-        }, item.startedAt)
-      } else if (item.type === 'command_execution') {
-        const status = item.status
-        append({
-          kind: 'work',
-          id: item.id,
-          text: '运行命令',
-          detail: item.input,
-          mono: true,
-          toolName: 'command_execution',
-          state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-            : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
-          ...(item.output ? { output: item.output } : {}),
-          ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
-          ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
-        }, item.startedAt)
-      } else if (item.type === 'file_search') {
-        const status = item.status
-        append({
-          kind: 'work',
-          id: item.id,
-          text: '搜索文件',
-          ...(item.pattern ? { detail: item.pattern } : {}),
-          mono: true,
-          toolName: 'file_search',
-          state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-            : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
-          ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
-        }, item.startedAt)
-      } else if (item.type === 'web_search') {
-        const status = item.status
-        append({
-          kind: 'work',
-          id: item.id,
-          text: '搜索网页',
-          ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
-          toolName: 'web_search',
-          state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-            : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
-          ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
-        }, item.startedAt)
-      } else if (item.type === 'reasoning' && item.text.trim()) {
-        append({
-          kind: 'reasoning',
-          id: item.id,
-          text: item.text.trim(),
-          streaming: item.streaming || item.status === 'running',
-          ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
-        }, item.startedAt)
-      } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {
-        append({ kind: 'plan', id: item.id, item }, item.startedAt)
-      } else if (item.type === 'file_change') {
-        append({ kind: 'file-change', id: item.id, item }, item.startedAt)
-      } else if (item.type === 'system_notice' && item.message.trim()) {
-        append({
-          kind: 'notice',
-          id: item.id,
-          title: item.message.trim(),
-          variant: 'recovery',
-          ...(typeof item.updatedAt === 'string' ? { at: item.updatedAt } : {}),
-        }, item.startedAt)
+    if (runTurnItems) {
+      for (const item of runTurnItems) {
+        if (item.type === 'dynamic_tool' && item.title) {
+          const status = item.status
+          const rawInput = item.input && typeof item.input === 'object' && !Array.isArray(item.input)
+            ? item.input as Record<string, unknown>
+            : null
+          const detail = typeof rawInput?.summary === 'string' && rawInput.summary.trim()
+            ? rawInput.summary.trim()
+            : undefined
+          const mono = rawInput?.mono === true
+          append({
+            kind: 'work',
+            id: item.id,
+            text: item.title,
+            ...(detail ? { detail } : {}),
+            ...(mono ? { mono: true } : {}),
+            toolName: item.toolName,
+            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
+              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
+        } else if (item.type === 'command_execution') {
+          const status = item.status
+          append({
+            kind: 'work',
+            id: item.id,
+            text: '运行命令',
+            detail: item.input,
+            mono: true,
+            toolName: 'command_execution',
+            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
+              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            ...(item.output ? { output: item.output } : {}),
+            ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
+        } else if (item.type === 'file_search') {
+          const status = item.status
+          append({
+            kind: 'work',
+            id: item.id,
+            text: '搜索文件',
+            ...(item.pattern ? { detail: item.pattern } : {}),
+            mono: true,
+            toolName: 'file_search',
+            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
+              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
+        } else if (item.type === 'web_search') {
+          const status = item.status
+          append({
+            kind: 'work',
+            id: item.id,
+            text: '搜索网页',
+            ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
+            toolName: 'web_search',
+            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
+              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
+        } else if (item.type === 'reasoning' && item.text.trim()) {
+          append({
+            kind: 'reasoning',
+            id: item.id,
+            text: item.text.trim(),
+            streaming: item.streaming || item.status === 'running',
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
+        } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {
+          append({ kind: 'plan', id: item.id, item }, item.startedAt)
+        } else if (item.type === 'file_change') {
+          append({ kind: 'file-change', id: item.id, item }, item.startedAt)
+        } else if (item.type === 'system_notice' && item.message.trim()) {
+          append({
+            kind: 'notice',
+            id: item.id,
+            title: item.message.trim(),
+            variant: 'recovery',
+            ...(typeof item.updatedAt === 'string' ? { at: item.updatedAt } : {}),
+          }, item.startedAt)
+        }
       }
     }
-    for (const item of byParentRun.get(run.id) ?? []) append({ kind: 'relation', id: `relation:${item.id}`, item }, item.createdAt)
-    for (const message of messages) {
-      if (message.role !== 'assistant' || message.runId !== run.id || assistantPlaced.has(message.id)) continue
-      assistantPlaced.add(message.id)
+    if (parentRelations) {
+      for (const item of parentRelations) append({ kind: 'relation', id: `relation:${item.id}`, item }, item.createdAt)
+    }
+    const placedAssistantIds: string[] = []
+    if (runAssistants) {
       const stable = !run.outcomeUnknown && ['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status)
-      append({ kind: 'message', id: message.id, message, ...(stable && { forkRunId: run.id }) }, message.createdAt)
+      for (const message of runAssistants) {
+        if (assistantPlaced.has(message.id)) continue
+        assistantPlaced.add(message.id)
+        placedAssistantIds.push(message.id)
+        append({ kind: 'message', id: message.id, message, ...(stable && { forkRunId: run.id }) }, message.createdAt)
+      }
     }
     const dated = turn.flatMap(entry => entry.time === undefined ? [] : [{ row: entry.row, time: entry.time }])
       .sort((left, right) => left.time - right.time)
@@ -592,12 +681,25 @@ export function deriveTimelineRows(
     const entries = ordered.map((entry, index) => entry.kind === 'message'
       ? { ...entry, showAssistantMeta: index === finalIndex && Boolean(entry.forkRunId) && !entry.message.streaming }
       : entry)
-    for (const entry of completedWorkLog(run, entries, finalIndex)) place(entry)
+    for (const entry of completedWorkLog(run, entries, finalIndex)) {
+      runRows.push(entry)
+      place(entry)
+    }
+    runRowCache.set(run, {
+      run,
+      prompt,
+      turnItems: runTurnItems,
+      relations: parentRelations,
+      assistants: runAssistants,
+      omittedPromptId,
+      placedAssistantIds,
+      rows: runRows,
+    })
   }
-  const placed = new Set(rows.map((row) => row.id))
   for (const message of messages) {
-    if (placed.has(message.id) || assistantPlaced.has(message.id) || omittedPromptIds.has(message.id)) continue
-    rows.push({ kind: 'message', id: message.id, message })
+    if (rowIndexById.has(message.id) || assistantPlaced.has(message.id) || omittedPromptIds.has(message.id)) continue
+    rowIndexById.set(message.id, rows.length)
+    rows.push(getStandaloneMessageRow(message))
   }
   return rows
 }

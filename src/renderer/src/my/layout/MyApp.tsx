@@ -18,7 +18,6 @@ import { CommandPalette } from '../CommandPalette'
 import { Button, Modal } from '../ui'
 import { IssuePeek } from '../pages/IssuePeek'
 import { CreateIssueModal } from '../pages/work-items/CreateIssueModal'
-import { SpecPage } from '../../pages/Spec'
 import { PageFrame } from './PageFrame'
 import { PAGE_LAYOUTS, PageLayout } from './PageLayout'
 import { PageLoading } from './PageLoading'
@@ -48,6 +47,7 @@ import {
   PersonalTasksPage,
   preloadPage,
   scheduleCorePagePreload,
+  SpecPage,
   StudioPage,
   TaskDetail,
   TeamPage,
@@ -90,8 +90,9 @@ const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
   integrations: <IntegrationsPage />
 }
 
-/** 左侧六大一级模块中由统一槽位保活的工作区：首次访问后常驻保活隐藏，消除二次切换重挂与掉帧。 */
+/** 左侧一级模块中由统一槽位保活的工作区：按 LRU 最多保活最近 2 个模块（加独立对话槽），兼顾零闪烁切换与内存收敛。 */
 const KEEP_ALIVE_SLOTS = ['crux', 'knowledge', 'machines', 'integrations', 'settings'] as const
+const MAX_KEEP_ALIVE_SLOTS = 2
 type KeepAliveSlot = (typeof KEEP_ALIVE_SLOTS)[number]
 type PrimaryStageSlot = 'chat' | KeepAliveSlot
 
@@ -207,9 +208,20 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
   const [acpSource, setAcpSource] = useState<{ root: string | null; generation: number; owner: number } | null>(() => page === 'acp' ? { root, generation: rootGeneration, owner: ++sequence.current } : null)
   const [chatOwner, setChatOwner] = useState<number | null>(() => page === 'chat' ? ++sequence.current : null)
   const [visitedKeepAlive, setVisitedKeepAlive] = useState<KeepAliveSlot[]>(() => (activeKeepAliveSlot ? [activeKeepAliveSlot] : []))
-  if (activeKeepAliveSlot && !visitedKeepAlive.includes(activeKeepAliveSlot)) {
-    setVisitedKeepAlive((prev) => (prev.includes(activeKeepAliveSlot) ? prev : [...prev, activeKeepAliveSlot]))
+  if (activeKeepAliveSlot && visitedKeepAlive[visitedKeepAlive.length - 1] !== activeKeepAliveSlot) {
+    setVisitedKeepAlive((prev) => {
+      const next = [...prev.filter((slot) => slot !== activeKeepAliveSlot), activeKeepAliveSlot]
+      if (next.length <= MAX_KEEP_ALIVE_SLOTS) return next
+      const exiting = stage.exitingSlot && stage.exitingSlot !== 'chat' ? stage.exitingSlot : null
+      const trimmed = next.slice(-MAX_KEEP_ALIVE_SLOTS)
+      if (exiting && !trimmed.includes(exiting)) return [exiting, ...trimmed]
+      return trimmed
+    })
   }
+  useEffect(() => {
+    if (stage.exitingSlot !== null || visitedKeepAlive.length <= MAX_KEEP_ALIVE_SLOTS) return
+    setVisitedKeepAlive((prev) => (prev.length > MAX_KEEP_ALIVE_SLOTS ? prev.slice(-MAX_KEEP_ALIVE_SLOTS) : prev))
+  }, [stage.exitingSlot, visitedKeepAlive.length])
   const lastSettingsPageRef = useRef<SettingsRoutePage>(isSettingsRoute(page) ? page : 'settings')
   if (isSettingsRoute(page)) lastSettingsPageRef.current = page
   const effectiveSettingsPage: SettingsRoutePage = isSettingsRoute(page) ? page : lastSettingsPageRef.current
@@ -500,7 +512,14 @@ export function MyApp(): JSX.Element {
         rememberModulePage(state.page)
         if (state.page !== 'acp') useMy.getState().requestAgentView(null)
       }
-      persist()
+      if (
+        state.page !== previous.page
+        || state.personalTaskSource !== previous.personalTaskSource
+        || state.snapshot?.meta.root !== previous.snapshot?.meta.root
+        || state.snapshot?.meta.developer !== previous.snapshot?.meta.developer
+      ) {
+        persist()
+      }
     })
     const offMy = useMy.subscribe((state, previous) => {
       if (state.modulePages !== previous.modulePages || state.workItemsView !== previous.workItemsView || state.workItemsTab !== previous.workItemsTab || state.teamView !== previous.teamView || state.toolView !== previous.toolView || state.knowledgeView !== previous.knowledgeView || state.settingsView !== previous.settingsView) persist()

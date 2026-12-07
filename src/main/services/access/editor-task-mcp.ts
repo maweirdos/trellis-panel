@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { JSONRPCNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import { withDesktopTeamService } from '../team-desktop'
 import { EditorWorkflowSessionError, EditorWorkflowSessions } from './editor-workflow-session'
@@ -15,6 +14,30 @@ import { executionArtifactKindSchema, executionCodeSourceSchema, executionSource
 import type { TeamTaskRef } from '../../../shared/team-task-execution'
 
 const MAX_BODY_BYTES = 1024 * 1024
+
+type EditorTaskMcpSdk = {
+  readonly McpServer: typeof import('@modelcontextprotocol/sdk/server/mcp.js').McpServer
+  readonly StreamableHTTPServerTransport: typeof import('@modelcontextprotocol/sdk/server/streamableHttp.js').StreamableHTTPServerTransport
+  readonly JSONRPCNotificationSchema: typeof import('@modelcontextprotocol/sdk/types.js').JSONRPCNotificationSchema
+}
+let editorTaskMcpSdkPromise: Promise<EditorTaskMcpSdk> | undefined
+function loadEditorTaskMcpSdk(): Promise<EditorTaskMcpSdk> {
+  if (!editorTaskMcpSdkPromise) {
+    editorTaskMcpSdkPromise = Promise.all([
+      import('@modelcontextprotocol/sdk/server/mcp.js'),
+      import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+      import('@modelcontextprotocol/sdk/types.js')
+    ]).then(([mcp, http, types]) => ({
+      McpServer: mcp.McpServer,
+      StreamableHTTPServerTransport: http.StreamableHTTPServerTransport,
+      JSONRPCNotificationSchema: types.JSONRPCNotificationSchema
+    })).catch((error) => {
+      editorTaskMcpSdkPromise = undefined
+      throw error
+    })
+  }
+  return editorTaskMcpSdkPromise
+}
 const MAX_SESSIONS = 16
 const MAX_TASKS = 200
 const MAX_TEXT_BYTES = 1024 * 1024
@@ -74,12 +97,13 @@ export class EditorTaskMcpBridge {
     if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json' || request.headers['content-encoding']) { this.reply(response, 415); request.resume(); return }
     let body: unknown
     try { body = await this.readBody(request) } catch { this.reply(response, 413); return }
+    const { McpServer, StreamableHTTPServerTransport, JSONRPCNotificationSchema } = await loadEditorTaskMcpSdk()
     const parsed = JSONRPCNotificationSchema.safeParse(body)
     if (parsed.success && parsed.data.method === 'notifications/initialized') { /* The SDK handles the notification below. */ }
-    let server: McpServer | undefined
-    let transport: StreamableHTTPServerTransport | undefined
+    let server: McpServerInstance | undefined
+    let transport: StreamableHTTPServerTransportInstance | undefined
     try {
-      server = this.server(sessionKey, digest(request.headers.authorization ?? ''))
+      server = this.server(McpServer, sessionKey, digest(request.headers.authorization ?? ''))
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await server.connect(transport)
       await transport.handleRequest(request, response, body)
@@ -97,7 +121,7 @@ export class EditorTaskMcpBridge {
     this.workflowSessions.close()
   }
 
-  private server(sessionKey: string, credentialKey: string): McpServer {
+  private server(McpServer: EditorTaskMcpSdk['McpServer'], sessionKey: string, credentialKey: string): McpServerInstance {
     const server = new McpServer({ name: 'trellis-editor-tasks', version: '1.0.0' }, { maxToolInputElements: 128 })
     const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     const mutation = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { useApp } from '../store'
 import { observationScopeKey } from '../store/slices/observation'
 import { projectReceipts, type ReceiptProjectionResult } from '../../../shared/observability/receipt'
-import type { ObservationCursor, ObservationHealth, ObservationScope } from '../../../shared/observability/store'
+import type { ObservationCursor, ObservationHealth, ObservationItem, ObservationScope } from '../../../shared/observability/store'
+
+const EMPTY_OBSERVATION_EVENTS: readonly ObservationItem[] = []
 
 /**
  * useObservationScope（S0 G3 第二片，design §5.1/§5.2）：观察 scope 的订阅编排。
@@ -127,19 +129,14 @@ export function useObservationScope(params: UseObservationScopeParams): Observat
         .catch(() => undefined)
     }
 
-    /** 订阅推送携带的 health 落切片（binding 部分保留已有；无则补一次 health 查询）。 */
-    const applyPushHealth = (health: ObservationHealth): void => {
-      const cur = store().observationStatus
-      if (cur !== null) {
-        store().observationSetStatus({ ...cur, health })
-      } else {
-        void api
-          .observationHealth()
-          .then((s) => {
-            if (alive && s.ok === true) store().observationSetStatus(s)
-          })
-          .catch(() => undefined)
-      }
+    const ensureHealthBackfill = (): void => {
+      if (store().observationStatus !== null) return
+      void api
+        .observationHealth()
+        .then((s) => {
+          if (alive && s.ok === true) store().observationSetStatus(s)
+        })
+        .catch(() => undefined)
     }
 
     store().observationScopeConnecting(scopeKey, { workspaceId, taskRef })
@@ -148,11 +145,11 @@ export function useObservationScope(params: UseObservationScopeParams): Observat
     const offEvents = api.onObservationEvents((envelope) => {
       if (subscriptionIdRef.current !== envelope.subscriptionId) return
       if (envelope.event.type === 'events') {
-        store().observationEventsIngest(scopeKey, envelope.event.items, envelope.event.cursor)
-        applyPushHealth(envelope.event.health)
+        store().observationEventsIngest(scopeKey, envelope.event.items, envelope.event.cursor, envelope.event.health)
+        ensureHealthBackfill()
       } else {
-        store().observationScopeReset(scopeKey, Date.now())
-        applyPushHealth(envelope.event.health)
+        store().observationScopeReset(scopeKey, Date.now(), envelope.event.health)
+        ensureHealthBackfill()
         const obsScope = obsScopeOf()
         if (obsScope !== null) backfillAfterReset(obsScope)
       }
@@ -178,8 +175,9 @@ export function useObservationScope(params: UseObservationScopeParams): Observat
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey, workspaceId, taskRef, attempt])
 
-  const events = scopeState?.events ?? []
+  const events = scopeState?.events ?? EMPTY_OBSERVATION_EVENTS
   const receipts = useMemo(() => projectReceipts(events), [events])
+  const reload = useCallback(() => setAttempt((n) => n + 1), [])
 
   return {
     scopeKey,
@@ -189,7 +187,7 @@ export function useObservationScope(params: UseObservationScopeParams): Observat
     cursor: scopeState?.cursor ?? null,
     lastResetAtMs: scopeState?.lastResetAtMs ?? null,
     receipts,
-    reload: () => setAttempt((n) => n + 1)
+    reload
   }
 }
 

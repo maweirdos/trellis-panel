@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, Clock, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, RotateCw, TriangleAlert } from 'lucide-react'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
@@ -248,7 +248,7 @@ function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditSta
   )
 }
 
-export function UserMessageRow({
+export const UserMessageRow = memo(function UserMessageRow({
   row,
   onQuote,
   onEdit,
@@ -312,9 +312,9 @@ export function UserMessageRow({
       </MessageActions>
     </article>
   )
-}
+})
 
-export function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId }: MessageRowProps) {
+export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId }: MessageRowProps) {
   const { message, forkRunId, showAssistantMeta = !message.streaming } = row
   const isCitationSource = message.role === 'assistant' && !message.streaming && Boolean(sourceThreadId)
   const canCite = isCitationSource && Boolean(onCite)
@@ -356,7 +356,7 @@ export function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRu
       </MessageActions>}
     </article>
   )
-}
+})
 
 /**
  * Upstream WorkingTimelineRow: a muted 24px line with a live elapsed timer and a

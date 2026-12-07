@@ -41,8 +41,22 @@ export function hasComposerDraftContent(draft: ComposerDraftContent): boolean {
 }
 
 const emptyDraft: ComposerDraft = { ...emptyDraftContent, draftId: null, state: { phase: 'idle' }, model: null, stash: null }
+const MAX_MEMORY_ENTRIES = 48
 const entries = new Map<string, { serialized: string | null; draft: ComposerDraft; inMemory?: boolean }>()
 const listeners = new Map<string, Set<() => void>>()
+
+function pruneMemoryEntries(keepKey?: string): void {
+  if (entries.size <= MAX_MEMORY_ENTRIES) return
+  for (const key of entries.keys()) {
+    if (entries.size <= MAX_MEMORY_ENTRIES) break
+    if (key === keepKey) continue
+    const subs = listeners.get(key)
+    if (subs && subs.size > 0) continue
+    const item = entries.get(key)
+    if (item?.inMemory) continue
+    entries.delete(key)
+  }
+}
 
 export function composerDraftKey(root: string, threadId: string | null, scopeKey?: string): string {
   return `${storagePrefix}${JSON.stringify([scopeKey ?? 'local', projectRootKey(root) ?? root, threadId])}`
@@ -95,10 +109,17 @@ function readStoredDraft(serialized: string | null): ComposerDraft {
 
 export function readComposerDraft(key: string): ComposerDraft {
   const cached = entries.get(key)
-  if (cached) return cached.draft
+  if (cached) {
+    entries.delete(key)
+    entries.set(key, cached)
+    return cached.draft
+  }
   const serialized = storageValue(key) ?? null
   const draft = readStoredDraft(serialized)
-  if (serialized !== null) entries.set(key, { serialized, draft })
+  if (serialized !== null) {
+    entries.set(key, { serialized, draft })
+    pruneMemoryEntries(key)
+  }
   return draft
 }
 

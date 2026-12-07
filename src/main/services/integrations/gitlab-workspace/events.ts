@@ -57,7 +57,9 @@ export function createGitlabWebhookReceiver(ports: GitlabWorkspacePorts) {
 /** Host calls on its existing timer. This owns no timer, process or job ledger. */
 export function createGitlabPollingAdmission(ports: GitlabWorkspacePorts) {
   return async (grantFor: (binding: GitlabBinding) => WorkspaceGrant | null): Promise<void> => {
-    for (const binding of ports.repository.read().bindings) {
+    const bindings = ports.repository.peek().bindings
+    if (bindings.length === 0) return
+    for (const binding of bindings) {
       if (!['active', 'degraded'].includes(binding.plan.state) || binding.nextPollAt > Date.now()) continue
       const workspace = grantFor(binding)
       if (!workspace) continue

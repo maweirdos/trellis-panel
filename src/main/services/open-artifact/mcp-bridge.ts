@@ -1,9 +1,30 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import type { SessionParams, ToolCallResult } from '@open-artifact/protocol'
+
+type ArtifactMcpSdk = {
+  readonly McpServer: typeof import('@modelcontextprotocol/sdk/server/mcp.js').McpServer
+  readonly StreamableHTTPServerTransport: typeof import('@modelcontextprotocol/sdk/server/streamableHttp.js').StreamableHTTPServerTransport
+}
+let artifactMcpSdkPromise: Promise<ArtifactMcpSdk> | undefined
+function loadArtifactMcpSdk(): Promise<ArtifactMcpSdk> {
+  if (!artifactMcpSdkPromise) {
+    artifactMcpSdkPromise = Promise.all([
+      import('@modelcontextprotocol/sdk/server/mcp.js'),
+      import('@modelcontextprotocol/sdk/server/streamableHttp.js')
+    ]).then(([mcp, http]) => ({
+      McpServer: mcp.McpServer,
+      StreamableHTTPServerTransport: http.StreamableHTTPServerTransport
+    })).catch((error) => {
+      artifactMcpSdkPromise = undefined
+      throw error
+    })
+  }
+  return artifactMcpSdkPromise
+}
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024
 const MAX_REQUESTS = 32
@@ -257,7 +278,7 @@ export class ArtifactMcpBridge {
     return grant
   }
 
-  private createMcpServer(grant: ActiveGrant): McpServer {
+  private createMcpServer(McpServer: ArtifactMcpSdk['McpServer'], grant: ActiveGrant): McpServerInstance {
     const server = new McpServer(
       { name: 'crux-open-artifact', version: '0.17.0' },
       { instructions: this.executor.instructions() }
@@ -323,8 +344,8 @@ export class ArtifactMcpBridge {
     }
     if (this.activeRequests >= MAX_REQUESTS) { replyJsonError(response, 429, 'Too many requests'); request.resume(); return }
     this.activeRequests += 1
-    let mcpServer: McpServer | undefined
-    let transport: StreamableHTTPServerTransport | undefined
+    let mcpServer: McpServerInstance | undefined
+    let transport: StreamableHTTPServerTransportInstance | undefined
     try {
       const chunks: Buffer[] = []
       let bytes = 0
@@ -338,7 +359,8 @@ export class ArtifactMcpBridge {
         replyJsonError(response, 400, 'Invalid JSON-RPC payload')
         return
       }
-      mcpServer = this.createMcpServer(grant)
+      const { McpServer, StreamableHTTPServerTransport } = await loadArtifactMcpSdk()
+      mcpServer = this.createMcpServer(McpServer, grant)
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await mcpServer.connect(transport)
       await transport.handleRequest(request, response, body)

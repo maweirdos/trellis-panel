@@ -48,6 +48,8 @@ let capsule: BrowserWindow | null = null
 let capsuleOnTop = true
 let capsuleShape: 'pill' | 'card' = 'card'
 let quickTodo: BrowserWindow | null = null
+let quickTodoIdleTimer: ReturnType<typeof setTimeout> | null = null
+const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
 let tray: Tray | null = null
 let daemonTray: ReturnType<DesktopRuntimeDeps['createDaemonTray']> | undefined
 let daemonTrayTimer: ReturnType<typeof setInterval> | undefined
@@ -251,11 +253,19 @@ function getQuickTodo(): BrowserWindow | null {
   return quickTodo && !quickTodo.isDestroyed() ? quickTodo : null
 }
 
+function clearQuickTodoIdleTimer(): void {
+  if (quickTodoIdleTimer) {
+    clearTimeout(quickTodoIdleTimer)
+    quickTodoIdleTimer = null
+  }
+}
+
 /**
  * 速记窗：全局热键随时呼出的迷你待办编辑窗（应用在后台也可用）。
- * 启动时预创建并隐藏，首次按下热键即可瞬时显示；失焦即隐藏，不触碰主面板当前页面。
+ * 改为首次按热键时按需创建，失焦隐藏并在闲置 5 分钟后自动销毁回收整块 Renderer 进程内存。
  */
 function ensureQuickTodo(): BrowserWindow {
+  clearQuickTodoIdleTimer()
   if (quickTodo && !quickTodo.isDestroyed()) return quickTodo
   const width = 540
   const height = 420
@@ -288,22 +298,40 @@ function ensureQuickTodo(): BrowserWindow {
   })
   quickTodo.setAlwaysOnTop(true, 'screen-saver')
   quickTodo.on('closed', () => {
+    clearQuickTodoIdleTimer()
     quickTodo = null
   })
   quickTodo.on('blur', () => {
     const w = getQuickTodo()
     if (w && w.isVisible()) w.hide()
+    clearQuickTodoIdleTimer()
+    quickTodoIdleTimer = setTimeout(() => {
+      quickTodoIdleTimer = null
+      const idle = getQuickTodo()
+      if (idle && !idle.isVisible()) idle.destroy()
+    }, QUICK_TODO_IDLE_DESTROY_MS)
+    quickTodoIdleTimer.unref()
   })
   loadAppWindow(quickTodo, { mode: 'quicktodo', theme: requireDesktop().getSettings().theme })
   return quickTodo
 }
 
 function showQuickTodo(): void {
+  const existed = Boolean(getQuickTodo())
   const w = ensureQuickTodo()
-  w.show()
-  w.focus()
-  // 渲染层收到后把焦点放回编辑区（窗口复用，autoFocus 只在首挂载生效）
-  w.webContents.send(ipcEvent.quickTodoShown)
+  const reveal = (): void => {
+    if (w.isDestroyed()) return
+    clearQuickTodoIdleTimer()
+    w.show()
+    w.focus()
+    // 渲染层收到后把焦点放回编辑区（窗口复用，autoFocus 只在首挂载生效）
+    w.webContents.send(ipcEvent.quickTodoShown)
+  }
+  if (!existed && w.webContents.isLoading()) {
+    w.once('ready-to-show', reveal)
+  } else {
+    reveal()
+  }
 }
 
 function toggleQuickTodo(): void {
@@ -602,7 +630,7 @@ if (!gotLock) {
         ] : []),
         () => { if (collaborationTimer) { clearInterval(collaborationTimer); collaborationTimer = null } },
         ...(deps ? [
-          deps.stopTimers, deps.stopInbox, deps.abortAll, deps.stopDiffWorker, deps.stopWorkflowSubscriptions,
+          deps.stopTimers, deps.stopInbox, deps.abortAll, deps.stopDiffWorker, deps.stopKnowledgeBrowseWorker, deps.stopWorkflowSubscriptions,
           deps.closeTaskConversations, deps.stopObservationWorker, deps.detachRuntimeObservers
         ] : []),
         () => globalShortcut.unregisterAll(),
@@ -724,6 +752,7 @@ if (!gotLock) {
         deps.stopInbox()
         deps.abortAll()
         deps.stopDiffWorker()
+        deps.stopKnowledgeBrowseWorker()
         deps.stopWorkflowSubscriptions()
         deps.closeTaskConversations()
         deps.stopObservationWorker()
@@ -837,11 +866,7 @@ if (!gotLock) {
           if (activeRoot && existsSync(activeRoot)) void deps.prewarmConversationWorkspace(activeRoot)
         } catch { /* ignore */ }
       })
-      // 速记窗延迟到首屏完全交互后再预创建，避免启动期双渲染进程抢占 CPU；首次按热键也会按需即时创建。
-      const precreateQuickTodo = setTimeout(() => {
-        if (!guiClosing && guiNativeStateReady) ensureQuickTodo()
-      }, 1500)
-      precreateQuickTodo.unref()
+      // 速记窗改为首次按快捷键按需创建，避免启动期无条件常驻第二个完整 Chromium Renderer 进程占用 50-120MB 内存。
       // 启动完成后主动落盘 V8 编译缓存（Windows 强杀退出不会自动刷盘）。
       try {
         const mod = nodeModule as typeof nodeModule & { flushCompileCache?: () => void }

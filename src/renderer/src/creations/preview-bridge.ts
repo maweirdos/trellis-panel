@@ -660,7 +660,17 @@ function previewSdk(config: { nonce: string; limits: typeof PREVIEW_LIMITS; plai
   window.addEventListener('scroll', () => schedule(), { capture: true, passive: true })
   window.addEventListener('resize', () => schedule(), { passive: true })
   window.addEventListener('hashchange', () => schedule(true))
-  window.addEventListener('pagehide', () => { restoreEpoch++; clearTimeout(selectionTimer); cancelAnimationFrame(raf) }, { once: true })
+  let resizeObserver: ResizeObserver | null = null
+  let mutationObserver: MutationObserver | null = null
+  window.addEventListener('pagehide', () => {
+    restoreEpoch++
+    clearTimeout(selectionTimer)
+    cancelAnimationFrame(raf)
+    resizeObserver?.disconnect()
+    mutationObserver?.disconnect()
+    resizeObserver = null
+    mutationObserver = null
+  }, { once: true })
 
   function ready(): void {
     overlay = document.createElement('div')
@@ -678,8 +688,10 @@ function previewSdk(config: { nonce: string; limits: typeof PREVIEW_LIMITS; plai
     shadow.append(style, hoverBox, selectedBox)
     document.documentElement.append(overlay)
     isReady = true
-    new ResizeObserver(() => schedule()).observe(document.documentElement)
-    new MutationObserver(() => schedule(true)).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['id', 'class', 'role', 'aria-label', 'aria-labelledby', 'hidden', 'style', 'open', 'data-preview-id'] })
+    resizeObserver = new ResizeObserver(() => schedule())
+    resizeObserver.observe(document.documentElement)
+    mutationObserver = new MutationObserver(() => schedule(true))
+    mutationObserver.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['id', 'class', 'role', 'aria-label', 'aria-labelledby', 'hidden', 'style', 'open', 'data-preview-id'] })
     if (pending) { const value = pending; pending = null; configure(value) }
     interaction({ kind: 'ready' })
   }

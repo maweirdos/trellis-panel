@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, closeSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { resolveNodeRuntime, validateNodeExecutable, type NodeRuntime } from '../acp/managed-node'
@@ -24,6 +24,7 @@ export interface OpenArtifactRuntimeManifest {
   readonly version?: string
   readonly entry?: string
   readonly daemonEntry?: string
+  readonly sheetsWasmRelativePath?: string
   readonly localization?: OpenArtifactRuntimeLocalization
 }
 
@@ -92,9 +93,21 @@ export function resolveOpenArtifactCliPaths(): OpenArtifactCliPaths | null {
  * strictly inside `<homeDir>/runtime/`.
  */
 export function syncSharedOpenArtifactRuntimeCache(homeDir: string, cli: OpenArtifactCliPaths): void {
+  const runtimeRoot = resolve(homeDir, 'runtime')
+  if (!existsSync(runtimeRoot)) return
+  // 清理跨版本遗留的旧 runtime 目录（每个版本可达 50+ MiB），只保留当前版本。
+  try {
+    for (const entry of readdirSync(runtimeRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === cli.version) continue
+      const staleDir = resolve(runtimeRoot, entry.name)
+      const staleRel = relative(runtimeRoot, staleDir)
+      if (!staleRel || staleRel.startsWith('..') || isAbsolute(staleRel)) continue
+      try { rmSync(staleDir, { recursive: true, force: true }) } catch { /* best effort */ }
+    }
+  } catch { /* ignore */ }
+
   const expectedFingerprint = cli.manifest?.localization?.fingerprint
   if (!expectedFingerprint) return
-  const runtimeRoot = resolve(homeDir, 'runtime')
   const cachedDir = resolve(runtimeRoot, cli.version)
   const rel = relative(runtimeRoot, cachedDir)
   if (!rel || rel.startsWith('..') || isAbsolute(rel) || !existsSync(cachedDir)) return
@@ -154,6 +167,21 @@ export interface SpawnManagedDaemonInput {
   readonly logFile: string
 }
 
+const OPEN_ARTIFACT_LOG_MAX_BYTES = 2 * 1024 * 1024
+const OPEN_ARTIFACT_LOG_KEEP_BYTES = 256 * 1024
+
+function trimOversizedLog(logFile: string): void {
+  try {
+    if (!existsSync(logFile)) return
+    const st = statSync(logFile)
+    if (!st.isFile() || st.size <= OPEN_ARTIFACT_LOG_MAX_BYTES) return
+    const buf = readFileSync(logFile)
+    const tail = buf.subarray(Math.max(0, buf.length - OPEN_ARTIFACT_LOG_KEEP_BYTES))
+    const newline = tail.indexOf(0x0a)
+    writeFileSync(logFile, newline >= 0 && newline + 1 < tail.length ? tail.subarray(newline + 1) : tail)
+  } catch { /* ignore log rotation error */ }
+}
+
 /**
  * Spawn Open Artifact daemon using Crux's verified standalone Node runtime.
  * Never sets ELECTRON_RUN_AS_NODE and hides console windows on Windows.
@@ -165,6 +193,7 @@ export function spawnManagedOpenArtifactDaemon(input: SpawnManagedDaemonInput): 
   delete cleanEnv.NODE_PATH
 
   mkdirSync(dirname(input.logFile), { recursive: true })
+  trimOversizedLog(input.logFile)
   const logFd = openSync(input.logFile, 'a')
   try {
     const child = spawn(input.nodePath, [input.bin, ...input.args], {

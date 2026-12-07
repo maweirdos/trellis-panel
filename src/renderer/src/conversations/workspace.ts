@@ -300,10 +300,21 @@ function restoreLocalDrafts(admittedConversationIds: ReadonlySet<string>): void 
   } catch (cause) { unreadableStorage = conversationError(cause); useConversations.setState({ storageError: unreadableStorage }) }
 }
 let localFingerprint = ''
-useConversations.subscribe((state) => {
-  const fingerprint = JSON.stringify([state.selected, state.projectScopes, Object.values(state.entries).map((item) => [item.key, item.owner, item.version, item.savedVersion, item.projectId, item.conversation?.id, item.locked, item.excludedInputIds, item.selectedInputIds, item.fileReferenceVersion, item.inputReferenceVersions])])
-  if (fingerprint === localFingerprint) return
-  localFingerprint = fingerprint; persistLocalDrafts()
+let persistDraftTimer: ReturnType<typeof setTimeout> | null = null
+const schedulePersistLocalDrafts = (): void => {
+  if (persistDraftTimer !== null) clearTimeout(persistDraftTimer)
+  persistDraftTimer = setTimeout(() => {
+    persistDraftTimer = null
+    const state = useConversations.getState()
+    const fingerprint = JSON.stringify([state.selected, state.projectScopes, Object.values(state.entries).map((item) => [item.key, item.owner, item.version, item.savedVersion, item.projectId, item.conversation?.id, item.locked, item.excludedInputIds, item.selectedInputIds, item.fileReferenceVersion, item.inputReferenceVersions])])
+    if (fingerprint === localFingerprint) return
+    localFingerprint = fingerprint
+    persistLocalDrafts()
+  }, 300)
+}
+useConversations.subscribe((state, prev) => {
+  if (state.selected === prev.selected && state.projectScopes === prev.projectScopes && state.entries === prev.entries) return
+  schedulePersistLocalDrafts()
 })
 
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -586,17 +597,31 @@ export function selectArchive(id: string, kind: ConversationKind, projectId?: st
   useConversations.setState((state) => ({ selected: { ...state.selected, [scopeKey(kind, projectId)]: `archive:${id}` } }))
   if (!useConversations.getState().archiveReads[id]?.value) void readArchive(id)
 }
+const MAX_ARCHIVE_READS = 16
 const archiveReadTickets = new Map<string, number>()
+function trimArchiveReads(reads: ConversationWorkspace['archiveReads'], keepId: string): ConversationWorkspace['archiveReads'] {
+  const keys = Object.keys(reads)
+  if (keys.length <= MAX_ARCHIVE_READS) return reads
+  const next: ConversationWorkspace['archiveReads'] = {}
+  const retained = keys.filter((k) => k !== keepId).slice(-(MAX_ARCHIVE_READS - 1))
+  for (const k of retained) next[k] = reads[k]
+  if (keepId in reads) next[keepId] = reads[keepId]
+  return next
+}
 export async function readArchive(id: string, branchId?: string): Promise<void> {
   if (!hasIpc) return
   const ticket = (archiveReadTickets.get(id) ?? 0) + 1
   archiveReadTickets.set(id, ticket)
-  useConversations.setState((state) => ({ archiveReads: { ...state.archiveReads, [id]: { ...state.archiveReads[id], loading: true, error: undefined, branchId } } }))
+  if (archiveReadTickets.size > 64) {
+    const oldest = archiveReadTickets.keys().next().value
+    if (oldest !== undefined && oldest !== id) archiveReadTickets.delete(oldest)
+  }
+  useConversations.setState((state) => ({ archiveReads: trimArchiveReads({ ...state.archiveReads, [id]: { ...state.archiveReads[id], loading: true, error: undefined, branchId } }, id) }))
   try {
     const result = await api.chatOpen(id, branchId)
     if (archiveReadTickets.get(id) !== ticket) return
     if (!result.ok || !result.session || result.session.id !== id) throw new Error(result.error ?? '历史记录无法读取。')
-    useConversations.setState((state) => ({ archiveReads: { ...state.archiveReads, [id]: { value: result.session, branchId } } }))
+    useConversations.setState((state) => ({ archiveReads: trimArchiveReads({ ...state.archiveReads, [id]: { value: result.session, branchId } }, id) }))
   } catch (cause) { if (archiveReadTickets.get(id) === ticket) useConversations.setState((state) => ({ archiveReads: { ...state.archiveReads, [id]: { ...state.archiveReads[id], loading: false, error: conversationError(cause) } } })) }
 }
 
@@ -621,16 +646,48 @@ function listen(): void {
   api.onConversationDefaultsChanged?.(() => {
     void refreshConversationDefaults().catch(cause => useConversations.setState({ runtimeError: conversationError(cause) }))
   })
-  api.onAcpOutput((event) => {
+  const pendingOutputs: TimelineEvent[] = []
+  let outputFlushHandle: number | ReturnType<typeof setTimeout> | null = null
+  const flushOutputs = (): void => {
+    outputFlushHandle = null
+    if (pendingOutputs.length === 0) return
+    const batch = pendingOutputs.splice(0, pendingOutputs.length)
     const entries = Object.values(useConversations.getState().entries)
-    if (entries.some((item) => item.action === 'sending' && item.conversation && projectRootKey(item.conversation.workspace.root) === projectRootKey(event.projectRoot))) {
-      const owner = eventOwner(event); earlyEvents.set(owner, mergeEvents(earlyEvents.get(owner) ?? [], [event]).slice(-1200))
-      if (earlyEvents.size > 20) earlyEvents.delete(earlyEvents.keys().next().value ?? '')
+    const byEntryKey = new Map<string, { events: TimelineEvent[]; clearTurnIds?: Set<string> }>()
+    for (const event of batch) {
+      if (entries.some((item) => item.action === 'sending' && item.conversation && projectRootKey(item.conversation.workspace.root) === projectRootKey(event.projectRoot))) {
+        const owner = eventOwner(event)
+        earlyEvents.set(owner, mergeEvents(earlyEvents.get(owner) ?? [], [event]).slice(-1200))
+        if (earlyEvents.size > 20) earlyEvents.delete(earlyEvents.keys().next().value ?? '')
+      }
+      for (const item of entries) {
+        if (!item.conversation || !ownsSession(event, item.conversation) || !item.session?.connectionGeneration || event.connectionGeneration !== item.session.connectionGeneration) continue
+        let bucket = byEntryKey.get(item.key)
+        if (!bucket) { bucket = { events: [] }; byEntryKey.set(item.key, bucket) }
+        bucket.events.push(event)
+        if (event.kind === 'turn-done' && event.turnId) {
+          (bucket.clearTurnIds ??= new Set()).add(event.turnId)
+        }
+      }
     }
-    for (const item of entries) {
-      if (!item.conversation || !ownsSession(event, item.conversation) || !item.session?.connectionGeneration || event.connectionGeneration !== item.session.connectionGeneration) continue
-      patchEntry(item.key, (latest) => ({ events: mergeEvents(latest.events, [event]), ...(event.kind === 'turn-done' && event.turnId === latest.request?.turnId ? { request: undefined } : {}) }))
+    for (const [key, bucket] of byEntryKey) {
+      patchEntry(key, (latest) => ({
+        events: mergeEvents(latest.events, bucket.events),
+        ...(bucket.clearTurnIds && latest.request?.turnId && bucket.clearTurnIds.has(latest.request.turnId) ? { request: undefined } : {})
+      }))
     }
+  }
+  const scheduleOutputFlush = (): void => {
+    if (outputFlushHandle !== null) return
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' && !document.hidden) {
+      outputFlushHandle = window.requestAnimationFrame(flushOutputs)
+    } else {
+      outputFlushHandle = setTimeout(flushOutputs, 16)
+    }
+  }
+  api.onAcpOutput((event) => {
+    pendingOutputs.push(event)
+    scheduleOutputFlush()
   })
   api.onAcpState((state) => {
     for (const item of Object.values(useConversations.getState().entries)) {

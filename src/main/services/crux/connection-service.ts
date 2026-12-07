@@ -8,7 +8,7 @@ import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
 import { ipcEvent } from '../../../shared/ipc-channels'
 import type { DesktopTeamService } from '../team-platform/service'
 import { CruxRemoteClient, CruxRemoteClientError, type CruxRemoteView } from './remote'
-import { loadSnapshot, mutate, onLocalCruxAuthorityChanged, resetDemoSnapshot } from './store'
+import { loadSnapshot, mutate, onLocalCruxAuthorityChanged, peekSnapshot, resetDemoSnapshot } from './store'
 import { cruxMutationInputSchemas, executeCruxDomain } from '../../../shared/crux-domain/commands'
 import type { TeamGitlabOwnerBinding, TeamGitlabConnectionStatus } from '../integrations/team-gitlab'
 import type { VerifiedGitlabIdentity } from '../integrations/types'
@@ -44,7 +44,7 @@ let gitlabAuthorization: AbortController | null = null
 type WorkspaceView = { snapshot: CruxSnapshot; context: CruxWorkspaceContext; taskId?: string }
 const directory = (): string => join(app.getPath('userData'), 'crux-remote')
 const selectionFile = (): string => join(directory(), 'selection.json')
-const localContext = (): CruxWorkspaceContext => ({ key: 'local', connectionId: null, projectId: null, projectName: null, actorId: loadSnapshot().members.find((member) => member.role === 'owner')?.id ?? null, canManage: true, revision: 0, state: 'local', pendingCount: 0, authorizationRevision: workspaceGeneration })
+const localContext = (): CruxWorkspaceContext => ({ key: 'local', connectionId: null, projectId: null, projectName: null, actorId: peekSnapshot().members.find((member) => member.role === 'owner')?.id ?? null, canManage: true, revision: 0, state: 'local', pendingCount: 0, authorizationRevision: workspaceGeneration })
 onLocalCruxAuthorityChanged(() => {
   workspaceGeneration++
   if (!stopped && (localSourceSelected || (!client && !existsSync(selectionFile())))) dependencies?.notify(ipcEvent.cruxWorkspaceChanged, localContext())

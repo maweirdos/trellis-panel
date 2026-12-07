@@ -39,6 +39,10 @@ export class ConversationEventSink {
     return this.eventStore.replaySize(threadId, afterSequence, limit)
   }
 
+  compactSettledRunEvents(threadId: string, runId: string): number {
+    return this.eventStore.compactSettledRunEvents(threadId, runId)
+  }
+
   async waitForLifecycle(threadIds: readonly string[], signal: AbortSignal): Promise<void> {
     const observation = new AbortController()
     const lifetime = AbortSignal.any([observation.signal, signal])

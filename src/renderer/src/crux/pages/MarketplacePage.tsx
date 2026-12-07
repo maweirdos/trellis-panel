@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   ArrowRight,
@@ -85,8 +86,8 @@ const INSPECTOR_EXIT_MS = 210
  * - 常驻 CSS Grid 轨道平滑推拉的右侧可视化配置抽屉
  */
 export function MarketplacePage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, busy, run, setCurrentSpace, setModule } = useCrux()
-  const { agentMeta, updateAgentMeta, recordAgentInstructionVersion, getAgentMeta } = useCollaborationPlatform()
+  const { snapshot, currentSpaceId, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
+  const { agentMeta, updateAgentMeta, recordAgentInstructionVersion, getAgentMeta } = useCollaborationPlatform(useShallow((s) => ({ agentMeta: s.agentMeta, updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion, getAgentMeta: s.getAgentMeta })))
   const [detectedRuntimes, setDetectedRuntimes] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
 
   const [tab, setTab] = useState<MarketTab>('all')

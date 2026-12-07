@@ -20,7 +20,7 @@ export function acpDataPath(...parts: string[]): string { return join(app.getPat
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
   const temp = `${path}.${process.pid}.tmp`
-  writeFileSync(temp, JSON.stringify(value, null, 2), 'utf8')
+  writeFileSync(temp, JSON.stringify(value), 'utf8')
   renameSync(temp, path)
 }
 

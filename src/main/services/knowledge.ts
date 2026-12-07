@@ -37,6 +37,7 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>()
+const MAX_CACHE_ENTRIES = 256
 
 /* ---------------- 分词 ---------------- */
 
@@ -433,11 +434,18 @@ function getIndexed(root: string, library: KbLibrary, fencedRoot?: string, budge
     fresh.add(raw.path)
     const cached = cache.get(raw.path)
     if (cached && cached.mtime === st.mtimeMs && cached.size === st.size && (!fencedRoot || !cached.indexed || cached.indexed.doc.library === library)) {
+      cache.delete(raw.path)
+      cache.set(raw.path, cached)
       if (cached.indexed) result.push(cached.indexed)
       continue
     }
     const indexed = indexDoc(raw, library)
+    cache.delete(raw.path)
     cache.set(raw.path, { mtime: st.mtimeMs, size: st.size, indexed })
+    if (cache.size > MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
     if (indexed) result.push(indexed)
   }
   // 清掉已消失文件的缓存（existsSync 兜底：'all' 模式下逐库调用时不能误删其他库的缓存）

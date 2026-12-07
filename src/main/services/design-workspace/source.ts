@@ -2,7 +2,6 @@ import type { TimelineEvent } from '../../../shared/types'
 import { designGenerationManifestSchema, designGenerationOutputSchema, DESIGN_GENERATION_MANIFEST_MAX_BYTES, DESIGN_GENERATION_PAGE_MAX_BYTES } from '../../../shared/design-generation'
 import { designPagesSchema, type DesignPage } from '../../../shared/design-workspace'
 import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { assertDesignHtmlSelfContained } from '../../../shared/design-html-policy'
 import { hash, pathKey, readRegular } from '../private-conversations/files'
 import { utf8 } from '../private-conversations/requirement-files'
 import type { PrivateConversations } from '../private-conversations/service'
@@ -81,7 +80,7 @@ export async function generationEvents(conversations: PrivateConversations, owne
   }
   throw new DesignWorkspaceError('会话设计事件超过读取上限', IpcErrorCode.Busy)
 }
-export function readGeneration(owner: DesignOwner, event: TimelineEvent): { source: DesignSource; pages: DesignPage[]; baseRevision?: string; placeholderIdentity: boolean } | null {
+export async function readGeneration(owner: DesignOwner, event: TimelineEvent): Promise<{ source: DesignSource; pages: DesignPage[]; baseRevision?: string; placeholderIdentity: boolean } | null> {
   const payload = object(event.payload)
   if (event.source !== 'pi' || event.kind !== 'tool-call' || payload.title !== 'design_open' || payload.status !== 'completed' || payload.tag !== 'pi_tool_end') return null
   if (!event.sessionId || event.sessionId !== owner.conversation.nativeRef?.sessionId || pathKey(event.projectRoot) !== pathKey(owner.conversation.workspace.root) || !event.connectionGeneration || !event.turnId || typeof payload.toolCallId !== 'string') throw new DesignWorkspaceError('设计工具结果缺少原会话身份', IpcErrorCode.Denied)
@@ -91,22 +90,34 @@ export function readGeneration(owner: DesignOwner, event: TimelineEvent): { sour
   const manifest = designGenerationManifestSchema.parse(JSON.parse(utf8(actual.bytes)))
   if (manifest.documentId !== output.documentId || manifest.revisionId !== output.revisionId || manifest.toolCallId !== payload.toolCallId) throw new DesignWorkspaceError('设计清单与实际工具结果不一致', IpcErrorCode.Denied)
   const sources: DesignSource['pages'] = []
-  const pages = manifest.pages.map(page => {
+  const pages: DesignPage[] = []
+  for (const page of manifest.pages) {
     const file = readRegular(root, page.path, DESIGN_GENERATION_PAGE_MAX_BYTES)
     if (hash(file.bytes) !== page.revision) throw new DesignWorkspaceError('生成页面已被外部修改；原稿未被覆盖')
     const html = utf8(file.bytes)
-    assertPageHtml(html)
+    await assertPageHtml(html)
     sources.push({ path: page.path, revision: page.revision, identity: file.fileIdentity })
-    return { id: page.id, title: page.title, html, width: page.width, height: page.height }
-  })
+    pages.push({ id: page.id, title: page.title, html, width: page.width, height: page.height })
+  }
   owner.assertCurrent()
   return {
     source: { eventId: event.id, sessionId: event.sessionId, connectionGeneration: event.connectionGeneration, turnId: event.turnId, toolCallId: payload.toolCallId, output, manifestRevision: hash(actual.bytes), manifestIdentity: actual.fileIdentity, pages: sources },
     pages: designPagesSchema.parse(pages), baseRevision: manifest.baseRevision, placeholderIdentity: details.placeholderIdentity === true
   }
 }
-export function assertPageHtml(html: string): void {
+let designHtmlPolicyPromise: Promise<typeof import('../../../shared/design-html-policy')> | undefined
+function loadDesignHtmlPolicy(): Promise<typeof import('../../../shared/design-html-policy')> {
+  if (!designHtmlPolicyPromise) {
+    designHtmlPolicyPromise = import('../../../shared/design-html-policy').catch((error) => {
+      designHtmlPolicyPromise = undefined
+      throw error
+    })
+  }
+  return designHtmlPolicyPromise
+}
+export async function assertPageHtml(html: string): Promise<void> {
   if (html.includes('\0') || !/<html(?:\s|>)/i.test(html) || !/<head(?:\s|>)/i.test(html) || !/<body(?:\s|>)/i.test(html) || !/<\/html\s*>\s*$/i.test(html)) throw new DesignWorkspaceError('设计页面不是完整 HTML', IpcErrorCode.InvalidArg)
+  const { assertDesignHtmlSelfContained } = await loadDesignHtmlPolicy()
   try { assertDesignHtmlSelfContained(html) }
   catch (error) { throw new DesignWorkspaceError(error instanceof Error ? error.message : '设计页面包含外部依赖', IpcErrorCode.InvalidArg) }
 }

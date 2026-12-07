@@ -24,6 +24,7 @@ import {
 import { DaemonError } from '../../../daemon/errors'
 import { conversationKnowledgeAttachmentSchema, type ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
 import { CONVERSATION_ATTACHMENT_DDL } from './schema'
+import { compressBlobIfSmaller, decompressBlobIfNeeded } from '../../storage/zstd-codec'
 import { knowledgeAttachmentFile, prepareConversationKnowledge } from './knowledge'
 
 export interface ConversationAttachmentThreadScope {
@@ -110,10 +111,11 @@ function toAttachment(content: ContentRow, id = content.content_id): ChatAttachm
 }
 
 function checkedBytes(row: ContentRow & { bytes: Uint8Array }, id: string): ConversationAttachmentContent {
-  if (row.bytes.byteLength !== row.size_bytes || sha256(row.bytes) !== row.sha256) {
+  const bytes = decompressBlobIfNeeded(row.bytes)
+  if (bytes.byteLength !== row.size_bytes || sha256(bytes) !== row.sha256) {
     throw new DaemonError('E_IO', '附件内容无法通过完整性校验。')
   }
-  return { attachment: toAttachment(row, id), sha256: row.sha256, bytes: row.bytes }
+  return { attachment: toAttachment(row, id), sha256: row.sha256, bytes }
 }
 
 export async function readHostConversationAttachmentFile(selectedPath: string): Promise<ConversationAttachmentBytesInput> {
@@ -307,9 +309,10 @@ export class ConversationAttachmentStore {
         WHERE draft.owner_id = ? AND draft.space_id = ? AND draft.root_key = ? AND draft.draft_id = ? AND draft.expires_at > ?`)
         .all(...binding, now) as Pick<ChatAttachment, 'type' | 'mimeType' | 'sizeBytes'>[]
       this.assertBudget([...draftAttachments, attachment], limits)
+      const storedBytes = compressBlobIfSmaller(bytes, content.mime_type)
       this.database.prepare(`INSERT INTO conversation_v2_attachment_content
         (content_id, kind, name, mime_type, size_bytes, sha256, pasted_text, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(content.content_id, content.kind, name, content.mime_type, content.size_bytes, content.sha256, content.pasted_text, bytes)
+        .run(content.content_id, content.kind, name, content.mime_type, content.size_bytes, content.sha256, content.pasted_text, storedBytes)
       this.database.prepare(`INSERT INTO conversation_v2_attachment_drafts
         (content_id, owner_id, space_id, root_key, draft_id, expires_at) VALUES (?, ?, ?, ?, ?, ?)`)
         .run(content.content_id, ...binding, expiresAt)

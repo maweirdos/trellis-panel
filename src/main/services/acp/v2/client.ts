@@ -7,7 +7,6 @@ import * as Sink from 'effect/Sink'
 import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
 
-import { PROTOCOL_VERSION } from '@agentclientprotocol/sdk/experimental/v2'
 import type {
   AgentCapabilities,
   CancelSessionNotification,
@@ -43,9 +42,9 @@ import type {
   SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
 
-import { AcpClient as CoreAcpClient, make as makeCoreAcpClient, type AcpPromptOptions } from '../core/client'
+import type { AcpClient as CoreAcpClient, AcpPromptOptions } from '../core/client'
 import type * as CoreSchema from '../core/compat'
-import { AcpRequestError as CoreAcpRequestError, AcpTransportError as CoreAcpTransportError, type AcpError as CoreAcpError } from '../core/errors'
+import type { AcpError as CoreAcpError, AcpTransportError as CoreAcpTransportError } from '../core/errors'
 import type { InitializeResponse as CoreV2InitializeResponse } from '../core/_generated/schema.gen'
 import {
   ACP_V2_METHODS,
@@ -56,6 +55,29 @@ import {
 import { AcpProtocolError, incompatibleVersionError, invalidInitializeError } from './errors'
 
 type CoreService = CoreAcpClient['Service']
+
+type AcpCoreRuntime = typeof import('../core/runtime')
+let acpCoreCache: AcpCoreRuntime | undefined
+let acpCorePromise: Promise<AcpCoreRuntime> | undefined
+function loadAcpCoreRuntime(): Promise<AcpCoreRuntime> {
+  if (!acpCorePromise) {
+    acpCorePromise = import('../core/runtime')
+      .then((mod) => { acpCoreCache = mod; return mod })
+      .catch((error) => { acpCorePromise = undefined; throw error })
+  }
+  return acpCorePromise
+}
+
+type AcpProtocolVersion = typeof import('@agentclientprotocol/sdk/experimental/v2').PROTOCOL_VERSION
+let acpProtocolVersionPromise: Promise<AcpProtocolVersion> | undefined
+function loadAcpProtocolVersion(): Promise<AcpProtocolVersion> {
+  if (!acpProtocolVersionPromise) {
+    acpProtocolVersionPromise = import('@agentclientprotocol/sdk/experimental/v2')
+      .then((mod): AcpProtocolVersion => mod.PROTOCOL_VERSION)
+      .catch((error) => { acpProtocolVersionPromise = undefined; throw error })
+  }
+  return acpProtocolVersionPromise
+}
 
 const MAX_INBOUND_FRAME_BYTES = 1024 * 1024
 const MAX_PENDING_REQUESTS = 64
@@ -134,6 +156,7 @@ export class AcpV2Client {
     handlers: AcpV2ClientHandlers = {},
     timeouts: Partial<AcpV2TimeoutPolicy> = {},
   ): Promise<AcpV2Client> {
+    const core = await loadAcpCoreRuntime()
     const client = new AcpV2Client(handlers, { ...ACP_V2_DEFAULT_TIMEOUTS, ...timeouts })
     let frameBytes = 0
     const stdio = Stdio.make({
@@ -154,15 +177,15 @@ export class AcpV2Client {
       stderr: () => Sink.drain,
     })
     const acp = await Effect.runPromise(
-      makeCoreAcpClient({ ...stdio, stdin: stdio.stdin.pipe(Stream.mapEffect(chunk => {
+      core.makeCoreAcpClient({ ...stdio, stdin: stdio.stdin.pipe(Stream.mapEffect(chunk => {
         let offset = 0
         for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, offset)) {
-          if (frameBytes + newline - offset > MAX_INBOUND_FRAME_BYTES) return Effect.fail(oversizeFrame())
+          if (frameBytes + newline - offset > MAX_INBOUND_FRAME_BYTES) return Effect.fail(oversizeFrame(core.CoreAcpTransportError))
           frameBytes = 0
           offset = newline + 1
         }
         frameBytes += chunk.byteLength - offset
-        return frameBytes > MAX_INBOUND_FRAME_BYTES ? Effect.fail(oversizeFrame()) : Effect.succeed(chunk)
+        return frameBytes > MAX_INBOUND_FRAME_BYTES ? Effect.fail(oversizeFrame(core.CoreAcpTransportError)) : Effect.succeed(chunk)
       })) }, {
         onTermination: (error: CoreAcpError) => {
           handlers.onProtocolError?.(toProtocolError(error))
@@ -189,7 +212,7 @@ export class AcpV2Client {
           return (response ?? { outcome: { outcome: 'cancelled' } }) as never
         },
         catch: error =>
-          new CoreAcpRequestError({
+          new core.CoreAcpRequestError({
             code: -32603,
             errorMessage: error instanceof Error ? error.message : String(error),
             operation: 'handle-request',
@@ -208,7 +231,7 @@ export class AcpV2Client {
           return (response ?? { action: 'cancel' }) as never
         },
         catch: error =>
-          new CoreAcpRequestError({
+          new core.CoreAcpRequestError({
             code: -32603,
             errorMessage: error instanceof Error ? error.message : String(error),
             operation: 'handle-request',
@@ -224,6 +247,7 @@ export class AcpV2Client {
     clientCapabilities: InitializeRequest['capabilities'],
   ): Promise<AcpVersionedInitialize> {
     if (this.initialization !== undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 connection is already initialized')
+    const PROTOCOL_VERSION = await loadAcpProtocolVersion()
     const request: InitializeRequest = {
       protocolVersion: PROTOCOL_VERSION,
       info: clientInfo,
@@ -427,7 +451,7 @@ export class AcpV2Client {
 const timeoutError = (method: string, timeoutMs: number): AcpProtocolError =>
   new AcpProtocolError('E_TIMEOUT', `ACP v2 request timed out after ${timeoutMs}ms: ${method}`, { method })
 
-const oversizeFrame = (): CoreAcpTransportError => new CoreAcpTransportError({
+const oversizeFrame = (TransportError: AcpCoreRuntime['CoreAcpTransportError']): CoreAcpTransportError => new TransportError({
   operation: 'read-input-stream',
   cause: new AcpProtocolError('E_MESSAGE_TOO_LARGE', `ACP frame exceeds ${MAX_INBOUND_FRAME_BYTES} bytes`, { maxMessageBytes: MAX_INBOUND_FRAME_BYTES }),
 })
@@ -453,7 +477,9 @@ export const nativeConfigOptions = (
 
 const toProtocolError = (error: unknown): AcpProtocolError => {
   if (error instanceof AcpProtocolError) return error
-  if (error instanceof CoreAcpTransportError && error.cause instanceof AcpProtocolError) return error.cause
+  const TransportError = acpCoreCache?.CoreAcpTransportError
+  const RequestError = acpCoreCache?.CoreAcpRequestError
+  if (TransportError && error instanceof TransportError && error.cause instanceof AcpProtocolError) return error.cause
   const message = error instanceof Error ? error.message : String(error)
   const tag = (error as { readonly _tag?: unknown } | null)?._tag
   const code = (error as { readonly code?: unknown } | null)?.code
@@ -467,7 +493,7 @@ const toProtocolError = (error: unknown): AcpProtocolError => {
   return new AcpProtocolError(type, message, {
     ...(typeof code === 'number' ? { code } : {}),
     ...(typeof method === 'string' ? { method } : {}),
-    ...(error instanceof CoreAcpRequestError && error.method === ACP_V2_METHODS.sessionPrompt
+    ...(RequestError && error instanceof RequestError && error.method === ACP_V2_METHODS.sessionPrompt
       && error.operation === 'receive-response' && PROMPT_REJECTION_CODES.has(error.code) ? { promptRejected: true } : {}),
     cause: error,
   })

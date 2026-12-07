@@ -5,8 +5,8 @@ import * as Effect from 'effect/Effect'
 import { DaemonError } from '../../../daemon/errors'
 import { pathKey } from '../../task-conversations/lib/paths'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
-import { resolveCodexCommand } from '../providers/codex/driver'
-import { resolveClaudeSdkExecutablePath } from '../providers/claude/ClaudeAdapterV2'
+import { resolveCodexCommand } from '../providers/codex/config'
+import { resolveClaudeSdkExecutablePath } from '../providers/claude/config'
 import type { CodexWorktreeWriter } from '../providers/codex/process-owner'
 import type {
   ConversationDriverDescriptor,
@@ -52,7 +52,14 @@ export interface ProviderSessionManagerPorts {
   isClosing(): boolean
   assertOwner(): void
   hasActiveTurnForDriver(driver: ConversationDriverSession): boolean
+  hasPendingNativeRequestForDriver?(driver: ConversationDriverSession): boolean
+  hasInFlightDispatchForDriver?(root: string, driver: ConversationDriverSession): boolean
 }
+
+const IDLE_SWEEP_INTERVAL_MS = 60_000
+const IDLE_DRIVER_TTL_MS = 10 * 60_000
+const IDLE_OVER_CAP_TTL_MS = 2 * 60_000
+const MAX_IDLE_DRIVERS = 2
 
 export const driverSlotKey = (instanceId: string, cwd: string, ownerScope?: string): string =>
   JSON.stringify(ownerScope === undefined ? [instanceId, pathKey(cwd)] : [instanceId, pathKey(cwd), ownerScope])
@@ -71,11 +78,85 @@ export class ProviderSessionManager {
   readonly uncertainDrivers = new WeakSet<ConversationDriverSession>()
   readonly closingDrivers = new WeakMap<ConversationDriverSession, Promise<void>>()
   readonly verifiedDeletionCloses = new WeakMap<ConversationDriverSession, string>()
+  private readonly lastUsedAt = new WeakMap<ConversationDriverSession, number>()
   private readonly descriptorCache: DriverDescriptorCache
   private readonly backgroundPrewarms = new Set<string>()
+  private idleSweepTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly ports: ProviderSessionManagerPorts) {
     this.descriptorCache = new DriverDescriptorCache(ports.directory)
+  }
+
+  touchDriver(driver: ConversationDriverSession): void {
+    this.lastUsedAt.set(driver, Date.now())
+  }
+
+  private ensureIdleSweeper(): void {
+    if (this.idleSweepTimer || this.ports.isClosing()) return
+    this.idleSweepTimer = setInterval(() => {
+      this.sweepIdleDrivers()
+    }, IDLE_SWEEP_INTERVAL_MS)
+    this.idleSweepTimer.unref()
+  }
+
+  private stopIdleSweeper(): void {
+    if (!this.idleSweepTimer) return
+    clearInterval(this.idleSweepTimer)
+    this.idleSweepTimer = null
+  }
+
+  private canEvictIdleSlot(key: string, owned: OwnedDriverSlot): boolean {
+    if (this.ports.isClosing()) return false
+    const { driver } = owned
+    if (this.closingDrivers.has(driver) || this.verifiedDeletionCloses.has(driver)) return false
+    if (this.driverOpenings.has(key) || this.backgroundPrewarms.has(key)) return false
+    if (this.preparingDrivers.has(driver)) return false
+    if (this.ports.hasActiveTurnForDriver(driver)) return false
+    if (this.ports.hasPendingNativeRequestForDriver?.(driver)) return false
+    if (this.ports.hasInFlightDispatchForDriver?.(owned.root, driver)) return false
+    return true
+  }
+
+  private sweepIdleDrivers(): void {
+    if (this.ports.isClosing()) {
+      this.stopIdleSweeper()
+      return
+    }
+    if (this.processes.size === 0) {
+      this.stopIdleSweeper()
+      return
+    }
+    try {
+      this.ports.assertOwner()
+    } catch {
+      return
+    }
+    const now = Date.now()
+    const healthyIdle: Array<{ key: string; owned: OwnedDriverSlot; lastUsed: number }> = []
+    for (const [key, owned] of this.processes.entries()) {
+      if (!this.canEvictIdleSlot(key, owned)) continue
+      if (this.uncertainDrivers.has(owned.driver) || !owned.driver.isAvailable()) {
+        // 已失效或处于 uncertain 状态的空闲进程不可复用，满足全部安全门禁后优先经 closeOwned 核验回收。
+        void this.closeOwned(key, owned).catch(() => {})
+        continue
+      }
+      const lastUsed = this.lastUsedAt.get(owned.driver) ?? now
+      if (now - lastUsed >= IDLE_DRIVER_TTL_MS) {
+        void this.closeOwned(key, owned).catch(() => {})
+      } else {
+        healthyIdle.push({ key, owned, lastUsed })
+      }
+    }
+    if (healthyIdle.length > MAX_IDLE_DRIVERS) {
+      healthyIdle.sort((a, b) => a.lastUsed - b.lastUsed)
+      const excess = healthyIdle.length - MAX_IDLE_DRIVERS
+      for (let i = 0; i < excess; i += 1) {
+        const candidate = healthyIdle[i]
+        if (now - candidate.lastUsed >= IDLE_OVER_CAP_TTL_MS && this.canEvictIdleSlot(candidate.key, candidate.owned)) {
+          void this.closeOwned(candidate.key, candidate.owned).catch(() => {})
+        }
+      }
+    }
   }
 
   configurationFingerprint(registration: ConversationDriverRegistration): string {
@@ -117,8 +198,10 @@ export class ProviderSessionManager {
   }
 
   pinPreparation(driver: ConversationDriverSession): () => void {
+    this.touchDriver(driver)
     this.preparingDrivers.set(driver, (this.preparingDrivers.get(driver) ?? 0) + 1)
     return () => {
+      this.touchDriver(driver)
       const remaining = (this.preparingDrivers.get(driver) ?? 1) - 1
       if (remaining) this.preparingDrivers.set(driver, remaining)
       else this.preparingDrivers.delete(driver)
@@ -235,6 +318,8 @@ export class ProviderSessionManager {
           ownedByOpening = slot
           if (this.processes.has(key)) throw new DaemonError('E_BUSY', '引擎目录仍由原进程持有。')
           this.processes.set(key, slot)
+          this.touchDriver(spawned)
+          this.ensureIdleSweeper()
           if (this.ports.isClosing() || openPhase === 'abandoned') void this.closeOwned(key, slot).catch(() => {})
         },
       }), this.ports.deadlines.open, '启动会话引擎', this.ports.shutdownSignal)
@@ -436,7 +521,7 @@ export class ProviderSessionManager {
     const seen = new Set<string>()
     let scheduled = 0
     for (const slot of combined) {
-      if (scheduled >= 2) break
+      if (scheduled >= 1) break
       const slotKey = `${pathKey(slot.cwd)}\0${slot.instanceId}`
       if (seen.has(slotKey)) continue
       seen.add(slotKey)
@@ -465,6 +550,7 @@ export class ProviderSessionManager {
   }
 
   closeAllOwned(): Promise<PromiseSettledResult<void>[]> {
+    this.stopIdleSweeper()
     return Promise.allSettled([...this.processes.entries()].map(([key, owned]) => this.closeOwned(key, owned)))
   }
 

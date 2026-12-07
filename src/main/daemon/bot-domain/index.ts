@@ -517,6 +517,8 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
     preflight,
     async start() {
       if (closed || started) return
+      // 未配置任何机器人时不提前绑定本地环回 HTTP 服务，首次签发 relay token 时按需懒启动。
+      if (storage.listProfiles().length === 0) return
       await relay.start()
       started = true
     },

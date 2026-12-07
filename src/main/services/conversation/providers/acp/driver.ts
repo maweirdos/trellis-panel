@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { extname } from 'node:path'
 import * as Effect from 'effect/Effect'
-import { CreateElicitationRequest, ElicitationPropertySchema, type ContentBlock, type SessionConfigOption } from '@agentclientprotocol/sdk/experimental/v2'
+import type { ContentBlock, SessionConfigOption } from '@agentclientprotocol/sdk/experimental/v2'
 import type { ChatAttachment } from '../../../../../shared/conversation/chatAttachment'
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
 import type { ConversationDriverDescriptor, ConversationDriverOption } from '../../../../../shared/conversation/driverCatalog'
@@ -21,6 +21,17 @@ import type {
   ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverTurnEvent, ConversationInterruptTurnInput,
   ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationRuntimeResponse, ConversationStartTurnContext,
 } from '../registry'
+
+let acpSdkV2Promise: Promise<typeof import('@agentclientprotocol/sdk/experimental/v2')> | undefined
+function loadAcpSdkV2(): Promise<typeof import('@agentclientprotocol/sdk/experimental/v2')> {
+  if (!acpSdkV2Promise) {
+    acpSdkV2Promise = import('@agentclientprotocol/sdk/experimental/v2').catch((error) => {
+      acpSdkV2Promise = undefined
+      throw error
+    })
+  }
+  return acpSdkV2Promise
+}
 
 const toEffect = <Value>(run: () => Promise<Value>): Effect.Effect<Value, Error> =>
   Effect.tryPromise({ try: run, catch: error => error instanceof Error ? error : new Error(String(error)) })
@@ -318,6 +329,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
         options: [...options, { decision: 'cancel', label: '取消' }],
       }
     } else {
+      const { CreateElicitationRequest, ElicitationPropertySchema } = await loadAcpSdkV2()
       if (!CreateElicitationRequest.isForm(request.params)) return cancelled
       const questions = []
       for (const [id, property] of Object.entries(request.params.requestedSchema.properties ?? {})) {

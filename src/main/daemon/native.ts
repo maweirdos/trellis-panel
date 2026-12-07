@@ -106,3 +106,38 @@ export function cachedGuardianExecutable(cacheDir: string): string | undefined {
     return undefined
   }
 }
+
+let cachedPipeHash: string | null | undefined
+export function pipeBinaryHash(): string | null {
+  if (cachedPipeHash !== undefined) return cachedPipeHash
+  try {
+    const source = readFileSync(nativeResource('windows-pipe-main.cs'))
+    const archTag = process.arch === 'ia32' ? 'x86' : 'x64'
+    cachedPipeHash = createHash('sha256').update(source).update(`|pipe-v1|${archTag}`).digest('hex')
+    return cachedPipeHash
+  } catch {
+    cachedPipeHash = null
+    return null
+  }
+}
+
+/**
+ * 返回受保护 native-cache 目录内预编译的轻量原生命名管道可执行文件（~14KB，零 PowerShell/System.Web 依赖）。
+ * 仅在目录通过独占 DACL 核验且目标为非符号链接普通文件时启用，否则无缝回退 windows-pipe.ps1（首启编译缓存）。
+ */
+export function cachedPipeExecutable(cacheDir: string): string | undefined {
+  if (process.platform !== 'win32') return undefined
+  const hash = pipeBinaryHash()
+  if (!hash) return undefined
+  try {
+    if (!existsSync(cacheDir) || lstatSync(cacheDir).isSymbolicLink()) return undefined
+    if (!fastIsDirectoryProtected(cacheDir) && !fastProtectDirectory(cacheDir)) return undefined
+    const candidate = join(cacheDir, `crux-pipe-${hash}.exe`)
+    if (!existsSync(candidate)) return undefined
+    const stat = lstatSync(candidate)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0) return undefined
+    return candidate
+  } catch {
+    return undefined
+  }
+}

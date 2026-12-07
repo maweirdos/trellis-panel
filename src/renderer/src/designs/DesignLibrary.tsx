@@ -136,7 +136,7 @@ type DesignThumbState =
   | { readonly status: 'ready'; readonly thumbnail: string }
   | { readonly status: 'empty'; readonly thumbnail: null }
 
-const MAX_DESIGN_THUMB_CACHE = 240
+const MAX_DESIGN_THUMB_CACHE = 48
 const designThumbCache = new Map<string, CachedDesignThumb>()
 const designThumbListeners = new Map<string, Set<(entry: CachedDesignThumb) => void>>()
 let designThumbEventCleanup: (() => void) | null = null
@@ -214,6 +214,10 @@ function subscribeDesignThumb(documentId: string, listener: (entry: CachedDesign
     current.delete(listener)
     if (current.size === 0) {
       designThumbListeners.delete(documentId)
+    }
+    if (designThumbListeners.size === 0 && designThumbEventCleanup) {
+      designThumbEventCleanup()
+      designThumbEventCleanup = null
     }
   }
 }

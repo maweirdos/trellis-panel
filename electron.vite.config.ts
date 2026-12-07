@@ -1,6 +1,6 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
-import { resolve, relative } from 'path'
+import { resolve, relative, dirname } from 'path'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import esbuild from 'esbuild'
@@ -28,6 +28,33 @@ const ROLE_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['src/main/daemon/cli.ts', 'daemon-cli.js']
 ]
 
+/** 仅在对应会话引擎首次启动时按需加载的重型协议内核（含 1.4 MiB 生成 schema 与 effect/rpc）。 */
+const DAEMON_LAZY_TARGETS: ReadonlyArray<readonly [string, string]> = [
+  ['src/main/services/conversation/providers/codex/app-server/runtime.ts', 'daemon-codex-app-server.js'],
+  ['src/main/services/acp/core/runtime.ts', 'daemon-acp-core.js']
+]
+
+function externalizeDaemonLazyChunksPlugin(): esbuild.Plugin {
+  const map = new Map<string, string>()
+  for (const [entry, filename] of DAEMON_LAZY_TARGETS) {
+    const abs = resolve(__dirname, entry).replace(/\\/g, '/').toLowerCase()
+    const noExt = abs.replace(/\.ts$/, '')
+    map.set(abs, `./${filename}`)
+    map.set(noExt, `./${filename}`)
+  }
+  return {
+    name: 'externalize-daemon-lazy-chunks',
+    setup(build) {
+      build.onResolve({ filter: /(?:app-server\/runtime|core\/runtime)(?:\.ts)?$/ }, (args) => {
+        if (!args.resolveDir) return null
+        const candidate = resolve(args.resolveDir, args.path).replace(/\\/g, '/').toLowerCase()
+        const target = map.get(candidate)
+        return target ? { path: target, external: true } : null
+      })
+    }
+  }
+}
+
 const WORKER_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['src/main/services/knowledge-browse-worker.ts', 'knowledge-browse-worker.js'],
   ['src/main/services/documents/diff-worker.ts', 'diff-worker.js'],
@@ -48,6 +75,97 @@ function scanSourceFiles(directory: string, out: string[], manifestEntries: stri
         const st = statSync(file, { bigint: true })
         manifestEntries.push(`${relative(__dirname, file)}:${st.size}:${st.mtimeNs}`)
       } catch { /* ignore transient file */ }
+    }
+  }
+}
+
+const KEPT_SHIKI_LANGS = new Set([
+  'typescript', 'tsx', 'javascript', 'jsx', 'json', 'jsonc', 'json5', 'jsonl',
+  'html', 'html-derivative', 'css', 'scss', 'sass', 'less', 'vue', 'vue-html', 'svelte', 'astro',
+  'python', 'go', 'rust', 'java', 'kotlin', 'c', 'cpp', 'csharp', 'swift', 'objective-c', 'objective-cpp',
+  'ruby', 'php', 'shellscript', 'shellsession', 'powershell', 'bat', 'nushell',
+  'sql', 'plsql', 'graphql', 'yaml', 'toml', 'ini', 'dotenv', 'xml', 'xsl',
+  'markdown', 'mdx', 'diff', 'git-commit', 'git-rebase',
+  'docker', 'makefile', 'cmake', 'nginx', 'apache', 'hcl', 'terraform', 'proto', 'prisma',
+  'lua', 'r', 'dart', 'scala', 'elixir', 'erlang', 'haskell', 'zig', 'perl', 'groovy', 'solidity',
+  'regexp', 'csv', 'tsv', 'log', 'mermaid', 'latex', 'tex', 'nix', 'awk', 'http', 'vim',
+  'jq', 'ssh-config', 'codeowners', 'systemd', 'gherkin'
+])
+
+const KEPT_SHIKI_THEMES = new Set([
+  'github-light', 'github-dark', 'github-light-default', 'github-dark-default', 'min-light', 'min-dark'
+])
+
+/** 剔除独立 Worker 内未使用的 60+ 份 zod v4 多语言错误文案（每个 Worker 节省 ~350 KB 磁盘与解析开销）。 */
+function stripUnusedZodLocalesEsbuildPlugin(): esbuild.Plugin {
+  return {
+    name: 'strip-unused-zod-locales',
+    setup(build) {
+      build.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]locales[\\/]index\.(?:m?js|cjs)$/ }, (args) => ({
+        contents: 'export { default as en } from "./en.js";\nexport { default as zhCN } from "./zh-CN.js";\n',
+        loader: 'js',
+        resolveDir: dirname(args.path)
+      }))
+    }
+  }
+}
+
+const VIRTUAL_STUB_ONIGURUMA = '\0crux-stub-shiki-oniguruma'
+
+/** 生产构建裁剪渲染端未使用的 150+ 冷门 Shiki 语法、60+ 冗余主题、未启用的 oniguruma WASM 引擎与 zod 多语言包。 */
+function pruneRendererAssetsPlugin(): Plugin {
+  const filterBundleEntries = (code: string, keep: ReadonlySet<string>): string => {
+    const startIdx = code.indexOf('[\n\t{')
+    const endIdx = code.indexOf('\n];')
+    if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) return code
+    const body = code.slice(startIdx + 2, endIdx)
+    const entries = body.split(/\n\t\},\n\t\{/)
+    const kept = entries.filter((entry) => {
+      const m = entry.match(/"id":\s*"([^"]+)"/)
+      return m ? keep.has(m[1]) : true
+    })
+    if (kept.length === entries.length) return code
+    const normalized = kept.map((entry, index) => {
+      let item = entry
+      if (index > 0 && !item.startsWith('\t{')) item = `\t{${item}`
+      if (!item.startsWith('\t{')) item = `\t{${item.replace(/^\t*\{/, '')}`
+      if (!item.endsWith('\t}')) item = `${item}\n\t}`
+      return item
+    })
+    return `${code.slice(0, startIdx + 2)}${normalized.join(',\n')}${code.slice(endIdx)}`
+  }
+  return {
+    name: 'prune-renderer-unused-assets',
+    enforce: 'pre',
+    resolveId(source) {
+      // 全仓显式指定 preferredHighlighter: 'shiki-js'，从不加载 622 KB oniguruma WASM 引擎。
+      if (source === 'shiki/engine/oniguruma') return VIRTUAL_STUB_ONIGURUMA
+      return null
+    },
+    load(id) {
+      if (id === VIRTUAL_STUB_ONIGURUMA) {
+        return 'export function createOnigurumaEngine() { throw new Error("shiki-js highlighter is used"); }\nexport function loadWasm() { throw new Error("shiki-js highlighter is used"); }\n'
+      }
+      return null
+    },
+    transform(code, id) {
+      const normalized = id.replace(/\\/g, '/')
+      if (normalized.endsWith('/@shikijs/engine-oniguruma/dist/wasm-inlined.mjs') || normalized.endsWith('/@shikijs/engine-oniguruma/dist/wasm-inlined.js')) {
+        return {
+          code: 'export const wasmBinary = new Uint8Array(0);\nexport const getWasmInstance = async () => { throw new Error("shiki-js highlighter is used"); };\nexport default getWasmInstance;\n',
+          map: null
+        }
+      }
+      if (normalized.endsWith('/zod/v4/locales/index.js') || normalized.endsWith('/zod/v4/locales/index.mjs')) {
+        return { code: 'export { default as en } from "./en.js";\nexport { default as zhCN } from "./zh-CN.js";\n', map: null }
+      }
+      if (normalized.includes('/shiki/dist/langs-bundle-full-') && normalized.endsWith('.mjs')) {
+        return { code: filterBundleEntries(code, KEPT_SHIKI_LANGS), map: null }
+      }
+      if (normalized.endsWith('/shiki/dist/themes.mjs')) {
+        return { code: filterBundleEntries(code, KEPT_SHIKI_THEMES), map: null }
+      }
+      return null
     }
   }
 }
@@ -109,10 +227,13 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           platform: 'node',
           format: 'esm',
           target: 'node24',
+          minify: !isDevServe,
+          treeShaking: true,
           logLevel: 'warning'
         }))
       }
 
+      const daemonLazyPlugin = externalizeDaemonLazyChunksPlugin()
       for (const [entry, filename] of ROLE_TARGETS) {
         const outfile = resolve(__dirname, 'out/main', filename)
         if (freshOutput(outfile)) continue
@@ -125,10 +246,32 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           format: 'cjs',
           platform: 'node',
           target: 'node22',
+          minify: !isDevServe,
+          treeShaking: true,
+          plugins: [daemonLazyPlugin],
           logLevel: 'warning'
         }))
       }
 
+      for (const [entry, filename] of DAEMON_LAZY_TARGETS) {
+        const outfile = resolve(__dirname, 'out/main', filename)
+        if (freshOutput(outfile)) continue
+        tasks.push(esbuild.build({
+          entryPoints: [resolve(__dirname, entry)],
+          outfile,
+          bundle: true,
+          packages: 'external',
+          external: ['electron'],
+          format: 'cjs',
+          platform: 'node',
+          target: 'node22',
+          minify: !isDevServe,
+          treeShaking: true,
+          logLevel: 'warning'
+        }))
+      }
+
+      const zodLocalePlugin = stripUnusedZodLocalesEsbuildPlugin()
       for (const [entry, filename] of WORKER_TARGETS) {
         const outfile = resolve(__dirname, 'out/main', filename)
         if (freshOutput(outfile)) continue
@@ -139,6 +282,9 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           format: 'cjs',
           platform: 'node',
           target: 'node22',
+          minify: !isDevServe,
+          treeShaking: true,
+          plugins: [zodLocalePlugin],
           logLevel: 'warning'
         }))
       }
@@ -161,6 +307,7 @@ export default defineConfig(({ command }) => ({
       bundleMainCompanions(command === 'serve')
     ],
     build: {
+      minify: command === 'build',
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/bootstrap.ts'),
@@ -178,10 +325,11 @@ export default defineConfig(({ command }) => ({
       name: 'bundle-docx-sandbox-preload', apply: 'build', async closeBundle() {
         await esbuild.build({ entryPoints: [resolve(__dirname, 'src/preload/docx-preview.ts')],
           outfile: resolve(__dirname, 'out/preload/docx-preview.js'), bundle: true, platform: 'node',
-          format: 'cjs', target: 'node22', external: ['electron'], logLevel: 'warning' })
+          format: 'cjs', target: 'node22', external: ['electron'], minify: command === 'build', treeShaking: true, logLevel: 'warning' })
       }
     }],
     build: {
+      minify: command === 'build',
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/preload/index.ts') },
         external: ['electron'],
@@ -248,10 +396,23 @@ export default defineConfig(({ command }) => ({
         clientFiles: ['./src/main.tsx']
       }
     },
-    plugins: [reactHookRefresh(resolve(__dirname, 'src/renderer/src')), react()],
+    plugins: [pruneRendererAssetsPlugin(), reactHookRefresh(resolve(__dirname, 'src/renderer/src')), react()],
     build: {
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/renderer/index.html'), 'docx-preview': resolve(__dirname, 'src/renderer/docx-preview.html') }
+        input: { index: resolve(__dirname, 'src/renderer/index.html'), 'docx-preview': resolve(__dirname, 'src/renderer/docx-preview.html') },
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            const normalized = id.replace(/\\/g, '/')
+            if (normalized.includes('/@tiptap/') || normalized.includes('/prosemirror-') || normalized.includes('/linkifyjs/')) return 'vendor-tiptap'
+            if (normalized.includes('/effect/')) return 'vendor-effect'
+            if (normalized.includes('/zod/')) return 'vendor-zod'
+            if (normalized.includes('/react-markdown/') || normalized.includes('/remark-') || normalized.includes('/rehype-') || normalized.includes('/micromark') || normalized.includes('/mdast-') || normalized.includes('/hast-') || normalized.includes('/unified/') || normalized.includes('/marked/')) return 'vendor-markdown'
+            if (normalized.includes('/@legendapp/list/')) return 'vendor-legend-list'
+            if (normalized.includes('/@base-ui/')) return 'vendor-base-ui'
+            return undefined
+          }
+        }
       }
     }
   }

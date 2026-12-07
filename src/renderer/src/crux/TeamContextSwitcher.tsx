@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, Laptop, Plus, Settings2, UserPlus } from 'lucide-react'
 import { clsx } from 'clsx'
 import { hasIpc } from '../api'
@@ -41,7 +42,17 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
   selectOpensTasks?: boolean
   onManageSpaces?: () => void
 } = {}): JSX.Element {
-  const { snapshot, currentSpaceId, workspaceContext, bootstrap, selectWorkspace, setCurrentSpace, setModule } = useCrux()
+  const { snapshot, currentSpaceId, workspaceContext, bootstrap, selectWorkspace, setCurrentSpace, setModule } = useCrux(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      currentSpaceId: s.currentSpaceId,
+      workspaceContext: s.workspaceContext,
+      bootstrap: s.bootstrap,
+      selectWorkspace: s.selectWorkspace,
+      setCurrentSpace: s.setCurrentSpace,
+      setModule: s.setModule
+    }))
+  )
   const [reading, setReading] = useState(false)
   const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [accountGroups, setAccountGroups] = useState<DesktopAccountGroup[]>([])

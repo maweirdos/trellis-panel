@@ -2,6 +2,7 @@
 // 创建合同：普通创建固定生成 planning 状态的 task.json（Trellis 生命周期收归工作流），
 // 不提供状态选择，避免“创建即改状态”的假通道。
 import { useRef, useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, X } from 'lucide-react'
 import { useMy } from '../../store'
 import { Button, Dropdown, DropdownItem, Modal, Tooltip } from '../../ui'
@@ -22,8 +23,14 @@ const BOX =
   'flex h-8 w-full min-w-0 items-center gap-1.5 rounded-my-base border border-my-line bg-my-layer-2 px-2 text-my-sm text-my-secondary transition-colors duration-100 hover:border-my-line-strong'
 
 function CreateIssueForm(): JSX.Element {
-  const store = useMy()
-  const { data, createIssue, setCreateIssueOpen, openIssue } = store
+  const { data, createIssue, setCreateIssueOpen, openIssue } = useMy(
+    useShallow((s) => ({
+      data: s.data,
+      createIssue: s.createIssue,
+      setCreateIssueOpen: s.setCreateIssueOpen,
+      openIssue: s.openIssue
+    }))
+  )
   const defaultProject = data.projects[0]
   const [name, setName] = useState('')
   const [priority, setPriority] = useState<Priority>('none')

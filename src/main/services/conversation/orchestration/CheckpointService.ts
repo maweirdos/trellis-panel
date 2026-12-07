@@ -302,6 +302,8 @@ function buildDiffFilesFromGit(
  * 3. 回滚前校验工作区归属，拦截多会话并发重叠目录写入冲突，并保留 `.gitignore` 忽略目录（如 `node_modules`）。
  */
 export class CheckpointService {
+  private readonly shadowCaptureCounts = new Map<string, number>()
+
   constructor(
     private readonly projections: ConversationProjectionStore,
     private readonly eventSink: ConversationEventSink,
@@ -309,6 +311,15 @@ export class CheckpointService {
     private readonly storageDirectory?: string,
     private readonly openArtifactHomeDir?: string,
   ) {}
+
+  private maybeScheduleShadowGc(shadowDir: string | null): void {
+    if (!shadowDir) return
+    const count = (this.shadowCaptureCounts.get(shadowDir) ?? 0) + 1
+    this.shadowCaptureCounts.set(shadowDir, count)
+    if (count % 20 !== 0) return
+    // 每累积 20 次影子检查点触发一次 git gc --auto，将散落对象增量打包成 packfile（可压缩 5x-20x）。
+    void execGit(['gc', '--auto', '--quiet'], shadowDir, { GIT_DIR: shadowDir }).catch(() => undefined)
+  }
 
   private async ensureShadowGitDir(canonicalPath: string, namespace = ''): Promise<string | null> {
     if (!this.storageDirectory) return null
@@ -323,6 +334,7 @@ export class CheckpointService {
     const infoDir = join(shadowDir, 'info')
     mkdirSync(infoDir, { recursive: true })
     writeFileSync(join(infoDir, 'exclude'), SHADOW_EXCLUDES, 'utf8')
+    this.maybeScheduleShadowGc(shadowDir)
     return shadowDir
   }
 

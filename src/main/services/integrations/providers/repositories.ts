@@ -1,5 +1,4 @@
-import { Gitlab } from '@gitbeaker/rest'
-import { createRequesterFn, defaultOptionsHandler, type FormattedResponse, type ResponseBodyTypes } from '@gitbeaker/requester-utils'
+import type { FormattedResponse, ResponseBodyTypes } from '@gitbeaker/requester-utils'
 import { externalObjectSchema, type ExternalObject, type PageResult, type RemoteRepository } from '../../../../shared/integrations'
 import type { RepositoryPort, ResolvedConnection } from '../types'
 import { IntegrationError } from '../types'
@@ -56,6 +55,10 @@ async function gitlab(c: ResolvedConnection) {
     const r = await readRemoteJson(url, { headers: options.headers as Record<string, string> | undefined, signal: options.signal as AbortSignal | undefined })
     return { body: r.body as T, headers: Object.fromEntries(r.response.headers.entries()), status: r.response.status }
   }
+  const [{ Gitlab }, { createRequesterFn, defaultOptionsHandler }] = await Promise.all([
+    import('@gitbeaker/rest'),
+    import('@gitbeaker/requester-utils')
+  ])
   const requesterFn = createRequesterFn((resource, options) => defaultOptionsHandler(resource, {
     method: options.method,
     signal: options.signal,

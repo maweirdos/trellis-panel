@@ -2,12 +2,25 @@
  * Observes `.my-fade-scroll` and `.my-fade-scroll-x` containers and marks only
  * the edges that actually have off-screen content scrolled past them, preventing
  * static edge masks from fading out the first/last visible items at rest.
+ *
+ * 性能优化：
+ * - 严格读写分离（Batch Read -> Batch Write），杜绝读-写-读-写引发的强制同步重排（Layout Thrashing）；
+ * - 跳过 `offsetParent === null`（如 `hidden`/`display:none` 保活容器内）的不可见节点；
+ * - 利用 MutationRecord 定向只标记真正受影响的滚动容器，避免流式输出时每帧对全文档执行 querySelectorAll。
  */
 
 const SELECTOR = '.my-fade-scroll, .my-fade-scroll-x'
 const THRESHOLD = 2
 
 let installed = false
+
+interface FadePatch {
+  el: HTMLElement
+  top: boolean
+  bottom: boolean
+  left: boolean
+  right: boolean
+}
 
 function syncAttr(el: HTMLElement, name: string, active: boolean): void {
   if (active) {
@@ -17,27 +30,55 @@ function syncAttr(el: HTMLElement, name: string, active: boolean): void {
   }
 }
 
-function updateElement(el: HTMLElement): void {
-  if (!el.isConnected) return
-  const vertical = el.classList.contains('my-fade-scroll')
-  const horizontal = el.classList.contains('my-fade-scroll-x')
+function isElementVisible(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  // display:none 或祖先 display:none 时 offsetParent 为 null（fixed 元素需检查 clientHeight/Width）
+  if (el.offsetParent !== null || el === document.body || el === document.documentElement) return true
+  return el.clientHeight > 0 || el.clientWidth > 0
+}
 
-  if (vertical) {
-    const canScrollY = el.scrollHeight - el.clientHeight > THRESHOLD
-    syncAttr(el, 'data-fade-top', canScrollY && el.scrollTop > THRESHOLD)
-    syncAttr(el, 'data-fade-bottom', canScrollY && el.scrollTop + el.clientHeight < el.scrollHeight - THRESHOLD)
-  } else {
-    syncAttr(el, 'data-fade-top', false)
-    syncAttr(el, 'data-fade-bottom', false)
+function measureBatch(elements: Iterable<HTMLElement>): FadePatch[] {
+  const patches: FadePatch[] = []
+  for (const el of elements) {
+    if (!isElementVisible(el)) continue
+    const vertical = el.classList.contains('my-fade-scroll')
+    const horizontal = el.classList.contains('my-fade-scroll-x')
+    let top = false
+    let bottom = false
+    let left = false
+    let right = false
+
+    if (vertical) {
+      const sh = el.scrollHeight
+      const ch = el.clientHeight
+      if (sh - ch > THRESHOLD) {
+        const st = el.scrollTop
+        top = st > THRESHOLD
+        bottom = st + ch < sh - THRESHOLD
+      }
+    }
+
+    if (horizontal) {
+      const sw = el.scrollWidth
+      const cw = el.clientWidth
+      if (sw - cw > THRESHOLD) {
+        const sl = el.scrollLeft
+        left = sl > THRESHOLD
+        right = sl + cw < sw - THRESHOLD
+      }
+    }
+
+    patches.push({ el, top, bottom, left, right })
   }
+  return patches
+}
 
-  if (horizontal) {
-    const canScrollX = el.scrollWidth - el.clientWidth > THRESHOLD
-    syncAttr(el, 'data-fade-left', canScrollX && el.scrollLeft > THRESHOLD)
-    syncAttr(el, 'data-fade-right', canScrollX && el.scrollLeft + el.clientWidth < el.scrollWidth - THRESHOLD)
-  } else {
-    syncAttr(el, 'data-fade-left', false)
-    syncAttr(el, 'data-fade-right', false)
+function applyBatch(patches: FadePatch[]): void {
+  for (const p of patches) {
+    syncAttr(p.el, 'data-fade-top', p.top)
+    syncAttr(p.el, 'data-fade-bottom', p.bottom)
+    syncAttr(p.el, 'data-fade-left', p.left)
+    syncAttr(p.el, 'data-fade-right', p.right)
   }
 }
 
@@ -46,38 +87,64 @@ export function installScrollEdgeFades(): void {
   installed = true
 
   const observed = new WeakSet<HTMLElement>()
-  const pendingScroll = new Set<HTMLElement>()
-  let scrollFrame = 0
-  let syncFrame = 0
+  const dirty = new Set<HTMLElement>()
+  let fullScanNeeded = false
+  let frame = 0
 
   const resizeObserver = typeof ResizeObserver === 'function'
     ? new ResizeObserver((entries) => {
         for (const entry of entries) {
-          if (entry.target instanceof HTMLElement) updateElement(entry.target)
+          if (entry.target instanceof HTMLElement) dirty.add(entry.target)
         }
+        scheduleFlush()
       })
     : null
 
-  const scan = (): void => {
-    syncFrame = 0
-    for (const node of document.querySelectorAll<HTMLElement>(SELECTOR)) {
-      if (!observed.has(node)) {
-        observed.add(node)
-        resizeObserver?.observe(node)
-      }
-      updateElement(node)
+  const ensureObserved = (node: HTMLElement): void => {
+    if (!observed.has(node)) {
+      observed.add(node)
+      resizeObserver?.observe(node)
     }
   }
 
-  const scheduleScan = (): void => {
-    if (syncFrame) return
-    syncFrame = window.requestAnimationFrame(scan)
+  const flush = (): void => {
+    frame = 0
+    if (fullScanNeeded) {
+      fullScanNeeded = false
+      for (const node of document.querySelectorAll<HTMLElement>(SELECTOR)) {
+        ensureObserved(node)
+        dirty.add(node)
+      }
+    }
+    if (dirty.size === 0) return
+    const batch = Array.from(dirty)
+    dirty.clear()
+    const patches = measureBatch(batch)
+    applyBatch(patches)
   }
 
-  const flushScroll = (): void => {
-    scrollFrame = 0
-    for (const el of pendingScroll) updateElement(el)
-    pendingScroll.clear()
+  const scheduleFlush = (): void => {
+    if (frame) return
+    frame = window.requestAnimationFrame(flush)
+  }
+
+  const scheduleFullScan = (): void => {
+    fullScanNeeded = true
+    scheduleFlush()
+  }
+
+  const collectAffectedFromNode = (node: Node): void => {
+    if (!(node instanceof HTMLElement)) return
+    if (node.matches(SELECTOR)) {
+      ensureObserved(node)
+      dirty.add(node)
+    }
+    if (node.childElementCount > 0) {
+      for (const descendant of node.querySelectorAll<HTMLElement>(SELECTOR)) {
+        ensureObserved(descendant)
+        dirty.add(descendant)
+      }
+    }
   }
 
   document.addEventListener(
@@ -85,21 +152,32 @@ export function installScrollEdgeFades(): void {
     (event) => {
       const target = event.target
       if (!(target instanceof HTMLElement) || !target.matches(SELECTOR)) return
-      pendingScroll.add(target)
-      if (!scrollFrame) scrollFrame = window.requestAnimationFrame(flushScroll)
+      ensureObserved(target)
+      dirty.add(target)
+      scheduleFlush()
     },
     { capture: true, passive: true }
   )
 
-  window.addEventListener('resize', scheduleScan, { passive: true })
+  window.addEventListener('resize', scheduleFullScan, { passive: true })
 
   const start = (): void => {
-    if (document.body) {
-      if (typeof MutationObserver === 'function') {
-        new MutationObserver(scheduleScan).observe(document.body, { childList: true, subtree: true })
-      }
+    if (document.body && typeof MutationObserver === 'function') {
+      new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.target instanceof HTMLElement) {
+            const container = record.target.closest<HTMLElement>(SELECTOR)
+            if (container) {
+              ensureObserved(container)
+              dirty.add(container)
+            }
+          }
+          for (const added of record.addedNodes) collectAffectedFromNode(added)
+        }
+        if (dirty.size > 0) scheduleFlush()
+      }).observe(document.body, { childList: true, subtree: true })
     }
-    scheduleScan()
+    scheduleFullScan()
   }
 
   if (document.body) start()

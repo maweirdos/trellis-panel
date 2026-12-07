@@ -1,7 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { accessSync, constants, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { realpathSync } from 'node:fs'
 import type * as Cause from 'effect/Cause'
 import * as DateTime from 'effect/DateTime'
 import * as Deferred from 'effect/Deferred'
@@ -13,10 +11,10 @@ import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
 import * as Sink from 'effect/Sink'
 import * as Queue from 'effect/Queue'
-import * as CodexClient from './app-server/client'
-import { CodexAppServerRequestError } from './app-server/errors'
+import type * as CodexClient from './app-server/client'
+import type { CodexAppServerRequestError } from './app-server/errors'
 import { spawnCodexOwnedProcess, type CodexOwnedProcess } from './process-owner'
-import { resolveNodeRuntime } from '../../../acp/managed-node'
+import { codexBindingKey, codexConfigurationKey, resolveCodexCommand } from './config'
 import { buildCodexTurnStartParams, codexTimestamp, codexWorkspaceWritePolicy, mapCodexTurnStatus, observeCodexTurns } from './CodexAdapterV2'
 import type { V2ThreadStartResponse__SandboxPolicy } from './app-server/schema'
 import { codexArtifactTools, codexDelegationTools, CodexTurnTools } from './turn-tools'
@@ -28,8 +26,8 @@ import type {
 } from '../registry'
 import type { ConversationDriverDescriptor, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSkillSource } from '../../../../../shared/conversation/driverCatalog'
 import { DaemonError } from '../../../../daemon/errors'
-import { driverActionEvidence, driverConfigurationKey, hostUnsupported, type MutableDriverActions } from '../core/catalog'
-import { codexProvenanceStatPaths, createCodexProvenanceResolver, readCodexBindingMetadata } from '../core/model-provenance'
+import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '../core/catalog'
+import { createCodexProvenanceResolver } from '../core/model-provenance'
 
 const CODEX_CLIENT_NAME = 'crux-codex-app-server'
 const TURN_COMPLETION_TIMEOUT = '30 minutes'
@@ -43,89 +41,28 @@ const reasoningEffortLabels: Readonly<Record<string, string>> = {
   none: '关', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',
 }
 
+type CodexAppServerRuntime = typeof import('./app-server/runtime')
+let codexAppServerCache: CodexAppServerRuntime | undefined
+let codexAppServerPromise: Promise<CodexAppServerRuntime> | undefined
+function loadCodexAppServer(): Promise<CodexAppServerRuntime> {
+  if (!codexAppServerPromise) {
+    codexAppServerPromise = import('./app-server/runtime')
+      .then((mod) => { codexAppServerCache = mod; return mod })
+      .catch((error) => { codexAppServerPromise = undefined; throw error })
+  }
+  return codexAppServerPromise
+}
+
 const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error))
-const definitiveStartRejection = (error: unknown): error is CodexAppServerRequestError =>
-  error instanceof CodexAppServerRequestError && (error.operation === 'encode-payload' ||
-    (error.operation === 'receive-response' && JSON_RPC_PRE_DISPATCH_REJECTIONS.has(error.code)))
+const definitiveStartRejection = (error: unknown): error is CodexAppServerRequestError => {
+  const RequestError = codexAppServerCache?.CodexAppServerRequestError
+  return Boolean(RequestError && error instanceof RequestError && (error.operation === 'encode-payload' ||
+    (error.operation === 'receive-response' && JSON_RPC_PRE_DISPATCH_REJECTIONS.has(error.code))))
+}
 const pipeError = (method: 'read' | 'write', cause: unknown): PlatformError =>
   systemError({ _tag: 'Unknown', module: 'CodexAppServer', method, cause })
 
-function resolveCodexBinaryStamp(environment: NodeJS.ProcessEnv): unknown {
-  const executable = environment.CODEX_EXECUTABLE
-  if (executable && isAbsolute(executable)) {
-    try {
-      const info = statSync(executable)
-      return [realpathSync.native(executable).toLowerCase(), info.size, info.mtimeMs]
-    } catch { /* fall through */ }
-  }
-  const directories = (environment.PATH ?? environment.Path ?? '').split(delimiter).filter(isAbsolute)
-  const suffixes = process.platform === 'win32' ? ['.exe', '.cmd'] : ['']
-  for (const directory of directories) {
-    for (const suffix of suffixes) {
-      const candidate = join(directory, `codex${suffix}`)
-      try { accessSync(candidate, constants.X_OK) } catch { continue }
-      const target = suffix === '.cmd' ? join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js') : candidate
-      try {
-        const info = statSync(target)
-        return [realpathSync.native(target).toLowerCase(), info.size, info.mtimeMs]
-      } catch { continue }
-    }
-  }
-  return null
-}
-
-export function codexConfigurationKey(environment: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
-  const home = environment.CODEX_HOME || join(homedir(), '.codex')
-  const artifacts = [
-    ...['config.toml', 'auth.json'].map(file => join(home, file)),
-    ...codexProvenanceStatPaths(environment),
-  ].map(file => {
-    try {
-      const info = statSync(file)
-      return [info.ino, info.mtimeMs, info.size]
-    } catch { return null }
-  })
-  // 使用解析后的实际 Codex 二进制身份代替整串易变 PATH（避免 npm run dev / IDE 注入 node_modules/.bin 击穿缓存）。
-  return driverConfigurationKey([home, artifacts, environment.CODEX_EXECUTABLE ?? null, resolveCodexBinaryStamp(environment),
-    environment.OPENAI_BASE_URL, environment.OPENAI_API_KEY, environment.CODEX_API_KEY], fingerprintKey)
-}
-
-/**
- * 稳定的会话账号/端点绑定指纹：仅覆盖配置目录、当前 provider/base_url 与稳定账号标识，
- * 不包含易变文件 mtime/size、OAuth access_token 刷新或 CC Switch 目录缓存变动。
- */
-export function codexBindingKey(environment: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
-  const meta = readCodexBindingMetadata(environment)
-  return driverConfigurationKey([meta.configHome, meta.activeProvider, meta.activeBaseUrl, meta.authMode, meta.accountIdentity], fingerprintKey)
-}
-
-/**
- * Windows npm shims are `.cmd`/`.ps1`; a bare `codex` cannot be spawned without a shell.
- * Resolve the real Node entry so the daemon never relies on shell argument parsing.
- */
-export const resolveCodexCommand = async (environment: NodeJS.ProcessEnv = process.env): Promise<{ readonly command: string; readonly args: readonly string[] }> => {
-  const executable = environment.CODEX_EXECUTABLE
-  if (executable && isAbsolute(executable)) {
-    try { accessSync(executable, constants.X_OK); return { command: executable, args: ['app-server'] } } catch { /* fall through to PATH */ }
-  }
-  const directories = (environment.PATH ?? environment.Path ?? '').split(delimiter).filter(isAbsolute)
-  const suffixes = process.platform === 'win32' ? ['.exe', '.cmd'] : ['']
-  for (const directory of directories) {
-    for (const suffix of suffixes) {
-      const candidate = join(directory, `codex${suffix}`)
-      try { accessSync(candidate, constants.X_OK) } catch { continue }
-      if (suffix !== '.cmd') return { command: candidate, args: ['app-server'] }
-      const script = join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
-      try { accessSync(script, constants.R_OK) } catch { continue }
-      const pathNode = directories.map(path => join(path, 'node.exe')).find(path => {
-        try { accessSync(path, constants.X_OK); return true } catch { return false }
-      })
-      const node = await resolveNodeRuntime({ resourcesPath: process.resourcesPath, pathNode })
-      return { command: node.path, args: [script, 'app-server'] }
-    }
-  }
-  throw new Error('Codex executable was not found. Install the Codex CLI or set CODEX_EXECUTABLE to its absolute path.')
-}
+export { codexBindingKey, codexConfigurationKey, resolveCodexCommand }
 
 /** One app-server process, reused by every thread this host opens. */
 interface ActiveCodexTurn {
@@ -206,7 +143,8 @@ export class CodexDriver implements ConversationDriverSession {
         stderr: () => Sink.drain,
       })
       yield* Scope.addFinalizer(scope, Queue.end(inputQueue))
-      const client = yield* CodexClient.make(stdio).pipe(Effect.provideService(Scope.Scope, scope))
+      const codexAppServer = yield* Effect.tryPromise({ try: loadCodexAppServer, catch: asError })
+      const client = yield* codexAppServer.make(stdio).pipe(Effect.provideService(Scope.Scope, scope))
       driver.client = client
       yield* client.awaitTermination.pipe(
         Effect.catch(error => Effect.sync(() => driver.stopTransport(asError(error)))),

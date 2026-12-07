@@ -9,6 +9,7 @@ import {
   OrchestrationV2DomainEventJson,
   OrchestrationV2StoredEvent,
 } from '../../../../shared/conversation/contracts'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
 
 const decodeDomainEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const decodeStoredEvent = Schema.decodeUnknownSync(OrchestrationV2StoredEvent)
@@ -17,7 +18,7 @@ const encodeDomainEvent = Schema.encodeSync(OrchestrationV2DomainEventJson)
 const text = (value: unknown): string | null => (value == null ? null : String(value))
 
 function rowToStoredEvent(row: Record<string, unknown>): OrchestrationV2StoredEvent {
-  const event = decodeDomainEvent(JSON.parse(String(row.payload_json)))
+  const event = decodeDomainEvent(JSON.parse(decompressTextIfNeeded(String(row.payload_json))))
   return decodeStoredEvent({ sequence: row.sequence, commandId: row.command_id, event })
 }
 
@@ -42,7 +43,7 @@ export class ConversationEventStore {
     const stored: OrchestrationV2StoredEvent[] = []
     const persist = (): void => {
       for (const event of input.events) {
-        const payload = JSON.stringify(encodeDomainEvent(event))
+        const payload = compressTextIfSmaller(JSON.stringify(encodeDomainEvent(event)))
         const record = event as unknown as Record<string, unknown>
         const parameters: SQLInputValue[] = [
           event.id, input.commandId ?? null, event.threadId,
@@ -65,7 +66,7 @@ export class ConversationEventStore {
     const insert = this.database.prepare(`INSERT INTO conversation_v2_events
       (event_id, command_id, thread_id, run_id, event_type, occurred_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)`)
     for (const event of events) {
-      insert.run(event.id, commandId ?? null, event.threadId, event.runId ?? null, event.type, event.occurredAt, JSON.stringify(event))
+      insert.run(event.id, commandId ?? null, event.threadId, event.runId ?? null, event.type, event.occurredAt, compressTextIfSmaller(JSON.stringify(event)))
     }
   }
 
@@ -92,12 +93,13 @@ export class ConversationEventStore {
     let bytes = 0
     let hasMore = false
     for (const row of rows) {
-      bytes += Buffer.byteLength(row.payload_json)
+      const rawJson = decompressTextIfNeeded(row.payload_json)
+      bytes += Buffer.byteLength(rawJson)
       if (events.length >= limit || (events.length > 0 && bytes > 512 * 1024)) {
         hasMore = true
         break
       }
-      events.push({ sequence: row.sequence, event: JSON.parse(row.payload_json) as ConversationWireEvent | ConversationLifecycleEvent })
+      events.push({ sequence: row.sequence, event: JSON.parse(rawJson) as ConversationWireEvent | ConversationLifecycleEvent })
     }
     const lastDelivered = events.at(-1)?.sequence ?? afterSequence
     const nextSequence = !includeLifecycle && !hasMore ? Math.max(lastDelivered, this.latestSequence(threadId)) : lastDelivered
@@ -125,6 +127,53 @@ export class ConversationEventStore {
       SELECT length(CAST(payload_json AS BLOB)) AS bytes FROM conversation_v2_events
       WHERE thread_id = ? AND sequence > ? ORDER BY sequence LIMIT ?
     )`).get(threadId, afterSequence, limit) as { count: number; bytes: number }
+  }
+
+  /**
+   * 回收已结算回合的中间流式碎片事件，彻底消除长回合 O(N²) 磁盘膨胀：
+   * 1. 删除该回合已被最终 message.updated 覆盖的 crux.message-delta 增量事件；
+   * 2. 对同一 work item 仅保留最后一条 turn-item.updated 快照，清理所有中间流式快照。
+   * 绝不删除回合终态、消息终版或高水位 sequence（AUTOINCREMENT 保持严格递增）。
+   */
+  compactSettledRunEvents(threadId: string, runId: string): number {
+    let removed = 0
+    const delDelta = this.database.prepare(
+      `DELETE FROM conversation_v2_events
+       WHERE thread_id = ? AND run_id = ? AND event_type = 'crux.message-delta'
+         AND EXISTS (
+           SELECT 1 FROM conversation_v2_events final_ev
+           WHERE final_ev.thread_id = ? AND final_ev.run_id = ? AND final_ev.event_type = 'message.updated'
+             AND final_ev.sequence > conversation_v2_events.sequence
+         )`,
+    ).run(threadId, runId, threadId, runId)
+    removed += Number(delDelta.changes)
+
+    const workRows = this.database.prepare(
+      `SELECT sequence, payload_json FROM conversation_v2_events
+       WHERE thread_id = ? AND run_id = ? AND event_type = 'turn-item.updated'
+       ORDER BY sequence ASC`,
+    ).all(threadId, runId) as Array<{ sequence: number; payload_json: string }>
+    if (workRows.length > 1) {
+      const latestSeqByItemId = new Map<string, number>()
+      const parsedSeqs: Array<{ sequence: number; itemId: string }> = []
+      for (const row of workRows) {
+        try {
+          const decoded = JSON.parse(decompressTextIfNeeded(row.payload_json)) as { payload?: { id?: string } }
+          const itemId = decoded?.payload?.id
+          if (typeof itemId === 'string' && itemId) {
+            latestSeqByItemId.set(itemId, row.sequence)
+            parsedSeqs.push({ sequence: row.sequence, itemId })
+          }
+        } catch { /* skip malformed row */ }
+      }
+      const deleteRow = this.database.prepare('DELETE FROM conversation_v2_events WHERE sequence = ?')
+      for (const entry of parsedSeqs) {
+        if (latestSeqByItemId.get(entry.itemId) !== entry.sequence) {
+          removed += Number(deleteRow.run(entry.sequence).changes)
+        }
+      }
+    }
+    return removed
   }
 }
 

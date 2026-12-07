@@ -1,11 +1,13 @@
 import { BrowserWindow } from 'electron'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
@@ -26,6 +28,9 @@ const REFRESH_DEBOUNCE_MS = 900
 const IDLE_WINDOW_TTL_MS = 30_000
 const FAILURE_COOLDOWN_MS = 30_000
 const MAX_MEMORY_CACHE_ENTRIES = 240
+const MAX_DISK_CACHE_ENTRIES = 200
+const MAX_DISK_CACHE_BYTES = 32 * 1024 * 1024
+const DISK_PRUNE_INTERVAL_MS = 10 * 60 * 1000
 
 interface ThumbnailMetaFile {
   readonly v?: string
@@ -721,11 +726,51 @@ export class OpenArtifactThumbnailManager {
         'utf8'
       )
       renameSync(metaTmp, metaPath)
+      this.maybePruneDiskCache(dir)
     } catch {
       rmSync(jpgTmp, { force: true })
       rmSync(metaTmp, { force: true })
     }
     return dataUrl
+  }
+
+  private lastDiskPruneAt = 0
+
+  private maybePruneDiskCache(dir: string): void {
+    const now = Date.now()
+    if (now - this.lastDiskPruneAt < DISK_PRUNE_INTERVAL_MS) return
+    this.lastDiskPruneAt = now
+    try {
+      const items: Array<{ id: string; size: number; mtimeMs: number }> = []
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name)
+        try {
+          const st = lstatSync(full)
+          if (st.isSymbolicLink() || !st.isFile()) continue
+          if (name.endsWith('.tmp') && now - st.mtimeMs > 5 * 60 * 1000) {
+            rmSync(full, { force: true })
+            continue
+          }
+          if (name.endsWith('.jpg')) {
+            const id = name.slice(0, -4)
+            let totalSize = st.size
+            try { totalSize += statSync(join(dir, `${id}.json`)).size } catch { /* ignore */ }
+            items.push({ id, size: totalSize, mtimeMs: st.mtimeMs })
+          }
+        } catch { /* ignore */ }
+      }
+      let totalBytes = items.reduce((sum, item) => sum + item.size, 0)
+      if (items.length <= MAX_DISK_CACHE_ENTRIES && totalBytes <= MAX_DISK_CACHE_BYTES) return
+      items.sort((a, b) => a.mtimeMs - b.mtimeMs)
+      let remaining = items.length
+      for (const item of items) {
+        if (remaining <= Math.floor(MAX_DISK_CACHE_ENTRIES * 0.8) && totalBytes <= Math.floor(MAX_DISK_CACHE_BYTES * 0.8)) break
+        try { rmSync(join(dir, `${item.id}.jpg`), { force: true }) } catch { /* ignore */ }
+        try { rmSync(join(dir, `${item.id}.json`), { force: true }) } catch { /* ignore */ }
+        remaining -= 1
+        totalBytes -= item.size
+      }
+    } catch { /* ignore */ }
   }
 
   private async captureArtifact(

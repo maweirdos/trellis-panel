@@ -562,12 +562,9 @@ export function WorkspaceCompanionShell({
                   onReferenceToAgent={handleCanvasReference}
                 />
               )}
-              {hasAgentTab && (
-                <div
-                  className={activeTab?.kind === 'agent' ? 'companion-chat-host' : 'hidden'}
-                  aria-hidden={activeTab?.kind !== 'agent' || undefined}
-                >
-                  <EmbeddedChat active={open && activeTab?.kind === 'agent'} embeddedCrux={embeddedCruxConfig} />
+              {open && hasAgentTab && activeTab?.kind === 'agent' && (
+                <div className="companion-chat-host">
+                  <EmbeddedChat active embeddedCrux={embeddedCruxConfig} />
                 </div>
               )}
             </div>

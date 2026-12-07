@@ -50,6 +50,13 @@ export class RuntimeRequestService<TTurn extends RuntimeRequestTurnRef = Runtime
     private readonly relations: ThreadRelations,
   ) {}
 
+  hasPendingNativeRequestMatching(predicate: (turn: TTurn) => boolean): boolean {
+    for (const entry of this.nativeRequests.values()) {
+      if (predicate(entry.turn)) return true
+    }
+    return false
+  }
+
   rememberSessionApproval(threadId: string, scopeKey?: string): void {
     const clean = scopeKey?.trim()
     if (!clean) return

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useState, type JSX } from 'react'
 import { ChevronDown, Plus, ShoppingBag, Trash2, Wrench, X } from 'lucide-react'
 import type { CruxSkill } from '@shared/crux'
@@ -16,7 +17,7 @@ type SkillScopeFilter = 'all' | 'in_use' | 'unused' | 'space'
  * 统一页头 + 共享 Tabs 筛选 + 行列表 + 右侧 SKILL.md 详情与编辑抽屉。
  */
 export function SkillsPage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, busy, run, setModule } = useCrux()
+  const { snapshot, currentSpaceId, busy, run, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, busy: s.busy, run: s.run, setModule: s.setModule })))
   const [scopeTab, setScopeTab] = useState<SkillScopeFilter>('all')
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<CruxSkill | 'new' | null>(null)
@@ -213,7 +214,7 @@ function SkillInspectorDrawer({
   onClose: () => void
   onDelete?: () => void
 }): JSX.Element {
-  const { snapshot, busy, run } = useCrux()
+  const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
   const [name, setName] = useState(skill?.name ?? '')
   const [description, setDescription] = useState(skill?.description ?? '')
   const [scope, setScope] = useState(skill ? (skill.spaceId ?? '') : '')

@@ -1,10 +1,5 @@
+import type { Node as ProseMirrorNode, Schema as ProseMirrorSchema } from '@tiptap/pm/model'
 import { z } from 'zod'
-import { getSchema } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import { MarkdownManager } from '@tiptap/markdown'
-import { Table, TableKit } from '@tiptap/extension-table'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
-import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
 import * as dto from '../../../shared/conversation-requirements'
 import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
 import { requirementDesignContextSchema } from '../../../shared/requirement-design-context'
@@ -35,12 +30,38 @@ export const requirementActionSourceSchema = z.object({
   conversationContext: z.object({ text: z.string().max(64_000), revision: z.string().min(1).max(256), contentHash: z.string().length(64) }).strict().optional()
 }).strict()
 export type RequirementActionSource = z.infer<typeof requirementActionSourceSchema>
-const selectionExtensions = [StarterKit.configure({ link: { openOnClick: false, autolink: false }, trailingNode: false }), TableKit.configure({ table: false }), Table, TaskList, TaskItem.configure({ nested: true })]
-const selectionMarkdown = new MarkdownManager({ extensions: selectionExtensions }), selectionSchema = getSchema(selectionExtensions)
+interface RichSelectionRuntime {
+  readonly markdown: { parse(input: string): Record<string, unknown> }
+  readonly schema: ProseMirrorSchema
+  readonly Fragment: typeof import('@tiptap/pm/model').Fragment
+  readonly Slice: typeof import('@tiptap/pm/model').Slice
+}
+let cachedRichSelection: RichSelectionRuntime | null = null
+/** 按需懒加载 6 个 TipTap/ProseMirror 依赖，避免主进程与守护进程冷启动多耗 ~85ms 与 ~7MB 堆内存。 */
+function getRichSelectionRuntime(): RichSelectionRuntime {
+  if (cachedRichSelection) return cachedRichSelection
+  /* eslint-disable @typescript-eslint/no-var-requires */
+  const { getSchema } = require('@tiptap/core') as typeof import('@tiptap/core')
+  const StarterKit = (require('@tiptap/starter-kit') as { default: typeof import('@tiptap/starter-kit').default }).default
+  const { MarkdownManager } = require('@tiptap/markdown') as typeof import('@tiptap/markdown')
+  const { Table, TableKit } = require('@tiptap/extension-table') as typeof import('@tiptap/extension-table')
+  const { TaskItem, TaskList } = require('@tiptap/extension-list') as typeof import('@tiptap/extension-list')
+  const { Fragment, Slice } = require('@tiptap/pm/model') as typeof import('@tiptap/pm/model')
+  /* eslint-enable @typescript-eslint/no-var-requires */
+  const selectionExtensions = [StarterKit.configure({ link: { openOnClick: false, autolink: false }, trailingNode: false }), TableKit.configure({ table: false }), Table, TaskList, TaskItem.configure({ nested: true })]
+  cachedRichSelection = {
+    markdown: new MarkdownManager({ extensions: selectionExtensions }),
+    schema: getSchema(selectionExtensions),
+    Fragment,
+    Slice
+  }
+  return cachedRichSelection
+}
 function richMarkdownRange(markdown: string, text: string, from: number, to: number): { from: number; to: number } {
   const position = markdown.indexOf(text)
   if (position < 0 || markdown.indexOf(text, position + 1) !== -1) throw new RequirementError('富文本选区在源码中不是唯一的，请切换源码模式重新选择', 'E_INVALID_ARG')
   try {
+    const { markdown: selectionMarkdown, schema: selectionSchema, Fragment, Slice } = getRichSelectionRuntime()
     const document = selectionSchema.nodeFromJSON(selectionMarkdown.parse(markdown))
     if (from >= to || to > document.content.size) throw new Error('选区超出文档')
     const start = document.resolve(from), end = document.resolve(to)

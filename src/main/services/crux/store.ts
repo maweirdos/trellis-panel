@@ -46,9 +46,9 @@ function storeFile(): string {
   return resolve(storeDir(), 'store.json')
 }
 
-export function loadSnapshot(): CruxSnapshot {
+export function peekSnapshot(): Readonly<CruxSnapshot> {
   const file = storeFile()
-  if (cache && cacheFile === file) return structuredClone(cache)
+  if (cache && cacheFile === file) return cache
   let snapshot: CruxSnapshot
   if (existsSync(file)) {
     try {
@@ -66,7 +66,11 @@ export function loadSnapshot(): CruxSnapshot {
   }
   cache = snapshot
   cacheFile = file
-  return structuredClone(snapshot)
+  return snapshot
+}
+
+export function loadSnapshot(): CruxSnapshot {
+  return structuredClone(peekSnapshot())
 }
 
 export function resetDemoSnapshot(): CruxSnapshot {
@@ -84,7 +88,7 @@ function persist(snapshot: CruxSnapshot): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   const file = storeFile()
   const tmp = `${file}.tmp`
-  writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf-8')
+  writeFileSync(tmp, JSON.stringify(snapshot), 'utf-8')
   renameSync(tmp, file)
 }
 
@@ -122,4 +126,4 @@ export function nowIso(): string {
   return new Date().toISOString()
 }
 
-configureCruxDomainStore({ loadSnapshot, mutate })
+configureCruxDomainStore({ loadSnapshot, peekSnapshot, mutate })

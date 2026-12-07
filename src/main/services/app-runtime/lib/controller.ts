@@ -842,7 +842,7 @@ export class ApplicationRuntime {
         }
         if (JSON.stringify(ports) !== JSON.stringify(entry.ports) || refreshedReadiness) { entry.ports = ports; this.emit(entry, 'state') }
       }).catch(() => { entry.lastError = '进程身份核验暂不可用'; this.emit(entry, 'state') }).finally(() => { observing = false })
-    }, 3000)
+    }, 5000)
     entry.monitor.unref()
     this.startReadiness(entry, runId)
   }
@@ -851,7 +851,7 @@ export class ApplicationRuntime {
     const runId = entry.run?.id
     if (!pid) return false
     try {
-      if (cacheObservation && (!this.observation || Date.now() - this.observation.at > 1000)) this.observation = { at: Date.now(), result: processSnapshot() }
+      if (cacheObservation && (!this.observation || Date.now() - this.observation.at > 2500)) this.observation = { at: Date.now(), result: processSnapshot() }
       const snapshot = await (cacheObservation && this.observation ? this.observation.result : processSnapshot(timeoutMs))
       if (entry.run?.id !== runId || cacheObservation && (entry.stopping || entry.processState !== 'running')) return false
       let canSeedRoot = entry.child !== undefined && !entry.rootExited && entry.child.exitCode === null && entry.child.signalCode === null

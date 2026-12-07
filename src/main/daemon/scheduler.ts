@@ -1,6 +1,6 @@
 import type { WorkspaceGrant } from '../../shared/daemon'
 import { DAEMON_LIMITS } from '../../shared/daemon'
-import type { IntegrationSource, IntegrationWorkInput } from '../../shared/integration-work'
+import type { IntegrationJob, IntegrationSource, IntegrationWorkInput } from '../../shared/integration-work'
 import type { IntegrationRegistry } from '../services/integrations/registry'
 import type { IntegrationAdmissionPort, IntegrationWorkPort } from '../services/integrations/work-ports'
 import type { ResolvedConnection } from '../services/integrations/types'
@@ -24,10 +24,25 @@ export class IntegrationScheduler {
   }
   async tick(): Promise<void> {
     if (this.closed || !this.admission) return
-    for (const original of this.repository.allJobs().filter((job) => job.state === 'queued')) {
-      if (this.repository.allJobs().some((job) => job.state === 'unknown' && (job.workspaceId === original.workspaceId || job.source.connectionId === original.source.connectionId && job.source.instanceId === original.source.instanceId))) continue
+    const allJobs = this.repository.peekJobs()
+    if (allJobs.length === 0) return
+    let unknownWorkspaces: Set<string> | undefined
+    let unknownConnections: Set<string> | undefined
+    const queued: IntegrationJob[] = []
+    for (const job of allJobs) {
+      if (job.state === 'unknown') {
+        (unknownWorkspaces ??= new Set()).add(job.workspaceId)
+        ;(unknownConnections ??= new Set()).add(`${job.source.connectionId}\0${job.source.instanceId}`)
+      } else if (job.state === 'queued') {
+        queued.push(job)
+      }
+    }
+    if (queued.length === 0) return
+    for (const rawJob of queued) {
+      if (unknownWorkspaces?.has(rawJob.workspaceId) || unknownConnections?.has(`${rawJob.source.connectionId}\0${rawJob.source.instanceId}`)) continue
       if (this.running.size >= DAEMON_LIMITS.providerConcurrency) return
-      if (this.running.has(original.id)) continue
+      if (this.running.has(rawJob.id)) continue
+      const original = structuredClone(rawJob)
       const workspace = this.repository.admission(original.id)
       if (!workspace || JSON.stringify(this.repository.grant(original.workspaceId)) !== JSON.stringify(workspace)) continue
       let work: IntegrationWorkPort | undefined

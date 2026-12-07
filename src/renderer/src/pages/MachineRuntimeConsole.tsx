@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Brain, Check, ChevronDown, ChevronRight, Coffee, Copy, Download, ExternalLink, Eye, EyeOff,
@@ -421,7 +422,7 @@ export function MachineRuntimeConsole({
     setDefaultSlot,
     setMachineVisibility,
     clearConflictNotice
-  } = useLocalExecutionSlot()
+  } = useLocalExecutionSlot(useShallow((s) => ({ defaultSlot: s.defaultSlot, machineVisibility: s.machineVisibility, allowedSpaceIds: s.allowedSpaceIds, conflictNotice: s.conflictNotice, setDefaultSlot: s.setDefaultSlot, setMachineVisibility: s.setMachineVisibility, clearConflictNotice: s.clearConflictNotice })))
 
   const isDarkTheme = useIsDarkTheme()
   const {
@@ -438,7 +439,7 @@ export function MachineRuntimeConsole({
     setKeepAwake,
     setEffortEmblemStyle,
     setEffortTrackTone
-  } = useCollaborationPlatform()
+  } = useCollaborationPlatform(useShallow((s) => ({ customRuntimes: s.customRuntimes, runtimeLaunchConfigs: s.runtimeLaunchConfigs, cleanupPolicy: s.cleanupPolicy, keepAwake: s.keepAwake, effortEmblemStyle: s.effortEmblemStyle, effortTrackTone: s.effortTrackTone, upsertCustomRuntime: s.upsertCustomRuntime, archiveCustomRuntime: s.archiveCustomRuntime, setRuntimeLaunchConfig: s.setRuntimeLaunchConfig, setCleanupPolicy: s.setCleanupPolicy, setKeepAwake: s.setKeepAwake, setEffortEmblemStyle: s.setEffortEmblemStyle, setEffortTrackTone: s.setEffortTrackTone })))
 
   const [agents, setAgents] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
   const [daemon, setDaemon] = useState<DaemonSummary | null>(null)

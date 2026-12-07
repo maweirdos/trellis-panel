@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { parse } from 'csv-parse/sync'
 import type { WorkspaceGrant } from '../../../../../shared/daemon'
 import type { IntegrationSource } from '../../../../../shared/integration-work'
 import { JIRA_LIMITS, jiraIssueSchema, type JiraIssueRecord, type JiraMapping, type JiraPreview, type JiraRequest } from '../../../../../shared/jira-integration'
@@ -45,6 +44,7 @@ export class JiraPreviews {
     for (const field of ['priority', 'status', 'assignee', 'labels', 'type'] as const) if (input.mapping.fields.includes(field) && !input.columns[field]) throw new JiraWorkspaceError('E_INVALID_ARG', `Mapped CSV field ${field} needs an explicit source column.`)
     if (Buffer.byteLength(input.csv, 'utf8') > JIRA_LIMITS.csvBytes) throw new JiraWorkspaceError('E_INVALID_ARG', 'CSV exceeds the native byte limit.')
     let rows: unknown
+    const { parse } = await import('csv-parse/sync')
     try { rows = parse(input.csv, { bom: true, columns: false, cast: false, skip_empty_lines: true, skip_records_with_error: false, relax_column_count: false, max_record_size: JIRA_LIMITS.recordBytes }) }
     catch { throw new JiraWorkspaceError('E_INVALID_ARG', 'CSV is malformed or contains an oversized record. No rows were skipped or imported.') }
     if (!Array.isArray(rows) || rows.length < 2 || rows.length > JIRA_LIMITS.previewItems + 1 || rows.some((row) => !Array.isArray(row) || row.some((cell) => typeof cell !== 'string'))) throw new JiraWorkspaceError('E_INVALID_ARG', 'CSV must contain a header and 1–500 text records.')

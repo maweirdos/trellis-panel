@@ -68,6 +68,18 @@ export interface TurnObservationCallbacks<TTurn extends IngestibleTurn> {
 export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn> {
   private readonly deltaCoalescer = new AssistantDeltaCoalescer()
   readonly commandOutputs = new CommandOutputHub()
+  /** 缓存正在流式输出的助手消息对象，消除每 50ms 从 SQLite SELECT + JSON.parse 整篇长回复的重复开销。 */
+  private readonly activeStreamMessages = new Map<string, { threadId: string; payload: Record<string, unknown> & { text: string } }>()
+  /** 思考流（reasoning）合并缓冲：把逐 token 到达的思考增量按 60ms 窗口批量落盘，避免每次 token 抢写锁和重算 run 预算。 */
+  private readonly reasoningPending = new Map<string, {
+    threadId: string
+    turn: TTurn
+    nativeTurnId: string
+    item: Extract<ConversationDriverWorkItem, { kind: 'reasoning' }>
+    callbacks: TurnObservationCallbacks<TTurn>
+    timer: ReturnType<typeof setTimeout>
+  }>()
+  private static readonly REASONING_FLUSH_MS = 60
 
   constructor(
     private readonly projections: ConversationProjectionStore,
@@ -79,14 +91,46 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     private readonly runtimeRequests: RuntimeRequestService<TTurn>,
   ) {}
 
+  private flushReasoningKey(key: string): void {
+    const entry = this.reasoningPending.get(key)
+    if (!entry) return
+    this.reasoningPending.delete(key)
+    clearTimeout(entry.timer)
+    if (entry.callbacks.isClosing() || !entry.callbacks.isCurrentActiveTurn(entry.turn)) return
+    try {
+      entry.callbacks.assertOwner()
+      this.applyWorkItem(entry.turn, entry.nativeTurnId, entry.item)
+    } catch {
+      // 忽略刷盘时会话关闭/权限变更竞争
+    }
+  }
+
+  private flushReasoningThread(threadId: string): void {
+    for (const [key, entry] of [...this.reasoningPending.entries()]) {
+      if (entry.threadId === threadId) this.flushReasoningKey(key)
+    }
+  }
+
+  private flushAllReasoning(): void {
+    for (const key of [...this.reasoningPending.keys()]) {
+      this.flushReasoningKey(key)
+    }
+  }
+
   flushThread(threadId: string): void {
     this.deltaCoalescer.flushThread(threadId)
     this.commandOutputs.flushThread(threadId)
+    this.flushReasoningThread(threadId)
+    for (const [msgId, cached] of this.activeStreamMessages) {
+      if (cached.threadId === threadId) this.activeStreamMessages.delete(msgId)
+    }
   }
 
   flushAll(): void {
     this.deltaCoalescer.flushAll()
     this.commandOutputs.flushAll()
+    this.flushAllReasoning()
+    this.activeStreamMessages.clear()
   }
 
   runEvidenceEvent(threadId: string, runId: string, evidence: ConversationRunEvidence, occurredAt: string): ConversationHostEvent {
@@ -202,6 +246,28 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
               // 忽略刷盘时会话已关闭或所有权变更的边界竞争
             }
           })
+        } else if (event.item.kind === 'reasoning') {
+          const rKey = `${row.thread_id}\0${runId}\0${event.item.nativeItemId}`
+          if (event.item.streaming) {
+            const existing = this.reasoningPending.get(rKey)
+            if (existing) {
+              existing.item = event.item
+            } else {
+              const timer = setTimeout(() => this.flushReasoningKey(rKey), ProviderEventIngestor.REASONING_FLUSH_MS)
+              timer.unref()
+              this.reasoningPending.set(rKey, {
+                threadId: row.thread_id,
+                turn,
+                nativeTurnId: event.turnId,
+                item: event.item,
+                callbacks,
+                timer,
+              })
+            }
+          } else {
+            this.flushReasoningKey(rKey)
+            this.applyWorkItem(turn, event.turnId, event.item)
+          }
         } else {
           this.applyWorkItem(turn, event.turnId, event.item)
         }
@@ -309,8 +375,24 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
   writeAssistantText(assertOwner: () => void, threadId: string, runId: string, itemId: string, text: string, final: boolean): void {
     assertOwner()
     const messageId = `msg_${createHash('sha256').update(JSON.stringify([runId, itemId])).digest('hex')}`
-    const existing = this.projections.readAssistantMessage(messageId)
     const now = new Date().toISOString()
+    const cached = this.activeStreamMessages.get(messageId)
+    if (cached) {
+      const projection = { ...cached.payload, text: final ? text : cached.payload.text + text, streaming: !final, updatedAt: now }
+      const base = { id: randomUUID(), threadId, runId, occurredAt: now }
+      this.eventSink.commit(
+        final
+          ? { events: [decodeEvent({ ...base, type: 'message.updated', payload: projection })] }
+          : { hostEvents: [{ ...base, type: 'crux.message-delta', payload: { messageId, text } }] },
+        () => {
+          this.projections.updateAssistantMessage(messageId, final, now, JSON.stringify(projection))
+        },
+      )
+      if (final) this.activeStreamMessages.delete(messageId)
+      else cached.payload = projection
+      return
+    }
+    const existing = this.projections.readAssistantMessage(messageId)
     if (!existing) {
       const projection = {
         createdBy: 'agent', creationSource: 'server', id: messageId, threadId, runId, nodeId: null, role: 'assistant',
@@ -323,10 +405,17 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
         this.projections.insertAssistantMessage(messageId, threadId, runId, final, now, JSON.stringify(projection))
         if (first) this.applyTurnEvidence(runId, evidence)
       })
+      if (!final) {
+        if (this.activeStreamMessages.size >= 64) {
+          const oldest = this.activeStreamMessages.keys().next().value
+          if (oldest !== undefined) this.activeStreamMessages.delete(oldest)
+        }
+        this.activeStreamMessages.set(messageId, { threadId, payload: projection })
+      }
       return
     }
     if (existing.streaming === 0) return
-    const payload = JSON.parse(existing.payload_json) as { text: string }
+    const payload = JSON.parse(existing.payload_json) as Record<string, unknown> & { text: string }
     const projection = { ...payload, text: final ? text : payload.text + text, streaming: !final, updatedAt: now }
     const base = { id: randomUUID(), threadId, runId, occurredAt: now }
     this.eventSink.commit(
@@ -337,6 +426,13 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
         this.projections.updateAssistantMessage(existing.message_id, final, now, JSON.stringify(projection))
       },
     )
+    if (!final) {
+      if (this.activeStreamMessages.size >= 64) {
+        const oldest = this.activeStreamMessages.keys().next().value
+        if (oldest !== undefined) this.activeStreamMessages.delete(oldest)
+      }
+      this.activeStreamMessages.set(messageId, { threadId, payload: projection })
+    }
   }
 
   applyWorkItem(turn: TTurn, nativeTurnId: string, item: ConversationDriverWorkItem): void {

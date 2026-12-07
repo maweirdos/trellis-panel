@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useRef, useState, type JSX } from 'react'
 import { ArrowUpRight, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { CruxView, CruxViewFilter } from '@shared/crux'
@@ -17,7 +18,7 @@ const GROUP_LABEL: Record<CruxView['groupBy'], string> = {
 }
 
 export function ViewsPage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, taskFilter, activeViewId, applySavedView, setModule, run, busy } = useCrux()
+  const { snapshot, currentSpaceId, taskFilter, activeViewId, applySavedView, setModule, run, busy } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, taskFilter: s.taskFilter, activeViewId: s.activeViewId, applySavedView: s.applySavedView, setModule: s.setModule, run: s.run, busy: s.busy })))
   const [creating, setCreating] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')

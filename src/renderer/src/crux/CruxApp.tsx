@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from './inbox-model'
 import { observeCollaborationWorkspace, useCrux } from './store'
@@ -8,40 +8,50 @@ import { useMy } from '../my/store'
 import { Button, Modal } from '../my/ui'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
-import { CruxCommandPalette } from './CruxCommandPalette'
-import { OverviewPage } from './pages/OverviewPage'
-import { TaskWorkspace } from './TaskWorkspace'
-import { InboxPage } from './pages/InboxPage'
-import { TriagePage } from './pages/TriagePage'
-import { AnalyticsPage } from './pages/AnalyticsPage'
-import { MarketplacePage } from './pages/MarketplacePage'
-import { ProjectsPage } from './pages/ProjectsPage'
-import { IterationsPage } from './pages/IterationsPage'
-import { MembersPage, type WebInvitationCapability } from './pages/MembersPage'
-import { SpacesPage } from './pages/SpacesPage'
-import { RuntimesPage } from './pages/RuntimesPage'
-import { AgentsPage } from './pages/AgentsPage'
-import { SkillsPage } from './pages/SkillsPage'
-import { CrewsPage } from './pages/CrewsPage'
-import { AutomationsPage } from './pages/AutomationsPage'
-import { AgentDirectoryPage } from './pages/AgentDirectoryPage'
-import { CruxChatPage } from './pages/CruxChatPage'
-import { ViewsPage } from './pages/ViewsPage'
-import { ConfigurationPage } from './pages/ConfigurationPage'
-import { EmbeddedTaskPost, NewTaskModal } from './pages/TaskDetailDrawer'
-import { WorkspaceCompanionShell } from './companion/WorkspaceCompanionShell'
-import { SpaceSetupWizard } from './account/SpaceSetupWizard'
-import { SpaceKnowledgeHub } from '../knowledge/SpaceKnowledgeHub'
+import type { WebInvitationCapability } from './pages/MembersPage'
 import './collaboration.css'
-import { ConnectionPanel } from './ConnectionPanel'
+
+const CruxCommandPalette = lazy(() => import('./CruxCommandPalette').then((m) => ({ default: m.CruxCommandPalette })))
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })))
+const TaskWorkspace = lazy(() => import('./TaskWorkspace').then((m) => ({ default: m.TaskWorkspace })))
+const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })))
+const TriagePage = lazy(() => import('./pages/TriagePage').then((m) => ({ default: m.TriagePage })))
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })))
+const MarketplacePage = lazy(() => import('./pages/MarketplacePage').then((m) => ({ default: m.MarketplacePage })))
+const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })))
+const IterationsPage = lazy(() => import('./pages/IterationsPage').then((m) => ({ default: m.IterationsPage })))
+const MembersPage = lazy(() => import('./pages/MembersPage').then((m) => ({ default: m.MembersPage })))
+const SpacesPage = lazy(() => import('./pages/SpacesPage').then((m) => ({ default: m.SpacesPage })))
+const RuntimesPage = lazy(() => import('./pages/RuntimesPage').then((m) => ({ default: m.RuntimesPage })))
+const AgentsPage = lazy(() => import('./pages/AgentsPage').then((m) => ({ default: m.AgentsPage })))
+const SkillsPage = lazy(() => import('./pages/SkillsPage').then((m) => ({ default: m.SkillsPage })))
+const AutomationsPage = lazy(() => import('./pages/AutomationsPage').then((m) => ({ default: m.AutomationsPage })))
+const AgentDirectoryPage = lazy(() => import('./pages/AgentDirectoryPage').then((m) => ({ default: m.AgentDirectoryPage })))
+const CruxChatPage = lazy(() => import('./pages/CruxChatPage').then((m) => ({ default: m.CruxChatPage })))
+const ViewsPage = lazy(() => import('./pages/ViewsPage').then((m) => ({ default: m.ViewsPage })))
+const ConfigurationPage = lazy(() => import('./pages/ConfigurationPage').then((m) => ({ default: m.ConfigurationPage })))
+const EmbeddedTaskPost = lazy(() => import('./pages/TaskDetailDrawer').then((m) => ({ default: m.EmbeddedTaskPost })))
+const NewTaskModal = lazy(() => import('./pages/TaskDetailDrawer').then((m) => ({ default: m.NewTaskModal })))
+const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then((m) => ({ default: m.WorkspaceCompanionShell })))
+const SpaceSetupWizard = lazy(() => import('./account/SpaceSetupWizard').then((m) => ({ default: m.SpaceSetupWizard })))
+const SpaceKnowledgeHub = lazy(() => import('../knowledge/SpaceKnowledgeHub').then((m) => ({ default: m.SpaceKnowledgeHub })))
+const ConnectionPanel = lazy(() => import('./ConnectionPanel').then((m) => ({ default: m.ConnectionPanel })))
 
 /** Both personal and team task surfaces follow the same collaboration source. */
-export function useCollaborationWorkspace(): number {
+export function useCollaborationWorkspace(active = true): number {
   const bootstrap = useCrux((state) => state.bootstrap)
   const [now, setNow] = useState(Date.now)
   useEffect(() => { void bootstrap() }, [bootstrap])
   useEffect(observeCollaborationWorkspace, [])
-  useEffect(() => { const timer = window.setInterval(() => { setNow(Date.now()); void bootstrap() }, 30_000); return () => window.clearInterval(timer) }, [bootstrap])
+  useEffect(() => {
+    if (!active) return
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      setNow(Date.now())
+      void bootstrap()
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [active, bootstrap])
   return now
 }
 
@@ -51,12 +61,25 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   webSpaceAction?: ReactNode
   automationsOnly?: boolean
 } = {}): JSX.Element {
-  const { bootstrap, snapshot, loadError, module, currentSpaceId, openTaskId, createTaskOpen, createTaskContext, setCreateTaskOpen, setCurrentSpace, setModule, workspaceContext } = useCrux()
+  const bootstrap = useCrux((state) => state.bootstrap)
+  const snapshot = useCrux((state) => state.snapshot)
+  const loadError = useCrux((state) => state.loadError)
+  const module = useCrux((state) => state.module)
+  const currentSpaceId = useCrux((state) => state.currentSpaceId)
+  const openTaskId = useCrux((state) => state.openTaskId)
+  const createTaskOpen = useCrux((state) => state.createTaskOpen)
+  const createTaskContext = useCrux((state) => state.createTaskContext)
+  const setCreateTaskOpen = useCrux((state) => state.setCreateTaskOpen)
+  const setCurrentSpace = useCrux((state) => state.setCurrentSpace)
+  const setModule = useCrux((state) => state.setModule)
+  const workspaceContext = useCrux((state) => state.workspaceContext)
+  const activeRoute = useApp((state) => state.page)
   const collapsed = useMy((s) => s.sidebarCollapsed)
   const sidebarStyle = useSidebarWidthStyle()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [orgDialogOpen, setOrgDialogOpen] = useState(false)
-  const now = useCollaborationWorkspace()
+  const isVisible = host === 'web' || activeRoute === 'crux' || activeRoute === 'automations'
+  const now = useCollaborationWorkspace(isVisible)
   const space = snapshot?.spaces.find((entry) => entry.id === currentSpaceId)
   const enabledModules = resolveSpaceModules(space)
 
@@ -74,7 +97,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     if (disabled) setModule('tasks')
   }, [space, module, enabledModules, setModule])
 
-  if (loadError) return <div className="grid h-full place-items-center p-6"><div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary"><p>{loadError}</p><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>{host === 'desktop' && <ConnectionPanel />}</div></div>
+  if (loadError) return <div className="grid h-full place-items-center p-6"><div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary"><p>{loadError}</p><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>{host === 'desktop' && <Suspense fallback={null}><ConnectionPanel /></Suspense>}</div></div>
   if (!snapshot) return <div role="status" className="grid h-full place-items-center text-my-xs text-my-tertiary">{automationsOnly ? '正在加载自动化…' : '正在加载团队协作…'}</div>
   const inboxSummary = computeCrossSpaceInboxSummary(snapshot, currentSpaceId, now)
   const unread = inboxSummary.totalUnread
@@ -85,7 +108,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     }
     const readOnly = workspaceContext.state !== 'local' && (workspaceContext.state !== 'connected' || !workspaceContext.canManage)
     return <fieldset key={`${workspaceContext.key}:${actorId}:${space.id}:${readOnly}`} className="min-w-0 border-0 p-0" disabled={readOnly} aria-label={`${space.name}的自动化`}>
-      <AutomationsPage />
+      <Suspense fallback={null}><AutomationsPage /></Suspense>
     </fieldset>
   }
 
@@ -110,8 +133,10 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             </header>
           )}
           <WorkspaceNavigation key={workspaceContext.key} unread={unread} unreadBySpace={inboxSummary.bySpace} />
-          {host === 'desktop' && (
-            <ConnectionPanel hideTrigger open={orgDialogOpen} onOpenChange={setOrgDialogOpen} />
+          {host === 'desktop' && orgDialogOpen && (
+            <Suspense fallback={null}>
+              <ConnectionPanel hideTrigger open={orgDialogOpen} onOpenChange={setOrgDialogOpen} />
+            </Suspense>
           )}
         </aside>
       </ContextRegion>
@@ -124,71 +149,85 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
       >
         <div className="collab-main-content relative" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
           <div className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col">
-            {module === 'overview' && <OverviewPage />}
-            {module === 'chat' && <CruxChatPage />}
-            {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
-            {module === 'all-agents' && <AgentDirectoryPage />}
-            {module === 'marketplace' && <MarketplacePage />}
-            {module === 'runtimes' && <RuntimesPage />}
-            {module === 'analytics' && <AnalyticsPage />}
-            {module === 'views' && <ViewsPage />}
-            {module === 'tasks' && <TaskWorkspace scope="space" />}
-            {module === 'board' && <TaskWorkspace scope="space" layout="board" />}
-            {module === 'inbox' && <InboxPage />}
-            {module === 'triage' && <TriagePage />}
-            {module === 'projects' && <ProjectsPage />}
-            {module === 'iterations' && (
-              <IterationsPage
-                renderTasks={(tasks, iteration) => (
-                  <TaskWorkspace scope="space" iterationId={iteration.id} taskIds={tasks.map((task) => task.id)} />
-                )}
-              />
-            )}
-            {module === 'members' && <MembersPage webInvitation={webInvitation} />}
-            {module === 'spaces' && <SpacesPage />}
-            {(module === 'agents' || module === 'crews') && <AgentsPage />}
-            {module === 'skills' && <SkillsPage />}
-            {module === 'automations' && <AutomationsPage />}
-            {module === 'task-types' && <ConfigurationPage kind="types" />}
-            {module === 'task-statuses' && <ConfigurationPage kind="statuses" />}
-            {module === 'task-labels' && <ConfigurationPage kind="labels" />}
-            {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
-          </div>
-          {!['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module) && (
-            <WorkspaceCompanionShell
-              open={Boolean(separateTask)}
-              ownerKey={separateTask ? `${workspaceContext.key}:${separateTask.id}:${separateTask.createdAt}` : null}
-              primaryLabel={separateTask?.id ?? '任务'}
-              onClose={() => useCrux.getState().openTask(null)}
-              renderPrimary={(companion) => separateTask ? (
-                <EmbeddedTaskPost
-                  taskId={separateTask.id}
-                  companion={companion}
-                  onClose={() => useCrux.getState().openTask(null)}
+            <Suspense fallback={<div role="status" className="grid h-full place-items-center text-my-xs text-my-tertiary">正在加载视图…</div>}>
+              {module === 'overview' && <OverviewPage />}
+              {module === 'chat' && <CruxChatPage />}
+              {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
+              {module === 'all-agents' && <AgentDirectoryPage />}
+              {module === 'marketplace' && <MarketplacePage />}
+              {module === 'runtimes' && <RuntimesPage />}
+              {module === 'analytics' && <AnalyticsPage />}
+              {module === 'views' && <ViewsPage />}
+              {module === 'tasks' && <TaskWorkspace scope="space" />}
+              {module === 'board' && <TaskWorkspace scope="space" layout="board" />}
+              {module === 'inbox' && <InboxPage />}
+              {module === 'triage' && <TriagePage />}
+              {module === 'projects' && <ProjectsPage />}
+              {module === 'iterations' && (
+                <IterationsPage
+                  renderTasks={(tasks, iteration) => (
+                    <TaskWorkspace scope="space" iterationId={iteration.id} taskIds={tasks.map((task) => task.id)} />
+                  )}
                 />
-              ) : null}
-            />
+              )}
+              {module === 'members' && <MembersPage webInvitation={webInvitation} />}
+              {module === 'spaces' && <SpacesPage />}
+              {(module === 'agents' || module === 'crews') && <AgentsPage />}
+              {module === 'skills' && <SkillsPage />}
+              {module === 'automations' && <AutomationsPage />}
+              {module === 'task-types' && <ConfigurationPage kind="types" />}
+              {module === 'task-statuses' && <ConfigurationPage kind="statuses" />}
+              {module === 'task-labels' && <ConfigurationPage kind="labels" />}
+              {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
+            </Suspense>
+          </div>
+          {!['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module) && separateTask && (
+            <Suspense fallback={null}>
+              <WorkspaceCompanionShell
+                open={Boolean(separateTask)}
+                ownerKey={separateTask ? `${workspaceContext.key}:${separateTask.id}:${separateTask.createdAt}` : null}
+                primaryLabel={separateTask?.id ?? '任务'}
+                onClose={() => useCrux.getState().openTask(null)}
+                renderPrimary={(companion) => separateTask ? (
+                  <EmbeddedTaskPost
+                    taskId={separateTask.id}
+                    companion={companion}
+                    onClose={() => useCrux.getState().openTask(null)}
+                  />
+                ) : null}
+              />
+            </Suspense>
           )}
         </div>
-        <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
-        <CruxCommandPalette
-          open={paletteOpen}
-          onClose={() => setPaletteOpen(false)}
-          onOpenOrgSwitcher={host === 'desktop' ? () => setOrgDialogOpen(true) : undefined}
-        />
+        {createTaskOpen && (
+          <Suspense fallback={null}>
+            <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
+          </Suspense>
+        )}
+        {paletteOpen && (
+          <Suspense fallback={null}>
+            <CruxCommandPalette
+              open={paletteOpen}
+              onClose={() => setPaletteOpen(false)}
+              onOpenOrgSwitcher={host === 'desktop' ? () => setOrgDialogOpen(true) : undefined}
+            />
+          </Suspense>
+        )}
       </fieldset>
 
       <Modal open={needsSpaceInit} placement="center" onClose={() => {}} width={760} ariaLabel="初始化默认空间">
         {needsSpaceInit && space && (
-          <SpaceSetupWizard
-            mode="initialize"
-            space={space}
-            organizationName={workspaceContext.projectName}
-            onComplete={(targetSpaceId) => {
-              setCurrentSpace(targetSpaceId)
-              setModule('tasks')
-            }}
-          />
+          <Suspense fallback={null}>
+            <SpaceSetupWizard
+              mode="initialize"
+              space={space}
+              organizationName={workspaceContext.projectName}
+              onComplete={(targetSpaceId) => {
+                setCurrentSpace(targetSpaceId)
+                setModule('tasks')
+              }}
+            />
+          </Suspense>
         )}
       </Modal>
     </div>

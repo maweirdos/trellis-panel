@@ -37,14 +37,17 @@ export class DingTalkRepository {
   private readonly path: string
   private cached: { stamp: string; state: DingState } | undefined
   constructor(directory: string, private readonly protection: DingTalkProtectionPort, private readonly assertOwner: () => void) { this.path = join(directory, 'dingtalk-workspace-v1.protected.json') }
-  read(): DingState {
+  private readRaw(): DingState | null {
     this.assertOwner()
-    if (!existsSync(this.path)) return { version: 1, apps: [], accounts: [], assistants: [], notifications: [], inbox: [], previews: [], deliveries: [], authorizations: [] }
+    if (!existsSync(this.path)) {
+      this.cached = undefined
+      return null
+    }
     try {
       const entry = lstatSync(this.path)
       if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('Invalid protected record')
       const stamp = `${entry.dev}:${entry.ino}:${entry.size}:${entry.mtimeMs}:${entry.ctimeMs}`
-      if (this.cached?.stamp === stamp) return structuredClone(this.cached.state)
+      if (this.cached?.stamp === stamp) return this.cached.state
       const envelope = z.object({ version: z.literal(1), ciphertext: z.string().max(32 * 1024 * 1024) }).strict().parse(JSON.parse(readBounded(this.path, 32 * 1024 * 1024)))
       const clear = this.protection.reveal(envelope.ciphertext)
       if (Buffer.byteLength(clear) > 16 * 1024 * 1024) throw new Error('capacity')
@@ -52,14 +55,18 @@ export class DingTalkRepository {
       const after = lstatSync(this.path)
       if (`${after.dev}:${after.ino}:${after.size}:${after.mtimeMs}:${after.ctimeMs}` !== stamp) throw new Error('Protected record changed during read')
       this.cached = { stamp, state }
-      return structuredClone(state)
+      return state
     } catch { throw new IntegrationError('钉钉受保护状态不可读、损坏或版本不兼容；原文件已保留，请检查系统凭据访问', 'io') }
   }
-  /** No timer/SDK/key work when DingTalk has never been configured. */
+  read(): DingState {
+    const raw = this.readRaw()
+    if (!raw) return { version: 1, apps: [], accounts: [], assistants: [], notifications: [], inbox: [], previews: [], deliveries: [], authorizations: [] }
+    return structuredClone(raw)
+  }
+  /** No timer/SDK/key work when DingTalk has never been configured. Avoids cloning up to 16MB state every second. */
   hasBackgroundWork(): boolean {
-    this.assertOwner()
-    if (!existsSync(this.path)) return false
-    const state = this.read()
+    const state = this.readRaw()
+    if (!state) return false
     return state.assistants.some(item => item.enabled)
       || state.inbox.some(item => ['received', 'processing'].includes(item.state) || item.reply === 'dispatching' || Boolean(item.execution && ['pending', 'admitted', 'unknown'].includes(item.execution.state)))
       || state.deliveries.some(item => ['prepared', 'dispatching'].includes(item.state))

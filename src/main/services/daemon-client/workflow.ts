@@ -21,4 +21,4 @@ export async function getWorkflowApplication(root: string): Promise<Access> {
 }
 export const workflowDesktopTemplates = (root: string): Promise<Array<{ id: string; name: string; description: string }>> => runtimeCall(root, 'runtime.workflow.templates', {})
 export const isManagedWorkflowOrigin = (root: string, sessionId: string, generation?: string, associationOnly = false): Promise<boolean> => runtimeCall(root, 'runtime.workflow.isManagedOrigin', { sessionId, generation, associationOnly })
-export { isWorkflowAdmissionClosed } from '../workflow-desktop'
+export { isWorkflowAdmissionClosed } from '../workflow-admission-flag'

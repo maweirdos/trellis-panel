@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useApp, type Page } from '../../store'
 import { useMy } from '../store'
 import { getPageNavigation, navigationScopeLabel, type ToolView } from '../navigation'
@@ -15,7 +16,7 @@ const TOOLS: ReadonlyArray<{ id: ToolView; label: string; page: Page }> = [
 /** Page identity belongs here; project identity belongs only to the window header. */
 export function PageFrame({ page, children }: { page: Page; children: ReactNode }): JSX.Element {
   const setPage = useApp((state) => state.setPage)
-  const { teamView, toolView, setToolView } = useMy()
+  const { teamView, toolView, setToolView } = useMy(useShallow((s) => ({ teamView: s.teamView, toolView: s.toolView, setToolView: s.setToolView })))
   const navigation = getPageNavigation(page)
   const variant = PAGE_LAYOUTS[page]
   const tools = ['devtools', 'architecture', 'studio'].includes(page)

@@ -1,5 +1,19 @@
 import type { AppSlice, ObservationSlice, ObservationScopeKey, ObservationScopeState } from '../types'
-import type { ObservationCursor, ObservationItem, ObservationStatusResult } from '../../../../shared/observability/store'
+import type { ObservationHealth } from '../../../../shared/observability/store'
+
+function sameObservationHealth(a: ObservationHealth, b: ObservationHealth): boolean {
+  if (a === b) return true
+  return (
+    a.state === b.state
+    && a.pauseReason === b.pauseReason
+    && a.dbVersion === b.dbVersion
+    && a.storeEpoch === b.storeEpoch
+    && a.logicalCount === b.logicalCount
+    && a.logicalPayloadBytes === b.logicalPayloadBytes
+    && a.physicalBytes === b.physicalBytes
+    && a.controlState === b.controlState
+  )
+}
 
 /**
  * 观测切片（S0 G3 第二片，design §5.1/§5.2）：
@@ -47,10 +61,15 @@ export const observationSlice: AppSlice<ObservationSlice> = (set) => ({
     })
   },
 
-  observationEventsIngest: (key, items, cursor) => {
+  observationEventsIngest: (key, items, cursor, health?: ObservationHealth) => {
     set((s) => {
       const cur = s.observationScopes[key]
-      if (cur === undefined) return s
+      const nextStatus = health && s.observationStatus !== null && !sameObservationHealth(s.observationStatus.health, health)
+        ? { ...s.observationStatus, health }
+        : s.observationStatus
+      if (cur === undefined) {
+        return nextStatus === s.observationStatus ? s : { observationStatus: nextStatus }
+      }
       // eventId 去重（订阅推送与回补查询可能重叠；同 ID 取更大 seq 的载荷）
       const merged = new Map(cur.events.map((ev) => [ev.eventId, ev]))
       for (const item of items) {
@@ -58,16 +77,27 @@ export const observationSlice: AppSlice<ObservationSlice> = (set) => ({
         if (existing === undefined || item.seq > existing.seq) merged.set(item.eventId, item)
       }
       const events = [...merged.values()].sort((a, b) => a.seq - b.seq).slice(-OBSERVATION_SCOPE_MAX_EVENTS)
-      return { observationScopes: { ...s.observationScopes, [key]: { ...cur, events, cursor, status: 'live', error: null } } }
+      return {
+        observationScopes: { ...s.observationScopes, [key]: { ...cur, events, cursor, status: 'live', error: null } },
+        ...(nextStatus !== s.observationStatus ? { observationStatus: nextStatus } : {})
+      }
     })
   },
 
-  observationScopeReset: (key, atMs) => {
+  observationScopeReset: (key, atMs, health?: ObservationHealth) => {
     set((s) => {
       const cur = s.observationScopes[key]
-      if (cur === undefined) return s
+      const nextStatus = health && s.observationStatus !== null && !sameObservationHealth(s.observationStatus.health, health)
+        ? { ...s.observationStatus, health }
+        : s.observationStatus
+      if (cur === undefined) {
+        return nextStatus === s.observationStatus ? s : { observationStatus: nextStatus }
+      }
       // epoch 更换（清理/重建）：旧事件全部作废，等待 hook 全量重拉
-      return { observationScopes: { ...s.observationScopes, [key]: { ...cur, events: [], cursor: null, status: 'connecting', lastResetAtMs: atMs } } }
+      return {
+        observationScopes: { ...s.observationScopes, [key]: { ...cur, events: [], cursor: null, status: 'connecting', lastResetAtMs: atMs } },
+        ...(nextStatus !== s.observationStatus ? { observationStatus: nextStatus } : {})
+      }
     })
   },
 
@@ -81,7 +111,18 @@ export const observationSlice: AppSlice<ObservationSlice> = (set) => ({
   },
 
   observationSetStatus: (status) => {
-    set((s) => (s.observationStatus === status ? s : { observationStatus: status }))
+    set((s) => {
+      if (s.observationStatus === status) return s
+      if (
+        s.observationStatus !== null
+        && status !== null
+        && s.observationStatus.binding === status.binding
+        && sameObservationHealth(s.observationStatus.health, status.health)
+      ) {
+        return s
+      }
+      return { observationStatus: status }
+    })
   },
 
   /** 项目切换/关闭：全部 scope 缓冲与健康状态丢弃（主进程同步取消订阅）。 */

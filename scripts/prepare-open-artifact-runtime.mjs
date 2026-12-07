@@ -178,6 +178,56 @@ function injectEditorLocalizationOverlay(root, outputDir, locale) {
   }
 }
 
+function hashFileSha256(filePath) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex')
+}
+
+/**
+ * 上游 @open-artifact/cli 同时在 vendor/type-server/sheets.wasm 与
+ * vendor/type-server/editors/sheets/assets/open_artifact_sheets_bg-*.wasm 放置了两份完全相同的 7.81 MiB WASM。
+ * 校验 SHA-256 完全一致后删除顶层冗余副本，并同步配置 cli.mjs 回退路径与 scripts/open-artifact.mjs 默认环境变量。
+ */
+function deduplicateSheetsWasm(outputDir) {
+  const typeServerDir = join(outputDir, 'vendor', 'type-server')
+  const topWasm = join(typeServerDir, 'sheets.wasm')
+  const sheetsAssetsDir = join(typeServerDir, 'editors', 'sheets', 'assets')
+  if (!existsSync(topWasm) || !existsSync(sheetsAssetsDir)) return null
+  const editorWasmName = readdirSync(sheetsAssetsDir).find(
+    (name) => /^open_artifact_sheets_bg-[A-Za-z0-9_-]+\.wasm$/.test(name) || name === 'open_artifact_sheets_bg.wasm'
+  )
+  if (!editorWasmName) return null
+  const editorWasmPath = join(sheetsAssetsDir, editorWasmName)
+  if (hashFileSha256(topWasm) !== hashFileSha256(editorWasmPath)) return null
+
+  const relFromOutput = `vendor/type-server/editors/sheets/assets/${editorWasmName}`
+  const relFromTypeServer = `./editors/sheets/assets/${editorWasmName}`
+
+  const cliPath = join(typeServerDir, 'cli.mjs')
+  if (existsSync(cliPath)) {
+    const cliSource = readFileSync(cliPath, 'utf8')
+    const targetNeedle = 'const beside = fileURLToPath(new URL("./sheets.wasm", import.meta.url));'
+    if (!cliSource.includes(targetNeedle)) return null
+    const patchedCli = cliSource.replace(
+      targetNeedle,
+      `const beside = fileURLToPath(new URL("${relFromTypeServer}", import.meta.url));`
+    )
+    writeFileSync(cliPath, patchedCli, 'utf8')
+  }
+
+  const entryScriptPath = join(outputDir, 'scripts', 'open-artifact.mjs')
+  if (existsSync(entryScriptPath)) {
+    const entrySource = readFileSync(entryScriptPath, 'utf8')
+    const anchor = "folder('OPEN_ARTIFACT_HARNESS_PROFILES', join(vendor, 'harnesses'));"
+    if (entrySource.includes(anchor) && !entrySource.includes('OPEN_ARTIFACT_SHEETS_WASM')) {
+      const inject = `${anchor}\n  if (!env.OPEN_ARTIFACT_SHEETS_WASM) { const dedupWasm = join(vendor, 'type-server', 'editors', 'sheets', 'assets', ${JSON.stringify(editorWasmName)}); if (existsSync(dedupWasm)) env.OPEN_ARTIFACT_SHEETS_WASM = dedupWasm; }`
+      writeFileSync(entryScriptPath, entrySource.replace(anchor, inject), 'utf8')
+    }
+  }
+
+  rmSync(topWasm, { force: true })
+  return relFromOutput
+}
+
 export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(import.meta.url)), '..')) {
   const customSourceEnv = process.env['CRUX_OPEN_ARTIFACT_SOURCE_DIR']?.trim()
   const isCustomFork = Boolean(customSourceEnv)
@@ -245,10 +295,13 @@ export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(
     }
   }
 
+  const sheetsWasmRelativePath = deduplicateSheetsWasm(output)
+
   const runtimeFingerprint = createHash('sha256')
     .update(`${manifest.name}@${manifest.version}`)
     .update(`:${isCustomFork ? 'custom-fork' : 'upstream-npm'}`)
     .update(`:${effectiveMode}:${requestedLocale}:${overlayResult.fingerprint}`)
+    .update(`:${sheetsWasmRelativePath ?? 'bundled'}`)
     .digest('hex')
     .slice(0, 16)
 
@@ -259,6 +312,7 @@ export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(
     version: manifest.version,
     entry: 'scripts/open-artifact.mjs',
     daemonEntry: 'vendor/open-artifact.mjs',
+    ...(sheetsWasmRelativePath ? { sheetsWasmRelativePath } : {}),
     localization: {
       mode: effectiveMode,
       locale: requestedLocale,

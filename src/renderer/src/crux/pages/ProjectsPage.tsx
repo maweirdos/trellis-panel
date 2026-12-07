@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useRef, useState, type JSX } from 'react'
 import { FolderKanban, MoreHorizontal, Pencil, Archive, CheckCircle2, Plus, RotateCcw } from 'lucide-react'
 import type { CruxProject } from '@shared/crux'
@@ -11,7 +12,7 @@ import { NewTaskModal } from './TaskDetailDrawer'
 type ProjectTab = CruxProject['status']
 
 export function ProjectsPage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, setTaskFilter, setModule, openTask, run, busy } = useCrux()
+  const { snapshot, currentSpaceId, setTaskFilter, setModule, openTask, run, busy } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, setTaskFilter: s.setTaskFilter, setModule: s.setModule, openTask: s.openTask, run: s.run, busy: s.busy })))
   const [tab, setTab] = useState<ProjectTab>('active')
   const [keyword, setKeyword] = useState('')
   const [editorOpen, setEditorOpen] = useState(false)

@@ -10,7 +10,6 @@ import { IpcErrorCode } from '../../../shared/ipc-errors'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
 import { saveSelectedFile } from '../private-conversations/files'
 import { zipSync, strToU8 } from 'fflate'
-import { buildDesignPrototype } from '../../../shared/design-prototype'
 import { writeRevision } from '../private-conversations/requirement-files'
 import { DesignStorage, defaultFrames, makeSnapshot } from './storage'
 import { assertGenerationCurrent, assertPageHtml, generationEvents, readGeneration } from './source'
@@ -87,16 +86,16 @@ export class DesignWorkspace {
     this.summaryIndexFlushTimer = setTimeout(() => {
       this.summaryIndexFlushTimer = null
       if (this.closing) return
+      const root = this.storage.root()
+      const filePath = join(root, SUMMARY_INDEX_FILE)
+      const tmpPath = join(root, `${SUMMARY_INDEX_FILE}.${process.pid}.${Date.now()}.tmp`)
       try {
-        const root = this.storage.root()
-        const filePath = join(root, SUMMARY_INDEX_FILE)
-        const tmpPath = join(root, `${SUMMARY_INDEX_FILE}.${process.pid}.${Date.now()}.tmp`)
         const entries: Record<string, CachedDesignSummary> = {}
         for (const [id, entry] of this.summaryCache.entries()) entries[id] = entry
         writeFileSync(tmpPath, JSON.stringify({ version: SUMMARY_INDEX_VERSION, entries }), 'utf8')
         renameSync(tmpPath, filePath)
       } catch {
-        try { rmSync(join(this.storage.root(), `${SUMMARY_INDEX_FILE}.${process.pid}.tmp`), { force: true }) } catch { /* ignore */ }
+        try { rmSync(tmpPath, { force: true }) } catch { /* ignore */ }
       }
     }, 400)
     this.summaryIndexFlushTimer.unref?.()
@@ -394,7 +393,7 @@ export class DesignWorkspace {
         const payload = object(event.payload), rawOutput = object(payload.rawOutput), details = object(rawOutput.details)
         const possiblePlaceholder = object(details.designOutput).documentId === DESIGN_PLACEHOLDER_DOCUMENT_ID || details.placeholderIdentity === true
         if (wasRejected && !possiblePlaceholder) continue
-        const generated = readGeneration(owner, event)
+        const generated = await readGeneration(owner, event)
         if (!generated) continue
         const legacyPlaceholder = generated.source.output.documentId === DESIGN_PLACEHOLDER_DOCUMENT_ID && generated.baseRevision === DESIGN_PLACEHOLDER_BASE_REVISION
         if (wasRejected && !legacyPlaceholder && !generated.placeholderIdentity) continue
@@ -596,7 +595,7 @@ export class DesignWorkspace {
       if (original) return this.view(loaded.record, original)
       if (loaded.record.currentRevision !== input.expectedRevision) throw new DesignWorkspaceError('设计已被修改，请刷新后再保存')
       const previous = this.storage.snapshot(input.documentId, loaded.record.currentRevision), pages = input.pages ?? previous.pages
-      assertSelfContained(pages)
+      await assertSelfContained(pages)
       const snapshot = makeSnapshot(previous.title, pages, input.frames ?? defaultFrames(pages, previous.frames))
       this.rememberSnapshot(loaded.record, snapshot, 'save', loaded.current)
       return this.finishCommand(loaded, input.commandId, commandDigest)
@@ -617,7 +616,7 @@ export class DesignWorkspace {
       if (action === 'adopt') {
         if (candidate.baseRevision !== loaded.record.currentRevision) throw new DesignWorkspaceError('候选基于旧稿，请重新生成；未覆盖当前设计')
         const snapshot = this.storage.snapshot(input.documentId, candidate.revision)
-        assertSelfContained(snapshot.pages)
+        await assertSelfContained(snapshot.pages)
         this.rememberSnapshot(loaded.record, snapshot, 'adopt', loaded.current)
       }
       loaded.record.candidates = loaded.record.candidates.filter(item => item.id !== input.candidateId)
@@ -812,7 +811,8 @@ export class DesignWorkspace {
     const input = dto.designExportSchema.parse(raw), managed = this.managed(input.documentId, current)
     const snapshot = this.storage.snapshot(input.documentId, managed.record.currentRevision)
     if (input.expectedRevision && input.expectedRevision !== snapshot.revision) throw new DesignWorkspaceError('设计已变化，请重新选择要导出的修订')
-    assertSelfContained(snapshot.pages)
+    await assertSelfContained(snapshot.pages)
+    const { buildDesignPrototype } = await import('../../../shared/design-prototype')
     const prototype = buildDesignPrototype({ id: managed.record.id, title: snapshot.title, revision: snapshot.revision, pages: snapshot.pages })
     let bytes: Buffer
     if (input.format === 'prototype') bytes = Buffer.from(prototype)
@@ -846,8 +846,8 @@ export class DesignWorkspace {
 
 function sourceMessage(error: unknown): string { return (error instanceof Error ? error.message : '原设计来源当前不可用；已保存的设计仍可阅读').slice(0, 2000) }
 
-function assertSelfContained(pages: readonly dto.DesignPage[]): void {
-  for (const page of pages) assertPageHtml(page.html)
+async function assertSelfContained(pages: readonly dto.DesignPage[]): Promise<void> {
+  for (const page of pages) await assertPageHtml(page.html)
 }
 
 function recoverableSourceError(error: unknown): boolean {

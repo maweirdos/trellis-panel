@@ -33,6 +33,7 @@ export function inboxDir(): string {
 }
 
 export function startInbox(handlers: BridgeHandlers): void {
+  stopInbox()
   const dir = inboxDir()
   try {
     mkdirSync(dir, { recursive: true })
@@ -198,10 +199,31 @@ export function installHostEventSink(sink: (channel: string, payload: unknown) =
   hostEventSink = sink
   return () => { if (hostEventSink === sink) hostEventSink = undefined }
 }
+const AUXILIARY_SKIP_CHANNELS = new Set([
+  'snapshot:updated',
+  'acp:output',
+  'acp:state',
+  'workflow:output',
+  'workflow:done',
+  'observation:events',
+  'material:updated',
+  'crux:workspace-changed'
+])
+
+function shouldSkipWindowBroadcast(w: BrowserWindow, channel: string): boolean {
+  const url = w.webContents.getURL()
+  if (!url || url === 'about:blank' || url.startsWith('data:')) return true
+  if (!AUXILIARY_SKIP_CHANNELS.has(channel)) return false
+  // 隐藏或非对话辅助窗（速记、文档小窗、生命周期弹窗）不需要接收高频流式与全量项目快照
+  if (url.includes('mode=quicktodo') || url.includes('mode=daemon-')) return true
+  if (url.includes('mode=doc') && channel !== 'snapshot:updated' && channel !== 'document:changed') return true
+  return false
+}
+
 export function broadcastToWindows(channel: string, payload: unknown): void {
   try { hostEventSink?.(channel, payload) }
   catch { process.emitWarning('Host observation delivery failed; native execution remains owned.', { code: 'TRELLIS_HOST_OBSERVER' }) }
   for (const w of BrowserWindow.getAllWindows()) {
-    if (!w.isDestroyed()) w.webContents.send(channel, payload)
+    if (!w.isDestroyed() && !shouldSkipWindowBroadcast(w, channel)) w.webContents.send(channel, payload)
   }
 }

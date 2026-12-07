@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/types'
 import type {
   ObservationCursor,
+  ObservationHealth,
   ObservationItem,
   ObservationStatusResult
 } from '../../../shared/observability/store'
@@ -224,8 +225,8 @@ export interface ObservationSlice {
   /** 未绑定/组件停读（中性态，非错误）。 */
   observationScopeClosed: (key: ObservationScopeKey) => void
   observationScopeError: (key: ObservationScopeKey, error: string) => void
-  observationEventsIngest: (key: ObservationScopeKey, items: ObservationItem[], cursor: ObservationCursor) => void
-  observationScopeReset: (key: ObservationScopeKey, atMs: number) => void
+  observationEventsIngest: (key: ObservationScopeKey, items: ObservationItem[], cursor: ObservationCursor, health?: ObservationHealth) => void
+  observationScopeReset: (key: ObservationScopeKey, atMs: number, health?: ObservationHealth) => void
   observationRemoveScope: (key: ObservationScopeKey) => void
   observationSetStatus: (status: ObservationStatusResult | null) => void
   /** 项目切换/关闭：清空全部 scope 缓冲与健康状态。 */

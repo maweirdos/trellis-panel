@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { LegendList, type LegendListRef } from '@legendapp/list/react'
 import { flushSync } from 'react-dom'
 import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleMinus, Info, ListChecks, LoaderCircle, RotateCw } from 'lucide-react'
@@ -228,7 +228,7 @@ function citationRowIndex(rows: readonly ConversationTimelineRow[], messageId: s
   return rows.findIndex(row => matches(row) || (row.kind === 'work-fold' && row.entries.some(matches)))
 }
 
-export function ConversationTimeline({
+export const ConversationTimeline = memo(function ConversationTimeline({
   threadId,
   rows,
   working,
@@ -407,7 +407,12 @@ export function ConversationTimeline({
       observer.disconnect()
       if (frame !== undefined) cancelAnimationFrame(frame)
     }
-  }, [scrollElement, rows, measureGutter, scheduleMinimapRefresh])
+  }, [scrollElement, measureGutter, scheduleMinimapRefresh])
+
+  useEffect(() => {
+    if (!scrollElement || restoring.current) return
+    scheduleMinimapRefresh()
+  }, [scrollElement, rows.length, scheduleMinimapRefresh])
 
   useLayoutEffect(() => {
     const remembered = loadReadingPosition(threadId)
@@ -582,26 +587,29 @@ export function ConversationTimeline({
 
   useEffect(() => {
     if (!scrollElement) return
-    let frame: number | undefined
-    const save = (retry: boolean): void => {
-      frame = undefined
+    let saveTimer: number | undefined
+    const flushPosition = (): void => {
+      saveTimer = undefined
       if (restoring.current) return
       const distance = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight
       const position = visibleAnchor(scrollElement)
       if (position) saveReadingPosition(threadId, { ...position, atEnd: distance < FOLLOW_THRESHOLD_PX })
-      else if (retry) frame = requestAnimationFrame(() => save(false))
     }
     const onScroll = (): void => {
       if (restoring.current) return
       const distance = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight
       setFollow(distance < FOLLOW_THRESHOLD_PX)
       scheduleMinimapRefresh()
-      if (frame === undefined) frame = requestAnimationFrame(() => save(true))
+      if (saveTimer !== undefined) window.clearTimeout(saveTimer)
+      saveTimer = window.setTimeout(flushPosition, 250)
     }
     scrollElement.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       scrollElement.removeEventListener('scroll', onScroll)
-      if (frame !== undefined) cancelAnimationFrame(frame)
+      if (saveTimer !== undefined) {
+        window.clearTimeout(saveTimer)
+        flushPosition()
+      }
     }
   }, [threadId, scrollElement, scheduleMinimapRefresh])
 
@@ -745,7 +753,7 @@ export function ConversationTimeline({
       />
     </div>
   )
-}
+})
 
 function NestedWorkBatch({ entries }: { readonly entries: readonly ConversationTimelineWorkEntry[] }): JSX.Element {
   const [open, setOpen] = useState(false)

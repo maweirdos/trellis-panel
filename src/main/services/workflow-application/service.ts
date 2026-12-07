@@ -1173,6 +1173,8 @@ export class WorkflowApplicationService {
     await Promise.all([...this.live.values()].map((run) => run.promise))
     if ([...this.live.values()].some((run) => !terminal.has(run.run.state))) throw new WorkflowApplicationError('OUTCOME_UNKNOWN', 'Controller finalization or concurrent execution still requires reconciliation')
     this.closed = true
+    this.live.clear()
+    this.authorizations.clear()
     this.previews.clear()
     this.revisionPreviews.clear()
     if (!this.options.control) await this.control.close()

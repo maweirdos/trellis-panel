@@ -13,25 +13,24 @@ import { Toasts } from './components/Toasts'
 import { DialogHost } from './components/Dialogs'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { getReading } from './utils/reading'
-import { QuickTodoView } from './components/QuickTodoView'
-import { ArtifactViewer } from './components/ArtifactViewer'
-import { IntakeModal } from './components/IntakeModal'
 import { attachDocumentChangedSource } from './reader/document-session-hub'
 import { dispatchEscKey } from './utils/esc-layer'
 import { MyApp } from './my/layout/MyApp'
-import { DocWindowApp } from './my/pages/DocWindow'
 import { BrandMotion } from './my/BrandMotion'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
-import { DaemonSettingsDialog } from './daemon/DaemonSettingsDialog'
 import { Modal } from './my/ui'
 import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
+const QuickTodoView = lazy(() => import('./components/QuickTodoView').then((module) => ({ default: module.QuickTodoView })))
+const ArtifactViewer = lazy(() => import('./components/ArtifactViewer').then((module) => ({ default: module.ArtifactViewer })))
+const IntakeModal = lazy(() => import('./components/IntakeModal').then((module) => ({ default: module.IntakeModal })))
+const DocWindowApp = lazy(() => import('./my/pages/DocWindow').then((module) => ({ default: module.DocWindowApp })))
+const DaemonSettingsDialog = lazy(() => import('./daemon/DaemonSettingsDialog').then((module) => ({ default: module.DaemonSettingsDialog })))
 
 async function preloadStartupConversation(): Promise<void> {
   const workRoot = import('./pages/Chat').then(m => m.preloadWorkConversationRoot()).catch(() => undefined)
   const workbench = import('./conversation-workbench/ConversationWorkbench').catch(() => undefined)
-  void import('./pages/AcpConsole').catch(() => undefined)
   await Promise.all([workRoot, workbench])
 }
 
@@ -157,8 +156,8 @@ function MainApp(): JSX.Element {
       <Suspense fallback={<PageLoading />}>
         <MyApp />
       </Suspense>
-      {snapshot && viewerTabs.length > 0 && <ArtifactViewer projectName={snapshot.meta.name} />}
-      {snapshot && <IntakeModal />}
+      {snapshot && viewerTabs.length > 0 && <Suspense fallback={null}><ArtifactViewer projectName={snapshot.meta.name} /></Suspense>}
+      {snapshot && <Suspense fallback={null}><IntakeModal /></Suspense>}
     </div>
   )
 }
@@ -323,13 +322,13 @@ function AppWindow(): JSX.Element {
   if (bootstrapFailure) throw bootstrapFailure.error
 
   if (docMode) {
-    return <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root flex h-full w-full flex-col bg-my-canvas text-my-md text-my-primary"><DocWindowApp /></div>
+    return <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root flex h-full w-full flex-col bg-my-canvas text-my-md text-my-primary"><Suspense fallback={<PageLoading />}><DocWindowApp /></Suspense></div>
   }
 
   if (quickTodoMode) {
     return (
       <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root h-full w-full overflow-hidden bg-transparent p-0">
-        <QuickTodoView />
+        <Suspense fallback={null}><QuickTodoView /></Suspense>
       </div>
     )
   }
@@ -370,7 +369,7 @@ function AppWindow(): JSX.Element {
         {hasProject && <ApplicationDock />}
         <Toasts />
         <DialogHost />
-        <DaemonSettingsDialog />
+        <Suspense fallback={null}><DaemonSettingsDialog /></Suspense>
         <Modal open={onboardingOpen} fullScreen ariaLabel="首次设置" onClose={() => undefined}>
           <Suspense fallback={<PageLoading />}><OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} /></Suspense>
         </Modal>

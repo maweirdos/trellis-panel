@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { SearchInput } from '../../my/ui'
 import { PriorityIcon, StateGroupIcon } from '../../my/icons'
 import type { CruxPriority, CruxStatusCategory } from '@shared/crux'
@@ -20,7 +21,7 @@ export function TaskFilters({
   value: CruxTaskFilterState
   onChange: (patch: Partial<CruxTaskFilterState>) => void
 }): JSX.Element | null {
-  const { snapshot, currentSpaceId } = useCrux()
+  const { snapshot, currentSpaceId } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId })))
   if (!snapshot) return null
 
   const statuses = snapshot.taskStatuses

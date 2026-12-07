@@ -1,6 +1,6 @@
 /** Desktop composition only; durable decisions and execution belong to the application. */
 import { createHash } from 'node:crypto'
-import { assertRuntimeExecutionHost } from './runtime-host'
+import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
 import { realpath, lstat } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,8 +31,8 @@ const asset = (assetId: string, value: unknown): VersionedAssetRef => {
   const digest = hash(value)
   return { assetId, version: digest, digest }
 }
+import { isWorkflowAdmissionClosed, setWorkflowAdmissionClosed } from './workflow-admission-flag'
 const services = new Map<string, Promise<WorkflowApplicationService>>()
-let admissionClosed = false
 export const TRELLIS_MANAGED_FLOW = 'trellis-managed-v1'
 
 const stages = [
@@ -105,9 +105,9 @@ export async function getWorkflowApplication(root: string): Promise<WorkflowAppl
   const key = process.platform === 'win32' ? canonical.toLowerCase() : canonical
   const existing = services.get(key)
   if (existing) return existing
-  if (admissionClosed) throw new WorkflowApplicationError('STORE_DEGRADED', '应用正在退出，暂不接纳新的工作流')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowApplicationError('STORE_DEGRADED', '应用正在退出，暂不接纳新的工作流')
   const pending = WorkflowApplicationService.create({
-    projectRoot: canonical, acp: createFacadeWorkflowAcpPort({ isCurrent: () => !admissionClosed }),
+    projectRoot: canonical, acp: createFacadeWorkflowAcpPort({ isCurrent: () => !isWorkflowAdmissionClosed() }),
     checkRequirementPredecessor: async (predecessor, run) => { await checkRequirementPredecessor(canonical, predecessor, run) },
     resolveDefinition: async ({ flowId, origin, taskDir }) => {
       const { executor, assertCurrent, assertExecutionCurrent } = await verifiedExecutor(canonical, origin)
@@ -146,8 +146,7 @@ export async function getWorkflowApplication(root: string): Promise<WorkflowAppl
   return pending
 }
 
-export function setWorkflowAdmissionClosed(closed: boolean): void { admissionClosed = closed }
-export function isWorkflowAdmissionClosed(): boolean { return admissionClosed }
+export { setWorkflowAdmissionClosed, isWorkflowAdmissionClosed }
 
 async function existingApplication(root: string): Promise<WorkflowApplicationService | null> {
   const canonical = await realpath(root)
@@ -203,7 +202,7 @@ function ownedNativeBusy(session: OwnedAcpSessionFacts): boolean {
 }
 /** Platform preparation queries retained owners without creating a legacy store. */
 export async function assertNativePreparationAvailable(root: string): Promise<void> {
-  if (admissionClosed) throw new WorkflowAdmissionError('Native execution admission is closed.')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('Native execution admission is closed.')
   const identity = resolveWorkcopy(root)
   await assertRetainedWorkflowAvailable(root, [...services.keys()])
   for (const session of listOwnedAcpSessionFacts()) {
@@ -212,7 +211,7 @@ export async function assertNativePreparationAvailable(root: string): Promise<vo
     const actual = resolveWorkcopy(session.cwd ?? session.projectRoot)
     if (sameWorkcopy(identity, actual)) throw new WorkflowAdmissionError('Original native execution still occupies this physical workspace.')
   }
-  if (admissionClosed) throw new WorkflowAdmissionError('Native execution admission closed during preparation.')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('Native execution admission closed during preparation.')
 }
 function nativeBusy(sessionId: string, generation?: string): boolean {
   try {
@@ -291,13 +290,13 @@ async function committedStart(root: string, input: WorkflowStartInput): Promise<
 }
 /** Ordinary IPC only. The private managed driver uses its admitted control owner. */
 export async function withOrdinaryWorkflowAdmission<T extends { ok: boolean }>(root: string, sessionId: string, generation: string | undefined, action: (isCurrent: () => boolean) => Promise<T>): Promise<T> {
-  if (admissionClosed) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的原生指令')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的原生指令')
   const result = listAcpSessions(root, 100)
   const session = result.ok ? result.sessions.find((entry) => entry.sessionId === sessionId) : undefined
   if (!session || (generation && session.connectionGeneration !== generation)) throw new WorkflowAdmissionError('会话或连接已改变，请重新核对发送目标')
   const workspace = executionWorkspaceRoot(root, session.cwd)
   await assertNoManagedOwner(root, workspace)
-  if (admissionClosed) throw new WorkflowAdmissionError('应用正在退出，原生指令尚未接纳')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('应用正在退出，原生指令尚未接纳')
   const owner = session.connectionGeneration ? { sessionId, connectionGeneration: session.connectionGeneration } : undefined
   const admission = claimWorkspaceAdmission(workspace, 'ordinary', undefined, { projectRoot: root, owner })
   const occupied = (): boolean => nativeBusy(sessionId, owner?.connectionGeneration)
@@ -307,7 +306,7 @@ export async function withOrdinaryWorkflowAdmission<T extends { ok: boolean }>(r
     // The first async result may precede a competing managed commit. Read again
     // under the synchronous admission token before entering any native preflight.
     await assertNoManagedOwner(root, workspace)
-    const value = await action(() => !admissionClosed && admission.isCurrent())
+    const value = await action(() => !isWorkflowAdmissionClosed() && admission.isCurrent())
     if (value.ok || occupied()) { admission.retainNative(occupied, recover); retained = true }
     return value
   } finally {
@@ -321,7 +320,7 @@ export async function withOrdinaryWorkflowAdmission<T extends { ok: boolean }>(r
  * The private managed driver calls its facade port directly under its owner.
  */
 export async function withOrdinaryConnectionAdmission<T extends { ok: boolean }>(root: string, target: { sessionId?: string; profileId?: string }, action: () => Promise<T>): Promise<T> {
-  if (admissionClosed) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的原生连接')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的原生连接')
   let cwd: string | undefined
   if (target.sessionId) {
     const result = await getAcpHistorySession(root, target.sessionId)
@@ -336,7 +335,7 @@ export async function withOrdinaryConnectionAdmission<T extends { ok: boolean }>
   }
   const workspace = executionWorkspaceRoot(root, cwd)
   await assertNoManagedOwner(root, workspace)
-  if (admissionClosed) throw new WorkflowAdmissionError('应用正在退出，原生连接尚未接纳')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('应用正在退出，原生连接尚未接纳')
   let owner: NativeAdmissionOwner | undefined
   let recovery: NativeAdmissionOwner | undefined
   if (target.sessionId) {
@@ -384,7 +383,7 @@ export async function withOrdinaryConnectionAdmission<T extends { ok: boolean }>
       const profile = profiles.ok ? profiles.profiles.find((entry) => entry.id === target.profileId) : undefined
       if (!profile || !samePhysicalWorkspace(executionWorkspaceRoot(root, profile.cwd), workspace)) throw new WorkflowAdmissionError('原生配置工作目录已改变，请重新接纳连接')
     }
-    if (admissionClosed || !admission.isCurrent()) throw new WorkflowAdmissionError('原生连接接纳已失效')
+    if (isWorkflowAdmissionClosed() || !admission.isCurrent()) throw new WorkflowAdmissionError('原生连接接纳已失效')
     // Native connection calls can await startup/drain. Let quit reach shutdownAcp
     // instead of waiting for a connection that only shutdown can settle. The
     // token remains fenced while pending; facade shuttingDown checks prevent
@@ -408,7 +407,7 @@ export async function withOrdinaryConnectionAdmission<T extends { ok: boolean }>
   }
 }
 export async function withManagedWorkflowAdmission<T>(root: string, action: () => Promise<T>, duplicate?: WorkflowStartInput): Promise<T> {
-  if (admissionClosed) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的工作流')
+  if (isWorkflowAdmissionClosed()) throw new WorkflowAdmissionError('应用正在退出，暂不接纳新的工作流')
   // The only production caller is the application's idempotent start method.
   // Reading a committed receipt cannot dispatch again and need not drain a turn.
   if (duplicate && await committedStart(root, duplicate)) return action()
@@ -493,3 +492,9 @@ export async function shutdownWorkflowApplications(): Promise<void> {
   for (const pending of services.values()) await (await pending).close()
   services.clear()
 }
+
+registerLegacyRuntimeDrainer('workflow', {
+  closeAdmission: () => setWorkflowAdmissionClosed(true),
+  drain: shutdownWorkflowApplications,
+  hasRemaining: hasWorkflowApplications
+})

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { Activity, BookOpen, ChevronRight, CircleHelp, CircleUser, FileText, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Users, Workflow, Wrench, X } from 'lucide-react'
@@ -151,7 +152,7 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
   const page = layoutPage
   const setPage = useApp((state) => state.setPage)
   const personalTaskSource = useApp((state) => state.personalTaskSource)
-  const { data, workItemsView: view, setWorkItemsView: setView, setWorkItemsTab: setTab, favorites, toggleFavorite, openIssue, savedViews, applyView, removeView, teamView, setTeamView } = useMy()
+  const { data, workItemsView: view, setWorkItemsView: setView, setWorkItemsTab: setTab, favorites, toggleFavorite, openIssue, savedViews, applyView, removeView, teamView, setTeamView } = useMy(useShallow((s) => ({ data: s.data, workItemsView: s.workItemsView, setWorkItemsView: s.setWorkItemsView, setWorkItemsTab: s.setWorkItemsTab, favorites: s.favorites, toggleFavorite: s.toggleFavorite, openIssue: s.openIssue, savedViews: s.savedViews, applyView: s.applyView, removeView: s.removeView, teamView: s.teamView, setTeamView: s.setTeamView })))
   const domain = activeModule(page)
   const [moreOpen, setMoreOpen] = useState(false)
   const [viewsOpen, setViewsOpen] = useState(true)

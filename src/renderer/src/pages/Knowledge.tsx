@@ -104,10 +104,6 @@ export function KnowledgePage({ navigation }: { navigation: JSX.Element }): JSX.
   const pickAndOpen = useApp((state) => state.pickAndOpen)
   const openError = useApp((state) => state.openError)
   const knowledgeView = useMy((state) => state.knowledgeView)
-  const [personalMounted, setPersonalMounted] = useState(() => knowledgeView === 'personal')
-  useEffect(() => {
-    if (knowledgeView === 'personal') setPersonalMounted(true)
-  }, [knowledgeView])
   if (hasProject && (knowledgeView === 'company' || knowledgeView === 'project')) {
     return <KnowledgePageContent navigation={navigation} />
   }
@@ -119,8 +115,8 @@ export function KnowledgePage({ navigation }: { navigation: JSX.Element }): JSX.
       {navigation}
     </div></ContextRegion>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">
-      {personalMounted && (
-        <div className={showingPersonal ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'} aria-hidden={!showingPersonal}>
+      {showingPersonal && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Suspense fallback={<PageLoading />}><CreationWorkspace scope="personal" /></Suspense>
         </div>
       )}

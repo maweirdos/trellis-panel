@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { IntegrationConnection } from '../../../shared/integrations'
 import { readIntegrationState } from './repository'
-import { authorizeTeamGitlabConnection, resolveConnection, saveTeamGitlabConnection } from './service'
 import { GitlabIdentityMismatchError, normalizedGitlabIdentity, verifyGitlabConnectionIdentity } from './providers/gitlab-authorization'
 import type { TeamGitlabBinding, VerifiedGitlabIdentity } from './types'
 import { teamGitlabOwnerSchema as ownerSchema, teamGitlabStatusSchema as statusSchema } from '../../../shared/integration-native'
@@ -121,6 +120,7 @@ export async function connectTeamGitlabThroughOwner(raw: VerifiedGitlabIdentity,
 async function connect(identity: VerifiedGitlabIdentity, binding: TeamGitlabBinding, signal: AbortSignal, assertCurrent: () => Promise<void>, retry: boolean, rememberRevision: (revision: number) => void): Promise<TeamGitlabConnectionStatus> {
   let connectionId: string | null = null
   try {
+    const { authorizeTeamGitlabConnection, resolveConnection, saveTeamGitlabConnection } = await import('./service')
     await assertCurrent()
     const state = readIntegrationState()
     const owned = state.connections.find((c) => c.teamGitlab?.ownerKey === binding.ownerKey)

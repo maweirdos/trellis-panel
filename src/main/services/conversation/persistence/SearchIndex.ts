@@ -30,12 +30,27 @@ function createExcerpt(source: string, query: string, maxLength = 96): string {
   return `${prefix}${clean.slice(lead, tail)}${suffix}`
 }
 
+function needsSubstringFallback(query: string): boolean {
+  // SQLite unicode61 对纯 ASCII 字母数字词元已有完整倒排索引；
+  // 仅当包含非 ASCII（如 CJK 连续中文子串）或非词元标点（如路径/斜杠/符号）时才需子串互补。
+  return /[^\x00-\x7f]|[^a-zA-Z0-9\s]/.test(query)
+}
+
 /**
  * 会话全文检索索引（基于 SQLite FTS5，并对 CJK 连续中文子串自动互补匹配）。
  * 严格遵循 owner_id / space_id / project_id 与 deleted_at / archived_at 隔离过滤。
  */
 export class ConversationSearchIndex {
   private readonly ftsAvailable: boolean
+  private stmtDeleteByMsg: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtInsertFts: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtCountByThread: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtUpdateTitle: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtInsertTitle: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtDeleteByThread: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtSearchFts: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtSearchBody: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtSearchTitle: ReturnType<DatabaseSync['prepare']> | undefined
 
   constructor(private readonly database: DatabaseSync) {
     this.ftsAvailable = Boolean(
@@ -75,10 +90,12 @@ export class ConversationSearchIndex {
   }): void {
     if (!this.ftsAvailable) return
     try {
-      this.database.prepare('DELETE FROM conversation_v2_message_fts WHERE message_id = ?').run(input.messageId)
-      this.database.prepare(
+      this.stmtDeleteByMsg ??= this.database.prepare('DELETE FROM conversation_v2_message_fts WHERE message_id = ?')
+      this.stmtInsertFts ??= this.database.prepare(
         'INSERT INTO conversation_v2_message_fts (thread_id, message_id, role, title, body) VALUES (?, ?, ?, ?, ?)',
-      ).run(input.threadId, input.messageId, input.role, normalizeIndexText(input.title), normalizeIndexText(input.body))
+      )
+      this.stmtDeleteByMsg.run(input.messageId)
+      this.stmtInsertFts.run(input.threadId, input.messageId, input.role, normalizeIndexText(input.title), normalizeIndexText(input.body))
     } catch {
       // 索引写入失败不得阻断核心主链路消息持久化
     }
@@ -88,14 +105,16 @@ export class ConversationSearchIndex {
     if (!this.ftsAvailable) return
     try {
       const normalized = normalizeIndexText(title)
-      const count = (this.database.prepare('SELECT COUNT(*) AS count FROM conversation_v2_message_fts WHERE thread_id = ?')
-        .get(threadId) as { count: number }).count
+      this.stmtCountByThread ??= this.database.prepare('SELECT COUNT(*) AS count FROM conversation_v2_message_fts WHERE thread_id = ?')
+      const count = (this.stmtCountByThread.get(threadId) as { count: number }).count
       if (count > 0) {
-        this.database.prepare('UPDATE conversation_v2_message_fts SET title = ? WHERE thread_id = ?').run(normalized, threadId)
+        this.stmtUpdateTitle ??= this.database.prepare('UPDATE conversation_v2_message_fts SET title = ? WHERE thread_id = ?')
+        this.stmtUpdateTitle.run(normalized, threadId)
       } else {
-        this.database.prepare(
+        this.stmtInsertTitle ??= this.database.prepare(
           "INSERT INTO conversation_v2_message_fts (thread_id, message_id, role, title, body) VALUES (?, ?, 'system', ?, '')",
-        ).run(threadId, `title:${threadId}`, normalized)
+        )
+        this.stmtInsertTitle.run(threadId, `title:${threadId}`, normalized)
       }
     } catch {
       // 忽略索引标题同步异常
@@ -115,7 +134,8 @@ export class ConversationSearchIndex {
   removeThread(threadId: string): void {
     if (!this.ftsAvailable) return
     try {
-      this.database.prepare('DELETE FROM conversation_v2_message_fts WHERE thread_id = ?').run(threadId)
+      this.stmtDeleteByThread ??= this.database.prepare('DELETE FROM conversation_v2_message_fts WHERE thread_id = ?')
+      this.stmtDeleteByThread.run(threadId)
     } catch {
       // 忽略清理异常
     }
@@ -146,11 +166,12 @@ export class ConversationSearchIndex {
       }
     }
 
+    let ftsSucceeded = false
     if (this.ftsAvailable) {
       const ftsQuery = buildFtsMatchQuery(query)
       if (ftsQuery) {
         try {
-          const ftsRows = this.database.prepare(`
+          this.stmtSearchFts ??= this.database.prepare(`
             SELECT f.thread_id, t.title AS thread_title, f.message_id, f.role, r.ordinal AS run_ordinal,
               f.body, t.updated_at
             FROM conversation_v2_message_fts f
@@ -162,7 +183,8 @@ export class ConversationSearchIndex {
               AND t.deleted_at IS NULL AND (t.archived_at IS NOT NULL) = ?
             ORDER BY bm25(conversation_v2_message_fts), t.updated_at DESC
             LIMIT ?
-          `).all(ftsQuery, input.ownerId, input.spaceId, input.projectId, archivedFlag, limit * 3) as Array<{
+          `)
+          const ftsRows = this.stmtSearchFts.all(ftsQuery, input.ownerId, input.spaceId, input.projectId, archivedFlag, limit * 3) as Array<{
             thread_id: string
             thread_title: string
             message_id: string
@@ -171,6 +193,7 @@ export class ConversationSearchIndex {
             body: string
             updated_at: string
           }>
+          ftsSucceeded = true
           for (const row of ftsRows) {
             const bodyHasQuery = row.body.toLowerCase().includes(query.toLowerCase()) || Boolean(row.body.trim())
             const isTitlePlaceholder = row.message_id.startsWith('title:')
@@ -192,9 +215,10 @@ export class ConversationSearchIndex {
       }
     }
 
-    // 对 CJK 中文连续短语及未满配额结果补充精确子串扫描（SQLite unicode61 不会按字分词）
-    if (byThread.size < limit) {
-      const bodyRows = this.database.prepare(`
+    // 仅在 FTS 不可用/查询失败，或包含 CJK/符号等 unicode61 无法完整切分的子串时才回退全表扫描；
+    // 纯 ASCII 词元在 FTS5 正常执行时不再因为命中 < limit 退化扫描全部历史消息 JSON。
+    if (byThread.size < limit && (!ftsSucceeded || needsSubstringFallback(query))) {
+      this.stmtSearchBody ??= this.database.prepare(`
         SELECT m.thread_id, t.title AS thread_title, m.message_id, m.role, r.ordinal AS run_ordinal,
           CAST(json_extract(m.payload_json, '$.text') AS TEXT) AS body, t.updated_at
         FROM conversation_v2_projection_messages m
@@ -206,7 +230,8 @@ export class ConversationSearchIndex {
           AND instr(lower(CAST(json_extract(m.payload_json, '$.text') AS TEXT)), lower(?)) > 0
         ORDER BY t.updated_at DESC, m.created_at DESC
         LIMIT ?
-      `).all(input.ownerId, input.spaceId, input.projectId, archivedFlag, query, limit * 2) as Array<{
+      `)
+      const bodyRows = this.stmtSearchBody.all(input.ownerId, input.spaceId, input.projectId, archivedFlag, query, limit * 2) as Array<{
         thread_id: string
         thread_title: string
         message_id: string
@@ -230,7 +255,7 @@ export class ConversationSearchIndex {
     }
 
     if (byThread.size < limit) {
-      const titleRows = this.database.prepare(`
+      this.stmtSearchTitle ??= this.database.prepare(`
         SELECT thread_id, title, updated_at
         FROM conversation_v2_projection_threads
         WHERE owner_id = ? AND space_id = ? AND project_id = ?
@@ -238,7 +263,8 @@ export class ConversationSearchIndex {
           AND instr(lower(title), lower(?)) > 0
         ORDER BY updated_at DESC
         LIMIT ?
-      `).all(input.ownerId, input.spaceId, input.projectId, archivedFlag, query, limit) as Array<{
+      `)
+      const titleRows = this.stmtSearchTitle.all(input.ownerId, input.spaceId, input.projectId, archivedFlag, query, limit) as Array<{
         thread_id: string
         title: string
         updated_at: string

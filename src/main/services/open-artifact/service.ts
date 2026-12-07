@@ -176,6 +176,8 @@ interface EnabledThreadRecord {
 }
 
 const VIEW_CACHE_TTL_MS = 15_000
+const OPEN_ARTIFACT_IDLE_TTL_MS = 10 * 60_000
+const OPEN_ARTIFACT_IDLE_CHECK_MS = 120_000
 
 export class OpenArtifactService {
   private readonly events = new EventEmitter()
@@ -191,6 +193,8 @@ export class OpenArtifactService {
   private harness?: Harness
   private harnessInit?: Promise<Harness>
   private managedChild?: ChildProcess
+  private lastActivityAt = Date.now()
+  private idleCheckTimer?: ReturnType<typeof setInterval>
   private state: OpenArtifactStatus['state'] = 'idle'
   private lastError: string | null = null
   private nodePath: string | null = null
@@ -372,8 +376,28 @@ export class OpenArtifactService {
     return this.kitModule
   }
 
+  private touchActivity(): void {
+    this.lastActivityAt = Date.now()
+    if (!this.idleCheckTimer && !this.disposed) {
+      this.idleCheckTimer = setInterval(() => {
+        if (this.disposed || !this.harness || this.harnessInit || this.enabledThreads.size > 0) return
+        if (Date.now() - this.lastActivityAt < OPEN_ARTIFACT_IDLE_TTL_MS) return
+        void this.stop().catch(() => {})
+      }, OPEN_ARTIFACT_IDLE_CHECK_MS)
+      this.idleCheckTimer.unref()
+    }
+  }
+
+  private clearIdleCheckTimer(): void {
+    if (this.idleCheckTimer) {
+      clearInterval(this.idleCheckTimer)
+      this.idleCheckTimer = undefined
+    }
+  }
+
   private async ensureHarness(): Promise<Harness> {
     if (this.disposed) throw new Error('Open Artifact 服务已关闭')
+    this.touchActivity()
     if (this.harness) {
       if (!this.harness.connected) {
         this.state = 'starting'
@@ -453,6 +477,9 @@ export class OpenArtifactService {
             OPEN_ARTIFACT_HOME: homeDir,
             OPEN_ARTIFACT_PORT: String(port),
             OPEN_ARTIFACT_DAEMON_BIN: cli.vendorBin,
+            ...(cli.manifest?.sheetsWasmRelativePath
+              ? { OPEN_ARTIFACT_SHEETS_WASM: join(cli.packageDir, cli.manifest.sheetsWasmRelativePath) }
+              : {}),
             CRUX_OPEN_ARTIFACT_LOCALE: cli.manifest?.localization?.locale ?? 'zh-CN'
           },
           spawn: (start) => {
@@ -563,6 +590,7 @@ export class OpenArtifactService {
   }
 
   async stop(): Promise<OpenArtifactStatus> {
+    this.clearIdleCheckTimer()
     if (this.harness) {
       try {
         await this.harness.daemon.stop()
@@ -1165,9 +1193,13 @@ export class OpenArtifactService {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.clearIdleCheckTimer()
     this.thumbnails.dispose()
     this.viewCacheById.clear()
     this.viewCacheAt = 0
+    this.enabledThreads.clear()
+    this.sessionAliases.clear()
+    this.artifactTypeById.clear()
     await this.bridge.close().catch(() => undefined)
     if (this.harness) {
       try {

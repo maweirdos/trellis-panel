@@ -52,11 +52,14 @@ function failure(error: unknown): IpcFail {
 export class PiWebPreviewService {
   private readonly leases = new Map<string, Lease>()
   private readonly pending = new Map<number, number>()
-  private readonly sweep: ReturnType<typeof setInterval>
+  private sweep: ReturnType<typeof setInterval> | null = null
   private requests = 0
   private disposed = false
 
-  constructor(private readonly deps: PiWebPreviewDependencies) {
+  constructor(private readonly deps: PiWebPreviewDependencies) {}
+
+  private ensureSweep(): void {
+    if (this.sweep || this.disposed || this.leases.size === 0) return
     this.sweep = setInterval(() => {
       for (const lease of this.leases.values()) {
         if (!this.current(lease)) this.release(lease)
@@ -65,8 +68,15 @@ export class PiWebPreviewService {
           lease.ownerCheck = this.assertSession(lease).catch(() => this.release(lease)).finally(() => { lease.ownerCheck = undefined })
         }
       }
+      if (this.leases.size === 0) this.stopSweep()
     }, 1000)
     this.sweep.unref()
+  }
+
+  private stopSweep(): void {
+    if (!this.sweep) return
+    clearInterval(this.sweep)
+    this.sweep = null
   }
 
   async open(owner: PiWebPreviewOwner, input: unknown): Promise<PiWebPreviewOpenResult> {
@@ -127,6 +137,7 @@ export class PiWebPreviewService {
       await this.assertSession(lease)
       if (!current()) throw new PreviewError(IpcErrorCode.Conflict, '项目或窗口已变化。')
       this.leases.set(id, lease)
+      this.ensureSweep()
       return { ok: true, preview: { id, url: `http://${lease.host}/${capability}/${encodeURIComponent(basename(entry))}`, path: entry, revision: lease.revision } }
     } catch (error) {
       if (lease) this.release(lease)
@@ -201,7 +212,7 @@ export class PiWebPreviewService {
 
   dispose(): void {
     this.disposed = true
-    clearInterval(this.sweep)
+    this.stopSweep()
     for (const lease of this.leases.values()) this.release(lease)
   }
 
@@ -336,5 +347,6 @@ export class PiWebPreviewService {
     lease.files.clear()
     clearPreviewMetadata(lease.root)
     lease.server.close()
+    if (this.leases.size === 0) this.stopSweep()
   }
 }

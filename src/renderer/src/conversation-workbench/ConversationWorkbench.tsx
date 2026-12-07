@@ -1,12 +1,15 @@
 import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
 import type { PersonalAssistantIntent } from '../../../shared/bot-intent'
 import { AdoptThreadModal, AdoptedThreadBar } from '../bot-assistant/AdoptedThreadBar'
-import { AssistantCompanionDrawer, type AssistantDrawerTab } from '../bot-assistant/AssistantCompanionDrawer'
+import type { AssistantDrawerTab } from '../bot-assistant/AssistantCompanionDrawer'
+import { AssistantHealthStrip } from '../bot-assistant/AssistantHealthStrip'
+import { AssistantSuggestionRows, AssistantWelcomeHeader } from '../bot-assistant/AssistantHomeStage'
 import { AssistantIntentHint } from '../bot-assistant/AssistantIntentHint'
+import { AssistantSpotlightDock } from '../bot-assistant/AssistantSpotlightDock'
 import { DailyBriefCard } from '../bot-assistant/DailyBriefCard'
-import { usePersonalAssistant } from '../bot-assistant/usePersonalAssistant'
+import { summarizeBotAttention, usePersonalAssistant } from '../bot-assistant/usePersonalAssistant'
 import { buildArtifactCommentsReference } from '../../../shared/conversation/artifactCommentMessage'
 import {
   displayConversationThreadTitle,
@@ -57,7 +60,6 @@ import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner
 import type { ComposerDockedNotice } from './ComposerDockedTray'
 import { ConversationComposer } from './ConversationComposer'
 import type { InlineMessageEditState } from './TimelineMessageRows'
-import { OpenArtifactFrame } from '../open-artifact/OpenArtifactFrame'
 import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '../open-artifact/frame-types'
 import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
@@ -65,10 +67,8 @@ import { ChatView } from './ChatView'
 import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLinks'
 import { ChildThreadApprovals } from './ChildThreadApprovals'
 import { ConversationActivityControls } from './ConversationActivityControls'
-import { ConversationCheckpointsPanel } from './ConversationCheckpointsPanel'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
-import { ConversationQuickSearchModal } from './ConversationQuickSearchModal'
 import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
 import { ConversationFullscreenFloatingDock, type FloatingDockMode } from './ConversationFullscreenFloatingDock'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
@@ -92,8 +92,13 @@ import { conversationError } from './conversation-error'
 import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
 import { invalidateConversationModelCatalog, unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
-import { PersonalPreferencesPanel } from './PersonalPreferencesPanel'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
+const AssistantCompanionDrawer = lazy(() => import('../bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
+const OpenArtifactFrame = lazy(() => import('../open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
+const ConversationCheckpointsPanel = lazy(() => import('./ConversationCheckpointsPanel').then((m) => ({ default: m.ConversationCheckpointsPanel })))
+const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
+const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
+const EMPTY_RECENT_PROJECTS: string[] = []
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
@@ -450,7 +455,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelReturnFocus = useRef<HTMLElement | null>(null)
   const assistantDrawerTriggerRef = useRef<HTMLButtonElement>(null)
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false)
-  const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>('needsYou')
+  const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>('activity')
+  const [hoveredSuggestionPrompt, setHoveredSuggestionPrompt] = useState<string | null>(null)
   const [adoptModalOpen, setAdoptModalOpen] = useState(false)
   const [dismissedIntentText, setDismissedIntentText] = useState<string | null>(null)
   const [habitSavedNotice, setHabitSavedNotice] = useState<{ readonly id: string; readonly revision: string; readonly text: string } | null>(null)
@@ -466,7 +472,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [artifactInsetsBySurface, setArtifactInsetsBySurface] = useState<Readonly<Record<string, OpenArtifactViewportInsets>>>({})
   const previousActiveSurfaceId = useRef<string | undefined>(undefined)
   const appRoot = useApp((state) => state.snapshot?.meta.root ?? null)
-  const recentProjects = useApp((state) => state.settings?.recentProjects ?? [])
+  const recentProjects = useApp((state) => state.settings?.recentProjects ?? EMPTY_RECENT_PROJECTS)
   const settingsRevision = useApp((state) => state.settingsRevision)
   const canOpenLocalProject = useMy((state) => state.canOpenLocalProject)
 
@@ -500,12 +506,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelStorage = !read?.error && projection?.cursor?.threadId === hostThreadId ? projection?.cursor?.storageId : undefined
   const panelKey = hostThreadId && panelStorage ? conversationPanelKey(panelScopeKey, root, hostThreadId, panelStorage) : null
   const sideCleanupKey = hostThreadId ? JSON.stringify([panelScopeKey, root, hostThreadId]) : null
-  const relatedThreads = new Set<string>()
-  if (!read?.error && projection?.thread.id === hostThreadId) {
-    for (const relation of projection?.relations.children ?? []) {
-      if (relation.parentThreadId === hostThreadId && relation.childThreadId) relatedThreads.add(relation.childThreadId)
+  const relatedThreads = useMemo(() => {
+    const set = new Set<string>()
+    if (!read?.error && projection?.thread.id === hostThreadId) {
+      for (const relation of projection?.relations.children ?? []) {
+        if (relation.parentThreadId === hostThreadId && relation.childThreadId) set.add(relation.childThreadId)
+      }
     }
-  }
+    return set
+  }, [read?.error, projection?.thread.id, projection?.relations.children, hostThreadId])
   const panel = useConversationRightPanel(panelKey, hostThreadId ?? null, relatedThreads)
   const narrowWindow = useNarrowConversationPanel()
   const narrowPanel = compact || narrowWindow
@@ -620,7 +629,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const supportsPersonalModes = !taskScope && !isDelegatedThread && !archivedThread
   const effectiveRuntimeMode: RuntimeMode = projection ? (projection.thread.runtimeMode ?? 'approval-required') : draftRuntimeMode
   const effectiveInteractionMode: ProviderInteractionMode = projection ? (projection.thread.interactionMode ?? 'default') : draftInteractionMode
-  const activeRun = projection?.runs.slice().reverse().find(item => item.status !== 'queued' && isActiveRun(item))
+  const activeRun = useMemo(() => {
+    const runs = projection?.runs
+    if (!runs) return undefined
+    for (let i = runs.length - 1; i >= 0; i -= 1) {
+      const item = runs[i]
+      if (item.status !== 'queued' && isActiveRun(item)) return item
+    }
+    return undefined
+  }, [projection?.runs])
   const [settingsCatalogId, setSettingsCatalogId] = useState<string>()
   const catalog = useConversationModelCatalog(root, writable, settingsCatalogId ? JSON.stringify([rootKey, settingsCatalogId]) : rootKey, task)
   const instanceId = selectedThread?.modelSelection.instanceId
@@ -637,7 +654,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const cleaningSide = useRef(false)
   const currentPanelOwner = useRef(panelKey)
   currentPanelOwner.current = panelKey
-  const comparisonModels = catalog.models.filter(model => model.instanceId === 'codex')
+  const comparisonModels = useMemo(() => catalog.models.filter(model => model.instanceId === 'codex'), [catalog.models])
 
   async function loadComparisonModels(): Promise<void> {
     if (!writable || !canInteract() || !panelKey || comparisonModels.length >= 2) return
@@ -1797,14 +1814,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     () => (target?.threadId ? assistant.snapshot?.adoptedRoutes.find(item => item.threadId === target.threadId) : undefined),
     [assistant.snapshot?.adoptedRoutes, target?.threadId],
   )
-  const assistantActiveCount = useMemo(() => {
-    const snap = assistant.snapshot
-    if (!snap) return 0
-    return (
-      snap.needsYou.length +
-      snap.adoptedRoutes.filter(item => item.adoptedState === 'driving' || item.adoptedState === 'waiting_active_turn').length +
-      snap.schedules.filter(item => item.status === 'idle' || item.status === 'running').length
-    )
+  const { assistantAttentionCount, assistantRunningCount, assistantActiveCount } = useMemo(() => {
+    const summary = summarizeBotAttention(assistant.snapshot)
+    return {
+      assistantAttentionCount: summary.attentionCount,
+      assistantRunningCount: summary.runningCount,
+      assistantActiveCount: summary.attentionCount + summary.runningCount,
+    }
   }, [assistant.snapshot])
 
   function toggleAssistantDrawer(tab?: AssistantDrawerTab): void {
@@ -1869,7 +1885,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       if (created) {
         composer.setDraft('')
         setDismissedIntentText(null)
-        setAssistantDrawerTab('watches')
+        setAssistantDrawerTab('activity')
         if (panel.active) hidePanel(false)
         setAssistantDrawerOpen(true)
       }
@@ -2420,6 +2436,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   </div> : <ConversationComposer
     interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
     root={root}
+    placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
     collapsed={Boolean(inlineMessageEdit)}
     quietDisabled={isChassisUnavailable}
@@ -2506,6 +2523,96 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     } : undefined}
   />
 
+  const timelineHandlersRef = useRef({
+    canInteract,
+    openPanel,
+    openProjectFile,
+    sideChat,
+    projection,
+    run,
+    handleRetryFailedRun,
+    composer,
+    focusComposer,
+    openRelatedThread,
+    panelActive: Boolean(panel.active),
+  })
+  timelineHandlersRef.current = {
+    canInteract,
+    openPanel,
+    openProjectFile,
+    sideChat,
+    projection,
+    run,
+    handleRetryFailedRun,
+    composer,
+    focusComposer,
+    openRelatedThread,
+    panelActive: Boolean(panel.active),
+  }
+  const stableOpenTurnDiff = useCallback((runId: string) => {
+    const cur = timelineHandlersRef.current
+    if (!cur.canInteract()) return
+    if (!cur.panelActive && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
+    cur.openPanel(conversationCheckpointsSurface(runId))
+  }, [])
+  const stableOpenChangedFile = useCallback((path: string) => {
+    timelineHandlersRef.current.openProjectFile({ path })
+  }, [])
+  const stableSideChatQuote = useCallback((citation: { readonly text: string }) => {
+    setSideInputFailure(undefined)
+    const quoted = citation.text.split(/\r?\n/u).map((line) => `> ${line}`).join('\n')
+    void timelineHandlersRef.current.sideChat.open({ text: `${quoted}\n\n请进一步说明或分析上述内容。` })
+  }, [])
+  const stableForkFromRun = useCallback((runId: string) => {
+    void timelineHandlersRef.current.sideChat.open({ sourcePoint: { type: 'run', runId } })
+  }, [])
+  const stableRollbackRun = useCallback((runId: string, boundary: 'before' | 'after') => {
+    const curProj = timelineHandlersRef.current.projection
+    if (!curProj) return
+    const hasCaptured = curProj.checkpoints.some(
+      item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+    )
+    setRollbackDialog({ threadId: curProj.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
+  }, [])
+  const stableEditAndRerun = useCallback((message: { readonly id: string; readonly runId?: string | null; readonly text: string }) => {
+    const curProj = timelineHandlersRef.current.projection
+    if (!curProj || !message.runId) return
+    const hasCaptured = curProj.checkpoints.some(
+      item => item.runId === message.runId && item.phase === 'before' && item.status === 'captured',
+    )
+    setEditRerunDialog({
+      threadId: curProj.thread.id,
+      targetRunId: message.runId,
+      messageId: message.id,
+      text: message.text,
+      restoreFiles: hasCaptured,
+      pending: false,
+    })
+  }, [])
+  const stableRetryFailedMessage = useCallback(() => {
+    const cur = timelineHandlersRef.current
+    if (cur.run) void cur.handleRetryFailedRun(cur.run.id)
+  }, [])
+  const stableQuoteMessage = useCallback((message: { readonly role: string }, text: string) => {
+    const cur = timelineHandlersRef.current
+    cur.composer.addReference({
+      id: crypto.randomUUID(),
+      label: message.role === 'user' ? '引用你的消息' : '引用会话回复',
+      text,
+    })
+    cur.focusComposer()
+  }, [])
+  const stableEditMessage = useCallback((message: { readonly id: string; readonly text: string }) => {
+    const cur = timelineHandlersRef.current
+    if (cur.composer.hasContent) {
+      cur.composer.addReference({ id: `edit:${message.id}`, label: '引用原消息', text: message.text })
+    } else cur.composer.setDraft(message.text)
+    cur.focusComposer()
+  }, [])
+  const stableOpenRelatedThread = useCallback((surface: ConversationThreadSurface) => {
+    timelineHandlersRef.current.openRelatedThread(surface)
+  }, [])
+
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
@@ -2526,7 +2633,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           if (adopted) {
             setAdoptModalOpen(false)
             if (isPersonalBriefHost) {
-              setAssistantDrawerTab('adopted')
+              setAssistantDrawerTab('activity')
               if (panel.active) hidePanel(false)
               setAssistantDrawerOpen(true)
             }
@@ -2534,9 +2641,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }}
       />
     )}
-    {preferencesOpen && <PersonalPreferencesPanel onClose={() => setPreferencesOpen(false)} />}
-    {aggregatedMode && (
-      <ConversationQuickSearchModal
+    {preferencesOpen && <Suspense fallback={null}><PersonalPreferencesPanel onClose={() => setPreferencesOpen(false)} /></Suspense>}
+    {aggregatedMode && quickSearchOpen && (
+      <Suspense fallback={null}><ConversationQuickSearchModal
         open={quickSearchOpen}
         onClose={() => setQuickSearchOpen(false)}
         items={sidebarAggregatedItems}
@@ -2586,7 +2693,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             })
           }
         }}
-      />
+      /></Suspense>
     )}
     <Modal open={Boolean(queueEdit)} placement="center" onClose={() => setQueueEdit(undefined)} ariaLabel="编辑排队消息" width={500}>
       {retainedQueueEdit && <form className="space-y-4 p-4" onSubmit={event => {
@@ -3085,17 +3192,36 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </Button>
           )}
           {isPersonalBriefHost && (
-            <button
-              ref={assistantDrawerTriggerRef}
-              type="button"
-              className={assistantActiveCount > 0 ? 'my-control my-control-sm my-button-soft' : 'my-control my-control-sm my-button-ghost'}
-              aria-expanded={assistantDrawerOpen}
-              onClick={() => toggleAssistantDrawer()}
-            >
-              <span className="tabular-nums">
-                {assistantActiveCount > 0 ? `${assistantActiveCount} 项进行中` : '小助手工作台'}
-              </span>
-            </button>
+            <>
+              {assistantActiveCount > 0 && (
+                <button
+                  type="button"
+                  className="bot-status-pill"
+                  aria-expanded={assistantDrawerOpen && assistantDrawerTab === 'activity'}
+                  onClick={() => toggleAssistantDrawer('activity')}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="bot-attention-dot"
+                    data-tone={assistantAttentionCount > 0 ? 'warning' : 'success'}
+                  />
+                  <span className="tabular-nums">
+                    {assistantAttentionCount > 0 ? `${assistantAttentionCount} 待拍板` : `${assistantActiveCount} 进行中`}
+                  </span>
+                </button>
+              )}
+              <button
+                ref={assistantDrawerTriggerRef}
+                type="button"
+                className="my-icon-control"
+                title="小助手动态与偏好"
+                aria-label="小助手动态与偏好"
+                aria-expanded={assistantDrawerOpen}
+                onClick={() => toggleAssistantDrawer(assistantActiveCount > 0 ? 'activity' : 'settings')}
+              >
+                <Settings2 size={15} aria-hidden="true" />
+              </button>
+            </>
           )}
           {projection && (projectAvailable || projection.relations.children.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
             title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
@@ -3175,17 +3301,36 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </Button>
           )}
           {isPersonalBriefHost && (
-            <button
-              ref={assistantDrawerTriggerRef}
-              type="button"
-              className={assistantActiveCount > 0 ? 'my-control my-control-sm my-button-soft' : 'my-control my-control-sm my-button-ghost'}
-              aria-expanded={assistantDrawerOpen}
-              onClick={() => toggleAssistantDrawer()}
-            >
-              <span className="tabular-nums">
-                {assistantActiveCount > 0 ? `${assistantActiveCount} 项进行中` : '小助手工作台'}
-              </span>
-            </button>
+            <>
+              {assistantActiveCount > 0 && (
+                <button
+                  type="button"
+                  className="bot-status-pill"
+                  aria-expanded={assistantDrawerOpen && assistantDrawerTab === 'activity'}
+                  onClick={() => toggleAssistantDrawer('activity')}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="bot-attention-dot"
+                    data-tone={assistantAttentionCount > 0 ? 'warning' : 'success'}
+                  />
+                  <span className="tabular-nums">
+                    {assistantAttentionCount > 0 ? `${assistantAttentionCount} 待拍板` : `${assistantActiveCount} 进行中`}
+                  </span>
+                </button>
+              )}
+              <button
+                ref={assistantDrawerTriggerRef}
+                type="button"
+                className="my-icon-control"
+                title="小助手动态与偏好"
+                aria-label="小助手动态与偏好"
+                aria-expanded={assistantDrawerOpen}
+                onClick={() => toggleAssistantDrawer(assistantActiveCount > 0 ? 'activity' : 'settings')}
+              >
+                <Settings2 size={15} aria-hidden="true" />
+              </button>
+            </>
           )}
           {projection && (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
             title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
@@ -3216,7 +3361,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               expectedLeaseGeneration: route.leaseGeneration,
             }).then(() => reload())}
             onDismissNotice={assistant.clearTakeOverNotice}
-            onOpenDrawer={() => toggleAssistantDrawer('needsYou')}
+            onOpenDrawer={() => toggleAssistantDrawer('activity')}
           />
         )}
         {isPersonalBriefHost && (
@@ -3259,53 +3404,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onImplementPlan={writable && projection && !archivedThread && !activeRun && !read?.error ? handleImplementPlan : undefined}
           implementingPlan={implementingPlan}
           turnItems={projection?.turnItems}
-          onOpenTurnDiff={projection ? (runId) => {
-            if (!canInteract()) return
-            if (!panel.active && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
-            openPanel(conversationCheckpointsSurface(runId))
-          } : undefined}
-          onOpenChangedFile={projectAvailable && projection ? (path) => openProjectFile({ path }) : undefined}
+          onOpenTurnDiff={projection ? stableOpenTurnDiff : undefined}
+          onOpenChangedFile={projectAvailable && projection ? stableOpenChangedFile : undefined}
           sourceThreadId={projection?.thread.id} citationRef={citationRef} onCite={writable && projection ? insertAssistantCitation : undefined}
-          onSideChatQuote={writable && projection && !archivedThread ? (citation) => {
-            setSideInputFailure(undefined)
-            const quoted = citation.text.split(/\r?\n/u).map((line) => `> ${line}`).join('\n')
-            void sideChat.open({ text: `${quoted}\n\n请进一步说明或分析上述内容。` })
-          } : undefined}
+          onSideChatQuote={writable && projection && !archivedThread ? stableSideChatQuote : undefined}
           onOpenCitation={openAssistantCitation}
-          onOpenRelatedThread={openRelatedThread}
+          onOpenRelatedThread={stableOpenRelatedThread}
           onStopSubagent={writable ? handleStopSubagent : undefined}
           stoppingChildThreadId={stoppingSubagentId}
-          onForkFromRun={writable && projection && !archivedThread ? runId => {
-            void sideChat.open({ sourcePoint: { type: 'run', runId } })
-          } : undefined}
+          onForkFromRun={writable && projection && !archivedThread ? stableForkFromRun : undefined}
           onRollbackRun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
-            ? (runId, boundary) => {
-                const hasCaptured = projection.checkpoints.some(
-                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
-                )
-                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
-              }
+            ? stableRollbackRun
             : undefined}
           onEditAndRerun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
-            ? message => {
-                if (!message.runId) return
-                const hasCaptured = projection.checkpoints.some(
-                  item => item.runId === message.runId && item.phase === 'before' && item.status === 'captured',
-                )
-                setEditRerunDialog({
-                  threadId: projection.thread.id,
-                  targetRunId: message.runId,
-                  messageId: message.id,
-                  text: message.text,
-                  restoreFiles: hasCaptured,
-                  pending: false,
-                })
-              }
+            ? stableEditAndRerun
             : undefined}
           inlineEdit={inlineMessageEdit}
           failedMessageId={!isChassisUnavailable && canRetryFailedRun ? failedUserMessageId : null}
           retryingFailedRun={Boolean(run && recoveringRunId === run.id)}
-          onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? () => handleRetryFailedRun(run.id) : undefined}
+          onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? stableRetryFailedMessage : undefined}
           working={submitting || loadingThread || runPending && !read?.error}
           workingWaitingForUser={hasPendingRuntimeRequest}
           workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
@@ -3318,22 +3435,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           workingUserMessageId={(activeRun ?? dispatchingRun)?.userMessageId ?? draftMessage?.id}
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
           onLoadEarlier={loadEarlier}
-          onQuote={writable && projection ? (message, text) => {
-            composer.addReference({
-              id: crypto.randomUUID(),
-              label: message.role === 'user' ? '引用你的消息' : '引用会话回复',
-              text,
-            })
-            focusComposer()
-          } : undefined}
-          onEdit={writable && projection ? message => {
-            if (composer.hasContent) {
-              composer.addReference({ id: `edit:${message.id}`, label: '引用原消息', text: message.text })
-            } else composer.setDraft(message.text)
-            focusComposer()
-          } : undefined}
+          onQuote={writable && projection ? stableQuoteMessage : undefined}
+          onEdit={writable && projection ? stableEditMessage : undefined}
           emptyTitle={target ? '暂无消息' : activeAgentContext ? `与 ${activeAgentContext.name} 开始对话` : undefined}
-          hideEmptyState={Boolean(read?.error)}
+          hideEmptyState={Boolean(read?.error) || Boolean(isPersonalBriefHost && !activeAgentContext && draftIsEmpty)}
           footer={draftIsEmpty && activeAgentContext ? (
             <div className="mx-auto mb-3 flex w-full max-w-xl flex-col gap-2 rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs text-my-secondary">
               <div className="flex items-center justify-between gap-2">
@@ -3351,7 +3456,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 {activeAgentContext.skills.length > 0 && <span>· 附带 {activeAgentContext.skills.length} 项绑定技能（{activeAgentContext.skills.map((s) => s.name).join('、')}）</span>}
               </div>
             </div>
-          ) : undefined} />
+          ) : (draftIsEmpty && isPersonalBriefHost && !activeAgentContext && !read?.error ? (
+            <AssistantWelcomeHeader
+              attentionCount={assistantAttentionCount}
+              runningCount={assistantRunningCount}
+              onOpenActivity={() => toggleAssistantDrawer('activity')}
+            />
+          ) : undefined)} />
         <div className="my-conversation-column conversation-controls">
           {projection && <>
             <ConversationSubagentBar
@@ -3385,15 +3496,38 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </>} />}
           {!showFloatingComposer && annotationBarNode}
         </div>
-        {!showFloatingComposer && isPersonalBriefHost && writable && (
+        {!showFloatingComposer && isPersonalBriefHost && (
           <>
-            <AssistantIntentHint
-              draftText={composer.draft}
+            <AssistantHealthStrip
+              message={assistant.error}
+              recovery={assistant.errorRecovery}
+              detail={assistant.errorDetail}
               busy={assistant.busy}
-              dismissedText={dismissedIntentText}
-              onExecute={handleAssistantIntent}
-              onDismiss={(text) => setDismissedIntentText(text)}
+              restarting={assistant.restartingDaemon}
+              onRestartDaemon={assistant.restartDaemon}
+              onRetry={() => void assistant.refresh()}
             />
+            {writable && (
+              <>
+                <AssistantSpotlightDock
+                  preflights={assistant.snapshot?.preflights ?? []}
+                  needsYou={assistant.snapshot?.needsYou ?? []}
+                  busy={assistant.busy}
+                  onAdoptPreflight={assistant.adoptPreflight}
+                  onDiscardPreflight={assistant.discardPreflight}
+                  onRespondNeedsYou={assistant.respondNeedsYou}
+                  onSelectThread={(threadId) => select({ threadId })}
+                  onOpenAllActivity={() => toggleAssistantDrawer('activity')}
+                />
+                <AssistantIntentHint
+                  draftText={composer.draft}
+                  busy={assistant.busy}
+                  dismissedText={dismissedIntentText}
+                  onExecute={handleAssistantIntent}
+                  onDismiss={(text) => setDismissedIntentText(text)}
+                />
+              </>
+            )}
             {habitSavedNotice && (
               <div className="my-conversation-column mb-1.5">
                 <div
@@ -3422,6 +3556,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           </>
         )}
         {!showFloatingComposer && composerNode}
+        {!showFloatingComposer && isPersonalBriefHost && !activeAgentContext && draftIsEmpty && writable && !read?.error && (
+          <AssistantSuggestionRows
+            onHoverPrompt={setHoveredSuggestionPrompt}
+            onPickPrompt={(prompt) => {
+              composer.setDraft(prompt)
+              focusComposerStable()
+            }}
+          />
+        )}
     </ChatView>
     {canRenderRightPanel && projection && hostThreadId &&
       <ConversationRightPanel
@@ -3439,7 +3582,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
       >
         {(surface, selected) => surface.kind === 'checkpoints' ? (
-          <ConversationCheckpointsPanel
+          selected && <Suspense fallback={null}><ConversationCheckpointsPanel
             cwd={root}
             threadId={hostThreadId}
             task={task}
@@ -3460,8 +3603,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               )
               setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
             }}
-          />
-        ) : surface.kind === 'artifact' ? <OpenArtifactFrame
+          /></Suspense>
+        ) : surface.kind === 'artifact' ? <Suspense fallback={null}><OpenArtifactFrame
           artifactId={surface.artifactId}
           title={surface.title}
           artifactType={surface.artifactType}
@@ -3473,7 +3616,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onSelectAskContext={handleSelectArtifactAskContext}
           onResolved={(info) => openArtifactSurface(conversationArtifactSurface(info))}
           onPromptFromPage={handlePromptFromArtifact}
-        /> : surface.kind === 'thread' ? selected && <SideThreadPane
+        /></Suspense> : surface.kind === 'thread' ? selected && <SideThreadPane
           root={root} scopeKey={readScopeKey} hostThreadId={hostThreadId}
           threadId={surface.threadId} task={task} interactive={interactive && hasIpc} writable={writable}
           citationRef={sideCitationRef} onOpenCitation={openAssistantCitation}
@@ -3506,8 +3649,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             activeRun={Boolean(activeRun)} writable={writable && !archivedThread}>{relatedWork}</ConversationProjectSurfaces>
             : relatedWork}
       </ConversationRightPanel>}
-    {isPersonalBriefHost && (
-      <AssistantCompanionDrawer
+    {isPersonalBriefHost && assistantDrawerOpen && (
+      <Suspense fallback={null}><AssistantCompanionDrawer
         open={assistantDrawerOpen}
         activeTab={assistantDrawerTab}
         onTabChange={setAssistantDrawerTab}
@@ -3516,12 +3659,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           requestAnimationFrame(() => assistantDrawerTriggerRef.current?.focus({ preventScroll: true }))
         }}
         onSelectThread={(threadId) => select({ threadId })}
+        onPrefillDraft={(text) => {
+          composer.setDraft(text)
+          focusComposerStable()
+        }}
         assistant={assistant}
-      />
+      /></Suspense>
     )}
     {interactive && !hostThreadId && draftArtifact && (
       <aside className="conversation-right-surface" aria-label="产物画布">
-        <OpenArtifactFrame
+        <Suspense fallback={null}><OpenArtifactFrame
           artifactId={draftArtifact.artifactId}
           title={draftArtifact.title}
           artifactType={draftArtifact.artifactType}
@@ -3531,7 +3678,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onSelectAskContext={handleSelectArtifactAskContext}
           onResolved={(info) => setDraftArtifact(conversationArtifactSurface(info))}
           onPromptFromPage={handlePromptFromArtifact}
-        />
+        /></Suspense>
       </aside>
     )}
       </div>

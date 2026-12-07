@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { clsx } from 'clsx'
 import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Plus, RotateCcw, Tag } from 'lucide-react'
 import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
@@ -171,7 +172,25 @@ export function TaskWorkspace({ scope, layout, iterationId, taskIds }: TaskWorks
 }
 
 function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationId, taskIds, ownsSurface }: TaskWorkspaceProps & { ownsSurface: () => boolean }): JSX.Element {
-  const state = useCrux()
+  const state = useCrux(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      workspaceContext: s.workspaceContext,
+      currentSpaceId: s.currentSpaceId,
+      busy: s.busy,
+      activeViewId: s.activeViewId,
+      module: s.module,
+      taskWorkspaceLocations: s.taskWorkspaceLocations,
+      beginCreateTask: s.beginCreateTask,
+      loadError: s.loadError,
+      openTask: s.openTask,
+      openTaskId: s.openTaskId,
+      run: s.run,
+      setCreateTaskOpen: s.setCreateTaskOpen,
+      setTaskFilter: s.setTaskFilter,
+      taskFilter: s.taskFilter
+    }))
+  )
   const { snapshot, workspaceContext, currentSpaceId, busy, activeViewId } = state
   const now = useNow()
   const typeWorkflows = useCollaborationPlatform((platform) => platform.typeWorkflows)

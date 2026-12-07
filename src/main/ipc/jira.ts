@@ -1,7 +1,7 @@
 import { ipcInvoke } from '../../shared/ipc-channels'
 import type { JiraConfig } from '../../shared/types'
 import { jiraTest, jiraSearch, jiraSearchPaged, jiraTransitions, jiraTransition, jiraComment } from '../services/jira'
-import { emitTrellisTimeline } from '../services/acp'
+import { emitTrellisTimeline } from '../services/daemon-client/acp-notifications'
 import { getProjectRoot } from '../state'
 import { handle } from './registry'
 

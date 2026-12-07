@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { CONVERSATION_DDL, CONVERSATION_SCHEMA_VERSION } from './schema'
+import { enableIncrementalAutoVacuumIfFresh } from '../../storage/zstd-codec'
 
 export interface ConversationDatabase extends DatabaseSync {}
 
@@ -10,7 +11,12 @@ export function openConversationDatabase(directory: string): DatabaseSync {
   const resolved = join(directory, 'conversation-v2')
   mkdirSync(resolved, { recursive: true })
   const database = new DatabaseSync(join(resolved, 'conversation.sqlite'))
+  enableIncrementalAutoVacuumIfFresh(database)
   database.exec('PRAGMA journal_mode = WAL')
+  database.exec('PRAGMA journal_size_limit = 4194304')
+  database.exec('PRAGMA synchronous = NORMAL')
+  database.exec('PRAGMA temp_store = MEMORY')
+  database.exec('PRAGMA cache_size = -16384')
   database.exec('PRAGMA foreign_keys = ON')
   database.exec('PRAGMA busy_timeout = 5000')
   database.exec('BEGIN IMMEDIATE')

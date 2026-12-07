@@ -361,12 +361,18 @@ async function legacyScope(context: DaemonContext, owner: ProcessOwner, inspecti
     const target = context.lifecycleInstallation
     const pipePath = target ? join(dirname(target.appPath), 'daemon', 'windows-pipe.ps1') : nativeResource('windows-pipe.ps1')
     const pipeCacheDir = join(context.directory, 'native-cache')
-    const pipe = (args.length === 9 || (args.length === 11 && args[9] === '-CacheDir' && args[10].toLowerCase() === pipeCacheDir.toLowerCase()))
+    const validPipeNames = [context.pipeName, `crux-gui-lifecycle-${context.identity.profileId}-${context.identity.installationId.slice(0, 16)}`]
+    const psPipe = (args.length === 9 || (args.length === 11 && args[9] === '-CacheDir' && args[10].toLowerCase() === pipeCacheDir.toLowerCase()))
       && child.owner.executable.toLowerCase() === powershellPath().toLowerCase()
       && args[0] === '-NoLogo' && args[1] === '-NoProfile' && args[2] === '-NonInteractive'
       && args[3] === '-ExecutionPolicy' && args[4] === 'Bypass' && args[5] === '-File'
       && args[6].toLowerCase() === pipePath.toLowerCase() && args[7] === '-Name'
-      && [context.pipeName, `crux-gui-lifecycle-${context.identity.profileId}-${context.identity.installationId.slice(0, 16)}`].includes(args[8])
+      && validPipeNames.includes(args[8])
+    const nativePipeExe = args.length === 1
+      && dirname(child.owner.executable).toLowerCase() === pipeCacheDir.toLowerCase()
+      && /^crux-pipe-[a-f0-9]{64}\.exe$/i.test(child.owner.executable.split(/[\\/]/).pop() ?? '')
+      && validPipeNames.includes(args[0])
+    const pipe = psPipe || nativePipeExe
     const chromium = child.owner.executable.toLowerCase() === owner.executable.toLowerCase()
       && args.some(arg => /^--type=(renderer|gpu-process|utility|crashpad-handler)$/.test(arg))
     const runner = join(context.directory, `workcopy-command-${createHash('sha256').update(WINDOWS_WORKCOPY_COMMAND).digest('hex')}.ps1`)

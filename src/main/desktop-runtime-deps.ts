@@ -6,6 +6,7 @@ export { registerIpc } from './ipc'
 export { abortAll } from './services/cli'
 export { getSettings } from './services/store'
 export { stopDiffWorker } from './services/documents'
+export { stopKnowledgeBrowseWorker } from './services/knowledge-browse-service'
 export { stopObservationWorker } from './services/observability'
 export { routeNotifyRail } from './services/daemon-client/acp-notifications'
 export { detachRuntimeObservers, prewarmConversationWorkspace, setRuntimeClientAdmissionClosed } from './services/daemon-client/runtime'
@@ -34,7 +35,7 @@ export {
   getSnapshot,
   getProjectRoot
 } from './state'
-export { setWorkflowAdmissionClosed } from './services/workflow-desktop'
+export { setWorkflowAdmissionClosed } from './services/workflow-admission-flag'
 export { stopWorkflowSubscriptions } from './ipc/workflow'
 export { closeTaskConversations } from './ipc/task-conversations'
 export { resumeDesktopTeamBackground, setDesktopTeamAdmissionClosed, closeDesktopTeamService, withDesktopTeamService } from './services/team-desktop'

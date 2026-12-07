@@ -1,5 +1,6 @@
 // peek-over 工作项详情浮层：backdrop 点击关闭，中央面板（标题/描述/子工作项/评论/活动 + 右侧属性栏），Esc 关闭。
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { clsx } from 'clsx'
 import { Calendar, Check, ChevronDown, Copy, Plus, Star, X, FileText, Maximize2, ExternalLink } from 'lucide-react'
 import { useMy } from '../store'
@@ -62,7 +63,17 @@ interface PeekBodyProps {
 
 /** 面板主体（拥有本地输入态；issue.id 变化时重置） */
 function PeekBody({ issue, ident, presenceState }: PeekBodyProps & { presenceState: 'open' | 'closing' }): JSX.Element {
-  const store = useMy()
+  const store = useMy(
+    useShallow((s) => ({
+      data: s.data,
+      updateIssue: s.updateIssue,
+      openIssue: s.openIssue,
+      closeIssue: s.closeIssue,
+      createIssue: s.createIssue,
+      favorites: s.favorites,
+      toggleFavorite: s.toggleFavorite
+    }))
+  )
   const { data, updateIssue, openIssue, closeIssue } = store
   const [name, setName] = useState(issue.name)
   const [desc, setDesc] = useState(issue.description)

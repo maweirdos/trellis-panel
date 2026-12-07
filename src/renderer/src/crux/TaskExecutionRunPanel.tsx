@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useState, type JSX } from 'react'
 import {
   AlertTriangle, ArrowUpToLine, Bot, CheckCircle2, ChevronDown, ChevronRight,
@@ -47,7 +48,7 @@ export function TaskExecutionRunPanel({
   mutate
 }: TaskExecutionRunPanelProps): JSX.Element {
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
-  const { getAgentMeta, aiTaskActions, saveAiTaskAction, togglePinAiTaskAction, removeAiTaskAction } = useCollaborationPlatform()
+  const { getAgentMeta, aiTaskActions, saveAiTaskAction, togglePinAiTaskAction, removeAiTaskAction } = useCollaborationPlatform(useShallow((s) => ({ getAgentMeta: s.getAgentMeta, aiTaskActions: s.aiTaskActions, saveAiTaskAction: s.saveAiTaskAction, togglePinAiTaskAction: s.togglePinAiTaskAction, removeAiTaskAction: s.removeAiTaskAction })))
   const {
     runs,
     enqueueRun,
@@ -59,7 +60,7 @@ export function TaskExecutionRunPanel({
     respondInteraction,
     appendLog,
     completeRun
-  } = useTaskRuns()
+  } = useTaskRuns(useShallow((s) => ({ runs: s.runs, enqueueRun: s.enqueueRun, prioritizeRun: s.prioritizeRun, unscheduleRun: s.unscheduleRun, stopRun: s.stopRun, rerun: s.rerun, requestInteraction: s.requestInteraction, respondInteraction: s.respondInteraction, appendLog: s.appendLog, completeRun: s.completeRun })))
 
   const [detected, setDetected] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
   const [customPrompt, setCustomPrompt] = useState('')

@@ -166,7 +166,7 @@ type ThumbnailViewState =
   | { readonly status: 'empty'; readonly thumbnail: null }
   | { readonly status: 'error'; readonly thumbnail: null }
 
-const MAX_RENDERER_THUMB_CACHE = 240
+const MAX_RENDERER_THUMB_CACHE = 48
 const thumbnailMemoryCache = new Map<string, CachedThumbnailEntry>()
 const thumbnailListeners = new Map<string, Set<(entry: CachedThumbnailEntry) => void>>()
 let globalThumbSubscriptionCleanup: (() => void) | null = null
@@ -261,6 +261,10 @@ function subscribeArtifactThumbnail(id: string, listener: (entry: CachedThumbnai
     current.delete(listener)
     if (current.size === 0) {
       thumbnailListeners.delete(id)
+    }
+    if (thumbnailListeners.size === 0 && globalThumbSubscriptionCleanup) {
+      globalThumbSubscriptionCleanup()
+      globalThumbSubscriptionCleanup = null
     }
   }
 }

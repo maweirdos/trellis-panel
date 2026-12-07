@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { designPagesSchema, designSummarySchema, type DesignPage } from './design-workspace'
+import { DESIGN_PREVIEW_CSP } from './design-preview-csp'
 import { CREATION_MAX_BODY_BYTES } from './creations'
 
 export const DESIGN_PREVIEW_CHANNEL = 'trellis-design/v1'
-export const DESIGN_PREVIEW_CSP = "default-src 'none'; connect-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; object-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
+export { DESIGN_PREVIEW_CSP }
 
 export interface DesignPreviewIdentity { documentId: string; pageId: string; revision: string; nonce: string; frameId?: string }
 export interface DesignPageRoute { id: string; title: string }

@@ -46,7 +46,11 @@ export function createDaemonTray(ports: Ports): {
         else if (await daemonIsAbsent()) next = 'stopped'
       } catch { /* An unverified owner is unavailable, never implicitly stopped. */ }
       if (disposed) return
-      state = next; status = actual; changed()
+      const unchanged = state === next
+        && (status?.epoch ?? null) === (actual?.epoch ?? null)
+        && (status?.owner?.pid ?? null) === (actual?.owner?.pid ?? null)
+      state = next; status = actual
+      if (!unchanged) changed()
     })()
     reading = work
     void work.finally(() => { if (reading === work) reading = undefined })

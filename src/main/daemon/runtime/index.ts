@@ -303,10 +303,24 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     guard()
     return { userId: native.actor.userId, cwd: workspace.root, identity, guard }
   }
+  const MAX_ACTIVE_WATCHERS = 8
   function observeWorkspace(root: string, generation: number): void {
-    if (root === '@profile' || watchers.has(root) || closed) return
-    if (watchers.size >= 100) throw new DaemonError('E_BUSY', 'Runtime workspace observer limit reached.')
-    const watcher = watch(join(root, '.trellis'), { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 800 }, ignored: /[\\/]\.panel[\\/]|[\\/]\.runtime[\\/]/ })
+    if (root === '@profile' || closed) return
+    const existing = watchers.get(root)
+    if (existing) {
+      // LRU 刷新活跃工作区顺序
+      watchers.delete(root)
+      watchers.set(root, existing)
+      return
+    }
+    while (watchers.size >= MAX_ACTIVE_WATCHERS) {
+      const oldestEntry = watchers.entries().next().value
+      if (!oldestEntry) break
+      const [oldestRoot, oldestWatcher] = oldestEntry
+      watchers.delete(oldestRoot)
+      void oldestWatcher.close().catch(() => undefined)
+    }
+    const watcher = watch(join(root, '.trellis'), { ignoreInitial: true, depth: 8, awaitWriteFinish: { stabilityThreshold: 800 }, ignored: /[\\/]\.panel[\\/]|[\\/]\.runtime[\\/]/ })
     const changed = (path: string, event: 'add' | 'change' | 'unlink'): void => {
       if (closed) return
       try { ports.assertOwner(); ports.assertAuthority() }

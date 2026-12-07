@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   ChevronRight, MoreHorizontal, Plus, ShoppingBag, SlidersHorizontal, Sparkles, Star, Users2
 } from 'lucide-react'
@@ -6,6 +7,7 @@ import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal } from '../my/ui'
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
+import { useAssistantAttentionCount } from '../bot-assistant/usePersonalAssistant'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { CustomizeSidebarModal } from './CustomizeSidebarModal'
 import { GetStartedWidget } from './GetStartedWidget'
@@ -26,8 +28,20 @@ export function WorkspaceNavigation({
   unreadBySpace?: Record<string, SpaceInboxSummary>
   onOpenAutomations?: () => void
 }): JSX.Element | null {
-  const { snapshot, module, currentSpaceId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux()
+  const { snapshot, module, currentSpaceId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux(
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      module: s.module,
+      currentSpaceId: s.currentSpaceId,
+      workspaceContext: s.workspaceContext,
+      setModule: s.setModule,
+      setCurrentSpace: s.setCurrentSpace,
+      beginCreateTask: s.beginCreateTask,
+      openTask: s.openTask
+    }))
+  )
   const activeChatAgentId = useAgentChatBridge((state) => state.selectedAgentId)
+  const { attentionCount: assistantAttentionCount } = useAssistantAttentionCount(true)
   const runs = useTaskRuns((state) => state.runs)
   const favorites = useCollaborationPlatform((state) => state.favorites)
   const toggleFavorite = useCollaborationPlatform((state) => state.toggleFavorite)
@@ -155,7 +169,7 @@ export function WorkspaceNavigation({
       label: '小助手',
       icon: <Sparkles size={17} className="shrink-0" aria-hidden="true" />,
       selected: module === 'chat' && !activeChatAgentId,
-      badgeCount: 0,
+      badgeCount: assistantAttentionCount,
       onClick: () => useAgentChatBridge.getState().startAgentChat(null)
     },
     'all-agents': {

@@ -9,6 +9,7 @@ const loaders = {
   tasks: () => import('../pages/PersonalTasksPage').then((m) => ({ default: m.PersonalTasksPage })),
   creations: () => import('../../creations/CreationWorkspace').then((m) => ({ default: m.CreationWorkspace })),
   knowledge: () => import('../../pages/Knowledge').then((m) => ({ default: m.KnowledgePage })),
+  spec: () => import('../../pages/Spec').then((m) => ({ default: m.SpecPage })),
   archive: () => import('../../pages/Archive').then((m) => ({ default: m.ArchivePage })),
   inbox: () => import('../../pages/Inbox').then((m) => ({ default: m.InboxPage })),
   channels: () => import('../../pages/Channels').then((m) => ({ default: m.ChannelsPage })),
@@ -35,6 +36,7 @@ export const AnalyticsPage = lazy(loaders.analytics)
 export const PersonalTasksPage = lazy(loaders.tasks)
 export const CreationWorkspace = lazy(loaders.creations)
 export const KnowledgePage = lazy(loaders.knowledge)
+export const SpecPage = lazy(loaders.spec)
 export const ArchivePage = lazy(loaders.archive)
 export const InboxPage = lazy(loaders.inbox)
 export const ChannelsPage = lazy(loaders.channels)
@@ -83,7 +85,6 @@ function preloadKey(key: LoaderKey): void {
 }
 
 export function isPageReady(page: Page): boolean {
-  if (page === 'spec') return true
   if (page === 'automations') return resolved.has('crux')
   return page in loaders && resolved.has(page as LoaderKey)
 }
@@ -105,7 +106,6 @@ export function preloadPage(page: Page): void {
     preloadKey('crux')
     return
   }
-  if (page === 'spec') return
   if (page in loaders) preloadKey(page as LoaderKey)
 }
 
@@ -113,45 +113,11 @@ export function preloadTaskDetail(): void {
   preloadKey('taskDetail')
 }
 
-const CORE_PRELOAD_ORDER: readonly Page[] = ['crux', 'chat', 'knowledge', 'creations', 'settings', 'integrations', 'machines']
-
-/** 在应用首屏稳定后的空闲窗口分批静默预热侧栏核心页面，消除首次点击白屏。 */
+/**
+ * 取消启动后无差别拉起全站重型模块（如 7MB+ CruxApp、Knowledge 等）的后台预热风暴，
+ * 避免冷启动瞬间解析编译上千万字节未访问 JS 并抬高 V8 常驻堆；
+ * 保留侧栏悬停/聚焦时的 preloadPage(page) 按需即时预热以消除点击白屏。
+ */
 export function scheduleCorePagePreload(): () => void {
-  let cancelled = false
-  let index = 0
-  let timer: number | null = null
-  let idleId: number | null = null
-  const win = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
-    cancelIdleCallback?: (id: number) => void
-  }
-
-  const runNext = (): void => {
-    if (cancelled || index >= CORE_PRELOAD_ORDER.length) return
-    preloadPage(CORE_PRELOAD_ORDER[index++])
-    if (index < CORE_PRELOAD_ORDER.length) scheduleStep(180)
-  }
-
-  const scheduleStep = (delayMs: number): void => {
-    timer = window.setTimeout(() => {
-      timer = null
-      if (cancelled) return
-      if (typeof win.requestIdleCallback === 'function') {
-        idleId = win.requestIdleCallback(() => {
-          idleId = null
-          runNext()
-        }, { timeout: 1200 })
-      } else {
-        runNext()
-      }
-    }, delayMs)
-  }
-
-  scheduleStep(700)
-
-  return () => {
-    cancelled = true
-    if (timer !== null) window.clearTimeout(timer)
-    if (idleId !== null && typeof win.cancelIdleCallback === 'function') win.cancelIdleCallback(idleId)
-  }
+  return () => undefined
 }

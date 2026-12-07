@@ -11,6 +11,9 @@ let service: Promise<DesktopTeamService> | null = null
 let closed = false
 let admissionClosed = false
 let timer: ReturnType<typeof setTimeout> | null = null
+let idleCloseTimer: ReturnType<typeof setTimeout> | null = null
+let backgroundIdle = false
+const IDLE_WORKER_TTL_MS = 120_000
 let tick: Promise<void> | null = null
 let closing: Promise<void> | null = null
 let offset = 0
@@ -20,9 +23,32 @@ const dataDirectory = (): string => join(app.getPath('userData'), 'team-platform
 const changed = (connectionId: string | null, reason: TeamDesktopChange['reason'] = 'updated'): void => {
   broadcastToWindows(ipcEvent.teamDesktopChanged, { connectionId, reason, occurredAt: Date.now() } satisfies TeamDesktopChange)
 }
+function clearIdleCloseTimer(): void {
+  if (idleCloseTimer) { clearTimeout(idleCloseTimer); idleCloseTimer = null }
+}
+function scheduleIdleWorkerClose(): void {
+  if (closed || admissionClosed || idleCloseTimer || !service) return
+  idleCloseTimer = setTimeout(() => {
+    idleCloseTimer = null
+    if (closed || admissionClosed || pending.size > 0 || tick || !backgroundIdle || !service) return
+    const current = service
+    service = null
+    void current.then((s) => s.close()).catch(() => {})
+  }, IDLE_WORKER_TTL_MS)
+  idleCloseTimer.unref()
+}
 function schedule(): void {
   if (closed || admissionClosed || timer) return
-  timer = setTimeout(() => { timer = null; tick = background().finally(() => { tick = null; schedule() }); void tick.catch(() => changed(null, 'background-error')) }, 2000)
+  backgroundIdle = false
+  clearIdleCloseTimer()
+  timer = setTimeout(() => {
+    timer = null
+    tick = background().finally(() => {
+      tick = null
+      if (!backgroundIdle) schedule()
+    })
+    void tick.catch(() => changed(null, 'background-error'))
+  }, 2000)
   timer.unref()
 }
 async function instance(): Promise<DesktopTeamService> {
@@ -37,9 +63,13 @@ async function instance(): Promise<DesktopTeamService> {
 /** Register before any async work, so quit cannot close beneath an admitted call. */
 export async function withDesktopTeamService<T>(action: (value: DesktopTeamService) => Promise<T>): Promise<T> {
   if (closed || admissionClosed) throw Object.assign(new Error('团队同步正在退出'), { code: 'SERVICE_CLOSED' })
+  clearIdleCloseTimer()
   const work = instance().then(action)
   pending.add(work)
-  try { return await work } finally { pending.delete(work) }
+  try { return await work } finally {
+    pending.delete(work)
+    if (backgroundIdle && !closed && !admissionClosed && service) schedule()
+  }
 }
 export function notifyDesktopTeamChanged(connectionId: string | null = null): void { changed(connectionId) }
 export function setDesktopTeamAdmissionClosed(value: boolean): void {
@@ -55,7 +85,12 @@ async function background(): Promise<void> {
   if (closed || admissionClosed || !service) return
   const current = await service
   const connections = await current.connections()
-  if (closed || admissionClosed || !connections.length) return
+  if (closed || admissionClosed) return
+  if (!connections.length) {
+    backgroundIdle = true
+    scheduleIdleWorkerClose()
+    return
+  }
   const eligible = connections.filter((entry) => ['pending', 'active'].includes(entry.state) && !entry.accessLocked)
   const selected = Array.from({ length: Math.min(2, eligible.length) }, (_, index) => eligible[(offset + index) % eligible.length])
   offset = eligible.length ? (offset + selected.length) % eligible.length : 0
@@ -99,6 +134,7 @@ export function closeDesktopTeamService(): Promise<void> {
   if (closing) return closing
   closed = true
   if (timer) { clearTimeout(timer); timer = null }
+  clearIdleCloseTimer()
   const work = (async () => {
     if (tick) await tick.catch(() => {})
     await Promise.allSettled([...pending])

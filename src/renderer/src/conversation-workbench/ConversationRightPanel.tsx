@@ -677,6 +677,14 @@ export function ConversationRightPanel({
     )}
     {renderedSurfaces.map(surface => {
       const selected = surface.id === renderedActive.id
+      // 仅挂载当前激活的 Tab（以及最近活跃的 1 个交互产物 iframe，避免相邻切换重刷），
+      // 彻底消灭最多 24 个重型文件/Diff/产物 DOM 与 iframe 同时隐藏保活导致的内存暴涨。
+      const keepMounted = selected || (
+        surface.kind === 'artifact'
+        && renderedActive.kind === 'artifact'
+        && renderedSurfaces.filter(item => item.kind === 'artifact').slice(-2).some(item => item.id === surface.id)
+      )
+      if (!keepMounted) return null
       return <div key={surface.id} ref={selected ? body : undefined} id={`${tabId(surface)}-body`}
         role="tabpanel" aria-labelledby={tabId(surface)} data-surface-kind={surface.kind} hidden={!selected}
         onScroll={event => { if (selected) positions.current.set(surface.id, event.currentTarget.scrollTop) }}

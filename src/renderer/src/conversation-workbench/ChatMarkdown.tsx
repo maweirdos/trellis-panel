@@ -18,11 +18,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, isStreaming = fal
   const root = files?.root
   const openFile = files?.open
   const resolve = useMemo(() => root ? (href: string, inline?: boolean) => resolveChatProjectFile(href, root, inline) : undefined, [root])
-  const blocks = isStreaming ? splitMarkdownBlocks(text) ?? [text] : [text]
+  const blocks = useMemo(() => (isStreaming ? splitMarkdownBlocks(text) ?? [text] : [text]), [isStreaming, text])
+  const chatFileLinks = useMemo(() => (resolve && openFile ? { resolve, open: openFile } : undefined), [resolve, openFile])
+  const className = useMemo(
+    () => (user ? 'user-message-markdown' : shouldPreserveAssistantLineBreaks(text) ? 'assistant-message-preserve-lines' : undefined),
+    [user, text],
+  )
   return <MarkdownView content={text} surface="chat" chatCodeBlock={ChatCodeBlock} blocks={blocks}
-    chatFileLinks={resolve && openFile ? { resolve, open: openFile } : undefined}
+    chatFileLinks={chatFileLinks}
     chatArtifactLinks={files?.artifact}
-    className={user ? 'user-message-markdown'
-      : shouldPreserveAssistantLineBreaks(text) ? 'assistant-message-preserve-lines' : undefined}
+    className={className}
     data-streaming={isStreaming ? '' : undefined} />
 })

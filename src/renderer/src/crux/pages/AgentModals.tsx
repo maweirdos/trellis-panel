@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useMemo, useState, type JSX } from 'react'
 import {
   Bot, Check, Code2, Coffee, FolderGit2, Maximize2, Minimize2,
@@ -104,9 +105,9 @@ export function CreateAgentModal({
   onClose: () => void
   onCreated: (agentId: string) => void
 }): JSX.Element | null {
-  const { snapshot, busy, run } = useCrux()
+  const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
   const setAgentSlotOverride = useLocalExecutionSlot((s) => s.setAgentOverride)
-  const { customRuntimes, updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform()
+  const { customRuntimes, updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform(useShallow((s) => ({ customRuntimes: s.customRuntimes, updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion })))
 
   const [scenarioId, setScenarioId] = useState<ScenarioPreset['id']>('code')
   const [avatarId, setAvatarId] = useState<CruxAgentAvatarId>()
@@ -425,7 +426,7 @@ export function CreateCrewModal({
   onClose: () => void
   onCreated: (crewId: string) => void
 }): JSX.Element | null {
-  const { snapshot, busy, run } = useCrux()
+  const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
   const [spaceId, setSpaceId] = useState(defaultSpaceId)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -601,7 +602,7 @@ export function AssignTaskModal({
   onCreateNewTask: () => void
   onDelegateTask: (taskId: string) => void
 }): JSX.Element | null {
-  const { snapshot } = useCrux()
+  const snapshot = useCrux((s) => s.snapshot)
   const [query, setQuery] = useState('')
 
   const activeTarget = useRetainedValue(target)

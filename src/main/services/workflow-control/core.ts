@@ -1,5 +1,6 @@
 /** Clean-room control storage. All SQL/transaction work runs in the owned worker. */
 import { DatabaseSync } from 'node:sqlite'
+import { enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, isAbsolute } from 'node:path'
@@ -77,6 +78,7 @@ export class WorkflowControlCore implements WorkflowJournalPort, WorkflowReportS
     this.db = db
     try {
       db.exec(`PRAGMA busy_timeout=${this.busyTimeoutMs};`)
+      enableIncrementalAutoVacuumIfFresh(db)
       const hasTable = (name: string): boolean => db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined
       const version = (table: string, key: string): number => {
         if (!hasTable(table)) return 0

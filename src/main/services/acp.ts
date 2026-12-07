@@ -3,7 +3,7 @@ import { app } from 'electron'
 import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../shared/private-conversations'
 import { captureAcpPermissionToolFacts, formatAcpPermissionReview, isAcpPermissionReviewable, type AcpPermissionToolFacts } from '../../shared/acp-permission-review'
 import { acpConfigOptionAcknowledgement, acpModelSelection, assertPlanningObservation, establishPlanningPolicy, taskPlanningModelSelection, verifyPlanningPolicy, rejectPlanningPermission, planningPermissionReview, samePlanningPolicy, type AcpConfigOptionAcknowledgement, type PlanningPolicyPort, type PlanningObservation } from './acp/task-planning-policy'
-import { assertRuntimeExecutionHost } from './runtime-host'
+import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
 import { DaemonError } from '../daemon/errors'
 import { nativeTaskFailure } from './native-task-failure'
 import { createHash, randomUUID } from 'crypto'
@@ -2811,6 +2811,19 @@ export async function shutdownAcp(): Promise<void> {
   if (sessions.size || resuming.size || connectionReservations.size) throw new Error('ACP 原有连接或启动操作尚未确认释放')
   await stopAcpHistory()
 }
+
+registerLegacyRuntimeDrainer('acp', {
+  closeAdmission: closeAcpAdmission,
+  async drain() {
+    await Promise.allSettled(
+      listOwnedAcpSessionFacts()
+        .filter((session) => session.turnActive || session.accepting || session.pendingPermission)
+        .map((session) => cancelAcpSession(session.projectRoot, session.sessionId))
+    )
+    await shutdownAcp()
+  },
+  hasRemaining: () => listOwnedAcpSessionFacts().length > 0
+})
 
 /**
  * Trellis 轨道统一入口：watcher / jira / bridge notify 调用。

@@ -1,9 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { accessSync, constants, realpathSync, statSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
-import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
-import { delimiter, dirname, extname, isAbsolute, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { ModelInfo, Options, PermissionMode, PermissionResult, Query, SDKMessage, SDKUserMessage, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import * as Effect from 'effect/Effect'
@@ -12,8 +9,9 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared
 import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
 import { DaemonError } from '../../../../daemon/errors'
 import { spawnCodexOwnedProcess, type CodexOwnedProcess } from '../codex/process-owner'
-import { driverActionEvidence, driverConfigurationKey, hostUnsupported } from '../core/catalog'
-import { claudeProvenanceStatPaths, createClaudeProvenanceResolver, readClaudeBindingMetadata } from '../core/model-provenance'
+import { driverActionEvidence, hostUnsupported } from '../core/catalog'
+import { createClaudeProvenanceResolver } from '../core/model-provenance'
+import { claudeBindingKey, claudeConfigurationKey, comparePath, physicalExecutable, resolveClaudeSdkExecutablePath } from './config'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
 import type {
@@ -27,62 +25,7 @@ const run = <Value>(action: () => Promise<Value>): Effect.Effect<Value, Error> =
 type SdkQuery = typeof import('@anthropic-ai/claude-agent-sdk').query
 type SdkSessionInfo = typeof import('@anthropic-ai/claude-agent-sdk').getSessionInfo
 type SdkInit = Extract<SDKMessage, { type: 'system'; subtype: 'init' }>
-const comparePath = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
-
-function physicalExecutable(file: string): string {
-  const unpacked = file.replace(/\.asar(?=[\\/])/i, '.asar.unpacked')
-  if (!isAbsolute(unpacked) || !statSync(unpacked).isFile()) throw new Error('Claude native executable is unavailable.')
-  accessSync(unpacked, constants.X_OK)
-  return realpathSync.native(unpacked)
-}
-
-export function claudeConfigurationKey(env: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
-  const home = env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-  const files = [
-    ...['settings.json', '.credentials.json'].map(file => join(home, file)),
-    ...claudeProvenanceStatPaths(env),
-  ].map(file => {
-    try { const info = statSync(file); return [info.ino, info.size, info.mtimeMs] } catch { return null }
-  })
-  let resolvedBinary: unknown = null
-  try {
-    const exe = realpathSync.native(resolveClaudeSdkExecutablePath(env))
-    const info = statSync(exe)
-    resolvedBinary = [comparePath(exe), info.size, info.mtimeMs]
-  } catch { /* unavailable */ }
-  // 使用实际解析出的 Claude 可执行文件元数据替代整串易变 PATH，防止 IDE/npm 环境变量微调击穿缓存。
-  return driverConfigurationKey([home, files, env.CLAUDE_EXECUTABLE ?? null, resolvedBinary, env.ANTHROPIC_BASE_URL,
-    env.ANTHROPIC_API_KEY, env.CLAUDE_CODE_OAUTH_TOKEN, env.ANTHROPIC_AUTH_TOKEN, env.CLAUDE_CODE_USE_BEDROCK, env.CLAUDE_CODE_USE_VERTEX], fingerprintKey)
-}
-
-/**
- * 稳定的 Claude 会话账号/端点绑定指纹：不绑定易变文件 mtime/size、OAuth access_token 刷新或二进制版本。
- */
-export function claudeBindingKey(env: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
-  const meta = readClaudeBindingMetadata(env)
-  return driverConfigurationKey([meta.configHome, meta.baseUrl, meta.useBedrock, meta.useVertex, meta.accountIdentity], fingerprintKey)
-}
-
-export function resolveClaudeSdkExecutablePath(env: NodeJS.ProcessEnv): string {
-  const explicit = env.CLAUDE_EXECUTABLE
-  const directories = (env.PATH ?? env.Path ?? '').split(delimiter).filter(isAbsolute)
-  const nativePackage = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`
-  const nativeName = process.platform === 'win32' ? 'claude.exe' : 'claude'
-  const candidates = explicit ? [explicit] : directories.flatMap(directory => process.platform === 'win32' ? [
-    join(directory, 'claude.exe'),
-    join(directory, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'),
-    join(directory, '..', 'Packages', 'Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe', 'claude.exe'),
-  ] : [join(directory, 'claude')])
-  if (!explicit) {
-    if (process.resourcesPath) candidates.push(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', nativePackage, nativeName))
-    try { candidates.push(join(dirname(createRequire(__filename).resolve(`${nativePackage}/package.json`)), nativeName)) } catch { }
-  }
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate) || (process.platform === 'win32' && extname(candidate).toLowerCase() !== '.exe')) continue
-    try { return physicalExecutable(candidate) } catch { continue }
-  }
-  throw new DaemonError('E_UNAVAILABLE', '没有找到已配置的 Claude CLI 原生可执行文件。')
-}
+export { claudeBindingKey, claudeConfigurationKey, resolveClaudeSdkExecutablePath }
 
 class ClaudeOwnedTransport extends EventEmitter {
   readonly stdin = new PassThrough()

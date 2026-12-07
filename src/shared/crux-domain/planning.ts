@@ -20,7 +20,7 @@ import type {
   CruxView,
   CruxViewFilter
 } from '../crux'
-import { loadSnapshot, mutate, nextId, nowIso } from './store'
+import { loadSnapshot, mutate, nextId, nowIso, peekSnapshot } from './store'
 import { pushActivity, pushInbox } from './activity-inbox'
 import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
 
@@ -731,8 +731,8 @@ function scheduleDue(automation: CruxAutomation, now: Date): boolean {
  */
 export function tickScheduledAutomations(now: Date = new Date()): CruxSnapshot {
   if (!Number.isFinite(now.getTime())) fail('定时检查时间无效')
-  const current = loadSnapshot()
-  if (!current.automations.some((automation) => scheduleDue(automation, now))) return current
+  const current = peekSnapshot()
+  if (!current.automations.some((automation) => scheduleDue(automation, now))) return current as CruxSnapshot
   return mutate((draft) => {
     for (const automation of draft.automations) {
       if (!scheduleDue(automation, now)) continue

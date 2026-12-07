@@ -1,8 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { CancelledNotificationSchema, JSONRPCNotificationSchema, JSONRPCRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
 import type { KnowledgeReadResult, KnowledgeScope, KnowledgeSearchResult } from '../../../shared/knowledge-access'
 import { KNOWLEDGE_READ_PAGE_LIMIT } from '../../../shared/knowledge-access'
@@ -15,6 +14,34 @@ import { KNOWLEDGE_CONVERSATION_INSTRUCTIONS } from './instructions'
 import { formatKnowledgeResult, KNOWLEDGE_SEARCH_LIMIT } from './results'
 
 const MAX_BODY_BYTES = 1024 * 1024
+
+type KnowledgeMcpSdk = {
+  readonly McpServer: typeof import('@modelcontextprotocol/sdk/server/mcp.js').McpServer
+  readonly StreamableHTTPServerTransport: typeof import('@modelcontextprotocol/sdk/server/streamableHttp.js').StreamableHTTPServerTransport
+  readonly CancelledNotificationSchema: typeof import('@modelcontextprotocol/sdk/types.js').CancelledNotificationSchema
+  readonly JSONRPCNotificationSchema: typeof import('@modelcontextprotocol/sdk/types.js').JSONRPCNotificationSchema
+  readonly JSONRPCRequestSchema: typeof import('@modelcontextprotocol/sdk/types.js').JSONRPCRequestSchema
+}
+let knowledgeMcpSdkPromise: Promise<KnowledgeMcpSdk> | undefined
+function loadKnowledgeMcpSdk(): Promise<KnowledgeMcpSdk> {
+  if (!knowledgeMcpSdkPromise) {
+    knowledgeMcpSdkPromise = Promise.all([
+      import('@modelcontextprotocol/sdk/server/mcp.js'),
+      import('@modelcontextprotocol/sdk/server/streamableHttp.js'),
+      import('@modelcontextprotocol/sdk/types.js')
+    ]).then(([mcp, http, types]) => ({
+      McpServer: mcp.McpServer,
+      StreamableHTTPServerTransport: http.StreamableHTTPServerTransport,
+      CancelledNotificationSchema: types.CancelledNotificationSchema,
+      JSONRPCNotificationSchema: types.JSONRPCNotificationSchema,
+      JSONRPCRequestSchema: types.JSONRPCRequestSchema
+    })).catch((error) => {
+      knowledgeMcpSdkPromise = undefined
+      throw error
+    })
+  }
+  return knowledgeMcpSdkPromise
+}
 const MAX_REQUESTS = 32
 const MAX_TOOL_CALLS = 4
 const MAX_GRANTS = 16
@@ -181,8 +208,8 @@ export class KnowledgeMcpBridge {
     if (Number(request.headers['content-length'] ?? 0) > MAX_BODY_BYTES) { reply(response, 413); request.resume(); return }
     if (this.requests >= MAX_REQUESTS) { reply(response, 429); request.resume(); return }
     this.requests += 1
-    let server: McpServer | undefined
-    let transport: StreamableHTTPServerTransport | undefined
+    let server: McpServerInstance | undefined
+    let transport: StreamableHTTPServerTransportInstance | undefined
     let rpcKey: string | undefined
     const afterWrite: Array<() => Promise<void>> = []
     const requestAbort = new AbortController()
@@ -202,6 +229,7 @@ export class KnowledgeMcpBridge {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
       if (!body || typeof body !== 'object' || Array.isArray(body)) { reply(response, 400); return }
       if (grant.abort.signal.aborted) { reply(response, 401); return }
+      const { McpServer, StreamableHTTPServerTransport, CancelledNotificationSchema, JSONRPCNotificationSchema, JSONRPCRequestSchema } = await loadKnowledgeMcpSdk()
       const notification = JSONRPCNotificationSchema.safeParse(body)
       if (notification.success && notification.data.method === 'notifications/cancelled') {
         const cancelled = CancelledNotificationSchema.safeParse(notification.data)
@@ -218,7 +246,7 @@ export class KnowledgeMcpBridge {
         // stateless mode; correlate only within this authenticated grant.
         grant.rpcRequests.set(rpcKey, requestAbort)
       }
-      server = this.createServer(grant, requestAbort.signal, (callback) => afterWrite.push(callback))
+      server = this.createServer(McpServer, grant, requestAbort.signal, (callback) => afterWrite.push(callback))
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       await server.connect(transport)
       await transport.handleRequest(request, response, body)
@@ -253,7 +281,7 @@ export class KnowledgeMcpBridge {
     })
   }
 
-  private createServer(grant: Grant, signal: AbortSignal, afterWrite: AfterWrite): McpServer {
+  private createServer(McpServer: KnowledgeMcpSdk['McpServer'], grant: Grant, signal: AbortSignal, afterWrite: AfterWrite): McpServerInstance {
     const server = new McpServer({ name: 'trellis-project-knowledge', version: '1.1.0' }, { maxToolInputElements: 128, instructions: KNOWLEDGE_CONVERSATION_INSTRUCTIONS })
     const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     server.registerTool('knowledge_search', {

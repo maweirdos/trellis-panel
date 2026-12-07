@@ -48,7 +48,30 @@ class DiffAbortedError extends Error {
 class DiffWorkerError extends Error {}
 
 let worker: Worker | null = null
+let idleTimer: NodeJS.Timeout | null = null
 let nextRequestId = 0
+const WORKER_IDLE_TTL_MS = 120_000
+
+function clearIdleTimer(): void {
+  if (idleTimer) {
+    clearTimeout(idleTimer)
+    idleTimer = null
+  }
+}
+
+function scheduleIdleTerminate(): void {
+  clearIdleTimer()
+  if (!worker || pending.size > 0) return
+  idleTimer = setTimeout(() => {
+    idleTimer = null
+    if (worker && pending.size === 0) {
+      const w = worker
+      worker = null
+      void w.terminate().catch(() => undefined)
+    }
+  }, WORKER_IDLE_TTL_MS)
+  idleTimer.unref()
+}
 
 interface PendingEntry {
   resolve: (core: UnifiedDiffCore) => void
@@ -68,6 +91,7 @@ function settleOk(id: number, core: UnifiedDiffCore): void {
   pending.delete(id)
   clearTimeout(entry.timer)
   entry.resolve(core)
+  scheduleIdleTerminate()
 }
 
 function settleErr(id: number, err: Error): void {
@@ -76,10 +100,12 @@ function settleErr(id: number, err: Error): void {
   pending.delete(id)
   clearTimeout(entry.timer)
   entry.reject(err)
+  scheduleIdleTerminate()
 }
 
 /** 终止 worker 并拒绝所有 in-flight 请求（超时、异常退出、应用退出共用）。 */
 function killWorker(reason: Error): void {
+  clearIdleTimer()
   const w = worker
   worker = null
   for (const [, entry] of pending) {
@@ -112,6 +138,7 @@ function ensureWorker(): Worker {
 }
 
 function computeViaWorker(oldText: string, newText: string, timeoutMs: number): Promise<UnifiedDiffCore> {
+  clearIdleTimer()
   const w = ensureWorker()
   nextRequestId += 1
   const id = nextRequestId

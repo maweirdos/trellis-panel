@@ -1,6 +1,7 @@
 appId: com.crux.desktop
 productName: Crux
 publish: null
+compression: maximum
 directories:
   output: release
 files:
@@ -14,6 +15,22 @@ files:
   - "!node_modules/@transcribe-cpp/**"
   - "!node_modules/koffi/**"
   - "!node_modules/@koromix/koffi-*/**"
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.cts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/**/*.tsbuildinfo"
+  - "!node_modules/effect/package/**"
+  - "!node_modules/effect/src/**"
+  - "!node_modules/effect/ai-docs/**"
+  - "!node_modules/@agentclientprotocol/sdk/sdk-stage/**"
+  - "!node_modules/@agentclientprotocol/sdk/schema/**"
+  - "!node_modules/@larksuiteoapi/node-sdk/types/**"
+  - "!node_modules/@larksuiteoapi/node-sdk/es/**"
+  - "!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks,.github}/**"
+  - "!node_modules/**/*.md"
+  - "node_modules/**/LICENSE*"
+  - "node_modules/**/NOTICE*"
   - package.json
   - resources/brand/**
   - "!resources/brand/crux-concept/**"
@@ -77,6 +94,8 @@ asarUnpack:
   - "out/main/*-worker.js"
   - "out/main/daemon-cli.js"
   - "out/main/daemon-host.js"
+  - "out/main/daemon-codex-app-server.js"
+  - "out/main/daemon-acp-core.js"
   - "node_modules/@anthropic-ai/claude-agent-sdk-win32-*/claude.exe"
 win:
   icon: resources/brand/icon.ico

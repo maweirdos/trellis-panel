@@ -5,6 +5,7 @@ import { OrchestrationV2DomainEventJson } from '../../../../shared/conversation/
 import { DaemonError } from '../../../daemon/errors'
 import type { ConversationAttachmentStore } from '../attachments'
 import type { ConversationThreadDetachConfirmation } from '../providers/registry'
+import { compactSqliteDatabase } from '../../storage/zstd-codec'
 
 const cleanupPending = 'thread.cleanup.local-pending'
 const nativeCleanupPending = 'thread.cleanup.native-pending'
@@ -112,11 +113,26 @@ export function completeThreadDeletion(
     if (confirmed) {
       attachments.releaseDeletedThreadClaims(threadId)
       database.prepare('DELETE FROM conversation_v2_native_bindings WHERE thread_id = ?').run(threadId)
+      // 彻底清除已确认永久删除会话的正文、中间事件与检查点投影，仅保留 thread_id 墓碑与 thread.deleted 审计事件。
+      database.prepare("DELETE FROM conversation_v2_events WHERE thread_id = ? AND event_type <> 'thread.deleted'").run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_messages WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_turn_items WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_runs WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_run_attempts WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_nodes WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_checkpoints WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_projection_runtime_requests WHERE thread_id = ?').run(threadId)
+      try {
+        database.prepare('DELETE FROM conversation_v2_message_fts WHERE thread_id = ?').run(threadId)
+      } catch { /* FTS5 未启用时跳过 */ }
       const completed = database.prepare('UPDATE conversation_v2_command_targets SET detail = ? WHERE command_id = ?')
         .run(nativeConfirmation ? `${cleanupComplete}:${nativeConfirmation}` : cleanupComplete, commandId)
       if (completed.changes !== 1) throw new Error('The original thread deletion cleanup could not be recorded.')
     }
     database.exec('COMMIT')
+    if (confirmed) {
+      compactSqliteDatabase(database, { maxPages: 512 })
+    }
   } catch (error) {
     database.exec('ROLLBACK')
     throw error

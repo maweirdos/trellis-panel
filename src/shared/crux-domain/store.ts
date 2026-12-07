@@ -3,6 +3,7 @@ import { cruxSnapshotSchema } from '../crux-schema'
 
 export interface CruxDomainStore {
   loadSnapshot(): CruxSnapshot
+  peekSnapshot?(): Readonly<CruxSnapshot>
   mutate<T>(action: (draft: CruxSnapshot) => T): { result: T; snapshot: CruxSnapshot }
 }
 
@@ -16,6 +17,7 @@ function current(): CruxDomainStore {
 }
 
 export function loadSnapshot(): CruxSnapshot { return current().loadSnapshot() }
+export function peekSnapshot(): Readonly<CruxSnapshot> { const store = current(); return store.peekSnapshot ? store.peekSnapshot() : store.loadSnapshot() }
 export function mutate<T>(action: (draft: CruxSnapshot) => T): { result: T; snapshot: CruxSnapshot } { return current().mutate(action) }
 export function nextId(prefix: string): string { return `${prefix}-${crypto.randomUUID()}` }
 export function nowIso(): string { return new Date().toISOString() }
@@ -28,6 +30,7 @@ export function withCruxDomainSnapshot<T>(snapshot: CruxSnapshot, action: () => 
   let writing = false
   repository = {
     loadSnapshot: () => structuredClone(owned),
+    peekSnapshot: () => owned,
     mutate: <R>(write: (draft: CruxSnapshot) => R) => {
       if (writing) throw new Error('Collaboration domain cannot nest write transactions')
       const draft = structuredClone(owned)

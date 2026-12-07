@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import {
   Archive, AtSign, Bot, ChevronDown, ChevronRight, Copy, Cpu, FileText,
@@ -99,7 +100,7 @@ function buildAgentInput(agent: CruxAgent): CruxAgentInput & { id: string } {
  * - 真实引擎图标分组 RuntimePicker（切换即实时同步对应官方品牌图标）
  */
 export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element | null {
-  const { snapshot, currentSpaceId, workspaceContext, busy, run, setCurrentSpace, setModule, openTask, beginCreateTask } = useCrux()
+  const { snapshot, currentSpaceId, workspaceContext, busy, run, setCurrentSpace, setModule, openTask, beginCreateTask } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule, openTask: s.openTask, beginCreateTask: s.beginCreateTask })))
   const inspectAgentId = useAgentChatBridge((s) => s.inspectAgentId)
   const setInspectAgentId = useAgentChatBridge((s) => s.setInspectAgentId)
   const runs = useTaskRuns((s) => s.runs)
@@ -119,7 +120,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
     recordAgentInstructionVersion,
     getCrewQuickReplies,
     setCrewQuickReplies
-  } = useCollaborationPlatform()
+  } = useCollaborationPlatform(useShallow((s) => ({ favorites: s.favorites, toggleFavorite: s.toggleFavorite, customRuntimes: s.customRuntimes, runtimeLaunchConfigs: s.runtimeLaunchConfigs, setRuntimeLaunchConfig: s.setRuntimeLaunchConfig, getAgentMeta: s.getAgentMeta, updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion, getCrewQuickReplies: s.getCrewQuickReplies, setCrewQuickReplies: s.setCrewQuickReplies })))
 
   const [detectedRuntimes, setDetectedRuntimes] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
   const [pill, setPill] = useState<FilterPill>('all')
@@ -782,7 +783,7 @@ function AgentInspectorDrawer({
   stopRun: (runId: string) => void
   rerun: (runId: string) => void
 }): JSX.Element | null {
-  const { snapshot, busy, run, setCurrentSpace, setModule } = useCrux()
+  const { snapshot, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
   const runs = useTaskRuns((s) => s.runs)
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
   const meta = useCollaborationPlatform((s) => s.getAgentMeta(agent.id))
@@ -2305,7 +2306,7 @@ function CrewInspectorDrawer({
   quickReplies: Array<{ id: string; label: string; prompt: string }>
   onSaveQuickReplies: (replies: Array<{ id: string; label: string; prompt: string }>) => void
 }): JSX.Element | null {
-  const { snapshot, busy, run } = useCrux()
+  const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
   const runs = useTaskRuns((s) => s.runs)
   const [tab, setTab] = useState<'overview' | 'tasks'>('overview')
   const [replyLabel, setReplyLabel] = useState('')

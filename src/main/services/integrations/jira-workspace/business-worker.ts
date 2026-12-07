@@ -16,6 +16,8 @@ type Entry = ReturnType<JiraWorkspaceRepository['read']>['businessDispatches'][n
 class IneligibleBusinessAction extends Error {}
 /** The common daemon ledger owns jobs; retained Jira evidence fences uncertain provider writes. */
 export class JiraBusinessWorker implements IntegrationWorkPort {
+  private lastPollAt = 0
+  private static readonly MIN_POLL_INTERVAL_MS = 10_000
   constructor(private readonly repository: JiraWorkspaceRepository, private readonly authority: JiraWorkspaceAuthority, private readonly ledger: DaemonRepository, private readonly scheduler: IntegrationScheduler, private readonly sender: () => NativeTeamBusinessSender, private readonly profileId: string) {}
   supports(kind: IntegrationJob['input']['kind']): boolean { return kind === 'notification' }
   private entry(job: IntegrationJob): Entry {
@@ -65,7 +67,13 @@ export class JiraBusinessWorker implements IntegrationWorkPort {
     return new JiraRemote(connection, signal)
   }
   async pollDue(run: (grant: WorkspaceGrant, action: () => Promise<unknown>) => Promise<unknown>): Promise<void> {
-    for (const original of this.repository.read().plans) {
+    const now = Date.now()
+    if (now - this.lastPollAt < JiraBusinessWorker.MIN_POLL_INTERVAL_MS) return
+    const plans = this.repository.read().plans
+    const spacePlans = plans.filter((entry) => Boolean(entry.value.platformSpaceId))
+    this.lastPollAt = now
+    if (spacePlans.length === 0) return
+    for (const original of spacePlans) {
       const spaceId = original.value.platformSpaceId
       if (!spaceId) continue
       try { await run(original.workspace, async () => {

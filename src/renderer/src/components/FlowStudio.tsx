@@ -39,10 +39,16 @@ import type { JSX } from 'react'
 
 type Panel = 'design' | 'detail' | 'run'
 
+const MAX_RUNNING_FLOW_EVENTS = 2000
+const flowTimeFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+function formatFlowTime(ts: number): string {
+  return flowTimeFormatter.format(ts)
+}
+
 export function FlowStudio(): JSX.Element {
   const pushToast = useApp((s) => s.pushToast)
   const aiEnabled = useApp((s) => s.settings?.ai.enabled ?? false)
-  const snapshot = useApp((s) => s.snapshot)
+  const snapshotRoot = useApp((s) => s.snapshot?.meta.root ?? null)
 
   const [flows, setFlows] = useState<FlowSummary[]>([])
   const [templates, setTemplates] = useState<FlowDef[]>([])
@@ -83,21 +89,43 @@ export function FlowStudio(): JSX.Element {
       if (r.ok && r.templates) setTemplates(r.templates)
     })
     void refreshHistory()
-  }, [refreshFlows, refreshHistory, snapshot?.meta.root])
+  }, [refreshFlows, refreshHistory, snapshotRoot])
 
-  /* 事件订阅 */
+  /* 事件订阅：rAF 合帧批处理 + 上限截断，消除高频输出下 O(N²) 数组复制 */
   useEffect(() => {
+    let pendingBatch: FlowRunEvent[] = []
+    let rafId = 0
+    const flushBatch = (): void => {
+      rafId = 0
+      if (pendingBatch.length === 0) return
+      const batch = pendingBatch
+      pendingBatch = []
+      const currentRunId = activeRunIdRef.current
+      const relevant = batch.filter((item) => item.runId === currentRunId)
+      if (relevant.length === 0) return
+      setRunningEvents((cur) => {
+        const merged = cur.concat(relevant)
+        return merged.length > MAX_RUNNING_FLOW_EVENTS ? merged.slice(-MAX_RUNNING_FLOW_EVENTS) : merged
+      })
+    }
     const offOutput = api.onFlowOutput((e) => {
-      setRunningEvents((cur) => (e.runId === activeRunIdRef.current ? [...cur, e] : cur))
+      if (e.runId !== activeRunIdRef.current) return
+      pendingBatch.push(e)
+      if (!rafId) rafId = window.requestAnimationFrame(flushBatch)
     })
     const offDone = api.onFlowDone((e) => {
       if (e.runId !== activeRunIdRef.current) return
+      if (rafId) {
+        window.cancelAnimationFrame(rafId)
+        flushBatch()
+      }
       setRunStatus(e.status === 'completed' ? 'completed' : e.status === 'aborted' ? 'aborted' : 'error')
       setRunError(e.error ?? null)
       setActiveRunId(null)
       void refreshHistory()
     })
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
       offOutput()
       offDone()
     }
@@ -106,7 +134,7 @@ export function FlowStudio(): JSX.Element {
   const activeRunIdRef = useRef<string | null>(null)
   useEffect(() => {
     activeRunIdRef.current = activeRunId
-    eventsEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    eventsEndRef.current?.scrollIntoView({ behavior: 'auto' })
   }, [activeRunId, runningEvents.length])
 
   /* AI 生成 */
@@ -475,7 +503,7 @@ export function FlowStudio(): JSX.Element {
                         )}
                       </div>
                       <span className="shrink-0 font-mono text-my-2xs text-my-placeholder">
-                        {new Date(e.ts).toLocaleTimeString('zh-CN', { hour12: false })}
+                        {formatFlowTime(e.ts)}
                       </span>
                     </div>
                   )

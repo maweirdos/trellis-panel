@@ -102,6 +102,8 @@ export class DaemonRepository {
   grant(id: string): WorkspaceGrant | null { return structuredClone(this.state.grants.find((grant) => grant.workspaceId === id) ?? null) }
   jobs(workspaceId: string): IntegrationJob[] { return structuredClone(this.state.jobs.filter((job) => job.workspaceId === workspaceId)) }
   allJobs(): IntegrationJob[] { return structuredClone(this.state.jobs) }
+  /** 只读高速快照：供后台每秒调度轮询避免反复 structuredClone 整个作业表。 */
+  peekJobs(): readonly IntegrationJob[] { return this.state.jobs }
   admission(jobId: string): WorkspaceGrant | null { return structuredClone(this.state.admissions.find((item) => item.jobId === jobId)?.grant ?? null) }
   admittedOwner(jobId: string): ProcessOwner | null { return structuredClone(this.state.admissions.find((item) => item.jobId === jobId)?.owner ?? null) }
   job(id: string, workspaceId: string): IntegrationJob | null { return structuredClone(this.state.jobs.find((job) => job.id === id && job.workspaceId === workspaceId) ?? null) }

@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useLayoutEffect, type JSX } from 'react'
 import { useApp } from '../../store'
 import { hasIpc } from '../../api'
@@ -14,7 +15,7 @@ import { NewTaskModal } from '../../crux/pages/TaskDetailDrawer'
 
 function PersonalTeamTasks(): JSX.Element {
   useCollaborationWorkspace()
-  const { snapshot, loadError, bootstrap, createTaskOpen, createTaskContext, setCreateTaskOpen } = useCrux()
+  const { snapshot, loadError, bootstrap, createTaskOpen, createTaskContext, setCreateTaskOpen } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, loadError: s.loadError, bootstrap: s.bootstrap, createTaskOpen: s.createTaskOpen, createTaskContext: s.createTaskContext, setCreateTaskOpen: s.setCreateTaskOpen })))
   useEffect(() => () => {
     useCrux.getState().openTask(null)
     useCrux.getState().setCreateTaskOpen(false)

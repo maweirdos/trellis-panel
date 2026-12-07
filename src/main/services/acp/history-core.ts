@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { compactSqliteDatabase, enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -67,6 +68,7 @@ export class AcpHistoryCore {
     this.db = new DatabaseSync(path)
     try {
       if (fresh) {
+        enableIncrementalAutoVacuumIfFresh(this.db)
         this.db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;')
         this.db.exec(SCHEMA)
         this.db.prepare('INSERT INTO archive_meta VALUES(?,?)').run('version', String(DB_VERSION))
@@ -91,6 +93,7 @@ export class AcpHistoryCore {
       this.db.prepare('DELETE FROM imports WHERE root=? AND sessionId=?').run(root, sessionId)
       this.db.prepare('DELETE FROM sessions WHERE root=? AND sessionId=?').run(root, sessionId)
     })
+    compactSqliteDatabase(this.db, { maxPages: 0, fullVacuumAboveBytes: 512 * 1024 })
   }
   titleMaterial(root: string, sessionId: string): { question: string; delivery: string; digest: string } | null {
     if (!this.session(root, sessionId)) return null

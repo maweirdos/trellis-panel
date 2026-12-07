@@ -24,9 +24,21 @@ export async function prepareSpeechRuntime(root = fileURLToPath(new URL('..', im
   }))
   await mkdir(target, { recursive: true })
   await cp(join(root, 'resources', 'speech', 'worker.mjs'), join(target, 'worker.mjs'))
+  const skipSpeechRe = /(?:^|[\\/])(?:src|vendor|doc|docs|test|tests|__tests__|examples?)(?:$|[\\/])|\.(?:map|d\.ts|d\.cts|d\.mts)$/i
   for (const { source, destination } of sources) {
     await mkdir(dirname(destination), { recursive: true })
-    await cp(source, destination, { recursive: true, dereference: true })
+    await cp(source, destination, {
+      recursive: true,
+      dereference: true,
+      filter: (srcPath) => {
+        const relPath = srcPath.slice(source.length)
+        if (!relPath) return true
+        const base = srcPath.slice(Math.max(srcPath.lastIndexOf('/'), srcPath.lastIndexOf('\\')) + 1)
+        if (/^(?:license|notice)/i.test(base)) return true
+        if (base.toLowerCase().endsWith('.md')) return false
+        return !skipSpeechRe.test(relPath)
+      }
+    })
   }
 }
 

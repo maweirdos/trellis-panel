@@ -424,8 +424,7 @@ export const useMy: UseMyStore = resolveMyStore()
 /* ------- 派生工具 ------- */
 
 export function useProject(): ReturnType<typeof deriveDataset>['projects'][number] {
-  const { data } = useMy()
-  return data.projects[0]
+  return useMy((s) => s.data.projects[0])
 }
 
 export const PRIORITY_ORDER: Record<Priority, number> = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }

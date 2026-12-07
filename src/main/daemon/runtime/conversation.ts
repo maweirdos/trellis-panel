@@ -21,6 +21,7 @@ import { ThreadMessageIntake } from '../../services/conversation/orchestration/T
 import { ConversationEventSink } from '../../services/conversation/orchestration/EventSink'
 import { ThreadCommands, lifecycleEvent, type ThreadEffectRow } from '../../services/conversation/orchestration/ThreadCommands'
 import { completeThreadDeletion, recordThreadDeletionDetach } from '../../services/conversation/orchestration/ThreadDeletion'
+import { compactSqliteDatabase } from '../../services/storage/zstd-codec'
 import { ThreadRelations } from '../../services/conversation/orchestration/ThreadRelations'
 import { compactionFromPayload, ThreadContinuation } from '../../services/conversation/orchestration/ThreadContinuation'
 import { ContextHandoff, renderPortableHistory, type PortableHistory } from '../../services/conversation/orchestration/ContextHandoff'
@@ -245,6 +246,10 @@ export class ConversationRuntime {
       isClosing: () => this.closing,
       assertOwner: () => this.ports.assertOwner(),
       hasActiveTurnForDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver),
+      hasPendingNativeRequestForDriver: driver => this.runtimeRequests.hasPendingNativeRequestMatching(turn => turn.driver === driver),
+      hasInFlightDispatchForDriver: (_root, driver) =>
+        this.dispatches.size > 0
+        || [...this.unsettledTerminals.values()].some(entry => entry.turn.driver === driver),
     })
     this.runtimeRequests = new RuntimeRequestService<ActiveTurn>(this.projections, this.eventSink, this.commands, this.relations)
     this.ingestor = new ProviderEventIngestor<ActiveTurn>(
@@ -803,6 +808,8 @@ export class ConversationRuntime {
     this.usageLimitRecovery.cancel(threadId, '会话已删除，取消自动重试。')
     this.idleCompaction.cancel(threadId)
     this.runtimeRequests.clearSessionApprovals(threadId)
+    this.threadArtifactMcps.delete(threadId)
+    this.threadAuthorities.delete(threadId)
     const accepted = original ?? this.commands.changeThread(command, authority, {
       hasLiveTurn, hasLoadedThread: this.sessions.loadedThreads.has(threadId),
     }, this.relations.deletionEvents(threadId, authority, command.onlyIfUnused === true))
@@ -1964,7 +1971,11 @@ export class ConversationRuntime {
     const outboxStatus = status === 'completed' ? 'succeeded' : status === 'failed' ? 'failed' : 'cancelled'
     if (turn.backgroundTimeout) clearTimeout(turn.backgroundTimeout)
     this.settleOutcome(row, row.thread_id, runId, status, terminal.error, outboxStatus, new Date().toISOString(), turn)
+    try {
+      this.eventSink.compactSettledRunEvents(row.thread_id, runId)
+    } catch { /* 碎片压缩失败不影响回合结算 */ }
     if (this.activeTurns.get(row.thread_id) === turn) this.activeTurns.delete(row.thread_id)
+    this.sessions.touchDriver(turn.driver)
     void this.retireWorktreeWriter(turn.writerSlot, turn)
     if (!this.dispatches.has(row.command_id)) this.scheduleNext(row.thread_id, turn.authority)
   }
@@ -2874,6 +2885,7 @@ export class ConversationRuntime {
     ]), this.deadlines.close, '等待原工作器退出').finally(() => {
       this.worker.reconcile('shutdown', { continueAfterRestart: this.shouldContinueAfterRestart() })
       this.relations.reconcileAfterRecovery(this.eventSink)
+      compactSqliteDatabase(this.database, { checkpoint: true, maxPages: 1024 })
     })
     if (unconfirmed.length > 0) throw new Error(`${unconfirmed.length} conversation engine process(es) did not confirm exit; their ownership is retained.`)
   }

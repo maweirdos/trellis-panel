@@ -1,38 +1,55 @@
-import { Fragment, useEffect, useState, type JSX } from 'react'
+import { Fragment, memo, useEffect, useState, type JSX } from 'react'
 import { Check, Copy, TriangleAlert, WrapText } from 'lucide-react'
-import type { highlightChatCode } from '../conversation-workbench/highlightChatCode'
+import type * as HighlightModule from '../conversation-workbench/highlightChatCode'
 import type { ChatCodeBlockProps } from './MarkdownView'
 import { useMy } from '../my/store'
 import { themeColorScheme } from '@shared/theme'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
+
+let loadedHighlightModule: typeof HighlightModule | null = null
 
 /**
  * Markdown code block renderer for conversation messages:
  * a bordered secondary frame whose header carries the language and icon-only
  * wrap/copy actions. Copy keeps Crux's guarded clipboard feedback.
  */
-export function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
+export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
   const copy = useCopyFeedback(code)
   const [wrapped, setWrapped] = useState(true)
   const appearance = themeColorScheme(useMy(state => state.theme))
+  const cachedSync = !streaming && language && loadedHighlightModule
+    ? loadedHighlightModule.peekCachedChatCodeHighlight(code, language, appearance)
+    : null
   const [highlight, setHighlight] = useState<{
     code: string
     language: string
     appearance: 'light' | 'dark'
-    tokens: Awaited<ReturnType<typeof highlightChatCode>>
-  }>()
+    tokens: Awaited<ReturnType<typeof HighlightModule.highlightChatCode>>
+  } | undefined>(() => (cachedSync?.hit && language ? { code, language, appearance, tokens: cachedSync.tokens } : undefined))
   useEffect(() => {
     if (!language || streaming || !code.trim() || code.length > 40_000) return
+    if (loadedHighlightModule) {
+      const hit = loadedHighlightModule.peekCachedChatCodeHighlight(code, language, appearance)
+      if (hit.hit) {
+        setHighlight((prev) => (prev?.code === code && prev.language === language && prev.appearance === appearance && prev.tokens === hit.tokens
+          ? prev : { code, language, appearance, tokens: hit.tokens }))
+        return
+      }
+    }
     let current = true
     void import('../conversation-workbench/highlightChatCode')
-      .then(module => current ? module.highlightChatCode(code, language, appearance) : undefined)
+      .then(module => {
+        loadedHighlightModule = module
+        return current ? module.highlightChatCode(code, language, appearance) : undefined
+      })
       .then(tokens => {
         if (current && tokens) setHighlight({ code, language, appearance, tokens })
       }).catch(() => undefined)
     return () => { current = false }
   }, [appearance, code, language, streaming])
-  const tokens = !streaming && highlight?.code === code && highlight.language === language &&
-    highlight.appearance === appearance ? highlight.tokens : undefined
+  const tokens = !streaming
+    ? (cachedSync?.hit ? cachedSync.tokens : (highlight?.code === code && highlight.language === language && highlight.appearance === appearance ? highlight.tokens : undefined))
+    : undefined
   const copyLabel = copy.status === 'error' ? '重试复制代码' : '复制代码'
   const wrapLabel = wrapped ? '关闭自动换行' : '自动换行'
   return (
@@ -62,4 +79,4 @@ export function ChatCodeBlock({ code, language, streaming, children }: ChatCodeB
       </span>
     </div>
   )
-}
+})

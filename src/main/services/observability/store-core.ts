@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { compactSqliteDatabase, enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, statSync } from 'fs'
 import { join } from 'path'
@@ -275,6 +276,7 @@ export class ObservationStoreCore {
     let db: DatabaseSync | null = null
     try {
       db = new DatabaseSync(path)
+      if (fresh) enableIncrementalAutoVacuumIfFresh(db)
       // busy_timeout 与 Python Hook 生产者的 5ms 预算不同：这是 worker 侧对
       // 短暂锁竞争的有限等待（与 control 连接对称，G4-1 check P2）
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000;')
@@ -846,6 +848,10 @@ export class ObservationStoreCore {
       this.handleObsWriteError(e)
       return { removed, resumed: false }
     }
+    // 真实回收已删除事件的磁盘页，确保触达 physical_limit 后能有效缩容并自动恢复采集。
+    if (removed > 0 || this.obsPauseReason === 'physical_limit') {
+      compactSqliteDatabase(db, { maxPages: 0, fullVacuumAboveBytes: 1024 * 1024 })
+    }
     // 清理后若回到预算内且此前因配额/物理暂停 → 恢复（绑定门禁与损坏不自动恢复）
     const row = this.usageRow()
     const physical = this.physicalBytes()
@@ -904,6 +910,7 @@ export class ObservationStoreCore {
       this.handleObsWriteError(e)
       return { storeEpoch: this.storeEpoch ?? epoch }
     }
+    compactSqliteDatabase(db, { maxPages: 0, fullVacuumAboveBytes: 64 * 1024 })
     this.storeEpoch = epoch
     // 清理本身即是恢复动作：配额类暂停解除（绑定门禁另算）
     this.applyBindingGateToUsage()

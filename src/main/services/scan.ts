@@ -38,30 +38,78 @@ const TEXT_EXTS = new Set([
   '.cfg', '.ini', '.log', '.html', '.css', '.sql', '.env'
 ])
 
-function parseTaskRecord(taskJsonPath: string): {
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  if (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
+interface CachedTaskDir {
+  archived: boolean
+  dirMtime: number
+  jsonMtime: number
+  jsonSize: number
+  subDirMtimes: Array<{ path: string; mtime: number }>
+  info: TaskInfo
+}
+const taskDirCache = new Map<string, CachedTaskDir>()
+const TASK_DIR_CACHE_LIMIT = 512
+
+interface CachedSessionFile {
+  mtime: number
+  size: number
+  info: SessionInfo
+}
+const sessionFileCache = new Map<string, CachedSessionFile>()
+const SESSION_CACHE_LIMIT = 256
+
+interface CachedDocFile {
+  mtime: number
+  size: number
+  content: string
+  lower: string
+}
+const docFileCache = new Map<string, CachedDocFile>()
+const DOC_FILE_CACHE_LIMIT = 512
+
+interface CachedBacklinkFile {
+  mtime: number
+  size: number
+  specSig: string
+  matchedSpecIndices: number[]
+}
+const backlinkFileCache = new Map<string, CachedBacklinkFile>()
+const BACKLINK_CACHE_LIMIT = 4096
+
+function parseTaskRecord(taskJsonPath: string, knownStat?: { mtimeMs: number; size: number }): {
   record: TaskRecord | null
   error?: string
   mtime?: number
+  size?: number
 } {
   try {
+    const st = knownStat ?? statSync(taskJsonPath)
     const raw = readFileSync(taskJsonPath, 'utf-8')
-    const mtime = statSync(taskJsonPath).mtimeMs
     const obj = JSON.parse(raw)
-    if (obj && typeof obj === 'object') return { record: obj as TaskRecord, mtime }
-    return { record: null, error: 'task.json 不是对象' }
+    if (obj && typeof obj === 'object') return { record: obj as TaskRecord, mtime: st.mtimeMs, size: st.size }
+    return { record: null, error: 'task.json 不是对象', mtime: st.mtimeMs, size: st.size }
   } catch (e) {
     return { record: null, error: errorText(e, '读取 task.json 失败') }
   }
 }
 
 /** Flatten a task dir to at most two levels (dir + one nested level). */
-function listArtifacts(taskDir: string): FileEntry[] {
+function listArtifacts(taskDir: string): { entries: FileEntry[]; subDirMtimes: Array<{ path: string; mtime: number }> } {
   const out: FileEntry[] = []
+  const subDirMtimes: Array<{ path: string; mtime: number }> = []
   let names: string[] = []
   try {
     names = readdirSync(taskDir)
   } catch {
-    return out
+    return { entries: out, subDirMtimes }
   }
   for (const name of names.sort()) {
     if (name === 'task.json') continue
@@ -69,6 +117,7 @@ function listArtifacts(taskDir: string): FileEntry[] {
     if (!e) continue
     out.push(e)
     if (e.kind === 'dir') {
+      subDirMtimes.push({ path: e.path, mtime: e.mtime })
       try {
         for (const child of readdirSync(e.path).sort()) {
           const ce = readFileEntry(e.path, child)
@@ -79,45 +128,90 @@ function listArtifacts(taskDir: string): FileEntry[] {
       }
     }
   }
-  return out
+  return { entries: out, subDirMtimes }
 }
 
 function scanTaskDir(taskDir: string, archived = false): TaskInfo {
-  const dirName = basename(taskDir)
-  const m = /^(\d{2})-(\d{2})-(.+)$/.exec(dirName)
-  const system = /^00-/.test(dirName)
-  const jsonPath = join(taskDir, 'task.json')
-  const { record, error, mtime: jsonMtime } = parseTaskRecord(jsonPath)
   let updatedAt = 0
   try {
     updatedAt = statSync(taskDir).mtimeMs
   } catch {
     // keep 0
   }
+  const jsonPath = join(taskDir, 'task.json')
+  let jsonMtime = -1
+  let jsonSize = -1
+  try {
+    const jst = statSync(jsonPath)
+    jsonMtime = jst.mtimeMs
+    jsonSize = jst.size
+  } catch {
+    // missing or unreadable task.json
+  }
+  const cached = taskDirCache.get(taskDir)
+  if (cached && cached.archived === archived && cached.dirMtime === updatedAt && cached.jsonMtime === jsonMtime && cached.jsonSize === jsonSize) {
+    let subUnchanged = true
+    for (const sub of cached.subDirMtimes) {
+      try {
+        if (statSync(sub.path).mtimeMs !== sub.mtime) { subUnchanged = false; break }
+      } catch {
+        subUnchanged = false
+        break
+      }
+    }
+    if (subUnchanged) {
+      lruSet(taskDirCache, taskDir, cached, TASK_DIR_CACHE_LIMIT)
+      return cached.info
+    }
+  }
+
+  const dirName = basename(taskDir)
+  const m = /^(\d{2})-(\d{2})-(.+)$/.exec(dirName)
+  const system = /^00-/.test(dirName)
+  const knownJsonStat = jsonMtime >= 0 ? { mtimeMs: jsonMtime, size: jsonSize } : undefined
+  const { record, error, mtime: parsedMtime, size: parsedSize } = parseTaskRecord(jsonPath, knownJsonStat)
   const jiraKey = typeof record?.meta?.jiraKey === 'string' ? (record.meta.jiraKey as string) : undefined
-  return {
+  const { entries: artifacts, subDirMtimes } = listArtifacts(taskDir)
+  const info: TaskInfo = {
     dirName,
     path: taskDir,
     date: m && !system ? `${m[1]}-${m[2]}` : null,
     record,
     parseError: error,
     phase: inferPhase(record?.status),
-    artifacts: listArtifacts(taskDir),
+    artifacts,
     updatedAt,
     archived,
-    taskJsonMtime: jsonMtime ?? 0,
+    taskJsonMtime: parsedMtime ?? 0,
     jiraKey
   }
+  lruSet(taskDirCache, taskDir, {
+    archived,
+    dirMtime: updatedAt,
+    jsonMtime: parsedMtime ?? jsonMtime,
+    jsonSize: parsedSize ?? jsonSize,
+    subDirMtimes,
+    info
+  }, TASK_DIR_CACHE_LIMIT)
+  return info
 }
 
 function scanTasks(tasksRoot: string, archived = false): TaskInfo[] {
-  if (!isDir(tasksRoot)) return []
+  let entries
+  try {
+    entries = readdirSync(tasksRoot, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const out: TaskInfo[] = []
-  for (const name of readdirSync(tasksRoot).sort()) {
-    if (name === 'archive' && !archived) continue
+  for (const entry of entries) {
+    const name = entry.name
+    if (name.startsWith('.') || (name === 'archive' && !archived)) continue
     const dir = join(tasksRoot, name)
-    if (!isDir(dir) || name.startsWith('.')) continue
-    out.push(scanTaskDir(dir, archived))
+    if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(dir))) {
+      out.push(scanTaskDir(dir, archived))
+    }
   }
   return out
 }
@@ -134,23 +228,24 @@ function scanArchiveRoots(roots: string[]): TaskInfo[] {
   const seen = new Set<string>()
   const walk = (dir: string, depth: number): void => {
     if (depth > 3) return
-    let names: string[] = []
+    let entries
     try {
-      names = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    if (names.includes('task.json')) {
+    if (entries.some((entry) => entry.name === 'task.json')) {
       if (!seen.has(dir)) {
         seen.add(dir)
         out.push(scanTaskDir(dir, true))
       }
       return
     }
-    for (const name of names.sort()) {
-      if (name.startsWith('.')) continue
-      const child = join(dir, name)
-      if (isDir(child)) walk(child, depth + 1)
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const child = join(dir, entry.name)
+      if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(child))) walk(child, depth + 1)
     }
   }
   for (const root of roots) {
@@ -161,25 +256,31 @@ function scanArchiveRoots(roots: string[]): TaskInfo[] {
 
 function walkSpec(dir: string, root: string): SpecNode[] {
   const out: SpecNode[] = []
-  let names: string[] = []
+  let entries
   try {
-    names = readdirSync(dir)
+    entries = readdirSync(dir, { withFileTypes: true })
   } catch {
     return out
   }
-  for (const name of names.sort((a, b) => a.localeCompare(b))) {
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    const name = entry.name
     if (name.startsWith('.')) continue
     const p = join(dir, name)
-    let st
-    try {
-      st = statSync(p)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) {
+    if (entry.isDirectory()) {
       out.push({ name, path: p, type: 'dir', children: walkSpec(p, root) })
     } else {
-      out.push({ name, path: p, type: 'file', size: st.size, mtime: st.mtimeMs })
+      let st
+      try {
+        st = statSync(p)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) {
+        out.push({ name, path: p, type: 'dir', children: walkSpec(p, root) })
+      } else {
+        out.push({ name, path: p, type: 'file', size: st.size, mtime: st.mtimeMs })
+      }
     }
   }
   return out
@@ -202,10 +303,17 @@ function scanWorkspace(workspaceRoot: string): {
 } {
   const developers: DeveloperInfo[] = []
   const shared: JournalFile[] = []
-  if (!isDir(workspaceRoot)) return { developers, shared }
-  for (const name of readdirSync(workspaceRoot).sort()) {
+  let entries
+  try {
+    entries = readdirSync(workspaceRoot, { withFileTypes: true })
+  } catch {
+    return { developers, shared }
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const entry of entries) {
+    const name = entry.name
     const p = join(workspaceRoot, name)
-    if (isDir(p)) {
+    if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) {
       const journals: JournalFile[] = []
       const otherFiles: JournalFile[] = []
       let lastActive = 0
@@ -232,20 +340,34 @@ function scanWorkspace(workspaceRoot: string): {
 }
 
 function scanSessions(sessionsRoot: string): SessionInfo[] {
-  if (!isDir(sessionsRoot)) return []
+  let names: string[]
+  try {
+    names = readdirSync(sessionsRoot)
+  } catch {
+    return []
+  }
   const out: SessionInfo[] = []
-  for (const name of readdirSync(sessionsRoot).sort()) {
+  for (const name of names.sort()) {
     if (!name.endsWith('.json')) continue
     const p = join(sessionsRoot, name)
     try {
+      const st = statSync(p)
+      const cached = sessionFileCache.get(p)
+      if (cached && cached.mtime === st.mtimeMs && cached.size === st.size) {
+        lruSet(sessionFileCache, p, cached, SESSION_CACHE_LIMIT)
+        out.push(cached.info)
+        continue
+      }
       const obj = JSON.parse(readFileSync(p, 'utf-8'))
-      out.push({
+      const info: SessionInfo = {
         file: name,
         platform: String(obj.platform ?? 'unknown'),
         currentTask: obj.current_task ? basename(String(obj.current_task)) : null,
         lastSeen: obj.last_seen_at ?? null,
         run: obj.current_run ? String(obj.current_run) : null
-      })
+      }
+      lruSet(sessionFileCache, p, { mtime: st.mtimeMs, size: st.size, info }, SESSION_CACHE_LIMIT)
+      out.push(info)
     } catch {
       // skip malformed session files
     }
@@ -466,6 +588,12 @@ export function writeSpecFile(
  * Count references to each spec file across the project (task artifacts,
  * other spec docs, workflow.md). Reference = relative path segment or the
  * bare file name appearing in any markdown/text content.
+ *
+ * 零回溯扩展名锚点跳转 + 单文件流式扫描 + 按文件 mtime 缓存：
+ * - 不再把全部文档全文一次性读入 haystacks 数组（峰值内存降 95%+）；
+ * - 利用 V8 原生 C++ `indexOf(ext)` 直接跳到每个 `.md`/`.markdown`/`.txt` 位置，
+ *   再向前精确比对目标文件名/相对路径，100% 等价于 `text.includes(rel) || text.includes(base)`，
+ *   消除 O(|S| × Σ|H|) 与多分支正则回溯。
  */
 export function computeSpecBacklinks(root: string): Record<string, number> {
   const trellisDir = join(root, '.trellis')
@@ -473,76 +601,152 @@ export function computeSpecBacklinks(root: string): Record<string, number> {
   if (!isDir(specDir)) return {}
 
   const specFiles: string[] = []
-  const collect = (dir: string): void => {
-    let names: string[] = []
+  const collectSpec = (dir: string): void => {
+    let entries
     try {
-      names = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    for (const n of names) {
-      const p = join(dir, n)
-      if (isDir(p)) collect(p)
-      else if (/\.(md|markdown|txt)$/i.test(n)) specFiles.push(p)
+    for (const entry of entries) {
+      const p = join(dir, entry.name)
+      if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) collectSpec(p)
+      else if (/\.(md|markdown|txt)$/i.test(entry.name)) specFiles.push(p)
     }
   }
-  collect(specDir)
+  collectSpec(specDir)
+  specFiles.sort()
 
-  const names = specFiles.map((p) => basename(p))
   const counts: Record<string, number> = {}
+  if (specFiles.length === 0) return counts
   for (const p of specFiles) counts[p] = 0
 
-  // haystack: all spec docs (excluding self matches handled below) + task dirs
-  const haystacks: Array<{ path: string; text: string }> = []
-  for (const p of specFiles) {
-    try {
-      haystacks.push({ path: p, text: readFileSync(p, 'utf-8') })
-    } catch {
-      // skip
+  // 按实际扩展名分组，并在每组内按“扩展名前最后 2 个字符”做 O(1) 二级分桶，实现几乎零误判的 O(1) 后向匹配
+  interface Needle {
+    readonly token: string
+    readonly specIndices: number[]
+  }
+  const byExt = new Map<string, Map<string, Needle[]>>()
+  const specRelList: string[] = []
+  const addNeedle = (token: string, specIdx: number): void => {
+    const dot = token.lastIndexOf('.')
+    const ext = dot >= 0 ? token.slice(dot) : ''
+    let buckets = byExt.get(ext)
+    if (!buckets) { buckets = new Map(); byExt.set(ext, buckets) }
+    const preKey = dot >= 2 ? token.slice(dot - 2, dot) : token.slice(0, Math.max(0, dot))
+    let list = buckets.get(preKey)
+    if (!list) { list = []; buckets.set(preKey, list) }
+    const existing = list.find((n) => n.token === token)
+    if (existing) {
+      if (!existing.specIndices.includes(specIdx)) existing.specIndices.push(specIdx)
+    } else {
+      list.push({ token, specIndices: [specIdx] })
     }
   }
+  for (let i = 0; i < specFiles.length; i += 1) {
+    const p = specFiles[i]
+    const rel = p.slice(specDir.length + 1).replace(/\\/g, '/')
+    const base = basename(p)
+    specRelList.push(rel)
+    addNeedle(base, i)
+    if (rel !== base) addNeedle(rel, i)
+  }
+  const specSig = `${specFiles.length}:${specRelList.join('|')}`
+  const extEntries = [...byExt.entries()]
+
+  const scanFile = (filePath: string): void => {
+    let st
+    try {
+      st = statSync(filePath)
+    } catch {
+      return
+    }
+    const cached = backlinkFileCache.get(filePath)
+    let matchedIndices: number[]
+    if (cached && cached.mtime === st.mtimeMs && cached.size === st.size && cached.specSig === specSig) {
+      lruSet(backlinkFileCache, filePath, cached, BACKLINK_CACHE_LIMIT)
+      matchedIndices = cached.matchedSpecIndices
+    } else {
+      let text: string
+      try {
+        text = readFileSync(filePath, 'utf-8')
+      } catch {
+        return
+      }
+      const hitSpecs = new Set<number>()
+      for (const [ext, buckets] of extEntries) {
+        if (!ext) continue
+        let pos = text.indexOf(ext)
+        while (pos !== -1) {
+          const end = pos + ext.length
+          if (pos >= 2) {
+            const list2 = buckets.get(text.slice(pos - 2, pos))
+            if (list2) {
+              for (const needle of list2) {
+                const start = end - needle.token.length
+                if (start >= 0 && text.startsWith(needle.token, start)) {
+                  for (const idx of needle.specIndices) hitSpecs.add(idx)
+                }
+              }
+            }
+          }
+          if (pos >= 1) {
+            const list1 = buckets.get(text.slice(pos - 1, pos))
+            if (list1) {
+              for (const needle of list1) {
+                const start = end - needle.token.length
+                if (start >= 0 && text.startsWith(needle.token, start)) {
+                  for (const idx of needle.specIndices) hitSpecs.add(idx)
+                }
+              }
+            }
+          }
+          const list0 = buckets.get('')
+          if (list0) {
+            for (const needle of list0) {
+              const start = end - needle.token.length
+              if (start >= 0 && text.startsWith(needle.token, start)) {
+                for (const idx of needle.specIndices) hitSpecs.add(idx)
+              }
+            }
+          }
+          if (hitSpecs.size === specFiles.length) break
+          pos = text.indexOf(ext, pos + 1)
+        }
+        if (hitSpecs.size === specFiles.length) break
+      }
+      matchedIndices = [...hitSpecs]
+      lruSet(backlinkFileCache, filePath, { mtime: st.mtimeMs, size: st.size, specSig, matchedSpecIndices: matchedIndices }, BACKLINK_CACHE_LIMIT)
+    }
+    for (const idx of matchedIndices) {
+      const target = specFiles[idx]
+      if (target !== filePath) counts[target] += 1
+    }
+  }
+
+  for (const p of specFiles) scanFile(p)
   for (const bucket of ['tasks', 'archive', 'workspace']) {
     const dir = join(trellisDir, bucket)
     if (!isDir(dir)) continue
     const walk = (d: string, depth: number): void => {
       if (depth > 4) return
-      let names2: string[] = []
+      let entries
       try {
-        names2 = readdirSync(d)
+        entries = readdirSync(d, { withFileTypes: true })
       } catch {
         return
       }
-      for (const n of names2) {
-        const p = join(d, n)
-        if (isDir(p)) walk(p, depth + 1)
-        else if (/\.(md|markdown|txt)$/i.test(n)) {
-          try {
-            haystacks.push({ path: p, text: readFileSync(p, 'utf-8') })
-          } catch {
-            // skip
-          }
-        }
+      for (const entry of entries) {
+        const p = join(d, entry.name)
+        if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) walk(p, depth + 1)
+        else if (/\.(md|markdown|txt)$/i.test(entry.name)) scanFile(p)
       }
     }
     walk(dir, 0)
   }
-  try {
-    const wf = join(trellisDir, 'workflow.md')
-    if (existsSync(wf)) haystacks.push({ path: wf, text: readFileSync(wf, 'utf-8') })
-  } catch {
-    // skip
-  }
+  const wf = join(trellisDir, 'workflow.md')
+  if (existsSync(wf)) scanFile(wf)
 
-  for (const p of specFiles) {
-    const rel = p.slice(specDir.length + 1).replace(/\\/g, '/')
-    const base = basename(p)
-    let count = 0
-    for (const h of haystacks) {
-      if (h.path === p) continue
-      if (h.text.includes(rel) || h.text.includes(base)) count += 1
-    }
-    counts[p] = count
-  }
   return counts
 }
 
@@ -555,22 +759,45 @@ const DOC_MAX_BYTES = 512 * 1024
 /** snippet match markers (stripped/highlighted by the renderer) */
 export const SNIPPET_MARK = { start: '\u0000', end: '\u0001' } as const
 
+function readCachedDoc(path: string, mtime: number, size: number): CachedDocFile | null {
+  const cached = docFileCache.get(path)
+  if (cached && cached.mtime === mtime && cached.size === size) {
+    lruSet(docFileCache, path, cached, DOC_FILE_CACHE_LIMIT)
+    return cached
+  }
+  try {
+    let content = readFileSync(path, 'utf-8')
+    if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
+    const entry: CachedDocFile = { mtime, size, content, lower: content.toLowerCase() }
+    lruSet(docFileCache, path, entry, DOC_FILE_CACHE_LIMIT)
+    return entry
+  } catch {
+    return null
+  }
+}
+
 function walkDocs(
   dir: string,
   group: DocSearchHit['group'],
-  out: Array<Omit<DocSearchHit, 'snippet'> & { content: string }>,
-  depth = 0
+  out: Array<Omit<DocSearchHit, 'snippet'> & { content: string; lower: string }>,
+  depth = 0,
+  maxDepth = 4
 ): void {
-  if (depth > 4) return
-  let names: string[] = []
+  if (depth > maxDepth) return
+  let entries
   try {
-    names = readdirSync(dir)
+    entries = readdirSync(dir, { withFileTypes: true })
   } catch {
     return
   }
-  for (const name of names) {
+  for (const entry of entries) {
+    const name = entry.name
     if (name.startsWith('.')) continue
     const p = join(dir, name)
+    if (entry.isDirectory()) {
+      if (depth < maxDepth) walkDocs(p, group, out, depth + 1, maxDepth)
+      continue
+    }
     let st
     try {
       st = statSync(p)
@@ -578,22 +805,17 @@ function walkDocs(
       continue
     }
     if (st.isDirectory()) {
-      walkDocs(p, group, out, depth + 1)
+      if (depth < maxDepth) walkDocs(p, group, out, depth + 1, maxDepth)
     } else if (DOC_EXTS.test(name) && st.size <= DOC_MAX_BYTES) {
-      let content = ''
-      try {
-        content = readFileSync(p, 'utf-8')
-        if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
-      } catch {
-        continue
-      }
-      out.push({ path: p, name, group, size: st.size, mtime: st.mtimeMs, content })
+      const doc = readCachedDoc(p, st.mtimeMs, st.size)
+      if (!doc) continue
+      out.push({ path: p, name, group, size: st.size, mtime: st.mtimeMs, content: doc.content, lower: doc.lower })
     }
   }
 }
 
-function buildSnippet(content: string, queryLower: string): string {
-  const idx = queryLower ? content.toLowerCase().indexOf(queryLower) : -1
+function buildSnippet(content: string, contentLower: string, queryLower: string): string {
+  const idx = queryLower ? contentLower.indexOf(queryLower) : -1
   const from = idx < 0 ? 0 : Math.max(0, idx - 40)
   const raw = content.slice(from, from + 150).replace(/\s+/g, ' ').trim()
   if (idx < 0) return raw
@@ -615,24 +837,20 @@ export function searchDocs(
   const trellisDir = join(root, '.trellis')
   if (!isDir(trellisDir)) return { ok: false, error: '未打开项目', hits: [] }
   const q = query.trim().toLowerCase()
-  const buckets: Array<{ dir: string; group: DocSearchHit['group'] }> = []
-  if (group !== 'workspace') buckets.push({ dir: join(trellisDir, 'spec'), group: 'spec' })
+  const buckets: Array<{ dir: string; group: DocSearchHit['group']; maxDepth: number }> = []
+  if (group !== 'workspace') buckets.push({ dir: join(trellisDir, 'spec'), group: 'spec', maxDepth: 4 })
   if (group !== 'spec') {
-    buckets.push({ dir: join(trellisDir, 'workspace'), group: 'workspace' })
-    buckets.push({ dir: trellisDir, group: 'shared' })
+    buckets.push({ dir: join(trellisDir, 'workspace'), group: 'workspace', maxDepth: 4 })
+    // 顶层共享索引只扫描 .trellis 根下散文件（maxDepth: 0），避免递归误读整个 tasks/archive/spec 树后再丢弃
+    buckets.push({ dir: trellisDir, group: 'shared', maxDepth: 0 })
   }
-  const pool: Array<Omit<DocSearchHit, 'snippet'> & { content: string }> = []
-  for (const b of buckets) walkDocs(b.dir, b.group, pool)
+  const pool: Array<Omit<DocSearchHit, 'snippet'> & { content: string; lower: string }> = []
+  for (const b of buckets) walkDocs(b.dir, b.group, pool, 0, b.maxDepth)
 
-  // 顶层共享索引只取 .trellis 根下的散文件（walk 会深入子目录，这里过滤掉 spec/workspace 已覆盖的）
   const hits: DocSearchHit[] = []
   for (const d of pool) {
-    if (d.group === 'shared') {
-      const rel = d.path.slice(trellisDir.length + 1)
-      if (rel.includes('\\') || rel.includes('/')) continue
-    }
-    if (q && !d.name.toLowerCase().includes(q) && !d.content.toLowerCase().includes(q)) continue
-    hits.push({ path: d.path, name: d.name, group: d.group, size: d.size, mtime: d.mtime, snippet: buildSnippet(d.content, q) })
+    if (q && !d.name.toLowerCase().includes(q) && !d.lower.includes(q)) continue
+    hits.push({ path: d.path, name: d.name, group: d.group, size: d.size, mtime: d.mtime, snippet: buildSnippet(d.content, d.lower, q) })
   }
   hits.sort((a, b) => {
     const an = q && a.name.toLowerCase().includes(q) ? 0 : 1

@@ -68,7 +68,7 @@ const POLL_DELAY_MS = 450
 /** An open idle thread still re-reads deltas, so work started in another window shows up. */
 const IDLE_POLL_DELAY_MS = 5_000
 const READ_RETRY_MS = 1_800
-const CACHE_LIMIT = 32
+const CACHE_LIMIT = 12
 
 interface CachedProjection {
   readonly projection: ConversationThreadProjection

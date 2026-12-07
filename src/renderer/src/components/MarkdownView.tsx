@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import { FileCode2, Github, Globe, Layers, PanelRightOpen } from 'lucide-react'
 import { MermaidBlock } from './MermaidBlock'
 import { AsciiDiagramBlock } from './AsciiDiagramBlock'
-import { GeneratedCodePreview } from './GeneratedCodePreview'
 import { ArtifactCopyButton } from './ArtifactCopyButton'
+const GeneratedCodePreview = lazy(() => import('./GeneratedCodePreview').then((m) => ({ default: m.GeneratedCodePreview })))
 import { api, hasIpc } from '../api'
 import { externalHttpUrl } from '../../../shared/external-url'
 import { localDocumentHref, localDocumentLink } from '../../../shared/local-document-link'
@@ -121,9 +121,11 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
   const interactionSignal = useInteractionSignal()
   const [linkError, setLinkError] = useState<string | null>(null)
   const owner = useRef(0)
+  const streamingRef = useRef(dataStreaming !== undefined)
+  streamingRef.current = dataStreaming !== undefined
   useEffect(() => {
     owner.current++
-    setLinkError(null)
+    setLinkError((prev) => (prev === null ? prev : null))
     return () => { owner.current++ }
   }, [content, onOpenDocumentLink, source, documentAssetContext?.expectedRoot, documentAssetContext?.sessionId, documentAssetContext?.artifactId, documentAssetContext?.revision, interactionSignal])
   const openMarkdownLink = (event: React.MouseEvent<HTMLAnchorElement>): void => {
@@ -231,13 +233,13 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
           return <div><div className="flex justify-end"><ArtifactCopyButton text={text} ownerKey={text} label="复制图表源码" /></div><MermaidBlock chart={text} /></div>
         }
         if (/\blanguage-(?:html|svg)\b/i.test(className ?? '')) {
-          return <GeneratedCodePreview source={text} language={/\blanguage-svg\b/i.test(className ?? '') ? 'svg' : 'html'} />
+          return <Suspense fallback={<pre {...props}>{children}</pre>}><GeneratedCodePreview source={text} language={/\blanguage-svg\b/i.test(className ?? '') ? 'svg' : 'html'} /></Suspense>
         }
         if (!className && looksLikeAsciiDiagram(text)) {
           return <AsciiDiagramBlock chart={text} />
         }
         if (surface === 'chat' && ChatCodeBlock) {
-          return <ChatCodeBlock code={plainSource} language={fenceLanguage} streaming={dataStreaming !== undefined}>{children}</ChatCodeBlock>
+          return <ChatCodeBlock code={plainSource} language={fenceLanguage} streaming={streamingRef.current}>{children}</ChatCodeBlock>
         }
       }
       const source = child ? String((child.props as { children?: React.ReactNode }).children ?? '') : undefined
@@ -312,7 +314,7 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
         </code>
       )
     }
-  }), [headingAnchorsByLine, hasAssetContext, forwardMarkdownLink, surface, resolveChatFile, canInteract, dataStreaming, ChatCodeBlock])
+  }), [headingAnchorsByLine, hasAssetContext, forwardMarkdownLink, surface, resolveChatFile, canInteract, ChatCodeBlock])
 
   return (
     <div className={[surface === 'chat' ? 'chat-markdown' : 'md', className].filter(Boolean).join(' ')}

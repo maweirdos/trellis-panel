@@ -36,9 +36,24 @@ function copyPackage(name, from, optional = false) {
   if (name.startsWith('@earendil-works/pi-') && manifest.version !== '1.4.0') throw new Error(`Mixed Pi versions: ${name}@${manifest.version}`)
   const destination = join(output, path)
   mkdirSync(destination, { recursive: true })
+  const skipDirRe = /^(?:test|tests|__tests__|docs|doc|example|examples|benchmark|benchmarks|\.github|ai-docs)$/i
+  const skipFileRe = /\.(?:map|d\.ts|d\.cts|d\.mts|tsbuildinfo|markdown)$/i
+  const isLicenseLike = (name) => /^(?:license|notice|copying)/i.test(name)
+  const shouldCopyPiAsset = (srcPath) => {
+    const base = srcPath.slice(Math.max(srcPath.lastIndexOf('/'), srcPath.lastIndexOf('\\')) + 1)
+    if (!base) return true
+    if (lstatSync(srcPath).isDirectory()) return !skipDirRe.test(base)
+    if (isLicenseLike(base)) return true
+    if (skipFileRe.test(base) || base.toLowerCase().endsWith('.md')) return false
+    const norm = srcPath.replace(/\\/g, '/')
+    if (norm.includes('/src/') && base.endsWith('.ts')) return false
+    return true
+  }
   for (const entry of readdirSync(source)) {
     if (entry === 'node_modules') continue
-    cpSync(join(source, entry), join(destination, entry), { recursive: true, dereference: false })
+    const entrySrc = join(source, entry)
+    if (!shouldCopyPiAsset(entrySrc)) continue
+    cpSync(entrySrc, join(destination, entry), { recursive: true, dereference: false, filter: shouldCopyPiAsset })
   }
   for (const dependency of Object.keys(manifest.dependencies ?? {})) copyPackage(dependency, source, Object.hasOwn(manifest.optionalDependencies ?? {}, dependency))
   for (const dependency of Object.keys(manifest.optionalDependencies ?? {})) copyPackage(dependency, source, true)

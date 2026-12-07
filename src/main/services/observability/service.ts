@@ -108,7 +108,29 @@ function resolveWorkerFile(): string {
   return neighborWorkerFile('observation-worker.js', OBSERVATION_WORKER_FILE_ENV)
 }
 
+const OBSERVATION_WORKER_IDLE_TTL_MS = 120_000
+let idleTerminateTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearIdleTerminateTimer(): void {
+  if (idleTerminateTimer) {
+    clearTimeout(idleTerminateTimer)
+    idleTerminateTimer = null
+  }
+}
+
+function scheduleIdleTerminate(): void {
+  clearIdleTerminateTimer()
+  if (worker === null || subscriptions.size > 0 || workerRoot !== null) return
+  idleTerminateTimer = setTimeout(() => {
+    idleTerminateTimer = null
+    if (worker === null || subscriptions.size > 0 || workerRoot !== null || pending.size > 0) return
+    killWorker(new ObservationAbortedError('observation worker 空闲回收'))
+  }, OBSERVATION_WORKER_IDLE_TTL_MS)
+  idleTerminateTimer.unref()
+}
+
 function killWorker(reason: Error): void {
+  clearIdleTerminateTimer()
   const w = worker
   worker = null
   workerRoot = null
@@ -125,6 +147,7 @@ function killWorker(reason: Error): void {
 }
 
 function ensureWorker(): Worker {
+  clearIdleTerminateTimer()
   if (worker !== null) return worker
   const w = new Worker(resolveWorkerFile())
   w.unref()
@@ -589,11 +612,14 @@ export function closeObservationForProject(): void {
   workerBinding = null
   void workerRequest({ op: 'close', args: null }).catch(() => {
     /* 关闭失败留给 exit 兜底；下一项目 init 会重建连接 */
+  }).finally(() => {
+    scheduleIdleTerminate()
   })
 }
 
 /** 应用退出收口（before-quit）：close 尽力回执（≤1.5s）后 terminate；拒绝全部 in-flight。 */
 export function stopObservationWorker(): void {
+  clearIdleTerminateTimer()
   const w = worker
   generation += 1
   for (const sub of subscriptions.values()) clearInterval(sub.timer)

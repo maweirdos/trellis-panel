@@ -25,7 +25,30 @@ let worker: Worker | undefined
 let ready: Promise<void> | undefined
 let nextId = 1
 let timer: NodeJS.Timeout | undefined
+let idleTimer: NodeJS.Timeout | undefined
 let writing: Promise<void> | undefined
+const HEALTH_CACHE_LIMIT = 512
+const WORKER_IDLE_TTL_MS = 180_000
+
+function clearIdleTimer(): void {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined }
+}
+function scheduleIdleClose(): void {
+  clearIdleTimer()
+  if (!worker || requests.size > 0 || buffered.size > 0 || writing || timer) return
+  idleTimer = setTimeout(() => {
+    idleTimer = undefined
+    if (!worker || requests.size > 0 || buffered.size > 0 || writing || timer) return
+    const active = worker
+    void request({ op: 'close' }).catch(() => undefined).finally(() => {
+      if (worker === active && requests.size === 0 && buffered.size === 0 && !writing) {
+        worker = undefined; ready = undefined
+        void active.terminate().catch(() => undefined)
+      }
+    })
+  }, WORKER_IDLE_TTL_MS)
+  idleTimer.unref()
+}
 let notify: (id: string, persistence: AcpHistoryPersistence) => void = () => {}
 const MAX_PENDING_EVENTS = 10_000
 const MAX_PENDING_BYTES = 64 * 1024 * 1024
@@ -40,7 +63,16 @@ export function historyPersistence(sessionId: string): AcpHistoryPersistence {
 function publish(id: string, update: Partial<AcpHistoryPersistence>): void {
   const previous = historyPersistence(id)
   const value = { ...previous, ...update }
+  health.delete(id)
   health.set(id, value)
+  if (health.size > HEALTH_CACHE_LIMIT) {
+    for (const key of health.keys()) {
+      if (!buffered.has(key) && key !== id) {
+        health.delete(key)
+        if (health.size <= HEALTH_CACHE_LIMIT) break
+      }
+    }
+  }
   if (previous.state !== value.state || previous.committedThroughSeq !== value.committedThroughSeq || previous.error !== value.error) notify(id, value)
 }
 function unavailable(error: Error): void {
@@ -52,14 +84,15 @@ function unavailable(error: Error): void {
   }
 }
 function request<T>(operation: HistoryOperation): Promise<T> {
+  clearIdleTimer()
   const active = worker
   if (!active) return Promise.reject(new Error('Conversation archive worker unavailable'))
   return new Promise<T>((resolve, reject) => {
     const requestId = nextId++
-    const timeout = setTimeout(() => { requests.delete(requestId); reject(new Error('Conversation archive operation timed out; acknowledgement unavailable')) }, 15_000)
+    const timeout = setTimeout(() => { requests.delete(requestId); scheduleIdleClose(); reject(new Error('Conversation archive operation timed out; acknowledgement unavailable')) }, 15_000)
     requests.set(requestId, { resolve: (value) => resolve(value as T), reject, timer: timeout })
     try { active.postMessage({ ...operation, requestId } satisfies HistoryWorkerRequest) }
-    catch (error) { clearTimeout(timeout); requests.delete(requestId); reject(error) }
+    catch (error) { clearTimeout(timeout); requests.delete(requestId); scheduleIdleClose(); reject(error) }
   })
 }
 export function ensureAcpHistory(): Promise<void> {
@@ -73,6 +106,7 @@ export function ensureAcpHistory(): Promise<void> {
       clearTimeout(entry.timer); requests.delete(message.requestId)
       if (message.ok) entry.resolve(message.result)
       else entry.reject(new HistoryRequestError(message.error, message.resetRequired))
+      scheduleIdleClose()
     })
     active.on('error', (error) => { if (worker === active) { worker = undefined; ready = undefined; unavailable(error) } })
     active.on('exit', (code) => { if (worker === active) { worker = undefined; ready = undefined; unavailable(new Error(`Conversation archive worker exited (${code})`)) } })
@@ -218,6 +252,7 @@ export async function readAcpTitleMaterial(root: string, sessionId: string): Pro
   return request({ op: 'title-material', root: canonicalDirectory(root), sessionId })
 }
 export async function stopAcpHistory(): Promise<void> {
+  clearIdleTimer()
   await flushAcpHistory()
   if (!worker) return
   await request({ op: 'close' })

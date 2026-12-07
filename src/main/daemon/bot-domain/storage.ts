@@ -29,6 +29,7 @@ import {
 import { ThreadContinuation } from '../../services/conversation/orchestration/ThreadContinuation'
 import { pathKey } from '../../services/task-conversations/lib/paths'
 import { DaemonError } from '../errors'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '../../services/storage/zstd-codec'
 
 export const BOT_MAX_AUDIT_RECEIPTS = 4000
 export const BOT_HARD_MAX_AUTONOMOUS_TURNS = 5
@@ -113,6 +114,9 @@ CREATE TABLE IF NOT EXISTS bot_schedules (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS bot_schedules_due_idx
   ON bot_schedules(enabled, status, next_run_at);
+CREATE INDEX IF NOT EXISTS bot_schedules_deadline_idx
+  ON bot_schedules(deadline_at)
+  WHERE deadline_at IS NOT NULL AND status IN ('idle', 'running');
 
 CREATE TABLE IF NOT EXISTS bot_needs_you (
   item_id TEXT PRIMARY KEY,
@@ -134,6 +138,9 @@ CREATE TABLE IF NOT EXISTS bot_needs_you (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS bot_needs_you_status_idx
   ON bot_needs_you(status, priority, created_at);
+CREATE INDEX IF NOT EXISTS bot_needs_you_expires_idx
+  ON bot_needs_you(expires_at)
+  WHERE status = 'pending' AND expires_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS bot_audit_receipts (
   command_id TEXT PRIMARY KEY,
@@ -327,7 +334,7 @@ function mapPreflight(row: PreflightRow): BotPreflightView {
     baseCommit: row.base_commit,
     worktreePath: row.worktree_path,
     status: row.status,
-    patchText: row.patch_text,
+    patchText: decompressTextIfNeeded(row.patch_text),
     patchDigest: row.patch_digest,
     changedFiles: JSON.parse(row.changed_files_json),
     verifyCommand: row.verify_command,
@@ -809,18 +816,28 @@ export class BotStorage {
     return result.changes === 1
   }
 
+  private stmtHasExpiredSchedules: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtMarkExpiredSchedules: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtListDueSchedules: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtHasExpiredNeedsYou: ReturnType<DatabaseSync['prepare']> | undefined
+  private stmtExpireNeedsYou: ReturnType<DatabaseSync['prepare']> | undefined
+
   markExpiredSchedules(nowIso: string): number {
-    const result = this.database.prepare(`UPDATE bot_schedules SET
+    this.stmtHasExpiredSchedules ??= this.database.prepare(`SELECT 1 FROM bot_schedules
+      WHERE deadline_at IS NOT NULL AND deadline_at <= ? AND status IN ('idle', 'running') LIMIT 1`)
+    if (!this.stmtHasExpiredSchedules.get(nowIso)) return 0
+    this.stmtMarkExpiredSchedules ??= this.database.prepare(`UPDATE bot_schedules SET
       status = 'expired', enabled = 0, updated_at = ?
       WHERE deadline_at IS NOT NULL AND deadline_at <= ? AND status IN ('idle', 'running')`)
-      .run(nowIso, nowIso)
+    const result = this.stmtMarkExpiredSchedules.run(nowIso, nowIso)
     return Number(result.changes)
   }
 
   listDueSchedules(nowIso: string): BotSchedule[] {
-    const rows = this.database.prepare(`SELECT * FROM bot_schedules
+    this.stmtListDueSchedules ??= this.database.prepare(`SELECT * FROM bot_schedules
       WHERE enabled = 1 AND status = 'idle' AND (next_run_at IS NULL OR next_run_at <= ?)
-      ORDER BY next_run_at ASC LIMIT 50`).all(nowIso) as ScheduleRow[]
+      ORDER BY next_run_at ASC LIMIT 50`)
+    const rows = this.stmtListDueSchedules.all(nowIso) as ScheduleRow[]
     return rows.map(mapSchedule)
   }
 
@@ -918,8 +935,12 @@ export class BotStorage {
   }
 
   expireTimedOutNeedsYou(nowIso = new Date().toISOString()): number {
-    const result = this.database.prepare(`UPDATE bot_needs_you SET status = 'expired_denied', resolved_at = ?
-      WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`).run(nowIso, nowIso)
+    this.stmtHasExpiredNeedsYou ??= this.database.prepare(`SELECT 1 FROM bot_needs_you
+      WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ? LIMIT 1`)
+    if (!this.stmtHasExpiredNeedsYou.get(nowIso)) return 0
+    this.stmtExpireNeedsYou ??= this.database.prepare(`UPDATE bot_needs_you SET status = 'expired_denied', resolved_at = ?
+      WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?`)
+    const result = this.stmtExpireNeedsYou.run(nowIso, nowIso)
     return Number(result.changes)
   }
 
@@ -1521,7 +1542,7 @@ export class BotStorage {
           patch.status ?? existing.status,
           patch.worktreePath !== undefined ? patch.worktreePath : existing.worktree_path,
           patch.worktreeLeaseToken !== undefined ? patch.worktreeLeaseToken : existing.worktree_lease_token,
-          patch.patchText !== undefined ? patch.patchText : existing.patch_text,
+          patch.patchText !== undefined ? compressTextIfSmaller(patch.patchText) : existing.patch_text,
           patch.patchDigest !== undefined ? patch.patchDigest : existing.patch_digest,
           patch.changedFiles !== undefined ? JSON.stringify(patch.changedFiles) : existing.changed_files_json,
           patch.gateAttempts !== undefined ? JSON.stringify(patch.gateAttempts) : existing.gate_attempts_json,
@@ -1532,6 +1553,14 @@ export class BotStorage {
           nowIso,
           preflightId,
         )
+      // 保留最近 200 条终态预做记录，防止大体积 git diff 无限累积。
+      if (patch.status && !['queued', 'running', 'verifying', 'ready_to_adopt', 'gate_failed', 'conflict_stale'].includes(patch.status)) {
+        this.database.prepare(`DELETE FROM bot_preflight_runs WHERE preflight_id IN (
+          SELECT preflight_id FROM bot_preflight_runs
+          WHERE status NOT IN ('queued', 'running', 'verifying', 'ready_to_adopt', 'gate_failed', 'conflict_stale')
+          ORDER BY updated_at DESC LIMIT -1 OFFSET 200
+        )`).run()
+      }
       const updated = this.database.prepare('SELECT * FROM bot_preflight_runs WHERE preflight_id = ?').get(preflightId) as PreflightRow
       return mapPreflight(updated)
     })

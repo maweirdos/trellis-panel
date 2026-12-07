@@ -322,6 +322,38 @@ export function runtimeActivityLabel(event: TimelineEvent): string {
 }
 
 export function mergeEvents(recorded: TimelineEvent[], live: TimelineEvent[]): TimelineEvent[] {
+  if (live.length === 0) return recorded
+  if (recorded.length === 0 && live.length === 1) return [live[0]]
+  // 流式增量快路径：若新增事件与已有数组无 ID 冲突且全部未带 historySeq（或严格大于尾部有序 historySeq），
+  // 直接 O(|live|) 尾部拼接，避免每条流式 chunk 建 Map + 全量 sort + 多次 slice/concat 引发 O(N²)。
+  const recordedLast = recorded[recorded.length - 1]
+  let fastAppendable = true
+  let lastSeq = recordedLast?.historySeq
+  const liveIds = live.length > 1 ? new Set<string>() : null
+  for (let i = 0; i < live.length; i += 1) {
+    const ev = live[i]
+    if (liveIds) {
+      if (liveIds.has(ev.id)) { fastAppendable = false; break }
+      liveIds.add(ev.id)
+    }
+    if (ev.historySeq !== undefined) {
+      if (recordedLast !== undefined && (lastSeq === undefined || ev.historySeq <= lastSeq)) {
+        fastAppendable = false
+        break
+      }
+      lastSeq = ev.historySeq
+    } else if (lastSeq !== undefined && recorded.length > 0) {
+      // 未带 historySeq 的新事件可以安全追加在有序 saved 事件尾部
+    }
+  }
+  if (fastAppendable && recorded.length > 0) {
+    // 确认无重复 ID（仅检查尾部热区或全扫描 O(N) 比建 Map + sort 快一个数量级；但严格保真需避免重复 ID）
+    const hasDup = live.length === 1
+      ? recorded.some((ev) => ev.id === live[0].id)
+      : recorded.some((ev) => liveIds!.has(ev.id))
+    if (!hasDup) return recorded.concat(live)
+  }
+
   const byId = new Map(recorded.map((ev) => [ev.id, ev]))
   // The authoritative list may invalidate a pending request without changing its event ID.
   for (const ev of live) {

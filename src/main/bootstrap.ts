@@ -1,6 +1,6 @@
 import { app, dialog } from 'electron'
-import { mkdirSync } from 'node:fs'
-import { dirname, join, isAbsolute } from 'node:path'
+import { lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { dirname, join, isAbsolute, relative, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import * as nodeModule from 'node:module'
@@ -10,6 +10,81 @@ import { captureOnboarding } from './onboarding'
 // Role artifacts are generated beside the emitted CommonJS bootstrap. Keep
 // loading native and branch-local so bundlers cannot eagerly import GUI code.
 const loadRole = createRequire(__filename)
+
+const EPHEMERAL_ROLE_DIR_RE = /^(?:gui-launcher|control|maintenance)-[0-9a-f-]{16,}$/i
+const EPHEMERAL_ROLE_TTL_MS = 10 * 60 * 1000
+const V8_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
+const V8_CACHE_MAX_BYTES = 64 * 1024 * 1024
+
+function isStrictlyInside(parentDir: string, candidatePath: string): boolean {
+  const rel = relative(resolve(parentDir), resolve(candidatePath))
+  return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/** 延迟清理历史遗留的临时角色 sessionData 目录与过期 V8 编译缓存，阻断每次启动带来的 GB 级孤儿磁盘泄漏。 */
+function scheduleEphemeralStorageCleanup(envRoot: string, currentRoleDir: string, compileCacheDir: string): void {
+  const timer = setTimeout(() => {
+    const now = Date.now()
+    const currentResolved = resolve(currentRoleDir)
+    try {
+      for (const entry of readdirSync(envRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !EPHEMERAL_ROLE_DIR_RE.test(entry.name)) continue
+        const target = resolve(envRoot, entry.name)
+        if (target === currentResolved || !isStrictlyInside(envRoot, target)) continue
+        try {
+          const st = lstatSync(target)
+          if (st.isSymbolicLink() || !st.isDirectory()) continue
+          if (now - st.mtimeMs < EPHEMERAL_ROLE_TTL_MS) continue
+          rmSync(target, { recursive: true, force: true })
+        } catch { /* 进程仍在占用时跳过 */ }
+      }
+    } catch { /* ignore */ }
+
+    try {
+      const files: Array<{ path: string; size: number; mtimeMs: number }> = []
+      const walk = (dir: string, depth: number): void => {
+        if (depth > 3) return
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const full = resolve(dir, entry.name)
+          if (!isStrictlyInside(compileCacheDir, full)) continue
+          try {
+            const st = lstatSync(full)
+            if (st.isSymbolicLink()) continue
+            if (st.isDirectory()) walk(full, depth + 1)
+            else if (st.isFile()) {
+              if (now - st.mtimeMs > V8_CACHE_MAX_AGE_MS) {
+                try { rmSync(full, { force: true }) } catch { /* ignore */ }
+              } else {
+                files.push({ path: full, size: st.size, mtimeMs: st.mtimeMs })
+              }
+            }
+          } catch { /* ignore */ }
+        }
+      }
+      walk(compileCacheDir, 0)
+      let total = files.reduce((sum, f) => sum + f.size, 0)
+      if (total > V8_CACHE_MAX_BYTES) {
+        files.sort((a, b) => a.mtimeMs - b.mtimeMs)
+        for (const file of files) {
+          if (total <= V8_CACHE_MAX_BYTES * 0.75) break
+          try {
+            rmSync(file.path, { force: true })
+            total -= file.size
+          } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }, 4_000)
+  timer.unref()
+}
+
+function tryRemoveEphemeralDir(envRoot: string, targetDir: string): void {
+  if (!isStrictlyInside(envRoot, targetDir)) return
+  try {
+    const st = statSync(targetDir)
+    if (st.isDirectory()) rmSync(targetDir, { recursive: true, force: true })
+  } catch { /* ignore */ }
+}
 
 /** Role resolution must precede importing GUI composition or requesting its instance lock. */
 const roles = process.argv.filter((argument) => argument.startsWith('--trellis-role='))
@@ -26,17 +101,23 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
   }
   // Preserve the existing canonical userData, name and dev/prod behavior. Role paths are additive.
   const userData = app.getPath('userData')
+  const compileCacheDir = join(userData, 'v8-compile-cache')
   // 启用 Node/V8 字节码编译缓存，显著缩短主进程与后台守护进程冷启动加载时间。
   try {
     const mod = nodeModule as typeof nodeModule & { enableCompileCache?: (dir?: string) => unknown }
-    mod.enableCompileCache?.(join(userData, 'v8-compile-cache'))
+    mod.enableCompileCache?.(compileCacheDir)
   } catch { /* 编译缓存不可用时静默回退 */ }
   const containedGui = role === 'gui' && process.argv.some(value => value.startsWith('--trellis-gui-contained='))
   if (containedGui) captureOnboarding(userData)
   const guiRole = role === 'gui' || role === 'gui-launcher'
-  const roleDirectory = join(userData, 'daemon-v1', app.isPackaged ? 'production' : 'development', guiRole && !containedGui ? `gui-launcher-${randomUUID()}` : ['control', 'maintenance'].includes(role) ? `${role}-${randomUUID()}` : role)
+  const envRoot = join(userData, 'daemon-v1', app.isPackaged ? 'production' : 'development')
+  const isEphemeralRoleDir = (guiRole && !containedGui) || ['control', 'maintenance'].includes(role)
+  const roleDirectory = join(envRoot, guiRole && !containedGui ? `gui-launcher-${randomUUID()}` : ['control', 'maintenance'].includes(role) ? `${role}-${randomUUID()}` : role)
   mkdirSync(roleDirectory, { recursive: true })
   app.setPath('sessionData', roleDirectory)
+  if (role === 'daemon' || containedGui) {
+    scheduleEphemeralStorageCleanup(envRoot, roleDirectory, compileCacheDir)
+  }
   if (guiRole) {
     // Independently bundled; no static GUI imports are reachable from headless roles.
     const originalArguments = process.argv.slice(1)
@@ -51,9 +132,13 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
     const entry: { runGuiProcessBootstrap(args: string[]): Promise<boolean> } = loadRole('./gui-scope.js')
     void entry.runGuiProcessBootstrap(originalArguments).then(contained => {
       if (contained) loadRole('./gui.js')
-      else app.exit(0)
+      else {
+        if (isEphemeralRoleDir) tryRemoveEphemeralDir(envRoot, roleDirectory)
+        app.exit(0)
+      }
     }).catch((error: unknown) => {
       dialog.showErrorBox('桌面进程范围未就绪', error instanceof Error ? error.message : '请核验原启动范围后重试。')
+      if (isEphemeralRoleDir) tryRemoveEphemeralDir(envRoot, roleDirectory)
       app.exit(1)
     })
   } else {
