@@ -8,9 +8,82 @@ import type {
   BotSchedule,
   BotTakeOverResult,
 } from '../../../shared/bot-domain'
+import { formatBotErrorForUser, type BotErrorRecovery } from '../../../shared/bot-error-copy'
 import { api, hasIpc } from '../api'
 
 const PINNED_MAIN_THREAD_KEY = 'crux.bot.personalMainThread.v1'
+const ATTENTION_EVENT = 'crux:assistant-attention'
+
+export interface AssistantAttentionSummary {
+  readonly attentionCount: number
+  readonly runningCount: number
+}
+
+export function isPreflightReviewable(item: BotPreflightView): boolean {
+  return item.status === 'ready_to_adopt' || item.status === 'conflict_stale' || item.status === 'gate_failed'
+}
+
+export function isPreflightInFlight(item: BotPreflightView): boolean {
+  return item.status === 'queued' || item.status === 'running' || item.status === 'verifying'
+}
+
+export function summarizeBotAttention(snapshot: BotAssistantSnapshot | null | undefined): AssistantAttentionSummary {
+  if (!snapshot) return { attentionCount: 0, runningCount: 0 }
+  const reviewablePreflights = snapshot.preflights.filter(isPreflightReviewable).length
+  const runningPreflights = snapshot.preflights.filter(isPreflightInFlight).length
+  const runningRoutes = snapshot.adoptedRoutes.filter(
+    route => route.adoptedState === 'waiting_active_turn' || route.adoptedState === 'driving',
+  ).length
+  const runningWatches = snapshot.schedules.filter(
+    schedule => schedule.status === 'idle' || schedule.status === 'running',
+  ).length
+  return {
+    attentionCount: snapshot.needsYou.length + reviewablePreflights,
+    runningCount: runningPreflights + runningRoutes + runningWatches,
+  }
+}
+
+let cachedAttention: AssistantAttentionSummary = { attentionCount: 0, runningCount: 0 }
+
+function publishAttention(snapshot: BotAssistantSnapshot | null | undefined): void {
+  const next = summarizeBotAttention(snapshot)
+  cachedAttention = next
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<AssistantAttentionSummary>(ATTENTION_EVENT, { detail: next }))
+  }
+}
+
+export function useAssistantAttentionCount(enabled = true): AssistantAttentionSummary {
+  const [summary, setSummary] = useState<AssistantAttentionSummary>(cachedAttention)
+
+  useEffect(() => {
+    if (!enabled || !hasIpc || !Object.hasOwn(api, 'bot') || !api.bot) return
+    let cancelled = false
+    const onEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<AssistantAttentionSummary>).detail
+      if (detail && !cancelled) setSummary(detail)
+    }
+    window.addEventListener(ATTENTION_EVENT, onEvent)
+
+    const pull = async (): Promise<void> => {
+      try {
+        const res = await api.bot?.snapshot()
+        if (!cancelled && res?.ok) publishAttention(res.data)
+      } catch {
+        // 静默忽略后台未连接或离线状态
+      }
+    }
+    void pull()
+    const timer = window.setInterval(() => void pull(), 25_000)
+    return () => {
+      cancelled = true
+      window.removeEventListener(ATTENTION_EVENT, onEvent)
+      window.clearInterval(timer)
+    }
+  }, [enabled])
+
+  return summary
+}
 
 function readPinnedThreadId(): string | null {
   try {
@@ -32,10 +105,15 @@ export interface UsePersonalAssistantState {
   readonly snapshot: BotAssistantSnapshot | null
   readonly loading: boolean
   readonly busy: boolean
+  readonly restartingDaemon: boolean
   readonly error: string | null
+  readonly errorCode: string | null
+  readonly errorRecovery: BotErrorRecovery | null
+  readonly errorDetail: string | null
   readonly pinnedThreadId: string | null
   readonly lastTakeOverNotice: string | null
   readonly refresh: () => Promise<void>
+  readonly restartDaemon: () => Promise<boolean>
   readonly setPinnedThreadId: (threadId: string | null) => void
   readonly clearTakeOverNotice: () => void
   readonly adoptThread: (input: {
@@ -78,11 +156,30 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
   const [snapshot, setSnapshot] = useState<BotAssistantSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [restartingDaemon, setRestartingDaemon] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [errorCode, setErrorCode] = useState<string | null>(null)
+  const [errorRecovery, setErrorRecovery] = useState<BotErrorRecovery | null>(null)
+  const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [pinnedThreadId, setPinnedState] = useState<string | null>(() => readPinnedThreadId())
   const [lastTakeOverNotice, setLastTakeOverNotice] = useState<string | null>(null)
   const hasSnapshotRef = useRef(false)
   const lastActivitySentRef = useRef(0)
+
+  const clearErrorState = useCallback((): void => {
+    setError(null)
+    setErrorCode(null)
+    setErrorRecovery(null)
+    setErrorDetail(null)
+  }, [])
+
+  const applyError = useCallback((code: string | undefined, message: string | undefined): void => {
+    const formatted = formatBotErrorForUser({ code, message })
+    setError(formatted.message)
+    setErrorCode(formatted.code ?? null)
+    setErrorRecovery(formatted.recovery ?? null)
+    setErrorDetail(formatted.detail ?? null)
+  }, [])
 
   const setPinnedThreadId = useCallback((threadId: string | null) => {
     writePinnedThreadId(threadId)
@@ -97,16 +194,37 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
       if (res.ok) {
         hasSnapshotRef.current = true
         setSnapshot(res.data)
-        setError(null)
+        publishAttention(res.data)
+        clearErrorState()
       } else {
-        setError(res.error)
+        applyError(res.code, res.error)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '读取小助手状态失败。')
+      applyError(undefined, err instanceof Error ? err.message : '')
     } finally {
       setLoading(false)
     }
-  }, [botApi, enabled])
+  }, [applyError, botApi, clearErrorState, enabled])
+
+  const restartDaemon = useCallback(async (): Promise<boolean> => {
+    if (!hasIpc || !Object.hasOwn(api, 'daemon') || !api.daemon) return false
+    setRestartingDaemon(true)
+    clearErrorState()
+    try {
+      const result = await api.daemon.restart()
+      if (!result.ok) {
+        applyError(result.code, result.error)
+        return false
+      }
+      await refresh()
+      return true
+    } catch (err) {
+      applyError(undefined, err instanceof Error ? err.message : '')
+      return false
+    } finally {
+      setRestartingDaemon(false)
+    }
+  }, [applyError, clearErrorState, refresh])
 
   useEffect(() => {
     if (!enabled) return
@@ -143,26 +261,29 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
     }
   }, [botApi, enabled])
 
-  const runMutation = useCallback(async <T,>(task: (client: NonNullable<typeof botApi>) => Promise<{ ok: true; data: T } | { ok: false; error: string }>): Promise<T | null> => {
+  const runMutation = useCallback(async <T,>(task: (client: NonNullable<typeof botApi>) => Promise<{ ok: true; data: T } | { ok: false; code?: string; error: string }>): Promise<T | null> => {
     if (!botApi) return null
     setBusy(true)
-    setError(null)
+    clearErrorState()
     try {
       const res = await task(botApi)
       if (!res.ok) {
-        setError(res.error)
+        applyError(res.code, res.error)
         return null
       }
       const next = await botApi.snapshot().catch(() => null)
-      if (next?.ok) setSnapshot(next.data)
+      if (next?.ok) {
+        setSnapshot(next.data)
+        publishAttention(next.data)
+      }
       return res.data
     } catch (err) {
-      setError(err instanceof Error ? err.message : '操作失败，请重试。')
+      applyError(undefined, err instanceof Error ? err.message : '')
       return null
     } finally {
       setBusy(false)
     }
-  }, [botApi])
+  }, [applyError, botApi, clearErrorState])
 
   const adoptThread = useCallback<UsePersonalAssistantState['adoptThread']>(
     input => runMutation(client => client.adoptThread(input)),
@@ -245,10 +366,15 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
     snapshot,
     loading,
     busy,
+    restartingDaemon,
     error,
+    errorCode,
+    errorRecovery,
+    errorDetail,
     pinnedThreadId,
     lastTakeOverNotice,
     refresh,
+    restartDaemon,
     setPinnedThreadId,
     clearTakeOverNotice: () => setLastTakeOverNotice(null),
     adoptThread,

@@ -12,8 +12,36 @@ import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
 import { DaemonError } from '../../daemon/errors'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
-import { daemonClientContext } from './manager'
+import { daemonClientContext, daemonManager } from './manager'
 import { nativeGuiDaemonConnectionPool } from './pool'
+
+async function connectBotClient(context: Awaited<ReturnType<typeof daemonClientContext>>, isEmergency: boolean): Promise<{
+  client: DaemonClient
+  dedicated: DaemonClient | undefined
+}> {
+  if (isEmergency) {
+    const dedicated = await DaemonClient.connectNativeGui(context)
+    return { client: dedicated, dedicated }
+  }
+  const client = await nativeGuiDaemonConnectionPool(context).get()
+  try {
+    requireCurrentDaemonBuild(context, client.lease)
+    return { client, dedicated: undefined }
+  } catch (error) {
+    if (error instanceof DaemonError && error.code === 'E_VERSION') {
+      // Idle outdated daemon is upgraded silently by daemonManager.start(); busy owners keep E_BUSY safely.
+      const started = await daemonManager.start()
+      if (started.ok) {
+        const refreshed = await daemonClientContext()
+        const nextClient = await nativeGuiDaemonConnectionPool(refreshed).get()
+        requireCurrentDaemonBuild(refreshed, nextClient.lease)
+        return { client: nextClient, dedicated: undefined }
+      }
+      throw new DaemonError(started.code, started.error, started.outcome)
+    }
+    throw error
+  }
+}
 
 export async function callBotDaemon<M extends BotDaemonMethod>(
   method: M,
@@ -27,16 +55,11 @@ export async function callBotDaemon<M extends BotDaemonMethod>(
 
   let dedicatedClient: DaemonClient | undefined
   try {
-    const client = isEmergency
-      ? (dedicatedClient = await DaemonClient.connectNativeGui(context))
-      : await nativeGuiDaemonConnectionPool(context).get()
+    const { client, dedicated } = await connectBotClient(context, isEmergency)
+    dedicatedClient = dedicated
 
-    if (isEmergency) {
-      if (JSON.stringify(readLease(context)) !== JSON.stringify(client.lease)) {
-        throw new DaemonError('E_CONFLICT', '后台小助手宿主身份已变更，请重试操作。')
-      }
-    } else {
-      requireCurrentDaemonBuild(context, client.lease)
+    if (isEmergency && JSON.stringify(readLease(context)) !== JSON.stringify(client.lease)) {
+      throw new DaemonError('E_CONFLICT', '后台小助手宿主身份已变更，请重试操作。')
     }
 
     const reply = await client.request(

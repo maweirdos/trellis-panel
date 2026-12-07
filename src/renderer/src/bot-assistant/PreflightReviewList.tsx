@@ -140,7 +140,7 @@ function PreflightReviewCard({
   return (
     <article
       aria-label={`隔离预做核对 ${item.preflightId.slice(0, 8)}`}
-      className="space-y-2.5 rounded-my-base border border-my-line bg-my-layer-2 p-3"
+      className="space-y-2.5 rounded-my-base border border-my-line bg-my-panel p-3"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
@@ -152,7 +152,7 @@ function PreflightReviewCard({
             {sourceLabel(item.sourceChannel)} · {item.targetBranch ?? '分离分支'} @ {item.baseCommit.slice(0, 8)}
           </p>
         </div>
-        <span className="shrink-0 rounded-my-base border border-my-line bg-my-layer-1 px-2 py-0.5 text-my-2xs text-my-secondary tabular-nums">
+        <span className="shrink-0 rounded-my-base border border-my-line bg-my-panel-header px-2 py-0.5 text-my-2xs text-my-secondary tabular-nums">
           {item.engine}
         </span>
       </div>
@@ -166,14 +166,14 @@ function PreflightReviewCard({
       {item.driftReason && (
         <div
           role="status"
-          className="rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-1.5 text-my-xs text-my-warning-text"
+          className="rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs text-my-warning-text"
         >
           {item.driftReason}
         </div>
       )}
 
       {lastGate && (
-        <div className="space-y-1 rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-2">
+        <div className="space-y-1 rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-my-xs tabular-nums">
             <span className="truncate text-my-secondary">命令：{lastGate.command}</span>
             <span className={lastGate.passed ? 'text-my-success-text' : 'text-my-danger-text'}>
@@ -200,7 +200,7 @@ function PreflightReviewCard({
               {item.changedFiles.slice(0, 20).map(filePath => (
                 <span
                   key={filePath}
-                  className="rounded-my-base border border-my-line bg-my-layer-1 px-2 py-0.5 font-mono text-my-2xs text-my-secondary"
+                  className="rounded-my-base border border-my-line bg-my-panel-header px-2 py-0.5 font-mono text-my-2xs text-my-secondary"
                 >
                   {filePath}
                 </span>
@@ -212,14 +212,14 @@ function PreflightReviewCard({
               )}
             </div>
           )}
-          <pre className="my-scrollbar max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-my-base border border-my-line bg-my-layer-1 p-2 font-mono text-my-2xs text-my-primary">
+          <pre className="my-scrollbar max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-my-base border border-my-line bg-my-panel-header p-2 font-mono text-my-2xs text-my-primary">
             {item.patchText || '暂无可展示的补丁差异。'}
           </pre>
         </div>
       </SummaryDisclosure>
 
       <SummaryDisclosure summary="查看四层隔离与联网边界">
-        <dl className="grid gap-1.5 rounded-my-base border border-my-line bg-my-layer-1 p-2.5 text-my-xs sm:grid-cols-2">
+        <dl className="grid gap-1.5 rounded-my-base border border-my-line bg-my-panel-header p-2.5 text-my-xs sm:grid-cols-2">
           <div>
             <dt className="text-my-tertiary">工作副本隔离</dt>
             <dd className="text-my-primary">{item.networkBoundary.workcopyIsolation}</dd>
@@ -242,7 +242,7 @@ function PreflightReviewCard({
       {feedback && (
         <div
           role="status"
-          className={`rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-1.5 text-my-xs ${
+          className={`rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs ${
             feedback.tone === 'ok' ? 'text-my-success-text' : 'text-my-warning-text'
           }`}
         >
@@ -251,7 +251,7 @@ function PreflightReviewCard({
       )}
 
       {confirmDiscard ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-2">
           <span className="text-my-xs text-my-secondary">
             确认彻底清理此隔离副本？原工作区不会受到任何影响。
           </span>

@@ -87,7 +87,7 @@ export function DailyBriefCard({
       aria-label="今日只读摘要"
       className="my-conversation-column mt-2"
     >
-      <div className="rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2">
+      <div className="rounded-my-base border border-my-line bg-my-panel px-3 py-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -137,7 +137,7 @@ export function DailyBriefCard({
                     <p className="my-item-description line-clamp-2">{item.summary}</p>
                     {item.detail && (
                       <DisclosureGrid open={openDetailIds.has(item.id)}>
-                        <p className="mt-1 whitespace-pre-wrap rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-1.5 text-my-xs text-my-secondary">
+                        <p className="mt-1 whitespace-pre-wrap rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs text-my-secondary">
                           {item.detail}
                         </p>
                       </DisclosureGrid>

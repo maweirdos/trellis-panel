@@ -8,6 +8,7 @@ import {
   type BotDesktopApi,
   type BotIpcResult,
 } from '../../shared/bot-domain'
+import { formatBotErrorForUser } from '../../shared/bot-error-copy'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { IpcErrorCode } from '../../shared/ipc-errors'
 import { DaemonError } from '../daemon/errors'
@@ -19,12 +20,17 @@ import { handle } from './registry'
 function mapBotError(error: unknown): { ok: false; code?: string; error: string } {
   if (error instanceof DaemonError) {
     const code = Object.values(IpcErrorCode).find(value => value === error.code)
-    return { ok: false, ...(code ? { code } : {}), error: error.message }
+    const translated = formatBotErrorForUser({ code: error.code, message: error.message })
+    return { ok: false, ...(code ? { code } : {}), error: translated.message }
   }
+  const translated = formatBotErrorForUser({
+    code: IpcErrorCode.Unknown,
+    message: error instanceof Error ? error.message : '',
+  })
   return {
     ok: false,
     code: IpcErrorCode.Unknown,
-    error: error instanceof Error ? error.message : '小助手操作未完成，请稍后再试。',
+    error: translated.message,
   }
 }
 
