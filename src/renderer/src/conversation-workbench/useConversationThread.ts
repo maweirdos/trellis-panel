@@ -12,6 +12,7 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conve
 import { IpcErrorCode } from '../../../shared/ipc-errors'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
+import { registerChatColdParkBlocker, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
 import { conversationError } from './conversation-error'
 import {
   applyEventPage,
@@ -68,16 +69,136 @@ const POLL_DELAY_MS = 450
 /** An open idle thread still re-reads deltas, so work started in another window shows up. */
 const IDLE_POLL_DELAY_MS = 5_000
 const READ_RETRY_MS = 1_800
-const CACHE_LIMIT = 12
+/** 最多热缓存 4 个完整线程时间线；非当前打开且无运行中回合的线程超过 5 分钟自动驱逐。 */
+const PROJECTION_CACHE_LIMIT = 4
+const PROJECTION_INACTIVE_TTL_MS = 5 * 60_000
+/** 极端场景下（大量后台运行中线程切走未关）的硬上限保护，防止 V8 堆无限膨胀。 */
+const PROJECTION_HARD_LIMIT = 12
 
 interface CachedProjection {
   readonly projection: ConversationThreadProjection
+  lastAccessedAt: number
 }
 
 const projectionCache = new Map<string, CachedProjection>()
+const activeScopeRefs = new Map<string, number>()
+let projectionSweepTimer: number | undefined
 const pendingRequestsByThread = new Map<string, number>()
 let pendingRequestsSnapshot: ReadonlyMap<string, number> = new Map()
 const pendingRequestListeners = new Set<() => void>()
+
+function isProjectionActiveOpen(key: string): boolean {
+  return (activeScopeRefs.get(key) ?? 0) > 0
+}
+
+function isPinnedProjection(key: string, entry: CachedProjection): boolean {
+  return isProjectionActiveOpen(key) || (entry.projection.activeRun !== undefined && isActiveRun(entry.projection.activeRun))
+}
+
+function clearProjectionSweepTimer(): void {
+  if (projectionSweepTimer !== undefined && typeof window !== 'undefined') {
+    window.clearTimeout(projectionSweepTimer)
+  }
+  projectionSweepTimer = undefined
+}
+
+function scheduleProjectionSweep(now = Date.now()): void {
+  clearProjectionSweepTimer()
+  if (typeof window === 'undefined' || projectionCache.size === 0) return
+  let earliestExpiry = Number.POSITIVE_INFINITY
+  for (const [key, entry] of projectionCache) {
+    if (isPinnedProjection(key, entry)) continue
+    const expiry = entry.lastAccessedAt + PROJECTION_INACTIVE_TTL_MS
+    if (expiry < earliestExpiry) earliestExpiry = expiry
+  }
+  if (!Number.isFinite(earliestExpiry)) return
+  const delay = Math.max(1_000, earliestExpiry - now)
+  projectionSweepTimer = window.setTimeout(() => {
+    projectionSweepTimer = undefined
+    pruneProjectionCache()
+  }, delay)
+}
+
+export function pruneProjectionCache(now = Date.now()): void {
+  for (const [key, entry] of projectionCache) {
+    if (!isPinnedProjection(key, entry) && now - entry.lastAccessedAt >= PROJECTION_INACTIVE_TTL_MS) {
+      projectionCache.delete(key)
+    }
+  }
+  while (projectionCache.size > PROJECTION_CACHE_LIMIT) {
+    let victim: string | undefined
+    for (const [key, entry] of projectionCache) {
+      if (!isPinnedProjection(key, entry)) {
+        victim = key
+        break
+      }
+    }
+    if (victim === undefined) break
+    projectionCache.delete(victim)
+  }
+  while (projectionCache.size > PROJECTION_HARD_LIMIT) {
+    let victim: string | undefined
+    for (const key of projectionCache.keys()) {
+      if (!isProjectionActiveOpen(key)) {
+        victim = key
+        break
+      }
+    }
+    if (victim === undefined) break
+    projectionCache.delete(victim)
+  }
+  scheduleProjectionSweep(now)
+}
+
+function readCachedProjection(key: string, touch = false): ConversationThreadProjection | undefined {
+  const entry = projectionCache.get(key)
+  if (!entry) return undefined
+  const now = Date.now()
+  if (!isPinnedProjection(key, entry) && now - entry.lastAccessedAt >= PROJECTION_INACTIVE_TTL_MS) {
+    projectionCache.delete(key)
+    scheduleProjectionSweep(now)
+    return undefined
+  }
+  if (touch) {
+    entry.lastAccessedAt = now
+    projectionCache.delete(key)
+    projectionCache.set(key, entry)
+    scheduleProjectionSweep(now)
+  }
+  return entry.projection
+}
+
+function touchCachedProjection(key: string): void {
+  const entry = projectionCache.get(key)
+  if (!entry) return
+  entry.lastAccessedAt = Date.now()
+  projectionCache.delete(key)
+  projectionCache.set(key, entry)
+}
+
+function evictCachedProjection(key: string): void {
+  if (projectionCache.delete(key)) {
+    scheduleProjectionSweep()
+  }
+}
+
+function evictUnpinnedProjections(): void {
+  for (const [key, entry] of [...projectionCache]) {
+    if (!isPinnedProjection(key, entry)) {
+      projectionCache.delete(key)
+    }
+  }
+  scheduleProjectionSweep()
+}
+
+registerHiddenCacheCleaner(
+  'conversation-thread-projections',
+  () => pruneProjectionCache(),
+  {
+    onVisible: () => pruneProjectionCache(),
+    onPressure: () => evictUnpinnedProjections(),
+  },
+)
 
 function countBlockingPendingRequests(projection: ConversationThreadProjection): number {
   let count = 0
@@ -113,6 +234,7 @@ function cacheKey(scopeKey: string, root: string, threadId: string, task?: Conve
 }
 
 function remember(key: string, projection: ConversationThreadProjection): void {
+  const now = Date.now()
   const previousStorage = projectionCache.get(key)?.projection.cursor?.storageId
   let clearedAnyPending = false
   if (previousStorage && projection.cursor && previousStorage !== projection.cursor.storageId) {
@@ -124,12 +246,8 @@ function remember(key: string, projection: ConversationThreadProjection): void {
     }
   }
   projectionCache.delete(key)
-  projectionCache.set(key, { projection })
-  while (projectionCache.size > CACHE_LIMIT) {
-    const oldest = projectionCache.keys().next().value
-    if (oldest === undefined) break
-    projectionCache.delete(oldest)
-  }
+  projectionCache.set(key, { projection, lastAccessedAt: now })
+  pruneProjectionCache(now)
   const nextCount = countBlockingPendingRequests(projection)
   const prevCount = pendingRequestsByThread.get(projection.thread.id) ?? 0
   if (nextCount !== prevCount) {
@@ -282,6 +400,12 @@ interface TrackedCommand {
 }
 
 const actionCommands = new Map<string, TrackedCommand>()
+registerChatColdParkBlocker('conversation-commands', () => {
+  for (const entry of actionCommands.values()) {
+    if (entry.inFlight) return true
+  }
+  return false
+})
 const EMPTY_COMMANDS: ReadonlySet<string> = new Set()
 const NO_THREAD_RESULT = {
   ok: false, reason: '会话当前不可操作。', uncertain: false, source: 'apply',
@@ -339,12 +463,12 @@ export function prefetchConversationThread(
     ? { workspaceKey: task.workspaceKey, taskId: task.taskId, taskCreatedAt: task.taskCreatedAt, ...(task.scopeKey && { scopeKey: task.scopeKey }) }
     : undefined
   const key = cacheKey(scopeKey, root, threadId, locator)
-  if (projectionCache.has(key)) return Promise.resolve()
+  if (readCachedProjection(key, true)) return Promise.resolve()
   const existing = inflightPrefetches.get(key)
   if (existing) return existing
   const work = api.conversationRead(threadId, root, locator).then(result => {
     if (!result.ok || result.thread.id !== threadId || result.cursor.threadId !== threadId) return
-    if (!projectionCache.has(key)) remember(key, snapshotProjection(result))
+    if (!readCachedProjection(key)) remember(key, snapshotProjection(result))
   }).catch(() => undefined).finally(() => {
     if (inflightPrefetches.get(key) === work) inflightPrefetches.delete(key)
   })
@@ -368,7 +492,7 @@ export function useConversationThread(
   const currentScope = useRef<string | undefined>()
   const [state, setState] = useState<ReadState | undefined>(() => {
     if (!target || !interactive) return undefined
-    const cached = projectionCache.get(scope)?.projection
+    const cached = readCachedProjection(scope)
     return cached ? { target, scope, result: { projection: cached } } : undefined
   })
   const [attempt, setAttempt] = useState(0)
@@ -389,11 +513,12 @@ export function useConversationThread(
     if (!target || !interactive) return
     const selection: ThreadReadTarget = target
     const key = scope
+    activeScopeRefs.set(key, (activeScopeRefs.get(key) ?? 0) + 1)
     let cancelled = false
     let timer: number | undefined
     let failures = 0
     let polling = Boolean(selection.runId)
-    const cached = projectionCache.get(key)?.projection
+    const cached = readCachedProjection(key, true)
     setState(cached ? { target: selection, scope: key, result: { projection: cached } } : undefined)
 
     function schedule(delay: number, poll: boolean): void {
@@ -498,14 +623,14 @@ export function useConversationThread(
         if (cancelled || currentScope.current !== key) return
         const code = (error as { code?: unknown }).code
         if (code === IpcErrorCode.ResetRequired) {
-          projectionCache.delete(key)
+          evictCachedProjection(key)
           setState(undefined)
           failures += 1
           schedule(failures === 1 ? 0 : READ_RETRY_MS, false)
           return
         }
         const lostAccess = losesReadAccess(code)
-        if (lostAccess) projectionCache.delete(key)
+        if (lostAccess) evictCachedProjection(key)
         fail(failureReason(error), lostAccess)
         failures += 1
         if (!lostAccess) schedule(failures < 3 ? READ_RETRY_MS : IDLE_POLL_DELAY_MS, true)
@@ -516,13 +641,18 @@ export function useConversationThread(
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      const remaining = (activeScopeRefs.get(key) ?? 1) - 1
+      if (remaining <= 0) activeScopeRefs.delete(key)
+      else activeScopeRefs.set(key, remaining)
+      touchCachedProjection(key)
+      pruneProjectionCache()
     }
   }, [root, scope, locator, target, interactive, attempt])
 
   const active = useMemo(() => {
     if (!interactive || !target) return undefined
     if (state?.scope === scope && state.target === target) return state.result
-    const cached = projectionCache.get(scope)?.projection
+    const cached = readCachedProjection(scope)
     return cached ? { projection: cached } : undefined
   }, [interactive, scope, state, target])
 
@@ -988,13 +1118,13 @@ export function useConversationThread(
       if (currentScope.current !== key) return false
       const code = (error as { code?: unknown }).code
       if (code === IpcErrorCode.ResetRequired) {
-        projectionCache.delete(key)
+        evictCachedProjection(key)
         setState(undefined)
         reload()
         return false
       }
       const lostAccess = losesReadAccess(code)
-      if (lostAccess) projectionCache.delete(key)
+      if (lostAccess) evictCachedProjection(key)
       setState((current) =>
         current?.scope === key && current.target === selection
           ? {

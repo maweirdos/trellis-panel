@@ -1,4 +1,5 @@
 import type { AppSlice, ReaderSlice } from '../types'
+import type { ReadingSessionState } from '../../reader/reading-session'
 import {
   externalChangeDetected,
   readNewVersion,
@@ -6,6 +7,29 @@ import {
   sessionOpened
 } from '../../reader/reading-session'
 import { parseReaderWidthPref, READER_WIDTH_STORAGE_KEY } from '../../reader/reader-prefs'
+
+/** 每个阅读会话最多持有 3 份文档全文（base/displayed/latest），设 LRU 上界防止长时间阅读后无限累积。 */
+export const READER_MAX_SESSIONS = 16
+
+function upsertReadingSession(
+  sessions: Record<string, ReadingSessionState>,
+  key: string,
+  nextSession: ReadingSessionState
+): Record<string, ReadingSessionState> {
+  const next: Record<string, ReadingSessionState> = {}
+  for (const [existingKey, existingValue] of Object.entries(sessions)) {
+    if (existingKey !== key) next[existingKey] = existingValue
+  }
+  next[key] = nextSession
+  const keys = Object.keys(next)
+  if (keys.length > READER_MAX_SESSIONS) {
+    const overflow = keys.length - READER_MAX_SESSIONS
+    for (let index = 0; index < overflow; index += 1) {
+      delete next[keys[index]]
+    }
+  }
+  return next
+}
 
 /**
  * 阅读会话切片（S0 G2）：状态迁移全部委托 reader/reading-session.ts 的纯函数，
@@ -27,7 +51,7 @@ export const readerSlice: AppSlice<ReaderSlice> = (set) => ({
 
   readerOpenSession: (key, firstLoad) => {
     set((s) => ({
-      readingSessions: { ...s.readingSessions, [key]: sessionOpened(s.readingSessions[key], firstLoad) }
+      readingSessions: upsertReadingSession(s.readingSessions, key, sessionOpened(s.readingSessions[key], firstLoad))
     }))
   },
 
@@ -45,7 +69,7 @@ export const readerSlice: AppSlice<ReaderSlice> = (set) => ({
     set((s) => {
       const cur = s.readingSessions[key]
       if (cur === undefined) return s
-      return { readingSessions: { ...s.readingSessions, [key]: externalChangeDetected(cur, candidate) } }
+      return { readingSessions: upsertReadingSession(s.readingSessions, key, externalChangeDetected(cur, candidate)) }
     })
   },
 
@@ -53,7 +77,7 @@ export const readerSlice: AppSlice<ReaderSlice> = (set) => ({
     set((s) => {
       const cur = s.readingSessions[key]
       if (cur === undefined) return s
-      return { readingSessions: { ...s.readingSessions, [key]: readNewVersion(cur) } }
+      return { readingSessions: upsertReadingSession(s.readingSessions, key, readNewVersion(cur)) }
     })
   },
 
@@ -61,7 +85,7 @@ export const readerSlice: AppSlice<ReaderSlice> = (set) => ({
     set((s) => {
       const cur = s.readingSessions[key]
       if (cur === undefined) return s
-      return { readingSessions: { ...s.readingSessions, [key]: rebaseToCurrent(cur) } }
+      return { readingSessions: upsertReadingSession(s.readingSessions, key, rebaseToCurrent(cur)) }
     })
   },
 

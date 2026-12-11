@@ -2,6 +2,7 @@ import type { GitCommitDiffResult, GitCommitResult, GitHistoryResult } from '@sh
 import type { GitWorkspaceDiffResult, GitWorkspaceSnapshot, GitWorkspaceStatusResult } from '@shared/git-workspace'
 import type { TaskExecutionRepoInspection } from '@shared/task-execution-session'
 import { api, hasIpc } from '../../api'
+import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '../../utils/memory-hygiene'
 import { projectRootKey } from '../navigation'
 
 export type CachedHistoryPage = Extract<GitHistoryResult, { ok: true }>
@@ -38,12 +39,35 @@ function lruPut<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
   }
 }
 
+const MAX_DIFF_CACHE_BYTES = 16 * 1024 * 1024
+const MAX_DIFF_SINGLE_ITEM_BYTES = 1 * 1024 * 1024
+
+function estimateDiffEntryBytes(key: string, entry: { readonly diff: string; readonly path?: string }): number {
+  return (key.length + entry.diff.length + (entry.path?.length ?? 0)) * 2 + 128
+}
+
 const historyCache = new Map<string, TimedEntry<CachedHistoryPage>>()
 const commitDetailCache = new Map<string, CachedCommitDetail>()
-const commitDiffCache = new Map<string, CachedCommitDiff>()
+const commitDiffCache = new ByteBoundedLruCache<string, CachedCommitDiff>({
+  maxEntries: 128,
+  maxBytes: MAX_DIFF_CACHE_BYTES,
+  maxItemBytes: MAX_DIFF_SINGLE_ITEM_BYTES,
+  estimateBytes: estimateDiffEntryBytes
+})
 const workspaceCache = new Map<string, TimedEntry<GitWorkspaceSnapshot>>()
-const workspaceDiffCache = new Map<string, CachedWorkspaceDiff>()
+const workspaceDiffCache = new ByteBoundedLruCache<string, CachedWorkspaceDiff>({
+  maxEntries: 96,
+  maxBytes: MAX_DIFF_CACHE_BYTES,
+  maxItemBytes: MAX_DIFF_SINGLE_ITEM_BYTES,
+  estimateBytes: estimateDiffEntryBytes
+})
 const inspectionCache = new Map<string, TimedEntry<TaskExecutionRepoInspection>>()
+
+registerHiddenCacheCleaner('git-diff-cache', () => {
+  commitDiffCache.clear()
+  workspaceDiffCache.clear()
+  commitDetailCache.clear()
+})
 
 const inFlightHistory = new Map<string, Promise<GitHistoryResult>>()
 const inFlightWorkspaceStatus = new Map<string, Promise<GitWorkspaceStatusResult>>()
@@ -190,11 +214,12 @@ export function setCachedCommitDetail(root: string, hash: string, detail: Cached
 }
 
 export function getCachedCommitDiff(root: string, hash: string, path: string): CachedCommitDiff | null {
-  return commitDiffCache.get(`${normRoot(root)}::${hash.toLowerCase()}::${path}`) ?? null
+  const hit = commitDiffCache.get(`${normRoot(root)}::${hash.toLowerCase()}::${path}`)
+  return hit.hit ? hit.value : null
 }
 
 export function setCachedCommitDiff(root: string, hash: string, path: string, diff: CachedCommitDiff): void {
-  lruPut(commitDiffCache, `${normRoot(root)}::${hash.toLowerCase()}::${path}`, diff, 260)
+  commitDiffCache.set(`${normRoot(root)}::${hash.toLowerCase()}::${path}`, diff)
 }
 
 export function getCachedWorkspaceStatus(root: string): GitWorkspaceSnapshot | null {
@@ -250,7 +275,8 @@ export function getCachedWorkspaceDiff(
   path: string
 ): CachedWorkspaceDiff | null {
   if (!revision) return null
-  return workspaceDiffCache.get(workspaceDiffKey(root, revision, section, path)) ?? null
+  const hit = workspaceDiffCache.get(workspaceDiffKey(root, revision, section, path))
+  return hit.hit ? hit.value : null
 }
 
 export function fetchWorkspaceDiffDedup(
@@ -261,7 +287,7 @@ export function fetchWorkspaceDiffDedup(
 ): Promise<GitWorkspaceDiffResult> {
   const key = workspaceDiffKey(root, revision, section, path)
   const cached = workspaceDiffCache.get(key)
-  if (cached) return Promise.resolve(cached)
+  if (cached.hit) return Promise.resolve(cached.value)
   const existing = inFlightWorkspaceDiff.get(key)
   if (existing) return existing
   const promise = api.gitWorkspace
@@ -273,7 +299,7 @@ export function fetchWorkspaceDiffDedup(
     })
     .then((res) => {
       if (res.ok === true) {
-        lruPut(workspaceDiffCache, key, res, 160)
+        workspaceDiffCache.set(key, res)
       }
       return res
     })
@@ -370,9 +396,7 @@ export function invalidateRepoCache(root: string): void {
   for (const key of historyCache.keys()) {
     if (key.startsWith(prefix)) historyCache.delete(key)
   }
-  for (const key of workspaceDiffCache.keys()) {
-    if (key.startsWith(prefix)) workspaceDiffCache.delete(key)
-  }
+  workspaceDiffCache.deleteWhere((key) => key.startsWith(prefix))
   workspaceCache.delete(norm)
   inspectionCache.delete(norm)
   schedulePersistSwr()

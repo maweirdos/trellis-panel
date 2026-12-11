@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import type { CruxResourcePending } from '@shared/crux-code-resources'
 import { teamCodeResourceCommandSchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamCodeResourceList } from '@shared/team-code-resources'
 import { api } from '../../api'
 import { useInteractionActive, useInteractionGuard } from '../../utils/interaction-scope'
+import { registerBoundedMap } from '../../utils/memory-hygiene'
 import { useCrux } from '../store'
 
 type State = ReturnType<typeof useCrux.getState>
@@ -45,9 +47,38 @@ export function useResourceOwner(spaceId: string, taskId?: string) {
 export type ResourceOwner = ReturnType<typeof useResourceOwner>
 
 // Volatile drafts retain exact submitted bodies across navigation; never browser storage.
-const drafts = new Map<string, unknown>()
+function estimateResourceDraftBytes(value: unknown, key: string): number {
+  try {
+    return key.length * 2 + (JSON.stringify(value)?.length ?? 0) * 2 + 128
+  } catch {
+    return key.length * 2 + 1024
+  }
+}
+const drafts = new BoundedMap<string, unknown>({
+  maxEntries: 64,
+  maxBytes: 4 * 1024 * 1024,
+  maxSingleEntryRatio: 0.25,
+  ttlMs: 60 * 60_000,
+  sizeOf: estimateResourceDraftBytes
+})
+const activeResourceDraftCounts = new Map<string, number>()
+
+registerBoundedMap('code-resource-drafts', drafts, {
+  protectKeys: () => activeResourceDraftCounts.keys(),
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
+
 export function useResourceDraft<T>(owner: ResourceOwner, name: string, initial: T): [T, (next: T) => void] {
   const key = `${owner.draftKey}:${name}`
+  useEffect(() => {
+    activeResourceDraftCounts.set(key, (activeResourceDraftCounts.get(key) ?? 0) + 1)
+    return () => {
+      const next = (activeResourceDraftCounts.get(key) ?? 1) - 1
+      if (next <= 0) activeResourceDraftCounts.delete(key)
+      else activeResourceDraftCounts.set(key, next)
+    }
+  }, [key])
   const [value, setValue] = useState<T>(() => drafts.has(key) ? drafts.get(key) as T : initial)
   return [value, (next) => { if (!owner.owns()) return; drafts.set(key, next); setValue(next) }]
 }

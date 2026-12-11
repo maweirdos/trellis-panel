@@ -24,6 +24,7 @@ import { PageLoading } from './PageLoading'
 import { ErrorBoundary } from '../../components/ErrorBoundary'
 import { escLayerCount } from '../../utils/esc-layer'
 import { InteractionScope, useInteractionActive } from '../../utils/interaction-scope'
+import { isChatColdParkBlocked, registerColdParkHandler } from '../../utils/memory-hygiene'
 import { StartupContentCommit, StartupContentRegion } from '../../daemon/StartupContext'
 import { useKnowledgeDiscussion } from '../../knowledge/discussion-panel'
 import { MOTION_EXIT_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '../motion'
@@ -76,9 +77,14 @@ const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
   integrations: <IntegrationsPage />
 }
 
-/** 左侧一级模块中由统一槽位保活的工作区：按 LRU 最多保活最近 2 个模块（加独立对话槽），兼顾零闪烁切换与内存收敛。 */
+/**
+ * 左侧一级模块中由统一槽位保活的工作区：
+ * 仅保留 1 个非对话活跃槽位，离开后热留存 60 秒保障短时回切零闪烁，超时冷停放卸载释放 V8 堆与 DOM。
+ */
 const KEEP_ALIVE_SLOTS = ['crux', 'knowledge', 'machines', 'integrations', 'settings'] as const
-const MAX_KEEP_ALIVE_SLOTS = 2
+const MAX_KEEP_ALIVE_SLOTS = 1
+const KEEP_ALIVE_COLD_PARK_MS = 60_000
+const KEEP_ALIVE_COLD_PARK_RETRY_MS = 15_000
 type KeepAliveSlot = (typeof KEEP_ALIVE_SLOTS)[number]
 type PrimaryStageSlot = 'chat' | KeepAliveSlot
 
@@ -207,6 +213,17 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
     if (stage.exitingSlot !== null || visitedKeepAlive.length <= MAX_KEEP_ALIVE_SLOTS) return
     setVisitedKeepAlive((prev) => (prev.length > MAX_KEEP_ALIVE_SLOTS ? prev.slice(-MAX_KEEP_ALIVE_SLOTS) : prev))
   }, [stage.exitingSlot, visitedKeepAlive.length])
+  const hasHiddenKeepAlive = visitedKeepAlive.some((slot) => slot !== activeKeepAliveSlot)
+  useEffect(() => {
+    if (!hasHiddenKeepAlive || stage.exitingSlot !== null) return
+    const timer = window.setTimeout(() => {
+      setVisitedKeepAlive((prev) => {
+        const next = prev.filter((slot) => slot === activeKeepAliveSlot)
+        return next.length === prev.length ? prev : next
+      })
+    }, KEEP_ALIVE_COLD_PARK_MS)
+    return () => window.clearTimeout(timer)
+  }, [activeKeepAliveSlot, hasHiddenKeepAlive, stage.exitingSlot])
   const lastSettingsPageRef = useRef<SettingsRoutePage>(isSettingsRoute(page) ? page : 'settings')
   if (isSettingsRoute(page)) lastSettingsPageRef.current = page
   const effectiveSettingsPage: SettingsRoutePage = isSettingsRoute(page) ? page : lastSettingsPageRef.current
@@ -223,8 +240,47 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
   const returnDiscussionFocus = useRef(false)
   const wasDetour = useRef(false)
   const chatActive = page === 'chat'
-  // 一旦访问过对话页即持续保活（隐藏态通过 inert + InteractionScope 彻底隔离），避免切换一级模块时反复重挂编辑器
+  const chatExiting = stage.exitingSlot === 'chat'
+  // 访问对话页后先热保活；离开超过 60 秒且确认草稿已持久化、无在途提交/附件/命令时自动冷停放卸载 DOM 与 Tiptap 子树。
   if (chatActive && chatOwner === null) setChatOwner(++sequence.current)
+  useEffect(() => {
+    return registerColdParkHandler('page-body-inactive-routes', () => {
+      if (stage.exitingSlot === null) {
+        setVisitedKeepAlive((prev) => {
+          const next = prev.filter((slot) => slot === activeKeepAliveSlot)
+          return next.length === prev.length ? prev : next
+        })
+      }
+      if (chatOwner !== null && !chatActive && !chatExiting) {
+        if (!isChatColdParkBlocked() && useApp.getState().modelSettingsReturn === null) {
+          chatFocus.current = null
+          chatScroll.current = []
+          wasChatDetour.current = false
+          setChatOwner(null)
+        }
+      }
+    })
+  }, [activeKeepAliveSlot, chatActive, chatExiting, chatOwner, stage.exitingSlot])
+
+  useEffect(() => {
+    if (chatOwner === null || chatActive || chatExiting) return
+    let timer: number | undefined
+    const tryColdPark = (): void => {
+      if (isChatColdParkBlocked() || useApp.getState().modelSettingsReturn !== null) {
+        timer = window.setTimeout(tryColdPark, KEEP_ALIVE_COLD_PARK_RETRY_MS)
+        return
+      }
+      // 同步清空聚焦与滚动 DOM 引用，防止卸载后的离屏节点被 ref 钉死在 V8 堆中
+      chatFocus.current = null
+      chatScroll.current = []
+      wasChatDetour.current = false
+      setChatOwner(null)
+    }
+    timer = window.setTimeout(tryColdPark, KEEP_ALIVE_COLD_PARK_MS)
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [chatActive, chatExiting, chatOwner])
   // Finite prop-derived state: React retries this component before committing a replacement owner.
   const sameOwner = acpSource?.root === root && acpSource.generation === rootGeneration
   if (acpSource && (!sameOwner || !['acp', 'settings', 'knowledge'].includes(page))) setAcpSource(null)
@@ -313,7 +369,6 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
 
   const isTransientPage = page !== 'acp' && page !== 'chat' && activeKeepAliveSlot === null
   const enterState = stage.transitioning ? (stage.exitingSlot ? 'entering' : 'entering-solo') : undefined
-  const chatExiting = stage.exitingSlot === 'chat'
   const chatVisible = chatActive || chatExiting
   const chatRouteState = chatExiting ? 'exiting' : (chatActive ? enterState : undefined)
   const transientBody = (

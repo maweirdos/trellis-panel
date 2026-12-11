@@ -217,88 +217,88 @@ colors:
   midnight-txt-warning-primary: "#ffb340"
 typography:
   micro:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "11px"
   label:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.45
   control-quiet:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.45
   control-surface:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.45
   control:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 500
     lineHeight: 1.45
   body:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.45
   text-lg:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "16px"
   text-title:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "17px"
   text-xl:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "19px"
   text-display:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "25px"
   settings-title:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "22px"
     fontWeight: 600
     lineHeight: 1.2
     letterSpacing: "-0.02em"
   settings-section:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 500
     lineHeight: 1.45
   settings-label:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 500
     lineHeight: 1.45
   item-title:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.45
   item-description:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.45
   navigation:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.45
   settings-hint:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.45
   document:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.6
   chat:
-    fontFamily: "'Inter', 'Source Han Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.75
@@ -671,7 +671,7 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
   - 曜夜暗色模式（`midnight`，参考 Yokera 暗色体系）采用微冷蓝岩灰阶梯（`#121317 → #17191f → #1c1e24 → #24272f → #2f323c`），以 `8%` 冷白发丝边（`color-mix(in oklab, #eef2ff 8%, transparent)`）配合更通透的顶部折射微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.11)`）和深景深分层阴影，呈现冷峻克制的类玻璃暗色质感，同时维持不透明实色浮层以保障 Windows ClearType 锐利中文渲染。
 - **发丝级微描边 (Hairline Border)**：边框采用极低透明度（浅色 `rgba(0, 0, 0, 0.06)`，深色 `color-mix(in oklab, #ffffff 7%, transparent)`）的 1px 发丝微线，避免纯实色灰线或高亮度白线对背景的生硬割裂。
 - **边缘渐隐遮罩 (Edge Fade / Scrim)**：在横向滚动的标签栏、工作区顶栏工具条及长列表边缘，使用基于滚动位置动态感知的 CSS `mask-image`（配合 `.my-fade-scroll` / `.my-fade-scroll-x` 与全局 `installScrollEdgeFades()`）。**严禁静态常驻双向渐隐**——仅当某侧真实存在滚出可视区的内容时才在该侧启用 16px 边缘渐隐，处于顶部/底部/左侧/右侧尽头或未溢出时保持 100% 实色清晰，绝不淡化首尾可见条目。
-- **磨砂边界与 Windows 清晰字形守卫 (Backdrop Blur & ClearType Guard)**：仅对低文字密度的底部悬浮条（如 `.my-floating-stage-bar`）与半透明遮罩使用克制的背景模糊；文字密集型浮层（下拉菜单、模态弹窗、工具提示与详情抽屉）统一使用不透明实色表面（`bg-elevated` / `bg-panel`）配合细描边与微阴影，且**所有进场动画终点收口为 `transform: none` 并使用 `animation-fill-mode: backwards`**（退场保留 `both`），动画结束立即释放 GPU 合成层（避免 `forwards` 锁留 `matrix(1,0,0,1,0,0)`）以保留 Windows ClearType 次像素锐利中文渲染。
+- **不透明浮层与 Windows 清晰字形守卫 (Opaque Elevated Surfaces & ClearType Guard)**：浮层（下拉菜单、模态弹窗、工具提示、通知提示条、底部浮动工具条与详情抽屉）统一使用不透明实色表面（`bg-elevated` / `bg-panel`）配合 `1px` 细描边与微阴影；全视口遮罩使用语义遮罩色 `--my-bg-backdrop`，表格 `sticky` 表头使用实色 `--my-bg-panel-header`，**禁止**在全视口遮罩或 `sticky` 表头上叠加 `backdrop-filter`（避免大面积 GPU 离屏合成与逐帧滤镜重绘）。同时，**所有进场动画终点收口为 `transform: none` 并使用 `animation-fill-mode: backwards`**（退场保留 `both`），动画结束立即释放 GPU 合成层（避免 `forwards` 锁留 `matrix(1,0,0,1,0,0)`）以保留 Windows ClearType 次像素锐利中文渲染。
 
 ### 2.2 微排版与字体灰度阶梯 (Micro-typography)
 - **严苛的明度阶梯**：严禁全页面使用同一种黑/白色文字，严格采用 `R = G = B` 纯中性灰度体系，避免偏蓝紫或发灰混浊，建立 3 层阶梯：
@@ -774,7 +774,7 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
 
 ## 4. 字体排印规范 (Typography)
 
-界面字体栈为 Inter、Source Han Sans SC（思源黑体），随后回退到系统字体。英文字母与数字使用 Inter，中文使用思源黑体。两者均为本地可变字体，`font-display: swap`；Inter 字重范围为 100–900，思源黑体为 250–900。代码与快捷键使用 `--my-font-mono`。
+界面默认字体栈为 `'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif`。英文字母与数字使用本地轻量可变字体 Inter（`font-display: swap`，字重范围 100–900），中文默认走平台原生共享 CJK 字库（Windows DirectWrite 跨进程共享的 `Microsoft YaHei UI` / macOS `PingFang SC`），实现零私有字体解压内存与零首屏 GPU 字形图集膨胀；思源黑体（`Source Han Sans SC`）仅作为 `[data-my-font='brand']` 可选模式由运行时 `FontFace` API 按需懒注入，全局 CSS 严禁急加载。代码与快捷键使用 `--my-font-mono`。
 
 标准档 UI 正文为 14px。字号 token 的标准档基数为 11px / 12px / 13px / 14px / 16px / 17px / 19px / 25px；紧凑与舒适档通过 `--my-font-step` 分别减、加 1px。设置标题、控件高度、间距与外壳尺寸使用各档显式预设，不按字号统一倍增。
 

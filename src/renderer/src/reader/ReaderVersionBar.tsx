@@ -2,6 +2,7 @@ import type { JSX, ReactNode } from 'react'
 import { ArrowUpDown, CircleAlert, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useApp } from '../store'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { READER_WIDTH_PREFS } from './reader-prefs'
 import type { ReaderWidthPref } from './reader-prefs'
 
@@ -66,7 +67,10 @@ export function ReaderVersionBar({
         </span>
         <button
           type="button"
-          onClick={(e) => onCompareGit(e.currentTarget)}
+          onPointerEnter={() => scheduleIntentPrewarm('diff.open', 'pointerenter')}
+          onPointerLeave={() => cancelIntentPrewarm('diff.open')}
+          onFocus={() => scheduleIntentPrewarm('diff.open', 'focus')}
+          onClick={(e) => { recordIntentPrewarmHit('diff.open'); onCompareGit(e.currentTarget) }}
           disabled={displayedRevision === null}
           className="my-chip shrink-0 border border-my-line text-my-tertiary transition-colors hover:border-my-line-info hover:text-my-info-text disabled:opacity-40"
           title="比较基准：最近提交（HEAD） → 当前展示版本；无 Git 基线会如实说明"
@@ -106,7 +110,10 @@ export function ReaderVersionBar({
           </span>
           <button
             type="button"
-            onClick={(e) => onComparePending(e.currentTarget)}
+            onPointerEnter={() => scheduleIntentPrewarm('diff.open', 'pointerenter')}
+            onPointerLeave={() => cancelIntentPrewarm('diff.open')}
+            onFocus={() => scheduleIntentPrewarm('diff.open', 'focus')}
+            onClick={(e) => { recordIntentPrewarmHit('diff.open'); onComparePending(e.currentTarget) }}
             className="rounded-my-base px-2 py-0.5 text-my-xs font-medium text-my-secondary transition-colors hover:bg-my-layer-transparent-hover"
             title="比较基准：当前展示版本 → 最新候选（会话内比较，含未提交草稿）"
           >

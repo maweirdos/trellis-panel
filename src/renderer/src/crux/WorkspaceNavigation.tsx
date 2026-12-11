@@ -1,25 +1,217 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  ChevronRight, GitBranch, MoreHorizontal, Plus, ShoppingBag, SlidersHorizontal, Sparkles, Star, Users2
+  AlertCircle, ArrowUpRight, ChevronRight, GitBranch, GitMerge, Loader2, MoreHorizontal, Plus, ShieldAlert, ShoppingBag, SlidersHorizontal, Sparkles, Star, Trash2, X, XCircle
 } from 'lucide-react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { hasIpc } from '../api'
-import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal } from '../my/ui'
+import {
+  displayConversationThreadTitle,
+  resolveConversationThreadAgent,
+  resolveConversationThreadOrigin,
+  type ConversationAggregatedThread,
+  type ConversationKnownAgent,
+} from '../../../shared/conversation/agent-binding'
+import type { CruxAgentAvatarId, CruxSnapshot } from '@shared/crux'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { api, hasIpc } from '../api'
+import { formatRelativeTime } from '../acp/conversation-selection'
+import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../conversation-workbench/SessionDeleteConfirmModal'
+import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
+import { useApp } from '../store'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { AgentAvatar } from './AgentAvatar'
-import { useAgentChatBridge } from './agent-chat-bridge'
+import { useAgentChatBridge, type FocusedConversationTarget } from './agent-chat-bridge'
 import { useAssistantAttentionCount } from '../bot-assistant/usePersonalAssistant'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { CustomizeSidebarModal } from './CustomizeSidebarModal'
 import { GetStartedWidget } from './GetStartedWidget'
 import { FlowIcon } from './icons'
-import { identityTone } from './identity-tone'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
 import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from './sidebar-preferences'
 import { isTriagePending, useCrux, type CruxModule } from './store'
+import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
+import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
+import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload, ElapsedClock } from '../applications/ActivityPrimitives'
 import type { SpaceInboxSummary } from './inbox-model'
-import { AGENT_PRESENCE_META, computeAgentPresence, isActiveRunStatus, useTaskRuns } from './task-run-store'
+import { openFocusedConversationInHome, taskExecutionApi, useTaskExecutions } from './execution'
 import { warmSpaceGitForSpace } from './git/space-git-repos'
+import { executorDisplayName, toAvatarId } from './execution/helpers'
+
+interface NavConversationEntry {
+  readonly threadId: string
+  readonly cwd: string
+  readonly source: 'work' | 'code'
+  readonly title: string
+  readonly originKey?: string
+  readonly agentName: string
+  readonly avatarId?: CruxAgentAvatarId
+  readonly agentId?: string
+  readonly sessionId?: string
+  readonly isActive: boolean
+  readonly activityKind: ActivityKind | 'idle'
+  readonly dotState: 'working' | 'blocked' | 'error' | 'idle'
+  readonly startedAtMs: number
+  readonly updatedAtMs: number
+  readonly peek?: Omit<ActivityPeekPayload, 'anchorRect'>
+}
+
+const MAX_INLINE_ACTIVE_CONVERSATIONS = 4
+const MAX_INLINE_IDLE_CONVERSATIONS = 3
+const NAV_ACTIVITY_RANK: Record<ActivityKind | 'idle', number> = {
+  approval: 1,
+  failed: 2,
+  running: 3,
+  queued: 4,
+  review: 5,
+  idle: 6,
+}
+
+function readTimestampMs(raw: unknown): number {
+  if (typeof raw === 'string') {
+    const ms = Date.parse(raw)
+    return Number.isFinite(ms) ? ms : 0
+  }
+  if (raw && typeof raw === 'object' && 'epochMilliseconds' in raw) {
+    const ms = (raw as { epochMilliseconds?: unknown }).epochMilliseconds
+    return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0
+  }
+  return 0
+}
+
+function buildFocusConversations(
+  snapshot: CruxSnapshot,
+  sessions: readonly TaskExecutionSession[],
+  aggregatedThreads: readonly ConversationAggregatedThread[] | undefined,
+  focusedThreadId: string | undefined,
+): {
+  readonly inlineItems: readonly NavConversationEntry[]
+  readonly foldedItems: readonly NavConversationEntry[]
+  readonly foldedActiveKinds: readonly ActivityKind[]
+  readonly total: number
+} {
+  const spaceById = new Map(snapshot.spaces.map((sp) => [sp.id, sp.name]))
+  const knownAgents: ConversationKnownAgent[] = snapshot.agents.map((agent) => ({
+    id: agent.id,
+    name: agent.name,
+    spaceName: spaceById.get(agent.spaceId),
+    avatarId: agent.avatarId,
+  }))
+  const agentAvatarById = new Map(snapshot.agents.map((agent) => [agent.id, agent.avatarId]))
+  const activityBySessionId = new Map(
+    buildActivitySections(sessions, { focused: null, isViewingChat: false }).all.map((item) => [item.id, item]),
+  )
+
+  const byThreadId = new Map<string, NavConversationEntry>()
+  for (const session of sessions) {
+    const cwd = session.workspace.worktreePath ?? session.workspace.repoRoot
+    if (!session.threadId || !cwd || byThreadId.has(session.threadId)) continue
+    const isActive = isActiveTaskExecutionStatus(session.status)
+    const activity = activityBySessionId.get(session.id)
+    const activityKind: ActivityKind | 'idle' = activity?.kind ?? 'idle'
+    const agentId =
+      session.executor.kind === 'defined_agent'
+        ? session.executor.agentId
+        : session.executor.kind === 'crew'
+          ? session.executor.captainAgentId
+          : undefined
+    const rawAvatar = session.executor.kind === 'defined_agent'
+      ? session.executor.avatarId
+      : agentId
+        ? agentAvatarById.get(agentId)
+        : undefined
+    const startedAtMs = Date.parse(session.createdAt) || Date.parse(session.updatedAt) || 0
+    const updatedAtMs = Date.parse(session.updatedAt) || startedAtMs
+    const displayKey = session.externalRef?.displayKey ?? session.taskId
+
+    byThreadId.set(session.threadId, {
+      threadId: session.threadId,
+      cwd,
+      source: 'code',
+      title: session.brief.taskTitle || displayKey,
+      originKey: displayKey,
+      agentName: executorDisplayName(session.executor),
+      avatarId: toAvatarId(rawAvatar),
+      ...(agentId ? { agentId } : {}),
+      sessionId: session.id,
+      isActive,
+      activityKind,
+      dotState: session.status === 'awaiting_approval'
+        ? 'blocked'
+        : isActive
+          ? 'working'
+          : session.status === 'failed'
+            ? 'error'
+            : 'idle',
+      startedAtMs,
+      updatedAtMs,
+      peek: activity
+        ? {
+            kind: activity.kind,
+            displayKey: activity.displayKey,
+            title: activity.title,
+            startedAtMs: activity.kind === 'approval' ? activity.updatedAtMs : activity.startedAtMs,
+            commandPreview: activity.approval
+              ? `${activity.approval.previewKind === 'command' ? '$ ' : ''}${activity.approval.previewText}`
+              : undefined,
+            isHighRisk: activity.approval?.risk === 'high',
+            stepPreview: activity.activeStepText,
+            errorCode: activity.errorCode,
+            diff: activity.diff,
+          }
+        : undefined,
+    })
+  }
+
+  for (const item of aggregatedThreads ?? []) {
+    if (byThreadId.has(item.thread.id)) continue
+    const binding = resolveConversationThreadAgent(item.thread, knownAgents)
+    const origin = resolveConversationThreadOrigin(item.thread)
+    const cleanTitle = displayConversationThreadTitle(item.thread, binding) || item.thread.title || '新对话'
+    const originId = origin && (origin.kind === 'space-task' || origin.kind === 'external-work') ? origin.id : undefined
+    const updatedAtMs = readTimestampMs(item.thread.updatedAt ?? item.thread.createdAt)
+    byThreadId.set(item.thread.id, {
+      threadId: item.thread.id,
+      cwd: item.cwd,
+      source: item.source,
+      title: cleanTitle,
+      originKey: originId,
+      agentName: binding?.name ?? 'CruxBot',
+      avatarId: binding ? toAvatarId(binding.avatarId) : undefined,
+      ...(binding?.id ? { agentId: binding.id } : {}),
+      isActive: false,
+      activityKind: 'idle',
+      dotState: 'idle',
+      startedAtMs: updatedAtMs,
+      updatedAtMs,
+    })
+  }
+
+  const merged = Array.from(byThreadId.values()).sort((a, b) => {
+    const rankDiff = NAV_ACTIVITY_RANK[a.activityKind] - NAV_ACTIVITY_RANK[b.activityKind]
+    if (rankDiff !== 0) return rankDiff
+    return b.updatedAtMs - a.updatedAtMs
+  })
+  if (merged.length === 0) {
+    return { inlineItems: [], foldedItems: [], foldedActiveKinds: [], total: 0 }
+  }
+
+  const hasLiveActivity = merged.some((entry) => entry.activityKind !== 'idle')
+  const limit = hasLiveActivity ? MAX_INLINE_ACTIVE_CONVERSATIONS : MAX_INLINE_IDLE_CONVERSATIONS
+  const inlineList = merged.slice(0, limit)
+  const focusedEntry = focusedThreadId ? merged.find((entry) => entry.threadId === focusedThreadId) : undefined
+  if (focusedEntry && !inlineList.some((entry) => entry.threadId === focusedEntry.threadId)) {
+    inlineList[inlineList.length - 1] = focusedEntry
+  }
+  const inlineIds = new Set(inlineList.map((entry) => entry.threadId))
+  const foldedItems = merged.filter((entry) => !inlineIds.has(entry.threadId))
+  const foldedActiveKinds = foldedItems
+    .map((entry) => entry.activityKind)
+    .filter((kind): kind is ActivityKind => kind !== 'idle')
+    .slice(0, 3)
+
+  return { inlineItems: inlineList, foldedItems, foldedActiveKinds, total: merged.length }
+}
 
 export function WorkspaceNavigation({
   unread,
@@ -30,11 +222,12 @@ export function WorkspaceNavigation({
   unreadBySpace?: Record<string, SpaceInboxSummary>
   onOpenAutomations?: () => void
 }): JSX.Element | null {
-  const { snapshot, module, currentSpaceId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux(
+  const { snapshot, module, currentSpaceId, openTaskId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux(
     useShallow((s) => ({
       snapshot: s.snapshot,
       module: s.module,
       currentSpaceId: s.currentSpaceId,
+      openTaskId: s.openTaskId,
       workspaceContext: s.workspaceContext,
       setModule: s.setModule,
       setCurrentSpace: s.setCurrentSpace,
@@ -43,24 +236,92 @@ export function WorkspaceNavigation({
     }))
   )
   const activeChatAgentId = useAgentChatBridge((state) => state.selectedAgentId)
+  const focusedThread = useAgentChatBridge((state) => state.focusedThread)
   const { attentionCount: assistantAttentionCount } = useAssistantAttentionCount(true)
-  const runs = useTaskRuns((state) => state.runs)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
+  const aggregatedThreads = useConversationNavigation((state) => state.aggregatedThreads)
+  const setAggregatedThreads = useConversationNavigation((state) => state.setAggregatedThreads)
   const favorites = useCollaborationPlatform((state) => state.favorites)
   const toggleFavorite = useCollaborationPlatform((state) => state.toggleFavorite)
 
   const [expandedSpaceId, setExpandedSpaceId] = useState<string | null>(() => currentSpaceId)
   const [chatsOpen, setChatsOpen] = useState(true)
-  const [showAllChats, setShowAllChats] = useState(false)
   const [mySpacesOpen, setMySpacesOpen] = useState(true)
   const [taskMoreOpen, setTaskMoreOpen] = useState<Record<string, boolean>>({})
   const [globalMoreOpen, setGlobalMoreOpen] = useState(false)
   const [customizeOpen, setCustomizeOpen] = useState(false)
   const [orgOpen, setOrgOpen] = useState(false)
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false)
+  const [confirmNavDeleteId, setConfirmNavDeleteId] = useState<string | null>(null)
+  const [deletingNavThreadId, setDeletingNavThreadId] = useState<string | null>(null)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<SessionDeleteConfirmTarget | null>(null)
+  const [deleteConfirmBusy, setDeleteConfirmBusy] = useState(false)
+  const [deleteConfirmError, setDeleteConfirmError] = useState('')
+  const [peekPayload, setPeekPayload] = useState<ActivityPeekPayload | null>(null)
+  const peekTimerRef = useRef<number | null>(null)
   const orgSectionRef = useRef<HTMLElement | null>(null)
+
+  const clearPeek = (): void => {
+    if (peekTimerRef.current !== null) {
+      window.clearTimeout(peekTimerRef.current)
+      peekTimerRef.current = null
+    }
+    setPeekPayload(null)
+  }
+
+  const schedulePeek = (entry: NavConversationEntry, element: HTMLElement): void => {
+    if (peekTimerRef.current !== null) {
+      window.clearTimeout(peekTimerRef.current)
+      peekTimerRef.current = null
+    }
+    const peek = entry.peek
+    if (!peek) {
+      setPeekPayload(null)
+      return
+    }
+    peekTimerRef.current = window.setTimeout(() => {
+      peekTimerRef.current = null
+      const rect = element.getBoundingClientRect()
+      setPeekPayload({
+        ...peek,
+        anchorRect: { top: rect.top, right: rect.right, height: rect.height },
+      })
+    }, 220)
+  }
+
+  useEffect(() => () => {
+    if (peekTimerRef.current !== null) window.clearTimeout(peekTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    if (!peekPayload) return
+    const dismiss = (): void => setPeekPayload(null)
+    window.addEventListener('scroll', dismiss, { capture: true, passive: true })
+    return () => window.removeEventListener('scroll', dismiss, { capture: true })
+  }, [peekPayload])
   const sidebarBadgeStyle = useSidebarPrefs((s) => s.badgeStyle)
   const sidebarGlobalOrder = useSidebarPrefs((s) => s.globalOrder)
   const sidebarVisibility = useSidebarPrefs((s) => s.visibility)
+
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
+
+  useEffect(() => {
+    if (aggregatedThreads || typeof api.conversationListAll !== 'function') return
+    let cancelled = false
+    void api.conversationListAll().then((result) => {
+      if (!cancelled && result.ok) {
+        setAggregatedThreads(result.items)
+      }
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [aggregatedThreads, setAggregatedThreads])
+
+  useEffect(() => {
+    if (!confirmNavDeleteId) return
+    const timer = window.setTimeout(() => setConfirmNavDeleteId(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [confirmNavDeleteId])
 
   useEffect(() => {
     if (currentSpaceId) setExpandedSpaceId(currentSpaceId)
@@ -71,33 +332,158 @@ export function WorkspaceNavigation({
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : null)
   const spaces = snapshot.spaces.filter((space) => !space.archived && actorId && space.memberIds.includes(actorId))
   const activeSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0]
-  const activeRunCount = runs.filter((run) => isActiveRunStatus(run.status)).length
+  const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
+  const focusConversations = useMemo(
+    () => buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId),
+    [aggregatedThreads, focusedThread?.threadId, sessions, snapshot],
+  )
+  const refreshNavThreads = async (removedThreadId?: string): Promise<void> => {
+    if (removedThreadId && focusedThread?.threadId === removedThreadId) {
+      useAgentChatBridge.getState().startAgentChat(null)
+    }
+    if (typeof api.conversationListAll === 'function') {
+      const res = await api.conversationListAll().catch(() => null)
+      if (res?.ok) setAggregatedThreads(res.items)
+    }
+  }
 
-  const chatTargets = [
-    ...snapshot.agents
-      .filter((agent) => !agent.archived && agent.enabled && (!activeSpace || agent.spaceId === activeSpace.id))
-      .map((agent) => ({
-        key: `agent:${agent.id}`,
-        kind: 'agent' as const,
-        name: agent.name,
-        avatarId: agent.avatarId,
-        tooltip: agent.description && agent.description.trim() !== agent.name.trim() ? agent.description : `与 ${agent.name} 开始对话`,
-        presence: computeAgentPresence(agent.id, runs, agent.enabled),
-        onClick: () => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory })
-      })),
-    ...snapshot.crews
-      .filter((crew) => !crew.archived && (!activeSpace || crew.spaceId === activeSpace.id))
-      .map((crew) => ({
-        key: `crew:${crew.id}`,
-        kind: 'crew' as const,
-        name: crew.name,
-        tooltip: crew.description || `${crew.members.length + 1} 位协作者`,
-        presence: null,
-        onClick: () => { setCurrentSpace(crew.spaceId); setModule('agents') }
-      }))
-  ]
-  const visibleChats = showAllChats ? chatTargets : chatTargets.slice(0, 2)
-  const hiddenChatCount = Math.max(0, chatTargets.length - visibleChats.length)
+  const handleRequestNavDelete = async (entry: NavConversationEntry): Promise<void> => {
+    if (deletingNavThreadId) return
+    setConfirmNavDeleteId(null)
+    setDeletingNavThreadId(entry.threadId)
+    try {
+      const client = taskExecutionApi()
+      const preflightRes = client
+        ? await client.preflightRemove({
+            ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+            threadId: entry.threadId,
+          })
+        : null
+      const preflight = preflightRes?.ok
+        ? preflightRes.data
+        : {
+            hasTaskSession: Boolean(entry.sessionId),
+            ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+            isRunning: entry.isActive,
+            hasWorktree: false,
+            worktreeDirty: false,
+            dirtyFileCount: 0,
+            dirtyRepos: [],
+            sampleFiles: [],
+            adopted: false,
+          }
+
+      if (entry.isActive || preflight.isRunning || preflight.worktreeDirty) {
+        setDeleteConfirmError('')
+        setDeleteConfirmTarget({
+          threadId: entry.threadId,
+          sessionId: preflight.sessionId ?? entry.sessionId,
+          cwd: entry.cwd,
+          title: entry.title,
+          preflight,
+          localRunning: entry.isActive,
+        })
+        return
+      }
+
+      const targetSessionId = preflight.sessionId ?? entry.sessionId
+      if (targetSessionId) {
+        const res = await useTaskExecutions.getState().remove({ sessionId: targetSessionId, force: false })
+        if (!res.ok) {
+          setDeleteConfirmError(res.code === 'WORKTREE_DIRTY' ? '' : res.error)
+          setDeleteConfirmTarget({
+            threadId: entry.threadId,
+            sessionId: targetSessionId,
+            cwd: entry.cwd,
+            title: entry.title,
+            preflight: res.code === 'WORKTREE_DIRTY' ? { ...preflight, worktreeDirty: true } : preflight,
+            localRunning: entry.isActive,
+          })
+          return
+        }
+        await refreshNavThreads(entry.threadId)
+        return
+      }
+
+      const applied = await api.conversationApply({
+        cwd: entry.cwd,
+        command: {
+          type: 'thread.delete',
+          commandId: crypto.randomUUID(),
+          threadId: entry.threadId,
+        },
+      })
+      if (!applied.ok) {
+        if (applied.code === 'E_NOT_FOUND') {
+          await refreshNavThreads(entry.threadId)
+          return
+        }
+        const isRunning = /运行中|停止|排队|审批/.test(applied.error)
+        setDeleteConfirmError(isRunning ? '' : applied.error)
+        setDeleteConfirmTarget({
+          threadId: entry.threadId,
+          cwd: entry.cwd,
+          title: entry.title,
+          preflight: { ...preflight, isRunning },
+          localRunning: isRunning,
+        })
+        return
+      }
+      await refreshNavThreads(entry.threadId)
+    } finally {
+      setDeletingNavThreadId((current) => (current === entry.threadId ? null : current))
+    }
+  }
+
+  const handleConfirmNavDelete = async (): Promise<void> => {
+    if (!deleteConfirmTarget || deleteConfirmBusy) return
+    setDeleteConfirmBusy(true)
+    setDeleteConfirmError('')
+    try {
+      const { sessionId, threadId, cwd } = deleteConfirmTarget
+      if (sessionId) {
+        const res = await useTaskExecutions.getState().remove({ sessionId, force: true })
+        if (!res.ok && res.code !== 'E_NOT_FOUND') {
+          setDeleteConfirmError(res.error)
+          return
+        }
+        setDeleteConfirmTarget(null)
+        await refreshNavThreads(threadId)
+        return
+      }
+      if (threadId && cwd) {
+        const res = await api.conversationApply({
+          cwd,
+          command: {
+            type: 'thread.delete',
+            commandId: crypto.randomUUID(),
+            threadId,
+            force: true,
+          },
+        })
+        if (!res.ok && res.code !== 'E_NOT_FOUND') {
+          setDeleteConfirmError(res.error)
+          return
+        }
+        setDeleteConfirmTarget(null)
+        await refreshNavThreads(threadId)
+      }
+    } finally {
+      setDeleteConfirmBusy(false)
+    }
+  }
+
+  const openNavConversation = (entry: NavConversationEntry): void => {
+    const target: FocusedConversationTarget = {
+      threadId: entry.threadId,
+      cwd: entry.cwd,
+      source: entry.source,
+      ...(entry.agentId ? { agentId: entry.agentId } : {}),
+      ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
+      title: entry.title,
+    }
+    openFocusedConversationInHome(target)
+  }
 
   const resolvedFavorites = favorites
     .map((fav) => {
@@ -168,9 +554,9 @@ export function WorkspaceNavigation({
       onClick: () => setModule('my-tasks')
     },
     chat: {
-      label: '小助手',
+      label: 'CruxBot',
       icon: <Sparkles size={17} className="shrink-0" aria-hidden="true" />,
-      selected: module === 'chat' && !activeChatAgentId,
+      selected: module === 'chat' && !activeChatAgentId && !focusedThread,
       badgeCount: assistantAttentionCount,
       onClick: () => useAgentChatBridge.getState().startAgentChat(null)
     },
@@ -178,7 +564,7 @@ export function WorkspaceNavigation({
       label: '全部 Agent',
       icon: <FlowIcon name="agents" size={17} />,
       selected: module === 'all-agents',
-      badgeCount: 0,
+      badgeCount: activeRunCount,
       onClick: () => setModule('all-agents')
     },
     marketplace: {
@@ -231,8 +617,13 @@ export function WorkspaceNavigation({
                 <span className="flex-1">新建任务</span>
                 <kbd className="my-kbd">C</kbd>
               </DropdownItem>
-              <DropdownItem onClick={() => { close(); useAgentChatBridge.getState().startAgentChat(null) }}>
-                新建 Agent 对话
+              <DropdownItem
+                onPointerEnter={() => scheduleIntentPrewarm('conversation.compose', 'pointerenter')}
+                onPointerLeave={() => cancelIntentPrewarm('conversation.compose')}
+                onFocus={() => scheduleIntentPrewarm('conversation.compose', 'focus')}
+                onClick={() => { close(); recordIntentPrewarmHit('conversation.compose'); useAgentChatBridge.getState().startAgentChat(null) }}
+              >
+                发起新对话
               </DropdownItem>
               <DropdownDivider />
               <DropdownItem onClick={() => { close(); setModule('all-agents') }}>创建 Agent</DropdownItem>
@@ -330,59 +721,284 @@ export function WorkspaceNavigation({
       )}
 
       <section aria-label="对话" className="collab-nav-section">
-        <button
-          type="button"
-          aria-expanded={chatsOpen}
-          onClick={() => setChatsOpen((prev) => !prev)}
-          className="collab-nav-section-heading collab-nav-section-trigger"
-        >
-          <span>对话</span>
-          <ChevronRight size={11} className="my-disclosure-chevron" data-open={chatsOpen || undefined} />
-        </button>
-        <DisclosureGrid open={chatsOpen} innerClassName="flex flex-col gap-0.5">
-            {visibleChats.length === 0 ? (
+        <div className="collab-nav-section-heading has-action">
+          <button
+            type="button"
+            aria-expanded={chatsOpen}
+            onClick={() => setChatsOpen((prev) => !prev)}
+            className="collab-nav-collapse-btn"
+          >
+            <span>对话</span>
+            <ChevronRight size={11} className="my-disclosure-chevron" data-open={chatsOpen || undefined} />
+          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <Tooltip label="全部对话">
               <button
                 type="button"
-                onClick={() => useAgentChatBridge.getState().startAgentChat(null)}
-                className="collab-nav-item text-my-xs text-my-tertiary"
+                className="my-icon-control collab-nav-section-action"
+                aria-label="在全部对话中查看"
+                onClick={() => useApp.getState().setPage('chat')}
               >
-                <Plus size={14} className="shrink-0" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">发起 Agent 对话</span>
+                <ArrowUpRight size={13} />
               </button>
-            ) : (
-              visibleChats.map((entry) => {
-                const isSelectedChat = module === 'chat' && entry.kind === 'agent' && entry.key === `agent:${activeChatAgentId}`
+            </Tooltip>
+            <Tooltip label="发起新对话">
+              <button
+                type="button"
+                className="my-icon-control collab-nav-section-action"
+                aria-label="发起新对话"
+                onPointerEnter={() => scheduleIntentPrewarm('conversation.compose', 'pointerenter')}
+                onPointerLeave={() => cancelIntentPrewarm('conversation.compose')}
+                onFocus={() => scheduleIntentPrewarm('conversation.compose', 'focus')}
+                onClick={() => { recordIntentPrewarmHit('conversation.compose'); useAgentChatBridge.getState().startAgentChat(null) }}
+              >
+                <Plus size={13} />
+              </button>
+            </Tooltip>
+          </div>
+        </div>
+        <DisclosureGrid open={chatsOpen} innerClassName="flex min-w-0 flex-col gap-0.5">
+          {focusConversations.total === 0 ? (
+            <button
+              type="button"
+              onPointerEnter={() => scheduleIntentPrewarm('conversation.compose', 'pointerenter')}
+              onPointerLeave={() => cancelIntentPrewarm('conversation.compose')}
+              onFocus={() => scheduleIntentPrewarm('conversation.compose', 'focus')}
+              onClick={() => { recordIntentPrewarmHit('conversation.compose'); useAgentChatBridge.getState().startAgentChat(null) }}
+              className="collab-nav-item text-my-xs text-my-tertiary"
+            >
+              <Plus size={14} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">发起对话</span>
+            </button>
+          ) : (
+            <>
+              {focusConversations.inlineItems.map((entry) => {
+                const selectedFocus = module === 'chat' && focusedThread?.threadId === entry.threadId
+                const timeLabel = formatRelativeTime(entry.updatedAtMs)
+                const isConfirming = confirmNavDeleteId === entry.threadId
+                const isDeleting = deletingNavThreadId === entry.threadId
                 return (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    onClick={entry.onClick}
-                    title={entry.tooltip}
-                    aria-current={isSelectedChat ? 'page' : undefined}
-                    className={`collab-nav-item ${isSelectedChat ? 'is-selected' : ''}`}
+                  <div
+                    key={entry.threadId}
+                    className={`collab-nav-conv-row ${selectedFocus ? 'is-selected' : ''} ${isConfirming ? 'is-confirming' : ''}`}
+                    onPointerEnter={(event) => schedulePeek(entry, event.currentTarget)}
+                    onPointerLeave={clearPeek}
                   >
-                    {entry.kind === 'agent' ? <AgentAvatar avatarId={entry.avatarId} size={20} /> : (
-                      <span className="collab-tone-avatar grid h-5 w-5 shrink-0 place-items-center rounded-full" data-tone={identityTone(entry.name)}>
-                        <Users2 size={11} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearPeek()
+                        openNavConversation(entry)
+                      }}
+                      title={entry.peek ? undefined : [entry.title, entry.originKey, entry.agentName].filter(Boolean).join(' · ')}
+                      aria-current={selectedFocus ? 'page' : undefined}
+                      className="collab-nav-conv-main"
+                    >
+                      {entry.activityKind !== 'idle' ? (
+                        <ActivityGlyph kind={entry.activityKind} size="sm" />
+                      ) : entry.avatarId ? (
+                        <AgentAvatar avatarId={entry.avatarId} size={16} />
+                      ) : (
+                        <span className="grid h-4 w-4 shrink-0 place-items-center text-my-icon-secondary" aria-hidden="true">
+                          <Sparkles size={13} />
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">
+                        {entry.title}
                       </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                    {entry.presence && (
-                      <span className="collab-presence-dot" data-state={entry.presence.state} title={AGENT_PRESENCE_META[entry.presence.state].label} />
-                    )}
-                  </button>
+                    </button>
+                    <div
+                      className="collab-nav-conv-tail"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {isConfirming ? (
+                        <span className="collab-nav-conv-confirm">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleRequestNavDelete(entry)}
+                            className="collab-nav-confirm-pill"
+                          >
+                            {isDeleting ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : '确认删除'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="取消删除"
+                            title="取消"
+                            onClick={() => setConfirmNavDeleteId(null)}
+                            className="my-icon-control inline-flex h-5 w-5 items-center justify-center rounded-my-base text-my-tertiary hover:text-my-primary"
+                          >
+                            <X size={11} aria-hidden="true" />
+                          </button>
+                        </span>
+                      ) : (
+                        <>
+                          {!isDeleting && (
+                            <span className="collab-nav-conv-cue">
+                              {entry.activityKind === 'approval' ? (
+                                entry.peek?.isHighRisk ? (
+                                  <ShieldAlert size={13} className="text-my-danger-text" aria-hidden="true" />
+                                ) : (
+                                  <AlertCircle size={13} className="text-my-warning-text" aria-hidden="true" />
+                                )
+                              ) : entry.activityKind === 'failed' ? (
+                                <XCircle size={13} className="text-my-danger-text" aria-hidden="true" />
+                              ) : entry.activityKind === 'running' || entry.activityKind === 'queued' ? (
+                                <ElapsedClock
+                                  sinceMs={entry.startedAtMs}
+                                  className="font-mono text-my-2xs text-my-tertiary"
+                                />
+                              ) : entry.activityKind === 'review' ? (
+                                <GitMerge size={13} className="text-my-success-text" aria-hidden="true" />
+                              ) : timeLabel ? (
+                                <span className="collab-nav-conv-time tabular-nums">{timeLabel}</span>
+                              ) : null}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            aria-label={`删除 ${entry.title}`}
+                            title="删除对话"
+                            onClick={() => {
+                              clearPeek()
+                              setConfirmNavDeleteId(entry.threadId)
+                            }}
+                            className={`collab-nav-conv-del my-icon-control ${isDeleting ? 'is-busy' : ''}`}
+                          >
+                            {isDeleting ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )
-              })
-            )}
-            {(hiddenChatCount > 0 || showAllChats) && chatTargets.length > 2 && (
-              <button
-                type="button"
-                onClick={() => setShowAllChats((prev) => !prev)}
-                className="px-2 py-0.5 text-left text-my-2xs text-my-tertiary hover:text-my-primary"
-              >
-                {showAllChats ? '收起' : `更多 (${hiddenChatCount})`}
-              </button>
-            )}
+              })}
+
+              {focusConversations.foldedItems.length > 0 && (
+                <Dropdown
+                  align="left"
+                  width={276}
+                  trigger={({ open, toggle }) => (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearPeek()
+                        toggle()
+                      }}
+                      aria-expanded={open}
+                      className="collab-nav-item text-my-xs text-my-tertiary hover:text-my-primary"
+                    >
+                      <MoreHorizontal size={14} className="shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">更多 ({focusConversations.foldedItems.length})</span>
+                      {focusConversations.foldedActiveKinds.length > 0 && (
+                        <span
+                          className="my-activity-mini-dots"
+                          aria-label={`${focusConversations.foldedActiveKinds.length} 个活跃会话`}
+                        >
+                          {focusConversations.foldedActiveKinds.map((kind, idx) => (
+                            <i key={idx} data-kind={kind} />
+                          ))}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                >
+                  {(close) => (
+                    <>
+                      <DropdownHeader>最近对话</DropdownHeader>
+                      <div className="my-scrollbar flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1">
+                        {focusConversations.foldedItems.map((entry) => {
+                          const timeLabel = formatRelativeTime(entry.updatedAtMs)
+                          const isSelected = module === 'chat' && focusedThread?.threadId === entry.threadId
+                          const isConfirming = confirmNavDeleteId === entry.threadId
+                          const isDeleting = deletingNavThreadId === entry.threadId
+                          return (
+                            <div
+                              key={entry.threadId}
+                              className={`group flex w-full min-w-0 items-center gap-1 rounded-my-base pr-1 transition-colors ${isSelected ? 'bg-my-layer-1 text-my-primary' : 'text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary'}`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  close()
+                                  openNavConversation(entry)
+                                }}
+                                title={[entry.title, entry.originKey, entry.agentName].filter(Boolean).join(' · ')}
+                                className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left"
+                              >
+                                {entry.activityKind !== 'idle' ? (
+                                  <ActivityGlyph kind={entry.activityKind} size="sm" />
+                                ) : entry.avatarId ? (
+                                  <AgentAvatar avatarId={entry.avatarId} size={16} />
+                                ) : (
+                                  <span className="grid h-4 w-4 shrink-0 place-items-center text-my-icon-secondary" aria-hidden="true">
+                                    <Sparkles size={13} />
+                                  </span>
+                                )}
+                                <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">
+                                  {entry.title}
+                                </span>
+                                {timeLabel && !isConfirming && (
+                                  <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary group-hover:hidden">{timeLabel}</span>
+                                )}
+                              </button>
+                              {isConfirming ? (
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    void handleRequestNavDelete(entry)
+                                  }}
+                                  className="shrink-0 rounded-my-base border border-[var(--my-border-danger-subtle)] bg-[var(--my-bg-danger-subtle)] px-1.5 py-0.5 text-my-2xs font-medium text-[var(--my-txt-danger-primary)] transition-colors hover:bg-[var(--my-bg-danger-primary)] hover:text-[var(--my-txt-on-color)]"
+                                >
+                                  确认删除
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  aria-label={`删除 ${entry.title}`}
+                                  title="删除对话"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    setConfirmNavDeleteId(entry.threadId)
+                                  }}
+                                  className={`my-icon-control inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-my-base text-my-tertiary hover:bg-[var(--my-bg-danger-subtle)] hover:text-[var(--my-txt-danger-primary)] ${isDeleting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}
+                                >
+                                  {isDeleting ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <DropdownDivider />
+                      <DropdownItem
+                        icon={<ArrowUpRight size={13} />}
+                        onClick={() => {
+                          close()
+                          useApp.getState().setPage('chat')
+                        }}
+                      >
+                        全部对话
+                      </DropdownItem>
+                      <DropdownItem
+                        icon={<Plus size={13} />}
+                        onClick={() => {
+                          close()
+                          useAgentChatBridge.getState().startAgentChat(null)
+                        }}
+                      >
+                        发起新对话
+                      </DropdownItem>
+                    </>
+                  )}
+                </Dropdown>
+              )}
+            </>
+          )}
         </DisclosureGrid>
       </section>
 
@@ -735,6 +1351,19 @@ export function WorkspaceNavigation({
     <GetStartedWidget variant="sidebar" />
 
     <CustomizeSidebarModal open={customizeOpen} onClose={() => setCustomizeOpen(false)} />
+
+    <ActivityHoverPeek payload={peekPayload} />
+
+    <SessionDeleteConfirmModal
+      target={deleteConfirmTarget}
+      busy={deleteConfirmBusy}
+      error={deleteConfirmError}
+      onClose={() => {
+        setDeleteConfirmTarget(null)
+        setDeleteConfirmError('')
+      }}
+      onConfirm={() => void handleConfirmNavDelete()}
+    />
 
     <Modal open={createSpaceOpen} onClose={() => setCreateSpaceOpen(false)} width={760} placement="center" ariaLabel="新建空间">
       <SpaceSetupWizard

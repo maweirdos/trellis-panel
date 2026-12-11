@@ -9,8 +9,18 @@ import { api, hasIpc } from '../api'
 import { useApp } from '../store'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
 import { Tooltip } from '../my/ui'
+import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
 
-const cardCache = new Map<string, ExternalLinkPreview>()
+const cardCache = new ByteBoundedLruCache<string, ExternalLinkPreview>({
+  maxEntries: 64,
+  maxBytes: 4 * 1024 * 1024,
+  maxItemBytes: 512 * 1024,
+  estimateBytes: (url, item) => (url.length + (item.title?.length ?? 0) + (item.excerpt?.length ?? 0) + (item.imageUrl?.length ?? 0) + (item.faviconUrl?.length ?? 0)) * 2 + 256
+})
+
+registerHiddenCacheCleaner('external-link-card-cache', () => {
+  cardCache.clear()
+})
 
 function formatShortDate(ms: number | null | undefined): string {
   if (!ms) return ''
@@ -44,13 +54,16 @@ export function ExternalLinkSummaryCard({
   doc,
   onPreview
 }: ExternalLinkSummaryCardProps): JSX.Element {
-  const [preview, setPreview] = useState<ExternalLinkPreview | null>(() => cardCache.get(doc.url) ?? null)
+  const [preview, setPreview] = useState<ExternalLinkPreview | null>(() => {
+    const cached = cardCache.get(doc.url)
+    return cached.hit ? cached.value : null
+  })
   const [loading, setLoading] = useState<boolean>(() => !cardCache.has(doc.url))
 
   useEffect(() => {
     const cached = cardCache.get(doc.url)
-    if (cached) {
-      setPreview(cached)
+    if (cached.hit) {
+      setPreview(cached.value)
       setLoading(false)
       return
     }

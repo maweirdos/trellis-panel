@@ -13,6 +13,7 @@ import type { DesignConversationSummary, DesignSummary, DesignThumbnailResult } 
 import { conversationValue } from '../conversations/client'
 import { CreationCardShell, CreationStageSchematic } from '../creations/CreationCardShell'
 import { Button } from '../my/ui'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { designClient } from './client'
 import './design-workspace.css'
 import './design-library.css'
@@ -109,7 +110,13 @@ export function DesignNewTypes({
             className="design-new-card"
             key={type.id}
             disabled={type.disabled}
-            onClick={type.onClick}
+            onPointerEnter={type.id === 'whiteboard' ? () => scheduleIntentPrewarm('whiteboard.open', 'pointerenter') : undefined}
+            onPointerLeave={type.id === 'whiteboard' ? () => cancelIntentPrewarm('whiteboard.open') : undefined}
+            onFocus={type.id === 'whiteboard' ? () => scheduleIntentPrewarm('whiteboard.open', 'focus') : undefined}
+            onClick={() => {
+              if (type.id === 'whiteboard') recordIntentPrewarmHit('whiteboard.open')
+              type.onClick?.()
+            }}
           >
             <div className={`design-new-badge ${type.badgeClass}`} aria-hidden="true">
               {busy && type.id === 'design' ? <Loader2 size={16} className="design-spinner" /> : type.icon}

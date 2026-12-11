@@ -268,11 +268,6 @@
   }
 }
 
-.my-root .my-modal-backdrop {
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-}
-
 .my-root .my-modal-backdrop[data-state='open'] {
   animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
 }
@@ -460,7 +455,9 @@
 /* 纵向折叠展开（CSS Grid 0fr ↔ 1fr，支持中途打断，>40 行通过 data-animated='false' 降级） */
 .my-root .my-disclosure {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
+  min-width: 0;
   opacity: 0;
   transition:
     grid-template-rows 180ms var(--my-ease-out),
@@ -478,6 +475,7 @@
 
 .my-root .my-disclosure-inner {
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 

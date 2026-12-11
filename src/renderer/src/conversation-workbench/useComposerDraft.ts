@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { projectRootKey } from '../my/navigation'
 import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
 import { isComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
+import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
 import type { ComposerDraft } from './useComposerSend'
 
 export const CONVERSATION_TEXT_LIMIT = 120_000
@@ -213,6 +214,18 @@ function onStorage(event: StorageEvent): void {
 }
 
 if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+
+// 常规空闲草稿已在每次输入时同步写入 localStorage 与模块级 entries；
+// 仅当存在未落盘（inMemory）或正在发送/核对回执中的草稿时阻塞对话冷停放卸载。
+registerChatColdParkBlocker('composer-draft', () => {
+  for (const item of entries.values()) {
+    if (item.inMemory) return true
+    const { phase } = item.draft.state
+    if (phase === 'submitting' || phase === 'accepted') return true
+    if (phase === 'unknown' && item.draft.state.checking) return true
+  }
+  return false
+})
 
 function subscribeToDraft(key: string, listener: () => void): () => void {
   const group = listeners.get(key) ?? new Set()

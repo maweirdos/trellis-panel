@@ -4,7 +4,9 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspens
 import { useApp } from './store'
 import { api, hasIpc } from './api'
 import { useMy } from './my/store'
-import { readWindowTheme, UI_PREFERENCES_KEY } from './my/appearance'
+import { ensureBrandCjkFontLoaded, readWindowTheme, UI_PREFERENCES_KEY } from './my/appearance'
+import { installDesktopIntentPrewarmHandlers } from './desktop-prewarm'
+import { installRendererTidalGovernance } from './utils/memory-hygiene'
 import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import { TitleBar } from './components/TitleBar'
 import { ApplicationDock } from './applications/ApplicationDock'
@@ -19,6 +21,7 @@ import { MyApp } from './my/layout/MyApp'
 import { BrandMotion } from './my/BrandMotion'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
+import { ensureDaemonHealthSubscribed, notifyRendererDaemonIssue, shouldSuppressDaemonCascadeError, useDaemonHealth } from './daemon/useDaemonHealth'
 import { Modal } from './my/ui'
 import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
@@ -26,12 +29,6 @@ const QuickTodoView = lazy(() => import('./components/QuickTodoView').then((modu
 const ArtifactViewer = lazy(() => import('./components/ArtifactViewer').then((module) => ({ default: module.ArtifactViewer })))
 const DocWindowApp = lazy(() => import('./my/pages/DocWindow').then((module) => ({ default: module.DocWindowApp })))
 const DaemonSettingsDialog = lazy(() => import('./daemon/DaemonSettingsDialog').then((module) => ({ default: module.DaemonSettingsDialog })))
-
-async function preloadStartupConversation(): Promise<void> {
-  const workRoot = import('./pages/Chat').then(m => m.preloadWorkConversationRoot()).catch(() => undefined)
-  const workbench = import('./conversation-workbench/ConversationWorkbench').catch(() => undefined)
-  await Promise.all([workRoot, workbench])
-}
 
 function PageLoading(): JSX.Element {
   return (
@@ -51,9 +48,16 @@ function MainApp(): JSX.Element {
   const projectRoot = snapshot?.meta.root
   const bootstrapped = useApp((s) => s.bootstrapped)
   const taskConversation = useMy((s) => s.taskConversationTarget)
+  useEffect(() => ensureDaemonHealthSubscribed(), [])
+
   useEffect(() => {
     const bridge = api as typeof api & { onDaemonRuntimeUnavailable?: (callback: (event: { projectRoot: string; error: string }) => void) => () => void }
     return bridge.onDaemonRuntimeUnavailable?.(event => {
+      const health = useDaemonHealth.getState().snapshot
+      if (shouldSuppressDaemonCascadeError(health, event.error)) {
+        notifyRendererDaemonIssue()
+        return
+      }
       if (projectRootKey(useApp.getState().snapshot?.meta.root ?? '') === projectRootKey(event.projectRoot)) useApp.getState().pushToast({ kind: 'warn', title: '后台 Runtime 连接中断', body: event.error })
     })
   }, [])
@@ -196,6 +200,15 @@ function AppWindow(): JSX.Element {
   const effectiveTheme = resolveThemePreference(themePreference, systemDark)
 
   useEffect(() => {
+    installRendererTidalGovernance()
+    installDesktopIntentPrewarmHandlers()
+  }, [])
+
+  useEffect(() => {
+    if (fontFamily === 'brand') ensureBrandCjkFontLoaded()
+  }, [fontFamily])
+
+  useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const update = (): void => setSystemDark(media.matches)
     update()
@@ -246,7 +259,7 @@ function AppWindow(): JSX.Element {
 
   useEffect(() => {
     let current = true
-    if (hasIpc && !docMode) void bootstrap(preloadStartupConversation).catch(error => { if (current) setBootstrapFailure({ error }) })
+    if (hasIpc && !docMode) void bootstrap().catch(error => { if (current) setBootstrapFailure({ error }) })
     return () => { current = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

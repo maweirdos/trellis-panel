@@ -7,6 +7,7 @@ import type { ConversationKnowledgeReference } from '../../../shared/conversatio
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { useInteractionGuard } from '../utils/interaction-scope'
+import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
 import { readComposerDraft, updateComposerDraft } from './useComposerDraft'
 
 const pastedTextAttachmentThreshold = 32 * 1024
@@ -28,6 +29,8 @@ function nextPastedTextFileName(attachments: readonly StagedConversationAttachme
 type DraftTarget = Parameters<typeof api.conversationAttachmentPick>[0]
 type AttachmentOperation = { readonly pending: boolean; readonly error?: string; readonly retry?: () => void }
 const idle: AttachmentOperation = { pending: false }
+let activeAttachmentOperations = 0
+registerChatColdParkBlocker('composer-attachments', () => activeAttachmentOperations > 0)
 
 export function useComposerAttachments(
   root: string, threadId: string | null, key: string, interactive: boolean, task?: ConversationTaskLocator,
@@ -72,6 +75,7 @@ export function useComposerAttachments(
   async function operate(action: (bound: DraftTarget) => Promise<void>, retry?: () => void): Promise<boolean> {
     const bound = target()
     if (!bound) return false
+    activeAttachmentOperations += 1
     setOperation({ pending: true })
     try {
       await action(bound)
@@ -81,6 +85,8 @@ export function useComposerAttachments(
       const message = error instanceof Error ? error.message : String(error)
       setOperation({ pending: false, error: normalizeFeedbackDiagnostic(message), retry })
       return false
+    } finally {
+      activeAttachmentOperations = Math.max(0, activeAttachmentOperations - 1)
     }
   }
 

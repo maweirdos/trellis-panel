@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import type { AcpHistoryEventPage } from '@shared/acp-history'
 import type { Conversation, ConversationDirectoryGrant, ConversationFile, ConversationProject, ConversationRead } from '@shared/private-conversations'
 import type { AcpAgentStatus, AcpSessionRecord, ChatSessionMeta, ChatSessionView, TimelineEvent } from '@shared/types'
@@ -7,6 +8,7 @@ import type { CurrentTurnRequest } from '../acp/current-turn-activity'
 import { mergeEvents } from '../acp/timeline'
 import { api, hasIpc } from '../api'
 import { projectRootKey } from '../my/navigation'
+import { registerBoundedMap } from '../utils/memory-hygiene'
 import { conversationClient, conversationError, conversationValue } from './client'
 import { installationNamespace, readStoredWorkspace, writeStoredWorkspace, type StoredWorkspace } from './draft-storage'
 import { piModelChoices } from './pi-models'
@@ -95,8 +97,52 @@ export const useConversations = create<ConversationWorkspace>(() => ({
 let nativeNamespace = '', restoringStorage = false, restoredStorageOwner = '', unreadableStorage = ''
 let preservedSnapshot: StoredWorkspace | null = null, selectionRevision = 0, metadataRevision = 0
 interface ManagementReceipt { title?: [number, string]; pinnedAt?: [number, number | undefined]; archivedAt?: [number, number | undefined] }
-const managementReceipts = new Map<string, ManagementReceipt>()
-const publications = new Map<string, { revision: number; conversation: Conversation }>()
+function estimatePublicationBytes(entryValue: { revision: number; conversation: Conversation }, id: string): number {
+  const c = entryValue.conversation
+  const previewLen = typeof c.conversationPreview === 'string' ? c.conversationPreview.length : 0
+  return (id.length + (c.title?.length ?? 0) + (c.workspace?.root?.length ?? 0) + previewLen) * 2 + 512
+}
+const managementReceipts = new BoundedMap<string, ManagementReceipt>({ maxEntries: 256, ttlMs: 30 * 60_000 })
+const publications = new BoundedMap<string, { revision: number; conversation: Conversation }>({
+  maxEntries: 128,
+  maxBytes: 4 * 1024 * 1024,
+  maxSingleEntryRatio: 0.25,
+  ttlMs: 15 * 60_000,
+  sizeOf: estimatePublicationBytes
+})
+function protectedConversationIds(): Set<string> {
+  const state = useConversations.getState()
+  const ids = new Set<string>()
+  const selectedKeys = new Set(Object.values(state.selected))
+  for (const item of state.conversations) {
+    if (item.pinnedAt !== undefined) ids.add(item.id)
+  }
+  for (const item of Object.values(state.entries)) {
+    const id = item.conversation?.id
+    if (!id) continue
+    if (
+      selectedKeys.has(item.key) ||
+      item.conversation?.pinnedAt !== undefined ||
+      item.action !== undefined ||
+      item.submission !== undefined ||
+      item.version !== item.savedVersion ||
+      sessionRunning(item)
+    ) {
+      ids.add(id)
+    }
+  }
+  return ids
+}
+registerBoundedMap('conversations-publications', publications, {
+  protectKeys: protectedConversationIds,
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
+registerBoundedMap('conversations-management-receipts', managementReceipts, {
+  protectKeys: protectedConversationIds,
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
 const entry = (key: string): WorkspaceEntry | undefined => { const value = useConversations.getState().entries[key]; return value?.locked ? undefined : value }
 export function patchEntry(key: string, update: Partial<WorkspaceEntry> | ((previous: WorkspaceEntry) => Partial<WorkspaceEntry>)): void {
   useConversations.setState((state) => {
@@ -320,9 +366,9 @@ useConversations.subscribe((state, prev) => {
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const creating = new Map<string, Promise<Conversation>>()
 const saving = new Map<string, Promise<void>>()
-const reading = new Map<string, number>()
+const reading = new BoundedMap<string, number>({ maxEntries: 256 })
 const conversationReads = new Map<string, { owner: string; promise: Promise<void> }>()
-const fileReads = new Map<string, number>()
+const fileReads = new BoundedMap<string, number>({ maxEntries: 256 })
 function stopSaveTimer(key: string): void { clearTimeout(saveTimers.get(key)); saveTimers.delete(key) }
 function queueSave(key: string): void {
   stopSaveTimer(key)
@@ -598,7 +644,7 @@ export function selectArchive(id: string, kind: ConversationKind, projectId?: st
   if (!useConversations.getState().archiveReads[id]?.value) void readArchive(id)
 }
 const MAX_ARCHIVE_READS = 16
-const archiveReadTickets = new Map<string, number>()
+const archiveReadTickets = new BoundedMap<string, number>({ maxEntries: 64 })
 function trimArchiveReads(reads: ConversationWorkspace['archiveReads'], keepId: string): ConversationWorkspace['archiveReads'] {
   const keys = Object.keys(reads)
   if (keys.length <= MAX_ARCHIVE_READS) return reads
@@ -612,10 +658,6 @@ export async function readArchive(id: string, branchId?: string): Promise<void> 
   if (!hasIpc) return
   const ticket = (archiveReadTickets.get(id) ?? 0) + 1
   archiveReadTickets.set(id, ticket)
-  if (archiveReadTickets.size > 64) {
-    const oldest = archiveReadTickets.keys().next().value
-    if (oldest !== undefined && oldest !== id) archiveReadTickets.delete(oldest)
-  }
   useConversations.setState((state) => ({ archiveReads: trimArchiveReads({ ...state.archiveReads, [id]: { ...state.archiveReads[id], loading: true, error: undefined, branchId } }, id) }))
   try {
     const result = await api.chatOpen(id, branchId)
@@ -627,7 +669,14 @@ export async function readArchive(id: string, branchId?: string): Promise<void> 
 
 // First-send events can precede the native identity acknowledgement. Only roots
 // with a real pending send enter this bounded, exact-generation buffer.
-const earlyEvents = new Map<string, TimelineEvent[]>()
+const earlyEvents = new BoundedMap<string, TimelineEvent[]>({
+  maxEntries: 20,
+  maxBytes: 4 * 1024 * 1024,
+  maxSingleEntryRatio: 0.5,
+  ttlMs: 5 * 60_000,
+  sizeOf: (events, owner) => owner.length * 2 + events.length * 512 + 128
+})
+registerBoundedMap('conversations-early-events', earlyEvents, { pressureRatio: 0.25 })
 const eventOwner = (value: { projectRoot?: string; sessionId?: string; connectionGeneration?: string }): string => JSON.stringify([projectRootKey(value.projectRoot), value.sessionId, value.connectionGeneration])
 function buffered(session: AcpSessionRecord): TimelineEvent[] { return earlyEvents.get(eventOwner(session)) ?? [] }
 let listening = false
@@ -658,7 +707,6 @@ function listen(): void {
       if (entries.some((item) => item.action === 'sending' && item.conversation && projectRootKey(item.conversation.workspace.root) === projectRootKey(event.projectRoot))) {
         const owner = eventOwner(event)
         earlyEvents.set(owner, mergeEvents(earlyEvents.get(owner) ?? [], [event]).slice(-1200))
-        if (earlyEvents.size > 20) earlyEvents.delete(earlyEvents.keys().next().value ?? '')
       }
       for (const item of entries) {
         if (!item.conversation || !ownsSession(event, item.conversation) || !item.session?.connectionGeneration || event.connectionGeneration !== item.session.connectionGeneration) continue

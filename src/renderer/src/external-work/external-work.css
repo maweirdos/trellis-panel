@@ -965,6 +965,9 @@
   border-radius: var(--my-radius-base);
   box-shadow: var(--my-shadow-raised-200);
   transform-origin: center center;
+}
+
+.ew-viewer-viewport.is-grabbing .ew-viewer-img {
   will-change: transform;
 }
 

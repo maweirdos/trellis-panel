@@ -95,7 +95,7 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
       {members.length === 0 ? <EmptyState title="没有匹配的同事" description="调整搜索，或添加一位同事" /> : (
         <div className="my-card my-scrollbar min-h-0 flex-1 overflow-auto">
           <table className="w-full border-collapse text-left text-my-sm">
-            <thead className="sticky top-0 z-10 bg-my-panel/95 text-my-xs text-my-tertiary backdrop-blur-sm">
+            <thead className="sticky top-0 z-10 bg-my-panel-header text-my-xs text-my-tertiary">
               <tr className="border-b border-my-line">
                 <th className="px-3 py-2 font-medium">同事</th>
                 <th className="px-2 py-2 font-medium">角色</th>

@@ -3,10 +3,13 @@ import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conve
 import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
+import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
 import { conversationError } from './conversation-error'
 import type { ComposerModel } from './useComposerSend'
 
 export const MAX_FANOUT_MODELS = 4
+let activeMultiModelFanouts = 0
+registerChatColdParkBlocker('multi-model-send', () => activeMultiModelFanouts > 0)
 
 export function fanoutModelKey(model: Pick<ComposerModel, 'instanceId' | 'id'>): string {
   return `${model.instanceId}\u0000${model.id}`
@@ -30,6 +33,7 @@ export interface MultiModelCreateFn {
     readonly commandId: string
     readonly messageId: string
     readonly text: string
+    readonly standingInstructions?: string
     readonly title: string
     readonly instanceId: string
     readonly model: string
@@ -51,7 +55,7 @@ function buildFanoutTitle(model: ComposerModel, text: string): string {
 export async function executeMultiModelFanout(input: {
   readonly cwd: string
   readonly text: string
-  readonly wireText?: string
+  readonly standingInstructions?: string
   readonly models: readonly ComposerModel[]
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
@@ -65,6 +69,7 @@ export async function executeMultiModelFanout(input: {
     commandId: req.commandId,
     messageId: req.messageId,
     text: req.text,
+    ...(req.standingInstructions ? { standingInstructions: req.standingInstructions } : {}),
     title: req.title,
     instanceId: req.instanceId,
     model: req.model,
@@ -87,7 +92,6 @@ export async function executeMultiModelFanout(input: {
   }
 
   const baseTags = Array.from(new Set(['多模型对比', ...(input.tags ?? [])]))
-  const outgoing = input.wireText ?? input.text
   const outcomes = await Promise.all<FanoutTargetOutcome>(dedupedModels.map(async (model) => {
     try {
       const commandId = crypto.randomUUID()
@@ -96,7 +100,8 @@ export async function executeMultiModelFanout(input: {
         cwd: input.cwd,
         commandId,
         messageId,
-        text: outgoing,
+        text: input.text,
+        ...(input.standingInstructions ? { standingInstructions: input.standingInstructions } : {}),
         title: buildFanoutTitle(model, input.text),
         instanceId: model.instanceId,
         model: model.id,
@@ -137,7 +142,7 @@ export function useMultipleModelSend(input: {
   readonly role?: ConversationProjectRoleSelection
   readonly tags?: readonly string[]
   readonly task?: ConversationTaskLocator
-  readonly wirePrefix?: string
+  readonly standingInstructions?: string
   readonly onClearDraft: () => void
   readonly onOpenThread: (threadId: string) => void
   readonly onRefreshList: () => void
@@ -168,12 +173,12 @@ export function useMultipleModelSend(input: {
     if (!trimmed || selectedModels.length < 2 || sending) return false
     setSending(true)
     setIssue(null)
+    activeMultiModelFanouts += 1
     try {
-      const wireText = input.wirePrefix ? `${input.wirePrefix}${trimmed}` : trimmed
       const result = await executeMultiModelFanout({
         cwd: input.cwd,
         text: trimmed,
-        wireText,
+        ...(input.standingInstructions ? { standingInstructions: input.standingInstructions } : {}),
         models: selectedModels,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
@@ -203,6 +208,7 @@ export function useMultipleModelSend(input: {
       )
       return false
     } finally {
+      activeMultiModelFanouts = Math.max(0, activeMultiModelFanouts - 1)
       setSending(false)
     }
   }, [input, selectedModels, sending])

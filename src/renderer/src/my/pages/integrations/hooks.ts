@@ -1,14 +1,36 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import { api } from '../../../api'
 import { useApp } from '../../../store'
 import { projectRootKey } from '../../navigation'
 import type { IntegrationResult, IntegrationSnapshot } from '../../../../../shared/integrations'
 import { integrationBridgeMessage, integrationBridgeState, missingIntegrationHandler } from './bridge'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
+import { registerBoundedMap } from '../../../utils/memory-hygiene'
 import type { IntegrationResource } from './IntegrationSections'
 
-const snapshotCacheByRoot = new Map<string, IntegrationSnapshot>()
+function estimateSnapshotBytes(snapshot: IntegrationSnapshot, key: string): number {
+  try {
+    return key.length * 2 + JSON.stringify(snapshot).length * 2 + 256
+  } catch {
+    return key.length * 2 + 4096
+  }
+}
+
+const snapshotCacheByRoot = new BoundedMap<string, IntegrationSnapshot>({
+  maxEntries: 12,
+  maxBytes: 4 * 1024 * 1024,
+  maxSingleEntryRatio: 0.5,
+  ttlMs: 15 * 60_000,
+  sizeOf: estimateSnapshotBytes
+})
 const snapshotCacheKey = (root: string | null): string => projectRootKey(root) ?? '__none__'
+
+registerBoundedMap('integrations-snapshot-cache', snapshotCacheByRoot, {
+  protectKeys: () => [snapshotCacheKey(useApp.getState().snapshot?.meta.root ?? null)],
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
 
 /** UI liveness only; never cancels admitted commands or native permission requests. */
 export function useIntegrationOwner(key = '') {

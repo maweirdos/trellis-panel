@@ -884,7 +884,7 @@ body[data-alt-held='true'] .my-secret-val {
   background: color-mix(in oklab, var(--my-txt-danger-primary) 24%, transparent);
 }
 
-/* Floating glass pill bar anchored at bottom center of preview/comparison stages */
+/* Floating pill bar anchored at bottom center of preview/comparison stages */
 .my-root .my-floating-stage-bar {
   position: absolute;
   bottom: var(--my-space-12);
@@ -896,11 +896,9 @@ body[data-alt-held='true'] .my-secret-val {
   gap: var(--my-space-2);
   max-width: calc(100% - var(--my-space-16));
   padding: var(--my-space-3);
-  border: 1px solid var(--my-border-subtle);
+  border: 1px solid var(--my-border-strong);
   border-radius: var(--my-radius-full);
-  background: color-mix(in oklab, var(--my-bg-elevated) 88%, transparent);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  background: var(--my-bg-elevated);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
 }
 .my-root .my-floating-stage-bar > button {

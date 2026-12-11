@@ -26,6 +26,31 @@ function sameObservationHealth(a: ObservationHealth, b: ObservationHealth): bool
 
 /** 单 scope 内存缓冲上限（超出丢最旧；投影只展示最近回执）。 */
 export const OBSERVATION_SCOPE_MAX_EVENTS = 400
+/** 同时保留的观测 scope 上限（超出优先淘汰最旧的 closed/error scope，防止长时间切任务累积内存）。 */
+export const OBSERVATION_MAX_SCOPES = 12
+
+function upsertObservationScope(
+  scopes: Record<ObservationScopeKey, ObservationScopeState>,
+  key: ObservationScopeKey,
+  nextScope: ObservationScopeState
+): Record<ObservationScopeKey, ObservationScopeState> {
+  const next: Record<ObservationScopeKey, ObservationScopeState> = {}
+  for (const [existingKey, existingValue] of Object.entries(scopes)) {
+    if (existingKey !== key) next[existingKey] = existingValue
+  }
+  next[key] = nextScope
+  const keys = Object.keys(next)
+  while (keys.length > OBSERVATION_MAX_SCOPES) {
+    const inactiveIdx = keys.findIndex(
+      (candidate) => candidate !== key && (next[candidate].status === 'closed' || next[candidate].status === 'error')
+    )
+    const evictIdx = inactiveIdx >= 0 ? inactiveIdx : keys.findIndex((candidate) => candidate !== key)
+    if (evictIdx < 0) break
+    const [victim] = keys.splice(evictIdx, 1)
+    delete next[victim]
+  }
+  return next
+}
 
 export function observationScopeKey(scope: { workspaceId: string; taskRef?: string }): ObservationScopeKey {
   return `${scope.workspaceId}::${scope.taskRef ?? ''}`
@@ -41,7 +66,10 @@ export const observationSlice: AppSlice<ObservationSlice> = (set) => ({
 
   observationScopeConnecting: (key, scope) => {
     set((s) => ({
-      observationScopes: { ...s.observationScopes, [key]: { ...emptyScope(scope), lastResetAtMs: s.observationScopes[key]?.lastResetAtMs ?? null } }
+      observationScopes: upsertObservationScope(s.observationScopes, key, {
+        ...emptyScope(scope),
+        lastResetAtMs: s.observationScopes[key]?.lastResetAtMs ?? null
+      })
     }))
   },
 

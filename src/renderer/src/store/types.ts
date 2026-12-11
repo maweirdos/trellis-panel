@@ -77,7 +77,7 @@ export interface SessionSlice {
   pendingFocusDir: string | null
   openTaskDir: string | null
   openTaskArchived: boolean
-  bootstrap: (preloadStartupConversation: () => Promise<void>) => Promise<void>
+  bootstrap: () => Promise<void>
   openProjectPath: (root: string, options?: { keepPage?: boolean }) => Promise<void>
   pickAndOpen: (options?: { keepPage?: boolean }) => Promise<void>
   closeProject: () => Promise<void>

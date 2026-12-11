@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import { useApp } from '../store'
+import { registerBoundedMap } from '../utils/memory-hygiene'
 import { projectRootKey } from './navigation'
 
 export interface PersonalVisit {
@@ -11,12 +13,26 @@ export interface PersonalVisit {
 }
 type VisitInput = Omit<PersonalVisit, 'at'>
 const EMPTY: PersonalVisit[] = []
-const cache = new Map<string, PersonalVisit[]>()
+const cache = new BoundedMap<string, PersonalVisit[]>({
+  maxEntries: 16,
+  ttlMs: 30 * 60_000
+})
 const listeners = new Set<() => void>()
 const keyFor = (root: string | null | undefined, developer?: string | null): string | null => {
   const normalized = projectRootKey(root)
   return normalized ? `crux.my.history.v1:${encodeURIComponent(normalized)}:${encodeURIComponent(developer || 'local')}` : null
 }
+
+registerBoundedMap('personal-history-cache', cache, {
+  protectKeys: () => {
+    const snapshot = useApp.getState().snapshot
+    const activeKey = keyFor(snapshot?.meta.root, snapshot?.meta.developer)
+    return activeKey ? [activeKey] : []
+  },
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
+
 const subscribe = (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 function load(key: string | null): PersonalVisit[] {
   if (!key) return EMPTY

@@ -32,6 +32,8 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       const rootPath = (res.snapshot as ProjectSnapshot).meta.root
       const rawInbox = loadInbox(rootPath)
       const reconciled = reconcileInbox(rawInbox, res.snapshot, rootPath)
+      const prevRootKey = projectRootKey(get().snapshot?.meta.root)
+      const switchedProject = prevRootKey !== projectRootKey(rootPath)
       set({
         snapshot: res.snapshot,
         ...(resetNavigation ? { page: 'crux' as const, privateCodeChat: false } : {}),
@@ -39,6 +41,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
         taskExpandOrigin: null,
         inboxProjectRoot: rootPath,
         inbox: reconciled,
+        ...(switchedProject ? { viewerTabs: [], viewerActive: null } : {}),
         // S0 G2：切换项目清空全部阅读会话（主进程同步清空变更信号桥监听）；
         // S0 G3：观测 scope 缓冲与健康状态一并清空（主进程 generation 兜底取消订阅）
         readingSessions: {},
@@ -85,11 +88,10 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       void get().loadTodos()
     },
 
-    bootstrap: async (preloadStartupConversation) => {
+    bootstrap: async () => {
       const initialNavigation = get().navigationRevision
       const initialPage = get().page
       const auxiliaryMode = get().capsuleMode || get().quickTodoMode
-      const conversationReady = auxiliaryMode ? undefined : preloadStartupConversation()
 
       const settings = normalizeSettings(await api.getSettings())
       set({ settings, starting: false })
@@ -132,9 +134,6 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
           set({ page: location?.page ?? 'chat' })
         }
       }
-      if (get().page === 'chat') {
-        await conversationReady
-      }
       set({ bootstrapped: true })
     },
 
@@ -151,7 +150,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       if (revision !== projectOpenRevision) return
       // S0 G2：关闭项目同样清空全部阅读会话（快照不跨项目/重启）；
       // S0 G3：观测 scope/健康状态同步清空（停读）
-      set({ snapshot: null, openTaskDir: null, taskExpandOrigin: null, inboxProjectRoot: null, inbox: {}, todos: [], readingSessions: {}, observationScopes: {}, observationStatus: null })
+      set({ snapshot: null, openTaskDir: null, taskExpandOrigin: null, inboxProjectRoot: null, inbox: {}, todos: [], viewerTabs: [], viewerActive: null, readingSessions: {}, observationScopes: {}, observationStatus: null })
     },
 
     refresh: async () => {

@@ -138,7 +138,7 @@ export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.El
           ) : count === 0 ? <EmptyState title={keyword ? '没有匹配项' : `暂无${TITLES[kind]}`} /> : (
             <div className="my-card overflow-auto">
               <table className="w-full border-collapse text-left text-my-sm">
-                <thead className="sticky top-0 z-10 bg-my-panel/95 text-my-xs text-my-tertiary backdrop-blur-sm">
+                <thead className="sticky top-0 z-10 bg-my-panel-header text-my-xs text-my-tertiary">
                   <tr className="border-b border-my-line">
                     <th className="px-3 py-2 font-medium">名称</th>
                     <th className="px-3 py-2 font-medium">{kind === 'types' ? '工作流与可用状态' : '范围'}</th>

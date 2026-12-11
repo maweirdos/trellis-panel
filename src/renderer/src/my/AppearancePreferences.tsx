@@ -1,6 +1,6 @@
 import type { JSX } from 'react'
 import { Check } from 'lucide-react'
-import { normalizeCodeFontFamily, normalizeCodeFontSize, UI_DENSITY_OPTIONS } from './appearance'
+import { normalizeCodeFontFamily, normalizeCodeFontSize, normalizeUiFontFamily, UI_DENSITY_OPTIONS } from './appearance'
 import { Select } from '../components/Select'
 import { useMy } from './store'
 import { PreferenceRow } from '../pages/settings/PreferenceSection'
@@ -61,10 +61,11 @@ export function AppearancePreferences(): JSX.Element {
       <Select
         id="appearance-font"
         value={fontFamily}
-        onChange={(val) => setFontFamily(val === 'system' ? 'system' : 'default')}
+        onChange={(val) => setFontFamily(normalizeUiFontFamily(val))}
         options={[
-          { value: 'default', label: '默认（思源黑体 · Inter）' },
-          { value: 'system', label: '系统字体' }
+          { value: 'default', label: '默认（Inter · 系统中文）' },
+          { value: 'system', label: '系统字体' },
+          { value: 'brand', label: '思源黑体 · Inter（按需加载）' }
         ]}
       />
     </PreferenceRow>

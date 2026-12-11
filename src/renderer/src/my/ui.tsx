@@ -534,7 +534,10 @@ export function DropdownItem({
   trailing,
   className,
   holdToConfirm = false,
-  holdDurationMs = 420
+  holdDurationMs = 420,
+  onPointerEnter,
+  onPointerLeave,
+  onFocus
 }: {
   children: ReactNode
   description?: ReactNode
@@ -549,6 +552,9 @@ export function DropdownItem({
   className?: string
   holdToConfirm?: boolean
   holdDurationMs?: number
+  onPointerEnter?: () => void
+  onPointerLeave?: () => void
+  onFocus?: () => void
 }): JSX.Element {
   const multiline = Boolean(description)
   const [pressing, setPressing] = useState(false)
@@ -598,9 +604,11 @@ export function DropdownItem({
       aria-pressed={selected}
       data-danger={danger || undefined}
       onClick={handleClick}
+      onPointerEnter={onPointerEnter}
+      onFocus={onFocus}
       onPointerDown={holdToConfirm ? start : undefined}
       onPointerUp={holdToConfirm ? cancel : undefined}
-      onPointerLeave={holdToConfirm ? cancel : undefined}
+      onPointerLeave={holdToConfirm || onPointerLeave ? () => { if (holdToConfirm) cancel(); onPointerLeave?.() } : undefined}
       onPointerCancel={holdToConfirm ? cancel : undefined}
       className={clsx(
         'my-menu-item',

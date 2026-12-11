@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import { clsx } from 'clsx'
+import { DAEMON_VERSION_MISMATCH_PATTERN, isDaemonVersionError } from '../../../shared/daemon/health-errors'
 import { Button } from './ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
@@ -10,12 +11,10 @@ const REDACTED = '[已脱敏]'
 export type FeedbackTone = 'error' | 'warning'
 export type FeedbackVariant = 'compact' | 'card' | 'inline' | 'bar' | 'bar-compact'
 
-const DAEMON_OUTDATED_PATTERN = /daemon build is outdated|unverified|--trellis-role=control|daemon.*outdated/i
-
 const FRIENDLY_ERROR_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly summary: string }> = [
   {
-    pattern: DAEMON_OUTDATED_PATTERN,
-    summary: '后台服务版本与当前应用不一致，请先停止旧后台服务后重试。',
+    pattern: DAEMON_VERSION_MISMATCH_PATTERN,
+    summary: '后台服务有新版本待切换，可在窗口顶栏一键完成。',
   },
   {
     pattern: /daemon bundle changed during owner startup|output changed during build verification/i,
@@ -32,7 +31,7 @@ const FRIENDLY_ERROR_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly s
 ]
 
 export function isDaemonOutdatedError(value: string | undefined): boolean {
-  return Boolean(value && DAEMON_OUTDATED_PATTERN.test(value))
+  return isDaemonVersionError(value)
 }
 
 export function normalizeFeedbackDiagnostic(value: string): string {

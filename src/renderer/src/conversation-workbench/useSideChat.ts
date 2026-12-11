@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { ConversationThreadCommand } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
 import { applyConversationCommand, commandResult, readConversationCommandState, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 import type { ComposerModel } from './useComposerSend'
 
@@ -33,6 +34,16 @@ interface PendingSideChat {
 
 const pendingByScope = new Map<string, PendingSideChat>()
 const comparisonsByScope = new Map<string, readonly PendingSideChat[]>()
+
+registerChatColdParkBlocker('side-chat', () => {
+  for (const op of pendingByScope.values()) {
+    if (op.inFlight) return true
+  }
+  for (const group of comparisonsByScope.values()) {
+    if (group.some(op => op.inFlight)) return true
+  }
+  return false
+})
 
 export function closeUnusedSideThread({ root, task, threadId, commandId, check }: {
   readonly root: string

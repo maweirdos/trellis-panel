@@ -32,6 +32,7 @@ import { useDictationShortcut } from './speech/useDictationShortcut'
 import { VoiceInputSetupModal } from './speech/VoiceInputSetupModal'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
+import { scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { useComposerProjectPaths, type ComposerProjectPathTarget } from './useComposerProjectPaths'
 import { formatComposerFileLink } from './chatProjectFileLinks'
 
@@ -649,7 +650,11 @@ export function ConversationComposer({
           setReferenceError(undefined)
           send.setDraft(snapshot.value)
         }}
-        onFocus={snapshot => { dismissTrigger(''); trackCaret(snapshot) }}
+        onFocus={snapshot => {
+          dismissTrigger('')
+          trackCaret(snapshot)
+          scheduleIntentPrewarm('conversation.compose', 'focus')
+        }}
         onBlur={() => setCaret(undefined)}
         onPaste={event => {
           const inline = pasteInline.current

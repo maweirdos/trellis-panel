@@ -17,8 +17,21 @@ const allowedRoots = new Set([
 ])
 for (const file of uiFiles('**/*.tsx')) {
   const normalized = file.replace(/\\/g, '/')
-  if (!allowedRoots.has(normalized)) assert.doesNotMatch(read(file), /className=["'][^"']*\bmy-root\b/, `only declared host shells own typography roots: ${file}`)
-  if (normalized.startsWith(root)) assert.doesNotMatch(read(file), /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
+  const content = read(file)
+  if (!allowedRoots.has(normalized)) assert.doesNotMatch(content, /className=["'][^"']*\bmy-root\b/, `only declared host shells own typography roots: ${file}`)
+  if (normalized.startsWith(root)) assert.doesNotMatch(content, /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
+  for (const match of content.matchAll(/<thead\b[^>]*className=(?:["']([^"']*)["']|\{`([^`]*)`\})/g)) {
+    const cls = match[1] ?? match[2] ?? ''
+    if (/\bsticky\b/.test(cls)) {
+      assert.doesNotMatch(cls, /\bbackdrop-blur(?:-[\w[\]]+)?\b/, `sticky thead must use solid surface (--my-bg-panel-header), never backdrop-blur: ${file}`)
+    }
+  }
+  for (const match of content.matchAll(/className=(?:["']([^"']*)["']|\{`([^`]*)`\})/g)) {
+    const cls = match[1] ?? match[2] ?? ''
+    if (/\b(?:my-modal-backdrop|my-modal-fullscreen-backdrop)\b/.test(cls) || (/\bfixed\b/.test(cls) && /\binset-0\b/.test(cls))) {
+      assert.doesNotMatch(cls, /\bbackdrop-blur(?:-[\w[\]]+)?\b/, `full-viewport backdrop must not use backdrop-blur: ${file}`)
+    }
+  }
 }
 assert.doesNotMatch(sources, /border-(?:left|inline-start)(?:-color)?\s*:[^;}]*--my-(?:txt|border|bg)-(?:danger|warning|success|info|blue)/, 'severity never uses a colored leading border')
 assert.doesNotMatch(sources, /--leaf-|(?:bg|text|border)-leaf\b|@fontsource-variable\/inter/)
@@ -72,7 +85,25 @@ for (const [theme, values] of Object.entries(themes)) {
 const canonicalRadius = value => /^0(?:px|rem|em|%)?$/.test(value) || value === 'inherit' || radiusNames.has(value.match(/^var\((--my-[\w-]+)\)$/)?.[1])
 for (const file of uiFiles('**/*.css')) {
   const tree = postcss.parse(read(file))
+  tree.walkAtRules('font-face', atRule => {
+    assert.doesNotMatch(
+      atRule.toString(),
+      /SourceHanSansSC(?:-VF)?/i,
+      `global CSS must not eagerly declare @font-face for SourceHanSansSC (use runtime FontFace under [data-my-font='brand']): ${file}:${atRule.source.start.line}`
+    )
+  })
   tree.walkRules(rule => {
+    let hasSticky = false
+    let backdropDecl = null
+    rule.walkDecls(decl => {
+      if (decl.prop === 'position' && /\bsticky\b/i.test(decl.value)) hasSticky = true
+      if (/^(?:-webkit-)?backdrop-filter$/i.test(decl.prop) && !/^none$/i.test(decl.value.trim())) {
+        backdropDecl = decl
+      }
+    })
+    if (backdropDecl && (hasSticky || /(?:modal-backdrop|fullscreen-backdrop|\bbackdrop\b|\bthead\b)/i.test(rule.selector))) {
+      assert.fail(`sticky headers and full-viewport backdrops must not use ${backdropDecl.prop}: ${file}:${backdropDecl.source.start.line} ${rule.selector}`)
+    }
     if (!/:(?:hover|focus|focus-within|focus-visible|active)\b/.test(rule.selector)) return
     rule.walkDecls(decl => {
       assert.doesNotMatch(
@@ -90,6 +121,39 @@ for (const file of uiFiles('**/*.css')) {
     assert.ok(postcss.list.space(declaration.value).every(canonicalRadius), `radius must use a canonical token, zero or inherit: ${file}:${declaration.source.start.line} ${declaration.value}`)
   })
 }
+
+const designDoc = read('DESIGN.md')
+const frontmatterMatch = designDoc.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+assert.ok(frontmatterMatch, 'DESIGN.md must have YAML frontmatter')
+let inTypography = false
+let currentRole = null
+let checkedSansRoles = 0
+let checkedMonoRoles = 0
+for (const line of frontmatterMatch[1].split(/\r?\n/)) {
+  if (/^[a-zA-Z][\w-]*:\s*$/.test(line)) {
+    inTypography = line.startsWith('typography:')
+    currentRole = null
+    continue
+  }
+  if (!inTypography) continue
+  const roleMatch = line.match(/^  ([\w-]+):\s*$/)
+  if (roleMatch) {
+    currentRole = roleMatch[1]
+    continue
+  }
+  const familyMatch = line.match(/^    fontFamily:\s*"([^"]+)"\s*$/)
+  if (familyMatch && currentRole) {
+    if (currentRole === 'mono') {
+      assert.equal(familyMatch[1], base['--my-font-mono'], `DESIGN.md typography.${currentRole}.fontFamily must match my-tokens.css --my-font-mono`)
+      checkedMonoRoles += 1
+    } else {
+      assert.equal(familyMatch[1], base['--my-font-sans'], `DESIGN.md typography.${currentRole}.fontFamily must match my-tokens.css --my-font-sans`)
+      checkedSansRoles += 1
+    }
+  }
+}
+assert.ok(checkedSansRoles >= 18, `DESIGN.md typography sans roles checked (${checkedSansRoles})`)
+assert.equal(checkedMonoRoles, 1, 'DESIGN.md typography.mono.fontFamily must be checked')
 for (const file of uiFiles('**/*.{ts,tsx}')) {
   assert.doesNotMatch(read(file), /(?:["'`]--my-[\w-]*radius[\w-]*["'`]\s*:|\.setProperty\(\s*["'`]--my-[\w-]*radius[\w-]*["'`])/, `do not override radius tokens in UI code: ${file}`)
 }
@@ -144,4 +208,4 @@ for (const size of BRAND_ICON_SIZES) {
   assert.equal(png.readUInt32BE(16), size)
   assert.equal(png.readUInt32BE(20), size)
 }
-console.log('PASS canonical tokens, dependency graph, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web)')
+console.log('PASS canonical tokens, dependency graph, native CJK font contract, GPU backdrop guard, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web)')

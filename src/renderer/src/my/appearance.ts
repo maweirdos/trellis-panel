@@ -15,12 +15,37 @@ export function normalizeSidebarWidth(value: unknown): number {
 }
 
 export type UiFontSize = 'small' | 'standard' | 'large'
-export type UiFontFamily = 'default' | 'system'
+export type UiFontFamily = 'default' | 'system' | 'brand'
 export type CodeFontFamily = 'default' | 'cascadia' | 'consolas'
 export type CodeFontSize = 'small' | 'standard' | 'large'
 
 export function normalizeUiFontFamily(value: unknown): UiFontFamily {
-  return value === 'system' ? 'system' : 'default'
+  return value === 'system' || value === 'brand' ? value : 'default'
+}
+
+let brandCjkFontRequested = false
+
+/**
+ * 仅在用户显式选择 `data-my-font='brand'` 时于运行时按需注入思源黑体可变字体，
+ * 默认模式零 CSS 声明、零首屏解码与零 GPU 字形图集开销。
+ */
+export function ensureBrandCjkFontLoaded(): void {
+  if (brandCjkFontRequested || typeof document === 'undefined' || typeof FontFace !== 'function' || !document.fonts) return
+  brandCjkFontRequested = true
+  void import('../assets/fonts/SourceHanSansSC-VF.common.woff2?url')
+    .then(async ({ default: commonUrl }) => {
+      const face = new FontFace('Source Han Sans SC', `url("${commonUrl}") format("woff2")`, {
+        style: 'normal',
+        weight: '250 900',
+        display: 'swap'
+      })
+      const loaded = await face.load()
+      document.fonts.add(loaded)
+    })
+    .catch(() => {
+      // 字体按需加载失败时静默回退到系统共享 CJK 字体，不阻断渲染
+      brandCjkFontRequested = false
+    })
 }
 
 export function normalizeCodeFontFamily(value: unknown): CodeFontFamily {

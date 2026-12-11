@@ -14,13 +14,10 @@ const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('#root not found')
 let appModulePromise: Promise<typeof import('./App')> | undefined
 const loadApp = (): Promise<typeof import('./App')> => (appModulePromise ??= import('./App'))
+// 仅预热轻量外壳 App.tsx；严禁在冷启动无条件预加载 Chat / ConversationWorkbench / Tiptap 巨包，
+// 对话等重型页面交由侧栏悬停 preloadPage 或真实导航按需加载。
 const preloadApp = (): void => {
-  void loadApp()
-    .then(() => {
-      void import('./pages/Chat').catch(() => undefined)
-      void import('./conversation-workbench/ConversationWorkbench').catch(() => undefined)
-    })
-    .catch(() => undefined)
+  void loadApp().catch(() => undefined)
 }
 const App = React.lazy(loadApp)
 const DaemonQuitDialog = React.lazy(() => import('./daemon/QuitDialog').then(m => ({ default: m.DaemonQuitDialog })))

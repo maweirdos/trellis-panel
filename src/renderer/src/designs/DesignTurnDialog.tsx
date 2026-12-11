@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import { designSendSchema, type DesignSelection, type DesignTurnStatus } from '@shared/design-workspace'
 import { conversationError, conversationValue } from '../conversations/client'
 import { useCrux } from '../crux/store'
 import { Button, Modal } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
+import { registerBoundedMap } from '../utils/memory-hygiene'
 import { designClient, notifyDesignChanged, requireDesignClient } from './client'
 import { openDesign } from './navigation'
 
@@ -25,7 +27,26 @@ const draftSchema = z.object({
   turnId: z.string().min(1).max(200).optional(),
 })
 type Draft = z.infer<typeof draftSchema>
-const volatileDrafts = new Map<string, Draft>()
+const volatileDrafts = new BoundedMap<string, Draft>({
+  maxEntries: 32,
+  maxBytes: 2 * 1024 * 1024,
+  maxSingleEntryRatio: 0.25,
+  ttlMs: 60 * 60_000,
+  sizeOf: (draft, key) => (key.length + draft.text.length + (draft.request?.text?.length ?? 0)) * 2 + 256
+})
+const activeDesignDraftCounts = new Map<string, number>()
+
+registerBoundedMap('design-turn-drafts', volatileDrafts, {
+  protectKeys: () => {
+    const keys = new Set<string>(activeDesignDraftCounts.keys())
+    for (const [key, draft] of volatileDrafts) {
+      if (draft.turnId || draft.request) keys.add(key)
+    }
+    return keys
+  },
+  backgroundRatio: 0.5,
+  pressureRatio: 0.25
+})
 
 function identity() {
   const { key, actorId, instanceId, epoch } = useCrux.getState().workspaceContext
@@ -64,8 +85,14 @@ function DesignTurnForm({ owner, draftKey, medium, target, onClose }: Props & { 
   const current = (): boolean => mounted.current && canInteract() && identity() === owner
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
+    activeDesignDraftCounts.set(draftKey, (activeDesignDraftCounts.get(draftKey) ?? 0) + 1)
+    return () => {
+      mounted.current = false
+      const next = (activeDesignDraftCounts.get(draftKey) ?? 1) - 1
+      if (next <= 0) activeDesignDraftCounts.delete(draftKey)
+      else activeDesignDraftCounts.set(draftKey, next)
+    }
+  }, [draftKey])
 
   function save(next: Draft): void {
     if (!current()) return

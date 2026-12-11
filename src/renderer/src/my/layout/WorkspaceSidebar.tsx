@@ -5,6 +5,8 @@ import { BookOpen, ChevronRight, CircleHelp, CircleUser, FolderInput, House, Lay
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { useApp, type Page } from '../../store'
 import { inboxGroups, useCrux } from '../../crux/store'
+import { useTaskExecutions } from '../../crux/execution'
+import { buildActivitySections } from '../../applications/activity-model'
 import { useMy } from '../store'
 import { DisclosureGrid } from '../ui'
 import { NavIcon } from '../icons'
@@ -13,6 +15,7 @@ import { AccountMenu } from './AccountMenu'
 import { ContextSidebarPane } from './ContextRegion'
 import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
 import { preloadPage } from './page-registry'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../../utils/intent-prewarm'
 import type { AcpAgentStatus } from '../../../../shared/types'
 
 const MODULE_ICONS: Record<ModuleId, ReactNode> = {
@@ -37,7 +40,12 @@ export function WorkspaceSidebar(): JSX.Element {
   const setPage = useApp((state) => state.setPage)
   const hasProject = useApp((state) => Boolean(state.snapshot?.meta.root))
   const cruxSnapshot = useCrux((state) => state.snapshot)
+  const sidebarCollapsed = useMy((state) => state.sidebarCollapsed)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const [readyRuntimeCount, setReadyRuntimeCount] = useState<number>(() => countReadyRuntimes(getRuntimeInventorySnapshot()))
+
+  useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory((agents) => setReadyRuntimeCount(countReadyRuntimes(agents)))
@@ -49,6 +57,10 @@ export function WorkspaceSidebar(): JSX.Element {
     const groups = inboxGroups(cruxSnapshot.inbox, Date.now())
     return groups.unread.important + groups.unread.other
   })() : 0
+  const activitySections = buildActivitySections(sessions, { focused: null, isViewingChat: false })
+  const approvalCount = activitySections.needsAction.filter((item) => item.kind === 'approval').length
+  const failedCount = activitySections.needsAction.filter((item) => item.kind === 'failed').length
+  const runningCount = activitySections.inProgress.length
   const current = activeModule(page)
   const activeRail: ModuleId = page === 'creations'
     ? 'knowledge'
@@ -56,6 +68,17 @@ export function WorkspaceSidebar(): JSX.Element {
       ? 'team'
       : current
   const railClass = (selected: boolean): string => clsx('my-module-button my-nav-item relative grid shrink-0 place-items-center', selected && 'is-selected')
+
+  const showChatActivityBadge = sidebarCollapsed || (activeRail !== 'agents' && activeRail !== 'team')
+  const chatBadge = showChatActivityBadge
+    ? approvalCount > 0
+      ? { count: approvalCount, tone: 'warning' as const, label: `${approvalCount} 项待审批` }
+      : failedCount > 0
+        ? { count: failedCount, tone: 'danger' as const, label: `${failedCount} 项执行异常` }
+        : runningCount > 0
+          ? { count: runningCount, tone: 'info' as const, label: `${runningCount} 项执行中` }
+          : null
+    : null
 
   const resolvePrimaryTarget = (item: (typeof PRIMARY_NAVIGATION)[number]): Page => {
     if (item.id === 'team') return 'crux'
@@ -69,9 +92,21 @@ export function WorkspaceSidebar(): JSX.Element {
     <aside aria-label="模块栏" className="my-module-rail flex h-full shrink-0 flex-col items-center">
       <nav aria-label="应用模块" className="my-scrollbar flex min-h-0 w-full flex-1 flex-col items-center">
         {PRIMARY_NAVIGATION.map((item) => {
-          const badge = item.id === 'team' ? unreadInbox : 0
-          const warm = (): void => preloadPage(resolvePrimaryTarget(item))
-          return <button key={item.id} type="button" aria-label={item.label} title={item.label} aria-current={activeRail === item.id ? 'page' : undefined} onPointerEnter={warm} onFocus={warm} onClick={() => {
+          const teamBadge = item.id === 'team' && unreadInbox > 0
+            ? { count: unreadInbox, tone: undefined, label: `${unreadInbox} 条未读` }
+            : null
+          const activeBadge = item.id === 'agents' ? chatBadge : teamBadge
+          const isAgents = item.id === 'agents'
+          const warmHover = (): void => {
+            if (isAgents) scheduleIntentPrewarm('conversation.compose', 'pointerenter')
+            else preloadPage(resolvePrimaryTarget(item))
+          }
+          const warmFocus = (): void => {
+            if (isAgents) scheduleIntentPrewarm('conversation.compose', 'focus')
+            else preloadPage(resolvePrimaryTarget(item))
+          }
+          return <button key={item.id} type="button" aria-label={item.label} title={item.label} aria-current={activeRail === item.id ? 'page' : undefined} onPointerEnter={warmHover} onPointerLeave={isAgents ? () => cancelIntentPrewarm('conversation.compose') : undefined} onFocus={warmFocus} onClick={() => {
+            if (isAgents) recordIntentPrewarmHit('conversation.compose')
             const app = useApp.getState()
             if (item.id === 'team') {
               if (app.page !== 'crux') setPage('crux')
@@ -82,7 +117,15 @@ export function WorkspaceSidebar(): JSX.Element {
             if ((activeRail !== item.id || opensRoot) && (app.page !== target || target === 'chat' && app.privateCodeChat)) setPage(target)
           }} className={railClass(activeRail === item.id)}>
             {MODULE_ICONS[item.id]}
-            {badge > 0 && <span className="my-module-badge" aria-label={`${badge} 条未读`}>{badge > 99 ? '99+' : badge}</span>}
+            {activeBadge && (
+              <span
+                className="my-module-badge"
+                data-tone={activeBadge.tone}
+                aria-label={activeBadge.label}
+              >
+                {activeBadge.count > 99 ? '99+' : activeBadge.count}
+              </span>
+            )}
           </button>
         })}
       </nav>
@@ -110,9 +153,14 @@ export function WorkspaceSidebar(): JSX.Element {
           aria-label="应用集成"
           title="应用集成"
           aria-current={page === 'integrations' ? 'page' : undefined}
-          onPointerEnter={() => preloadPage('integrations')}
-          onFocus={() => preloadPage('integrations')}
-          onClick={() => { if (useApp.getState().page !== 'integrations') setPage('integrations') }}
+          onPointerEnter={() => scheduleIntentPrewarm('settings.integrations', 'pointerenter')}
+          onPointerLeave={() => cancelIntentPrewarm('settings.integrations')}
+          onFocus={() => scheduleIntentPrewarm('settings.integrations', 'focus')}
+          onClick={() => {
+            recordIntentPrewarmHit('settings.integrations')
+            preloadPage('integrations')
+            if (useApp.getState().page !== 'integrations') setPage('integrations')
+          }}
           className={railClass(page === 'integrations')}
         >
           {MODULE_ICONS.integrations}
