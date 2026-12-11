@@ -10,6 +10,7 @@ files:
   - "!out/pi-engine/**"
   - "!out/speech/**"
   - "!out/open-artifact/**"
+  - "!out/daemon-native/**"
   - "!node_modules/@open-artifact/cli/**"
   - "!node_modules/transcribe-cpp/**"
   - "!node_modules/@transcribe-cpp/**"
@@ -79,6 +80,11 @@ extraResources:
       - LICENSE
   - from: resources/daemon
     to: daemon
+  - from: out/daemon-native
+    to: daemon-native
+    filter:
+      - crux-guardian.exe
+      - crux-pipe.exe
   - from: adapters/zcode-acp
     to: adapters/zcode-acp
     filter:
