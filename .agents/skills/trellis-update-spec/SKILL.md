@@ -36,7 +36,7 @@ For triggered tasks, include all sections below:
 3. Contracts (request/response/env)
 4. Validation & Error Matrix
 5. Good/Base/Bad Cases
-6. Tests Required (with assertion points)
+6. Required Checks & Local Verification (applicable production checks + OS TEMP behavior verification points per root `AGENTS.md`)
 7. Wrong vs Correct (at least one pair)
 
 ---
@@ -167,8 +167,8 @@ If you added a new section or the code-spec status changed, update the category'
 - Base: ...
 - Bad: ...
 
-### 6. Tests Required
-- Unit/Integration/E2E with assertion points
+### 6. Required Checks & Local Verification
+- Production checks (`typecheck`, `check:ui`, `check:acpx`, `build`) and local OS TEMP verification points (never add tracked test files/runners per root `AGENTS.md`)
 
 ### 7. Wrong vs Correct
 #### Wrong
@@ -323,7 +323,7 @@ Before finishing your code-spec update:
 - [ ] Did you include executable signatures/contracts?
 - [ ] Did you include validation and error matrix?
 - [ ] Did you include Good/Base/Bad cases?
-- [ ] Did you include required tests with assertion points?
+- [ ] Did you include applicable production checks and local verification points?
 - [ ] Is it in the right code-spec file?
 - [ ] Does it duplicate existing content?
 - [ ] Would a new team member understand it?

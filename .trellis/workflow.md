@@ -154,9 +154,10 @@ Phase 3: Finish  → verify, update spec, commit, and wrap up
 
 ### Request Triage
 
-- Simple conversation or small task: ask only whether this turn should create a Trellis task. If the user says no, skip Trellis for this session.
-- Complex task: ask whether you may create a Trellis task and enter planning. If the user says no, do not do broad inline implementation; explain, clarify scope, or suggest a smaller split.
-- User approval to create a task is not approval to start implementation. Planning still happens first.
+- **Simple conversation or well-scoped small change** (single module, no cross-layer contract or destructive risk): execute directly and report. Do NOT create a Trellis task or stop to ask for task-creation consent.
+- **Medium clear task** (2–3 files, unambiguous requirements, no long-term tracking needed): briefly state scope and proceed via `trellis-before-dev`; only create a Trellis task when the user asks for tracking/archiving.
+- **Complex, ambiguous, multi-module, or high-risk task**: ask whether to create a Trellis task and enter planning. If the user says no, do not do broad inline implementation; explain, clarify scope, or suggest a smaller split.
+- For tasks entering Trellis planning, user approval to create a task is not approval to start broad implementation; planning still happens first.
 
 ### Planning Artifacts
 
@@ -177,9 +178,10 @@ Create new children with `task.py create "<title>" --slug <name> --parent <paren
 <!-- Per-turn breadcrumb: shown when there is no active task (before Phase 1) -->
 
 [workflow-state:no_task]
-No active task. First classify the current turn and ask for task-creation consent before creating any Trellis task.
-Simple conversation / small task: ask only whether this turn should create a Trellis task. If the user says no, skip Trellis for this session.
-Complex task: ask the user if you can create a Trellis task and enter the planning phase. If the user says no, explain, clarify scope, or suggest a smaller split.
+No active task. Triage by scope and risk:
+- Simple conversation or well-scoped small change (single module, low risk): execute directly without creating a Trellis task or asking for task-creation consent.
+- Medium clear task (2–3 files, clear requirements): state brief scope and proceed via `trellis-before-dev`; create a Trellis task only if tracking is requested.
+- Complex, ambiguous, multi-module, or high-risk task: ask the user if you can create a Trellis task and enter planning. If declined, explain, clarify scope, or suggest a smaller split.
 [/workflow-state:no_task]
 
 <!-- Per-turn breadcrumb: shown when the active task record cannot be read. -->
@@ -235,7 +237,7 @@ Sub-agent dispatch protocol applies to all platforms and all sub-agents, includi
 
 [workflow-state:in_progress]
 Tools: `trellis-implement` / `trellis-research` are sub-agent types only (Task/Agent tool, NOT Skill; there is no skill by these names). `trellis-update-spec` is a skill. `trellis-check` exists as both; prefer the Agent form when verifying after code changes.
-Flow: `trellis-implement` -> `trellis-check` -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
+Flow: `trellis-implement` -> `trellis-check` -> `trellis-update-spec` (if new contracts/lessons) -> commit (Phase 3.4) -> `/trellis:finish-work`.
 Main-session default: dispatch implement/check sub-agents. Sub-agent self-exemption: if already running as `trellis-implement`, do NOT spawn another `trellis-implement` or `trellis-check`; if already running as `trellis-check`, do NOT spawn another `trellis-check` or `trellis-implement`. Dispatch is main session only.
 Dispatch prompt starts with `Active task: <task path from task.py current>`. Read context: jsonl entries -> `prd.md` -> `design.md if present` -> `implement.md if present`.
 [/workflow-state:in_progress]
@@ -246,14 +248,14 @@ Dispatch prompt starts with `Active task: <task path from task.py current>`. Rea
      instead of dispatching sub-agents. -->
 
 [workflow-state:in_progress-inline]
-Flow: `trellis-before-dev` -> edit -> `trellis-check` -> validation -> `trellis-update-spec` -> commit (Phase 3.4) -> `/trellis:finish-work`.
+Flow: `trellis-before-dev` -> edit -> `trellis-check` -> production checks -> `trellis-update-spec` (if new contracts/lessons) -> commit (Phase 3.4) -> `/trellis:finish-work`.
 Do not dispatch implement/check sub-agents in inline mode.
 Read context: `prd.md` -> `design.md if present` -> `implement.md if present`, plus relevant spec/research loaded by skills.
 [/workflow-state:in_progress-inline]
 
 ### Phase 3: Finish
 - 3.2 Debug retrospective `[on demand]`
-- 3.3 Spec update `[required · once]`
+- 3.3 Spec update `[conditional]` (when new contracts, conventions, or non-obvious lessons emerge)
 - 3.4 Commit changes `[required · once]`
 - 3.5 Wrap-up reminder
 
@@ -488,7 +490,7 @@ Goal: turn reviewed planning artifacts into code that passes quality checks.
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no lint script; keep any local validation scripts in OS TEMP per root `AGENTS.md`)
 - **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`.
 
 The platform hook/plugin auto-handles:
@@ -503,7 +505,7 @@ The platform hook/plugin auto-handles:
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no lint script; keep any local validation scripts in OS TEMP per root `AGENTS.md`)
 - **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then explicitly say the spawned agent is already `trellis-implement` and must implement directly without spawning another `trellis-implement` / `trellis-check`.
 
 The pull-based sub-agent definition auto-handles the context load requirement:
@@ -517,7 +519,7 @@ The pull-based sub-agent definition auto-handles the context load requirement:
 Spawn the implement sub-agent:
 
 - **Agent type**: `trellis-implement`
-- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running project lint and type-check
+- **Task description**: Implement the reviewed task artifacts, consulting materials under `{TASK_DIR}/research/`; finish by running applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no lint script; keep any local validation scripts in OS TEMP per root `AGENTS.md`)
 - **Dispatch prompt guard**: Tell the spawned agent it is already the `trellis-implement` sub-agent and must implement directly, not spawn another `trellis-implement` / `trellis-check`.
 
 The platform prelude auto-handles the context load requirement:
@@ -532,7 +534,7 @@ The platform prelude auto-handles the context load requirement:
 2. Read `{TASK_DIR}/prd.md`, then `design.md` if present, then `implement.md` if present
 3. Consult materials under `{TASK_DIR}/research/`
 4. Implement the code per reviewed artifacts
-5. Run project lint and type-check
+5. Run applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; keep local validation scripts in OS TEMP per root `AGENTS.md`)
 
 [/codex-inline, Kilo, Antigravity, Devin, DeepSeek Harness]
 
@@ -543,14 +545,14 @@ The platform prelude auto-handles the context load requirement:
 Spawn the check sub-agent:
 
 - **Agent type**: `trellis-check`
-- **Task description**: Review all code changes against specs and task artifacts; fix any findings directly; ensure lint and type-check pass
+- **Task description**: Review all code changes against specs and task artifacts; fix mechanical local findings directly; ensure applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`) pass without introducing tracked test files
 - **Dispatch prompt guard**: The prompt MUST start with `Active task: <task path>`, then tell the spawned agent it is already the `trellis-check` sub-agent and must review/fix directly, not spawn another `trellis-check` / `trellis-implement`.
 
 The check agent's job:
 - Review code changes against specs
 - Review code changes against `prd.md`, `design.md` if present, and `implement.md` if present
 - Auto-fix issues it finds
-- Run lint and typecheck to verify
+- Run applicable production checks (`typecheck`, `check:ui`, `check:acpx`, `build`) and verify no test/temp artifacts are staged in the repo
 
 [/Claude Code, Cursor, OpenCode, codex-sub-agent, Kiro, Gemini, Qoder, CodeBuddy, Copilot, Droid, Pi, Oh My Pi, ZCode, Snow, Reasonix, Trae, Grok, Kimi Code]
 
@@ -558,7 +560,7 @@ The check agent's job:
 
 Load the `trellis-check` skill and verify the code per its guidance:
 - Spec compliance
-- lint / type-check / tests
+- Applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`) and OS TEMP local behavior verification (per `AGENTS.md`)
 - Cross-layer consistency (when changes span layers)
 
 If issues are found → fix → re-check, until green.
@@ -588,14 +590,9 @@ If this task involved repeated debugging (the same issue was fixed multiple time
 
 The goal is to capture debugging lessons so the same class of issue doesn't recur.
 
-#### 3.3 Spec update `[required · once]`
+#### 3.3 Spec update `[conditional]`
 
-Load the `trellis-update-spec` skill and review whether this task produced new knowledge worth recording:
-- Newly discovered patterns or conventions
-- Pitfalls you hit
-- New technical decisions
-
-Update the docs under `.trellis/spec/` accordingly. Even if the conclusion is "nothing to update", walk through the judgment.
+When this task introduced new executable contracts, cross-layer conventions, architectural decisions, or non-obvious bug-prevention lessons, load the `trellis-update-spec` skill and update the relevant docs under `.trellis/spec/`. Skip this step for routine bug fixes or isolated tweaks that add no reusable contract or lesson.
 
 #### 3.4 Commit changes `[required · once]`
 

@@ -5,7 +5,7 @@ description: "Wrap up the current session: verify quality gate passed, remind us
 
 # Finish Work
 
-Wrap up the current session: archive the active task (and any other completed-but-unarchived tasks the user wants to clean up) and record the session journal. Code commits are NOT done here — those happen in workflow Phase 3.4 before you invoke this command.
+Wrap up the current session: verify dirty paths, combine any remaining current-task work commit plan with task archiving and session journaling in one confirmation round, then execute in clean commit order (`work commits` → `chore(task): archive ...` → `chore: record journal`). Never amend, never push, and never stage prohibited local test files or unrecognized dirty files.
 
 ## Step 1: Survey current state
 
@@ -39,10 +39,12 @@ For each remaining dirty path, decide whether it belongs to **the current task**
 
 Then route:
 
-- **Any remaining path looks like current-task work** — bail out with:
-  > "Working tree has uncommitted code changes from this task: `<list>`. Return to workflow Phase 3.4 to commit them before running ``finish-work` (Trellis command)`."
+- **Any remaining path looks like current-task work** — do NOT bail out to a separate command. Instead, follow Phase 3.4's commit grouping rules right here: verify no prohibited test/temp files are included, draft the logical work commits (Chinese commit messages per `.trellis/spec/shared/git-conventions.md`), and present **one combined confirmation plan** covering:
+  1. Proposed work commits (with file lists and commit messages)
+  2. Unrecognized dirty files (excluded by default, listed for visibility)
+  3. Subsequent bookkeeping steps (`task.py archive` + `add_session.py`)
 
-  Do NOT run `git commit` here. Do NOT prompt the user to commit. The user goes back to Phase 3.4 and the AI drives the batched commit there.
+  Wait for the user's one-shot confirmation (`ok` / `行`). On confirmation, execute the work commits first (never `--amend`, never `git push`), then immediately proceed to Step 3 (archive) and Step 4 (journal) in the same turn. On rejection (`我自己来` / `manual`), stop work commits and wait until the user commits manually before archiving.
 - **All remaining paths look unrelated** (other parallel-window work) — report them once and continue to Step 3:
   > "FYI, dirty files outside this task's scope — leaving them for the other window: `<list>`."
 - **Genuinely unsure** — ask the user once: "Are `<list>` this task's work I forgot to commit, or another window's? (commit / ignore)" — then route per their answer.
