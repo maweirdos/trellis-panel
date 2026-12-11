@@ -9,7 +9,6 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   capsuleMode: new URLSearchParams(window.location.search).get('mode') === 'capsule',
   quickTodoMode: new URLSearchParams(window.location.search).get('mode') === 'quicktodo',
   sidebarCollapsed: localStorage.getItem('crux.sidebarCollapsed') === 'true',
-  intakeOpen: false,
   taskExpandOrigin: null,
   taskMaterialTarget: null,
   setTaskMaterialTarget: (path) => set({ taskMaterialTarget: path }),
@@ -66,8 +65,6 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
     modelSettingsReturn: page === 'models' && (state.page === 'chat' || state.page === 'models') ? state.modelSettingsReturn : null,
     modelSettingsResumeDraft: null,
     openTaskDir: null, openTaskArchived: false, taskExpandOrigin: null, taskMaterialTarget: null, specDocumentTarget: null })),
-
-  setIntakeOpen: (on) => set({ intakeOpen: on }),
 
   /**
    * 预览 → 完整工作区：记录来源但不换路由，来源视图和阅读器保持挂载。

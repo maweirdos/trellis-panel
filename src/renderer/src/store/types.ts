@@ -19,20 +19,13 @@ import type { ReaderWidthPref } from '../reader/reader-prefs'
 /* ---------------- 公共类型（store.ts 原样再导出，页面零改动） ---------------- */
 
 export type Page =
-  | 'dashboard'
-  | 'inbox'
   | 'tasks'
   | 'creations'
   | 'crux'
-  | 'automations'
   | 'knowledge'
   | 'spec'
-  | 'archive'
   | 'channels'
-  | 'team'
   | 'jira'
-  | 'architecture'
-  | 'studio'
   | 'models'
   | 'chat'
   | 'acp'
@@ -40,7 +33,6 @@ export type Page =
   | 'machines'
   | 'settings'
   | 'integrations'
-  | 'analytics'
   | 'devtools'
 
 export interface ToastAction {
@@ -113,7 +105,6 @@ export interface UiSlice {
   capsuleMode: boolean
   quickTodoMode: boolean
   sidebarCollapsed: boolean
-  intakeOpen: boolean
   /** 非空 = 当前任务工作区是由快速预览展开进入的（Esc 返回预览而非关闭）。 */
   taskExpandOrigin: TaskExpandOrigin | null
   /** 一次性材料定位；仅用于明确选中文件，展开/收回本身不更换阅读器。 */
@@ -126,7 +117,6 @@ export interface UiSlice {
   toggleSidebar: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
   setPage: (p: Page, options?: { privateCodeChat?: boolean }) => void
-  setIntakeOpen: (on: boolean) => void
   /** 预览 → 完整工作区（记录来源页面与滚动位置）。 */
   expandTaskWorkspace: (origin: TaskExpandOrigin, materialPath?: string) => void
   /** 工作区 → 返回来源页面的预览抽屉（恢复任务选中与滚动位置由调用方 rAF 处理）。 */

@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { Activity, BookOpen, ChevronRight, CircleHelp, CircleUser, FileText, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Users, Workflow, Wrench, X } from 'lucide-react'
+import { BookOpen, ChevronRight, CircleHelp, CircleUser, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Workflow, Wrench, X } from 'lucide-react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { useApp, type Page } from '../../store'
 import { inboxGroups, useCrux } from '../../crux/store'
@@ -11,7 +11,7 @@ import { NavIcon } from '../icons'
 import { contextButtonClass } from './ModuleLinks'
 import { AccountMenu } from './AccountMenu'
 import { ContextSidebarPane } from './ContextRegion'
-import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId, type TeamView } from '../navigation'
+import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
 import { preloadPage } from './page-registry'
 import type { AcpAgentStatus } from '../../../../shared/types'
 
@@ -147,12 +147,12 @@ export function WorkspaceSidebar(): JSX.Element {
   )
 }
 
-/** 仅服务历史低频项目路由（home / 非 crux team）的页面内上下文侧栏。 */
+/** 仅服务历史低频项目路由（home）的页面内上下文侧栏。 */
 export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.Element {
   const page = layoutPage
   const setPage = useApp((state) => state.setPage)
   const personalTaskSource = useApp((state) => state.personalTaskSource)
-  const { data, workItemsView: view, setWorkItemsView: setView, setWorkItemsTab: setTab, favorites, toggleFavorite, openIssue, savedViews, applyView, removeView, teamView, setTeamView } = useMy(useShallow((s) => ({ data: s.data, workItemsView: s.workItemsView, setWorkItemsView: s.setWorkItemsView, setWorkItemsTab: s.setWorkItemsTab, favorites: s.favorites, toggleFavorite: s.toggleFavorite, openIssue: s.openIssue, savedViews: s.savedViews, applyView: s.applyView, removeView: s.removeView, teamView: s.teamView, setTeamView: s.setTeamView })))
+  const { data, workItemsView: view, setWorkItemsView: setView, setWorkItemsTab: setTab, favorites, toggleFavorite, openIssue, savedViews, applyView, removeView } = useMy(useShallow((s) => ({ data: s.data, workItemsView: s.workItemsView, setWorkItemsView: s.setWorkItemsView, setWorkItemsTab: s.setWorkItemsTab, favorites: s.favorites, toggleFavorite: s.toggleFavorite, openIssue: s.openIssue, savedViews: s.savedViews, applyView: s.applyView, removeView: s.removeView })))
   const domain = activeModule(page)
   const [moreOpen, setMoreOpen] = useState(false)
   const [viewsOpen, setViewsOpen] = useState(true)
@@ -169,7 +169,6 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
   const row = (key: string, label: string, selected: boolean, icon: ReactNode, action: () => void): JSX.Element => (
     <button key={key} type="button" aria-current={selected ? 'page' : undefined} onClick={action} className={contextButtonClass(selected)}>{icon}{label}</button>
   )
-  const route = (target: Page): JSX.Element => row(target, getPageNavigation(target).title, page === target, <NavIcon name={getPageNavigation(target).icon} size={16} />, () => { if (useApp.getState().page !== target) setPage(target) })
   return (
     <ContextSidebarPane ariaLabel={`${DOMAIN_LABELS[domain]}导航`}>
       <header className="flex h-my-header shrink-0 items-center gap-2 px-4">
@@ -183,12 +182,10 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
             <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)} className="my-navigation-summary w-full"><span>更多</span><ChevronRight aria-hidden="true" size={14} className={clsx('transition-transform duration-150', moreOpen && 'rotate-90')} /></button>
             <DisclosureGrid open={moreOpen}>
               <div className="my-navigation-children">
-                {row('overview', '概览', page === 'dashboard', <House size={16} />, () => setPage('dashboard'))}
                 {row('local-work', '本地工作', false, <ListTodo size={16} />, () => localTasks())}
                 {row('iterations', '本地版本', page === 'tasks' && personalTaskSource === 'local' && view === 'iterations', <RotateCw size={16} />, () => { localTasks(true); setTab('all') })}
-                {row('intake', '接入', page === 'inbox' || page === 'jira', <FolderInput size={16} />, () => setPage('inbox'))}
-                {route('archive')}
-                {row('tools', '工具', ['devtools', 'architecture', 'studio'].includes(page), <Wrench size={16} />, () => { const tool = useMy.getState().toolView; setPage(tool === 'architecture' || tool === 'studio' ? tool : 'devtools') })}
+                {row('jira', 'Jira', page === 'jira', <FolderInput size={16} />, () => setPage('jira'))}
+                {row('tools', '工具', page === 'devtools', <Wrench size={16} />, () => setPage('devtools'))}
                 {savedViews.length > 0 && <div className="my-navigation-group mt-5">
                   <button type="button" aria-expanded={viewsOpen} onClick={() => setViewsOpen((v) => !v)} className="my-navigation-summary w-full"><span>视图</span><ChevronRight aria-hidden="true" size={14} className={clsx('transition-transform duration-150', viewsOpen && 'rotate-90')} /></button>
                   <DisclosureGrid open={viewsOpen}>
@@ -218,13 +215,6 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
               </div>
             </DisclosureGrid>
           </div>
-        </>}
-        {domain === 'team' && <>
-          {([['overview', '概况', <Users size={16} />], ['members', '成员', <CircleUser size={16} />], ['activity', '动态', <Activity size={16} />]] as Array<[TeamView, string, ReactNode]>).map(([id, label, icon]) => row(id, label, page === 'team' && teamView === id, icon, () => { setTeamView(id); setPage('team') }))}
-          {route('analytics')}
-          {row('reports', '报告', page === 'team' && teamView === 'reports', <FileText size={16} />, () => { setTeamView('reports'); setPage('team') })}
-          {route('crux')}
-          <p className="my-item-description px-3 pt-4 leading-relaxed">当前项目的成员责任、协作记录与交付情况。</p>
         </>}
       </div>
     </ContextSidebarPane>

@@ -5,31 +5,23 @@ import type { Page } from '../../store'
 export type PageLayoutVariant = 'full' | 'centered'
 
 /** Every route explicitly chooses one of the two page-width contracts. */
-export const PAGE_LAYOUTS = {
-  dashboard: 'full',
+export const PAGE_LAYOUTS: Record<Page, PageLayoutVariant> = {
   tasks: 'full',
   creations: 'full',
-  inbox: 'full',
   jira: 'full',
-  archive: 'centered',
-  analytics: 'full',
-  team: 'full',
   crux: 'full',
-  automations: 'centered',
   knowledge: 'full',
   spec: 'full',
   acp: 'full',
   channels: 'full',
   chat: 'full',
-  architecture: 'full',
-  studio: 'full',
   models: 'full',
   machines: 'full',
   settings: 'full',
   integrations: 'full',
   gateway: 'full',
   devtools: 'full'
-} satisfies Record<Page, PageLayoutVariant>
+}
 
 type LayoutProps = ComponentPropsWithoutRef<'div'> & { variant: PageLayoutVariant }
 

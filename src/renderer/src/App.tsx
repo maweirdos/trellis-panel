@@ -24,7 +24,6 @@ import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } 
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
 const QuickTodoView = lazy(() => import('./components/QuickTodoView').then((module) => ({ default: module.QuickTodoView })))
 const ArtifactViewer = lazy(() => import('./components/ArtifactViewer').then((module) => ({ default: module.ArtifactViewer })))
-const IntakeModal = lazy(() => import('./components/IntakeModal').then((module) => ({ default: module.IntakeModal })))
 const DocWindowApp = lazy(() => import('./my/pages/DocWindow').then((module) => ({ default: module.DocWindowApp })))
 const DaemonSettingsDialog = lazy(() => import('./daemon/DaemonSettingsDialog').then((module) => ({ default: module.DaemonSettingsDialog })))
 
@@ -103,7 +102,7 @@ function MainApp(): JSX.Element {
       const currentRoot = useApp.getState().snapshot?.meta.root
       if (currentRoot && currentRoot !== e.projectRoot) return
       inboxAdd(e.items)
-      useApp.setState({ page: 'inbox' })
+      useApp.setState({ page: 'crux' })
     })
     // 全局热键唤起 → 回到上次阅读位置（不新开、不跳最新）
     const offFocusReading = api.onFocusLastReading(() => {
@@ -157,7 +156,6 @@ function MainApp(): JSX.Element {
         <MyApp />
       </Suspense>
       {snapshot && viewerTabs.length > 0 && <Suspense fallback={null}><ArtifactViewer projectName={snapshot.meta.name} /></Suspense>}
-      {snapshot && <Suspense fallback={null}><IntakeModal /></Suspense>}
     </div>
   )
 }

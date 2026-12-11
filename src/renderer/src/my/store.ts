@@ -249,7 +249,7 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   modulePages: {},
   rememberModulePage: (page) => {
     const domain = getPageNavigation(page).domain
-    if (get().modulePages[domain] !== page) set({ modulePages: { ...get().modulePages, [domain]: page }, ...(page === 'architecture' || page === 'studio' ? { toolView: page } : {}) })
+    if (get().modulePages[domain] !== page) set({ modulePages: { ...get().modulePages, [domain]: page } })
   },
   workItemsView: 'items',
   workItemsTab: 'all',

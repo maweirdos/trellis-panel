@@ -5,7 +5,7 @@ export type NavigationScope = 'project' | 'application' | 'local' | 'mixed'
 export type WorkItemsView = 'items' | 'iterations'
 export type ModuleId = NavigationDomain
 export type TeamView = 'overview' | 'members' | 'activity' | 'reports'
-export type ToolView = 'git' | 'run' | 'architecture' | 'studio'
+export type ToolView = 'git' | 'run'
 export type AgentView = 'conversation' | 'roles' | 'native'
 export type KnowledgeView = 'team' | 'personal' | 'company' | 'project'
 export const SETTINGS_VIEWS = ['preferences', 'profile', 'appearance', 'voice', 'providers', 'daemon', 'network', 'storage', 'about'] as const
@@ -28,21 +28,16 @@ interface PageNavigation {
 /** The existing route remains the fact; modules never create another project context. */
 export const PAGE_NAVIGATION = {
   tasks: { title: '任务', domain: 'tasks', scope: 'local', icon: 'work-items', keywords: '个人 团队任务 本地工作 工作项 全部工作项' },
-  dashboard: { title: '概览', domain: 'home', scope: 'project', icon: 'your-work', keywords: '首页 我的工作 个人记录 收藏' },
   creations: { title: '产物', domain: 'home', scope: 'local', icon: 'pages', keywords: '个人 创作 作品 原型 文档 图表 评审' },
-  inbox: { title: '接入', domain: 'tasks', scope: 'project', icon: 'inbox', keywords: '需求接入 待办池 收件箱' },
   jira: {
     title: 'Jira 工单', domain: 'integrations', scope: 'project', icon: 'work-items', keywords: 'Jira 来源 外部查询',
     scopeNote: 'Jira 结果遵循外部查询条件；导入目标是顶栏所选项目。',
     commandHint: '导入当前项目 · 外部查询'
   },
-  team: { title: '概况', domain: 'team', scope: 'project', icon: 'views', keywords: '协作' },
   crux: {
     title: '团队协作', domain: 'team', scope: 'local', icon: 'modules',
     keywords: 'Crux 团队协作 空间 同事 成员 任务 看板 专项 版本 迭代 分拣台 收件箱 自动化 Agent 技能 小队'
   },
-  analytics: { title: '统计', domain: 'team', scope: 'project', icon: 'analytics', keywords: '统计分析' },
-  archive: { title: '归档', domain: 'tasks', scope: 'project', icon: 'intake' },
   acp: { title: '工程对话', domain: 'agents', scope: 'project', icon: 'inbox', keywords: 'Agent 对话 ACP 项目 角色 正式任务' },
   channels: { title: '频道', domain: 'agents', scope: 'project', icon: 'inbox', keywords: 'AI 协作频道' },
   chat: {
@@ -54,8 +49,6 @@ export const PAGE_NAVIGATION = {
     commandHint: '当前项目 · 知识库与个人资料'
   },
   spec: { title: '规范', domain: 'knowledge', scope: 'project', icon: 'views', keywords: '规范文档 日志' },
-  architecture: { title: '架构', domain: 'tasks', scope: 'project', icon: 'views' },
-  studio: { title: '定制', domain: 'tasks', scope: 'project', icon: 'modules' },
   models: { title: '模型供应商', domain: 'settings', scope: 'application', icon: 'models' },
   machines: {
     title: '机器与 Runtime', domain: 'machines', scope: 'application', icon: 'modules',
@@ -63,7 +56,6 @@ export const PAGE_NAVIGATION = {
   },
   settings: { title: '设置', domain: 'settings', scope: 'application', icon: 'work-items' },
   integrations: { title: '应用集成', domain: 'integrations', scope: 'mixed', icon: 'integrations', keywords: 'Jira GitHub GitLab Issues Gitee 钉钉 飞书 WeKnora 连接 账号 同步 导入 仓库 通知' },
-  automations: { title: '自动化', domain: 'automations', scope: 'local', icon: 'automations', keywords: '团队 空间 规则 触发器 定时 运行历史', commandHint: '当前团队空间' },
   gateway: { title: 'MCP服务', domain: 'settings', scope: 'mixed', icon: 'mcp', keywords: '应用 项目' },
   devtools: {
     title: '工具', domain: 'tasks', scope: 'project', icon: 'views', keywords: 'Git 只读 应用 运行 日志 脚本 启动 端口',
@@ -91,7 +83,7 @@ export function pageRequiresProject(page: Page): boolean {
 }
 
 export function hasContextNavigation(page: Page): boolean {
-  return page !== 'automations' && page !== 'jira'
+  return page !== 'jira'
 }
 
 export function isSettingsRoute(page: Page): page is 'settings' | 'models' | 'gateway' {

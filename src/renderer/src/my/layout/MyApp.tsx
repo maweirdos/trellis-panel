@@ -29,15 +29,11 @@ import { useKnowledgeDiscussion } from '../../knowledge/discussion-panel'
 import { MOTION_EXIT_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '../motion'
 import {
   AcpConsolePage,
-  AnalyticsPage,
-  ArchitecturePage,
-  ArchivePage,
   ChannelsPage,
   ChatPage,
   CreationWorkspace,
   CruxApp,
   DevToolsPage,
-  InboxPage,
   IntegrationsPage,
   isPageReady,
   JiraPage,
@@ -48,10 +44,7 @@ import {
   preloadPage,
   scheduleCorePagePreload,
   SpecPage,
-  StudioPage,
-  TaskDetail,
-  TeamPage,
-  YourWorkPage
+  TaskDetail
 } from './page-registry'
 import './knowledge-discussion.css'
 
@@ -73,18 +66,11 @@ const knowledgeNavigation = <ModuleLinks domain="knowledge" onPersonalIntent={()
 const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
   knowledge: <KnowledgePage navigation={knowledgeNavigation} />,
   spec: <SpecPage navigation={knowledgeNavigation} />,
-  archive: <ArchivePage />,
-  inbox: <InboxPage />,
   channels: <ChannelsPage />,
   acp: <AcpConsolePage />,
-  team: <TeamPage />,
   crux: <CruxApp />,
-  automations: <CruxApp automationsOnly />,
   creations: <CreationWorkspace scope="personal" />,
-  analytics: <AnalyticsPage />,
   jira: <JiraPage />,
-  architecture: <ArchitecturePage />,
-  studio: <StudioPage />,
   devtools: <DevToolsPage />,
   machines: <MachinesPage />,
   integrations: <IntegrationsPage />
@@ -106,8 +92,7 @@ function primarySlotFor(page: Page): PrimaryStageSlot | null {
 }
 
 function hasLegacyContextSidebar(page: Page): boolean {
-  const domain = activeModule(page)
-  return domain === 'home' || (domain === 'team' && page !== 'crux')
+  return activeModule(page) === 'home'
 }
 
 interface RouteStage {
@@ -333,7 +318,6 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
   const chatRouteState = chatExiting ? 'exiting' : (chatActive ? enterState : undefined)
   const transientBody = (
     <div key={`${contentKey}:${stage.epoch}`} className="my-route-stage" data-route-state={enterState}>
-      {page === 'dashboard' && <YourWorkPage />}
       {page === 'tasks' && <PersonalTasksPage />}
       {framed && <PageFrame page={page}>{framed}</PageFrame>}
     </div>
@@ -566,7 +550,7 @@ export function MyApp(): JSX.Element {
           const team = useCrux.getState()
           if (team.currentSpaceId) team.setCreateTaskOpen(true)
           else { team.setModule('spaces'); if (app.page === 'tasks') app.setPage('crux') }
-        } else if (app.page !== 'creations' && app.page !== 'automations' && app.snapshot) setCreateIssueOpen(true)
+        } else if (app.page !== 'creations' && app.snapshot) setCreateIssueOpen(true)
       } else if (e.key === '/') {
         e.preventDefault()
         setPaletteOpen(true)

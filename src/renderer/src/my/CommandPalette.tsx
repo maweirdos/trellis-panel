@@ -54,7 +54,6 @@ export function CommandPalette(): JSX.Element {
   const go = useCallback((target: Page): void => {
     const ui = useMy.getState()
     if (target === 'tasks') { setWorkItemsView('items'); ui.setWorkItemsTab('all') }
-    if (target === 'team') ui.setTeamView('overview')
     if (target === 'settings') ui.setSettingsView('preferences')
     if (target === 'knowledge') ui.setKnowledgeView('team')
     if (target === 'devtools') ui.setToolView('git')
@@ -529,7 +528,7 @@ export function CommandPalette(): JSX.Element {
     })
 
     const extra: CommandPaletteItem[] = [
-      ...COLLABORATION_MODULES.filter((entry) => entry.id !== 'automations').map((entry) => {
+      ...COLLABORATION_MODULES.map((entry) => {
         const icon = <FlowIcon name={entry.icon} size={15} />
         return {
           id: `n-collaboration-${entry.id}`,
@@ -548,21 +547,6 @@ export function CommandPalette(): JSX.Element {
             meta: [{ label: '所属分组', value: entry.group }]
           },
           run: () => { useCrux.getState().setModule(entry.id); go('crux') }
-        }
-      }),
-      ...(['members', 'activity', 'reports'] as const).map((section) => {
-        const label = { members: '项目成员记录', activity: '项目动态', reports: '项目报告' }[section]
-        const icon = <NavIcon name="views" size={14} />
-        return {
-          id: `n-team-${section}`,
-          category: 'nav',
-          section: '导航 · 团队',
-          label,
-          icon,
-          hint: '当前项目',
-          actionVerb: '跳转',
-          preview: { eyebrow: '导航 · 团队', icon, title: label, meta: [{ label: '适用范围', value: '当前项目' }] },
-          run: () => { useMy.getState().setTeamView(section); setPageMain('team'); close() }
         }
       }),
       {

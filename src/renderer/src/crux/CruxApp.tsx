@@ -78,7 +78,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const sidebarStyle = useSidebarWidthStyle()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [orgDialogOpen, setOrgDialogOpen] = useState(false)
-  const isVisible = host === 'web' || activeRoute === 'crux' || activeRoute === 'automations'
+  const isVisible = host === 'web' || activeRoute === 'crux'
   const now = useCollaborationWorkspace(isVisible)
   const space = snapshot?.spaces.find((entry) => entry.id === currentSpaceId)
   const enabledModules = resolveSpaceModules(space)

@@ -34,7 +34,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       const reconciled = reconcileInbox(rawInbox, res.snapshot, rootPath)
       set({
         snapshot: res.snapshot,
-        ...(resetNavigation ? { page: 'dashboard' as const, privateCodeChat: false } : {}),
+        ...(resetNavigation ? { page: 'crux' as const, privateCodeChat: false } : {}),
         openTaskDir: null,
         taskExpandOrigin: null,
         inboxProjectRoot: rootPath,

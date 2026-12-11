@@ -10,11 +10,15 @@ const keyFor = (root: string, developer?: string | null): string => `crux.my.nav
 const isPage = (value: unknown): value is Page => typeof value === 'string' && Object.prototype.hasOwnProperty.call(PAGE_NAVIGATION, value)
 const isOneOf = <T extends string>(value: unknown, values: readonly T[]): value is T => typeof value === 'string' && values.includes(value as T)
 
+const REMOVED_LEGACY_PAGES = new Set(['dashboard', 'inbox', 'archive', 'team', 'analytics', 'architecture', 'studio', 'automations'])
+
 function parseLocation(raw: unknown, root: string | null): NavigationLocation | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const value = raw as Record<string, unknown>
+  const normalizedPage = typeof value.page === 'string' && REMOVED_LEGACY_PAGES.has(value.page) ? 'crux' : value.page
+  const normalizedToolView = value.toolView === 'architecture' || value.toolView === 'studio' ? 'git' : value.toolView
   const normalizedKnowledgeView = value.knowledgeView === 'materials' ? 'team' : value.knowledgeView
-  if (!isPage(value.page) || !root && pageRequiresProject(value.page) || !isOneOf(value.workItemsView, ['items', 'iterations'] as const) || !isOneOf(value.workItemsTab, ['all', 'active', 'backlog'] as const) || !isOneOf(value.teamView, ['overview', 'members', 'activity', 'reports'] as const) || !isOneOf(value.toolView, ['git', 'run', 'architecture', 'studio'] as const) || !isOneOf(normalizedKnowledgeView, ['team', 'personal', 'company', 'project'] as const) || !isOneOf(value.settingsView, SETTINGS_VIEWS)) return null
+  if (!isPage(normalizedPage) || !root && pageRequiresProject(normalizedPage) || !isOneOf(value.workItemsView, ['items', 'iterations'] as const) || !isOneOf(value.workItemsTab, ['all', 'active', 'backlog'] as const) || !isOneOf(value.teamView, ['overview', 'members', 'activity', 'reports'] as const) || !isOneOf(normalizedToolView, ['git', 'run'] as const) || !isOneOf(normalizedKnowledgeView, ['team', 'personal', 'company', 'project'] as const) || !isOneOf(value.settingsView, SETTINGS_VIEWS)) return null
   const personalTaskSource = isOneOf(value.personalTaskSource, ['team', 'local'] as const)
     ? value.personalTaskSource
     : value.workItemsView === 'iterations' ? 'local' : 'team'
@@ -24,7 +28,7 @@ function parseLocation(raw: unknown, root: string | null): NavigationLocation | 
       if (isPage(page) && getPageNavigation(page).domain === domain && (root || !pageRequiresProject(page))) modulePages[getPageNavigation(page).domain] = page
     }
   }
-  return { page: value.page, personalTaskSource, workItemsView: value.workItemsView, workItemsTab: value.workItemsTab, teamView: value.teamView, toolView: value.toolView, knowledgeView: normalizedKnowledgeView, settingsView: value.settingsView, modulePages }
+  return { page: normalizedPage, personalTaskSource, workItemsView: value.workItemsView, workItemsTab: value.workItemsTab, teamView: value.teamView, toolView: normalizedToolView, knowledgeView: normalizedKnowledgeView, settingsView: value.settingsView, modulePages }
 }
 
 export function loadNavigationLocation(root: string, developer?: string | null): NavigationLocation | null {

@@ -4,22 +4,15 @@ import type { Page } from '../../store'
 import { lazyPage } from '../../components/lazy-page'
 
 const loaders = {
-  dashboard: () => import('../pages/YourWorkPage').then((m) => ({ default: m.YourWorkPage })),
-  analytics: () => import('../pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })),
   tasks: () => import('../pages/PersonalTasksPage').then((m) => ({ default: m.PersonalTasksPage })),
   creations: () => import('../../creations/CreationWorkspace').then((m) => ({ default: m.CreationWorkspace })),
   knowledge: () => import('../../pages/Knowledge').then((m) => ({ default: m.KnowledgePage })),
   spec: () => import('../../pages/Spec').then((m) => ({ default: m.SpecPage })),
-  archive: () => import('../../pages/Archive').then((m) => ({ default: m.ArchivePage })),
-  inbox: () => import('../../pages/Inbox').then((m) => ({ default: m.InboxPage })),
   channels: () => import('../../pages/Channels').then((m) => ({ default: m.ChannelsPage })),
-  team: () => import('../../pages/Team').then((m) => ({ default: m.TeamPage })),
   jira: () => import('../../pages/Jira').then((m) => ({ default: m.JiraPage })),
   settings: () => import('../../pages/Settings').then((m) => ({ default: m.SettingsPage })),
   machines: () => import('../../pages/MachinesPage').then((m) => ({ default: m.MachinesPage })),
   integrations: () => import('../pages/integrations/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })),
-  studio: () => import('../../pages/Studio').then((m) => ({ default: m.StudioPage })),
-  architecture: () => import('../../pages/Architecture').then((m) => ({ default: m.ArchitecturePage })),
   models: () => import('../../pages/Models').then((m) => ({ default: m.ModelsPage })),
   gateway: () => import('../../pages/Gateway').then((m) => ({ default: m.GatewayPage })),
   chat: () => import('../../pages/Chat').then((m) => ({ default: m.ChatPage })),
@@ -31,22 +24,15 @@ const loaders = {
 
 type LoaderKey = keyof typeof loaders
 
-export const YourWorkPage = lazy(loaders.dashboard)
-export const AnalyticsPage = lazy(loaders.analytics)
 export const PersonalTasksPage = lazy(loaders.tasks)
 export const CreationWorkspace = lazy(loaders.creations)
 export const KnowledgePage = lazy(loaders.knowledge)
 export const SpecPage = lazy(loaders.spec)
-export const ArchivePage = lazy(loaders.archive)
-export const InboxPage = lazy(loaders.inbox)
 export const ChannelsPage = lazy(loaders.channels)
-export const TeamPage = lazy(loaders.team)
 export const JiraPage = lazy(loaders.jira)
 export const SettingsPage = lazy(loaders.settings)
 export const MachinesPage = lazy(loaders.machines)
 export const IntegrationsPage = lazy(loaders.integrations)
-export const StudioPage = lazy(loaders.studio)
-export const ArchitecturePage = lazy(loaders.architecture)
 export const ModelsPage = lazy(loaders.models)
 export const GatewayPage = lazy(loaders.gateway)
 export const ChatPage = lazyPage<{ active: boolean }>(loaders.chat)
@@ -85,16 +71,10 @@ function preloadKey(key: LoaderKey): void {
 }
 
 export function isPageReady(page: Page): boolean {
-  if (page === 'automations') return resolved.has('crux')
   return page in loaders && resolved.has(page as LoaderKey)
 }
 
 export function markPageResolved(page: Page): void {
-  if (page === 'automations') {
-    resolved.add('crux')
-    preloaded.add('crux')
-    return
-  }
   if (page in loaders) {
     resolved.add(page as LoaderKey)
     preloaded.add(page as LoaderKey)
@@ -102,10 +82,6 @@ export function markPageResolved(page: Page): void {
 }
 
 export function preloadPage(page: Page): void {
-  if (page === 'automations') {
-    preloadKey('crux')
-    return
-  }
   if (page in loaders) preloadKey(page as LoaderKey)
 }
 
