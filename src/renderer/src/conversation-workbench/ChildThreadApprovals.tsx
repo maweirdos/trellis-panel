@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { ArrowUpRight, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, ShieldAlert } from 'lucide-react'
 import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import type { ConversationThreadRelation, ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
 import { api } from '../api'
 import { Button } from '../my/ui'
+import { assessApprovalRisk } from './approval-risk'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { approvalButtonVariant, formatApprovalPresentation, partitionApprovalOptions } from './ConversationRuntimeRequests'
 import { conversationError } from './conversation-error'
@@ -46,8 +47,23 @@ export function ChildThreadApprovals({
   const waitingKey = waitingChildren.map((child) => `${child.childThreadId}:${child.question?.requestId ?? ''}`).join('|')
   const [entries, setEntries] = useState<readonly ChildPendingEntry[]>([])
   const [respondingKey, setRespondingKey] = useState<string | null>(null)
+  const [confirmingByKey, setConfirmingByKey] = useState<Readonly<Record<string, { decision: 'accept' | 'acceptForSession' | 'acceptAlways' | 'decline' | 'cancel'; label: string }>>>({})
   const [errorByKey, setErrorByKey] = useState<Readonly<Record<string, string>>>({})
   const mounted = useRef(true)
+
+  const hasAnyConfirming = Object.keys(confirmingByKey).length > 0
+  useEffect(() => {
+    if (!hasAnyConfirming) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setConfirmingByKey({})
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [hasAnyConfirming])
 
   useEffect(() => {
     mounted.current = true
@@ -149,14 +165,43 @@ export function ChildThreadApprovals({
         const approvalGroups = active.payload.kind === 'approval'
           ? partitionApprovalOptions(active.payload.options)
           : null
+        const approvalRisk = active.payload.kind === 'approval'
+          ? assessApprovalRisk({
+            title: active.payload.title,
+            details: active.payload.details,
+            requestKind: active.payload.requestKind,
+          })
+          : null
+        const isHighRisk = approvalRisk?.level === 'high'
+        const confirming = confirmingByKey[key]
+        const clearConfirm = (): void => {
+          setConfirmingByKey((current) => {
+            if (!current[key]) return current
+            const next = { ...current }
+            delete next[key]
+            return next
+          })
+        }
         return (
-          <section key={key} className="conversation-request" data-request-kind={active.payload.kind}>
+          <section
+            key={key}
+            className="conversation-request"
+            data-request-kind={active.payload.kind}
+            data-risk={isHighRisk ? 'high' : undefined}
+          >
             <div className="conversation-request-card">
               <div className="conversation-request-header">
                 <span className="conversation-request-eyebrow">
-                  <ShieldAlert size={14} className="conversation-request-approval-icon" aria-hidden="true" />
-                  <span>子会话等待处理</span>
+                  <ShieldAlert
+                    size={14}
+                    className={isHighRisk ? 'conversation-request-approval-icon is-high-risk' : 'conversation-request-approval-icon'}
+                    aria-hidden="true"
+                  />
+                  <span>{isHighRisk ? '子会话高危审批' : '子会话等待处理'}</span>
                   <span className="conversation-child-approval-badge">{childLabel}</span>
+                  {isHighRisk && approvalRisk?.categoryLabel && (
+                    <span className="conversation-request-risk-tag">{approvalRisk.categoryLabel}</span>
+                  )}
                 </span>
                 <div className="conversation-child-approval-meta">
                   {requests.length > 1 && <span className="tabular-nums">还有 {requests.length - 1} 项</span>}
@@ -176,51 +221,99 @@ export function ChildThreadApprovals({
               <p className="my-item-title conversation-request-approval-title">
                 {approvalPresentation ? approvalPresentation.headline : active.payload.title}
               </p>
+              {isHighRisk && approvalRisk?.summary && (
+                <div className="conversation-request-risk-banner" role="alert">
+                  <AlertTriangle size={14} className="conversation-request-risk-banner-icon" aria-hidden="true" />
+                  <div className="conversation-request-risk-banner-copy">
+                    <span>{approvalRisk.summary}</span>
+                    {approvalRisk.matchedSignals.length > 0 && (
+                      <span className="conversation-request-risk-signals">
+                        {approvalRisk.matchedSignals.map((signal) => (
+                          <code key={signal} className="conversation-request-risk-code">{signal}</code>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
               {approvalPresentation?.detailText && (
                 <pre className="conversation-request-detail my-scrollbar">{approvalPresentation.detailText}</pre>
               )}
-              <div className="conversation-request-actions">
-                {approvalGroups ? (
-                  <>
-                    <div className="conversation-request-actions-group">
-                      {approvalGroups.secondary.map((option) => (
-                        <Button
-                          key={option.decision}
-                          size="sm"
-                          variant={approvalButtonVariant(option.decision)}
-                          disabled={disabled || busy}
-                          onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
-                        >
-                          {option.label}
-                        </Button>
-                      ))}
-                    </div>
-                    <div className="conversation-request-actions-group">
-                      {approvalGroups.confirm.map((option) => (
-                        <Button
-                          key={option.decision}
-                          size="sm"
-                          variant={approvalButtonVariant(option.decision)}
-                          disabled={disabled || busy}
-                          onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
-                        >
-                          {option.label}
-                        </Button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  onOpenRelatedThread && (
+              {approvalGroups && isHighRisk && confirming ? (
+                <div className="conversation-request-high-risk-confirm" role="region" aria-label="确认放行子会话高危操作">
+                  <div className="conversation-request-high-risk-confirm-copy">
+                    <span className="conversation-request-high-risk-confirm-title">
+                      确认在子会话「{childLabel}」放行「{confirming.label}」？
+                    </span>
+                  </div>
+                  <div className="conversation-request-actions-group">
+                    <Button size="sm" variant="ghost" disabled={disabled || busy} onClick={clearConfirm}>
+                      取消
+                    </Button>
                     <Button
                       size="sm"
-                      variant="primary"
-                      onClick={() => onOpenRelatedThread(conversationThreadSurface(relation.childThreadId))}
+                      variant="danger"
+                      disabled={disabled || busy}
+                      onClick={() => {
+                        clearConfirm()
+                        void respondApproval(relation.childThreadId, active, confirming.decision)
+                      }}
                     >
-                      前往子会话回答
+                      <ShieldAlert size={13} aria-hidden="true" />
+                      <span>确认放行</span>
                     </Button>
-                  )
-                )}
-              </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="conversation-request-actions">
+                  {approvalGroups ? (
+                    <>
+                      <div className="conversation-request-actions-group">
+                        {approvalGroups.secondary.map((option) => (
+                          <Button
+                            key={option.decision}
+                            size="sm"
+                            variant={approvalButtonVariant(option.decision, isHighRisk)}
+                            disabled={disabled || busy}
+                            onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
+                          >
+                            {option.label}
+                          </Button>
+                        ))}
+                      </div>
+                      <div className="conversation-request-actions-group">
+                        {approvalGroups.confirm.map((option) => (
+                          <Button
+                            key={option.decision}
+                            size="sm"
+                            variant={approvalButtonVariant(option.decision, isHighRisk)}
+                            disabled={disabled || busy}
+                            onClick={() => {
+                              if (isHighRisk) {
+                                setConfirmingByKey((current) => ({ ...current, [key]: { decision: option.decision, label: option.label } }))
+                              } else {
+                                void respondApproval(relation.childThreadId, active, option.decision)
+                              }
+                            }}
+                          >
+                            {option.label}
+                          </Button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    onOpenRelatedThread && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => onOpenRelatedThread(conversationThreadSurface(relation.childThreadId))}
+                      >
+                        前往子会话回答
+                      </Button>
+                    )
+                  )}
+                </div>
+              )}
               {error && <p className="conversation-request-failure mt-2" role="status">{error}</p>}
             </div>
           </section>

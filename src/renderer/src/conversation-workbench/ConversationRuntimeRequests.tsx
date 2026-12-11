@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { ArrowRight, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
 import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
 import { Button } from '../my/ui'
+import { assessApprovalRisk } from './approval-risk'
 import type { ConversationApplyResult, ConversationThreadController } from './useConversationThread'
 
 function splitChoiceLabel(raw: string): { readonly text: string; readonly recommended: boolean } {
@@ -63,9 +64,12 @@ export function partitionApprovalOptions(options: readonly ApprovalOption[]): {
   return { secondary, confirm }
 }
 
-export function approvalButtonVariant(decision: ApprovalOption['decision']): 'primary' | 'soft' | 'outline' | 'ghost' {
-  if (decision === 'accept') return 'primary'
-  if (decision === 'acceptForSession' || decision === 'acceptAlways') return 'soft'
+export function approvalButtonVariant(
+  decision: ApprovalOption['decision'],
+  highRisk = false,
+): 'primary' | 'danger' | 'soft' | 'outline' | 'ghost' {
+  if (decision === 'accept') return highRisk ? 'danger' : 'primary'
+  if (decision === 'acceptForSession' || decision === 'acceptAlways') return highRisk ? 'outline' : 'soft'
   if (decision === 'decline') return 'outline'
   return 'ghost'
 }
@@ -139,11 +143,19 @@ function ScopedRuntimeRequests({
   const responseDisabled = disabled || (activeKey !== undefined &&
     (responding.has(activeKey) || failures.get(activeKey)?.uncertain === true))
   const isApproval = active?.payload.kind === 'approval'
+  const approvalRisk = active?.payload.kind === 'approval'
+    ? assessApprovalRisk({
+      title: active.payload.title,
+      details: active.payload.details,
+      requestKind: active.payload.requestKind,
+    })
+    : null
 
   return (
     <section
       className="conversation-request"
       data-request-kind={isApproval ? 'approval' : 'user-input'}
+      data-risk={approvalRisk?.level === 'high' ? 'high' : undefined}
       data-response-mode={active?.payload.kind === 'user-input' ? (active.payload.responseMode ?? 'live') : undefined}
       aria-labelledby={headingId}
     >
@@ -212,48 +224,148 @@ function ApprovalRequest({
   ) => Promise<void>
 }): JSX.Element {
   const payload = request.payload
+  const [confirmingOption, setConfirmingOption] = useState<ApprovalOption | null>(null)
+  const confirmRegionRef = useRef<HTMLDivElement | null>(null)
+  const reqIdentity = `${request.requestId}:${request.generation}`
+
+  useEffect(() => {
+    setConfirmingOption(null)
+  }, [reqIdentity])
+
+  useEffect(() => {
+    if (!confirmingOption) return
+    confirmRegionRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setConfirmingOption(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [confirmingOption])
+
   if (payload.kind !== 'approval') return <></>
   const { headline, detailText } = formatApprovalPresentation(payload.title, payload.details)
   const { secondary, confirm } = partitionApprovalOptions(payload.options)
+  const risk = assessApprovalRisk({
+    title: payload.title,
+    details: payload.details,
+    requestKind: payload.requestKind,
+  })
+  const isHighRisk = risk.level === 'high'
+  const expandsScope = confirmingOption?.decision === 'acceptForSession' || confirmingOption?.decision === 'acceptAlways'
+
   return (
-    <div className="conversation-request-card" role="group" aria-label={headline}>
+    <div
+      className="conversation-request-card"
+      role="group"
+      aria-label={isHighRisk ? `高危操作审批：${headline}` : headline}
+    >
       <div className="conversation-request-header">
         <span className="conversation-request-eyebrow">
-          <ShieldAlert size={14} className="conversation-request-approval-icon" aria-hidden="true" />
-          <span id={headingId}>等待批准</span>
+          <ShieldAlert
+            size={14}
+            className={isHighRisk ? 'conversation-request-approval-icon is-high-risk' : 'conversation-request-approval-icon'}
+            aria-hidden="true"
+          />
+          <span id={headingId}>{isHighRisk ? '高危操作 · 等待批准' : '等待批准'}</span>
+          {isHighRisk && risk.categoryLabel && (
+            <span className="conversation-request-risk-tag">{risk.categoryLabel}</span>
+          )}
         </span>
         {pendingCount > 1 && <span className="conversation-request-count">还有 {pendingCount - 1} 项待确认</span>}
       </div>
       <p className="my-item-title conversation-request-approval-title">{headline}</p>
+      {isHighRisk && risk.summary && (
+        <div className="conversation-request-risk-banner" role="alert">
+          <AlertTriangle size={14} className="conversation-request-risk-banner-icon" aria-hidden="true" />
+          <div className="conversation-request-risk-banner-copy">
+            <span>{risk.summary}</span>
+            {risk.matchedSignals.length > 0 && (
+              <span className="conversation-request-risk-signals">
+                {risk.matchedSignals.map((signal) => (
+                  <code key={signal} className="conversation-request-risk-code">{signal}</code>
+                ))}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {detailText && <pre className="conversation-request-detail my-scrollbar">{detailText}</pre>}
-      <div className="conversation-request-actions">
-        <div className="conversation-request-actions-group">
-          {secondary.map((option) => (
+      {isHighRisk && confirmingOption ? (
+        <div ref={confirmRegionRef} className="conversation-request-high-risk-confirm" role="region" aria-label="确认放行高危操作">
+          <div className="conversation-request-high-risk-confirm-copy">
+            <span className="conversation-request-high-risk-confirm-title">
+              确认执行「{confirmingOption.label}」？操作可能不可撤销。
+            </span>
+            {expandsScope && (
+              <span className="conversation-request-high-risk-confirm-hint">
+                此选项将扩大后续自动放行范围，高危命令建议优先仅允许本次。
+              </span>
+            )}
+          </div>
+          <div className="conversation-request-actions-group">
             <Button
-              key={option.decision}
               size="sm"
-              variant={approvalButtonVariant(option.decision)}
+              variant="ghost"
               disabled={disabled}
-              onClick={() => void onRespond(request, { decision: option.decision })}
+              onClick={() => setConfirmingOption(null)}
             >
-              {option.label}
+              取消
             </Button>
-          ))}
-        </div>
-        <div className="conversation-request-actions-group">
-          {confirm.map((option) => (
             <Button
-              key={option.decision}
               size="sm"
-              variant={approvalButtonVariant(option.decision)}
+              variant="danger"
               disabled={disabled}
-              onClick={() => void onRespond(request, { decision: option.decision })}
+              onClick={() => {
+                const chosen = confirmingOption
+                setConfirmingOption(null)
+                void onRespond(request, { decision: chosen.decision })
+              }}
             >
-              {option.label}
+              <ShieldAlert size={13} aria-hidden="true" />
+              <span>确认放行</span>
             </Button>
-          ))}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="conversation-request-actions">
+          <div className="conversation-request-actions-group">
+            {secondary.map((option) => (
+              <Button
+                key={option.decision}
+                size="sm"
+                variant={approvalButtonVariant(option.decision, isHighRisk)}
+                disabled={disabled}
+                onClick={() => void onRespond(request, { decision: option.decision })}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+          <div className="conversation-request-actions-group">
+            {confirm.map((option) => (
+              <Button
+                key={option.decision}
+                size="sm"
+                variant={approvalButtonVariant(option.decision, isHighRisk)}
+                disabled={disabled}
+                onClick={() => {
+                  if (isHighRisk) {
+                    setConfirmingOption(option)
+                  } else {
+                    void onRespond(request, { decision: option.decision })
+                  }
+                }}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
