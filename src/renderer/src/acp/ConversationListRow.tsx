@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, Loader2, Pin, PinOff } from 'lucide-react'
+import { Archive, ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Modal } from '../my/ui'
 import { useEscLayer } from '../utils/use-esc-layer'
@@ -17,6 +17,8 @@ export interface ConversationListRowProps {
   unread?: boolean
   tags?: readonly string[]
   busy?: boolean
+  awaitingApproval?: boolean
+  pendingApprovalCount?: number
   time?: number
   previewId?: string
   leading?: ReactNode
@@ -61,6 +63,8 @@ export function ConversationListRow({
   unread,
   tags,
   busy,
+  awaitingApproval,
+  pendingApprovalCount,
   time,
   previewId,
   leading,
@@ -94,8 +98,9 @@ export function ConversationListRow({
 
   return (
     <div
-      className={clsx('acp-recent-item', busy && 'is-busy', pinned && 'is-pinned')}
+      className={clsx('acp-recent-item', busy && 'is-busy', awaitingApproval && 'is-awaiting-approval', pinned && 'is-pinned')}
       data-selected={selected || undefined}
+      data-awaiting-approval={awaitingApproval || undefined}
       onKeyDown={handleKeyDown}
     >
       <button
@@ -119,20 +124,36 @@ export function ConversationListRow({
           {title}
         </span>
 
-        {/* 常态下的 Meta 区域：进行时动效、置顶图钉、相对时间 */}
+        {/* 常态下的 Meta 区域：待审批提醒、进行时动效、置顶图钉、相对时间 */}
         <span className="acp-recent-meta">
-          {busy && <ConversationActivityIndicator />}
+          {awaitingApproval ? (
+            <span
+              className="acp-recent-approval-badge"
+              aria-label={pendingApprovalCount && pendingApprovalCount > 1 ? `有 ${pendingApprovalCount} 项待审批` : '待审批'}
+            >
+              <ShieldAlert size={11} aria-hidden="true" />
+              <span>{pendingApprovalCount && pendingApprovalCount > 1 ? `待审批 ${pendingApprovalCount}` : '待审批'}</span>
+            </span>
+          ) : (
+            busy && <ConversationActivityIndicator />
+          )}
           {pinned && <Pin size={12} className="acp-recent-pin shrink-0" aria-label="已置顶" />}
           {tags && tags.slice(0, 2).map(tag => <span key={tag} className="acp-recent-tag-badge" title={tag}>{tag}</span>)}
           {badge && <span className="acp-recent-dir-badge" title={badge}>{badge}</span>}
-          {relativeTime && <time className="acp-recent-time">{relativeTime}</time>}
+          {!awaitingApproval && relativeTime && <time className="acp-recent-time">{relativeTime}</time>}
           {status}
         </span>
       </button>
 
       {/* 悬浮/聚焦/菜单打开时的一体化胶囊快捷工具栏 (对齐图二: 归档 -> 置顶 -> 更多) */}
       <div className="acp-recent-actions" onClick={(e) => e.stopPropagation()}>
-        {busy && <ConversationActivityIndicator className="acp-recent-actions-indicator" />}
+        {awaitingApproval ? (
+          <span className="acp-recent-approval-dot" title="当前会话等待审批" aria-hidden="true">
+            <ShieldAlert size={12} />
+          </span>
+        ) : (
+          busy && <ConversationActivityIndicator className="acp-recent-actions-indicator" />
+        )}
         {onToggleArchive && (
           <button
             type="button"

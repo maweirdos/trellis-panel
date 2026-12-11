@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type {
   ConversationRuntimeRequest,
   ConversationThreadCommand,
@@ -75,6 +75,38 @@ interface CachedProjection {
 }
 
 const projectionCache = new Map<string, CachedProjection>()
+const pendingRequestsByThread = new Map<string, number>()
+let pendingRequestsSnapshot: ReadonlyMap<string, number> = new Map()
+const pendingRequestListeners = new Set<() => void>()
+
+function countBlockingPendingRequests(projection: ConversationThreadProjection): number {
+  let count = 0
+  for (const request of projection.runtimeRequests) {
+    if (request.status !== 'pending') continue
+    if (request.payload.kind === 'user-input' && request.payload.responseMode === 'message') continue
+    count += 1
+  }
+  return count
+}
+
+function notifyPendingRequestListeners(): void {
+  pendingRequestsSnapshot = new Map(pendingRequestsByThread)
+  for (const listener of pendingRequestListeners) listener()
+}
+
+function subscribePendingRequests(listener: () => void): () => void {
+  pendingRequestListeners.add(listener)
+  return () => { pendingRequestListeners.delete(listener) }
+}
+
+/** 订阅最近访问与预取线程缓存中的挂起审批/阻塞请求计数（纯内存派生，零额外 IPC 轮询）。 */
+export function useCachedPendingApprovalThreads(): ReadonlyMap<string, number> {
+  return useSyncExternalStore(
+    subscribePendingRequests,
+    () => pendingRequestsSnapshot,
+    () => pendingRequestsSnapshot,
+  )
+}
 
 function cacheKey(scopeKey: string, root: string, threadId: string, task?: ConversationTaskLocator): string {
   return projectionCacheKey(scopeKey, root, threadId, task)
@@ -82,9 +114,13 @@ function cacheKey(scopeKey: string, root: string, threadId: string, task?: Conve
 
 function remember(key: string, projection: ConversationThreadProjection): void {
   const previousStorage = projectionCache.get(key)?.projection.cursor?.storageId
+  let clearedAnyPending = false
   if (previousStorage && projection.cursor && previousStorage !== projection.cursor.storageId) {
     for (const [cachedKey, entry] of projectionCache) {
-      if (entry.projection.cursor?.storageId === previousStorage) projectionCache.delete(cachedKey)
+      if (entry.projection.cursor?.storageId === previousStorage) {
+        projectionCache.delete(cachedKey)
+        if (pendingRequestsByThread.delete(entry.projection.thread.id)) clearedAnyPending = true
+      }
     }
   }
   projectionCache.delete(key)
@@ -93,6 +129,15 @@ function remember(key: string, projection: ConversationThreadProjection): void {
     const oldest = projectionCache.keys().next().value
     if (oldest === undefined) break
     projectionCache.delete(oldest)
+  }
+  const nextCount = countBlockingPendingRequests(projection)
+  const prevCount = pendingRequestsByThread.get(projection.thread.id) ?? 0
+  if (nextCount !== prevCount) {
+    if (nextCount > 0) pendingRequestsByThread.set(projection.thread.id, nextCount)
+    else pendingRequestsByThread.delete(projection.thread.id)
+    notifyPendingRequestListeners()
+  } else if (clearedAnyPending) {
+    notifyPendingRequestListeners()
   }
 }
 

@@ -1,6 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
-import { ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
 import type { CruxAgentAvatarId } from '../../../shared/crux'
 import {
   displayConversationThreadTitle,
@@ -19,7 +19,7 @@ import type { ConversationSidebarGroupMode, ConversationSidebarScopeFilter } fro
 
 const DEFAULT_GROUP_VISIBLE_LIMIT = 8
 
-export type ConversationSidebarStatusFilter = 'all' | 'unread' | 'running'
+export type ConversationSidebarStatusFilter = 'all' | 'unread' | 'running' | 'awaiting_approval'
 
 export function isThreadUnread(thread: {
   readonly archivedAt?: unknown
@@ -65,6 +65,8 @@ export interface ConversationSidebarListProps {
   readonly knownAgents: readonly ConversationKnownAgent[]
   readonly activeThreadId?: string
   readonly activeRunThreadId?: string
+  readonly runningThreadIds?: ReadonlySet<string>
+  readonly pendingApprovalCounts?: ReadonlyMap<string, number>
   readonly currentRoot: string
   readonly currentSource: 'work' | 'code'
   readonly groupMode: ConversationSidebarGroupMode
@@ -89,6 +91,8 @@ export function ConversationSidebarList({
   knownAgents,
   activeThreadId,
   activeRunThreadId,
+  runningThreadIds,
+  pendingApprovalCounts,
   currentRoot,
   currentSource,
   groupMode,
@@ -120,10 +124,14 @@ export function ConversationSidebarList({
     if (statusFilter === 'unread') {
       filtered = filtered.filter((item) => isThreadUnread(item.thread))
     } else if (statusFilter === 'running') {
-      filtered = filtered.filter((item) => item.thread.id === activeRunThreadId)
+      filtered = filtered.filter(
+        (item) => item.thread.id === activeRunThreadId || Boolean(runningThreadIds?.has(item.thread.id)),
+      )
+    } else if (statusFilter === 'awaiting_approval') {
+      filtered = filtered.filter((item) => (pendingApprovalCounts?.get(item.thread.id) ?? 0) > 0)
     }
     return filtered
-  }, [activeRunThreadId, currentRootNormalized, currentSource, items, scopeFilter, statusFilter])
+  }, [activeRunThreadId, currentRootNormalized, currentSource, items, pendingApprovalCounts, runningThreadIds, scopeFilter, statusFilter])
 
   const hasMultipleWorkdirs = useMemo(() => {
     const keys = new Set(scopedItems.map((item) => `${item.source}:${projectRootKey(item.cwd) ?? item.cwd}`))
@@ -196,6 +204,8 @@ export function ConversationSidebarList({
     ) : undefined
     const isUnread = isThreadUnread(item.thread)
     const userTags = visibleThreadTags(item.thread.tags)
+    const pendingCount = pendingApprovalCounts?.get(item.thread.id) ?? 0
+    const isBusy = item.thread.id === activeRunThreadId || Boolean(runningThreadIds?.has(item.thread.id))
     return (
       <ConversationListRow
         key={item.thread.id}
@@ -207,7 +217,9 @@ export function ConversationSidebarList({
         unread={isUnread}
         tags={userTags}
         time={updatedAtMs}
-        busy={item.thread.id === activeRunThreadId}
+        busy={isBusy}
+        awaitingApproval={pendingCount > 0}
+        pendingApprovalCount={pendingCount}
         leading={leading}
         badge={showDirBadge ? item.projectName : undefined}
         onSelect={() => onSelectItem(item)}
@@ -295,12 +307,21 @@ export function ConversationSidebarList({
   ) : null
 
   if (resolvedEntries.length === 0) {
+    const emptyText = statusFilter === 'awaiting_approval'
+      ? '暂无待审批对话'
+      : statusFilter === 'running'
+        ? '暂无运行中的对话'
+        : statusFilter === 'unread'
+          ? '暂无未读对话'
+          : scopeFilter === 'current'
+            ? '当前工作目录暂无对话'
+            : '暂无历史对话'
     return (
       <div className="flex flex-col gap-1 pb-3">
         {scopeBanner}
         <div className="conversation-sidebar-empty px-2.5 py-6 text-center">
           <p className="my-item-description">
-            {scopeFilter === 'current' ? '当前工作目录暂无对话' : '暂无历史对话'}
+            {emptyText}
           </p>
         </div>
       </div>
@@ -329,6 +350,10 @@ export function ConversationSidebarList({
           const isExpandedAll = Boolean(expandedLimits[group.key])
           const visibleEntries = isExpandedAll ? group.entries : group.entries.slice(0, DEFAULT_GROUP_VISIBLE_LIMIT)
           const hiddenCount = Math.max(0, group.entries.length - visibleEntries.length)
+          const groupPendingCount = group.entries.reduce(
+            (total, entry) => total + (pendingApprovalCounts?.get(entry.item.thread.id) ?? 0),
+            0,
+          )
           return (
             <section key={group.key} className="conversation-agent-group" aria-label={`${group.title}对话分组`}>
               <div className="conversation-agent-group-header">
@@ -352,6 +377,12 @@ export function ConversationSidebarList({
                   </span>
                   {group.spaceName && group.spaceName !== group.title && (
                     <span className="conversation-agent-group-space truncate">{group.spaceName}</span>
+                  )}
+                  {isCollapsed && groupPendingCount > 0 && (
+                    <span className="acp-recent-approval-badge" aria-label={`分组内有 ${groupPendingCount} 项待审批`}>
+                      <ShieldAlert size={10} aria-hidden="true" />
+                      <span>{groupPendingCount}</span>
+                    </span>
                   )}
                   <span className="conversation-group-count">{group.entries.length}</span>
                   <span className="conversation-agent-group-chevron" aria-hidden="true">
