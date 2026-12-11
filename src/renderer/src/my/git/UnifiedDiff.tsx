@@ -12,14 +12,35 @@ export interface DiffInlineComment {
   body: string
 }
 
+const BOILERPLATE_META_PREFIXES = [
+  'diff --git ',
+  'index ',
+  '--- ',
+  '+++ ',
+  'new file mode ',
+  'deleted file mode ',
+  'old mode ',
+  'new mode '
+]
+
+function isBoilerplateMeta(text: string): boolean {
+  return BOILERPLATE_META_PREFIXES.some((prefix) => text.startsWith(prefix))
+}
+
 export function UnifiedDiff({
   value,
   comments,
+  hideStatsBar = false,
+  hideGitHeader = true,
+  fillHeight = false,
   onSaveComment,
   onDeleteComment
 }: {
   value: TextDiff
   comments?: Readonly<Record<string, DiffInlineComment>>
+  hideStatsBar?: boolean
+  hideGitHeader?: boolean
+  fillHeight?: boolean
   onSaveComment?: (comment: DiffInlineComment) => void
   onDeleteComment?: (lineKey: string) => void
 }): JSX.Element {
@@ -28,7 +49,10 @@ export function UnifiedDiff({
   const commentable = Boolean(onSaveComment)
 
   const { rows, inlineSegments } = useMemo(() => {
-    const parsed = patchRows(value.diff)
+    const raw = patchRows(value.diff)
+    const parsed = hideGitHeader
+      ? raw.filter((row) => !(row.kind === 'meta' && isBoilerplateMeta(row.text)))
+      : raw
     const segments = computeInlineLineDiffs(
       parsed.map((row) => ({
         kind: row.kind === 'add' ? 'add' : row.kind === 'remove' ? 'remove' : 'other',
@@ -36,7 +60,7 @@ export function UnifiedDiff({
       }))
     )
     return { rows: parsed, inlineSegments: segments }
-  }, [value.diff])
+  }, [value.diff, hideGitHeader])
 
   const submitComment = (lineKey: string, lineLabel: string): void => {
     const body = draftText.trim()
@@ -46,17 +70,22 @@ export function UnifiedDiff({
   }
 
   return (
-    <div className="min-w-0">
-      <div className="mb-1.5 flex items-center gap-1.5 font-mono text-my-2xs tabular-nums">
-        {value.binary ? (
-          <span className="text-my-tertiary">二进制文件，不展示文本差异</span>
-        ) : (
-          <>
-            <span className="rounded-my-full bg-my-success-subtle px-1.5 py-0.5 text-my-success-text">+{value.added}</span>
-            <span className="rounded-my-full bg-my-danger-subtle px-1.5 py-0.5 text-my-danger-text">−{value.removed}</span>
-          </>
-        )}
-      </div>
+    <div className={fillHeight ? 'my-git-diff-wrap is-fill' : 'min-w-0'}>
+      {!hideStatsBar && (
+        <div className="mb-1.5 flex items-center gap-1.5 font-mono text-my-2xs tabular-nums">
+          {value.binary ? (
+            <span className="text-my-tertiary">二进制文件，不展示文本差异</span>
+          ) : (
+            <>
+              <span className="rounded-my-full bg-my-success-subtle px-1.5 py-0.5 text-my-success-text">+{value.added}</span>
+              <span className="rounded-my-full bg-my-danger-subtle px-1.5 py-0.5 text-my-danger-text">−{value.removed}</span>
+            </>
+          )}
+        </div>
+      )}
+      {hideStatsBar && value.binary && (
+        <p className="mb-2 text-my-xs text-my-tertiary">二进制文件，不展示文本差异</p>
+      )}
       {value.truncated && <p className="mb-2 text-my-xs text-my-warning-text" role="status">差异达到读取上限，以下内容不完整。</p>}
       {!value.binary && (rows.length > 0 ? (
         <div className="my-git-diff my-scrollbar" tabIndex={0} role="region" aria-label="文本差异，左侧为原行号，右侧为新行号">

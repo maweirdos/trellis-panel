@@ -318,7 +318,9 @@ export const ipcInvoke = {
     commit: 'gitWorkspace:commit',
     createBranch: 'gitWorkspace:createBranch',
     switchBranch: 'gitWorkspace:switchBranch',
-    push: 'gitWorkspace:push'
+    push: 'gitWorkspace:push',
+    fetch: 'gitWorkspace:fetch',
+    pull: 'gitWorkspace:pull'
   },
   appRuntime: {
     taskPlan: 'appRuntime:taskPlan', taskVerify: 'appRuntime:taskVerify', taskStart: 'appRuntime:taskStart',

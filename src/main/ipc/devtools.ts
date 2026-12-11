@@ -1,40 +1,88 @@
 /** C1–C3：本机开发工具 IPC——只读 Git、工程脚本发现、有归属的运行管理。 */
-import { isAbsolute, resolve } from 'path'
+import { app, type IpcMainInvokeEvent } from 'electron'
+import { existsSync, statSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'path'
 import { getProjectGeneration, getProjectRoot } from '../state'
+import { canonicalDirectory } from '../services/acp/metadata'
 import { gitReadonlyCommit, gitReadonlyCommitDiff, gitReadonlyFileDiff, gitReadonlyHistory, gitReadonlyStatus } from '../services/devtools-git'
 import { devRunGet, devRunList, devRunStart, devRunStop, devRunStopAll, listPackageScripts } from '../services/dev-run'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
+import { captureAppWindowDocument } from '../services/window-navigation'
+import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '../../shared/ipc-errors'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { handle } from './registry'
 import type { WindowDeps } from './deps'
 import { applicationConfirmation } from '../services/application-confirmation'
 
+function isTrustedMainFrame(deps: WindowDeps, event: IpcMainInvokeEvent): boolean {
+  const win = deps.getMain()
+  return Boolean(
+    win &&
+    !win.isDestroyed() &&
+    event.sender === win.webContents &&
+    event.senderFrame &&
+    event.senderFrame.parent === null &&
+    event.senderFrame === win.webContents.mainFrame &&
+    captureAppWindowDocument(win, event)
+  )
+}
+
+function resolveGitRoot(deps: WindowDeps, event: IpcMainInvokeEvent, requested?: unknown): string | IpcFail {
+  if (!isTrustedMainFrame(deps, event)) {
+    return ipcFail(IpcErrorCode.Denied, '仅允许主窗口读取本地 Git 仓库')
+  }
+  const candidate = typeof requested === 'string' ? requested.trim() : ''
+  if (candidate) {
+    if (!isAbsolute(candidate) || candidate.includes('\0')) {
+      return ipcFail(IpcErrorCode.InvalidArg, '需要绝对路径的 Git 仓库目录')
+    }
+    const resolved = resolve(candidate)
+    if (!existsSync(resolved)) {
+      return ipcFail(IpcErrorCode.NotFound, '所选仓库目录不存在或已被移动')
+    }
+    try {
+      if (!statSync(resolved).isDirectory()) {
+        return ipcFail(IpcErrorCode.InvalidArg, '所选路径不是有效目录')
+      }
+      const privateWorkspace = join(app.getPath('userData'), 'conversation-v2-workspace')
+      if (canonicalDirectory(resolved) === canonicalDirectory(privateWorkspace)) {
+        return ipcFail(IpcErrorCode.Denied, '内部对话工作目录不支持作为 Git 仓库读取')
+      }
+    } catch {
+      return ipcFail(IpcErrorCode.Io, '无法访问所选仓库目录')
+    }
+    return resolved
+  }
+  const fallback = getProjectRoot()
+  return fallback ?? noProject()
+}
+
 export function registerDevtoolsIpc(deps: WindowDeps): void {
-  handle(ipcInvoke.devtools.gitHistory, (_e, request: unknown) => {
-    const root = getProjectRoot()
-    return root ? gitReadonlyHistory(root, request) : noProject()
+  handle(ipcInvoke.devtools.gitHistory, (event, request: unknown) => {
+    const requested = request && typeof request === 'object' && 'expectedRoot' in request ? (request as { expectedRoot?: unknown }).expectedRoot : undefined
+    const root = resolveGitRoot(deps, event, requested)
+    return typeof root === 'string' ? gitReadonlyHistory(root, request) : root
   })
 
-  handle(ipcInvoke.devtools.gitCommit, (_e, request: unknown) => {
-    const root = getProjectRoot()
-    return root ? gitReadonlyCommit(root, request) : noProject()
+  handle(ipcInvoke.devtools.gitCommit, (event, request: unknown) => {
+    const requested = request && typeof request === 'object' && 'expectedRoot' in request ? (request as { expectedRoot?: unknown }).expectedRoot : undefined
+    const root = resolveGitRoot(deps, event, requested)
+    return typeof root === 'string' ? gitReadonlyCommit(root, request) : root
   })
 
-  handle(ipcInvoke.devtools.gitCommitDiff, (_e, request: unknown) => {
-    const root = getProjectRoot()
-    return root ? gitReadonlyCommitDiff(root, request) : noProject()
+  handle(ipcInvoke.devtools.gitCommitDiff, (event, request: unknown) => {
+    const requested = request && typeof request === 'object' && 'expectedRoot' in request ? (request as { expectedRoot?: unknown }).expectedRoot : undefined
+    const root = resolveGitRoot(deps, event, requested)
+    return typeof root === 'string' ? gitReadonlyCommitDiff(root, request) : root
   })
 
-  handle(ipcInvoke.devtools.gitStatus, () => {
-    const root = getProjectRoot()
-    if (!root) return noProject()
-    return gitReadonlyStatus(root)
+  handle(ipcInvoke.devtools.gitStatus, (event, targetRoot?: unknown) => {
+    const root = resolveGitRoot(deps, event, targetRoot)
+    return typeof root === 'string' ? gitReadonlyStatus(root) : root
   })
 
-  handle(ipcInvoke.devtools.gitFileDiff, (_e, relPath: string, staged: boolean) => {
-    const root = getProjectRoot()
-    if (!root) return noProject()
-    return gitReadonlyFileDiff(root, String(relPath ?? ''), staged === true)
+  handle(ipcInvoke.devtools.gitFileDiff, (event, relPath: string, staged: boolean, targetRoot?: unknown, untracked?: unknown) => {
+    const root = resolveGitRoot(deps, event, targetRoot)
+    return typeof root === 'string' ? gitReadonlyFileDiff(root, String(relPath ?? ''), staged === true, untracked === true) : root
   })
 
   handle(ipcInvoke.devtools.listScripts, (_e, dir: string) => {

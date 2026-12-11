@@ -35,6 +35,7 @@ const NewTaskModal = lazy(() => import('./pages/TaskDetailDrawer').then((m) => (
 const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then((m) => ({ default: m.WorkspaceCompanionShell })))
 const SpaceSetupWizard = lazy(() => import('./account/SpaceSetupWizard').then((m) => ({ default: m.SpaceSetupWizard })))
 const SpaceKnowledgeHub = lazy(() => import('../knowledge/SpaceKnowledgeHub').then((m) => ({ default: m.SpaceKnowledgeHub })))
+const SpaceGitPage = lazy(() => import('./git/SpaceGitPage').then((m) => ({ default: m.SpaceGitPage })))
 const ConnectionPanel = lazy(() => import('./ConnectionPanel').then((m) => ({ default: m.ConnectionPanel })))
 
 /** Both personal and team task surfaces follow the same collaboration source. */
@@ -113,7 +114,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   }
 
   const spaceAccess = space?.visibility === 'private' ? space.memberIds.includes(actorId ?? '') ? 'member' : 'metadata' : 'public'
-  const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat'].includes(module)
+  const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat', 'git'].includes(module)
   const separateReader = Boolean(
     openTaskId
     && !['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module)
@@ -179,6 +180,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
               {module === 'task-statuses' && <ConfigurationPage kind="statuses" />}
               {module === 'task-labels' && <ConfigurationPage kind="labels" />}
               {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
+              {module === 'git' && <SpaceGitPage host={host} />}
             </Suspense>
           </div>
           {!['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module) && separateTask && (

@@ -214,6 +214,7 @@
   --my-run-dock-max-height: 55dvh;
   --my-run-dock-occupied-height: 0px;
   --my-git-workspace-width: var(--my-inspector-width-wide);
+  --my-git-history-row-height: 36px;
   --my-floating-gutter: var(--my-space-6);
   --my-floating-header-height: var(--my-space-44);
   --my-floating-editor-min-height: var(--my-space-80);
@@ -302,6 +303,7 @@
   --my-header-control-height: 28px;
   --my-header-segment-height: 26px;
   --my-header-search-width: 208px;
+  --my-git-history-row-height: 32px;
 }
 .my-root[data-my-font-size='large'] {
   --my-font-step: 1px;
@@ -340,6 +342,7 @@
   --my-switch-width: 34px;
   --my-switch-height: 22px;
   --my-switch-thumb-size: 16px;
+  --my-git-history-row-height: 40px;
 }
 
 [data-my-font='system'] {
@@ -660,6 +663,20 @@
   --my-shadow-composer: 0 3px 7.5px #0000000a, 0 0 20px #0000000d;
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+  --my-git-lane-0: #5593f7;
+  --my-git-lane-0-halo: color-mix(in oklab, #5593f7 22%, transparent);
+  --my-git-lane-1: #f29a4b;
+  --my-git-lane-2: #ef6f73;
+  --my-git-lane-3: #4ac479;
+  --my-git-lane-4: #a58cf0;
+  --my-git-lane-5: #e682ba;
+  --my-git-collapsed-bg: color-mix(in oklab, #5593f7 18%, #222222);
+  --my-git-collapsed-border: color-mix(in oklab, #5593f7 32%, transparent);
+  --my-git-collapsed-text: #a8cbff;
+  --my-git-tag-bg: color-mix(in oklab, #5593f7 18%, transparent);
+  --my-git-tag-text: #8ec0ff;
+  --my-git-row-hover: color-mix(in oklab, #ffffff 5.5%, transparent);
+  --my-git-row-selected: color-mix(in oklab, #ffffff 8.5%, transparent);
 }
 
 :root[data-my-theme='midnight'],
@@ -971,6 +988,20 @@
   --my-shadow-composer: 0 0 0 0.5px rgba(0, 0, 0, 0.46), 0 8px 24px -8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.11);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+  --my-git-lane-0: #579eff;
+  --my-git-lane-0-halo: color-mix(in oklab, #579eff 22%, transparent);
+  --my-git-lane-1: #f59f45;
+  --my-git-lane-2: #f47075;
+  --my-git-lane-3: #38d66b;
+  --my-git-lane-4: #aa96f5;
+  --my-git-lane-5: #ec8ac2;
+  --my-git-collapsed-bg: color-mix(in oklab, #579eff 20%, #24272f);
+  --my-git-collapsed-border: color-mix(in oklab, #579eff 34%, transparent);
+  --my-git-collapsed-text: #b0d4ff;
+  --my-git-tag-bg: color-mix(in oklab, #579eff 19%, transparent);
+  --my-git-tag-text: #8cc3ff;
+  --my-git-row-hover: color-mix(in oklab, #eef2ff 6%, transparent);
+  --my-git-row-selected: color-mix(in oklab, #eef2ff 9%, transparent);
 }
 
 :root:not(.dark),
@@ -1281,4 +1312,18 @@
   --my-shadow-composer: 0 3px 7.5px #0000000a, 0 0 20px #0000000d;
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 0 0 0.5px color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  --my-git-lane-0: #2563eb;
+  --my-git-lane-0-halo: color-mix(in oklab, #2563eb 16%, transparent);
+  --my-git-lane-1: #d97706;
+  --my-git-lane-2: #e11d48;
+  --my-git-lane-3: #16a34a;
+  --my-git-lane-4: #7c3aed;
+  --my-git-lane-5: #db2777;
+  --my-git-collapsed-bg: color-mix(in oklab, #2563eb 12%, #ffffff);
+  --my-git-collapsed-border: color-mix(in oklab, #2563eb 28%, transparent);
+  --my-git-collapsed-text: #1d4ed8;
+  --my-git-tag-bg: color-mix(in oklab, #2563eb 11%, transparent);
+  --my-git-tag-text: #1d4ed8;
+  --my-git-row-hover: color-mix(in oklab, #141414 4.5%, transparent);
+  --my-git-row-selected: color-mix(in oklab, #141414 8%, transparent);
 }

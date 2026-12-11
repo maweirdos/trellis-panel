@@ -1,55 +1,183 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
+} from 'react'
 import { clsx } from 'clsx'
-import { Loader2, RefreshCw } from 'lucide-react'
-import { GIT_HISTORY_LIMIT, type GitHistoryResult, type GitCommitResult, type GitCommitDiffResult } from '@shared/git-readonly'
+import {
+  ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Copy, FileCode2,
+  GitCommitHorizontal, Loader2, Maximize2, Minimize2, RefreshCw, Search, X
+} from 'lucide-react'
+import {
+  GIT_HISTORY_LIMIT,
+  type GitCommitDiffResult,
+  type GitCommitResult,
+  type GitCommitStats,
+  type GitHistoryRef,
+  type GitHistoryResult,
+  type GitHistoryUncommitted
+} from '@shared/git-readonly'
 import { IpcErrorCode } from '@shared/ipc-errors'
 import { api } from '../../api'
 import { projectRootKey } from '../navigation'
-import { Button } from '../ui'
+import { useEscLayer } from '../../utils/use-esc-layer'
+import { Button, Tooltip } from '../ui'
+import { BranchActionsDropdown, type GitQuickActionHandlers } from './BranchActionsDropdown'
+import type { BranchTreeSection } from './BranchTree'
+import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
+import {
+  fetchHistoryDedup,
+  getCachedCommitDetail,
+  getCachedCommitDiff,
+  getCachedHistory,
+  setCachedCommitDetail,
+  setCachedCommitDiff,
+  setCachedHistory
+} from './git-cache'
+import { GraphLegendPopover } from './GraphLegendPopover'
+import { formatReadableRelativeTime, type CommitGraph } from './graph'
 import { HistoryGraph } from './HistoryGraph'
 import { UnifiedDiff } from './UnifiedDiff'
-import { codeLabel } from './WorkspaceView'
+import { codeLabel, splitPathDisplay, statusTone } from './WorkspaceView'
 
 type HistoryPage = Extract<GitHistoryResult, { ok: true }>
 type CommitDetail = Extract<GitCommitResult, { ok: true }>
 type CommitDiff = Extract<GitCommitDiffResult, { ok: true }>
 
+const ALL_REFS_VALUE = '__all__'
+const DEFAULT_DETAIL_WIDTH_PX = 520
+const MIN_DETAIL_WIDTH_PX = 340
+const MIN_LIST_WIDTH_PX = 320
+let savedDetailWidthPx = DEFAULT_DETAIL_WIDTH_PX
+
+function cacheKeyForRef(ref: string | null): string {
+  return ref ?? ALL_REFS_VALUE
+}
+
 function matchesRoot(root: string, received: string): boolean {
   return projectRootKey(root) === projectRootKey(received)
 }
 
+function extractMatchingTaskIds(text: string, knownTaskIds?: ReadonlySet<string>): string[] {
+  if (!knownTaskIds || knownTaskIds.size === 0 || !text) return []
+  const matches = text.match(/\b[A-Z][A-Z0-9]{1,12}-\d+\b/g)
+  if (!matches) return []
+  const seen = new Set<string>()
+  const found: string[] = []
+  for (const token of matches) {
+    if (seen.has(token) || !knownTaskIds.has(token)) continue
+    seen.add(token)
+    found.push(token)
+  }
+  return found
+}
+
 function CommitFileDiff({ root, hash, path }: { root: string; hash: string; path: string }): JSX.Element {
-  const [diff, setDiff] = useState<CommitDiff | null>(null)
+  const [diff, setDiff] = useState<CommitDiff | null>(() => getCachedCommitDiff(root, hash, path))
   const [error, setError] = useState<string | null>(null)
+
   useEffect(() => {
+    const cached = getCachedCommitDiff(root, hash, path)
+    if (cached) {
+      setDiff(cached)
+      setError(null)
+      return
+    }
     let isCurrent = true
+    setDiff(null)
+    setError(null)
     void (async (): Promise<void> => {
       try {
         const result = await api.devtoolsGitCommitDiff({ expectedRoot: root, hash, path })
         if (!isCurrent) return
         if (result.ok === false) setError(result.error)
         else if (!matchesRoot(root, result.root) || result.path !== path) setError('差异响应与当前项目或文件不匹配，请刷新历史。')
-        else setDiff(result)
+        else {
+          setCachedCommitDiff(root, hash, path, result)
+          setDiff(result)
+        }
       } catch (cause) {
         if (isCurrent) setError(cause instanceof Error ? cause.message : '差异读取失败')
       }
     })()
     return () => { isCurrent = false }
   }, [root, hash, path])
-  return <div className="min-w-0" aria-label={`提交文件差异 ${path}`}>
-    <h4 className="mb-2 break-all font-mono text-my-xs text-my-secondary">{path}</h4>
-    {!diff && !error && <p className="my-item-description" role="status">差异生成中…</p>}
-    {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
-    {diff && <UnifiedDiff value={diff} />}
-  </div>
+
+  return (
+    <div className="my-git-detail-diff-area" aria-label={`提交文件差异 ${path}`}>
+      <div className="my-git-detail-diff-bar">
+        <FileCode2 size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+        <h4 className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-secondary" title={path}>{path}</h4>
+        {diff && !diff.binary && (diff.added > 0 || diff.removed > 0) && (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-my-2xs tabular-nums">
+            {diff.added > 0 && (
+              <span className="rounded-my-full bg-my-success-subtle px-1.5 py-0.5 text-my-success-text">+{diff.added}</span>
+            )}
+            {diff.removed > 0 && (
+              <span className="rounded-my-full bg-my-danger-subtle px-1.5 py-0.5 text-my-danger-text">−{diff.removed}</span>
+            )}
+          </span>
+        )}
+      </div>
+      {!diff && !error && (
+        <div className="flex items-center gap-2 py-4 text-my-xs text-my-tertiary" role="status">
+          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+          <span>差异生成中…</span>
+        </div>
+      )}
+      {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
+      {diff && <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />}
+    </div>
+  )
 }
 
-function CommitDetails({ root, hash }: { root: string; hash: string }): JSX.Element {
-  const [detail, setDetail] = useState<CommitDetail | null>(null)
-  const [path, setPath] = useState<string | null>(null)
+function CommitDetails({
+  root,
+  hash,
+  expanded = false,
+  onToggleExpand,
+  onBack,
+  onCloseDetail,
+  onStatsResolved,
+  knownTaskIds,
+  onOpenTask
+}: {
+  root: string
+  hash: string
+  expanded?: boolean
+  onToggleExpand?: () => void
+  onBack?: () => void
+  onCloseDetail?: () => void
+  onStatsResolved?: (hash: string, stats: GitCommitStats) => void
+  knownTaskIds?: ReadonlySet<string>
+  onOpenTask?: (taskId: string) => void
+}): JSX.Element {
+  const initialCached = getCachedCommitDetail(root, hash)
+  const [detail, setDetail] = useState<CommitDetail | null>(initialCached)
+  const [path, setPath] = useState<string | null>(() => initialCached?.files[0]?.path ?? null)
   const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [bodyExpanded, setBodyExpanded] = useState(false)
+
   useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  useEffect(() => {
+    setBodyExpanded(false)
+    const cached = getCachedCommitDetail(root, hash)
+    if (cached) {
+      setDetail(cached)
+      setPath(cached.files[0]?.path ?? null)
+      setError(null)
+      if (cached.commit.stats) onStatsResolved?.(hash, cached.commit.stats)
+      return
+    }
     let isCurrent = true
+    setDetail(null)
+    setPath(null)
+    setError(null)
     void (async (): Promise<void> => {
       try {
         const result = await api.devtoolsGitCommit({ expectedRoot: root, hash })
@@ -57,117 +185,1010 @@ function CommitDetails({ root, hash }: { root: string; hash: string }): JSX.Elem
         if (result.ok === false) setError(result.error)
         else if (!matchesRoot(root, result.root) || result.commit.hash !== hash) setError('提交响应与当前项目或选择不匹配，请刷新历史。')
         else {
+          setCachedCommitDetail(root, hash, result)
           setDetail(result)
           setPath(result.files[0]?.path ?? null)
+          if (result.commit.stats) onStatsResolved?.(hash, result.commit.stats)
         }
       } catch (cause) {
         if (isCurrent) setError(cause instanceof Error ? cause.message : '提交读取失败')
       }
     })()
     return () => { isCurrent = false }
-  }, [root, hash])
-  return <div className="my-git-details" aria-label="提交详情">
-    {!detail && !error && <p className="my-item-description" role="status">读取提交文件…</p>}
-    {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
-    {detail && <>
-      <h3 className="break-words text-my-sm font-medium text-my-primary">{detail.commit.subject || '（无提交说明）'}</h3>
-      <p className="mt-1 break-all font-mono text-my-xs text-my-secondary">{detail.commit.hash}</p>
-      <p className="mt-1 text-my-xs text-my-tertiary">{detail.commit.author} · {new Date(detail.commit.timestamp).toLocaleString()}</p>
-      <p className="my-2 break-words text-my-xs text-my-tertiary">
-        {detail.parent === null ? '根提交 · 与空树比较' : detail.commit.parents.length > 1 ? `合并提交 · 仅与第一父提交 ${detail.parent.slice(0, 8)} 比较` : `与父提交 ${detail.parent.slice(0, 8)} 比较`}
-      </p>
-      {detail.filesTruncated && <p className="my-git-notice text-my-warning-text" role="status">文件列表达到读取上限，仅显示部分改动文件。</p>}
-      {detail.files.length === 0 ? <p className="my-item-description">此比较下无文件改动。</p> : <div className="my-git-detail-panes">
-        <div className="min-w-0">
-          <h4 className="mb-1 text-my-xs text-my-tertiary">改动文件（{detail.files.length}{detail.filesTruncated ? '+' : ''}）</h4>
-          <ul className="my-git-commit-files my-scrollbar">
-            {detail.files.map((file) => <li key={file.path}>
-              <button type="button" className={clsx('my-git-file', file.path === path && 'my-git-selected')} aria-pressed={file.path === path} onClick={() => setPath(file.path)}
-                title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}>
-                <span className="shrink-0 text-my-xs text-my-tertiary">{codeLabel(file.status)}</span>
-                <span className="min-w-0 flex-1 truncate text-left font-mono text-my-xs text-my-secondary">{file.oldPath ? `${file.oldPath} → ` : ''}{file.path}</span>
-              </button>
-            </li>)}
-          </ul>
+  }, [root, hash, onStatsResolved])
+
+  const copyHash = (): void => {
+    void navigator.clipboard?.writeText(hash).then(() => setCopied(true)).catch(() => undefined)
+  }
+
+  const aiCoAuthor = detail ? primaryAiCoAuthor(detail.commit.coAuthors) : undefined
+  const matchedTaskIds = useMemo(
+    () => (detail ? extractMatchingTaskIds(`${detail.commit.subject} ${detail.commit.body ?? ''}`, knownTaskIds) : []),
+    [detail, knownTaskIds]
+  )
+  const bodyText = detail?.commit.body?.trim() ?? ''
+  const bodyIsLong = bodyText.length > 140 || bodyText.split('\n').length > 2
+
+  return (
+    <div className={clsx('my-git-details-pane', expanded && 'is-expanded')} aria-label="提交详情">
+      {onBack && (
+        <div className="my-git-detail-backbar">
+          <Button size="sm" variant="ghost" onClick={onBack}>
+            <ArrowLeft size={13} aria-hidden="true" />
+            返回提交历史
+          </Button>
+          <span className="ml-auto font-mono text-my-xs text-my-tertiary">{hash.slice(0, 7)}</span>
         </div>
-        {path && <CommitFileDiff key={path} root={root} hash={hash} path={path} />}
-      </div>}
-    </>}
-  </div>
+      )}
+
+      {!detail && !error && (
+        <div className="flex items-center gap-2 py-6 text-my-xs text-my-tertiary" role="status">
+          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+          <span>读取提交改动…</span>
+        </div>
+      )}
+      {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
+      {detail && (
+        <>
+          <header className="my-git-detail-header">
+            <div className="flex items-start gap-2">
+              <h3 className="min-w-0 flex-1 break-words text-my-sm font-medium text-my-primary">
+                {detail.commit.subject || '（无提交说明）'}
+              </h3>
+              <div className="flex shrink-0 items-center gap-1">
+                {onToggleExpand && (
+                  <Tooltip label={expanded ? '还原分栏视图（Esc）' : '宽屏看 Diff'}>
+                    <button
+                      type="button"
+                      className="my-icon-control shrink-0"
+                      aria-label={expanded ? '还原分栏视图' : '宽屏看 Diff'}
+                      aria-pressed={expanded}
+                      onClick={onToggleExpand}
+                    >
+                      {expanded ? <Minimize2 size={13} aria-hidden="true" /> : <Maximize2 size={13} aria-hidden="true" />}
+                    </button>
+                  </Tooltip>
+                )}
+                {onCloseDetail && (
+                  <Tooltip label="收起详情（Esc）">
+                    <button
+                      type="button"
+                      className="my-icon-control shrink-0"
+                      aria-label="收起提交详情"
+                      onClick={onCloseDetail}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            </div>
+
+            {bodyText && (
+              bodyIsLong ? (
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    className="my-git-body-toggle"
+                    aria-expanded={bodyExpanded}
+                    onClick={() => setBodyExpanded((v) => !v)}
+                  >
+                    {bodyExpanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+                    <span>{bodyExpanded ? '收起提交正文' : '展开提交正文'}</span>
+                  </button>
+                  {bodyExpanded && <pre className="my-git-commit-body my-scrollbar mt-1.5 max-h-36 overflow-y-auto">{bodyText}</pre>}
+                </div>
+              ) : (
+                <pre className="my-git-commit-body">{bodyText}</pre>
+              )
+            )}
+
+            <div className="my-git-detail-meta-strip">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <CommitAvatar
+                  name={detail.commit.author}
+                  email={detail.commit.authorEmail}
+                  coAuthors={detail.commit.coAuthors}
+                  size={18}
+                />
+                <span className="max-w-32 truncate text-my-xs text-my-primary">{detail.commit.author}</span>
+                {aiCoAuthor && (
+                  <span className="my-git-count-pill">与 {aiCoAuthor.aiLabel ?? aiCoAuthor.name}</span>
+                )}
+              </span>
+
+              <span className="text-my-xs text-my-tertiary tabular-nums" title={new Date(detail.commit.timestamp).toLocaleString()}>
+                {formatReadableRelativeTime(detail.commit.timestamp)}
+              </span>
+
+              <button
+                type="button"
+                className="my-git-hash-chip"
+                onClick={copyHash}
+                aria-label={copied ? '已复制提交哈希' : `复制完整哈希 ${detail.commit.hash}`}
+                title="点击复制完整提交哈希"
+              >
+                <GitCommitHorizontal size={12} aria-hidden="true" />
+                <span className="font-mono">{detail.commit.hash.slice(0, 8)}</span>
+                {copied ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} className="text-my-icon-tertiary" />}
+              </button>
+
+              {detail.parent !== null && (
+                <span className="text-my-2xs text-my-tertiary font-mono" title={detail.commit.parents.length > 1 ? `合并提交，对比第一父提交 ${detail.parent}` : `对比父提交 ${detail.parent}`}>
+                  ← {detail.parent.slice(0, 7)}
+                </span>
+              )}
+
+              {matchedTaskIds.length > 0 && onOpenTask && matchedTaskIds.map((taskId) => (
+                <button
+                  key={taskId}
+                  type="button"
+                  className="my-git-task-link-chip"
+                  onClick={() => onOpenTask(taskId)}
+                  title={`打开关联任务 ${taskId}`}
+                >
+                  <span className="font-mono">{taskId}</span>
+                  <ArrowUpRight size={11} aria-hidden="true" />
+                </button>
+              ))}
+
+              {detail.commit.stats && (
+                <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-my-xs tabular-nums">
+                  <span className="text-my-tertiary">{detail.commit.stats.files} 文件</span>
+                  <span className="text-my-success-text">+{detail.commit.stats.additions}</span>
+                  <span className="text-my-danger-text">−{detail.commit.stats.deletions}</span>
+                </span>
+              )}
+            </div>
+          </header>
+
+          {detail.filesTruncated && (
+            <p className="my-git-notice shrink-0 text-my-warning-text" role="status">
+              文件列表达到读取上限，仅显示部分改动文件。
+            </p>
+          )}
+
+          {detail.files.length === 0 ? (
+            <p className="my-item-description py-4">此比较下无文件改动。</p>
+          ) : (
+            <div className={clsx('my-git-detail-content', expanded && 'is-expanded')}>
+              <div className="my-git-detail-files-box">
+                <div className="my-git-detail-files-head">
+                  <h4 className="text-my-2xs font-medium text-my-tertiary">
+                    改动文件（{detail.files.length}{detail.filesTruncated ? '+' : ''}）
+                  </h4>
+                </div>
+                <ul className="my-git-commit-files my-scrollbar">
+                  {detail.files.map((file) => {
+                    const { name, dir } = splitPathDisplay(file.path)
+                    const tone = statusTone(file.status)
+                    const statusChar = file.status.charAt(0) || 'M'
+                    return (
+                      <li key={file.path}>
+                        <button
+                          type="button"
+                          className={clsx('my-git-file', file.path === path && 'my-git-selected')}
+                          aria-pressed={file.path === path}
+                          onClick={() => setPath(file.path)}
+                          title={file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+                        >
+                          <span className="my-git-ws-status-dot" data-tone={tone} title={codeLabel(file.status)}>
+                            {statusChar}
+                          </span>
+                          {expanded ? (
+                            <span className="min-w-0 flex-1 overflow-hidden">
+                              <span className="block truncate text-my-xs text-my-primary">{name}</span>
+                              {dir && (
+                                <span className="block truncate font-mono text-my-2xs text-my-tertiary">{dir}</span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+                              <span className="shrink-0 truncate text-my-xs text-my-primary">{name}</span>
+                              {dir && (
+                                <span className="min-w-0 truncate font-mono text-my-2xs text-my-tertiary">
+                                  {dir}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {file.binary ? (
+                            <span className="shrink-0 text-my-2xs text-my-tertiary">二进制</span>
+                          ) : (file.additions !== undefined || file.deletions !== undefined) ? (
+                            <span className="flex shrink-0 items-center gap-1 font-mono text-my-2xs tabular-nums">
+                              {Boolean(file.additions) && <span className="text-my-success-text">+{file.additions}</span>}
+                              {Boolean(file.deletions) && <span className="text-my-danger-text">−{file.deletions}</span>}
+                            </span>
+                          ) : null}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+              {path && <CommitFileDiff key={`${hash}:${path}`} root={root} hash={hash} path={path} />}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
 }
 
-export function HistoryView({ root }: { root: string }): JSX.Element {
-  const [history, setHistory] = useState<HistoryPage | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
-  const [refreshGeneration, setRefreshGeneration] = useState(0)
-  const requestGeneration = useRef(0)
+function RefFilterDropdown({
+  refs,
+  activeBranch,
+  selectedRef,
+  disabled,
+  quickActions,
+  onSelect
+}: {
+  refs: readonly GitHistoryRef[]
+  activeBranch: string | null
+  selectedRef: string | null
+  disabled: boolean
+  quickActions?: GitQuickActionHandlers
+  onSelect: (refFullName: string | null) => void
+}): JSX.Element {
+  const sections = useMemo<BranchTreeSection[]>(() => {
+    const locals = refs.filter((r) => r.kind === 'branch')
+    const remotes = refs.filter((r) => r.kind === 'remote')
+    const tags = refs.filter((r) => r.kind === 'tag')
 
-  const readPage = useCallback(async (previous: HistoryPage | null = null): Promise<void> => {
-    const request = ++requestGeneration.current
-    setIsLoading(true)
-    setError(null)
-    try {
-      const result = await api.devtoolsGitHistory({ expectedRoot: root, ...(previous ? { offset: previous.nextOffset, revision: previous.revision } : {}) })
-      if (requestGeneration.current !== request) return
-      if (result.ok === false) {
-        if (result.code === IpcErrorCode.Conflict) {
+    return [
+      {
+        id: 'local',
+        label: '本地',
+        defaultOpen: true,
+        items: locals.map((r) => ({
+          id: r.fullName,
+          path: r.name,
+          kind: 'branch',
+          current: r.name === activeBranch,
+          upstream: r.upstream,
+          ahead: r.ahead,
+          behind: r.behind,
+          trailing: r.name === activeBranch ? '当前' : undefined,
+          title: r.upstream ? `${r.name} → ${r.upstream}` : r.name,
+          secondaryAction:
+            r.name !== activeBranch && quickActions?.onSwitchBranch
+              ? {
+                  label: '签出',
+                  title: `切换本地工作分支到 ${r.name}`,
+                  onClick: () => quickActions.onSwitchBranch?.(r.name)
+                }
+              : undefined
+        }))
+      },
+      {
+        id: 'remote',
+        label: '远程',
+        defaultOpen: true,
+        autoExpandSingleRootFolder: true,
+        items: remotes.map((r) => ({
+          id: r.fullName,
+          path: r.name,
+          kind: 'remote',
+          title: r.name
+        }))
+      },
+      {
+        id: 'tags',
+        label: '标签',
+        defaultOpen: false,
+        items: tags.map((r) => ({
+          id: r.fullName,
+          path: r.name,
+          kind: 'tag',
+          title: r.name
+        }))
+      }
+    ]
+  }, [refs, activeBranch, quickActions])
+
+  const activeRefMeta = useMemo(() => {
+    if (!selectedRef) return null
+    if (selectedRef === 'HEAD') return refs.find((r) => r.kind === 'branch' && r.name === activeBranch) ?? null
+    return refs.find((r) => r.fullName === selectedRef) ?? null
+  }, [refs, selectedRef, activeBranch])
+
+  const currentLabel = useMemo(() => {
+    if (!selectedRef) return '全部分支'
+    if (selectedRef === 'HEAD') return activeBranch ?? '分离 HEAD'
+    return activeRefMeta?.name ?? selectedRef.replace(/^refs\/(?:heads|remotes|tags)\//, '')
+  }, [selectedRef, activeBranch, activeRefMeta])
+
+  return (
+    <BranchActionsDropdown
+      currentLabel={currentLabel}
+      ariaLabel={`分支与快捷操作：${currentLabel}`}
+      triggerTitle={`当前查看：${currentLabel}（点击执行快捷操作或按目录树筛选/签出分支）`}
+      ahead={activeRefMeta?.ahead}
+      behind={activeRefMeta?.behind}
+      disabled={disabled}
+      sections={sections}
+      selectedId={selectedRef}
+      allowAllBranches
+      allBranchesSelected={selectedRef === null}
+      onSelectAllBranches={() => onSelect(null)}
+      onSelectItem={(fullName) => onSelect(fullName)}
+      quickActions={quickActions}
+      showCommitAction
+    />
+  )
+}
+
+export interface HistorySummarySnapshot {
+  totalCount: number | null
+  uncommittedFiles: number | null
+  branch: string | null
+}
+
+export interface HistoryViewProps {
+  root: string
+  mode?: 'page' | 'modal'
+  frameless?: boolean
+  headerLeading?: ReactNode
+  subHeader?: ReactNode
+  refreshSignal?: number
+  knownTaskIds?: ReadonlySet<string>
+  quickActions?: GitQuickActionHandlers
+  /** Skip expensive working-tree `git status` during initial History load; parent hydrates via `externalUncommitted`. */
+  deferUncommitted?: boolean
+  /** Live uncommitted summary hydrated by parent workspace prefetch (`undefined` = fall back to history's own/cached value). */
+  externalUncommitted?: GitHistoryUncommitted | null
+  onOpenTask?: (taskId: string) => void
+  onSummaryChange?: (summary: HistorySummarySnapshot) => void
+  onInitialSettled?: (info: { ok: boolean; notFound?: boolean; uncommittedFiles: number }) => void
+  onAfterRefresh?: () => void
+  onClose?: () => void
+  onOpenWorkspace?: () => void
+}
+
+export function HistoryView({
+  root,
+  mode = 'page',
+  frameless = false,
+  headerLeading,
+  subHeader,
+  refreshSignal = 0,
+  knownTaskIds,
+  quickActions,
+  deferUncommitted = false,
+  externalUncommitted,
+  onOpenTask,
+  onSummaryChange,
+  onInitialSettled,
+  onAfterRefresh,
+  onClose,
+  onOpenWorkspace
+}: HistoryViewProps): JSX.Element {
+  const [history, setHistory] = useState<HistoryPage | null>(() => getCachedHistory(root, 'HEAD'))
+  const [selectedRef, setSelectedRef] = useState<string | null | typeof ALL_REFS_VALUE>('HEAD')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [detailExpanded, setDetailExpanded] = useState(false)
+  const [detailWidthPx, setDetailWidthPx] = useState(savedDetailWidthPx)
+  const [searchInput, setSearchInput] = useState('')
+  const [remoteSearch, setRemoteSearch] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(() => !getCachedHistory(root, 'HEAD'))
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
+  const [refreshGeneration, setRefreshGeneration] = useState(0)
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
+  const [collapsibleIds, setCollapsibleIds] = useState<{ linear: string[]; branch: string[] }>({ linear: [], branch: [] })
+  const [resolvedStats, setResolvedStats] = useState<Map<string, GitCommitStats>>(() => new Map())
+
+  const requestGeneration = useRef(0)
+  const fetchingStatsRef = useRef<Set<string>>(new Set())
+  const summaryCallbackRef = useRef(onSummaryChange)
+  summaryCallbackRef.current = onSummaryChange
+  const initialSettledRef = useRef(onInitialSettled)
+  initialSettledRef.current = onInitialSettled
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null)
+
+  const handleStatsResolved = useCallback((hash: string, stats: GitCommitStats): void => {
+    setResolvedStats((prev) => {
+      if (prev.get(hash)) return prev
+      const next = new Map(prev)
+      next.set(hash, stats)
+      return next
+    })
+  }, [])
+
+  const ensureCommitStats = useCallback(
+    (hash: string): void => {
+      const cached = getCachedCommitDetail(root, hash)
+      if (cached?.commit.stats) {
+        handleStatsResolved(hash, cached.commit.stats)
+        return
+      }
+      if (fetchingStatsRef.current.has(hash)) return
+      fetchingStatsRef.current.add(hash)
+      const gen = requestGeneration.current
+      void api
+        .devtoolsGitCommit({ expectedRoot: root, hash })
+        .then((result) => {
+          if (requestGeneration.current !== gen) return
+          if (result.ok && matchesRoot(root, result.root)) {
+            setCachedCommitDetail(root, hash, result)
+            if (result.commit.stats) handleStatsResolved(hash, result.commit.stats)
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          fetchingStatsRef.current.delete(hash)
+        })
+    },
+    [root, handleStatsResolved]
+  )
+
+  const readPage = useCallback(
+    async (
+      previous: HistoryPage | null = null,
+      refOverride?: string | null,
+      queryOverride?: string,
+      options?: { force?: boolean; notifyInitial?: boolean }
+    ): Promise<void> => {
+      const request = ++requestGeneration.current
+      const targetRef =
+        refOverride !== undefined
+          ? refOverride
+          : previous
+            ? previous.selectedRef
+            : selectedRef === ALL_REFS_VALUE
+              ? null
+              : selectedRef
+      const activeQuery = (queryOverride !== undefined ? queryOverride : remoteSearch).trim()
+      const cacheKey = cacheKeyForRef(targetRef)
+      const cachedSnapshot = !previous && !activeQuery ? getCachedHistory(root, cacheKey) : null
+
+      if (cachedSnapshot) {
+        setHistory(cachedSnapshot)
+        summaryCallbackRef.current?.({
+          totalCount: cachedSnapshot.totalCount,
+          uncommittedFiles: cachedSnapshot.uncommitted?.files ?? 0,
+          branch: cachedSnapshot.branch
+        })
+      }
+
+      if (previous) setIsLoadingMore(true)
+      else setIsLoading(true)
+      setError(null)
+      try {
+        const invokeHistory = () =>
+          api.devtoolsGitHistory({
+            expectedRoot: root,
+            ...(targetRef ? { ref: targetRef } : {}),
+            ...(activeQuery ? { query: activeQuery } : {}),
+            ...(previous ? { offset: previous.nextOffset, revision: previous.revision } : {}),
+            ...(deferUncommitted && !previous ? { skipUncommitted: true } : {})
+          })
+        const result =
+          !previous && !activeQuery
+            ? await fetchHistoryDedup(root, cacheKey, invokeHistory, { force: options?.force })
+            : await invokeHistory()
+        if (requestGeneration.current !== request) return
+        if (result.ok === false) {
+          if (result.code === IpcErrorCode.Conflict) {
+            setHistory(null)
+            setSelected(null)
+            setError(`${result.error} 请刷新历史后重新读取。`)
+          } else setError(result.error)
+          if (options?.notifyInitial) {
+            initialSettledRef.current?.({
+              ok: false,
+              notFound: result.code === IpcErrorCode.NotFound,
+              uncommittedFiles: 0
+            })
+          }
+          return
+        }
+        if (!matchesRoot(root, result.root) || (previous && result.revision !== previous.revision)) {
           setHistory(null)
           setSelected(null)
-          setError(`${result.error} 请刷新历史后重新读取。`)
-        } else setError(result.error)
-        return
+          setError('项目或历史已变化，已清除旧分页；请刷新历史。')
+          if (options?.notifyInitial) initialSettledRef.current?.({ ok: false, uncommittedFiles: 0 })
+          return
+        }
+        const commits = [...(previous?.commits ?? []), ...result.commits].slice(0, GIT_HISTORY_LIMIT)
+        const hashes = new Set<string>()
+        if (
+          commits.some((commit) => {
+            const duplicate = hashes.has(commit.hash)
+            hashes.add(commit.hash)
+            return duplicate
+          })
+        ) {
+          setHistory(null)
+          setSelected(null)
+          setError('历史分页包含重复提交，请刷新历史。')
+          if (options?.notifyInitial) initialSettledRef.current?.({ ok: false, uncommittedFiles: 0 })
+          return
+        }
+        const mergedPage: HistoryPage = {
+          ...result,
+          uncommitted: previous
+            ? previous.uncommitted
+            : deferUncommitted && result.uncommitted === null
+              ? (cachedSnapshot?.uncommitted ?? null)
+              : result.uncommitted,
+          totalCount: previous ? previous.totalCount : result.totalCount,
+          commits,
+          hasMore: result.hasMore && commits.length < GIT_HISTORY_LIMIT,
+          limited: result.limited || (result.hasMore && commits.length >= GIT_HISTORY_LIMIT)
+        }
+        if (!activeQuery) {
+          setCachedHistory(root, cacheKey, mergedPage)
+        }
+        setHistory(mergedPage)
+        setSelected((current) => (current && hashes.has(current) ? current : null))
+        const unchangedFromCache = Boolean(
+          cachedSnapshot &&
+            cachedSnapshot.revision === mergedPage.revision &&
+            cachedSnapshot.branch === mergedPage.branch &&
+            cachedSnapshot.uncommitted?.files === mergedPage.uncommitted?.files &&
+            cachedSnapshot.commits.length === mergedPage.commits.length
+        )
+        if (!previous && !unchangedFromCache) {
+          setRefreshGeneration((generation) => generation + 1)
+          setCollapsedIds(new Set())
+        }
+        if (!activeQuery) {
+          summaryCallbackRef.current?.({
+            totalCount: mergedPage.totalCount,
+            uncommittedFiles: deferUncommitted ? (mergedPage.uncommitted?.files ?? null) : (mergedPage.uncommitted?.files ?? 0),
+            branch: mergedPage.branch
+          })
+        }
+        if (options?.notifyInitial) {
+          initialSettledRef.current?.({
+            ok: true,
+            uncommittedFiles: mergedPage.uncommitted?.files ?? 0
+          })
+        }
+      } catch (cause) {
+        if (requestGeneration.current === request) {
+          setError(cause instanceof Error ? cause.message : '历史读取失败')
+          if (options?.notifyInitial) initialSettledRef.current?.({ ok: false, uncommittedFiles: 0 })
+        }
+      } finally {
+        if (requestGeneration.current === request) {
+          setIsLoading(false)
+          setIsLoadingMore(false)
+        }
       }
-      if (!matchesRoot(root, result.root) || (previous && result.revision !== previous.revision)) {
-        setHistory(null)
-        setSelected(null)
-        setError('项目或历史已变化，已清除旧分页；请刷新历史。')
-        return
-      }
-      // Defense in depth: never render more than the shared total bound.
-      const commits = [...(previous?.commits ?? []), ...result.commits].slice(0, GIT_HISTORY_LIMIT)
-      const hashes = new Set<string>()
-      if (commits.some((commit) => { const duplicate = hashes.has(commit.hash); hashes.add(commit.hash); return duplicate })) {
-        setHistory(null)
-        setSelected(null)
-        setError('历史分页包含重复提交，请刷新历史。')
-        return
-      }
-      setHistory({ ...result, commits, hasMore: result.hasMore && commits.length < GIT_HISTORY_LIMIT,
-        limited: result.limited || (result.hasMore && commits.length >= GIT_HISTORY_LIMIT) })
-      setSelected((current) => current && hashes.has(current) ? current : commits[0]?.hash ?? null)
-      if (!previous) setRefreshGeneration((generation) => generation + 1)
-    } catch (cause) {
-      if (requestGeneration.current === request) setError(cause instanceof Error ? cause.message : '历史读取失败')
-    } finally {
-      if (requestGeneration.current === request) setIsLoading(false)
-    }
-  }, [root])
+    },
+    [root, selectedRef, remoteSearch, deferUncommitted]
+  )
 
   useEffect(() => {
-    void readPage()
+    fetchingStatsRef.current.clear()
+    setResolvedStats(new Map())
+    const cached = getCachedHistory(root, 'HEAD')
+    setHistory(cached)
+    setIsLoading(!cached)
+    setSelectedRef('HEAD')
+    setSelected(null)
+    setDetailExpanded(false)
+    setSearchInput('')
+    setRemoteSearch('')
+    void readPage(null, 'HEAD', '', { force: false, notifyInitial: true })
     return () => { ++requestGeneration.current }
-  }, [readPage])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root])
 
-  return <div aria-label="历史" aria-busy={isLoading}>
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <p className="text-my-xs text-my-tertiary">{history ? `已加载 ${history.commits.length} 条提交 · 虚线表示父提交尚未加载` : '本地提交历史与本地 refs'}；手动刷新</p>
-      <Button variant="ghost" size="sm" className="ml-auto" disabled={isLoading} onClick={() => void readPage()} aria-label="刷新历史">
-        {isLoading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}刷新
-      </Button>
+  // Silently reload when workspace commits/switches branches.
+  useEffect(() => {
+    if (refreshSignal <= 0) return
+    const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
+    void readPage(null, currentRef, remoteSearch, { force: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal])
+
+  const handleSelectRef = (refFullName: string | null): void => {
+    setSelectedRef(refFullName ?? ALL_REFS_VALUE)
+    setSelected(null)
+    setDetailExpanded(false)
+    void readPage(null, refFullName, remoteSearch)
+  }
+
+  const runRemoteSearch = useCallback(
+    (term: string): void => {
+      const normalized = term.trim()
+      setRemoteSearch(normalized)
+      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
+      void readPage(null, currentRef, normalized)
+    },
+    [readPage, selectedRef]
+  )
+
+  const clearSearch = useCallback((): void => {
+    setSearchInput('')
+    if (remoteSearch) {
+      setRemoteSearch('')
+      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
+      void readPage(null, currentRef, '')
+    }
+  }, [readPage, remoteSearch, selectedRef])
+
+  const handleSearchChange = (value: string): void => {
+    setSearchInput(value)
+    if (!value.trim() && remoteSearch) {
+      setRemoteSearch('')
+      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
+      void readPage(null, currentRef, '')
+    }
+  }
+
+  const handleSplitPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    dragStateRef.current = { startX: event.clientX, startWidth: detailWidthPx }
+  }
+
+  const handleSplitPointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const drag = dragStateRef.current
+    if (!drag) return
+    const containerWidth = bodyRef.current?.clientWidth ?? 1000
+    const maxWidth = Math.max(MIN_DETAIL_WIDTH_PX, containerWidth - MIN_LIST_WIDTH_PX)
+    const nextWidth = Math.round(Math.min(maxWidth, Math.max(MIN_DETAIL_WIDTH_PX, drag.startWidth + (drag.startX - event.clientX))))
+    savedDetailWidthPx = nextWidth
+    setDetailWidthPx(nextWidth)
+  }
+
+  const handleSplitPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (!dragStateRef.current) return
+    dragStateRef.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const resetSplitWidth = (): void => {
+    savedDetailWidthPx = DEFAULT_DETAIL_WIDTH_PX
+    setDetailWidthPx(DEFAULT_DETAIL_WIDTH_PX)
+  }
+
+  const handleToggleCollapse = useCallback((collapseId: string): void => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(collapseId)) next.delete(collapseId)
+      else next.add(collapseId)
+      return next
+    })
+  }, [])
+
+  const handleGraphReady = useCallback((graph: CommitGraph): void => {
+    setCollapsibleIds((prev) => {
+      if (
+        prev.linear.length === graph.collapsibleLinearRunIds.length &&
+        prev.branch.length === graph.collapsibleBranchIds.length &&
+        prev.linear.every((id, idx) => id === graph.collapsibleLinearRunIds[idx]) &&
+        prev.branch.every((id, idx) => id === graph.collapsibleBranchIds[idx])
+      ) {
+        return prev
+      }
+      return { linear: graph.collapsibleLinearRunIds, branch: graph.collapsibleBranchIds }
+    })
+  }, [])
+
+  const allCollapsibleIds = useMemo(
+    () => [...collapsibleIds.linear, ...collapsibleIds.branch],
+    [collapsibleIds]
+  )
+  const hasAnyCollapsed = collapsedIds.size > 0
+  const canCompact = allCollapsibleIds.length > 0
+
+  const toggleCompactAll = (): void => {
+    if (hasAnyCollapsed) {
+      setCollapsedIds(new Set())
+    } else {
+      setCollapsedIds(new Set(allCollapsibleIds))
+    }
+  }
+
+  const normalizedSearch = searchInput.trim().toLowerCase()
+  const isLocalFiltering = Boolean(normalizedSearch && !remoteSearch)
+  const visibleCommits = useMemo(() => {
+    if (!history) return []
+    if (!isLocalFiltering) return history.commits
+    return history.commits.filter(
+      (c) =>
+        c.subject.toLowerCase().includes(normalizedSearch) ||
+        c.author.toLowerCase().includes(normalizedSearch) ||
+        (c.authorEmail && c.authorEmail.toLowerCase().includes(normalizedSearch)) ||
+        c.hash.toLowerCase().startsWith(normalizedSearch)
+    )
+  }, [history, isLocalFiltering, normalizedSearch])
+
+  const countDisplay = history?.totalCount ?? history?.commits.length ?? null
+  const effectiveUncommitted = externalUncommitted !== undefined ? externalUncommitted : (history?.uncommitted ?? null)
+  const showUncommitted = Boolean(
+    !normalizedSearch &&
+      !remoteSearch &&
+      effectiveUncommitted &&
+      effectiveUncommitted.files > 0 &&
+      (history?.selectedRef === null ||
+        history?.selectedRef === 'HEAD' ||
+        (history?.branch !== null && history?.selectedRef === `refs/heads/${history?.branch}`))
+  )
+
+  const modalShowingDetail = mode === 'modal' && selected !== null
+  const pageDetailExpanded = mode === 'page' && selected !== null && detailExpanded
+  const showListPane = !modalShowingDetail && !pageDetailExpanded
+
+  useEscLayer(selected !== null, {
+    kind: 'modal',
+    id: `git-history-detail-${root}`,
+    onClose: () => {
+      if (detailExpanded) setDetailExpanded(false)
+      else setSelected(null)
+    }
+  })
+
+  return (
+    <div
+      className={clsx('my-git-history-root', mode === 'modal' ? 'is-modal' : 'is-page', frameless && 'is-frameless')}
+      aria-label="提交历史"
+      aria-busy={isLoading}
+    >
+      {/* Top header: single unified bar without nested card chrome */}
+      <header className="my-git-history-header">
+        {headerLeading ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2">{headerLeading}</div>
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-my-md font-medium text-my-primary">提交历史</h2>
+            {countDisplay !== null && (
+              <span className="my-git-count-badge tabular-nums" aria-label={`共 ${countDisplay} 条提交`}>
+                {countDisplay.toLocaleString()}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {history && !modalShowingDetail && (
+            <div className="my-git-search-box" role="search">
+              <Search size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+              <input
+                type="text"
+                className="my-git-search-input"
+                value={searchInput}
+                placeholder="搜索提交 / 作者 / 哈希…"
+                aria-label="搜索提交记录，按 Enter 搜索全部历史"
+                onChange={(e) => handleSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchInput.trim()) {
+                    e.preventDefault()
+                    runRemoteSearch(searchInput)
+                  } else if (e.key === 'Escape' && searchInput) {
+                    e.stopPropagation()
+                    clearSearch()
+                  }
+                }}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  className="my-git-search-clear"
+                  aria-label="清除搜索"
+                  onClick={clearSearch}
+                >
+                  <X size={11} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {history && (
+            <RefFilterDropdown
+              refs={history.refs}
+              activeBranch={history.branch}
+              selectedRef={history.selectedRef}
+              disabled={false}
+              quickActions={quickActions}
+              onSelect={handleSelectRef}
+            />
+          )}
+
+          {canCompact && showListPane && !normalizedSearch && !remoteSearch && (
+            <Tooltip label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}>
+              <button
+                type="button"
+                className="my-icon-control"
+                aria-label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}
+                aria-pressed={hasAnyCollapsed}
+                onClick={toggleCompactAll}
+              >
+                {hasAnyCollapsed ? <ChevronsUpDown size={14} aria-hidden="true" /> : <ChevronsDownUp size={14} aria-hidden="true" />}
+              </button>
+            </Tooltip>
+          )}
+
+          <GraphLegendPopover />
+
+          <Tooltip label="刷新历史与仓库状态">
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="刷新历史"
+              disabled={isLoading}
+              onClick={() => {
+                onAfterRefresh?.()
+                void readPage(null, history?.selectedRef ?? null, remoteSearch, { force: true })
+              }}
+            >
+              {isLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+            </button>
+          </Tooltip>
+
+          {mode === 'modal' && onClose && (
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="关闭提交历史"
+              onClick={onClose}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {subHeader}
+
+      {history && (isLocalFiltering || remoteSearch) && !modalShowingDetail && (
+        <div className="my-git-search-banner" role="status">
+          {remoteSearch ? (
+            <>
+              <span className="truncate text-my-xs text-my-secondary">
+                全库搜索「<strong className="font-medium text-my-primary">{remoteSearch}</strong>」 · 找到 {history.commits.length}{history.hasMore ? '+' : ''} 条提交
+              </span>
+              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
+                清除搜索
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-my-xs text-my-secondary">
+                已加载 {history.commits.length} 条中匹配 <strong className="font-medium text-my-primary tabular-nums">{visibleCommits.length}</strong> 条
+              </span>
+              {history.hasMore && (
+                <button
+                  type="button"
+                  className="my-git-search-banner-btn is-primary"
+                  onClick={() => runRemoteSearch(searchInput)}
+                >
+                  Enter 搜全库{history.totalCount ? `（${history.totalCount.toLocaleString()} 条）` : ''}
+                </button>
+              )}
+              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
+                清除
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {error && (
+        <div className="px-4 pt-2">
+          <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>
+        </div>
+      )}
+
+      {!history && isLoading && (
+        <div className="flex flex-1 items-center justify-center gap-2 py-12 text-my-xs text-my-tertiary" role="status">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+          <span>读取提交历史…</span>
+        </div>
+      )}
+
+      {history && visibleCommits.length === 0 && (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-12 text-center">
+          <GitCommitHorizontal size={22} className="text-my-icon-tertiary" aria-hidden="true" />
+          <p className="my-item-description">
+            {remoteSearch
+              ? `未找到包含「${remoteSearch}」的提交记录。`
+              : isLocalFiltering
+                ? `当前已加载的 ${history.commits.length} 条提交中未匹配「${searchInput.trim()}」。`
+                : '当前范围尚无提交记录。'}
+          </p>
+          {isLocalFiltering && history.hasMore && (
+            <Button size="sm" variant="soft" onClick={() => runRemoteSearch(searchInput)}>
+              在全部 {history.totalCount?.toLocaleString() ?? ''} 条历史中搜索
+            </Button>
+          )}
+          {(remoteSearch || isLocalFiltering) && (
+            <Button size="sm" variant="ghost" onClick={clearSearch}>
+              清除搜索
+            </Button>
+          )}
+        </div>
+      )}
+
+      {history && visibleCommits.length > 0 && (
+        <div
+          ref={bodyRef}
+          className={clsx(
+            'my-git-history-body',
+            mode === 'page' && selected && !detailExpanded && 'has-detail',
+            pageDetailExpanded && 'is-detail-expanded'
+          )}
+          style={
+            mode === 'page' && selected && !detailExpanded
+              ? ({ '--my-git-detail-width': `${detailWidthPx}px` } as CSSProperties)
+              : undefined
+          }
+        >
+          {showListPane && (
+            <div className="my-git-history-list-pane">
+              <HistoryGraph
+                key={`${refreshGeneration}:${history.selectedRef ?? 'all'}:${remoteSearch}`}
+                commits={visibleCommits}
+                refs={history.refs}
+                head={history.head}
+                branch={history.branch}
+                uncommitted={effectiveUncommitted}
+                showUncommitted={showUncommitted}
+                selected={selected}
+                hasMore={!isLocalFiltering && history.hasMore}
+                limited={!isLocalFiltering && history.limited}
+                totalCount={isLocalFiltering ? visibleCommits.length : history.totalCount}
+                isLoadingMore={isLoadingMore}
+                collapsedIds={isLocalFiltering || remoteSearch ? new Set() : collapsedIds}
+                resolvedStatsByHash={resolvedStats}
+                onSelect={(hash) => setSelected((prev) => (mode === 'page' && prev === hash ? null : hash))}
+                onSelectUncommitted={onOpenWorkspace}
+                onToggleCollapse={handleToggleCollapse}
+                onLoadMore={() => void readPage(history)}
+                onEnsureCommitStats={ensureCommitStats}
+                onGraphReady={handleGraphReady}
+              />
+            </div>
+          )}
+
+          {mode === 'page' && selected && !detailExpanded && (
+            <div
+              className="my-git-split-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖拽调整提交详情宽度，双击还原默认"
+              title="拖拽调整宽度，双击还原"
+              onPointerDown={handleSplitPointerDown}
+              onPointerMove={handleSplitPointerMove}
+              onPointerUp={handleSplitPointerUp}
+              onPointerCancel={handleSplitPointerUp}
+              onDoubleClick={resetSplitWidth}
+            />
+          )}
+
+          {selected && (
+            <div className="my-git-history-detail-pane">
+              <CommitDetails
+                key={`${refreshGeneration}:${selected}`}
+                root={root}
+                hash={selected}
+                expanded={pageDetailExpanded}
+                onToggleExpand={mode === 'page' ? () => setDetailExpanded((v) => !v) : undefined}
+                onBack={mode === 'modal' ? () => setSelected(null) : undefined}
+                onCloseDetail={
+                  mode === 'page'
+                    ? () => {
+                        setDetailExpanded(false)
+                        setSelected(null)
+                      }
+                    : undefined
+                }
+                onStatsResolved={handleStatsResolved}
+                knownTaskIds={knownTaskIds}
+                onOpenTask={onOpenTask}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </div>
-    {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
-    {!history && isLoading && <p className="my-item-description" role="status">读取提交历史…</p>}
-    {history && history.commits.length === 0 && <p className="my-git-notice my-item-description">当前仓库尚无提交。</p>}
-    {history && history.commits.length > 0 && <>
-      <HistoryGraph key={refreshGeneration} commits={history.commits} refs={history.refs} head={history.head} selected={selected} onSelect={setSelected} />
-      <div className="my-2 flex flex-wrap items-center gap-2">
-        {history.hasMore && <Button size="sm" variant="outline" disabled={isLoading} onClick={() => void readPage(history)}>{isLoading ? '读取中…' : '加载更多'}</Button>}
-        {history.limited && <p className="text-my-xs text-my-tertiary">已达 {GIT_HISTORY_LIMIT.toLocaleString()} 条上限，较早历史未加载。</p>}
-        {!history.hasMore && !history.limited && <p className="text-my-xs text-my-tertiary">已显示全部本地历史。</p>}
-      </div>
-      {selected && <CommitDetails key={`${refreshGeneration}:${selected}`} root={root} hash={selected} />}
-    </>}
-  </div>
+  )
 }

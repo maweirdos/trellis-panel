@@ -1064,8 +1064,8 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   ) => Promise<{ ok: boolean; error?: string; conflict?: boolean; ignored?: string[] }>
 
   /* --- C1–C3：本机开发工具（只读 Git + 有归属的工程运行） --- */
-  devtoolsGitStatus: () => Promise<GitReadonlyStatus>
-  devtoolsGitFileDiff: (relPath: string, staged: boolean) => Promise<GitReadonlyFileDiff>
+  devtoolsGitStatus: (root?: string) => Promise<GitReadonlyStatus>
+  devtoolsGitFileDiff: (relPath: string, staged: boolean, root?: string, untracked?: boolean) => Promise<GitReadonlyFileDiff>
   devtoolsGitHistory: (request: GitHistoryRequest) => Promise<GitHistoryResult>
   devtoolsGitCommit: (request: GitCommitRequest) => Promise<GitCommitResult>
   devtoolsGitCommitDiff: (request: GitCommitDiffRequest) => Promise<GitCommitDiffResult>

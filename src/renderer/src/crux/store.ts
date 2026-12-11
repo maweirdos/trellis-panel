@@ -20,7 +20,7 @@ import type {
 } from '@shared/crux'
 
 export type CruxModule =
-  | 'overview' | 'tasks' | 'board' | 'inbox' | 'triage' | 'creations' | 'chat'
+  | 'overview' | 'tasks' | 'board' | 'inbox' | 'triage' | 'creations' | 'chat' | 'git'
   | 'projects' | 'iterations' | 'members' | 'spaces' | 'runtimes' | 'analytics' | 'marketplace'
   | 'agents' | 'skills' | 'crews' | 'automations' | 'views' | 'all-agents' | 'my-tasks'
   | 'task-types' | 'task-statuses' | 'task-labels'

@@ -8,6 +8,7 @@ import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { projectRootKey } from '../my/navigation'
 import { computeInlineLineDiffs, InlineDiffText } from '../my/git/inline-diff'
+import { CommitHistoryModal } from '../my/git/CommitHistoryModal'
 import { patchRows } from '../my/git/patch'
 import { Button, Checkbox, Dropdown, Modal, ModalPresence, Tooltip } from '../my/ui'
 import { Select } from '../components/Select'
@@ -213,7 +214,7 @@ function FileGroup({ title, entries, selected, onToggle, onSelect, staged, busy 
   </section>
 }
 
-function SourceControlPanel({ trigger, onBranchDialog }: { trigger: RefObject<HTMLButtonElement | null>; onBranchDialog: (dialog: BranchDialog) => void }): JSX.Element | null {
+function SourceControlPanel({ trigger, onBranchDialog, onOpenHistory }: { trigger: RefObject<HTMLButtonElement | null>; onBranchDialog: (dialog: BranchDialog) => void; onOpenHistory: () => void }): JSX.Element | null {
   const state = useGitWorkspace()
   const id = useId()
   const panel = useRef<HTMLElement>(null)
@@ -267,7 +268,14 @@ function SourceControlPanel({ trigger, onBranchDialog }: { trigger: RefObject<HT
         <div className="flex flex-wrap items-center gap-2"><Button variant="primary" size="sm" disabled={!message.trim() || snapshot.staged.length === 0 || snapshot.conflicts || Boolean(snapshot.operation) || Boolean(state.busy)} onClick={() => void commit()}><GitCommitHorizontal size={13} />提交暂存内容</Button><Button variant="outline" size="sm" disabled={!snapshot.head || !snapshot.branch || !snapshot.remotes.length || Boolean(state.busy)} onClick={(event) => push(event.currentTarget)}><Upload size={13} />推送…</Button><span className="ml-auto text-my-2xs tabular-nums text-my-tertiary">{snapshot.staged.length} 个暂存文件</span></div>
       </form>
     </> : null}
-    <footer className="my-git-workspace-panel-footer"><button type="button" className="my-control my-control-sm text-my-secondary" onClick={history}>查看工作区与历史<ArrowUpRight size={12} /></button></footer>
+    <footer className="my-git-workspace-panel-footer flex items-center justify-between gap-2">
+      <button type="button" className="my-control my-control-sm text-my-secondary hover:bg-my-layer-transparent-hover hover:text-my-primary" onClick={() => { closeGitWorkspace(); onOpenHistory() }}>
+        <History size={13} aria-hidden="true" />提交历史
+      </button>
+      <button type="button" className="my-control my-control-sm text-my-secondary hover:bg-my-layer-transparent-hover hover:text-my-primary" onClick={history}>
+        完整 Git 视图<ArrowUpRight size={12} aria-hidden="true" />
+      </button>
+    </footer>
   </aside>, portal)}</>
 }
 
@@ -276,6 +284,7 @@ function GitBranchSession(): JSX.Element {
   const trigger = useRef<HTMLButtonElement>(null)
   const returnAfterDialog = useRef<HTMLElement | null>(null)
   const [dialog, setDialog] = useState<BranchDialog | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
   useEffect(() => {
     if (dialog) return
     const opener = returnAfterDialog.current
@@ -295,7 +304,8 @@ function GitBranchSession(): JSX.Element {
       {(close) => <div role="dialog" aria-label="Git 分支与操作" className="my-git-branch-menu">
         <header className="flex items-center gap-2 px-2 py-1"><h2 className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-tertiary">{label}</h2><button type="button" aria-label="刷新分支" className="my-icon-control" disabled={!state.root || !hasGitWorkspace() || state.loading || Boolean(state.busy)} onClick={() => void refreshGitWorkspace()}><RefreshCw size={13} className={state.loading ? 'animate-spin' : undefined} /></button></header>
         <button type="button" aria-label="更改与提交" className="my-menu-item" onClick={() => { close(); openGitWorkspace() }}><FileDiff size={14} /><span className="flex-1 text-left">更改与提交</span>{changed > 0 && <span className="text-my-xs text-my-tertiary">{changed}</span>}</button>
-        <button type="button" className="my-menu-item" disabled={!state.root} onClick={() => { close(); history() }}><History size={14} /><span>查看工作区与历史</span></button>
+        <button type="button" aria-label="提交历史" className="my-menu-item" disabled={!state.root} onClick={() => { close(); setHistoryOpen(true) }}><History size={14} /><span className="flex-1 text-left">提交历史</span></button>
+        <button type="button" className="my-menu-item" disabled={!state.root} onClick={() => { close(); history() }}><ArrowUpRight size={14} /><span className="flex-1 text-left">打开完整 Git 视图</span></button>
         {snapshot && <>
           <div className="my-git-workspace-menu-rule" />
           <button type="button" className="my-menu-item" disabled={!snapshot.head || Boolean(state.busy)} onClick={() => { close(); openCreate() }}><Plus size={14} /><span>创建分支…</span></button>
@@ -311,7 +321,13 @@ function GitBranchSession(): JSX.Element {
         {state.error && <p role="alert" className="px-2 py-2 text-my-xs text-my-danger-text">{state.error}</p>}
       </div>}
     </Dropdown>
-    <SourceControlPanel trigger={trigger} onBranchDialog={setDialog} />
+    <SourceControlPanel trigger={trigger} onBranchDialog={setDialog} onOpenHistory={() => setHistoryOpen(true)} />
+    <CommitHistoryModal
+      open={historyOpen}
+      root={state.root}
+      onClose={() => setHistoryOpen(false)}
+      onOpenWorkspace={() => openGitWorkspace()}
+    />
     <BranchForms dialog={dialog} onClose={() => { returnAfterDialog.current = dialog?.opener ?? trigger.current; setDialog(null) }} />
   </>
 }

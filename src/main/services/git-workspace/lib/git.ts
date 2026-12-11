@@ -29,8 +29,21 @@ export function runGit(root: string, args: string[], options: GitCommandOptions 
   for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i.test(key)) delete env[key]
   Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' })
   if (options.indexFile) env.GIT_INDEX_FILE = options.indexFile
-  const configs = ['core.fsmonitor=false', 'core.untrackedCache=false', 'color.ui=false', 'diff.external=', 'diff.suppressBlankEmpty=false', 'log.showSignature=false', 'protocol.ext.allow=never', ...(options.network ? [] : ['protocol.allow=never']), ...(options.config ?? [])]
-  const mutating = ['add', 'restore', 'update-index', 'read-tree', 'write-tree', 'commit-tree', 'update-ref', 'hook', 'branch', 'switch', 'push'].includes(args[0])
+  const configs = [
+    'core.fsmonitor=false',
+    'core.untrackedCache=false',
+    'core.safecrlf=false',
+    'gc.auto=0',
+    ...(process.platform === 'win32' ? ['core.longpaths=true'] : []),
+    'color.ui=false',
+    'diff.external=',
+    'diff.suppressBlankEmpty=false',
+    'log.showSignature=false',
+    'protocol.ext.allow=never',
+    ...(options.network ? [] : ['protocol.allow=never']),
+    ...(options.config ?? [])
+  ]
+  const mutating = ['add', 'restore', 'update-index', 'read-tree', 'write-tree', 'commit-tree', 'update-ref', 'hook', 'branch', 'switch', 'push', 'fetch', 'pull'].includes(args[0])
     || args[0] === 'config' && !args.some(arg => ['--get', '--get-regexp', '--get-all', '--list'].includes(arg))
   if (mutating) {
     const owner = nextWorkcopyCommand()

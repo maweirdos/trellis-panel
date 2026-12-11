@@ -33,11 +33,12 @@ function readGitWithIndex(root: string, args: string[], options: ReadOptions, sc
   const maxBytes = options.maxBytes ?? GIT_METADATA_CAP
   const env = { ...process.env }
   for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|INDEX_VERSION|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG.*)$/i.test(key)) delete env[key]
-  Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' })
+  Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', LC_MESSAGES: 'C' })
   if (scratch) Object.assign(env, { GIT_INDEX_FILE: scratch.index, GIT_INDEX_VERSION: '2' })
   return new Promise((resolve, reject) => {
     const child = spawn('git', ['--no-optional-locks', '--literal-pathspecs',
       '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'protocol.allow=never',
+      '-c', 'core.safecrlf=false', '-c', 'gc.auto=0', ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []),
       '-c', 'diff.external=', '-c', 'diff.suppressBlankEmpty=false', '-c', 'color.ui=false', '-c', 'log.showSignature=false',
       ...(scratch ? ['-c', `core.hooksPath=${scratch.directory}`, '-c', 'core.splitIndex=false', '-c', 'core.ignorestat=false',
         '-c', 'core.sparseCheckout=false', '-c', 'core.sparseCheckoutCone=false', '-c', 'index.sparse=false'] : []), ...args],

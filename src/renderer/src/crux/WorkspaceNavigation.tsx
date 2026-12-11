@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  ChevronRight, MoreHorizontal, Plus, ShoppingBag, SlidersHorizontal, Sparkles, Star, Users2
+  ChevronRight, GitBranch, MoreHorizontal, Plus, ShoppingBag, SlidersHorizontal, Sparkles, Star, Users2
 } from 'lucide-react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
+import { hasIpc } from '../api'
 import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal } from '../my/ui'
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
@@ -18,6 +19,7 @@ import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type Glob
 import { isTriagePending, useCrux, type CruxModule } from './store'
 import type { SpaceInboxSummary } from './inbox-model'
 import { AGENT_PRESENCE_META, computeAgentPresence, isActiveRunStatus, useTaskRuns } from './task-run-store'
+import { warmSpaceGitForSpace } from './git/space-git-repos'
 
 export function WorkspaceNavigation({
   unread,
@@ -573,6 +575,26 @@ export function WorkspaceNavigation({
                       </button>
                     </div>
                   </div>
+
+                  {hasIpc && (
+                    <button
+                      type="button"
+                      onPointerEnter={() => {
+                        void import('./git/SpaceGitPage')
+                        warmSpaceGitForSpace(space.id)
+                      }}
+                      onFocus={() => {
+                        void import('./git/SpaceGitPage')
+                        warmSpaceGitForSpace(space.id)
+                      }}
+                      onClick={() => goSpaceModule('git', space.id)}
+                      aria-current={currentSpaceId === space.id && module === 'git' ? 'page' : undefined}
+                      className={`collab-nav-item ${currentSpaceId === space.id && module === 'git' ? 'is-selected' : ''}`}
+                    >
+                      <GitBranch size={15} className="shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate">Git</span>
+                    </button>
+                  )}
 
                   {enabledModules.agents && (
                     <button

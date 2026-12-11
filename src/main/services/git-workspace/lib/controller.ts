@@ -21,6 +21,8 @@ import { commit } from '../procedures/commit'
 import { createBranch } from '../procedures/create-branch'
 import { switchBranch } from '../procedures/switch-branch'
 import { push } from '../procedures/push'
+import { fetchRemote } from '../procedures/fetch'
+import { pullFastForward } from '../procedures/pull'
 
 export class GitWorkspaceService {
   private queues = new Map<string, Promise<unknown>>()
@@ -109,5 +111,11 @@ export class GitWorkspaceService {
   }
   push(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return push(this.context('git-mutation', options), root, input, options)
+  }
+  fetch(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return fetchRemote(this.context('git-mutation', options), root, input, options)
+  }
+  pull(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return pullFastForward(this.context('tree-change', options), root, input, options)
   }
 }

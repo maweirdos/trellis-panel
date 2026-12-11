@@ -7,7 +7,7 @@ export async function status(root: string, input?: unknown): Promise<GitWorkspac
   try {
     const expected = input === undefined ? root : parse(gitWorkspaceStatusSchema, input).expectedRoot
     const selected = checkScope(root, expected)
-    const state = await repositoryState(selected)
+    const state = await repositoryState(selected, { verifyStable: false })
     return { ok: true, root: selected, snapshot: state.snapshot }
   } catch (error) { return workspaceFailure(error, root) }
 }

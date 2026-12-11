@@ -462,7 +462,9 @@ const api = {
     commit: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.commit, input),
     createBranch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.createBranch, input),
     switchBranch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.switchBranch, input),
-    push: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.push, input)
+    push: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.push, input),
+    fetch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.fetch, input),
+    pull: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.pull, input)
   } satisfies GitWorkspaceApi,
   ...applicationApi,
   ...taskConversationsApi,
@@ -546,9 +548,9 @@ const api = {
   updateTask: (taskDir: string, patch: TaskPatch, expectedMtime?: number) =>
     ipcRenderer.invoke(ipcInvoke.task.update, taskDir, patch, expectedMtime),
   /* C1–C3：本机开发工具（只读 Git + 有归属的工程运行） */
-  devtoolsGitStatus: () => ipcRenderer.invoke(ipcInvoke.devtools.gitStatus),
-  devtoolsGitFileDiff: (relPath: string, staged: boolean) =>
-    ipcRenderer.invoke(ipcInvoke.devtools.gitFileDiff, relPath, staged),
+  devtoolsGitStatus: (root?: string) => ipcRenderer.invoke(ipcInvoke.devtools.gitStatus, root),
+  devtoolsGitFileDiff: (relPath: string, staged: boolean, root?: string, untracked?: boolean) =>
+    ipcRenderer.invoke(ipcInvoke.devtools.gitFileDiff, relPath, staged, root, untracked),
   devtoolsGitHistory: (request: GitHistoryRequest) => ipcRenderer.invoke(ipcInvoke.devtools.gitHistory, request),
   devtoolsGitCommit: (request: GitCommitRequest) => ipcRenderer.invoke(ipcInvoke.devtools.gitCommit, request),
   devtoolsGitCommitDiff: (request: GitCommitDiffRequest) => ipcRenderer.invoke(ipcInvoke.devtools.gitCommitDiff, request),

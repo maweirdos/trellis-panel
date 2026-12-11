@@ -1,18 +1,23 @@
-import { dialog } from 'electron'
+import { app, dialog, type IpcMainInvokeEvent } from 'electron'
+import { existsSync, statSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import {
-  gitWorkspaceCommitSchema, gitWorkspaceCreateBranchSchema, gitWorkspaceDiffSchema, gitWorkspacePathsSchema,
-  gitWorkspacePushSchema, gitWorkspaceStatusSchema, gitWorkspaceSwitchBranchSchema,
+  gitWorkspaceCommitSchema, gitWorkspaceCreateBranchSchema, gitWorkspaceDiffSchema, gitWorkspaceFetchSchema,
+  gitWorkspacePathsSchema, gitWorkspacePullSchema, gitWorkspacePushSchema, gitWorkspaceStatusSchema, gitWorkspaceSwitchBranchSchema,
   type GitWorkspaceMutationResult, type GitWorkspaceReview
 } from '../../shared/git-workspace'
-import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '../../shared/ipc-errors'
+import { IpcErrorCode, ipcFail, type IpcFail } from '../../shared/ipc-errors'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { getProjectGeneration, getProjectRoot } from '../state'
 import { canonicalDirectory } from '../services/acp/metadata'
 import { accessEventLog } from '../services/access/event-log'
 import { clearGitCache } from '../services/git'
+import { invalidateFilterSafetyCache } from '../services/git-filter-safety'
+import { clearRepoInspectionCache } from '../services/task-execution/worktree-manager'
 import { gitWorkspace } from '../services/git-workspace'
 import { gitReadonlyFileDiff } from '../services/devtools-git'
+import { captureAppWindowDocument } from '../services/window-navigation'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 import type { CruxDevelopmentTarget } from '../../shared/crux-work'
@@ -27,35 +32,73 @@ interface MutationContext {
   taskKey?: string
 }
 
-function capturedRoot(expectedRoot: string): { root: string; generation: number } | IpcFail {
-  const root = getProjectRoot()
-  if (!root) return noProject()
-  if (canonicalDirectory(expectedRoot) !== canonicalDirectory(root)) return ipcFail(IpcErrorCode.Conflict, '项目已经切换，请刷新 Git 状态后重试')
-  return { root, generation: getProjectGeneration() }
+function isTrustedMainFrame(deps: WindowDeps, event: IpcMainInvokeEvent): boolean {
+  const win = deps.getMain()
+  return Boolean(
+    win &&
+    !win.isDestroyed() &&
+    event.sender === win.webContents &&
+    event.senderFrame &&
+    event.senderFrame.parent === null &&
+    event.senderFrame === win.webContents.mainFrame &&
+    captureAppWindowDocument(win, event)
+  )
+}
+
+function capturedRoot(
+  deps: WindowDeps,
+  event: IpcMainInvokeEvent,
+  expectedRoot: string
+): { root: string; generation: number; matchesGlobalProject: boolean } | IpcFail {
+  if (!isTrustedMainFrame(deps, event)) {
+    return ipcFail(IpcErrorCode.Denied, '请在主窗口执行 Git 操作')
+  }
+  const trimmed = expectedRoot.trim()
+  if (!trimmed || !isAbsolute(trimmed) || trimmed.includes('\0')) {
+    return ipcFail(IpcErrorCode.InvalidArg, '需要有效的本机仓库目录')
+  }
+  const resolved = resolve(trimmed)
+  if (!existsSync(resolved)) {
+    return ipcFail(IpcErrorCode.NotFound, '所选仓库目录不存在或已被移动')
+  }
+  try {
+    if (!statSync(resolved).isDirectory()) {
+      return ipcFail(IpcErrorCode.InvalidArg, '所选路径不是有效目录')
+    }
+    const privateWorkspace = join(app.getPath('userData'), 'conversation-v2-workspace')
+    if (canonicalDirectory(resolved) === canonicalDirectory(privateWorkspace)) {
+      return ipcFail(IpcErrorCode.Denied, '内部对话工作目录不支持 Git 工作区操作')
+    }
+  } catch {
+    return ipcFail(IpcErrorCode.Io, '无法访问所选仓库目录')
+  }
+  const globalRoot = getProjectRoot()
+  const matchesGlobalProject = Boolean(globalRoot && canonicalDirectory(resolved) === canonicalDirectory(globalRoot))
+  return { root: resolved, generation: getProjectGeneration(), matchesGlobalProject }
 }
 
 export function registerGitWorkspaceIpc(deps: WindowDeps & { resolveTaskContext?: CruxTaskWorkspaceService['resolveContext'] }): void {
-  handle(ipcInvoke.gitWorkspace.status, async (_event, input: unknown) => {
+  handle(ipcInvoke.gitWorkspace.status, async (event, input: unknown) => {
     const parsed = gitWorkspaceStatusSchema.safeParse(input)
     if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '需要有效的项目范围')
-    const scope = capturedRoot(parsed.data.expectedRoot)
+    const scope = capturedRoot(deps, event, parsed.data.expectedRoot)
     if ('ok' in scope) return scope
     try { return await gitWorkspace.status(scope.root) }
     catch { return ipcFail(IpcErrorCode.Io, '无法读取 Git 状态，请刷新后重试') }
   })
 
-  handle(ipcInvoke.gitWorkspace.diff, async (_event, input: unknown) => {
+  handle(ipcInvoke.gitWorkspace.diff, async (event, input: unknown) => {
     const parsed = gitWorkspaceDiffSchema.safeParse(input)
     if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '差异请求无效')
-    const scope = capturedRoot(parsed.data.expectedRoot)
+    const scope = capturedRoot(deps, event, parsed.data.expectedRoot)
     if ('ok' in scope) return scope
     try {
-      const status = await gitWorkspace.status(scope.root)
-      if (status.ok === false) return status
-      const result = await gitReadonlyFileDiff(status.snapshot.repoRoot, parsed.data.path, parsed.data.staged)
-      if (getProjectGeneration() !== scope.generation) return ipcFail(IpcErrorCode.Conflict, '项目已经切换，请重新选择差异')
+      const result = await gitReadonlyFileDiff(scope.root, parsed.data.path, parsed.data.staged, parsed.data.untracked === true)
+      if (scope.matchesGlobalProject && getProjectGeneration() !== scope.generation) {
+        return ipcFail(IpcErrorCode.Conflict, '项目已经切换，请重新选择差异')
+      }
       if (result.ok === false) return ipcFail(IpcErrorCode.Io, result.error ?? '无法读取文件差异')
-      return { ...result, ok: true as const, root: status.root }
+      return { ...result, ok: true as const, root: scope.root }
     } catch { return ipcFail(IpcErrorCode.Io, '无法读取文件差异，请刷新后重试') }
   })
 
@@ -67,7 +110,7 @@ export function registerGitWorkspaceIpc(deps: WindowDeps & { resolveTaskContext?
     handle(ipcInvoke.gitWorkspace[operation], async (event, input: unknown) => {
       const parsed = schema.safeParse(input)
       if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, 'Git 操作参数无效，请检查选择和确认状态')
-      const scope = capturedRoot(parsed.data.expectedRoot)
+      const scope = capturedRoot(deps, event, parsed.data.expectedRoot)
       if ('ok' in scope) return scope
       const target = parsed.data.taskContext
       let authorization: Awaited<ReturnType<CruxTaskWorkspaceService['resolveContext']>> | undefined
@@ -81,12 +124,14 @@ export function registerGitWorkspaceIpc(deps: WindowDeps & { resolveTaskContext?
       try { await validateContext() }
       catch (error) { return ipcFail(IpcErrorCode.Conflict, error instanceof Error ? error.message : '原任务开发环境尚未核实，请返回任务核对') }
       const guard = (): boolean => {
-        const root = getProjectRoot()
-        return deps.getMain()?.webContents.id === event.sender.id && event.senderFrame === event.sender.mainFrame && root !== null &&
-          getProjectGeneration() === scope.generation && canonicalDirectory(root) === canonicalDirectory(scope.root) &&
-          (!authorization || authorization.selectionGeneration === undefined || authorization.selectionGeneration === cruxWorkspaceGeneration())
+        if (!isTrustedMainFrame(deps, event) || !existsSync(scope.root)) return false
+        if (scope.matchesGlobalProject) {
+          const root = getProjectRoot()
+          if (!root || getProjectGeneration() !== scope.generation || canonicalDirectory(root) !== canonicalDirectory(scope.root)) return false
+        }
+        return !authorization || authorization.selectionGeneration === undefined || authorization.selectionGeneration === cruxWorkspaceGeneration()
       }
-      if (!guard()) return ipcFail(IpcErrorCode.Denied, '请在当前项目的主窗口手动执行 Git 操作')
+      if (!guard()) return ipcFail(IpcErrorCode.Denied, '请在当前主窗口手动执行 Git 操作')
       const review = async (request: GitWorkspaceReview): Promise<boolean> => {
         const window = deps.getMain()
         if (!window || !guard() || canonicalDirectory(request.root) !== canonicalDirectory(scope.root)) return false
@@ -115,7 +160,13 @@ export function registerGitWorkspaceIpc(deps: WindowDeps & { resolveTaskContext?
       try {
         const taskKey = target && authorization ? authorization.taskKey : undefined
         const result = await execute(scope.root, parsed.data, { guard, review, ...(target ? { validateContext, taskKey } : {}) })
-        if (result.ok === true) clearGitCache()
+        if (result.ok === true) {
+          clearGitCache()
+          clearRepoInspectionCache()
+          if (operation === 'switchBranch' || operation === 'pull' || operation === 'createBranch') {
+            invalidateFilterSafetyCache(scope.root)
+          }
+        }
         accessEventLog.append('git.workspaceMutation', { root: scope.root, operation, ok: result.ok })
         return result
       } catch {
@@ -130,4 +181,6 @@ export function registerGitWorkspaceIpc(deps: WindowDeps & { resolveTaskContext?
   mutation('createBranch', gitWorkspaceCreateBranchSchema, (root, input, context) => gitWorkspace.createBranch(root, input, context))
   mutation('switchBranch', gitWorkspaceSwitchBranchSchema, (root, input, context) => gitWorkspace.switchBranch(root, input, context))
   mutation('push', gitWorkspacePushSchema, (root, input, context) => gitWorkspace.push(root, input, context))
+  mutation('fetch', gitWorkspaceFetchSchema, (root, input, context) => gitWorkspace.fetch(root, input, context))
+  mutation('pull', gitWorkspacePullSchema, (root, input, context) => gitWorkspace.pull(root, input, context))
 }

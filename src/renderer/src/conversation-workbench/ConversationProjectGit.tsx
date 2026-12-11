@@ -1,10 +1,12 @@
 import { useState, type JSX, type ReactNode } from 'react'
-import { ChevronRight, GitBranch, RefreshCw } from 'lucide-react'
+import { ChevronRight, GitBranch, History, RefreshCw } from 'lucide-react'
 import type { ProjectWorkbenchAction, ProjectWorkbenchProject, ProjectWorkbenchResult } from '../../../shared/conversation/project-workbench'
 import type { GitLabTaskStatus } from '../../../shared/types'
 import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
+import { hasIpc } from '../api'
 import { Select } from '../components/Select'
-import { Button, DisclosureGrid } from '../my/ui'
+import { CommitHistoryModal } from '../my/git/CommitHistoryModal'
+import { Button, DisclosureGrid, Tooltip } from '../my/ui'
 
 export type ExecuteProjectAction = (action: ProjectWorkbenchAction) => Promise<ProjectWorkbenchResult | undefined>
 type DiffAction = Extract<ProjectWorkbenchAction, { kind: 'diff' }>
@@ -117,8 +119,10 @@ export function ConversationProjectGit({ project, pending, writable, execute, re
   const [commitMessage, setCommitMessage] = useState('')
   const [branch, setBranch] = useState('')
   const [newBranch, setNewBranch] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
   if (!project.git.available) return <p className="my-item-description">{project.git.reason}</p>
   const { snapshot, stats } = project.git
+  const canOpenHistory = hasIpc && Boolean(project.cwd)
   const writeAccess = writable && project.gitWrite.available
   const disabled = pending || !writeAccess || snapshot.conflicts || Boolean(snapshot.operation)
   const availableBranches = snapshot.branches.filter(item => !item.current)
@@ -128,6 +132,13 @@ export function ConversationProjectGit({ project, pending, writable, execute, re
       <GitBranch size={15} aria-hidden="true" /><h2 className="my-item-title">{snapshot.branch ?? snapshot.head?.slice(0, 8) ?? '改动'}</h2>
       {'files' in stats && <span className="conversation-project-stats" aria-label={`新增 ${stats.additions} 行，删除 ${stats.deletions} 行`}>
         <span>+{stats.additions}</span><span>−{stats.deletions}</span></span>}
+      {canOpenHistory && (
+        <Tooltip label="提交历史">
+          <button type="button" className="my-icon-control" aria-label="查看提交历史" onClick={() => setHistoryOpen(true)}>
+            <History size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      )}
       <button type="button" className="my-icon-control" aria-label="刷新 Git 状态" disabled={pending} onClick={reload}>
         <RefreshCw size={14} aria-hidden="true" />
       </button>
@@ -169,5 +180,12 @@ export function ConversationProjectGit({ project, pending, writable, execute, re
         }}>创建分支</Button>
     </section>
     <GitRemoteControls snapshot={snapshot} pending={pending} disabled={disabled} execute={execute} />
+    {canOpenHistory && (
+      <CommitHistoryModal
+        open={historyOpen}
+        root={project.cwd}
+        onClose={() => setHistoryOpen(false)}
+      />
+    )}
   </>
 }
