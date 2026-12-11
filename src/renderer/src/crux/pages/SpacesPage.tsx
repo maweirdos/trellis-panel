@@ -11,6 +11,7 @@ import { Field, inputClass, MemberChip, PageHeader, textareaClass, Select } from
 import { SpaceCodeResources } from '../code-resources/SpaceCodeResources'
 import { SpaceGovernancePanel } from '../governance/SpaceGovernancePanel'
 import { SpaceSetupWizard } from '../account/SpaceSetupWizard'
+import { SingleSpaceJiraMappingCard } from '../../my/pages/integrations/providers/jira/JiraSpaceMappingSection'
 
 const ROLE_LABEL: Record<CruxRole, string> = { owner: 'Owner', admin: '管理员', member: '成员' }
 
@@ -262,6 +263,7 @@ export function SpacesPage(): JSX.Element | null {
         ) : <p className="text-my-xs text-my-tertiary">私有空间的内容与成员仅对空间成员开放。</p>}
       </section>}
       {space && (canRead || canConfigure) && <SpaceCodeResources spaceId={space.id} />}
+      {space && canRead && <SingleSpaceJiraMappingCard space={space} disabled={busy || !canConfigure} />}
       {space && isMember && actorId && workspace.state !== 'local' && Object.hasOwn(api, 'cruxGovernance') && api.cruxGovernance && <SpaceGovernancePanel key={`${workspace.key}:${actorId}:${space.id}`} api={api.cruxGovernance} workspaceKey={workspace.key} spaceId={space.id} actorId={actorId} people={members.map(member => ({ id: member.id, name: member.name }))} canManage={!space.archived && (workspace.canManage || space.ownerId === actorId)} />}
     </div>
     <SpaceEditor open={Boolean(editing)} space={editing ?? undefined} onClose={() => setEditing(null)} />

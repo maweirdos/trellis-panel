@@ -5,6 +5,7 @@ import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { BrandMark } from '../my/BrandMark'
 import { ApplicationRunCenter } from '../applications/ApplicationRunCenter'
+import { DaemonStatusPill } from '../daemon/DaemonStatusPill'
 import { clsx } from 'clsx'
 import { hasContextNavigation, pageRequiresProject } from '../my/navigation'
 import { TeamContextSwitcher } from '../crux/TeamContextSwitcher'
@@ -54,12 +55,15 @@ export function TitleBar(): JSX.Element {
             </button>
           </Tooltip>
         </div>
-        <button type="button" disabled={hasIpc && !snapshot && pageRequiresProject(page)} onClick={() => setPaletteOpen(true)}
-          className="my-window-search no-drag"
-          aria-label="搜索或输入命令 (Ctrl+K)">
-          <Search size={15} strokeWidth={1.8} className="shrink-0" /><span className="truncate">搜索或输入命令</span><kbd>Ctrl K</kbd>
-        </button>
-        <ApplicationRunCenter variant="activity" />
+        <div className="my-header-right-cluster">
+          <DaemonStatusPill />
+          <ApplicationRunCenter variant="activity" />
+          <button type="button" disabled={hasIpc && !snapshot && pageRequiresProject(page)} onClick={() => setPaletteOpen(true)}
+            className="my-window-search no-drag"
+            aria-label="搜索或输入命令 (Ctrl+K)">
+            <Search size={15} strokeWidth={1.8} className="shrink-0" /><span className="truncate">搜索或输入命令</span><kbd>Ctrl K</kbd>
+          </button>
+        </div>
         {hasIpc && <div className="my-window-controls no-drag flex h-full items-stretch">
           {snapshot && <WinButton action="pip" label="打开任务悬浮窗" onClick={() => api.setCapsuleMode(true)}><PictureInPicture2 size={14} /></WinButton>}
           <WinButton action="minimize" label="最小化窗口" onClick={() => runWindowLeaveMotion('minimize', () => api.windowMinimize())}><Minus size={14} /></WinButton>

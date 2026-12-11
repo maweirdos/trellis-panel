@@ -3,13 +3,20 @@ import { ArrowRight, Check, ChevronRight, FolderOpen, GitBranch, History, Loader
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxDevelopmentSummary, CruxDevelopmentView, CruxWorkChangeInput, CruxWorkLocal, CruxWorkResult } from '@shared/crux-work'
 import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
-import { api } from '../../api'
-import { Button, Checkbox, DisclosureGrid, Modal } from '../../my/ui'
+import { api, hasIpc } from '../../api'
+import { Button, Checkbox, DisclosureGrid, Modal, Tooltip } from '../../my/ui'
+import { CommitHistoryModal } from '../../my/git/CommitHistoryModal'
+import { useCollaborationPlatform } from '../collaboration-platform-store'
+import { resolveTaskGitChoices } from '../git/space-git-repos'
 import { useCrux } from '../store'
 import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '../pages/task-detail/use-task-source'
 import { nativeDevelopmentApi } from './bridge'
-import { ProductTaskEntry, productTaskApi } from './ProductTaskEntry'
 import { DesktopTaskLocator } from './DesktopTaskLocator'
+import { taskExecutionApi } from '../execution/api'
+import { useTaskExecutions } from '../execution/useTaskExecutions'
+import { TaskLaunchAction } from '../execution/TaskLaunchAction'
+import { TaskExecutionStage } from '../execution/TaskExecutionStage'
+import { TaskExecutionStatusPill } from '../execution/TaskExecutionStatusPill'
 import { claimDevelopmentCommand, finishDevelopmentCommand, releaseDevelopmentCommand, rememberDevelopmentCommand, retainedDevelopmentCommand, type DevelopmentCommand } from './command-journal'
 
 type DevelopmentView = Extract<CruxDevelopmentView, { ok: true }>
@@ -43,9 +50,94 @@ export function TaskDevelopmentCard(props: { snapshot: CruxSnapshot; task: CruxT
   }, [props.task.id, props.task.createdAt])
   const key = `${taskSourceKey(props.snapshot, context)}:${props.task.id}:${props.task.createdAt}:${surface}:${revision}:${generation}`
   const legacy = <DevelopmentCard {...props} ownsSurface={() => lifecycle.current === generation} />
-  return context.state !== 'local' && productTaskApi()
-    ? <ProductTaskEntry key={key} {...props} legacy={legacy} />
-    : <DevelopmentCard key={key} {...props} ownsSurface={() => lifecycle.current === generation} />
+  if (!taskExecutionApi()) {
+    return legacy
+  }
+  return <TaskExecutionDevelopmentBridge key={key} snapshot={props.snapshot} task={props.task} legacy={legacy} />
+}
+
+function TaskExecutionDevelopmentBridge({
+  snapshot,
+  task,
+  legacy,
+}: {
+  snapshot: CruxSnapshot
+  task: CruxTask
+  legacy: JSX.Element
+}): JSX.Element {
+  const [stageSessionId, setStageSessionId] = useState<string | null>(null)
+  const [gitModalOpen, setGitModalOpen] = useState(false)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const getProjectRepo = useCollaborationPlatform((state) => state.getProjectRepo)
+  const openTask = useCrux((state) => state.openTask)
+  const setModule = useCrux((state) => state.setModule)
+  const taskGitChoices = resolveTaskGitChoices(task, sessions, getProjectRepo(`space:${task.spaceId}`))
+  const primaryGitRoot = taskGitChoices[0]?.path ?? null
+  const knownTaskIds = new Set(snapshot.tasks.filter((t) => t.spaceId === task.spaceId).map((t) => t.id))
+
+  return (
+    <div className="space-y-3 rounded-my-base border border-my-line bg-my-panel p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-my-sm font-medium text-my-primary">任务执行与交付</span>
+          <TaskExecutionStatusPill taskId={task.id} compact onClick={(session) => setStageSessionId(session.id)} />
+        </div>
+        <div className="flex items-center gap-1.5">
+          {hasIpc && primaryGitRoot && (
+            <Tooltip label={`原地查看 ${taskGitChoices[0].name} 的提交历史与工作区改动`}>
+              <Button size="sm" variant="ghost" onClick={() => setGitModalOpen(true)}>
+                <GitBranch size={13} aria-hidden="true" />
+                <span>Git</span>
+              </Button>
+            </Tooltip>
+          )}
+          <TaskLaunchAction
+            snapshot={snapshot}
+            task={task}
+            variant="inline"
+            onOpenSession={(session) => setStageSessionId(session.id)}
+          />
+        </div>
+      </div>
+
+      <InlineDisclosure label="本机目录绑定（高级 / 兼容）">
+        <div className="pt-2">{legacy}</div>
+      </InlineDisclosure>
+
+      {hasIpc && (
+        <CommitHistoryModal
+          open={gitModalOpen}
+          root={primaryGitRoot}
+          repoChoices={taskGitChoices}
+          knownTaskIds={knownTaskIds}
+          onOpenTask={(taskId) => {
+            setModule('tasks')
+            openTask(taskId)
+          }}
+          onClose={() => setGitModalOpen(false)}
+        />
+      )}
+
+      {stageSessionId && (
+        <Modal
+          open={Boolean(stageSessionId)}
+          onClose={() => setStageSessionId(null)}
+          width={760}
+          ariaLabel="任务执行详情"
+        >
+          <div className="h-[72vh] min-h-[420px] overflow-hidden rounded-my-base border border-my-line">
+            <TaskExecutionStage
+              key={stageSessionId}
+              sessionId={stageSessionId}
+              task={task}
+              onClose={() => setStageSessionId(null)}
+              onOpenSession={(nextId) => setStageSessionId(nextId)}
+            />
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
 }
 
 function DevelopmentCard({ snapshot, task, resourceRefresh = 0, openRequest = 0, onEnter, ownsSurface }: { snapshot: CruxSnapshot; task: CruxTask; resourceRefresh?: number; openRequest?: number; onEnter(local: CruxWorkLocal): Promise<void>; ownsSurface(): boolean }): JSX.Element {

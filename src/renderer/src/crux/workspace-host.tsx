@@ -1,4 +1,4 @@
-import { createContext, Suspense, useContext, type ComponentType } from 'react'
+import { createContext, Suspense, useContext, type ComponentType, type ReactNode } from 'react'
 import type { OpenArtifactFrameProps } from '../open-artifact/frame-types'
 import { EmptyState } from '../my/ui'
 import { PageLoading } from '../my/layout/PageLoading'
@@ -8,10 +8,18 @@ export interface EmbeddedCruxChatConfig {
   onOpenSettings?: (agentId: string) => void
   /** 当外部统一伴随舞台托管顶栏关闭按钮时隐藏内部重复关闭按钮 */
   hideCloseButton?: boolean
-  /** 开启个人常驻小助手（摘要、待拍板、托管与盯梢伴随工作台） */
+  /** 开启常驻 CruxBot（摘要、待拍板、托管与盯梢伴随工作台） */
   assistantMode?: boolean
   /** 外部注入到输入框的引用或指令草稿（由递增 nonce 触发一次） */
   pendingDraft?: { readonly nonce: number; readonly text: string; readonly mode: 'append' | 'replace' } | null
+  /** 直接锁定渲染指定项目目录与已有对话线程（用于聚焦会话与执行舞台复用通用对话组件） */
+  lockedThread?: {
+    readonly root: string
+    readonly threadId: string
+    readonly agentId?: string
+    readonly headerExtra?: ReactNode
+    readonly headerActions?: ReactNode
+  }
 }
 
 interface EmbeddedChatProps {

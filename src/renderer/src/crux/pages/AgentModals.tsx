@@ -12,6 +12,7 @@ import { AgentAvatarPicker } from '../AgentAvatar'
 import { identityTone } from '../identity-tone'
 import {
   useCollaborationPlatform,
+  type AgentApprovalMode,
   type AgentVisibility,
   type IsolationMode
 } from '../collaboration-platform-store'
@@ -95,6 +96,7 @@ export function CreateAgentModal({
   defaultSpaceId,
   detectedRuntimes,
   machineName,
+  initialRepoPath,
   onClose,
   onCreated
 }: {
@@ -102,6 +104,7 @@ export function CreateAgentModal({
   defaultSpaceId: string
   detectedRuntimes: AcpAgentStatus[]
   machineName: string
+  initialRepoPath?: string
   onClose: () => void
   onCreated: (agentId: string) => void
 }): JSX.Element | null {
@@ -120,9 +123,12 @@ export function CreateAgentModal({
   const [customRuntimeId, setCustomRuntimeId] = useState<string | undefined>(undefined)
   const [workingDirectory, setWorkingDirectory] = useState<CruxWorkingDirectoryMode>('repo')
   const [isolationMode, setIsolationMode] = useState<IsolationMode>('worktree')
+  const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('auto')
+  const [concurrency, setConcurrency] = useState<number>(2)
+  const [localWorkdirPath, setLocalWorkdirPath] = useState<string>(() => initialRepoPath?.trim() ?? '')
   const [instructions, setInstructions] = useState('')
   const [instructionsExpanded, setInstructionsExpanded] = useState(false)
-  const [repos, setRepos] = useState<string[]>([])
+  const [repos, setRepos] = useState<string[]>(() => (initialRepoPath?.trim() ? [initialRepoPath.trim()] : []))
   const [addingRepo, setAddingRepo] = useState(false)
   const [repoDraft, setRepoDraft] = useState('')
 
@@ -138,6 +144,7 @@ export function CreateAgentModal({
     setCustomRuntimeId(undefined)
     setWorkingDirectory(preset.workingDirectory)
     setIsolationMode(preset.isolationMode)
+    setConcurrency(preset.isolationMode === 'worktree' ? 2 : 1)
     if (!roleTitle.trim() || SCENARIO_PRESETS.some((p) => p.defaultRole === roleTitle.trim())) {
       setRoleTitle(preset.defaultRole)
     }
@@ -151,16 +158,24 @@ export function CreateAgentModal({
     const picked = await api.pickProject()
     if (!picked) return
     const trimmed = picked.trim()
-    if (trimmed && !repos.includes(trimmed)) {
-      setRepos((prev) => [...prev, trimmed])
+    if (trimmed) {
+      setLocalWorkdirPath(trimmed)
       setWorkingDirectory('repo')
+      if (!repos.includes(trimmed)) {
+        setRepos((prev) => [...prev, trimmed])
+      }
     }
   }
 
   const commitRepoDraft = (): void => {
     const trimmed = repoDraft.trim()
-    if (trimmed && !repos.includes(trimmed)) {
-      setRepos((prev) => [...prev, trimmed])
+    if (trimmed) {
+      if (!localWorkdirPath.trim() && /^(?:[A-Za-z]:[\\/]|\/)/.test(trimmed)) {
+        setLocalWorkdirPath(trimmed)
+      }
+      if (!repos.includes(trimmed)) {
+        setRepos((prev) => [...prev, trimmed])
+      }
       setWorkingDirectory('repo')
     }
     setRepoDraft('')
@@ -188,8 +203,13 @@ export function CreateAgentModal({
     if (res?.ok) {
       const created = [...res.data.agents].reverse().find((a) => a.spaceId === spaceId && a.name === name)
       if (created) {
-        updateAgentMeta(created.id, { visibility, isolationMode, customRuntimeId })
-        setAgentSlotOverride(created.id, { runtimeKind, runtimeId, workingDirectory })
+        updateAgentMeta(created.id, { visibility, isolationMode, approvalMode, concurrency, customRuntimeId })
+        setAgentSlotOverride(created.id, {
+          runtimeKind,
+          runtimeId,
+          workingDirectory,
+          localWorkdirPath: localWorkdirPath.trim()
+        })
         if (finalInstructions) recordAgentInstructionVersion(created.id, finalInstructions, '初始创建')
         onCreated(created.id)
       } else {
@@ -338,15 +358,61 @@ export function CreateAgentModal({
             )}
           </div>
 
-          {/* 工作方式 + 附加 Git 仓库 */}
+          {/* 审批与并发策略 */}
+          <div className="collab-form-grid-2">
+            <div className="collab-form-field">
+              <span className="collab-form-label">执行自主性</span>
+              <Select
+                className="w-full"
+                value={approvalMode}
+                onChange={(v) => setApprovalMode(v as AgentApprovalMode)}
+                options={[
+                  { value: 'auto', label: '自动执行（免反复确认）' },
+                  { value: 'ask', label: '改文件/高危时询问' },
+                  { value: 'follow_runtime', label: '跟随引擎默认' }
+                ]}
+              />
+            </div>
+            <div className="collab-form-field">
+              <span className="collab-form-label">并行与目录策略</span>
+              <Select
+                className="w-full"
+                value={`${isolationMode}:${concurrency}`}
+                onChange={(v) => {
+                  const [nextIso, nextConc] = v.split(':') as [IsolationMode, string]
+                  setIsolationMode(nextIso)
+                  setConcurrency(Number(nextConc) || 1)
+                }}
+                options={[
+                  { value: 'worktree:2', label: 'Worktree 并行 (最多 2 个)' },
+                  { value: 'worktree:4', label: 'Worktree 并行 (最多 4 个)' },
+                  { value: 'in_place:1', label: '原地目录串行 (最多 1 个)' }
+                ]}
+              />
+            </div>
+          </div>
+
+          {/* 工作方式 + 绑定本机代码目录 */}
           <div className="collab-form-field">
-            <span className="collab-form-label">工作方式</span>
+            <span className="collab-form-label">绑定本机代码目录与工作方式</span>
             <Select
               className="w-full"
               value={workingDirectory}
               onChange={(v) => setWorkingDirectory(v as CruxWorkingDirectoryMode)}
               options={[...WORKDIR_MODE_OPTIONS]}
             />
+            {workingDirectory === 'repo' && (
+              <div className="flex items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-panel px-2.5 py-1.5 text-my-xs">
+                <span className="min-w-0 flex-1 truncate font-mono text-my-2xs text-my-secondary" title={localWorkdirPath || undefined}>
+                  {localWorkdirPath.trim() ? localWorkdirPath.trim() : '尚未绑定本机代码目录（建议直接绑定，如 honsky-frontend）'}
+                </span>
+                {hasIpc && (
+                  <Button size="sm" variant="outline" onClick={() => void pickRepoFolder()}>
+                    <FolderGit2 size={12} />{localWorkdirPath.trim() ? '更换' : '选择目录…'}
+                  </Button>
+                )}
+              </div>
+            )}
 
             {repos.length > 0 && (
               <div className="flex flex-wrap gap-1.5 pt-1">

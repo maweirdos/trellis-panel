@@ -13,7 +13,8 @@ import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, Tabs, useNow } f
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
 import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
-import { isActiveRunStatus, RUN_STATUS_META, useTaskRuns } from './task-run-store'
+import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
+import { TaskExecutionStatusPill, useTaskExecutions } from './execution'
 import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
 import { TaskOutputReviewBoardBadge } from './task-output-review/task-output-review'
@@ -196,7 +197,8 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const typeWorkflows = useCollaborationPlatform((platform) => platform.typeWorkflows)
   const platformFavorites = useCollaborationPlatform((platform) => platform.favorites)
   const togglePlatformFavorite = useCollaborationPlatform((platform) => platform.toggleFavorite)
-  const runs = useTaskRuns((runState) => runState.runs)
+  const sessions = useTaskExecutions((execState) => execState.sessions)
+  const ensureExecutionsSubscribed = useTaskExecutions((execState) => execState.ensureSubscribed)
   const { sources: externalSources } = useExternalWorkSources()
   const activeExternalConnectionId = useExternalWorkNav((nav) => nav.activeConnectionId)
   const setActiveExternalConnectionId = useExternalWorkNav((nav) => nav.setActiveConnectionId)
@@ -225,6 +227,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const [openTaskFocus, setOpenTaskFocus] = useState<TaskFocusTarget | undefined>(undefined)
   const mounted = useRef(true)
   const canInteract = useInteractionGuard()
+  useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { if (!savedLocation) setLayout(initialLayout) }, [initialLayout])
   const restoredView = useRef(Boolean(savedLocation))
@@ -828,10 +831,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     const task = currentTask(id)
     if (!task) return
     const insight = insightMap.get(id)
-    const activeRun = runs.find((run) => run.taskId === id && isActiveRunStatus(run.status))
+    const activeSession = sessions.find((session) => session.taskId === id && isActiveTaskExecutionStatus(session.status))
     if (insight?.group === 'confirm' || (insight?.action && insight.canAct)) {
       setOpenTaskFocus({ key: `${id}:workflow:${Date.now()}`, tab: 'workflow' })
-    } else if (activeRun || task.dispatch?.status === 'waiting_runtime') {
+    } else if (activeSession || task.dispatch?.status === 'waiting_runtime') {
       setOpenTaskFocus({ key: `${id}:runs:${Date.now()}`, tab: 'runs' })
     } else {
       setOpenTaskFocus(undefined)
@@ -868,29 +871,30 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       hideSaveView: scope !== 'space',
       emptyState: mineEmptyState,
       identifier: (issue) => issue.id,
-      renderRowMeta: (issue) => renderInsightBadge(issue.id, detailOpen),
-      renderBoardReview: issue => {
+      renderRowMeta: (issue) => {
+        const insightBadge = renderInsightBadge(issue.id, detailOpen)
+        const hasSession = sessions.some((session) => session.taskId === issue.id)
+        if (!insightBadge && !hasSession) return null
+        return (
+          <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+            {insightBadge}
+            {hasSession && <TaskExecutionStatusPill taskId={issue.id} compact />}
+          </span>
+        )
+      },
+      renderBoardReview: (issue) => {
         const task = taskById.get(issue.id)
         if (!task) return null
         const insightBadge = renderInsightBadge(issue.id, true)
-        const taskRuns = runs.filter((run) => run.taskId === task.id)
-        const activeRun = taskRuns.find((run) => isActiveRunStatus(run.status))
-        const queuedCount = taskRuns.filter((run) => run.status === 'queued').length
-        const showRunChip = Boolean(activeRun || queuedCount > 0 || task.executor)
-        if (!insightBadge && !task.outputReview && !showRunChip) return null
+        const hasSession = sessions.some((session) => session.taskId === task.id)
+        const showExecutorChip = Boolean(!hasSession && task.executor)
+        if (!insightBadge && !task.outputReview && !hasSession && !showExecutorChip) return null
         return (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {insightBadge}
             {task.outputReview && <TaskOutputReviewBoardBadge task={task} />}
-            {activeRun ? (
-              <span className="inline-flex items-center gap-1 rounded-my-base bg-my-info-subtle px-1.5 py-0.5 text-my-2xs text-my-info-text">
-                <Bot size={11} />
-                {activeRun.executorName} · {RUN_STATUS_META[activeRun.status].label}
-              </span>
-            ) : queuedCount > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-my-base bg-my-layer-2 px-1.5 py-0.5 text-my-2xs text-my-secondary">
-                <Bot size={11} />排队 {queuedCount}
-              </span>
+            {hasSession ? (
+              <TaskExecutionStatusPill taskId={task.id} compact />
             ) : task.executor ? (
               <span className="inline-flex items-center gap-1 rounded-my-base bg-my-layer-2 px-1.5 py-0.5 text-my-2xs text-my-tertiary">
                 <Bot size={11} />{task.executor.name}

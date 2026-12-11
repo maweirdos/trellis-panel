@@ -67,8 +67,16 @@
   color: var(--my-txt-primary);
 }
 
+.bot-status-pill:active {
+  background: var(--my-bg-layer-transparent-active);
+}
+
 .bot-welcome-stage {
   margin-bottom: var(--my-space-2);
+}
+
+.acp-content[data-empty] > .acp-composer-region:has(+ .bot-suggestion-group) {
+  padding-block-end: var(--my-space-8);
 }
 
 .bot-suggestion-group {
@@ -81,7 +89,8 @@
   min-height: var(--my-control-height);
   align-items: center;
   gap: var(--my-space-8);
-  padding: var(--my-space-6) var(--my-space-10);
+  padding: var(--my-space-6) var(--my-space-16);
+  border: 0;
   border-radius: var(--my-radius-base);
   background: transparent;
   color: var(--my-txt-secondary);
@@ -92,10 +101,25 @@
     color var(--my-motion-fast) var(--my-ease-out);
 }
 
+.bot-suggestion-row > svg {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
 .bot-suggestion-row:hover,
 .bot-suggestion-row:focus-visible {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
+}
+
+.bot-suggestion-row:active {
+  background: var(--my-bg-layer-transparent-active);
+  color: var(--my-txt-primary);
+}
+
+.bot-suggestion-row:is(:hover, :focus-visible, :active) > svg {
+  color: var(--my-txt-icon-primary);
 }
 
 .bot-suggestion-refresh {
@@ -104,7 +128,9 @@
   gap: var(--my-space-4);
   height: var(--my-control-height-sm);
   padding-inline: var(--my-space-8);
+  border: 0;
   border-radius: var(--my-radius-base);
+  background: transparent;
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-xs);
   opacity: 0;
@@ -124,6 +150,17 @@
   color: var(--my-txt-primary);
 }
 
+.bot-suggestion-refresh:active {
+  background: var(--my-bg-layer-transparent-active);
+  color: var(--my-txt-primary);
+}
+
+@media (hover: none) {
+  .bot-suggestion-refresh {
+    opacity: 1;
+  }
+}
+
 .bot-spotlight-card {
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
 }
@@ -131,6 +168,7 @@
 @media (prefers-reduced-motion: reduce) {
   .bot-status-pill,
   .bot-suggestion-row,
+  .bot-suggestion-row > svg,
   .bot-suggestion-refresh {
     transition-duration: 0s;
   }

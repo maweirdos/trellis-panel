@@ -7,8 +7,9 @@ import { AgentAvatar } from '../AgentAvatar'
 import { GetStartedWidget } from '../GetStartedWidget'
 import { FlowIcon } from '../icons'
 import { matchDetectedRuntime, useLocalExecutionSlot } from '../local-execution-slot'
+import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, TASK_EXECUTION_INTENT_META, type AgentPresenceState } from '@shared/task-execution-session'
+import { useTaskExecutions } from '../execution'
 import { isTriagePending, spaceTasks, statusOf, useCrux } from '../store'
-import { AGENT_PRESENCE_META, computeAgentPresence, useTaskRuns } from '../task-run-store'
 import { formatCollaborationTime, PageHeader, selectSnapshotCount, StatusBadge } from '../ui'
 import { SpaceEditor } from './SpacesPage'
 
@@ -19,10 +20,13 @@ export function OverviewPage(): JSX.Element | null {
   const openTask = useCrux((s) => s.openTask)
   const canManage = useCrux((s) => s.workspaceContext.canManage)
   const context = useCrux((s) => s.workspaceContext)
-  const runs = useTaskRuns((s) => s.runs)
+  const sessions = useTaskExecutions((s) => s.sessions)
+  const ensureSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
   const [creatingSpace, setCreatingSpace] = useState(false)
   const [detectedRuntimes, setDetectedRuntimes] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
+
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetectedRuntimes)
@@ -62,6 +66,45 @@ export function OverviewPage(): JSX.Element | null {
   const canCreateTask = !space.archived && (canManage || !context.actorId || space.memberIds.includes(context.actorId))
 
   const activeAgents = snapshot.agents.filter((agent) => agent.spaceId === space.id && agent.enabled && !agent.archived)
+  const presenceSortOrder: Record<AgentPresenceState, number> = {
+    blocked: 0,
+    working: 1,
+    error: 2,
+    idle: 3,
+    offline: 4,
+  }
+  const agentEntries = activeAgents
+    .map((agent) => {
+      const resolved = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
+      const matched = matchDetectedRuntime(detectedRuntimes, resolved.runtimeKind, resolved.runtimeId)
+      const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', Boolean(matched?.available && !matched?.setupRequired))
+      const session = presence.activeSession ?? presence.recentSession
+      let subtitle: string | null = null
+      let targetTaskId: string | null = null
+      if (presence.activeSession) {
+        const intentLabel = TASK_EXECUTION_INTENT_META[presence.activeSession.intent].shortLabel
+        const extraSuffix = presence.activeCount > 1 ? ` · +${presence.activeCount - 1} 项` : ''
+        subtitle = `${intentLabel} · ${presence.activeSession.taskId} ${presence.activeSession.brief.taskTitle}${extraSuffix}`
+        targetTaskId = presence.activeSession.taskId
+      } else if (session && (presence.state === 'error' || session.status === 'awaiting_review' || session.status === 'completed')) {
+        const prefix = presence.state === 'error'
+          ? '最近失败'
+          : session.status === 'awaiting_review'
+            ? '待验收'
+            : '最近完成'
+        subtitle = `${prefix} · ${session.taskId} ${session.brief.taskTitle}`
+        targetTaskId = session.taskId
+      } else if (presence.state === 'offline') {
+        subtitle = '运行环境未就绪'
+      }
+      return { agent, presence, subtitle, targetTaskId }
+    })
+    .sort((left, right) => {
+      const rankDiff = presenceSortOrder[left.presence.state] - presenceSortOrder[right.presence.state]
+      if (rankDiff !== 0) return rankDiff
+      return left.agent.name.localeCompare(right.agent.name, 'zh-CN')
+    })
+
   const categoryCounts = {
     done: 0,
     in_review: 0,
@@ -227,14 +270,11 @@ export function OverviewPage(): JSX.Element | null {
               <ArrowRight size={13} />
             </Button>
           </header>
-          {activeAgents.length === 0 ? (
+          {agentEntries.length === 0 ? (
             <p className="py-4 text-center text-my-xs text-my-tertiary">当前空间暂无启用的 Agent。</p>
           ) : (
             <ul className="space-y-1.5">
-              {activeAgents.slice(0, 6).map((agent) => {
-                const resolved = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
-                const matched = matchDetectedRuntime(detectedRuntimes, resolved.runtimeKind, resolved.runtimeId)
-                const presence = computeAgentPresence(agent.id, runs, Boolean(matched?.available && !matched?.setupRequired))
+              {agentEntries.slice(0, 6).map(({ agent, presence, subtitle, targetTaskId }) => {
                 const meta = AGENT_PRESENCE_META[presence.state]
                 const toneClass =
                   meta.tone === 'success'
@@ -246,14 +286,39 @@ export function OverviewPage(): JSX.Element | null {
                         : meta.tone === 'danger'
                           ? 'bg-my-danger-subtle text-my-danger-text'
                           : 'bg-my-layer-1 text-my-tertiary'
-                return (
-                  <li key={agent.id} className="flex items-center gap-2.5 rounded-my-base px-2 py-1.5 transition-colors hover:bg-my-layer-1">
+                const rowContent = (
+                  <>
                     <AgentAvatar avatarId={agent.avatarId} size={24} />
-                    <span className="min-w-0 flex-1 truncate text-my-sm text-my-primary">{agent.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="my-item-title block truncate text-my-primary">{agent.name}</span>
+                      {subtitle && (
+                        <span className="my-item-description block truncate tabular-nums" title={subtitle}>
+                          {subtitle}
+                        </span>
+                      )}
+                    </div>
                     <span className={`inline-flex shrink-0 items-center gap-1 rounded-my-base px-1.5 py-0.5 text-my-2xs ${toneClass}`}>
-                      <Bot size={11} />
+                      <Bot size={11} aria-hidden="true" />
                       <span>{meta.label}</span>
                     </span>
+                  </>
+                )
+                return (
+                  <li key={agent.id}>
+                    {targetTaskId ? (
+                      <button
+                        type="button"
+                        onClick={() => openTask(targetTaskId)}
+                        className="flex w-full items-center gap-2.5 rounded-my-base px-2 py-1.5 text-left transition-colors hover:bg-my-layer-1"
+                        title={`查看关联任务：${subtitle ?? targetTaskId}`}
+                      >
+                        {rowContent}
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2.5 rounded-my-base px-2 py-1.5 transition-colors hover:bg-my-layer-1">
+                        {rowContent}
+                      </div>
+                    )}
                   </li>
                 )
               })}

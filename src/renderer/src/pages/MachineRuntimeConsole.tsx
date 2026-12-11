@@ -1,14 +1,16 @@
 import { useShallow } from 'zustand/react/shallow'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   Activity, AlertTriangle, ArrowUpRight, Bot, Brain, Check, ChevronDown, ChevronRight, Coffee, Copy, Download, ExternalLink, Eye, EyeOff,
-  FolderOpen, HardDrive, Loader2, Palette, Play, Plug, Plus, RefreshCw, RotateCcw, Search,
+  FolderOpen, Globe, HardDrive, Layers, Loader2, Lock, Palette, Play, Plus, RefreshCw, RotateCcw, Search,
   Server, Settings2, Sparkles, Square, Terminal, Trash2, X, Zap
 } from 'lucide-react'
 import type { CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { DesktopTeamConnection } from '@shared/team-desktop'
-import type { AcpAgentStatus, AcpConnectionProbeResult, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress, McpInfo } from '../../../shared/types'
+import type { AcpAgentStatus, AcpConnectionProbeResult, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
+import { isDaemonVersionError } from '../../../shared/daemon/health-errors'
 import { api, hasIpc } from '../api'
+import { useDaemonRecoveryEffect } from '../daemon/useDaemonHealth'
 import { cleanRuntimeConfig, runtimeConfigError } from '../acp/runtime-config'
 import { runtimeConnectionState, runtimeHealthLabel } from '../acp/runtime-status'
 import { getRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
@@ -30,8 +32,9 @@ import {
   type LocalApprovalPolicy,
   type MachineVisibilityScope
 } from '../crux/local-execution-slot'
+import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
+import { useTaskExecutions } from '../crux/execution'
 import { useCrux } from '../crux/store'
-import { isActiveRunStatus, useTaskRuns } from '../crux/task-run-store'
 import { EffortDetentFader, EffortStylePickerPopover } from '../components/effort/EffortDetentFader'
 import { EFFORT_TRACK_TONES, findEffortStyleOption, useIsDarkTheme } from '../components/effort/effort-catalog'
 import { ContextSidebarPane } from '../my/layout/ContextRegion'
@@ -305,8 +308,12 @@ function normalizeEffortChoices(choices: readonly { value: string; label: string
 }
 
 function isDaemonOutdatedMessage(message: string | undefined): boolean {
+  return isDaemonVersionError(message)
+}
+
+function isDaemonUnavailableMessage(message: string | undefined): boolean {
   if (!message) return false
-  return /daemon build is outdated|unverified|--trellis-role=control|daemon.*outdated/i.test(message)
+  return /No verified daemon is running|daemon.*not running|daemon is unavailable|守护进程.*已停止/i.test(message)
 }
 
 function formatDaemonActionError(raw: string): string {
@@ -371,17 +378,22 @@ function classifyAiProviderSource(provider: { name: string; baseUrl: string; id:
   return { sourceKind: 'provider', sourceLabel: provider.name || 'AI 供应商' }
 }
 
-function buildOscSvg(samples: number[]): { line: string; area: string; last: { x: number; y: number } } | null {
+function buildOscSvg(samples: number[]): {
+  line: string
+  area: string
+  coords: Array<{ x: number; y: number }>
+  last: { x: number; y: number }
+} | null {
   if (samples.length === 0) return null
   const points = samples.length === 1 ? [samples[0], samples[0]] : samples
   const min = Math.min(...points)
   const max = Math.max(...points)
-  const span = Math.max(12, (max - min) * 1.45)
-  const base = Math.max(0, min - span * 0.22)
+  const span = Math.max(14, (max - min) * 1.5)
+  const base = Math.max(0, min - span * 0.24)
   const coords = points.map((value, index) => {
-    const x = (index / (points.length - 1)) * 172
-    const y = 30 - ((value - base) / span) * 22
-    return { x: Number(x.toFixed(1)), y: Number(Math.max(4, Math.min(32, y)).toFixed(1)) }
+    const x = 6 + (index / (points.length - 1)) * 184
+    const y = 34 - ((value - base) / span) * 24
+    return { x: Number(x.toFixed(1)), y: Number(Math.max(6, Math.min(36, y)).toFixed(1)) }
   })
   let line = `M ${coords[0].x} ${coords[0].y}`
   for (let i = 1; i < coords.length; i++) {
@@ -390,8 +402,110 @@ function buildOscSvg(samples: number[]): { line: string; area: string; last: { x
     const midX = ((prev.x + curr.x) / 2).toFixed(1)
     line += ` C ${midX} ${prev.y}, ${midX} ${curr.y}, ${curr.x} ${curr.y}`
   }
-  const area = `${line} L 172 36 L 0 36 Z`
-  return { line, area, last: coords[coords.length - 1] }
+  const area = `${line} L ${coords[coords.length - 1].x} 44 L ${coords[0].x} 44 Z`
+  return { line, area, coords: samples.length === 1 ? [coords[coords.length - 1]] : coords, last: coords[coords.length - 1] }
+}
+
+type HostVisualState = 'online' | 'busy' | 'warn' | 'offline'
+
+function MiniIsoMachine({ state }: { state: HostVisualState }): JSX.Element {
+  return (
+    <svg
+      className={`mc-iso-svg is-${state}`}
+      width="26"
+      height="24"
+      viewBox="0 0 36 34"
+      fill="none"
+      aria-hidden="true"
+    >
+      <g className="mc-iso-layer is-bottom">
+        <path className="mc-iso-side" d="M5 23.2v2.4c0 .9.5 1.7 1.4 2.2l10.2 5.4c.9.5 1.9.5 2.8 0l10.2-5.4c.9-.5 1.4-1.3 1.4-2.2v-2.4l-11.6 6.1c-.9.5-1.9.5-2.8 0L5 23.2Z" />
+        <path className="mc-iso-top" d="M6.4 21.1 16.6 15.7c.9-.5 1.9-.5 2.8 0l10.2 5.4c1.2.6 1.2 2.2 0 2.8l-10.2 5.4c-.9.5-1.9.5-2.8 0L6.4 23.9c-1.2-.6-1.2-2.2 0-2.8Z" />
+      </g>
+      <g className="mc-iso-layer is-mid">
+        <path className="mc-iso-side" d="M5 16.4v2.4c0 .9.5 1.7 1.4 2.2l10.2 5.4c.9.5 1.9.5 2.8 0l10.2-5.4c.9-.5 1.4-1.3 1.4-2.2v-2.4l-11.6 6.1c-.9.5-1.9.5-2.8 0L5 16.4Z" />
+        <path className="mc-iso-top" d="M6.4 14.3 16.6 8.9c.9-.5 1.9-.5 2.8 0l10.2 5.4c1.2.6 1.2 2.2 0 2.8l-10.2 5.4c-.9.5-1.9.5-2.8 0L6.4 17.1c-1.2-.6-1.2-2.2 0-2.8Z" />
+      </g>
+      <g className="mc-iso-layer is-top">
+        <path className="mc-iso-side" d="M5 9.6V12c0 .9.5 1.7 1.4 2.2l10.2 5.4c.9.5 1.9.5 2.8 0l10.2-5.4c.9-.5 1.4-1.3 1.4-2.2V9.6l-11.6 6.1c-.9.5-1.9.5-2.8 0L5 9.6Z" />
+        <path className="mc-iso-top is-deck" d="M6.4 7.5 16.6 2.1c.9-.5 1.9-.5 2.8 0l10.2 5.4c1.2.6 1.2 2.2 0 2.8l-10.2 5.4c-.9.5-1.9.5-2.8 0L6.4 10.3c-1.2-.6-1.2-2.2 0-2.8Z" />
+        <circle className={`mc-iso-led is-${state}`} cx="25.5" cy="14.2" r="1.65" />
+      </g>
+    </svg>
+  )
+}
+
+function HostEcgMonitor({ state }: { state: HostVisualState }): JSX.Element {
+  const pulsePath = 'M0 8 H11 L14 6.3 L16.8 8 H20.8 L23.4 11.1 L27 1.8 L30.6 13.8 L33.4 6.2 L36 8 H41.5 L44.5 6.8 L47.5 8 H56'
+  return (
+    <svg className={`mc-ecg is-${state}`} viewBox="0 0 56 16" aria-hidden="true">
+      <line className="mc-ecg-axis" x1="0" y1="8" x2="56" y2="8" />
+      {state === 'offline' ? (
+        <line className="mc-ecg-flat" x1="2" y1="8" x2="54" y2="8" />
+      ) : (
+        <>
+          <path className="mc-ecg-ghost" d={pulsePath} />
+          <path className="mc-ecg-beam" d={pulsePath} />
+        </>
+      )}
+    </svg>
+  )
+}
+
+function SignalStrengthBars({ ms }: { ms: number }): JSX.Element {
+  const level = ms <= 900 ? 3 : ms <= 2600 ? 2 : 1
+  const tone = level === 1 ? 'is-warn' : 'is-ok'
+  return (
+    <span className={`mc-sig-bars ${tone}`} aria-hidden="true">
+      <span className={`mc-sig-bar is-1${level >= 1 ? ' is-lit' : ''}`} />
+      <span className={`mc-sig-bar is-2${level >= 2 ? ' is-lit' : ''}`} />
+      <span className={`mc-sig-bar is-3${level >= 3 ? ' is-lit' : ''}`} />
+    </span>
+  )
+}
+
+function EffortMicroBars({
+  index,
+  count,
+  active,
+  peak
+}: {
+  index: number
+  count: number
+  active: boolean
+  peak: boolean
+}): JSX.Element {
+  const ratio = count <= 1 ? 1 : index / (count - 1)
+  const lit = Math.max(1, Math.round(ratio * 5))
+  return (
+    <span className={`mc-ef-bars${active ? ' is-active' : ''}${peak ? ' is-peak' : ''}`} aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((bar) => (
+        <span key={bar} className={`mc-ef-bar is-${bar}${bar <= lit ? ' is-lit' : ''}`} />
+      ))}
+    </span>
+  )
+}
+
+function countAgentsForRuntime(
+  item: Pick<UnifiedRuntimeItem, 'id' | 'kind'>,
+  agentsList: ReadonlyArray<{ archived?: boolean; runtimeKind?: string }> | undefined
+): number {
+  if (!agentsList?.length) return 0
+  const rtLower = item.id.toLowerCase()
+  let count = 0
+  for (const agent of agentsList) {
+    if (agent.archived) continue
+    if (item.kind === 'custom') {
+      if (agent.runtimeKind === 'custom') count++
+    } else if (rtLower.includes('codex')) {
+      if (agent.runtimeKind === 'codex') count++
+    } else if (rtLower.includes('claude')) {
+      if (agent.runtimeKind === 'claude-code') count++
+    } else if (agent.runtimeKind === 'custom') {
+      count++
+    }
+  }
+  return count
 }
 
 export interface MachineRuntimeConsoleProps {
@@ -403,7 +517,6 @@ export interface MachineRuntimeConsoleProps {
 
 export function MachineRuntimeConsole({
   onOpenModels,
-  onOpenGateway,
   onOpenDaemonLogs,
   onManageAgents
 }: MachineRuntimeConsoleProps): JSX.Element {
@@ -412,7 +525,8 @@ export function MachineRuntimeConsole({
   const saveSettings = useApp((s) => s.saveSettings)
   const snapshot = useCrux((s) => s.snapshot)
   const workspaceContext = useCrux((s) => s.workspaceContext)
-  const runs = useTaskRuns((s) => s.runs)
+  const sessions = useTaskExecutions((s) => s.sessions)
+  const ensureExecutionsSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
 
   const {
     defaultSlot,
@@ -443,16 +557,40 @@ export function MachineRuntimeConsole({
 
   const [agents, setAgents] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
   const [daemon, setDaemon] = useState<DaemonSummary | null>(null)
-  const [daemonBusy, setDaemonBusy] = useState(false)
+  const [daemonPendingAction, setDaemonPendingAction] = useState<'start' | 'stop' | 'restart' | null>(null)
+  const daemonBusy = daemonPendingAction !== null
   const [daemonError, setDaemonError] = useState<string | null>(null)
   const [connections, setConnections] = useState<DesktopTeamConnection[]>([])
   const [checkingConnId, setCheckingConnId] = useState<string | null>(null)
-  const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
+  const [railSearchOpen, setRailSearchOpen] = useState(false)
+  const railSearchInputRef = useRef<HTMLInputElement | null>(null)
   const [statusFilter, setStatusFilter] = useState<'all' | 'attention'>('all')
   const [stageTab, setStageTab] = useState<'models' | 'env' | 'diag'>('models')
+  const [deckCollapsedId, setDeckCollapsedId] = useState<string | null>(null)
+  const oscGradId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const railListRef = useRef<HTMLDivElement | null>(null)
+  const cartButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const [railSlider, setRailSlider] = useState<{ y: number; h: number; visible: boolean; animate: boolean }>({
+    y: 0,
+    h: 0,
+    visible: false,
+    animate: false
+  })
+  const tabListRef = useRef<HTMLDivElement | null>(null)
+  const tabButtonRefs = useRef<Record<'models' | 'env' | 'diag', HTMLButtonElement | null>>({
+    models: null,
+    env: null,
+    diag: null
+  })
+  const [tabSlider, setTabSlider] = useState<{ x: number; w: number; visible: boolean; animate: boolean }>({
+    x: 0,
+    w: 0,
+    visible: false,
+    animate: false
+  })
   const [pendingAction, setPendingAction] = useState<string | null>(null)
   const [rowError, setRowError] = useState<Record<string, string>>({})
   const [setupTasks, setSetupTasks] = useState<Record<string, SetupTaskView>>({})
@@ -490,11 +628,14 @@ export function MachineRuntimeConsole({
   }, [])
   const catalogRoot = workRoot || activeProjectRoot
   const modelCatalog = useConversationModelCatalog(catalogRoot, hasIpc && Boolean(catalogRoot), 'runtime-console')
+  const daemonStopped = Boolean(hasIpc && daemon && !daemon.running && !daemonBusy)
+
   useEffect(() => {
-    if (hasIpc && catalogRoot) void modelCatalog.refresh()
-  }, [catalogRoot, modelCatalog.refresh])
+    if (hasIpc && catalogRoot && !daemonStopped) void modelCatalog.refresh()
+  }, [catalogRoot, daemonStopped, modelCatalog.refresh])
 
   const liveRef = useRef(true)
+  useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
   useEffect(() => {
     liveRef.current = true
     const unsub = subscribeRuntimeInventory(setAgents)
@@ -549,12 +690,6 @@ export function MachineRuntimeConsole({
     } catch {
       // 未绑定远端团队服务时保持空列表
     }
-    try {
-      const mcp = await api.getMcpInfo?.()
-      if (liveRef.current && mcp) setMcpInfo(mcp)
-    } catch {
-      // 无 MCP 网关状态时保持空值
-    }
   }, [])
 
   useEffect(() => {
@@ -562,6 +697,10 @@ export function MachineRuntimeConsole({
     if (!hasIpc || !api.teamDesktop?.onChanged) return
     return api.teamDesktop.onChanged(() => { void loadInfrastructure() })
   }, [loadInfrastructure])
+
+  useDaemonRecoveryEffect(() => {
+    void loadInfrastructure()
+  }, true)
 
   const triggerCmdFlash = useCallback((): void => {
     setFlashCmd(true)
@@ -648,7 +787,7 @@ export function MachineRuntimeConsole({
 
   const readyCount = unifiedRuntimes.filter((item) => item.ready).length
   const attentionCount = unifiedRuntimes.filter((item) => item.needsAttention).length
-  const activeRunCount = runs.filter((run) => isActiveRunStatus(run.status)).length
+  const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
   const activeConnections = connections.filter((item) => item.state === 'active' && !item.accessLocked)
   const availableSpaces = snapshot?.spaces.filter((space) => !space.archived) ?? []
   const machineTitle = activeConnections[0]?.deviceName || workspaceContext.projectName || '本机算力工作台'
@@ -1015,25 +1154,29 @@ export function MachineRuntimeConsole({
 
   const handleDaemonAction = async (action: 'start' | 'restart' | 'stop'): Promise<void> => {
     if (!hasIpc || !api.daemon || daemonBusy) return
-    if (action === 'stop' || (action === 'restart' && (daemon?.activeJobs ?? 0) > 0)) {
+    const runningWorkCount = Math.max(daemon?.activeJobs ?? 0, activeRunCount)
+    if ((action === 'stop' || action === 'restart') && runningWorkCount > 0) {
       const ok = await confirmDialog({
         title: action === 'stop' ? '停止本机后台服务？' : '重启本机后台服务？',
         message: action === 'stop'
-          ? '停止后将中断本机正在运行的 Agent 会话与任务，可随时在此重新启动。'
-          : `当前检测到 ${daemon?.activeJobs ?? 0} 个运行中的后台任务，重启会先安全停止旧进程再加载新版本。`,
-        confirmText: action === 'stop' ? '确认停止' : '停止任务并重启',
+          ? `当前检测到 ${runningWorkCount} 个运行中的后台任务，停止将中断它们，可随时在此重新启动。`
+          : `当前检测到 ${runningWorkCount} 个运行中的后台任务，重启会先安全停止旧进程再加载新版本。`,
+        confirmText: action === 'stop' ? '停止任务并关闭服务' : '停止任务并重启',
         danger: true
       })
       if (!ok) return
     }
-    setDaemonBusy(true)
+    setDaemonPendingAction(action)
     setDaemonError(null)
+    let succeeded = false
     try {
       const reply = action === 'start'
         ? await api.daemon.start()
         : action === 'stop'
           ? await api.daemon.stop()
-          : await api.daemon.restart()
+          : api.daemon.switchNow
+            ? await api.daemon.switchNow({ force: true })
+            : await api.daemon.restart()
       const failed = !reply || typeof reply !== 'object' || ('ok' in reply && !reply.ok)
       if (failed) {
         const message = formatDaemonActionError(
@@ -1042,27 +1185,52 @@ export function MachineRuntimeConsole({
         if (liveRef.current) setDaemonError(message)
         pushToast({ kind: 'error', title: '守护进程操作失败', body: message })
       } else {
+        succeeded = true
         setRowError({})
+        if (liveRef.current) {
+          if (action === 'stop') {
+            setDaemon({ running: false, activeJobs: 0, buildState: undefined, label: '已停止' })
+          } else {
+            const info = ('data' in reply && reply.data && typeof reply.data === 'object'
+              ? reply.data
+              : null) as { running?: boolean; pid?: number | null; owner?: { pid?: number }; activeJobs?: number; activeCount?: number; state?: string; phase?: string } | null
+            const running = info ? (info.running === true || info.state === 'running' || info.phase === 'ready') : true
+            const pid = info
+              ? (typeof info.pid === 'number' ? info.pid : typeof info.owner?.pid === 'number' ? info.owner.pid : undefined)
+              : undefined
+            setDaemon({
+              running,
+              pid,
+              activeJobs: typeof info?.activeJobs === 'number' ? info.activeJobs : (typeof info?.activeCount === 'number' ? info.activeCount : 0),
+              buildState: running ? 'current' : undefined,
+              label: running ? '运行中' : '未启动'
+            })
+          }
+        }
         pushToast({
           kind: 'success',
           title: action === 'start' ? '本机后台服务已启动' : action === 'stop' ? '本机后台服务已停止' : '本机后台服务已重启并加载最新版本'
         })
-        if (action !== 'stop') {
-          const refreshed = await api.acpRuntimeRefresh().catch(() => null)
-          if (refreshed?.agents && liveRef.current) setAgents(refreshed.agents)
-          if (catalogRoot) {
-            void modelCatalog.refresh(true)
-            if (selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId, true)
-          }
-        }
       }
     } catch (error) {
       const message = formatDaemonActionError(error instanceof Error ? error.message : String(error))
       if (liveRef.current) setDaemonError(message)
       pushToast({ kind: 'error', title: '守护进程操作失败', body: message })
     } finally {
-      await loadInfrastructure().catch(() => undefined)
-      if (liveRef.current) setDaemonBusy(false)
+      if (liveRef.current) setDaemonPendingAction(null)
+    }
+    if (succeeded && action !== 'stop') {
+      void (async () => {
+        const refreshed = await api.acpRuntimeRefresh().catch(() => null)
+        if (refreshed?.agents && liveRef.current) setAgents(refreshed.agents)
+        if (catalogRoot) {
+          void modelCatalog.refresh(true)
+          if (selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId, true)
+        }
+        await loadInfrastructure().catch(() => undefined)
+      })()
+    } else if (!succeeded) {
+      void loadInfrastructure().catch(() => undefined)
     }
   }
 
@@ -1164,15 +1332,59 @@ export function MachineRuntimeConsole({
   }, [modelCatalog.instances, selected])
 
   useEffect(() => {
-    if (hasIpc && catalogRoot && selectedDriverInstanceId) {
+    if (hasIpc && catalogRoot && selectedDriverInstanceId && !daemonStopped) {
       void modelCatalog.ensure(selectedDriverInstanceId)
     }
-  }, [catalogRoot, modelCatalog.ensure, selectedDriverInstanceId])
+  }, [catalogRoot, daemonStopped, modelCatalog.ensure, selectedDriverInstanceId])
 
   useEffect(() => {
     setModelSourceFilter('all')
     setModelSearchQuery('')
+    setEffortPreview(null)
+    setDeckCollapsedId(null)
   }, [selected?.id])
+
+  useEffect(() => {
+    if (attentionCount === 0 && statusFilter === 'attention') {
+      setStatusFilter('all')
+    }
+  }, [attentionCount, statusFilter])
+
+  const showRailSearch = unifiedRuntimes.length > 8 || railSearchOpen || searchQuery.trim().length > 0
+
+  useEffect(() => {
+    if (railSearchOpen) {
+      const id = window.requestAnimationFrame(() => railSearchInputRef.current?.focus())
+      return () => window.cancelAnimationFrame(id)
+    }
+    return undefined
+  }, [railSearchOpen])
+
+  const measureRailSlider = useCallback((): void => {
+    const activeEl = selected ? cartButtonRefs.current.get(selected.id) : undefined
+    if (!activeEl) {
+      setRailSlider((prev) => (prev.visible ? { ...prev, visible: false } : prev))
+      return
+    }
+    const y = activeEl.offsetTop
+    const h = activeEl.offsetHeight
+    setRailSlider((prev) => {
+      if (prev.visible && prev.y === y && prev.h === h) return prev
+      return { y, h, visible: true, animate: prev.visible }
+    })
+  }, [selected])
+
+  useLayoutEffect(() => {
+    measureRailSlider()
+  }, [measureRailSlider, filteredRuntimes, daemonStopped, statusFilter, searchQuery])
+
+  useEffect(() => {
+    const railEl = railListRef.current
+    if (!railEl || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => measureRailSlider())
+    ro.observe(railEl)
+    return () => ro.disconnect()
+  }, [measureRailSlider])
 
   const selectedDriverInstance = useMemo(
     () => selectedDriverInstanceId ? modelCatalog.instances.find((item) => item.instanceId === selectedDriverInstanceId) : undefined,
@@ -1180,18 +1392,19 @@ export function MachineRuntimeConsole({
   )
   const selectedDriverRead = selectedDriverInstance?.read
   const selectedDescriptor = selectedDriverRead?.status === 'ready' ? selectedDriverRead.descriptor : undefined
+  const modelCatalogError = selectedDriverRead?.status === 'failed'
+    ? selectedDriverRead.error
+    : (selectedDriverInstanceId && modelCatalog.status === 'failed' ? modelCatalog.error : undefined)
+  const modelCatalogDaemonOffline = daemonStopped || isDaemonUnavailableMessage(modelCatalogError)
   const isModelCatalogLoading = Boolean(
-    hasIpc && selectedDriverInstanceId && (
+    hasIpc && selectedDriverInstanceId && !modelCatalogDaemonOffline && !modelCatalogError && (
       modelCatalog.status === 'loading' ||
       modelCatalog.status === 'idle' ||
       !selectedDriverRead ||
       selectedDriverRead.status === 'loading'
     )
   )
-  const isModelCatalogProvisional = Boolean(selectedDescriptor?.provisional)
-  const modelCatalogError = selectedDriverRead?.status === 'failed'
-    ? selectedDriverRead.error
-    : (selectedDriverInstanceId && modelCatalog.status === 'failed' ? modelCatalog.error : undefined)
+  const isModelCatalogProvisional = Boolean(!modelCatalogDaemonOffline && selectedDescriptor?.provisional)
 
   const handleRefreshModelCatalog = async (): Promise<void> => {
     if (!hasIpc || !catalogRoot) return
@@ -1474,6 +1687,7 @@ export function MachineRuntimeConsole({
 
   const handleSelectModel = async (modelId: string): Promise<void> => {
     if (!selected || modelId === selectedModelId) return
+    setDeckCollapsedId(null)
     if (selected.kind === 'custom' && selected.custom) {
       const rest = selected.custom.manualModels.filter((m) => m !== modelId)
       upsertCustomRuntime({
@@ -1652,9 +1866,39 @@ export function MachineRuntimeConsole({
   const selectedSamples = selected ? (latencyHistory[selected.id] ?? []) : []
   const selectedLatestMs = selectedSamples.length ? selectedSamples[selectedSamples.length - 1] : null
   const oscGeometry = buildOscSvg(selectedSamples)
-  const selectedSlotIdx = selected ? unifiedRuntimes.findIndex((item) => item.id === selected.id) + 1 : 0
   const selectedLogsVisible = Boolean(selected && setupLogsOpen[selected.id])
   const selectedLogCount = selectedSetupTask?.logs.length ?? 0
+  const hostVisualState: HostVisualState = daemonBusy
+    ? 'busy'
+    : daemonNeedsRestart
+      ? 'warn'
+      : daemon?.running
+        ? 'online'
+        : 'offline'
+  const hasCustomPipeline = Boolean(selectedModelId || selectedEnv.length > 0 || selectedArgs.length > 0)
+
+  const measureTabSlider = useCallback((): void => {
+    const activeBtn = tabButtonRefs.current[stageTab]
+    if (!activeBtn) return
+    const x = activeBtn.offsetLeft
+    const w = activeBtn.offsetWidth
+    setTabSlider((prev) => {
+      if (prev.visible && prev.x === x && prev.w === w) return prev
+      return { x, w, visible: true, animate: prev.visible }
+    })
+  }, [stageTab])
+
+  useLayoutEffect(() => {
+    measureTabSlider()
+  }, [measureTabSlider, selected?.id, selectedModelCards.length, selectedEnv.length, selectedArgs.length])
+
+  useEffect(() => {
+    const tabEl = tabListRef.current
+    if (!tabEl || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => measureTabSlider())
+    ro.observe(tabEl)
+    return () => ro.disconnect()
+  }, [measureTabSlider])
 
   useEffect(() => {
     if (selectedLogsVisible && selectedLogCount > 0) {
@@ -1664,300 +1908,351 @@ export function MachineRuntimeConsole({
 
   return (
     <div className="mc-page">
-      {/* 左栏：复用全局统一 ContextSidebarPane（与工作台/对话/资料空间/应用集成/设置同宽、同拖拽、同折叠） */}
+      {/* 左栏：精密硬件机架（磁性弹簧选中底板 + 差分遥测槽位 + 零底部噪点底座） */}
       <ContextSidebarPane ariaLabel="本机 Runtime 列表" resizeLabel="调整 Runtime 侧栏宽度" className="mc-rack">
         <header className="mc-rack-brand">
           <div className="mc-rack-brand-left">
             <h1 className="mc-rack-title my-sidebar-heading">机器与 Runtime</h1>
           </div>
-          <span className={`mc-ratio-pill${readyCount === 0 ? ' is-warn' : ''}`}>
-            {readyCount}/{Math.max(unifiedRuntimes.length, 1)}
-          </span>
-        </header>
-
-          <div className="mc-rack-inner">
-            <div className="mc-rack-tools">
-              <div className="mc-search-wrap">
-                <Search size={12} className="mc-search-icon" aria-hidden="true" />
-                <input
-                  className="mc-search-input"
-                  type="search"
-                  value={searchQuery}
-                  aria-label="筛选 Runtime"
-                  placeholder="筛选 Runtime…"
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </div>
-              <div className="mc-rack-head">
-                <span>SLOTS</span>
-                {attentionCount > 0 && (
-                  <div className="mc-filter-grp">
-                    <button
-                      type="button"
-                      className="mc-filter-btn"
-                      aria-pressed={statusFilter === 'all'}
-                      onClick={() => setStatusFilter('all')}
-                    >
-                      全部
-                    </button>
-                    <button
-                      type="button"
-                      className="mc-filter-btn is-warn"
-                      aria-pressed={statusFilter === 'attention'}
-                      onClick={() => setStatusFilter('attention')}
-                    >
-                      待修 {attentionCount}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="mc-cart-rail my-scrollbar" role="listbox" aria-label="选择 Runtime 引擎">
-              {filteredRuntimes.length === 0 ? (
-                <div className="px-2 py-6 text-center text-my-xs text-my-tertiary">
-                  {inventory.reading ? '正在探测本机引擎…' : '暂无匹配的 Runtime'}
-                </div>
-              ) : (
-                filteredRuntimes.map((item) => {
-                  const isSelected = selected?.id === item.id
-                  const isPrimary = item.id === defaultRuntimeId
-                  const slotNumber = unifiedRuntimes.findIndex((rt) => rt.id === item.id) + 1
-                  const samples = latencyHistory[item.id]
-                  const lastMs = samples?.length ? samples[samples.length - 1] : null
-                  const itemSetupTask = setupTasks[item.id]
-                  const isItemSettingUp = pendingAction === `setup:${item.id}` || itemSetupTask?.state === 'running'
-                  const okState = item.ready && !item.updateAvailable
-                  const itemRailText = isItemSettingUp
-                    ? (itemSetupTask?.intent === 'install' ? '安装中…' : '升级中…')
-                    : item.railStatus
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      className="mc-cart"
-                      onClick={() => setSelectedId(item.id)}
-                    >
-                      <span className="mc-cart-icon">
-                        {item.kind === 'custom' ? <Sparkles size={15} /> : <ToolBrandIcon brand={item.id} size={18} />}
-                        <span className={`mc-cart-led${isItemSettingUp ? ' is-busy' : okState ? ' is-ready' : ' is-warn'}`} aria-hidden="true" />
-                      </span>
-                      <span className="mc-cart-meta">
-                        <span className="mc-cart-name-row">
-                          <span className="mc-cart-name">{item.name}</span>
-                          {isPrimary && (
-                            <span className="mc-bolt" title="当前默认主力">
-                              <Zap size={9} aria-hidden="true" />
-                            </span>
-                          )}
-                        </span>
-                        <span className="mc-cart-sub">
-                          <span className={`mc-cart-sub-status ${isItemSettingUp ? 'is-busy' : okState ? 'is-ready' : 'is-warn'}`}>
-                            {itemRailText}
-                          </span>
-                          <span>·</span>
-                          <span>{item.protocolLabel}</span>
-                        </span>
-                      </span>
-                      {isItemSettingUp ? (
-                        <Loader2 size={12} className="mc-cart-spin motion-safe:animate-spin" aria-label={itemRailText} />
-                      ) : lastMs ? (
-                        <span className="mc-cart-ms-chip" title={`最近握手延迟 ${lastMs}ms`}>{lastMs}ms</span>
-                      ) : (
-                        <span className="mc-cart-slot-num" aria-hidden="true">
-                          {String(slotNumber).padStart(2, '0')}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })
-              )}
-            </div>
-          </div>
-
-          <div className="mc-eco-dock" aria-label="关联生态">
-            {onOpenModels && (
-              <Dropdown
-                placement="top"
-                align="left"
-                width={296}
-                trigger={({ open, toggle }) => (
-                  <button
-                    type="button"
-                    className="mc-eco-tile"
-                    aria-expanded={open}
-                    aria-haspopup="menu"
-                    onClick={toggle}
-                  >
-                    <span className="mc-eco-tile-top">
-                      <Sparkles size={12} aria-hidden="true" />
-                      <ChevronDown size={11} className={`mc-eco-chev${open ? ' is-open' : ''}`} aria-hidden="true" />
-                    </span>
-                    <span className="mc-eco-tile-name">模型供应商</span>
-                    <span className="mc-eco-tile-sub">{enabledProviderCount > 0 ? `${enabledProviderCount} 个已启用` : '尚未启用'}</span>
-                  </button>
-                )}
+          <div className="mc-rack-brand-actions">
+            {attentionCount > 0 && !daemonStopped ? (
+              <button
+                type="button"
+                className={`mc-ratio-pill is-warn is-clickable${statusFilter === 'attention' ? ' is-filtering' : ''}`}
+                aria-pressed={statusFilter === 'attention'}
+                title={statusFilter === 'attention' ? '点击恢复显示全部 Runtime' : `有 ${attentionCount} 个引擎待处理，点击仅看待修项`}
+                onClick={() => setStatusFilter((prev) => (prev === 'attention' ? 'all' : 'attention'))}
               >
-                {(close) => {
-                  const providers = settings?.ai?.providers ?? []
-                  return (
-                    <div className="mc-pop-card" role="dialog" aria-label="模型供应商概览">
-                      <div className="mc-pop-head">
-                        <span className="mc-pop-title">AI 模型供应商</span>
-                        <span className="mc-pop-badge">{enabledProviderCount}/{providers.length} 已启用</span>
-                      </div>
-                      {providers.length === 0 ? (
-                        <div className="mc-pop-empty">尚未配置第三方 API 供应商（Pi 原生引擎与多源模型可在此接入）。</div>
-                      ) : (
-                        <div className="mc-pop-list my-scrollbar">
-                          {providers.map((provider) => {
-                            const activeModels = provider.models.filter((m) => m.enabled).length
-                            return (
-                              <div key={provider.id} className="mc-pop-row">
-                                <span className={`mc-pop-dot${provider.enabled ? ' is-ok' : ''}`} aria-hidden="true" />
-                                <span className="mc-pop-row-main">
-                                  <span className="mc-pop-row-name">{provider.name}</span>
-                                  <span className="mc-pop-row-sub">{provider.apiFormat ?? 'openai'} · {activeModels} 模型</span>
-                                </span>
-                                <span className="mc-pop-row-tag">{provider.enabled ? '启用' : '停用'}</span>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                      <div className="mc-pop-foot">
-                        <button
-                          type="button"
-                          className="mc-pop-link"
-                          onClick={() => { close(); onOpenModels() }}
-                        >
-                          <span>前往供应商完整配置</span>
-                          <ArrowUpRight size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  )
+                <span className="mc-ratio-dot is-warn" aria-hidden="true" />
+                <span>{statusFilter === 'attention' ? `待修 ${attentionCount}` : `${readyCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
+              </button>
+            ) : (
+              <span
+                className={`mc-ratio-pill${daemonStopped ? ' is-offline' : readyCount === 0 ? ' is-warn' : ''}`}
+                title={daemonStopped ? '后台守护进程已停止' : `已就绪 ${readyCount} / ${Math.max(unifiedRuntimes.length, 1)}`}
+              >
+                <span className={`mc-ratio-dot${daemonStopped ? ' is-offline' : readyCount === 0 ? ' is-warn' : ' is-ok'}`} aria-hidden="true" />
+                <span>{daemonStopped ? '已停止' : `${readyCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
+              </span>
+            )}
+            {unifiedRuntimes.length <= 8 && (
+              <button
+                type="button"
+                className={`mc-rack-icon-btn${showRailSearch ? ' is-active' : ''}`}
+                aria-label={showRailSearch ? '收起 Runtime 筛选' : '筛选 Runtime'}
+                aria-expanded={showRailSearch}
+                title="筛选 Runtime"
+                onClick={() => {
+                  if (showRailSearch) {
+                    setSearchQuery('')
+                    setRailSearchOpen(false)
+                  } else {
+                    setRailSearchOpen(true)
+                  }
                 }}
-              </Dropdown>
-            )}
-            {onOpenGateway && (
-              <Dropdown
-                placement="top"
-                align="left"
-                width={284}
-                trigger={({ open, toggle }) => (
-                  <button
-                    type="button"
-                    className="mc-eco-tile"
-                    aria-expanded={open}
-                    aria-haspopup="menu"
-                    onClick={toggle}
-                  >
-                    <span className="mc-eco-tile-top">
-                      <Plug size={12} aria-hidden="true" />
-                      <ChevronDown size={11} className={`mc-eco-chev${open ? ' is-open' : ''}`} aria-hidden="true" />
-                    </span>
-                    <span className="mc-eco-tile-name">MCP 网关</span>
-                    <span className="mc-eco-tile-sub">{mcpInfo?.running ? `端口 ${mcpInfo.port ?? '活跃'}` : '工具与协议桥'}</span>
-                  </button>
-                )}
               >
-                {(close) => (
-                  <div className="mc-pop-card" role="dialog" aria-label="MCP 网关状态概览">
-                    <div className="mc-pop-head">
-                      <span className="mc-pop-title">本机 MCP 与协议网关</span>
-                      <span className={`mc-daemon-state-pill${mcpInfo?.running ? ' is-ok' : ''}`}>
-                        {mcpInfo?.running ? '运行中' : '未启动'}
-                      </span>
-                    </div>
-                    <div className="mc-pop-kv">
-                      <div className="mc-pop-kv-row">
-                        <span className="mc-pop-kv-k">服务端口</span>
-                        <span className="font-mono text-my-xs text-my-primary">{mcpInfo?.port ? `:${mcpInfo.port}` : '—'}</span>
-                      </div>
-                      <div className="mc-pop-kv-row">
-                        <span className="mc-pop-kv-k">看板地址</span>
-                        <span className="truncate font-mono text-my-2xs text-my-secondary">{mcpInfo?.webBoardUrl ?? '未暴露外部地址'}</span>
-                      </div>
-                    </div>
-                    <div className="mc-pop-foot">
-                      <button
-                        type="button"
-                        className="mc-pop-link"
-                        onClick={() => { close(); onOpenGateway() }}
-                      >
-                        <span>打开 MCP 网关管理</span>
-                        <ArrowUpRight size={12} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </Dropdown>
-            )}
-            {!onOpenModels && !onOpenGateway && (
-              <button type="button" className="mc-eco-tile" onClick={() => setOpsModalOpen(true)}>
-                <span className="mc-eco-tile-top">
-                  <Settings2 size={12} aria-hidden="true" />
-                </span>
-                <span className="mc-eco-tile-name">本机运维</span>
-                <span className="mc-eco-tile-sub">服务与通道</span>
+                <Search size={13} aria-hidden="true" />
               </button>
             )}
           </div>
-        </ContextSidebarPane>
+        </header>
 
-        {/* 右栏：顶天立地主工作区 */}
-        <div className="mc-main-pane">
-          <header className="mc-crown">
-            <div className="mc-crown-left">
-              <Dropdown
-                align="right"
-                width={256}
-                trigger={({ open, toggle }) => (
+        <div className="mc-rack-inner">
+          <div className="mc-search-drawer" data-open={showRailSearch ? 'true' : 'false'}>
+            <div className="mc-search-drawer-inner">
+              <div className="mc-search-wrap">
+                <Search size={13} className="mc-search-icon" aria-hidden="true" />
+                <input
+                  ref={railSearchInputRef}
+                  className="mc-search-input"
+                  type="search"
+                  tabIndex={showRailSearch ? 0 : -1}
+                  value={searchQuery}
+                  aria-label="筛选 Runtime"
+                  placeholder="筛选引擎名称或协议…"
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchQuery('')
+                      if (unifiedRuntimes.length <= 8) setRailSearchOpen(false)
+                    }
+                  }}
+                />
+                {searchQuery && (
                   <button
                     type="button"
-                    className="mc-machine-trigger"
+                    className="mc-search-clear"
+                    aria-label="清空筛选"
+                    onClick={() => setSearchQuery('')}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div
+            ref={railListRef}
+            className="mc-cart-rail my-scrollbar"
+            role="listbox"
+            aria-label="选择 Runtime 引擎"
+          >
+            {railSlider.visible && filteredRuntimes.length > 0 && (
+              <span
+                className={`mc-rail-slider${railSlider.animate ? ' is-animated' : ''}${daemonStopped ? ' is-offline' : ''}`}
+                style={{
+                  transform: `translate3d(0, ${railSlider.y}px, 0)`,
+                  height: `${railSlider.h}px`
+                }}
+                aria-hidden="true"
+              />
+            )}
+            {filteredRuntimes.length === 0 ? (
+              <div className="mc-rail-empty">
+                <span>{inventory.reading ? '正在探测本机引擎…' : '暂无匹配的 Runtime'}</span>
+                {(statusFilter === 'attention' || searchQuery.trim()) && (
+                  <button
+                    type="button"
+                    className="mc-rail-reset-btn"
+                    onClick={() => {
+                      setStatusFilter('all')
+                      setSearchQuery('')
+                      setRailSearchOpen(false)
+                    }}
+                  >
+                    显示全部引擎
+                  </button>
+                )}
+              </div>
+            ) : (
+              filteredRuntimes.map((item) => {
+                const isSelected = selected?.id === item.id
+                const isPrimary = item.id === defaultRuntimeId
+                const samples = latencyHistory[item.id]
+                const lastMs = !daemonStopped && samples?.length ? samples[samples.length - 1] : null
+                const itemSetupTask = setupTasks[item.id]
+                const isItemSettingUp = pendingAction === `setup:${item.id}` || itemSetupTask?.state === 'running'
+                const okState = item.ready && !item.updateAvailable
+                const itemTone = isItemSettingUp
+                  ? 'is-busy'
+                  : daemonStopped
+                    ? (okState ? 'is-offline' : 'is-warn')
+                    : (okState ? 'is-ready' : 'is-warn')
+
+                const itemLockedModelId = item.kind === 'custom'
+                  ? (item.custom?.manualModels[0] ?? '')
+                  : (settings?.acp?.runtimeDefaults?.[item.id]?.modelId ?? '')
+                const itemLockedModelName = itemLockedModelId
+                  ? parseModelDisplay(itemLockedModelId, itemLockedModelId).cleanName
+                  : ''
+                const itemBoundCount = countAgentsForRuntime(item, snapshot?.agents)
+
+                let insightText = ''
+                let insightTone: 'normal' | 'locked' | 'warn' | 'busy' | 'offline' = 'normal'
+                if (isItemSettingUp) {
+                  insightText = itemSetupTask?.phaseLabel || (itemSetupTask?.intent === 'install' ? '正在安装…' : '正在升级…')
+                  insightTone = 'busy'
+                } else if (!okState) {
+                  insightText = item.updateAvailable && item.agent?.latestVersion
+                    ? `可升级至 v${item.agent.latestVersion}`
+                    : (item.agent?.setupRequired || !item.agent?.available)
+                      ? '未安装 · 点右侧安装'
+                      : item.railStatus === '启动异常'
+                        ? '启动异常 · 需排查'
+                        : item.railStatus
+                  insightTone = 'warn'
+                } else if (daemonStopped) {
+                  insightText = itemLockedModelName ? `已锁定 ${itemLockedModelName}` : '后台暂停 · 待启动'
+                  insightTone = 'offline'
+                } else if (itemLockedModelName) {
+                  insightText = itemLockedModelName
+                  insightTone = 'locked'
+                } else if (itemBoundCount > 0) {
+                  insightText = `${itemBoundCount} 角色托管 · 自动选模`
+                } else if (item.agent?.launchKind === 'sdk') {
+                  insightText = enabledProviderCount > 0 ? `内置直连 · ${enabledProviderCount} 供应商` : '内置直连 · 待配供应商'
+                } else {
+                  insightText = item.protocolLabel === '本地 CLI' ? 'ACP 自动选模' : `${item.protocolLabel} · 自动选模`
+                }
+
+                return (
+                  <button
+                    key={item.id}
+                    ref={(el) => {
+                      if (el) cartButtonRefs.current.set(item.id, el)
+                      else cartButtonRefs.current.delete(item.id)
+                    }}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`mc-cart${itemTone === 'is-warn' ? ' is-attention' : ''}`}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <span className={`mc-cart-wafer${isSelected ? ' is-selected' : ''}${daemonStopped ? ' is-offline' : ''}`}>
+                      {item.kind === 'custom' ? <Sparkles size={15} /> : <ToolBrandIcon brand={item.id} size={18} />}
+                      <span className={`mc-cart-led ${itemTone}${isSelected && itemTone === 'is-ready' ? ' is-live' : ''}`} aria-hidden="true" />
+                    </span>
+                    <span className="mc-cart-meta">
+                      <span className="mc-cart-top-row">
+                        <span className="mc-cart-name-wrap">
+                          <span className="mc-cart-name">{item.name}</span>
+                          {isPrimary && (
+                            <span className="mc-primary-chip" title="当前默认主力引擎">
+                              <Zap size={9} aria-hidden="true" />
+                              <span>主力</span>
+                            </span>
+                          )}
+                        </span>
+                        <span className="mc-cart-tele">
+                          {isItemSettingUp ? (
+                            <Loader2 size={12} className="mc-cart-spin motion-safe:animate-spin" aria-label={insightText} />
+                          ) : lastMs ? (
+                            <span className="mc-cart-latency" title={`最近握手延迟 ${lastMs}ms`}>
+                              <SignalStrengthBars ms={lastMs} />
+                              <span className="mc-cart-ms">{lastMs}ms</span>
+                            </span>
+                          ) : !okState && !daemonStopped ? (
+                            <span className="mc-cart-alert-tag">{item.updateAvailable ? '升级' : item.railStatus === '未安装' ? '未装' : '异常'}</span>
+                          ) : item.version ? (
+                            <span className="mc-cart-ver">v{item.version}</span>
+                          ) : (
+                            <span className="mc-cart-ver">{item.agent?.launchKind === 'sdk' ? 'SDK' : item.kind === 'custom' ? 'CLI' : 'ACP'}</span>
+                          )}
+                        </span>
+                      </span>
+                      <span className={`mc-cart-insight is-${insightTone}`}>
+                        {insightTone === 'locked' && <span className="mc-insight-pin" aria-hidden="true" />}
+                        <span className="truncate">{insightText}</span>
+                      </span>
+                    </span>
+                  </button>
+                )
+              })
+            )}
+          </div>
+        </div>
+
+        {/* 底部极简硬件遥测母线（取代噪点底座：微 LED 槽位矩阵 + 本机运维入口） */}
+        <footer className="mc-rack-bus" aria-label="本机槽位遥测概览">
+          <div className="mc-rack-matrix" role="group" aria-label="引擎槽位灯阵">
+            {unifiedRuntimes.map((item) => {
+              const okState = item.ready && !item.updateAvailable
+              const pipTone = daemonStopped
+                ? (okState ? 'is-offline' : 'is-warn')
+                : (okState ? 'is-ready' : 'is-warn')
+              const isCurrent = selected?.id === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`mc-rack-pip ${pipTone}${isCurrent ? ' is-current' : ''}`}
+                  title={`${item.name} · ${daemonStopped && okState ? '后台已停止' : item.railStatus}`}
+                  aria-label={`切换到 ${item.name}`}
+                  onClick={() => setSelectedId(item.id)}
+                />
+              )
+            })}
+          </div>
+          <span className="mc-rack-bus-meta">
+            {daemonBusy ? 'SYNC' : daemonStopped ? 'STANDBY' : activeRunCount > 0 ? `${activeRunCount} RUN` : 'READY'}
+          </span>
+          <button
+            type="button"
+            className="mc-rack-icon-btn"
+            aria-label="打开本机运维与设备通道"
+            title="本机运维与设备通道"
+            onClick={() => setOpsModalOpen(true)}
+          >
+            <Settings2 size={13} aria-hidden="true" />
+          </button>
+        </footer>
+      </ContextSidebarPane>
+
+      {/* 右栏：顶天立地精密仪器主工作区 */}
+      <div className="mc-main-pane">
+        <header className="mc-crown">
+          <div className="mc-crown-left">
+            <Dropdown
+              align="left"
+              width={264}
+              trigger={({ open, toggle }) => {
+                const busyStatusText = daemonPendingAction === 'start'
+                  ? '正在启动后台服务…'
+                  : daemonPendingAction === 'stop'
+                    ? '正在停止后台服务…'
+                    : daemonPendingAction === 'restart'
+                      ? '正在重启后台服务…'
+                      : null
+                return (
+                  <button
+                    type="button"
+                    className={`mc-machine-trigger is-${hostVisualState}`}
                     aria-expanded={open}
                     aria-haspopup="menu"
-                    title="点击管理本机后台守护进程（重启 / 停止 / 日志 / 运维）"
+                    aria-busy={daemonBusy || undefined}
+                    title="管理本机后台守护进程（启动 / 重启 / 停止 / 日志 / 运维）"
                     onClick={toggle}
                   >
                     <span className="mc-iso-badge" aria-hidden="true">
-                      <MiniIsoMachine running={Boolean(daemon?.running)} />
+                      <MiniIsoMachine state={hostVisualState} />
                     </span>
-                    <span className="mc-crown-title-row">
-                      <span className="mc-crown-title">{machineTitle}</span>
-                      <span className="mc-crown-sub">
-                        <svg className={`mc-ecg${daemon?.running ? '' : ' is-idle'}`} viewBox="0 0 34 11" aria-hidden="true">
-                          <path d="M0 5.5 H6 L10 1.5 L14 9.5 L18 3.5 L21 5.5 H34" />
-                        </svg>
-                        <span>{daemon?.running ? `在线${daemon.pid ? ` · PID ${daemon.pid}` : ''}` : (daemon?.label ?? (hasIpc ? '检测中' : '预览模式'))}</span>
-                        <span>·</span>
-                        <span>{activeRunCount} 并发</span>
-                        {activeConnections.length > 0 && (
-                          <>
-                            <span>·</span>
-                            <span>{activeConnections.length} 组织</span>
-                          </>
-                        )}
-                      </span>
+                    <span className="mc-crown-title">{machineTitle}</span>
+                    <HostEcgMonitor state={hostVisualState} />
+                    <span className="mc-crown-sub">
+                      {busyStatusText ? (
+                        <span className="mc-daemon-busy-text">
+                          <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
+                          <span>{busyStatusText}</span>
+                        </span>
+                      ) : daemonStopped ? (
+                        <span>已停止</span>
+                      ) : (
+                        <>
+                          <span className="tabular-nums">{daemon?.running ? (daemon.pid ? `PID ${daemon.pid}` : '在线') : (daemon?.label ?? (hasIpc ? '检测中' : '预览'))}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{activeRunCount} 并发</span>
+                          {activeConnections.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums">{activeConnections.length} 组织</span>
+                            </>
+                          )}
+                        </>
+                      )}
                     </span>
-                    <span className="mc-machine-caret" aria-hidden="true">
-                      <span>服务</span>
-                      <ChevronDown size={11} className={`mc-scope-chevron${open ? ' is-open' : ''}`} />
-                    </span>
+                    <ChevronDown size={12} className={`mc-scope-chevron${open ? ' is-open' : ''}`} aria-hidden="true" />
                   </button>
-                )}
-              >
-                {(close) => (
+                )
+              }}
+            >
+              {(close) => {
+                const runningWorkCount = Math.max(daemon?.activeJobs ?? 0, activeRunCount)
+                const statePillClass = daemonBusy
+                  ? ' is-busy'
+                  : daemon?.running
+                    ? (daemonNeedsRestart ? ' is-warn' : ' is-ok')
+                    : ''
+                const statePillText = daemonPendingAction === 'start'
+                  ? '启动中'
+                  : daemonPendingAction === 'stop'
+                    ? '停止中'
+                    : daemonPendingAction === 'restart'
+                      ? '重启中'
+                      : daemonNeedsRestart
+                        ? '需重启'
+                        : daemon?.running
+                          ? '运行中'
+                          : '已停止'
+                const primaryAction: 'restart' | 'start' = daemon?.running ? 'restart' : 'start'
+                const primarySpinning = daemonPendingAction === primaryAction
+                const stopSpinning = daemonPendingAction === 'stop'
+                return (
                   <div className="mc-space-popover" role="menu" aria-label="本机守护进程控制">
                     <div className="mc-space-pop-head">
                       <span className="mc-space-pop-title">本机后台守护进程</span>
-                      <span className={`mc-daemon-state-pill${daemon?.running ? (daemonNeedsRestart ? ' is-warn' : ' is-ok') : ''}`}>
-                        {daemonNeedsRestart ? '需重启' : daemon?.running ? '运行中' : '已停止'}
+                      <span className={`mc-daemon-state-pill${statePillClass}`}>
+                        {statePillText}
                       </span>
                     </div>
                     {hasIpc && api.daemon && (
@@ -1967,11 +2262,17 @@ export function MachineRuntimeConsole({
                           role="menuitem"
                           className="mc-space-pop-item"
                           disabled={daemonBusy}
-                          onClick={() => { close(); void handleDaemonAction(daemon?.running ? 'restart' : 'start') }}
+                          onClick={() => { close(); void handleDaemonAction(primaryAction) }}
                         >
                           <span className="mc-menu-row-left">
-                            {daemon?.running ? <RotateCcw size={13} /> : <Play size={13} />}
-                            <span>{daemon?.running ? '重启后台服务' : '启动后台服务'}</span>
+                            {primarySpinning
+                              ? <Loader2 size={13} className="motion-safe:animate-spin" />
+                              : daemon?.running ? <RotateCcw size={13} /> : <Play size={13} />}
+                            <span>
+                              {primarySpinning
+                                ? (primaryAction === 'restart' ? '正在重启后台服务…' : '正在启动后台服务…')
+                                : daemon?.running ? '重启后台服务' : '启动后台服务'}
+                            </span>
                           </span>
                         </button>
                         {daemon?.running && (
@@ -1983,8 +2284,14 @@ export function MachineRuntimeConsole({
                             onClick={() => { close(); void handleDaemonAction('stop') }}
                           >
                             <span className="mc-menu-row-left">
-                              <Square size={12} />
-                              <span>停止后台服务…</span>
+                              {stopSpinning
+                                ? <Loader2 size={12} className="motion-safe:animate-spin" />
+                                : <Square size={12} />}
+                              <span>
+                                {stopSpinning
+                                  ? '正在停止后台服务…'
+                                  : runningWorkCount > 0 ? '停止后台服务…' : '停止后台服务'}
+                              </span>
                             </span>
                           </button>
                         )}
@@ -2016,53 +2323,93 @@ export function MachineRuntimeConsole({
                       </span>
                     </button>
                   </div>
-                )}
-              </Dropdown>
-            </div>
+                )
+              }}
+            </Dropdown>
+          </div>
 
-            <div className="mc-crown-right">
-              <div className="mc-scope-switch" role="radiogroup" aria-label="算力可见范围">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={machineVisibility === 'personal'}
-                  className="mc-scope-btn"
-                  onClick={() => setMachineVisibility('personal' as MachineVisibilityScope)}
-                >
-                  独享
-                </button>
-                <Dropdown
-                  align="right"
-                  width={276}
-                  trigger={({ open, toggle }) => (
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={machineVisibility === 'spaces'}
-                      aria-expanded={open}
-                      aria-haspopup="menu"
-                      className="mc-scope-btn mc-scope-btn-spaces"
-                      onClick={() => {
-                        if (machineVisibility !== 'spaces') {
-                          setMachineVisibility('spaces')
-                          if (!open) toggle()
-                        } else {
-                          toggle()
-                        }
-                      }}
-                    >
-                      <span>指定空间</span>
-                      <span className={`mc-scope-count${machineVisibility === 'spaces' ? ' is-visible' : ''}`}>
-                        {allowedSpaceIds.length}
+          <div className="mc-crown-right">
+            {/* 统一单胶囊算力可见范围控制器（取代宽大三段开关，顶栏瞬间通透） */}
+            <Dropdown
+              align="right"
+              width={296}
+              trigger={({ open, toggle }) => {
+                const ScopeIcon = machineVisibility === 'personal'
+                  ? Lock
+                  : machineVisibility === 'spaces'
+                    ? Layers
+                    : Globe
+                const scopeLabel = machineVisibility === 'personal'
+                  ? '独享'
+                  : machineVisibility === 'spaces'
+                    ? `指定空间 · ${allowedSpaceIds.length}`
+                    : '全员共享'
+                return (
+                  <button
+                    type="button"
+                    className={`mc-scope-pill${machineVisibility !== 'personal' ? ' is-shared' : ''}`}
+                    aria-expanded={open}
+                    aria-haspopup="menu"
+                    title="设置本机算力对个人、指定空间或全员的调度可见范围"
+                    onClick={toggle}
+                  >
+                    <ScopeIcon size={12} className="mc-scope-pill-ico" aria-hidden="true" />
+                    <span>{scopeLabel}</span>
+                    <ChevronDown size={11} className={`mc-scope-chevron${open ? ' is-open' : ''}`} aria-hidden="true" />
+                  </button>
+                )
+              }}
+            >
+              {() => {
+                const allChecked = availableSpaces.length > 0 && availableSpaces.every((s) => allowedSpaceIds.includes(s.id))
+                const scopeOptions: Array<{
+                  value: MachineVisibilityScope
+                  label: string
+                  desc: string
+                  icon: typeof Lock
+                }> = [
+                  { value: 'personal', label: '仅本机独享', desc: '仅用于当前桌面端本地任务', icon: Lock },
+                  { value: 'spaces', label: '指定团队空间', desc: '按所选空间开放远程算力调度', icon: Layers },
+                  { value: 'organization', label: '全员共享', desc: '组织内所有空间均可调度本机', icon: Globe }
+                ]
+                return (
+                  <div className="mc-space-popover" role="menu" aria-label="算力可见范围设置">
+                    <div className="mc-space-pop-head">
+                      <span className="mc-space-pop-title">算力可见范围</span>
+                      <span className="mc-pop-badge">
+                        {machineVisibility === 'personal' ? '本机' : machineVisibility === 'spaces' ? `${allowedSpaceIds.length} 空间` : '全员'}
                       </span>
-                      <ChevronDown size={11} className={`mc-scope-chevron${open ? ' is-open' : ''}`} aria-hidden="true" />
-                    </button>
-                  )}
-                >
-                  {() => {
-                    const allChecked = availableSpaces.length > 0 && availableSpaces.every((s) => allowedSpaceIds.includes(s.id))
-                    return (
-                      <div className="mc-space-popover" role="group" aria-label="允许调度的空间">
+                    </div>
+                    <div className="mc-scope-menu-list" role="radiogroup" aria-label="选择可见范围">
+                      {scopeOptions.map((opt) => {
+                        const OptIcon = opt.icon
+                        const checked = machineVisibility === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={checked}
+                            className="mc-scope-opt"
+                            onClick={() => setMachineVisibility(opt.value)}
+                          >
+                            <span className="mc-scope-opt-ico" aria-hidden="true">
+                              <OptIcon size={13} />
+                            </span>
+                            <span className="mc-scope-opt-body">
+                              <span className="mc-scope-opt-name">{opt.label}</span>
+                              <span className="mc-scope-opt-desc">{opt.desc}</span>
+                            </span>
+                            <span className={`mc-space-pop-check${checked ? ' is-checked' : ''}`} aria-hidden="true">
+                              {checked && <Check size={10} />}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    {machineVisibility === 'spaces' && (
+                      <div className="mc-scope-spaces-panel">
                         <div className="mc-space-pop-head">
                           <span className="mc-space-pop-title">允许调度的空间</span>
                           {availableSpaces.length > 0 && (
@@ -2103,28 +2450,27 @@ export function MachineRuntimeConsole({
                           </div>
                         )}
                       </div>
-                    )
-                  }}
-                </Dropdown>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={machineVisibility === 'organization'}
-                  className="mc-scope-btn"
-                  onClick={() => setMachineVisibility('organization' as MachineVisibilityScope)}
-                >
-                  全员
-                </button>
-              </div>
-              <Button size="sm" variant="outline" disabled={pendingAction !== null} onClick={() => void handleGlobalRefresh()}>
-                {pendingAction === 'refresh' ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-                探测
-              </Button>
-              <Button size="sm" variant="primary" onClick={() => setCustomModal('new')}>
-                <Plus size={13} />接入
-              </Button>
-            </div>
-          </header>
+                    )}
+                  </div>
+                )
+              }}
+            </Dropdown>
+            <span className="my-toolbar-divider" aria-hidden="true" />
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pendingAction !== null || daemonStopped}
+              title={daemonStopped ? '请先启动本机后台守护进程后再探测' : '重新探测本机 Runtime 引擎'}
+              onClick={() => void handleGlobalRefresh()}
+            >
+              {pendingAction === 'refresh' ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <RefreshCw size={13} />}
+              探测
+            </Button>
+            <Button size="sm" variant={daemonStopped || daemonNeedsRestart ? 'outline' : 'soft'} onClick={() => setCustomModal('new')}>
+              <Plus size={13} />接入
+            </Button>
+          </div>
+        </header>
 
           {daemonNeedsRestart && hasIpc && api.daemon && (
             <div role="status" className="mc-daemon-banner is-warn">
@@ -2144,8 +2490,8 @@ export function MachineRuntimeConsole({
                 </div>
               </div>
               <Button size="sm" variant="primary" disabled={daemonBusy} onClick={() => void handleDaemonAction('restart')}>
-                {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
-                重启服务
+                {daemonPendingAction === 'restart' ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <RotateCcw size={12} />}
+                {daemonPendingAction === 'restart' ? '正在重启…' : '重启服务'}
               </Button>
             </div>
           )}
@@ -2165,8 +2511,8 @@ export function MachineRuntimeConsole({
                 </div>
               </div>
               <Button size="sm" variant="primary" disabled={daemonBusy} onClick={() => void handleDaemonAction('start')}>
-                {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-                立即启动
+                {daemonPendingAction === 'start' ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Play size={12} />}
+                {daemonPendingAction === 'start' ? '正在启动…' : '立即启动'}
               </Button>
             </div>
           )}
@@ -2193,15 +2539,19 @@ export function MachineRuntimeConsole({
                 description="点击右上角「探测」扫描本机 CLI，或点击「接入」添加自定义执行器。"
               />
             ) : (
-              <>
-                {/* 铭牌头 + 点阵示波屏 */}
-                <div className="mc-hero">
+              <div key={selected.id} className="mc-stage-body">
+                {/* 精密双区铭牌：左工业身份面板 + 右点阵示波遥测仪 */}
+                <div className={`mc-hero${daemonStopped ? ' is-offline' : ''}${!daemonStopped && selected.needsAttention ? ' is-attention' : ''}`}>
                   <div className="mc-hero-left">
                     <div className="mc-hero-id">
-                      <div className="mc-hero-wafer">
+                      <div className={`mc-hero-wafer${daemonStopped ? ' is-offline' : ''}`}>
                         {selected.kind === 'custom'
                           ? <Sparkles size={22} className="text-my-icon-secondary" />
-                          : <ToolBrandIcon brand={selected.id} size={24} />}
+                          : <ToolBrandIcon brand={selected.id} size={26} />}
+                        <span
+                          className={`mc-hero-pip${isSelectedSettingUp ? ' is-busy' : daemonStopped ? ' is-offline' : selected.ready && !selected.updateAvailable ? ' is-ready' : ' is-warn'}`}
+                          aria-hidden="true"
+                        />
                       </div>
                       <div className="min-w-0">
                         <h2 className="mc-hero-title">
@@ -2215,14 +2565,16 @@ export function MachineRuntimeConsole({
                         </h2>
                         <div className="mc-hero-sub">
                           <span>{selected.protocolLabel}</span>
-                          <span>·</span>
-                          <span>{boundAgents.length} Agent</span>
-                          <span>·</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{boundAgents.length} Agent</span>
+                          <span aria-hidden="true">·</span>
                           {isSelectedSettingUp ? (
                             <span className="mc-hero-sub-busy">
                               <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
                               <span>{selectedSetupTask?.phaseLabel ?? (selected.updateAvailable ? '正在升级…' : '正在安装…')}</span>
                             </span>
+                          ) : daemonStopped && selected.ready && !selected.updateAvailable ? (
+                            <span className="text-my-secondary">已安装 · 后台已停止</span>
                           ) : (
                             <span className={selected.ready && !selected.updateAvailable ? 'text-my-success-text' : 'text-my-warning-text'}>
                               {selected.statusText}
@@ -2354,7 +2706,7 @@ export function MachineRuntimeConsole({
                       </div>
                       <div className="mc-hero-ops">
                         {!isSelectedPrimary && (
-                          <Button size="sm" variant="primary" onClick={() => handleSetPrimary(selected)}>
+                          <Button size="sm" variant="soft" onClick={() => handleSetPrimary(selected)}>
                             <Zap size={12} />设为主力
                           </Button>
                         )}
@@ -2381,6 +2733,17 @@ export function MachineRuntimeConsole({
                             </Button>
                           )
                         })()}
+                        {selected.kind === 'builtin' && selected.agent && !selected.ready && !selected.agent.setupRequired && selected.agent.available && selected.agent.launchKind !== 'sdk' && !daemonStopped && !isSelectedSettingUp && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!hasIpc || pendingAction !== null}
+                            onClick={() => void handleTestConnection(selected)}
+                          >
+                            {isSelectedTesting ? <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" /> : <RefreshCw size={12} aria-hidden="true" />}
+                            {isSelectedTesting ? '探测中…' : '重测连接'}
+                          </Button>
+                        )}
                         {selected.kind === 'builtin' && selected.agent?.availableMigration && (
                           <Button
                             size="sm"
@@ -2409,64 +2772,119 @@ export function MachineRuntimeConsole({
                     </div>
                   </div>
 
-                  {/* 纯净可点击点阵示波仪（点击整卡即测速，零多余内嵌按钮框） */}
+                  {/* 右侧点阵精密握手示波仪（校准刻度点阵 + 渐变波形 + 雷达信标 + 离线静默态） */}
                   <button
                     type="button"
-                    className="mc-osc"
+                    className={`mc-osc${daemonStopped ? ' is-offline' : ''}${!daemonStopped && !isSelectedSettingUp && selected.needsAttention ? ' is-warn' : ''}`}
                     data-sweeping={isSelectedTesting || undefined}
-                    disabled={!hasIpc || selected.kind !== 'builtin' || selected.agent?.launchKind === 'sdk' || !selected.agent?.available || Boolean(selected.agent?.setupRequired) || pendingAction !== null}
-                    title={selected.agent?.launchKind === 'sdk' ? '内置 SDK 零外部进程延迟' : '点击示波屏发射真实握手探测波'}
+                    disabled={!hasIpc || daemonStopped || selected.kind !== 'builtin' || selected.agent?.launchKind === 'sdk' || !selected.agent?.available || Boolean(selected.agent?.setupRequired) || pendingAction !== null}
+                    title={daemonStopped ? '启动本机后台守护进程后可进行真实握手测速' : selected.agent?.launchKind === 'sdk' ? '内置 SDK 零外部进程延迟' : '点击发起真实握手探测'}
                     onClick={() => void handleTestConnection(selected)}
                   >
                     <span className="mc-osc-sweep" aria-hidden="true" />
                     <div className="mc-osc-head">
-                      <span className="mc-osc-label">
-                        {selected.agent?.launchKind === 'sdk' ? 'IN-PROCESS' : 'HANDSHAKE'}
+                      <span className="mc-osc-channel">
+                        <span
+                          className={`mc-osc-ch-dot${daemonStopped ? ' is-offline' : isSelectedTesting || isSelectedSettingUp ? ' is-busy' : selected.ready && !selected.updateAvailable ? ' is-ok' : ' is-warn'}`}
+                          aria-hidden="true"
+                        />
+                        <span className="mc-osc-label">
+                          {daemonStopped ? 'STANDBY' : selected.agent?.launchKind === 'sdk' ? 'IN-PROCESS' : 'HANDSHAKE'}
+                        </span>
                       </span>
-                      <div>
-                        <span className={`mc-osc-num${!isSelectedSettingUp && selected.needsAttention ? ' is-warn' : ''}`}>
-                          {isSelectedSettingUp ? 'UPD' : selectedLatestMs !== null ? selectedLatestMs : selected.agent?.launchKind === 'sdk' ? 'SDK' : selected.ready ? 'OK' : '—'}
+                      <div key={`${selected.id}-${selectedSamples.length}-${daemonStopped ? 'off' : 'on'}`} className="mc-osc-readout">
+                        <span className={`mc-osc-num${daemonStopped ? ' is-offline' : !isSelectedSettingUp && selected.needsAttention ? ' is-warn' : ''}`}>
+                          {daemonStopped
+                            ? '已暂停'
+                            : isSelectedSettingUp
+                              ? 'UPD'
+                              : selectedLatestMs !== null
+                                ? selectedLatestMs
+                                : selected.agent?.launchKind === 'sdk'
+                                  ? 'SDK'
+                                  : selected.ready
+                                    ? 'OK'
+                                    : '—'}
                         </span>
-                        <span className="mc-osc-unit">
-                          {isSelectedSettingUp ? 'BUSY' : selectedLatestMs !== null ? 'ms' : selected.ready ? 'READY' : 'WAIT'}
-                        </span>
+                        {!daemonStopped && (
+                          <span className="mc-osc-unit">
+                            {isSelectedSettingUp ? 'BUSY' : selectedLatestMs !== null ? 'ms' : selected.ready ? 'READY' : 'WAIT'}
+                          </span>
+                        )}
                       </div>
                     </div>
-                    {oscGeometry ? (
-                      <svg className="mc-osc-svg" viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true">
-                        <line x1="0" y1="17" x2="174" y2="17" stroke="var(--my-border-subtle)" strokeDasharray="2 3" strokeWidth="1" />
-                        <path d={oscGeometry.area} fill="var(--my-bg-success-subtle)" />
-                        <path d={oscGeometry.line} fill="none" stroke="var(--my-txt-success-primary)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                        <circle className="mc-osc-live-dot" cx={oscGeometry.last.x} cy={oscGeometry.last.y} r="3" fill="var(--my-txt-success-primary)" />
+                    {!daemonStopped && oscGeometry ? (
+                      <svg className="mc-osc-svg" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true">
+                        <defs>
+                          <linearGradient id={`mc-osc-fill-${oscGradId}`} x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--my-txt-success-primary)" stopOpacity="0.24" />
+                            <stop offset="100%" stopColor="var(--my-txt-success-primary)" stopOpacity="0" />
+                          </linearGradient>
+                        </defs>
+                        <line x1="0" y1="11" x2="200" y2="11" stroke="var(--my-border-subtle)" strokeDasharray="2 4" strokeWidth="1" />
+                        <line x1="0" y1="22" x2="200" y2="22" stroke="var(--my-border-subtle)" strokeDasharray="2 4" strokeWidth="1" />
+                        <line x1="0" y1="33" x2="200" y2="33" stroke="var(--my-border-subtle)" strokeDasharray="2 4" strokeWidth="1" />
+                        <path className="mc-osc-area" d={oscGeometry.area} fill={`url(#mc-osc-fill-${oscGradId})`} />
+                        <path
+                          key={`wave-${selected.id}-${selectedSamples.length}`}
+                          className="mc-osc-wave"
+                          d={oscGeometry.line}
+                          fill="none"
+                          stroke="var(--my-txt-success-primary)"
+                          strokeWidth="1.85"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        {oscGeometry.coords.slice(0, -1).map((pt, idx) => (
+                          <circle key={idx} cx={pt.x} cy={pt.y} r="1.8" fill="var(--my-txt-success-primary)" opacity="0.48" />
+                        ))}
+                        <circle className="mc-osc-ping" cx={oscGeometry.last.x} cy={oscGeometry.last.y} r="3.4" fill="none" stroke="var(--my-txt-success-primary)" strokeWidth="1.3" />
+                        <circle className="mc-osc-live-dot" cx={oscGeometry.last.x} cy={oscGeometry.last.y} r="2.8" fill="var(--my-txt-success-primary)" stroke="var(--my-bg-panel-header)" strokeWidth="1.2" />
+                      </svg>
+                    ) : !daemonStopped && selected.ready ? (
+                      <svg className="mc-osc-svg" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true">
+                        <line x1="0" y1="22" x2="200" y2="22" stroke="var(--my-border-subtle)" strokeDasharray="2 4" strokeWidth="1" />
+                        <path
+                          className={`mc-osc-carrier${isSelectedTesting ? ' is-probing' : ''}`}
+                          d="M0 22 Q25 16 50 22 T100 22 T150 22 T200 22"
+                          fill="none"
+                          stroke="var(--my-txt-success-primary)"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        />
+                        <circle className="mc-osc-standby-dot" cx="186" cy="22" r="2.6" fill="var(--my-txt-success-primary)" />
                       </svg>
                     ) : (
-                      <svg className="mc-osc-svg" viewBox="0 0 180 34" preserveAspectRatio="none" aria-hidden="true">
+                      <svg className="mc-osc-svg" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true">
                         <line
                           x1="0"
-                          y1="19"
-                          x2="174"
-                          y2="19"
-                          stroke={selected.ready ? 'var(--my-txt-success-primary)' : 'var(--my-border-strong)'}
+                          y1="22"
+                          x2="200"
+                          y2="22"
+                          stroke={!daemonStopped && selected.needsAttention ? 'var(--my-txt-warning-primary)' : 'var(--my-border-strong)'}
                           strokeDasharray="3 4"
-                          strokeWidth="1.4"
+                          strokeWidth="1.3"
+                          opacity={daemonStopped ? 0.5 : 0.72}
                         />
                       </svg>
                     )}
                     <div className="mc-osc-foot">
                       <span className="mc-osc-empty-hint">
-                        {isSelectedSettingUp
-                          ? (selectedSetupTask?.intent === 'install' ? '正在安装，完成后可测速' : '正在升级，完成后可测速')
-                          : isSelectedTesting
-                            ? '正在发射握手探测…'
-                            : selected.agent?.launchKind === 'sdk'
-                              ? '应用内置直连'
-                              : selectedSamples.length > 0
-                                ? `${selectedSamples.length} 次采样 · 点击重测`
-                                : selected.ready
-                                  ? '点击测速'
-                                  : '安装或修复后可测速'}
+                        {daemonStopped
+                          ? '启动后台服务后可测速'
+                          : isSelectedSettingUp
+                            ? (selectedSetupTask?.intent === 'install' ? '正在安装，完成后可测速' : '正在升级，完成后可测速')
+                            : isSelectedTesting
+                              ? '正在发射握手探测…'
+                              : selected.agent?.launchKind === 'sdk'
+                                ? '应用内置直连'
+                                : selectedSamples.length > 0
+                                  ? `${selectedSamples.length} 次采样 · 点击重测`
+                                  : selected.ready
+                                    ? '点击发起握手测速'
+                                    : '安装或修复后可测速'}
                       </span>
-                      {selected.kind === 'builtin' && selected.agent?.launchKind !== 'sdk' && (selected.ready || isSelectedSettingUp) && (
+                      {!daemonStopped && selected.kind === 'builtin' && selected.agent?.launchKind !== 'sdk' && (selected.ready || isSelectedSettingUp) && (
                         <span className="mc-osc-cue" aria-hidden="true">
                           {isSelectedTesting || isSelectedSettingUp ? <Loader2 size={11} className="motion-safe:animate-spin" /> : <Play size={10} />}
                         </span>
@@ -2673,8 +3091,8 @@ export function MachineRuntimeConsole({
                   <p role="alert" className="mc-error-note">{rowError[selected.id]}</p>
                 )}
 
-                {/* 互动式启动管线（Patch-Bay Pipeline：每个节点与下方配置双向实时联动，变更时流光脉冲） */}
-                <div className="mc-cmd-bus" data-flash={flashCmd || undefined}>
+                {/* 自适应启动管线（默认态收束为轻盈单行命令带；有自定义锁定/参数时点亮流光跳线节点） */}
+                <div className={`mc-cmd-bus${hasCustomPipeline ? ' is-custom' : ' is-compact'}`} data-flash={flashCmd || undefined}>
                   <span className="mc-pipe-wave" aria-hidden="true" />
                   <div className="mc-cmd-stream" title={fullCommandString}>
                     <span className="mc-pipe-k">启动管线</span>
@@ -2684,7 +3102,7 @@ export function MachineRuntimeConsole({
                       title="点击查看引擎完整路径与诊断"
                       onClick={() => setStageTab('diag')}
                     >
-                      <span className={`mc-cmd-led${selected.needsAttention ? ' is-warn' : ''}`} aria-hidden="true" />
+                      <span className={`mc-cmd-led${daemonStopped ? ' is-offline' : selected.needsAttention ? ' is-warn' : ''}`} aria-hidden="true" />
                       <span>{selected.binaryLabel}</span>
                     </button>
 
@@ -2760,10 +3178,11 @@ export function MachineRuntimeConsole({
                   </Button>
                 </div>
 
-                {/* 极简下划线工作区导航（降维去冗余，不与下方模型面板打架） */}
+                {/* 磁性滑轨工作区导航（平滑指示线随切换跟手滑动） */}
                 <div className="mc-stage-nav">
-                  <div className="mc-stage-tabs" role="tablist" aria-label="Runtime 配置分类">
+                  <div ref={tabListRef} className="mc-stage-tabs" role="tablist" aria-label="Runtime 配置分类">
                     <button
+                      ref={(el) => { tabButtonRefs.current.models = el }}
                       type="button"
                       role="tab"
                       aria-selected={stageTab === 'models'}
@@ -2773,6 +3192,7 @@ export function MachineRuntimeConsole({
                       模型与思考<span className="mc-tab-cnt">{selectedModelCards.length}</span>
                     </button>
                     <button
+                      ref={(el) => { tabButtonRefs.current.env = el }}
                       type="button"
                       role="tab"
                       aria-selected={stageTab === 'env'}
@@ -2785,6 +3205,7 @@ export function MachineRuntimeConsole({
                       )}
                     </button>
                     <button
+                      ref={(el) => { tabButtonRefs.current.diag = el }}
                       type="button"
                       role="tab"
                       aria-selected={stageTab === 'diag'}
@@ -2793,12 +3214,22 @@ export function MachineRuntimeConsole({
                     >
                       诊断记录
                     </button>
+                    {tabSlider.visible && (
+                      <span
+                        className={`mc-tab-slider${tabSlider.animate ? ' is-animated' : ''}`}
+                        style={{
+                          transform: `translate3d(${tabSlider.x}px, 0, 0)`,
+                          width: `${tabSlider.w}px`
+                        }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </div>
                 </div>
 
-                {/* 页签内容区：单层收敛控制条 + 单列阶梯思考深度推子 */}
+                {/* 页签内容区：渐进式模型控制台（静默态微刻度矩阵 + 选中态就地展开雕塑动能推子） */}
                 {stageTab === 'models' && (
-                  <div className="mc-mcat-sheet">
+                  <div className="mc-mcat-sheet mc-tab-panel">
                     {/* 统一单层控制顶栏：来源筛选 + 自动选模开关 + 筛选与刷新 */}
                     <div className="mc-mcat-head">
                       <div className="mc-mcat-head-left">
@@ -2854,10 +3285,11 @@ export function MachineRuntimeConsole({
                           type="button"
                           className="mc-auto-toggle"
                           aria-pressed={selectedModelId === ''}
-                          title={selectedModelId === '' ? '当前由引擎自动选择默认模型' : '点击取消锁定，恢复由引擎自动选择默认模型'}
+                          disabled={modelCatalogDaemonOffline}
+                          title={modelCatalogDaemonOffline ? '启动后台服务后可切换选模策略' : selectedModelId === '' ? '当前由引擎自动选择默认模型' : '点击取消锁定，恢复由引擎自动选择默认模型'}
                           onClick={() => void handleSelectModel('')}
                         >
-                          <span className={`mc-auto-dot${selectedModelId === '' ? ' is-on' : ''}`} aria-hidden="true" />
+                          <span className={`mc-auto-dot${selectedModelId === '' && !modelCatalogDaemonOffline ? ' is-on' : ''}`} aria-hidden="true" />
                           <span>自动选模</span>
                         </button>
                         {selectedModelCards.length > 6 && (
@@ -2875,25 +3307,25 @@ export function MachineRuntimeConsole({
                         )}
                         {isModelCatalogProvisional && (
                           <span className="mc-sync-pill" role="status">
-                            <Loader2 size={11} className="animate-spin" aria-hidden="true" />同步
+                            <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />同步
                           </span>
                         )}
                         {hasIpc && selectedDriverInstanceId && (
                           <button
                             type="button"
                             className="mc-mcat-icon-btn"
-                            disabled={isModelCatalogLoading}
-                            title="重新从原生账号、CC Switch、Magpie 等途径读取实时模型目录"
+                            disabled={isModelCatalogLoading || modelCatalogDaemonOffline}
+                            title={modelCatalogDaemonOffline ? '请先启动后台守护进程后再刷新实时模型目录' : '重新从原生账号、CC Switch、Magpie 等途径读取实时模型目录'}
                             aria-label="刷新实时模型目录"
                             onClick={() => void handleRefreshModelCatalog()}
                           >
-                            <RefreshCw size={12} className={isModelCatalogLoading ? 'animate-spin' : undefined} />
+                            <RefreshCw size={12} className={isModelCatalogLoading ? 'motion-safe:animate-spin' : undefined} />
                           </button>
                         )}
                       </div>
                     </div>
 
-                    {modelCatalogError && !isDaemonOutdatedMessage(modelCatalogError) && (
+                    {modelCatalogError && !isDaemonOutdatedMessage(modelCatalogError) && !modelCatalogDaemonOffline && (
                       <div className="mc-mcat-notice" role="status">
                         <span className="truncate">{modelCatalogError}</span>
                         <Button size="sm" variant="ghost" onClick={() => void handleRefreshModelCatalog()}>重试</Button>
@@ -2907,9 +3339,25 @@ export function MachineRuntimeConsole({
                       aria-label="可用模型与思考强度推子清单"
                       style={{ '--mc-tone-accent': isDarkTheme ? (EFFORT_TRACK_TONES[effortTrackTone]?.accentDark ?? EFFORT_TRACK_TONES.obsidian.accentDark) : (EFFORT_TRACK_TONES[effortTrackTone]?.accentLight ?? EFFORT_TRACK_TONES.obsidian.accentLight) } as JSX.IntrinsicElements['div']['style']}
                     >
-                      {isModelCatalogLoading && selectedModelCards.length === 0 ? (
+                      {modelCatalogDaemonOffline && selectedModelCards.length === 0 ? (
+                        <div className="mc-mcat-offline" role="status">
+                          <span className="mc-mcat-offline-ico" aria-hidden="true">
+                            <Server size={16} />
+                          </span>
+                          <div className="mc-mcat-offline-copy">
+                            <div className="mc-mcat-offline-title">后台服务已停止，实时模型目录暂不可用</div>
+                            <div className="mc-mcat-offline-desc">启动本机后台守护进程后，将自动同步 {selected.name} 可用模型与思考强度配置。</div>
+                          </div>
+                          {hasIpc && api.daemon && (
+                            <Button size="sm" variant="outline" disabled={daemonBusy} onClick={() => void handleDaemonAction('start')}>
+                              {daemonPendingAction === 'start' ? <Loader2 size={12} className="motion-safe:animate-spin" /> : <Play size={12} />}
+                              {daemonPendingAction === 'start' ? '正在启动…' : '启动后台服务'}
+                            </Button>
+                          )}
+                        </div>
+                      ) : isModelCatalogLoading && selectedModelCards.length === 0 ? (
                         <div className="mc-mcat-empty" role="status">
-                          <Loader2 size={14} className="animate-spin text-my-icon-secondary" aria-hidden="true" />
+                          <Loader2 size={14} className="motion-safe:animate-spin text-my-icon-secondary" aria-hidden="true" />
                           <span>正在读取 {selected.name} 实时模型目录…</span>
                         </div>
                       ) : filteredModelCards.length === 0 ? (
@@ -2917,10 +3365,17 @@ export function MachineRuntimeConsole({
                           <span>
                             {modelSearchQuery.trim()
                               ? `未找到匹配「${modelSearchQuery.trim()}」的模型`
-                              : selectedDriverInstanceId
-                                ? '暂无已发现模型，可在下方直接声明模型 ID'
-                                : '该引擎未接入自动模型目录，可在下方手动声明模型 ID'}
+                              : selected.agent?.launchKind === 'sdk' && enabledProviderCount === 0
+                                ? '尚未启用模型供应商，配置后即可在 Pi 原生引擎直接使用'
+                                : selectedDriverInstanceId
+                                  ? '暂无已发现模型，可在下方直接声明模型 ID'
+                                  : '该引擎未接入自动模型目录，可在下方手动声明模型 ID'}
                           </span>
+                          {selected.agent?.launchKind === 'sdk' && enabledProviderCount === 0 && onOpenModels && !modelSearchQuery.trim() && (
+                            <Button size="sm" variant="outline" onClick={onOpenModels}>
+                              <Sparkles size={12} />前往配置模型供应商
+                            </Button>
+                          )}
                           {(modelSearchQuery.trim() || modelSourceFilter !== 'all') && (
                             <Button
                               size="sm"
@@ -2941,40 +3396,10 @@ export function MachineRuntimeConsole({
                                 <span className="mc-mcat-group-cnt">{section.items.length}</span>
                               </span>
                               {sectionIndex === 0 && (
-                                <div className="mc-mcat-group-cap">
+                                <span className="mc-mcat-group-cap">
                                   <Brain size={11} aria-hidden="true" />
-                                  <span>思考深度</span>
-                                  <Dropdown
-                                    placement="bottom"
-                                    align="right"
-                                    width={316}
-                                    gap={6}
-                                    trigger={({ open, toggle }) => (
-                                      <button
-                                        type="button"
-                                        className="ef-quiet-trigger"
-                                        aria-expanded={open}
-                                        aria-haspopup="menu"
-                                        aria-label={`自定义思考深度滑块外观（当前：${findEffortStyleOption(effortEmblemStyle).name}）`}
-                                        title={`切换滑块外观：${findEffortStyleOption(effortEmblemStyle).name}（也可在设置 → 外观预览）`}
-                                        onClick={toggle}
-                                      >
-                                        <Palette size={13} aria-hidden="true" />
-                                      </button>
-                                    )}
-                                  >
-                                    {(close) => (
-                                      <EffortStylePickerPopover
-                                        emblemStyle={effortEmblemStyle}
-                                        trackTone={effortTrackTone}
-                                        isDark={isDarkTheme}
-                                        onSelectStyle={setEffortEmblemStyle}
-                                        onSelectTone={setEffortTrackTone}
-                                        onClose={close}
-                                      />
-                                    )}
-                                  </Dropdown>
-                                </div>
+                                  <span>{selectedModelId ? '思考深度 · 点选展开调校' : '点击任意模型锁定并调校深度'}</span>
+                                </span>
                               )}
                             </div>
                             {section.items.map((item) => {
@@ -2983,22 +3408,27 @@ export function MachineRuntimeConsole({
                               const currentEffort = resolveEffortForModel(item)
                               const chosenIdx = choices.findIndex((c) => c.value === currentEffort)
                               const safeIdx = chosenIdx >= 0 ? chosenIdx : 0
+                              const isPeak = choices.length > 1 && safeIdx === choices.length - 1
+                              const isDeckOpen = active && choices.length > 0 && deckCollapsedId !== item.id
+                              const preview = effortPreview?.modelId === item.id ? effortPreview : null
+                              const readoutLabel = preview ? preview.label : (choices[safeIdx]?.label ?? '标准')
+                              const readoutPeak = preview ? preview.isPeak : isPeak
 
                               return (
                                 <div
                                   key={item.id}
                                   role="listitem"
-                                  className="mc-mcat-row-wrap"
+                                  className={`mc-mcat-row-wrap${isDeckOpen ? ' is-expanded' : ''}`}
                                   data-active={active || undefined}
                                 >
                                   <div className="mc-mcat-row" data-active={active || undefined}>
-                                    {/* 左段：模型身份 */}
+                                    {/* 左段：模型身份（点选锁定；再次点选解除锁定回自动选模） */}
                                     <button
                                       type="button"
                                       className="mc-mcat-pick"
                                       aria-pressed={active}
-                                      title={item.id}
-                                      onClick={() => void handleSelectModel(item.id)}
+                                      title={active ? `${item.id}（再次点击取消锁定，恢复自动选模）` : `${item.id}（点击锁定为此引擎默认模型）`}
+                                      onClick={() => void handleSelectModel(active ? '' : item.id)}
                                     >
                                       <span className={`mc-mcat-ind${active ? ' is-on' : ''}`} aria-hidden="true">
                                         {active ? <Check size={11} /> : <span className="mc-mcat-dot" />}
@@ -3015,39 +3445,27 @@ export function MachineRuntimeConsole({
                                       )}
                                     </button>
 
-                                    {/* 中段：v9 Crux 雕塑动能轨（无字全高轨 + 悬停定位环 + 6 款可选雕塑滑块） */}
-                                    <div className="mc-seg-cell">
-                                      {choices.length > 0 ? (
-                                        <EffortDetentFader
-                                          modelName={item.displayName}
-                                          choices={choices}
-                                          selectedIndex={safeIdx}
-                                          active={active}
-                                          emblemStyle={effortEmblemStyle}
-                                          trackTone={effortTrackTone}
-                                          isDark={isDarkTheme}
-                                          onSelect={(value) => void handleSelectModelEffort(item.id, value)}
-                                          onHoverPreview={(label, isPeak) =>
-                                            setEffortPreview(label ? { modelId: item.id, label, isPeak } : null)
-                                          }
-                                        />
-                                      ) : (
-                                        <div className="mc-fader-flat" aria-hidden="true" />
+                                    {/* 右段：精密 5 格微刻度深度胶囊 + 手动移除 */}
+                                    <div className="mc-mcat-row-end">
+                                      {choices.length > 0 && (
+                                        <button
+                                          type="button"
+                                          className={`mc-effort-pill${active ? ' is-active' : ''}${isDeckOpen ? ' is-open' : ''}${readoutPeak ? ' is-peak' : ''}`}
+                                          aria-expanded={isDeckOpen}
+                                          title={active ? (isDeckOpen ? '收起思考深度调校台' : '展开思考深度调校台') : `锁定 ${item.displayName} 并调校思考深度`}
+                                          onClick={() => {
+                                            if (!active) {
+                                              void handleSelectModel(item.id)
+                                            } else {
+                                              setDeckCollapsedId((prev) => (prev === item.id ? null : item.id))
+                                            }
+                                          }}
+                                        >
+                                          <EffortMicroBars index={safeIdx} count={choices.length} active={active} peak={readoutPeak} />
+                                          <span className="mc-effort-pill-lbl">{readoutLabel}</span>
+                                          <ChevronDown size={11} className={`mc-effort-pill-chev${isDeckOpen ? ' is-open' : ''}`} aria-hidden="true" />
+                                        </button>
                                       )}
-                                    </div>
-
-                                    {/* 右段：清晰思考深度读数 + 手动删除 */}
-                                    <div className="mc-mcat-col-readout">
-                                      {choices.length > 0 && (() => {
-                                        const preview = effortPreview?.modelId === item.id ? effortPreview : null
-                                        const readoutLabel = preview ? preview.label : (choices[safeIdx]?.label ?? '标准')
-                                        const readoutPeak = preview ? preview.isPeak : (choices.length > 1 && safeIdx === choices.length - 1)
-                                        return (
-                                          <span className={`mc-kreadout${active ? ' is-active' : ''}${preview ? ' is-preview' : ''}${readoutPeak ? ' is-peak' : ''}`}>
-                                            {readoutLabel}
-                                          </span>
-                                        )
-                                      })()}
                                       {item.isManual && (
                                         <button
                                           type="button"
@@ -3061,6 +3479,68 @@ export function MachineRuntimeConsole({
                                       )}
                                     </div>
                                   </div>
+
+                                  {/* 渐进展开：仅当前选中模型就地展开 v9 Crux 雕塑动能推子（零 27 行推子墙噪声，保留全部交互炫技） */}
+                                  {isDeckOpen && (
+                                    <div className="mc-effort-deck">
+                                      <div className="mc-effort-deck-head">
+                                        <span className="mc-effort-deck-title">
+                                          <Brain size={12} aria-hidden="true" />
+                                          <span>思考深度调校</span>
+                                          <span className={`mc-effort-deck-val${preview ? ' is-preview' : ''}${readoutPeak ? ' is-peak' : ''}`}>
+                                            {readoutLabel}
+                                          </span>
+                                        </span>
+                                        <div className="mc-effort-deck-tools">
+                                          <Dropdown
+                                            placement="bottom"
+                                            align="right"
+                                            width={316}
+                                            gap={6}
+                                            trigger={({ open, toggle }) => (
+                                              <button
+                                                type="button"
+                                                className="ef-quiet-trigger"
+                                                aria-expanded={open}
+                                                aria-haspopup="menu"
+                                                aria-label={`自定义思考深度滑块外观（当前：${findEffortStyleOption(effortEmblemStyle).name}）`}
+                                                title={`滑块外观：${findEffortStyleOption(effortEmblemStyle).name}`}
+                                                onClick={toggle}
+                                              >
+                                                <Palette size={13} aria-hidden="true" />
+                                              </button>
+                                            )}
+                                          >
+                                            {(close) => (
+                                              <EffortStylePickerPopover
+                                                emblemStyle={effortEmblemStyle}
+                                                trackTone={effortTrackTone}
+                                                isDark={isDarkTheme}
+                                                onSelectStyle={setEffortEmblemStyle}
+                                                onSelectTone={setEffortTrackTone}
+                                                onClose={close}
+                                              />
+                                            )}
+                                          </Dropdown>
+                                        </div>
+                                      </div>
+                                      <div className="mc-effort-deck-track">
+                                        <EffortDetentFader
+                                          modelName={item.displayName}
+                                          choices={choices}
+                                          selectedIndex={safeIdx}
+                                          active={active}
+                                          emblemStyle={effortEmblemStyle}
+                                          trackTone={effortTrackTone}
+                                          isDark={isDarkTheme}
+                                          onSelect={(value) => void handleSelectModelEffort(item.id, value)}
+                                          onHoverPreview={(label, isPeakHover) =>
+                                            setEffortPreview(label ? { modelId: item.id, label, isPeak: isPeakHover } : null)
+                                          }
+                                        />
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               )
                             })}
@@ -3069,25 +3549,27 @@ export function MachineRuntimeConsole({
                       )}
                     </div>
 
-                    {/* 底部内嵌声明行：无悬浮虚线框，一体收口 */}
-                    <div className="mc-mcat-foot">
-                      <Plus size={13} className="text-my-icon-tertiary flex-none" aria-hidden="true" />
-                      <input
-                        className="mc-mcat-foot-in"
-                        value={manualModelDraft}
-                        placeholder={selected.agent?.launchKind === 'sdk' ? '声明模型 ID（如 provider:model），回车启用…' : '声明引擎模型 ID（如 ccs-magpie/gpt-5.4），回车启用…'}
-                        onChange={(e) => setManualModelDraft(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') void handleAddManualModel() }}
-                      />
-                      <Button size="sm" variant="ghost" disabled={!manualModelDraft.trim()} onClick={() => void handleAddManualModel()}>
-                        声明并选用
-                      </Button>
-                    </div>
+                    {/* 底部内嵌声明行：服务停止时收起避免展示无效入口 */}
+                    {!modelCatalogDaemonOffline && (
+                      <div className="mc-mcat-foot">
+                        <Plus size={13} className="text-my-icon-tertiary flex-none" aria-hidden="true" />
+                        <input
+                          className="mc-mcat-foot-in"
+                          value={manualModelDraft}
+                          placeholder={selected.agent?.launchKind === 'sdk' ? '声明模型 ID（如 provider:model），回车启用…' : '声明引擎模型 ID（如 ccs-magpie/gpt-5.4），回车启用…'}
+                          onChange={(e) => setManualModelDraft(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === 'Enter') void handleAddManualModel() }}
+                        />
+                        <Button size="sm" variant="ghost" disabled={!manualModelDraft.trim()} onClick={() => void handleAddManualModel()}>
+                          声明并选用
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 {stageTab === 'env' && (
-                  <div className="mc-patch-grid">
+                  <div className="mc-patch-grid mc-tab-panel">
                     <div className="mc-patch-row">
                       <span className="mc-patch-k">可执行路径</span>
                       <span className="truncate font-mono text-my-xs text-my-primary" title={selected.commandDisplay}>
@@ -3221,7 +3703,7 @@ export function MachineRuntimeConsole({
                 )}
 
                 {stageTab === 'diag' && (
-                  <div className="mc-diag-board">
+                  <div className="mc-diag-board mc-tab-panel">
                     {/* 顶部 3 格硬件遥测指标卡 */}
                     <div className="mc-diag-kpis">
                       <div className="mc-diag-kpi">
@@ -3313,7 +3795,7 @@ export function MachineRuntimeConsole({
                     )}
                   </div>
                 )}
-              </>
+              </div>
             )}
             </section>
           </div>
@@ -3337,19 +3819,32 @@ export function MachineRuntimeConsole({
               <div className="mc-patch-grid">
                 <div className="mc-patch-row">
                   <span className="mc-patch-k">守护进程</span>
-                  <span className="text-my-xs text-my-primary">
-                    {daemon?.running ? `在线${daemon.pid ? ` · PID ${daemon.pid}` : ''}` : (daemon?.label ?? '未启动')}
+                  <span className="text-my-xs text-my-primary tabular-nums">
+                    {daemonPendingAction === 'start'
+                      ? '正在启动…'
+                      : daemonPendingAction === 'stop'
+                        ? '正在停止…'
+                        : daemonPendingAction === 'restart'
+                          ? '正在重启…'
+                          : daemon?.running ? `在线${daemon.pid ? ` · PID ${daemon.pid}` : ''}` : (daemon?.label ?? '未启动')}
                   </span>
                   <div className="flex items-center gap-1">
                     {hasIpc && api.daemon && (
                       <>
                         <Button size="sm" variant="outline" disabled={daemonBusy} onClick={() => void handleDaemonAction(daemon?.running ? 'restart' : 'start')}>
-                          {daemonBusy ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
-                          {daemon?.running ? '重启' : '启动'}
+                          {(daemonPendingAction === 'restart' || daemonPendingAction === 'start')
+                            ? <Loader2 size={12} className="motion-safe:animate-spin" />
+                            : daemon?.running ? <RotateCcw size={12} /> : <Play size={12} />}
+                          {daemonPendingAction === 'restart'
+                            ? '重启中…'
+                            : daemonPendingAction === 'start'
+                              ? '启动中…'
+                              : daemon?.running ? '重启' : '启动'}
                         </Button>
                         {daemon?.running && (
                           <Button size="sm" variant="ghost" disabled={daemonBusy} onClick={() => void handleDaemonAction('stop')}>
-                            停止
+                            {daemonPendingAction === 'stop' && <Loader2 size={12} className="motion-safe:animate-spin" />}
+                            {daemonPendingAction === 'stop' ? '停止中…' : '停止'}
                           </Button>
                         )}
                       </>
@@ -3436,7 +3931,7 @@ export function MachineRuntimeConsole({
                             disabled={checkingConnId === conn.connectionId}
                             onClick={() => void handleHeartbeat(conn.connectionId)}
                           >
-                            {checkingConnId === conn.connectionId ? <Loader2 size={12} className="animate-spin" /> : '核对心跳'}
+                            {checkingConnId === conn.connectionId ? <Loader2 size={12} className="motion-safe:animate-spin" /> : '核对心跳'}
                           </Button>
                         </div>
                       )
@@ -3469,20 +3964,6 @@ export function MachineRuntimeConsole({
         )}
       </ModalPresence>
     </div>
-  )
-}
-
-function MiniIsoMachine({ running }: { running: boolean }): JSX.Element {
-  return (
-    <svg width="30" height="28" viewBox="238 22 124 148" aria-hidden="true">
-      <path className="mc-iso-side" d="M245 110v10q0 5 7 9l39 23q9 5 18 0l39-23q7-4 7-9v-10l-46 26q-9 5-18 0z" />
-      <path className="mc-iso-top" d="m250 100 41-24q9-5 18 0l41 24q9 5 0 10l-41 24q-9 5-18 0l-41-24q-9-5 0-10z" />
-      <path className="mc-iso-side" d="M245 78v11q0 5 7 9l39 23q9 5 18 0l39-23q7-4 7-9V78l-46 26q-9 5-18 0z" />
-      <path className="mc-iso-top" d="m250 68 41-24q9-5 18 0l41 24q9 5 0 10l-41 24q-9 5-18 0l-41-24q-9-5 0-10z" />
-      <circle cx="278" cy="101" r="3.4" fill={running ? 'var(--my-txt-success-primary)' : 'var(--my-txt-tertiary)'} />
-      <circle cx="300" cy="112" r="3.6" fill="var(--my-txt-primary)" />
-      <circle cx="322" cy="101" r="3.4" fill={running ? 'var(--my-txt-success-primary)' : 'var(--my-txt-tertiary)'} />
-    </svg>
   )
 }
 

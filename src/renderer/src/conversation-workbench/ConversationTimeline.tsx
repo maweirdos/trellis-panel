@@ -265,10 +265,17 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onOpenTurnDiff,
   onOpenChangedFile,
   onSideChatQuote,
+  taskLaunchCard,
   footer,
   emptyTitle,
   hideEmptyState = false,
 }: ConversationTimelineProps): JSX.Element {
+  const firstUserMessageId = useMemo(() => {
+    for (const row of rows) {
+      if (row.kind === 'message' && row.message.role === 'user') return row.message.id
+    }
+    return null
+  }, [rows])
   const workingIndex = working && workingUserMessageId ? rows.findIndex(row => row.id === workingUserMessageId) : -1
   const workingAnchor = rows[workingIndex]?.id
   const lastRow = rows.at(-1)
@@ -301,10 +308,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   }, [turnItems])
   const rowRenderState = useMemo(() => ({
     openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun,
-    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory,
   }), [
     openWorkLogs, workingAnchor, workingRow, highlightedRowId, matchedRowIds, implementingPlan, changedFilesByRun,
-    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory,
   ])
   const interactionActive = useInteractionActive()
   const canInteract = useInteractionGuard()
@@ -725,7 +732,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
                 forceExpandPlan={Boolean(highlightedRowId === item.id || matchedRowIds?.has(item.id))}
                 onImplementPlan={onImplementPlan} implementingPlan={implementingPlan}
-                changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile} />}
+                changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile}
+                taskLaunchCard={!hasOlderHistory && item.kind === 'message' && item.message.role === 'user' && item.message.id === firstUserMessageId ? taskLaunchCard : undefined} />}
               {item.id === workingAnchor && workingRow}
             </div>}
           />}
@@ -816,6 +824,7 @@ function ConversationRow({
   changedFilesByRun,
   onOpenTurnDiff,
   onOpenChangedFile,
+  taskLaunchCard,
 }: {
   readonly row: Exclude<ConversationTimelineRow, { readonly kind: 'work-fold' | 'work-group' }>
   readonly onQuote?: ConversationTimelineProps['onQuote']
@@ -839,6 +848,7 @@ function ConversationRow({
   readonly changedFilesByRun?: ReadonlyMap<string, readonly TurnChangedFileEntry[]>
   readonly onOpenTurnDiff?: ConversationTimelineProps['onOpenTurnDiff']
   readonly onOpenChangedFile?: ConversationTimelineProps['onOpenChangedFile']
+  readonly taskLaunchCard?: ConversationTimelineProps['taskLaunchCard']
 }): JSX.Element {
   if (row.kind === 'relation') return <ConversationTimelineRelationRow item={row.item} onOpenRelatedThread={onOpenRelatedThread}
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
@@ -900,7 +910,7 @@ function ConversationRow({
     return <UserMessageRow row={row} onQuote={onQuote} onEdit={onEdit} onEditAndRerun={onEditAndRerun}
       inlineEdit={inlineEdit} failedMessageId={failedMessageId}
       retryingFailedRun={retryingFailedRun} onRetryFailedMessage={onRetryFailedMessage}
-      onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} />
+      onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard} />
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined
   return <>

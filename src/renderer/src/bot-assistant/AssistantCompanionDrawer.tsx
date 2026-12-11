@@ -71,7 +71,7 @@ export function AssistantCompanionDrawer({
   }
 
   return (
-    <aside className="bot-assistant-drawer" aria-label={activeTab === 'settings' ? '小助手偏好' : '小助手动态'}>
+    <aside className="bot-assistant-drawer" aria-label={activeTab === 'settings' ? 'CruxBot 偏好' : 'CruxBot 动态'}>
       <header className="flex h-my-header shrink-0 items-center justify-between gap-2 border-b border-my-line px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           {activeTab === 'settings' && drilledFromActivity && (
@@ -89,7 +89,7 @@ export function AssistantCompanionDrawer({
             </button>
           )}
           <h2 className="my-item-title truncate font-medium text-my-primary">
-            {activeTab === 'settings' ? '小助手偏好' : '动态'}
+            {activeTab === 'settings' ? 'CruxBot 偏好' : '动态'}
           </h2>
         </div>
 
@@ -109,8 +109,8 @@ export function AssistantCompanionDrawer({
               <button
                 type="button"
                 className="my-icon-control"
-                title="小助手偏好"
-                aria-label="小助手偏好"
+                title="CruxBot 偏好"
+                aria-label="CruxBot 偏好"
                 onClick={() => {
                   setDrilledFromActivity(true)
                   onTabChange('settings')
@@ -146,7 +146,7 @@ export function AssistantCompanionDrawer({
                 {onPrefillDraft && (
                   <Button size="sm" variant="soft" onClick={handlePrefillWatch}>
                     <Plus size={12} aria-hidden="true" />
-                    <span>吩咐小助手盯梢</span>
+                    <span>吩咐 CruxBot 盯梢</span>
                   </Button>
                 )}
                 <Button
@@ -157,7 +157,7 @@ export function AssistantCompanionDrawer({
                     onTabChange('settings')
                   }}
                 >
-                  小助手偏好
+                  CruxBot 偏好
                 </Button>
               </div>
             </div>
@@ -332,7 +332,7 @@ export function AssistantCompanionDrawer({
                 <div className="pt-1">
                   <Button size="sm" variant="ghost" className="w-full justify-center" onClick={handlePrefillWatch}>
                     <Plus size={12} aria-hidden="true" />
-                    <span>吩咐小助手盯梢（PR / CI）</span>
+                    <span>吩咐 CruxBot 盯梢（PR / CI）</span>
                   </Button>
                 </div>
               )}

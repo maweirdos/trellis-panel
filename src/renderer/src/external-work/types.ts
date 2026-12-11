@@ -69,6 +69,4 @@ export interface ExternalWorkFrontendPlugin {
   readonly ActionDeliverySlot: (props: ExternalDeliverySlotProps) => ReactNode
   /** 可选：提取合入右侧属性栏的干净厂商属性（如修复版本、迭代、测试人员等） */
   readonly extractRailProperties?: (detail: ExternalWorkItemDetail) => ReadonlyArray<ExternalRailProperty>
-  /** 将工单实况整理为可直接发给 Agent 的高质量上下文草稿 */
-  readonly buildAgentPrompt: (detail: ExternalWorkItemDetail, focusStep?: string) => string
 }

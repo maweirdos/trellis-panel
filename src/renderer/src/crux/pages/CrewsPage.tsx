@@ -1,14 +1,15 @@
-import { useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Archive, Loader2, MessageSquare, Pencil, Plus, RotateCcw, Trash2, Users } from 'lucide-react'
 import type { CruxAgent, CruxCrew, CruxCrewInput, CruxRole, CruxSnapshot } from '@shared/crux'
+import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions } from '@shared/task-execution-session'
 import { api } from '../../api'
 import { confirmDialog } from '../../components/Dialogs'
 import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { useCollaborationPlatform, type AgentQuickReply } from '../collaboration-platform-store'
+import { useTaskExecutions } from '../execution'
 import { useCrux } from '../store'
-import { AGENT_PRESENCE_META, computeAgentPresence, useTaskRuns } from '../task-run-store'
 import { Field, inputClass, MemberChip, PageHeader, Select, textareaClass } from '../ui'
 import { AgentEditor } from './AgentsPage'
 
@@ -20,12 +21,15 @@ export function CrewsPage(): JSX.Element | null {
   const currentSpaceId = useCrux((state) => state.currentSpaceId)
   const run = useCrux((state) => state.run)
   const busy = useCrux((state) => state.busy)
-  const runs = useTaskRuns((state) => state.runs)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const crewQuickReplies = useCollaborationPlatform((state) => state.crewQuickReplies)
   const [editing, setEditing] = useState<CruxCrew | 'new' | null>(null)
   const [editingAgent, setEditingAgent] = useState<CruxAgent | null>(null)
   const [archived, setArchived] = useState(false)
   const [keyword, setKeyword] = useState('')
+
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   if (!snapshot) return null
 
@@ -131,7 +135,7 @@ export function CrewsPage(): JSX.Element | null {
                     const agent = ref.kind === 'agent' ? snapshot.agents.find((item) => item.id === ref.id) : undefined
                     const member = ref.kind === 'member' ? snapshot.members.find((item) => item.id === ref.id) : undefined
                     const isCaptain = ref.kind === crew.captain.kind && ref.id === crew.captain.id
-                    const presence = agent ? computeAgentPresence(agent.id, runs, agent.enabled && !agent.archived) : null
+                    const presence = agent ? computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived) : null
                     return ref.kind === 'agent' ? (
                       <button
                         key={`agent:${ref.id}`}

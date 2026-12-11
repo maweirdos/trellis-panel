@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX } from 'react'
 import { BookmarkPlus, Eye, GitPullRequest, RefreshCw, Sparkles } from 'lucide-react'
 import { pickAssistantSuggestions, type AssistantStarterSuggestion } from './assistant-suggestions'
+import './assistant.css'
 
 interface AssistantWelcomeHeaderProps {
   readonly attentionCount: number
@@ -16,7 +17,7 @@ function resolveGreeting(hour: number): string {
 }
 
 /**
- * 小助手主画布极简开场头：
+ * CruxBot 主画布极简开场头：
  * - 平时保持与主对话统一的干净大标题；
  * - 只有确实存在待拍板或后台进行中事项时，才露出一颗可点的轻量状态胶囊，正常完全静默。
  */
@@ -63,14 +64,14 @@ interface AssistantSuggestionRowsProps {
 function SuggestionIcon({ category }: { readonly category: AssistantStarterSuggestion['category'] }): JSX.Element {
   switch (category) {
     case 'watch':
-      return <Eye size={14} className="shrink-0 text-my-icon-tertiary transition-colors group-hover:text-my-icon-primary" aria-hidden="true" />
+      return <Eye size={14} aria-hidden="true" />
     case 'habit':
-      return <BookmarkPlus size={14} className="shrink-0 text-my-icon-tertiary transition-colors group-hover:text-my-icon-primary" aria-hidden="true" />
+      return <BookmarkPlus size={14} aria-hidden="true" />
     case 'delegate':
-      return <GitPullRequest size={14} className="shrink-0 text-my-icon-tertiary transition-colors group-hover:text-my-icon-primary" aria-hidden="true" />
+      return <GitPullRequest size={14} aria-hidden="true" />
     case 'brief':
     default:
-      return <Sparkles size={14} className="shrink-0 text-my-icon-tertiary transition-colors group-hover:text-my-icon-primary" aria-hidden="true" />
+      return <Sparkles size={14} aria-hidden="true" />
   }
 }
 
@@ -89,11 +90,11 @@ export function AssistantSuggestionRows({
 
   return (
     <div
-      className="my-conversation-column bot-suggestion-group mt-2"
+      className="my-conversation-column bot-suggestion-group"
       aria-label="常用起步指令"
       onMouseLeave={() => onHoverPrompt(null)}
     >
-      <div className="space-y-0.5">
+      <div className="space-y-0.5" onMouseLeave={() => onHoverPrompt(null)}>
         {items.map(item => (
           <button
             key={item.id}
@@ -105,7 +106,7 @@ export function AssistantSuggestionRows({
               onHoverPrompt(null)
               onPickPrompt(item.prompt)
             }}
-            className="bot-suggestion-row group"
+            className="bot-suggestion-row"
           >
             <SuggestionIcon category={item.category} />
             <span className="min-w-0 flex-1 truncate">{item.label}</span>

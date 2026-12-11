@@ -16,6 +16,21 @@
 .collab-nav-item:hover, .collab-nav-space-toggle:hover, .collab-nav-disclosure:hover { background: var(--my-bg-navigation-hover); color: var(--my-txt-primary); }
 .collab-nav-item:hover > svg:first-child, .collab-nav-item.is-selected > svg:first-child { color: var(--my-txt-icon-primary); }
 .collab-nav-item.is-selected { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); font-weight: var(--my-weight-medium); }
+.collab-nav-conv-row { display: flex; width: 100%; min-width: 0; min-height: 34px; align-items: center; gap: var(--my-space-6); padding: var(--my-space-4) var(--my-space-8); border-radius: var(--my-control-radius); transition: background-color var(--my-motion-fast) var(--my-ease-out); }
+.collab-nav-conv-row:hover, .collab-nav-conv-row.is-confirming { background: var(--my-bg-navigation-hover); }
+.collab-nav-conv-row.is-selected { background: var(--my-bg-navigation-selected); }
+.collab-nav-conv-main { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--my-space-8); border: 0; padding: 0; background: transparent; text-align: left; cursor: pointer; }
+.collab-nav-conv-tail { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--my-space-3); }
+.collab-nav-conv-time { font-size: var(--my-text-2xs); color: var(--my-txt-tertiary); white-space: nowrap; }
+.collab-nav-conv-cue { display: inline-flex; align-items: center; gap: var(--my-space-3); color: var(--my-txt-tertiary); }
+.collab-nav-conv-del { display: none; width: var(--my-space-20); height: var(--my-space-20); align-items: center; justify-content: center; border-radius: var(--my-control-radius); color: var(--my-txt-tertiary); }
+.collab-nav-conv-del:hover { background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); }
+.collab-nav-conv-row:hover .collab-nav-conv-time, .collab-nav-conv-row:focus-within .collab-nav-conv-time,
+.collab-nav-conv-row:hover .collab-nav-conv-cue, .collab-nav-conv-row:focus-within .collab-nav-conv-cue { display: none; }
+.collab-nav-conv-row:hover .collab-nav-conv-del, .collab-nav-conv-row:focus-within .collab-nav-conv-del, .collab-nav-conv-del.is-busy { display: inline-flex; }
+.collab-nav-conv-confirm { display: inline-flex; align-items: center; gap: var(--my-space-2); }
+.collab-nav-confirm-pill { display: inline-flex; align-items: center; justify-content: center; height: var(--my-space-20); padding: 0 var(--my-space-6); border: 1px solid var(--my-border-danger-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); font-size: var(--my-text-2xs); font-weight: var(--my-weight-medium); white-space: nowrap; cursor: pointer; transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
+.collab-nav-confirm-pill:hover:not(:disabled) { background: var(--my-bg-danger-primary); color: var(--my-txt-on-color); border-color: var(--my-bg-danger-primary); }
 .collab-nav-space { display: flex; flex-direction: column; gap: var(--my-space-2); }
 .collab-nav-space-heading { display: flex; min-width: 0; align-items: center; gap: var(--my-space-2); }
 .collab-nav-space-toggle { flex: 1; min-width: 0; gap: var(--my-space-8); padding: var(--my-space-4) var(--my-space-8); color: var(--my-txt-item-title); font-weight: var(--my-weight-normal); }
@@ -376,6 +391,15 @@
 }
 .collab-presence-dot[data-state='working'] {
   background: var(--my-txt-info-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--my-txt-info-primary) 22%, transparent);
+  animation: collab-presence-pulse 1.8s var(--my-ease-out) infinite;
+}
+@keyframes collab-presence-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in oklab, var(--my-txt-info-primary) 26%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--my-txt-info-primary) 10%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .collab-presence-dot[data-state='working'] { animation: none; }
 }
 .collab-presence-dot[data-state='blocked'] {
   background: var(--my-txt-warning-primary);
@@ -1364,10 +1388,147 @@ button.collab-agent-meta-item:active {
   .collab-avatar-trigger,
   .collab-avatar-trigger-media,
   .collab-avatar-trigger-veil,
-  .collab-agent-meta-item {
+  .collab-agent-meta-item,
+  .collab-history-row,
+  .collab-history-rest,
+  .collab-history-actions,
+  .collab-history-icon-btn {
     transition: none !important;
     transform: none !important;
   }
+}
+
+/* HiFox × Cindy 无框点击行与悬停原位换槽（零高度/宽度抖动） */
+.collab-history-row {
+  position: relative;
+  padding: var(--my-space-10) var(--my-space-8);
+  margin-inline: calc(var(--my-space-8) * -1);
+  border-radius: var(--my-radius-base);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-history-row:hover,
+.collab-history-row:focus-visible {
+  background: var(--my-bg-navigation-hover);
+}
+.collab-history-row:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+.collab-history-tag {
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-18);
+  padding: 0 var(--my-space-5);
+  flex-shrink: 0;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+.collab-history-tail {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: var(--my-space-48);
+  height: var(--my-space-22);
+  flex-shrink: 0;
+}
+.collab-history-rest {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-history-actions {
+  position: absolute;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-history-row.is-running {
+  background: color-mix(in oklab, var(--my-bg-info-subtle) 55%, transparent);
+  box-shadow: inset 2px 0 0 var(--my-txt-info-primary);
+}
+.collab-history-row.is-running:hover {
+  background: var(--my-bg-info-subtle);
+}
+.collab-history-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  white-space: nowrap;
+}
+.collab-history-live-pill[data-tone='warning'] {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+.collab-history-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border: 1px solid var(--my-border-danger-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-history-stop-btn:hover {
+  background: var(--my-bg-danger-primary);
+  border-color: var(--my-bg-danger-primary);
+  color: var(--my-txt-on-color);
+}
+.collab-history-actions.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.collab-history-row:hover .collab-history-rest,
+.collab-history-row:focus-within .collab-history-rest {
+  opacity: 0;
+}
+.collab-history-row:hover .collab-history-actions,
+.collab-history-row:focus-within .collab-history-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.collab-history-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  border-radius: var(--my-control-radius);
+  color: var(--my-txt-icon-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+.collab-history-icon-btn:hover:not(:disabled) {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+}
+.collab-history-icon-btn.is-danger:hover:not(:disabled) {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+.collab-history-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 

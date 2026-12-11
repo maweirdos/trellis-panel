@@ -7,7 +7,7 @@ import { Button, Checkbox, DisclosureGrid, SearchInput, Segmented, SummaryDisclo
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, inputClass, textareaClass, Select } from '../ui'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
-import { productTaskApi } from '../development/ProductTaskEntry'
+import { productTaskApi } from '../development/product-task-api'
 import { useInteractionGuard } from '../../utils/interaction-scope'
 import { CorrectionLessonQueue } from './CorrectionLessonQueue'
 

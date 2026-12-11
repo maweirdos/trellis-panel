@@ -6,6 +6,7 @@ import {
   displayConversationThreadTitle,
   isSystemConversationTag,
   resolveConversationThreadAgent,
+  resolveConversationThreadOrigin,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
   type ConversationThreadAgentBinding,
@@ -82,6 +83,7 @@ export interface ConversationSidebarListProps {
   readonly onToggleArchive: (item: ConversationAggregatedThread) => void
   readonly onRename: (item: ConversationAggregatedThread) => void
   readonly onDelete: (item: ConversationAggregatedThread) => void
+  readonly deletingThreadId?: string | null
   readonly onRegenerateTitle?: (item: ConversationAggregatedThread) => void
   readonly onToggleUnread?: (item: ConversationAggregatedThread, unread: boolean) => void
 }
@@ -108,6 +110,7 @@ export function ConversationSidebarList({
   onToggleArchive,
   onRename,
   onDelete,
+  deletingThreadId,
   onRegenerateTitle,
   onToggleUnread,
 }: ConversationSidebarListProps): JSX.Element {
@@ -181,7 +184,7 @@ export function ConversationSidebarList({
         group = {
           key,
           agentId: entry.binding?.id ?? null,
-          title: entry.binding ? entry.binding.name : '小助手',
+          title: entry.binding ? entry.binding.name : 'CruxBot',
           spaceName: entry.binding?.spaceName,
           avatarId: entry.binding?.avatarId,
           latestAt: entry.updatedAtMs,
@@ -199,6 +202,14 @@ export function ConversationSidebarList({
   const renderEntryRow = (entry: ResolvedThreadEntry, options?: { showAgentAvatar?: boolean }): JSX.Element => {
     const { item, binding, displayTitle, updatedAtMs } = entry
     const showDirBadge = hasMultipleWorkdirs && item.source === 'code'
+    const origin = resolveConversationThreadOrigin(item.thread)
+    const originLabel = origin && (origin.kind === 'space-task' || origin.kind === 'external-work')
+      ? origin.id
+      : undefined
+    const titleHasOrigin = Boolean(originLabel && displayTitle.toUpperCase().includes(originLabel.toUpperCase()))
+    const rowBadge = [titleHasOrigin ? undefined : originLabel, showDirBadge ? item.projectName : undefined]
+      .filter(Boolean)
+      .join(' · ') || undefined
     const leading = options?.showAgentAvatar && binding ? (
       <AgentAvatar avatarId={binding.avatarId} size={16} />
     ) : undefined
@@ -221,10 +232,12 @@ export function ConversationSidebarList({
         awaitingApproval={pendingCount > 0}
         pendingApprovalCount={pendingCount}
         leading={leading}
-        badge={showDirBadge ? item.projectName : undefined}
+        badge={rowBadge}
         onSelect={() => onSelectItem(item)}
         onTogglePin={writable ? () => onTogglePin(item) : undefined}
         onToggleArchive={writable ? () => onToggleArchive(item) : undefined}
+        onQuickDelete={writable ? () => onDelete(item) : undefined}
+        deleting={deletingThreadId === item.thread.id}
         actions={
           writable && (
             <Dropdown

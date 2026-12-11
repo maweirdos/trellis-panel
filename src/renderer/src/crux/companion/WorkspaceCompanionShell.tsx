@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Bot, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
 import { EmbeddedChat } from '../workspace-host'
+import { TaskExecutionStage } from '../execution/TaskExecutionStage'
 import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
 import { useMy } from '../../my/store'
 import { Button, Dropdown, DropdownItem, Tooltip } from '../../my/ui'
@@ -157,6 +158,35 @@ export function WorkspaceCompanionShell({
     }
   }, [])
 
+  const openTaskExecution = useCallback(
+    (options: { sessionId: string; taskId: string; title: string }): void => {
+      const tabId = `execution:${options.sessionId}`
+      setTabs((prev) => {
+        if (prev.some((tab) => tab.id === tabId)) {
+          return prev.map((tab) =>
+            tab.id === tabId && tab.kind === 'execution'
+              ? { ...tab, title: options.title }
+              : tab,
+          )
+        }
+        return [
+          ...prev,
+          {
+            id: tabId,
+            kind: 'execution',
+            title: options.title,
+            sessionId: options.sessionId,
+            taskId: options.taskId,
+          },
+        ]
+      })
+      setActiveTabId(tabId)
+      setSwappedArtifactKey(null)
+      setMode('split')
+    },
+    [],
+  )
+
   const closeCompanionStage = useCallback((): void => {
     setSwappedArtifactKey(null)
     setMode('drawer')
@@ -274,8 +304,9 @@ export function WorkspaceCompanionShell({
     isSplit: mode !== 'drawer',
     activeArtifactKey,
     openArtifact,
-    openAgentChat
-  }), [mode, activeArtifactKey, openArtifact, openAgentChat])
+    openAgentChat,
+    openTaskExecution
+  }), [mode, activeArtifactKey, openArtifact, openAgentChat, openTaskExecution])
 
   const embeddedCruxConfig = useMemo(() => ({
     onClose: closeCompanionStage,
@@ -410,7 +441,9 @@ export function WorkspaceCompanionShell({
                         }
                       }}
                     >
-                      {tab.kind === 'agent' ? (
+                      {tab.kind === 'execution' ? (
+                        <Bot size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                      ) : tab.kind === 'agent' ? (
                         <Sparkles size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
                       ) : tab.artifact.kind === 'design' ? (
                         <Palette size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
@@ -473,7 +506,7 @@ export function WorkspaceCompanionShell({
                 {(activeArtifactInRight || (activeTab?.kind === 'agent' && firstArtifactTab)) && (
                   <span className="companion-header-divider" aria-hidden="true" />
                 )}
-                {activeArtifactInRight && mode !== 'immersive' && (
+                {(activeArtifactInRight || activeTab?.kind === 'execution') && mode !== 'immersive' && (
                   <Tooltip label="放大预览">
                     <Button
                       size="sm"
@@ -566,6 +599,21 @@ export function WorkspaceCompanionShell({
                 <div className="companion-chat-host">
                   <EmbeddedChat active embeddedCrux={embeddedCruxConfig} />
                 </div>
+              )}
+              {activeTab?.kind === 'execution' && (
+                <TaskExecutionStage
+                  key={activeTab.sessionId}
+                  sessionId={activeTab.sessionId}
+                  hideCloseButton
+                  onClose={() => closeTab(activeTab.id)}
+                  onOpenSession={(nextId) =>
+                    openTaskExecution({
+                      sessionId: nextId,
+                      taskId: activeTab.taskId,
+                      title: `${activeTab.taskId} · 复核`,
+                    })
+                  }
+                />
               )}
             </div>
           </aside>

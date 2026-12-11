@@ -180,11 +180,53 @@ export interface FavoriteItem {
 
 export type EstimationScale = 'none' | 'fibonacci' | 'tshirt' | 'linear'
 
+export interface JiraMilestoneMapping {
+  /** 对应「待处理 / Todo」里程碑的 Jira 状态关键词（逗号分隔） */
+  todoKeywords: string
+  /** 对应「进行中 / In Progress」里程碑的 Jira 状态关键词（逗号分隔） */
+  inProgressKeywords: string
+  /** 对应「待验收 / In Review」里程碑的 Jira 状态关键词（逗号分隔） */
+  reviewKeywords: string
+}
+
+export interface JiraGlobalDefaults {
+  /** 全局默认 3 里程碑映射；空间未单独覆盖时继承此处 */
+  milestones: JiraMilestoneMapping
+  /** 在 Jira 池点「开始开发」或以实现意图启动工作区时，自动升格为对应空间任务 */
+  autoPromoteOnImplement: boolean
+  /** 定期轻量刷新已升格且未关闭的活跃关联任务，捕获测试打回与新评论 */
+  watchActiveIssues: boolean
+  /** 检测到测试在 Jira 打回时，自动将对应空间任务切回「进行中」 */
+  autoReopenOnBounce: boolean
+}
+
+export interface SpaceJiraMapping {
+  enabled: boolean
+  /** 指定绑定的 Jira 连接 ID；留空表示匹配任意已启用的 Jira 连接 */
+  connectionId?: string
+  /** 匹配的 Jira 项目 Key（如 HONSKY），支持中英文逗号分隔多个 */
+  projectKeys: string
+  /** 可选：按 Jira 组件（Component）关键词匹配，逗号分隔 */
+  componentKeywords: string
+  /** 可选：按 Jira 标签（Label）关键词匹配，逗号分隔 */
+  labelKeywords: string
+  /** 可选：附加 JQL 条件（用于版本按需拉单或精准过滤） */
+  extraJql: string
+  /** 是否覆盖全局默认 3 里程碑映射 */
+  overrideMilestones?: boolean
+  milestones?: JiraMilestoneMapping
+  /** 是否覆盖全局 autoPromoteOnImplement，undefined 表示继承全局 */
+  autoPromoteOnImplement?: boolean
+  /** 是否覆盖全局 autoReopenOnBounce，undefined 表示继承全局 */
+  autoReopenOnBounce?: boolean
+}
+
 export interface SpaceExtendedSettings {
   triageOwnerId?: string
   triageAutoAgentId?: string
   triageReminderHours: number
   estimationScale: EstimationScale
+  jiraMapping?: SpaceJiraMapping
 }
 
 export interface OrgInviteLinkConfig {
@@ -460,7 +502,7 @@ const DEFAULT_AGENT_META: AgentExtendedMeta = {
   visibility: 'space',
   isolationMode: 'worktree',
   concurrency: 2,
-  approvalMode: 'follow_runtime',
+  approvalMode: 'auto',
   collabMode: 'follow_runtime',
   knowledgeEnabled: true,
   triggers: {
@@ -479,6 +521,28 @@ const DEFAULT_AGENT_META: AgentExtendedMeta = {
 }
 
 const STORAGE_KEY = 'crux.platform.v1'
+
+export const DEFAULT_JIRA_MILESTONES: JiraMilestoneMapping = {
+  todoKeywords: '待办, 开放, 待处理, Open, To Do',
+  inProgressKeywords: '开发中, 进行中, 处理中, 重新打开, In Progress, Reopened',
+  reviewKeywords: '开发完成, 待测试, 测试中, 待验收, Review, QA, Testing'
+}
+
+export const DEFAULT_JIRA_GLOBAL_DEFAULTS: JiraGlobalDefaults = {
+  milestones: { ...DEFAULT_JIRA_MILESTONES },
+  autoPromoteOnImplement: true,
+  watchActiveIssues: true,
+  autoReopenOnBounce: true
+}
+
+export const DEFAULT_SPACE_JIRA_MAPPING: SpaceJiraMapping = {
+  enabled: false,
+  projectKeys: '',
+  componentKeywords: '',
+  labelKeywords: '',
+  extraJql: '',
+  overrideMilestones: false
+}
 
 const DEFAULT_SPACE_SETTINGS: SpaceExtendedSettings = {
   triageReminderHours: 24,
@@ -501,8 +565,11 @@ interface PersistedPlatformState {
   getStarted: GetStartedState
   favorites: FavoriteItem[]
   spaceSettings: Record<string, SpaceExtendedSettings>
+  jiraGlobalDefaults: JiraGlobalDefaults
+  lastJiraTargetSpaceId: string | null
   orgInviteLink: OrgInviteLinkConfig
   crewQuickReplies: Record<string, AgentQuickReply[]>
+  projectRepoMemory: Record<string, string>
   effortEmblemStyle: EffortEmblemStyle
   effortTrackTone: EffortTrackTone
 }
@@ -520,6 +587,11 @@ function defaultState(): PersistedPlatformState {
     getStarted: { dismissed: false, collapsed: false, skipped: false },
     favorites: [],
     spaceSettings: {},
+    jiraGlobalDefaults: {
+      ...DEFAULT_JIRA_GLOBAL_DEFAULTS,
+      milestones: { ...DEFAULT_JIRA_MILESTONES }
+    },
+    lastJiraTargetSpaceId: null,
     orgInviteLink: {
       enabled: true,
       code: randomInviteCode(),
@@ -527,6 +599,7 @@ function defaultState(): PersistedPlatformState {
       updatedAt: new Date().toISOString()
     },
     crewQuickReplies: {},
+    projectRepoMemory: {},
     effortEmblemStyle: 'classic',
     effortTrackTone: 'obsidian'
   }
@@ -550,8 +623,22 @@ function loadPlatformState(): PersistedPlatformState {
       getStarted: parsed.getStarted ? { ...base.getStarted, ...parsed.getStarted } : base.getStarted,
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : base.favorites,
       spaceSettings: parsed.spaceSettings && typeof parsed.spaceSettings === 'object' ? parsed.spaceSettings : base.spaceSettings,
+      jiraGlobalDefaults: parsed.jiraGlobalDefaults && typeof parsed.jiraGlobalDefaults === 'object'
+        ? {
+            ...DEFAULT_JIRA_GLOBAL_DEFAULTS,
+            ...parsed.jiraGlobalDefaults,
+            milestones: {
+              ...DEFAULT_JIRA_MILESTONES,
+              ...(parsed.jiraGlobalDefaults.milestones ?? {})
+            }
+          }
+        : base.jiraGlobalDefaults,
+      lastJiraTargetSpaceId: typeof parsed.lastJiraTargetSpaceId === 'string' && parsed.lastJiraTargetSpaceId.trim()
+        ? parsed.lastJiraTargetSpaceId
+        : null,
       orgInviteLink: parsed.orgInviteLink ? { ...base.orgInviteLink, ...parsed.orgInviteLink } : base.orgInviteLink,
       crewQuickReplies: parsed.crewQuickReplies && typeof parsed.crewQuickReplies === 'object' ? parsed.crewQuickReplies : base.crewQuickReplies,
+      projectRepoMemory: parsed.projectRepoMemory && typeof parsed.projectRepoMemory === 'object' ? parsed.projectRepoMemory : base.projectRepoMemory,
       effortEmblemStyle: parsed.effortEmblemStyle && EFFORT_EMBLEM_STYLES.has(parsed.effortEmblemStyle) ? parsed.effortEmblemStyle : base.effortEmblemStyle,
       effortTrackTone: parsed.effortTrackTone && EFFORT_TRACK_TONES.has(parsed.effortTrackTone) ? parsed.effortTrackTone : base.effortTrackTone
     }
@@ -574,8 +661,11 @@ function savePlatformState(state: PersistedPlatformState): void {
       getStarted: state.getStarted,
       favorites: state.favorites,
       spaceSettings: state.spaceSettings,
+      jiraGlobalDefaults: state.jiraGlobalDefaults,
+      lastJiraTargetSpaceId: state.lastJiraTargetSpaceId,
       orgInviteLink: state.orgInviteLink,
       crewQuickReplies: state.crewQuickReplies,
+      projectRepoMemory: state.projectRepoMemory,
       effortEmblemStyle: state.effortEmblemStyle,
       effortTrackTone: state.effortTrackTone
     }))
@@ -643,10 +733,16 @@ interface CollaborationPlatformStore extends PersistedPlatformState {
   isFavorite: (kind: FavoriteKind, id: string) => boolean
   getSpaceSettings: (spaceId: string) => SpaceExtendedSettings
   updateSpaceSettings: (spaceId: string, patch: Partial<SpaceExtendedSettings>) => void
+  updateJiraGlobalDefaults: (patch: Partial<Omit<JiraGlobalDefaults, 'milestones'>> & { milestones?: Partial<JiraMilestoneMapping> }) => void
+  getSpaceJiraMapping: (spaceId: string) => SpaceJiraMapping
+  updateSpaceJiraMapping: (spaceId: string, patch: Partial<Omit<SpaceJiraMapping, 'milestones'>> & { milestones?: Partial<JiraMilestoneMapping> }) => void
+  setLastJiraTargetSpaceId: (spaceId: string | null) => void
   updateOrgInviteLink: (patch: Partial<OrgInviteLinkConfig>) => void
   regenerateOrgInviteLink: () => void
   getCrewQuickReplies: (crewId: string) => AgentQuickReply[]
   setCrewQuickReplies: (crewId: string, replies: AgentQuickReply[]) => void
+  getProjectRepo: (scopeKey: string) => string | undefined
+  rememberProjectRepo: (scopeKey: string, repoPath: string) => void
 }
 
 const initialPlatform = loadPlatformState()
@@ -670,8 +766,11 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       getStarted: s.getStarted,
       favorites: s.favorites,
       spaceSettings: s.spaceSettings,
+      jiraGlobalDefaults: s.jiraGlobalDefaults,
+      lastJiraTargetSpaceId: s.lastJiraTargetSpaceId,
       orgInviteLink: s.orgInviteLink,
       crewQuickReplies: s.crewQuickReplies,
+      projectRepoMemory: s.projectRepoMemory,
       effortEmblemStyle: s.effortEmblemStyle,
       effortTrackTone: s.effortTrackTone
     }
@@ -865,6 +964,62 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       })
     },
 
+    updateJiraGlobalDefaults: (patch) => {
+      const current = snapshotPersisted()
+      const prev = current.jiraGlobalDefaults
+      commit({
+        ...current,
+        jiraGlobalDefaults: {
+          ...prev,
+          ...patch,
+          milestones: patch.milestones ? { ...prev.milestones, ...patch.milestones } : prev.milestones
+        }
+      })
+    },
+
+    getSpaceJiraMapping: (spaceId) => {
+      const raw = get().spaceSettings[spaceId]?.jiraMapping
+      if (!raw) return { ...DEFAULT_SPACE_JIRA_MAPPING }
+      return {
+        ...DEFAULT_SPACE_JIRA_MAPPING,
+        ...raw,
+        ...(raw.milestones ? { milestones: { ...DEFAULT_JIRA_MILESTONES, ...raw.milestones } } : {})
+      }
+    },
+
+    updateSpaceJiraMapping: (spaceId, patch) => {
+      const current = snapshotPersisted()
+      const prevSpace = current.spaceSettings[spaceId] ?? { ...DEFAULT_SPACE_SETTINGS }
+      const prevMap = prevSpace.jiraMapping
+        ? { ...DEFAULT_SPACE_JIRA_MAPPING, ...prevSpace.jiraMapping }
+        : { ...DEFAULT_SPACE_JIRA_MAPPING }
+      const { milestones: milestonePatch, ...restPatch } = patch
+      const nextMilestones: JiraMilestoneMapping | undefined = milestonePatch
+        ? { ...DEFAULT_JIRA_MILESTONES, ...(prevMap.milestones ?? {}), ...milestonePatch }
+        : prevMap.milestones
+      const nextMapping: SpaceJiraMapping = {
+        ...prevMap,
+        ...restPatch,
+        ...(nextMilestones ? { milestones: nextMilestones } : {})
+      }
+      commit({
+        ...current,
+        spaceSettings: {
+          ...current.spaceSettings,
+          [spaceId]: {
+            ...prevSpace,
+            jiraMapping: nextMapping
+          }
+        }
+      })
+    },
+
+    setLastJiraTargetSpaceId: (spaceId) => {
+      const current = snapshotPersisted()
+      if (current.lastJiraTargetSpaceId === spaceId) return
+      commit({ ...current, lastJiraTargetSpaceId: spaceId })
+    },
+
     updateOrgInviteLink: (patch) => {
       const current = snapshotPersisted()
       commit({
@@ -892,6 +1047,26 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       commit({
         ...current,
         crewQuickReplies: { ...current.crewQuickReplies, [crewId]: replies }
+      })
+    },
+
+    getProjectRepo: (scopeKey) => {
+      const val = get().projectRepoMemory[scopeKey]
+      return val && val.trim() ? val.trim() : undefined
+    },
+
+    rememberProjectRepo: (scopeKey, repoPath) => {
+      const trimmedKey = scopeKey.trim()
+      const trimmedPath = repoPath.trim()
+      if (!trimmedKey || !trimmedPath) return
+      const current = snapshotPersisted()
+      if (current.projectRepoMemory[trimmedKey] === trimmedPath) return
+      commit({
+        ...current,
+        projectRepoMemory: {
+          ...current.projectRepoMemory,
+          [trimmedKey]: trimmedPath
+        }
       })
     }
   }

@@ -1,4 +1,5 @@
 import type { DaemonData, DaemonResult, DaemonPreferences, DaemonStatus } from './protocol'
+import type { DaemonHealthSnapshot, DaemonHealthSwitchInput } from './health'
 
 /** Renderer facade intentionally has no generic request, credential or workspace-grant endpoint. */
 export interface DaemonApi {
@@ -8,6 +9,12 @@ export interface DaemonApi {
   stop(): Promise<DaemonResult<null>>
   restart(): Promise<DaemonResult<DaemonStatus>>
   inspectRecovery?(): Promise<DaemonResult<{ build: 'current' | 'changed' | 'unknown'; epoch: string }>>
+  /** 统一后台健康协调器状态与受控切换入口；可选以兼容旧版 preload。 */
+  health?(): Promise<DaemonResult<DaemonHealthSnapshot>>
+  refreshHealth?(): Promise<DaemonResult<DaemonHealthSnapshot>>
+  setAutoSwitchOnIdle?(enabled: boolean): Promise<DaemonResult<DaemonHealthSnapshot>>
+  switchNow?(input?: DaemonHealthSwitchInput): Promise<DaemonResult<DaemonHealthSnapshot>>
+  onHealthChanged?(listener: (snapshot: DaemonHealthSnapshot) => void): () => void
   /** Desktop tray entry; optional on older preload versions. */
   onOpenSettings?(listener: () => void): () => void
   preferences(): Promise<DaemonResult<DaemonPreferences>>

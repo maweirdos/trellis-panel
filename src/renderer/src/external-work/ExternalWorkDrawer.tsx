@@ -6,7 +6,7 @@ import {
   Check,
   ChevronDown,
   Copy,
-  FileText,
+  FolderPlus,
   GitBranch,
   GitCommitHorizontal,
   Image as ImageIcon,
@@ -17,7 +17,6 @@ import {
   Paperclip,
   RefreshCw,
   Send,
-  Sparkles,
   X
 } from 'lucide-react'
 import {
@@ -32,13 +31,34 @@ import {
   type ExternalWorkPriority,
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
+import { sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
+import type { CruxStatusCategory } from '@shared/crux'
 import { api, hasIpc } from '../api'
 import { MarkdownView } from '../components/MarkdownView'
 import { useApp } from '../store'
-import { useAgentChatBridge } from '../crux/agent-chat-bridge'
 import type { CompanionHostBridge } from '../crux/companion/types'
+import {
+  TaskLaunchAction,
+  externalWorkToLaunchSubject,
+  useTaskExecutions,
+} from '../crux/execution'
+import {
+  projectRepoMemoryKey,
+  resolveAgentBoundRepo,
+  resolveAgentRuntimeMode,
+} from '../crux/execution/agent-config'
+import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
+import { useLocalExecutionSlot } from '../crux/local-execution-slot'
+import { useCrux } from '../crux/store'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Tooltip } from '../my/ui'
+import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
+import {
+  matchSpacesForExternalItem,
+  promoteExternalItemToSpace,
+  resolveEffectiveAutoPromote,
+  resolveEffectiveJiraMilestones
+} from './jira-space-routing'
+import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import {
   ExternalDeliveryPanel,
   ExternalDocPreview,
@@ -287,6 +307,10 @@ export function ExternalWorkDrawer({
       setError(result.error)
     } else {
       setDetail(result.data)
+      useExternalWorkLiveCache.getState().recordSnapshot(
+        externalLiveKey(result.data.item.ref),
+        { item: result.data.item, detail: result.data }
+      )
     }
     setLoading(false)
     setRefetching(false)
@@ -324,20 +348,204 @@ export function ExternalWorkDrawer({
 
   const activeItem = detail?.item ?? summaryItem
   const showRail = !companion.isSplit && propertiesOpen
+  const cruxSnapshot = useCrux((state) => state.snapshot)
+  const workspaceKey = useCrux((state) => state.workspaceContext.key)
+  const pendingOpenSession = useTaskExecutions((state) => state.pendingOpenSession)
+  const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
+  const spaceSettings = useCollaborationPlatform((state) => state.spaceSettings)
+  const jiraGlobalDefaults = useCollaborationPlatform((state) => state.jiraGlobalDefaults)
+  const lastJiraTargetSpaceId = useCollaborationPlatform((state) => state.lastJiraTargetSpaceId)
+  const setLastJiraTargetSpaceId = useCollaborationPlatform((state) => state.setLastJiraTargetSpaceId)
+  const [adoptingToSpace, setAdoptingToSpace] = useState(false)
+  const [spacePickOpen, setSpacePickOpen] = useState(false)
+  const [pickedSpaceId, setPickedSpaceId] = useState('')
 
-  const openAgentWithContext = useCallback((focusStep?: string): void => {
-    const selectedAgentId = useAgentChatBridge.getState().selectedAgentId
-    const prompt = detail
-      ? plugin.buildAgentPrompt(detail, focusStep)
-      : `请帮我分析工单 ${summaryItem.ref.displayKey}「${summaryItem.title}」（${summaryItem.ref.url}）并排查相关代码。`
-    companion.openAgentChat({
-      agentId: selectedAgentId,
-      agentName: 'Agent 协同',
-      draftText: prompt,
-      draftMode: 'replace',
-      freshThread: false
+  const availableSpaces = useMemo(
+    () => (cruxSnapshot?.spaces ?? []).filter((sp) => !sp.archived),
+    [cruxSnapshot?.spaces],
+  )
+  const linkedSpaceTask = useMemo(
+    () => cruxSnapshot?.tasks.find((item) => sameTaskExternalRef(item.externalRef, activeItem.ref)),
+    [activeItem.ref, cruxSnapshot?.tasks],
+  )
+  const spaceRouting = useMemo(
+    () => matchSpacesForExternalItem(activeItem, availableSpaces, spaceSettings, lastJiraTargetSpaceId, detail),
+    [activeItem, availableSpaces, detail, lastJiraTargetSpaceId, spaceSettings],
+  )
+  const orderedSpaces = useMemo(() => {
+    const recId = spaceRouting.recommendedSpace?.id
+    if (!recId) return availableSpaces
+    return [...availableSpaces].sort((a, b) => (a.id === recId ? -1 : b.id === recId ? 1 : 0))
+  }, [availableSpaces, spaceRouting.recommendedSpace?.id])
+
+  const handleOpenLinkedSpaceTask = useCallback((taskId: string, spaceId?: string) => {
+    const crux = useCrux.getState()
+    if (spaceId) crux.setCurrentSpace(spaceId)
+    crux.setModule('tasks')
+    useApp.getState().setPage('crux')
+    crux.openTask(taskId)
+  }, [])
+
+  const handleAdoptToSpace = useCallback(async (
+    spaceId: string,
+    spaceName: string,
+    desiredCategory?: CruxStatusCategory
+  ): Promise<void> => {
+    if (adoptingToSpace || linkedSpaceTask) return
+    setAdoptingToSpace(true)
+    try {
+      const mapping = useCollaborationPlatform.getState().getSpaceJiraMapping(spaceId)
+      const milestones = resolveEffectiveJiraMilestones(useCollaborationPlatform.getState().jiraGlobalDefaults, mapping)
+      const result = await promoteExternalItemToSpace({
+        item: activeItem,
+        detail,
+        spaceId,
+        spaceName,
+        desiredCategory,
+        milestones
+      })
+      if (result.ok) {
+        setLastJiraTargetSpaceId(spaceId)
+        const createdTask = result.task
+        useApp.getState().pushToast({
+          kind: 'info',
+          title: `已纳入空间「${spaceName}」`,
+          body: createdTask ? `空间任务 ${createdTask.id} 已建立，历史执行记录与对话将自动衔接` : undefined,
+          ...(createdTask
+            ? {
+                action: {
+                  label: '打开任务',
+                  onClick: () => handleOpenLinkedSpaceTask(createdTask.id, spaceId),
+                },
+              }
+            : {}),
+        })
+      }
+    } finally {
+      setAdoptingToSpace(false)
+    }
+  }, [activeItem, adoptingToSpace, detail, handleOpenLinkedSpaceTask, linkedSpaceTask, setLastJiraTargetSpaceId])
+
+  /** 方案 C+ 意图分流：仅在「编码实现 (implement)」时自动路由并升格为空间任务；只读排查分析绝不建单。 */
+  const handleSessionLaunched = useCallback((session: TaskExecutionSession): void => {
+    if (session.intent !== 'implement') return
+    if (linkedSpaceTask || availableSpaces.length === 0) return
+
+    const platform = useCollaborationPlatform.getState()
+    const routing = matchSpacesForExternalItem(
+      activeItem,
+      availableSpaces,
+      platform.spaceSettings,
+      platform.lastJiraTargetSpaceId,
+      detail
+    )
+    if (routing.kind === 'unique' || availableSpaces.length === 1) {
+      const target = routing.recommendedSpace ?? availableSpaces[0]
+      if (!target) return
+      const mapping = platform.getSpaceJiraMapping(target.id)
+      if (!resolveEffectiveAutoPromote(platform.jiraGlobalDefaults, mapping)) return
+      void handleAdoptToSpace(target.id, target.name, 'in_progress')
+      return
+    }
+    if (platform.jiraGlobalDefaults.autoPromoteOnImplement) {
+      setPickedSpaceId(routing.recommendedSpace?.id ?? availableSpaces[0]?.id ?? '')
+      setSpacePickOpen(true)
+    }
+  }, [activeItem, availableSpaces, detail, handleAdoptToSpace, linkedSpaceTask])
+
+  const launchSubject = useMemo(
+    () => externalWorkToLaunchSubject(activeItem, detail, source.scope),
+    [activeItem, detail, source.scope],
+  )
+
+  useEffect(() => {
+    if (!pendingOpenSession || pendingOpenSession.taskId !== launchSubject.taskId) return
+    companion.openTaskExecution({
+      sessionId: pendingOpenSession.sessionId,
+      taskId: pendingOpenSession.taskId,
+      title: pendingOpenSession.title,
     })
-  }, [companion, detail, plugin, summaryItem])
+    consumePendingOpenSession(pendingOpenSession.nonce)
+  }, [companion, consumePendingOpenSession, launchSubject.taskId, pendingOpenSession])
+
+  const launchImageAnalysisExecution = useCallback(
+    async (filename: string): Promise<void> => {
+      const store = useTaskExecutions.getState()
+      const agents = (cruxSnapshot?.agents ?? []).filter((a) => a.enabled && !a.archived && !a.exclusiveCrewId)
+      const chosenAgent = agents[0]
+      if (!chosenAgent) {
+        useApp.getState().pushToast({
+          kind: 'warn',
+          title: '请先创建执行 Agent',
+          body: '请先在「全部 Agent」中创建至少一个 Agent 并绑定目标业务代码目录。',
+        })
+        return
+      }
+      const slot = useLocalExecutionSlot.getState().resolveAgentSlot(chosenAgent.id, {
+        runtimeKind: chosenAgent.runtimeKind,
+        workingDirectory: chosenAgent.workingDirectory,
+      }).slot
+      const meta = useCollaborationPlatform.getState().getAgentMeta(chosenAgent.id)
+      const candidateRepo =
+        resolveAgentBoundRepo(chosenAgent, slot) ||
+        useCollaborationPlatform.getState().getProjectRepo(projectRepoMemoryKey(launchSubject)) ||
+        ''
+      const repoRes = candidateRepo ? await store.inspectRepo(candidateRepo) : null
+      const repo = repoRes && repoRes.ok ? repoRes.data : null
+      const skills = chosenAgent.skillIds
+        .map((id) => cruxSnapshot?.skills.find((s) => s.id === id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
+        .map((s) => ({ name: s.name, content: s.content }))
+
+      const result = await store.launch({
+        workspaceKey,
+        spaceId: launchSubject.spaceId,
+        taskId: launchSubject.taskId,
+        taskTitle: launchSubject.taskTitle,
+        ...(launchSubject.taskDescription ? { taskDescription: launchSubject.taskDescription } : {}),
+        ...(launchSubject.acceptanceCriteria.length > 0
+          ? { acceptanceCriteria: launchSubject.acceptanceCriteria }
+          : {}),
+        ...(launchSubject.confirmedNotes.length > 0
+          ? { confirmedNotes: launchSubject.confirmedNotes }
+          : {}),
+        ...(launchSubject.pinnedMaterials.length > 0
+          ? { pinnedMaterials: launchSubject.pinnedMaterials }
+          : {}),
+        executor: {
+          kind: 'defined_agent',
+          agentId: chosenAgent.id,
+          agentName: chosenAgent.name,
+          ...(chosenAgent.avatarId ? { avatarId: chosenAgent.avatarId } : {}),
+        },
+        ...(chosenAgent.instructions.trim() ? { executorInstructions: chosenAgent.instructions } : {}),
+        ...(skills.length > 0 ? { executorSkills: skills } : {}),
+        preferredRuntimeKind: chosenAgent.runtimeKind,
+        intent: 'plan',
+        isolation: 'readonly',
+        ...(repo?.repoRoot ? { repoRoot: repo.repoRoot } : {}),
+        ...(repo?.currentBranch ? { baseBranch: repo.currentBranch } : {}),
+        runtimeMode: resolveAgentRuntimeMode(meta, slot),
+        maxConcurrency: meta.concurrency,
+        userNote: `请重点分析截图「${filename}」并定位相关代码`,
+        ...(launchSubject.externalRef ? { externalRef: launchSubject.externalRef } : {}),
+      })
+      if (!result.ok) {
+        useApp.getState().pushToast({
+          kind: 'error',
+          title: '无法启动截图分析执行',
+          body: result.error,
+        })
+        return
+      }
+      companion.openTaskExecution({
+        sessionId: result.data.id,
+        taskId: launchSubject.taskId,
+        title: `${launchSubject.taskId} · ${launchSubject.taskTitle}`,
+      })
+    },
+    [companion, cruxSnapshot?.agents, cruxSnapshot?.skills, launchSubject, workspaceKey],
+  )
 
   const openDocTab = useCallback((doc: ExternalDocReference, initialPreview?: ExternalLinkPreview | null): void => {
     const key = `ew-doc:${activeItem.ref.remoteId}:${doc.id}`
@@ -519,6 +727,17 @@ export function ExternalWorkDrawer({
         )}
         <span className="shrink-0 font-mono text-my-sm text-my-secondary">{activeItem.ref.displayKey}</span>
         <span className="collab-task-source-chip">{plugin.displayName}</span>
+        {linkedSpaceTask && (
+          <button
+            type="button"
+            className="collab-task-source-chip cursor-pointer hover:border-my-line-strong hover:text-my-primary"
+            title={`打开关联的空间任务 ${linkedSpaceTask.id}`}
+            onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id)}
+          >
+            <span>已纳入空间 · {linkedSpaceTask.id}</span>
+            <ArrowUpRight size={11} aria-hidden="true" />
+          </button>
+        )}
 
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip label="刷新远端状态">
@@ -560,10 +779,13 @@ export function ExternalWorkDrawer({
 
                 {!showRail && (
                   <div className="collab-inline-meta-bar">
-                    <Button size="sm" variant="soft" onClick={() => openAgentWithContext()}>
-                      <Sparkles size={12} />
-                      <span>召唤 Agent</span>
-                    </Button>
+                    <TaskLaunchAction
+                      subject={launchSubject}
+                      snapshot={cruxSnapshot ?? undefined}
+                      companion={companion}
+                      variant="inline"
+                      onSessionLaunched={handleSessionLaunched}
+                    />
                     <span className="collab-inline-meta-divider" aria-hidden="true" />
                     <StatusActionDropdown
                       item={activeItem}
@@ -907,14 +1129,20 @@ export function ExternalWorkDrawer({
         {/* 右侧 248px 原生风格属性与快捷操作栏（背景 bg-my-sidebar，对齐 collab-task-detail-properties） */}
         {showRail && (
           <aside className="ew-drawer-rail my-scrollbar" aria-label="工单属性与操作">
-            <Button
-              variant="primary"
-              className="w-full justify-center"
-              onClick={() => openAgentWithContext()}
-            >
-              <Sparkles size={14} />
-              <span>召唤 Agent</span>
-            </Button>
+            <TaskLaunchAction
+              subject={launchSubject}
+              snapshot={cruxSnapshot ?? undefined}
+              companion={companion}
+              variant="rail"
+              onSessionLaunched={handleSessionLaunched}
+            />
+            {!linkedSpaceTask && availableSpaces.length > 0 && jiraGlobalDefaults.autoPromoteOnImplement && (
+              <p className="-mt-1 px-0.5 text-my-2xs leading-relaxed text-my-tertiary">
+                {spaceRouting.kind === 'unique' && spaceRouting.recommendedSpace
+                  ? `编码实现自动纳入「${spaceRouting.recommendedSpace.name}」 · 只读分析不建单`
+                  : '只读分析不建单 · 编码实现后可选归属空间'}
+              </p>
+            )}
 
             <section className="ew-rail-group" aria-label="属性">
               <h3 className="ew-rail-heading">属性</h3>
@@ -977,6 +1205,58 @@ export function ExternalWorkDrawer({
                   <Send size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
                   <span>交付回写与流转</span>
                 </button>
+                {linkedSpaceTask ? (
+                  <button
+                    type="button"
+                    className="ew-rail-action"
+                    onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id)}
+                  >
+                    <ArrowUpRight size={13} className="shrink-0 text-my-icon-accent" aria-hidden="true" />
+                    <span>打开空间任务 · {linkedSpaceTask.id}</span>
+                  </button>
+                ) : availableSpaces.length > 0 ? (
+                  <Dropdown
+                    align="right"
+                    width={220}
+                    disabled={adoptingToSpace}
+                    trigger={({ open, toggle }) => (
+                      <button
+                        type="button"
+                        disabled={adoptingToSpace}
+                        aria-expanded={open}
+                        onClick={toggle}
+                        className="ew-rail-action"
+                      >
+                        <FolderPlus size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                        <span>{adoptingToSpace ? '正在纳入空间…' : '纳入空间任务'}</span>
+                      </button>
+                    )}
+                  >
+                    {(closeMenu) => (
+                      <>
+                        <DropdownHeader>
+                          {spaceRouting.recommendedSpace
+                            ? `选择归属空间（推荐：${spaceRouting.recommendedSpace.name}）`
+                            : '选择归属空间'}
+                        </DropdownHeader>
+                        {orderedSpaces.map((sp) => (
+                          <DropdownItem
+                            key={sp.id}
+                            trailing={spaceRouting.recommendedSpace?.id === sp.id ? (
+                              <span className="text-my-2xs text-my-tertiary">推荐</span>
+                            ) : undefined}
+                            onClick={() => {
+                              closeMenu()
+                              void handleAdoptToSpace(sp.id, sp.name)
+                            }}
+                          >
+                            {sp.name}
+                          </DropdownItem>
+                        ))}
+                      </>
+                    )}
+                  </Dropdown>
+                ) : null}
                 {hasIpc && activeItem.ref.url && (
                   <button
                     type="button"
@@ -1014,21 +1294,70 @@ export function ExternalWorkDrawer({
                   {copiedAction === 'branch' ? <Check size={13} className="shrink-0 text-my-success-text" /> : <GitBranch size={13} className="shrink-0 text-my-icon-tertiary" />}
                   <span>复制建议分支名</span>
                 </button>
-                {detail && (
-                  <button
-                    type="button"
-                    className="ew-rail-action"
-                    onClick={() => copyWithFeedback('prompt', plugin.buildAgentPrompt(detail), '已复制 Agent 上下文提示词')}
-                  >
-                    {copiedAction === 'prompt' ? <Check size={13} className="shrink-0 text-my-success-text" /> : <FileText size={13} className="shrink-0 text-my-icon-tertiary" />}
-                    <span>复制 Agent 提示词</span>
-                  </button>
-                )}
               </div>
             </section>
           </aside>
         )}
       </div>
+
+      {/* 多空间未唯一命中时的轻量确认弹窗（方案 C+ 编码实现升格确认） */}
+      <Modal
+        open={spacePickOpen}
+        onClose={() => setSpacePickOpen(false)}
+        width={420}
+        placement="center"
+        ariaLabel="选择归属空间"
+      >
+        <div className="flex flex-col gap-4 px-6 py-5">
+          <div>
+            <h2 className="text-my-md font-medium text-my-primary">确认 {activeItem.ref.displayKey} 的归属空间</h2>
+            <p className="my-item-description mt-1">{spaceRouting.reason}</p>
+          </div>
+          <div className="space-y-1.5">
+            {orderedSpaces.map((sp) => {
+              const selected = pickedSpaceId === sp.id
+              const isRec = spaceRouting.recommendedSpace?.id === sp.id
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setPickedSpaceId(sp.id)}
+                  className={clsx(
+                    'flex w-full items-center justify-between gap-2 rounded-my-base border px-3 py-2 text-left transition-colors',
+                    selected
+                      ? 'border-my-line-strong bg-my-navigation-selected text-my-primary'
+                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="my-item-title truncate">{sp.name}</span>
+                    <span className="font-mono text-my-2xs text-my-tertiary">{sp.key}</span>
+                  </span>
+                  {isRec && <span className="my-chip text-my-secondary">推荐</span>}
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <Button size="sm" variant="ghost" onClick={() => setSpacePickOpen(false)}>
+              暂不纳入空间
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!pickedSpaceId || adoptingToSpace}
+              onClick={() => {
+                const sp = availableSpaces.find((item) => item.id === pickedSpaceId)
+                setSpacePickOpen(false)
+                if (sp) void handleAdoptToSpace(sp.id, sp.name, 'in_progress')
+              }}
+            >
+              纳入所选空间
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* 全屏居中图片灯箱：滚轮缩放 + 拖拽平移 + 键盘左右切图 + 一键引用问 Agent */}
       <ExternalImageLightbox
@@ -1042,7 +1371,7 @@ export function ExternalWorkDrawer({
         cachedThumbs={thumbs}
         onClose={() => setLightboxAttachmentId(null)}
         onAskAgent={(att) => {
-          openAgentWithContext(`结合工单截图「${att.filename}」分析页面报错与对应代码逻辑`)
+          void launchImageAnalysisExecution(att.filename)
         }}
       />
     </div>

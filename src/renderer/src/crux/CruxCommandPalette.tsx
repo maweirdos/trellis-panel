@@ -11,6 +11,9 @@ import {
 } from '../my/CommandPaletteSurface'
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
+import { openExecutionSessionConversation, useTaskExecutions } from './execution'
+import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
+import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { statusDisplayName, statusOf, useCrux, type CruxModule } from './store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
@@ -24,6 +27,14 @@ const PRIORITY_LABELS: Record<Priority, string> = {
   none: '无'
 }
 
+const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
+  approval: '待审',
+  failed: '异常',
+  running: '运行中',
+  queued: '排队中',
+  review: '待验收'
+}
+
 export function CruxCommandPalette({
   open,
   onClose,
@@ -34,6 +45,7 @@ export function CruxCommandPalette({
   onOpenOrgSwitcher?: () => void
 }): JSX.Element {
   const snapshot = useCrux((state) => state.snapshot)
+  const executionSessions = useTaskExecutions((state) => state.sessions)
   const currentSpaceId = useCrux((state) => state.currentSpaceId)
   const setModule = useCrux((state) => state.setModule)
   const setCurrentSpace = useCrux((state) => state.setCurrentSpace)
@@ -45,6 +57,39 @@ export function CruxCommandPalette({
     if (!snapshot) return { items: [], categories: [{ id: 'all', label: '全部' }] }
     const activeSpace = snapshot.spaces.find((item) => item.id === currentSpaceId) ?? snapshot.spaces.find((item) => !item.archived)
     const list: CommandPaletteItem[] = []
+
+    const activeEntries = buildActivitySections(executionSessions, { focused: null, isViewingChat: false }).all
+    for (const entry of activeEntries) {
+      const icon = <ActivityGlyph kind={entry.kind} size="sm" />
+      const kindLabel = ACTIVITY_KIND_LABELS[entry.kind]
+      list.push({
+        id: `active:${entry.id}`,
+        category: 'active',
+        section: '活跃会话',
+        label: `${entry.displayKey} · ${entry.title}`,
+        icon,
+        hint: kindLabel,
+        keywords: `active activity 活跃 会话 ${kindLabel} ${entry.displayKey} ${entry.title} ${entry.executorName}`,
+        actionVerb: '切入',
+        preview: {
+          eyebrow: `活跃会话 · ${kindLabel}`,
+          code: entry.displayKey,
+          icon,
+          title: entry.title,
+          summary: entry.approval?.previewText ?? entry.activeStepText ?? entry.errorCode,
+          meta: [
+            { label: '状态', value: kindLabel },
+            { label: '执行者', value: entry.executorName },
+            { label: '仓库', value: entry.repoName }
+          ],
+          footerHint: '回车切入会话'
+        },
+        run: () => {
+          onClose()
+          openExecutionSessionConversation(entry.session, 'home')
+        }
+      })
+    }
 
     const navAction = (id: string, label: string, subtitle: string, module: CruxModule, icon: JSX.Element, keywords: string) => {
       list.push({
@@ -92,15 +137,15 @@ export function CruxCommandPalette({
       id: 'act:chat',
       category: 'actions',
       section: '快捷操作',
-      label: '发起小助手对话',
+      label: '发起 CruxBot 对话',
       subtitle: '自由对话，随时切换 Agent 上下文',
-      keywords: 'chat conversation assistant 小助手 对话',
+      keywords: 'chat conversation assistant cruxbot 对话',
       icon: <Sparkles size={14} />,
       actionVerb: '对话',
       preview: {
         eyebrow: '快捷操作',
         icon: <Sparkles size={15} />,
-        title: '发起小助手对话',
+        title: '发起 CruxBot 对话',
         summary: '打开自由对话会话，可随时切换空间 Agent 或引用文档资料。'
       },
       run: () => { onClose(); useAgentChatBridge.getState().startAgentChat(null) }
@@ -322,6 +367,7 @@ export function CruxCommandPalette({
 
     const cats: CommandPaletteCategory[] = [
       { id: 'all', label: '全部' },
+      ...(activeEntries.length > 0 ? [{ id: 'active', label: '活跃' }] : []),
       ...(recentTasks.length > 0 ? [{ id: 'tasks', label: '任务' }] : []),
       ...(agentCount > 0 ? [{ id: 'agents', label: 'Agent' }] : []),
       ...(spaceCount > 0 ? [{ id: 'spaces', label: '空间' }] : []),
@@ -330,7 +376,7 @@ export function CruxCommandPalette({
     ]
 
     return { items: list, categories: cats }
-  }, [snapshot, currentSpaceId, favorites, beginCreateTask, onClose, onOpenOrgSwitcher, openTask, setCurrentSpace, setModule])
+  }, [snapshot, executionSessions, currentSpaceId, favorites, beginCreateTask, onClose, onOpenOrgSwitcher, openTask, setCurrentSpace, setModule])
 
   return (
     <CommandPaletteSurface

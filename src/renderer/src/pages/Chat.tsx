@@ -8,6 +8,7 @@ import { FeedbackNotice } from '../my/FeedbackNotice'
 import { Button, EmptyState } from '../my/ui'
 import { useApp } from '../store'
 import { useTaskWorkThread } from '../conversation-workbench/task-work-navigation'
+import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
 import { ThreadRouteView } from '../conversation-workbench/ThreadRouteView'
 import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
 
@@ -109,8 +110,30 @@ function CodeProjectPrompt(): JSX.Element {
 export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCrux?: EmbeddedCruxChatConfig }): JSX.Element {
   const directoryMode = useMy((state) => state.chatWorkdirMode === 'directory')
   const root = useApp((state) => state.snapshot?.meta.root)
+  const activeCodeTarget = useConversationNavigation((state) => state.activeCodeTarget)
+  if (embeddedCrux?.lockedThread) {
+    const locked = embeddedCrux.lockedThread
+    return <Suspense fallback={active ? <PageLoading /> : null}>
+      <ThreadRouteView
+        root={locked.root}
+        source="code"
+        target={{ key: `locked:${locked.threadId}`, threadId: locked.threadId }}
+        embeddedCrux={embeddedCrux}
+      />
+      <StartupContentCommit active={active} />
+    </Suspense>
+  }
   let content: JSX.Element
-  if (!directoryMode) content = <WorkConversation active={active} embeddedCrux={embeddedCrux} />
+  if (activeCodeTarget && !embeddedCrux) {
+    content = <>
+      <ThreadRouteView
+        root={activeCodeTarget.cwd}
+        source={activeCodeTarget.source}
+        target={{ key: `${activeCodeTarget.source}:${activeCodeTarget.cwd}`, threadId: activeCodeTarget.threadId }}
+      />
+      <StartupContentCommit active={active} />
+    </>
+  } else if (!directoryMode) content = <WorkConversation active={active} embeddedCrux={embeddedCrux} />
   else if (!root) content = <><CodeProjectPrompt /><StartupContentCommit active={active} /></>
   else content = <><ThreadRouteView root={root} source="code" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
   return <Suspense fallback={active ? <PageLoading /> : null}>

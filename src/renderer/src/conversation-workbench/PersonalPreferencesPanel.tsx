@@ -6,7 +6,7 @@ import { personalPreferenceLimits, usePersonalPreferences } from './usePersonalP
 import type { PersonalPreferenceApplied } from '../../../shared/conversation/preferences'
 import { confirmDialog } from '../components/Dialogs'
 
-/** 可复用的个人习惯编辑内容体（支持挂载于独立弹窗或小助手伴随抽屉中，保留账号隔离与透明披露）。 */
+/** 可复用的个人习惯编辑内容体（支持挂载于独立弹窗或 CruxBot 伴随抽屉中，保留账号隔离与透明披露）。 */
 export function PersonalPreferencesContent({
   inDrawer = false,
 }: {

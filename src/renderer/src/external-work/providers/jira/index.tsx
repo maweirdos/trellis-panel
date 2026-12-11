@@ -309,42 +309,6 @@ function JiraActionDeliverySlot({ detail, selectedAction, comment, onCommentChan
   )
 }
 
-function buildJiraAgentPrompt(detail: ExternalWorkItemDetail, focusStep?: string): string {
-  const { item, descriptionText, externalDocs, attachments, codeActivities } = detail
-  const lines: string[] = [
-    `请帮我分析并推进 Jira 工单 ${item.ref.displayKey}「${item.title}」`,
-    `当前状态：${item.statusName} · 优先级：${item.priorityName} · 类型：${item.itemTypeName} · 来源：${item.ref.url}`
-  ]
-  if (focusStep) {
-    lines.push('', `本次聚焦步骤：${focusStep}`)
-  }
-  const cleanDesc = descriptionText.trim()
-  if (cleanDesc) {
-    lines.push('', '【工单正文】', cleanDesc.slice(0, 3000))
-  }
-  if (codeActivities && codeActivities.length > 0) {
-    lines.push('', '【已关联代码提交】')
-    for (const act of codeActivities.slice(0, 3)) {
-      const scopeText = [act.repo, act.branch].filter(Boolean).join(' · ')
-      lines.push(`- ${act.refLabel}${scopeText ? ` (${scopeText})` : ''}：${act.message || act.summary} (${act.url})`)
-    }
-  }
-  if (externalDocs.length > 0) {
-    lines.push('', '【关联外部文档】')
-    for (const doc of externalDocs.slice(0, 4)) {
-      lines.push(`- ${doc.title}: ${doc.url}`)
-    }
-  }
-  if (attachments.length > 0) {
-    lines.push('', `【工单附件（${attachments.length} 项）】`)
-    for (const att of attachments.slice(0, 6)) {
-      lines.push(`- ${att.filename}${att.isImage ? '（截图）' : ''}`)
-    }
-  }
-  lines.push('', '请先结合当前仓库排查关联代码位置，给出具体实现方案与潜在影响点。')
-  return lines.join('\n')
-}
-
 export const jiraFrontendPlugin: ExternalWorkFrontendPlugin = {
   providerId: 'jira',
   displayName: 'Jira',
@@ -354,6 +318,5 @@ export const jiraFrontendPlugin: ExternalWorkFrontendPlugin = {
   EnrichCardSlot: JiraEnrichCardSlot,
   DetailSlot: JiraDetailSlot,
   ActionDeliverySlot: JiraActionDeliverySlot,
-  extractRailProperties: extractJiraRailProperties,
-  buildAgentPrompt: buildJiraAgentPrompt
+  extractRailProperties: extractJiraRailProperties
 }

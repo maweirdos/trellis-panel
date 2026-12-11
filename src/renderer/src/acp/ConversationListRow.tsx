@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
+import { Archive, ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert, Trash2, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Modal } from '../my/ui'
 import { useEscLayer } from '../utils/use-esc-layer'
@@ -29,6 +29,8 @@ export interface ConversationListRowProps {
   onSelect(): void
   onTogglePin?(): void
   onToggleArchive?(): void
+  onQuickDelete?(): void
+  deleting?: boolean
   onPreview?(element: HTMLButtonElement): void
   onDismissPreview?(): void
 }
@@ -75,10 +77,38 @@ export function ConversationListRow({
   onSelect,
   onTogglePin,
   onToggleArchive,
+  onQuickDelete,
+  deleting,
   onPreview,
   onDismissPreview
 }: ConversationListRowProps): JSX.Element {
   const relativeTime = formatRelativeTime(time)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const itemRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!confirmingDelete) return
+    const timer = window.setTimeout(() => setConfirmingDelete(false), 4000)
+    const onPointerDown = (event: PointerEvent): void => {
+      if (itemRef.current && event.target instanceof Node && !itemRef.current.contains(event.target)) {
+        setConfirmingDelete(false)
+      }
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') setConfirmingDelete(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [confirmingDelete])
+
+  useEffect(() => {
+    if (deleting) setConfirmingDelete(false)
+  }, [deleting])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey && event.shiftKey && (event.key === 'P' || event.key === 'p')) {
@@ -98,9 +128,17 @@ export function ConversationListRow({
 
   return (
     <div
-      className={clsx('acp-recent-item', busy && 'is-busy', awaitingApproval && 'is-awaiting-approval', pinned && 'is-pinned')}
+      ref={itemRef}
+      className={clsx(
+        'acp-recent-item',
+        busy && 'is-busy',
+        awaitingApproval && 'is-awaiting-approval',
+        pinned && 'is-pinned',
+        confirmingDelete && 'is-confirming-delete',
+      )}
       data-selected={selected || undefined}
       data-awaiting-approval={awaitingApproval || undefined}
+      data-confirm-delete={confirmingDelete || undefined}
       onKeyDown={handleKeyDown}
     >
       <button
@@ -145,46 +183,95 @@ export function ConversationListRow({
         </span>
       </button>
 
-      {/* 悬浮/聚焦/菜单打开时的一体化胶囊快捷工具栏 (对齐图二: 归档 -> 置顶 -> 更多) */}
+      {/* 悬浮/聚焦/菜单打开时的一体化快捷工具栏（支持 Cindy 风行内两步确认删除） */}
       <div className="acp-recent-actions" onClick={(e) => e.stopPropagation()}>
-        {awaitingApproval ? (
-          <span className="acp-recent-approval-dot" title="当前会话等待审批" aria-hidden="true">
-            <ShieldAlert size={12} />
+        {confirmingDelete && onQuickDelete ? (
+          <span className="acp-recent-confirm-group">
+            <button
+              type="button"
+              className="acp-recent-confirm-delete"
+              disabled={deleting}
+              aria-label={`确认删除 ${title}`}
+              onClick={(event) => {
+                event.stopPropagation()
+                setConfirmingDelete(false)
+                onDismissPreview?.()
+                onQuickDelete()
+              }}
+            >
+              {deleting ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : '确认删除'}
+            </button>
+            <button
+              type="button"
+              className="acp-recent-action-btn my-icon-control"
+              title="取消删除"
+              aria-label="取消删除"
+              onClick={(event) => {
+                event.stopPropagation()
+                setConfirmingDelete(false)
+              }}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
           </span>
         ) : (
-          busy && <ConversationActivityIndicator className="acp-recent-actions-indicator" />
+          <>
+            {awaitingApproval ? (
+              <span className="acp-recent-approval-dot" title="当前会话等待审批" aria-hidden="true">
+                <ShieldAlert size={12} />
+              </span>
+            ) : (
+              busy && <ConversationActivityIndicator className="acp-recent-actions-indicator" />
+            )}
+            {onToggleArchive && (
+              <button
+                type="button"
+                className="acp-recent-action-btn my-icon-control"
+                title={archived ? '取消归档 (Ctrl+Alt+A)' : '归档 (Ctrl+Alt+A)'}
+                aria-label={archived ? '取消归档' : '归档'}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDismissPreview?.()
+                  onToggleArchive()
+                }}
+              >
+                {archived ? <ArchiveRestore size={13} strokeWidth={1.5} /> : <ArchiveArrowDown size={13} strokeWidth={1.5} />}
+              </button>
+            )}
+            {onTogglePin && (
+              <button
+                type="button"
+                className="acp-recent-action-btn my-icon-control"
+                title={pinned ? '取消置顶 (Alt+Shift+P)' : '置顶 (Alt+Shift+P)'}
+                aria-label={pinned ? '取消置顶' : '置顶'}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDismissPreview?.()
+                  onTogglePin()
+                }}
+              >
+                {pinned ? <PinOff size={13} strokeWidth={1.5} /> : <Pin size={13} />}
+              </button>
+            )}
+            {onQuickDelete && (
+              <button
+                type="button"
+                className="acp-recent-action-btn is-danger my-icon-control"
+                title="删除会话"
+                aria-label={`删除 ${title}`}
+                disabled={deleting}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDismissPreview?.()
+                  setConfirmingDelete(true)
+                }}
+              >
+                {deleting ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Trash2 size={13} strokeWidth={1.5} />}
+              </button>
+            )}
+            {actions}
+          </>
         )}
-        {onToggleArchive && (
-          <button
-            type="button"
-            className="acp-recent-action-btn my-icon-control"
-            title={archived ? '取消归档 (Ctrl+Alt+A)' : '归档 (Ctrl+Alt+A)'}
-            aria-label={archived ? '取消归档' : '归档'}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDismissPreview?.()
-              onToggleArchive()
-            }}
-          >
-            {archived ? <ArchiveRestore size={13} strokeWidth={1.5} /> : <ArchiveArrowDown size={13} strokeWidth={1.5} />}
-          </button>
-        )}
-        {onTogglePin && (
-          <button
-            type="button"
-            className="acp-recent-action-btn my-icon-control"
-            title={pinned ? '取消置顶 (Alt+Shift+P)' : '置顶 (Alt+Shift+P)'}
-            aria-label={pinned ? '取消置顶' : '置顶'}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDismissPreview?.()
-              onTogglePin()
-            }}
-          >
-            {pinned ? <PinOff size={13} strokeWidth={1.5} /> : <Pin size={13} />}
-          </button>
-        )}
-        {actions}
       </div>
 
       {error && <p role="alert" className="acp-session-menu-error">{error}</p>}

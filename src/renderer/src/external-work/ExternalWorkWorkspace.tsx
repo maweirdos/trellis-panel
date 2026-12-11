@@ -24,11 +24,21 @@ import {
 } from '@shared/external-work'
 import { api, hasIpc } from '../api'
 import { useApp } from '../store'
+import { sameTaskExternalRef } from '@shared/task-execution-session'
+import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
+import { useCrux } from '../crux/store'
 import { WorkspaceCompanionShell } from '../crux/companion/WorkspaceCompanionShell'
+import { TaskExecutionStatusPill, useTaskExecutions } from '../crux/execution'
 import { PAGE_LAYOUTS, PageHeader, PageLayout } from '../my/layout/PageLayout'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
 import { Button, EmptyState, Segmented, Tooltip } from '../my/ui'
 import { ExternalWorkDrawer } from './ExternalWorkDrawer'
+import {
+  matchSpacesForExternalItem,
+  promoteExternalItemToSpace,
+  resolveEffectiveAutoPromote,
+  resolveEffectiveJiraMilestones
+} from './jira-space-routing'
 import { getExternalWorkPlugin } from './registry'
 import { useExternalWorkNav } from './store'
 import type { ExternalWorkQueryState, ExternalWorkSourceDescriptor } from './types'
@@ -65,6 +75,7 @@ interface PendingUndoStart {
   readonly action: ExternalWorkAction
   readonly commandId: string
   readonly remainingSec: number
+  readonly targetSpace: { readonly id: string; readonly name: string } | null
 }
 
 function formatRelativeTime(ms: number | null): string {
@@ -88,6 +99,26 @@ export function ExternalWorkWorkspace({
 }: ExternalWorkWorkspaceProps): JSX.Element {
   const plugin = getExternalWorkPlugin(source.scope.providerId)
   const setCachedCount = useExternalWorkNav((state) => state.setCachedCount)
+  const ensureExecutionSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
+  const cruxSnapshot = useCrux((state) => state.snapshot)
+  const spaceSettings = useCollaborationPlatform((state) => state.spaceSettings)
+  const lastJiraTargetSpaceId = useCollaborationPlatform((state) => state.lastJiraTargetSpaceId)
+  const setLastJiraTargetSpaceId = useCollaborationPlatform((state) => state.setLastJiraTargetSpaceId)
+  const activeSpaces = useMemo(
+    () => (cruxSnapshot?.spaces ?? []).filter((sp) => !sp.archived),
+    [cruxSnapshot?.spaces]
+  )
+  const linkedTaskByRef = useMemo(() => {
+    const map = new Map<string, { id: string; spaceName: string }>()
+    if (!cruxSnapshot) return map
+    const spaceNameById = new Map(cruxSnapshot.spaces.map((sp) => [sp.id, sp.name]))
+    for (const task of cruxSnapshot.tasks) {
+      if (!task.externalRef) continue
+      const key = `${task.externalRef.providerId}:${task.externalRef.instanceId}:${task.externalRef.remoteId}`
+      map.set(key, { id: task.id, spaceName: spaceNameById.get(task.spaceId) ?? '' })
+    }
+    return map
+  }, [cruxSnapshot])
   const [layout, setLayout] = useState<ExternalLayout>('board')
   const [query, setQuery] = useState<ExternalWorkQueryState>({
     projectId: null,
@@ -107,6 +138,9 @@ export function ExternalWorkWorkspace({
   const [loadingMore, setLoadingMore] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+  const [overrideItem, setOverrideItem] = useState<ExternalWorkItem | null>(null)
+  const pendingOpenItem = useExternalWorkNav((state) => state.pendingOpenItem)
+  const consumePendingOpenItem = useExternalWorkNav((state) => state.consumePendingOpenItem)
   const [drawerIntent, setDrawerIntent] = useState<{ kind: 'delivery'; actionId?: string; nonce: number } | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverColumn, setDragOverColumn] = useState<ExternalWorkStatusCategory | null>(null)
@@ -118,6 +152,8 @@ export function ExternalWorkWorkspace({
   const requestEpoch = useRef(0)
 
   const scopeKey = `${source.scope.providerId}:${source.scope.connectionId}:${source.scope.connectionRevision}:${source.scope.instanceId}`
+
+  useEffect(() => ensureExecutionSubscribed(), [ensureExecutionSubscribed])
 
   // 切换外部连接时重置局部状态
   useEffect(() => {
@@ -226,7 +262,43 @@ export function ExternalWorkWorkspace({
       if (!result.ok) {
         useApp.getState().pushToast({ kind: 'error', title: `${pending.item.ref.displayKey} 开工流转未完成`, body: result.error })
       } else {
-        useApp.getState().pushToast({ kind: 'success', title: `${pending.item.ref.displayKey} 已开工`, body: result.data.detail })
+        let promotedTaskId: string | null = null
+        if (pending.targetSpace) {
+          const mapping = useCollaborationPlatform.getState().getSpaceJiraMapping(pending.targetSpace.id)
+          const milestones = resolveEffectiveJiraMilestones(useCollaborationPlatform.getState().jiraGlobalDefaults, mapping)
+          const promoted = await promoteExternalItemToSpace({
+            item: pending.item,
+            spaceId: pending.targetSpace.id,
+            spaceName: pending.targetSpace.name,
+            desiredCategory: 'in_progress',
+            milestones
+          })
+          if (promoted.ok && promoted.task) {
+            promotedTaskId = promoted.task.id
+            setLastJiraTargetSpaceId(pending.targetSpace.id)
+          }
+        }
+        useApp.getState().pushToast({
+          kind: 'success',
+          title: promotedTaskId && pending.targetSpace
+            ? `${pending.item.ref.displayKey} 已开工并纳入「${pending.targetSpace.name}」`
+            : `${pending.item.ref.displayKey} 已开工`,
+          body: promotedTaskId ? `关联空间任务 ${promotedTaskId} · ${result.data.detail}` : result.data.detail,
+          ...(promotedTaskId
+            ? {
+                action: {
+                  label: '打开任务',
+                  onClick: () => {
+                    const crux = useCrux.getState()
+                    if (pending.targetSpace) crux.setCurrentSpace(pending.targetSpace.id)
+                    crux.setModule('tasks')
+                    useApp.getState().setPage('crux')
+                    crux.openTask(promotedTaskId!)
+                  }
+                }
+              }
+            : {})
+        })
         await fetchItems({ isRefetch: true })
       }
     } finally {
@@ -235,7 +307,7 @@ export function ExternalWorkWorkspace({
         setPendingStart(null)
       }
     }
-  }, [fetchItems, source.scope])
+  }, [fetchItems, setLastJiraTargetSpaceId, source.scope])
 
   useEffect(() => {
     if (!pendingStart || executingStart) return
@@ -250,13 +322,35 @@ export function ExternalWorkWorkspace({
   }, [pendingStart, executingStart, commitUndoStart])
 
   const scheduleUndoStart = useCallback((item: ExternalWorkItem, action: ExternalWorkAction): void => {
+    const snapshot = useCrux.getState().snapshot
+    const alreadyLinked = snapshot?.tasks.some((t) => sameTaskExternalRef(t.externalRef, item.ref))
+    let targetSpace: { id: string; name: string } | null = null
+    if (!alreadyLinked && activeSpaces.length > 0) {
+      const platform = useCollaborationPlatform.getState()
+      const routing = matchSpacesForExternalItem(
+        item,
+        activeSpaces,
+        platform.spaceSettings,
+        platform.lastJiraTargetSpaceId
+      )
+      const autoCandidate = routing.kind === 'unique' || activeSpaces.length === 1
+        ? routing.recommendedSpace
+        : null
+      if (autoCandidate) {
+        const spaceMapping = platform.getSpaceJiraMapping(autoCandidate.id)
+        if (resolveEffectiveAutoPromote(platform.jiraGlobalDefaults, spaceMapping)) {
+          targetSpace = { id: autoCandidate.id, name: autoCandidate.name }
+        }
+      }
+    }
     setPendingStart({
       item,
       action,
       commandId: crypto.randomUUID(),
-      remainingSec: 5
+      remainingSec: 5,
+      targetSpace
     })
-  }, [])
+  }, [activeSpaces])
 
   const handleFilterChange = (patch: Partial<ExternalWorkQueryState>): void => {
     const next = { ...query, ...patch }
@@ -335,7 +429,59 @@ export function ExternalWorkWorkspace({
       .filter((col) => col.alwaysShow || col.items.length > 0)
   }, [items])
 
-  const selectedItem = selectedItemId ? items.find((item) => item.ref.remoteId === selectedItemId) ?? null : null
+  useEffect(() => {
+    setOverrideItem(null)
+  }, [source.scope.connectionId])
+
+  useEffect(() => {
+    if (!pendingOpenItem) return
+    const matchesSource = pendingOpenItem.connectionId
+      ? pendingOpenItem.connectionId === source.scope.connectionId
+      : pendingOpenItem.providerId === source.scope.providerId
+        && (!pendingOpenItem.instanceId || pendingOpenItem.instanceId === source.scope.instanceId)
+    if (!matchesSource) return
+
+    const matched = items.find((item) =>
+      (pendingOpenItem.remoteId && item.ref.remoteId === pendingOpenItem.remoteId)
+      || item.ref.displayKey === pendingOpenItem.displayKey,
+    )
+    if (matched) {
+      setOverrideItem(null)
+      setDrawerIntent(null)
+      setSelectedItemId(matched.ref.remoteId)
+      consumePendingOpenItem(pendingOpenItem.nonce)
+      return
+    }
+    if (initialLoading || !hasIpc || !hasExternalWorkApi(api.externalWork)) return
+
+    const targetNonce = pendingOpenItem.nonce
+    const remoteId = pendingOpenItem.remoteId || pendingOpenItem.displayKey
+    let cancelled = false
+    void api.externalWork.getItem({
+      ...source.scope,
+      remoteId,
+      displayKey: pendingOpenItem.displayKey,
+    }).then((result) => {
+      if (cancelled || !mounted.current) return
+      if (result.ok) {
+        setOverrideItem(result.data.item)
+        lastSelectedRef.current = result.data.item
+        setDrawerIntent(null)
+        setSelectedItemId(result.data.item.ref.remoteId)
+      }
+      consumePendingOpenItem(targetNonce)
+    }).catch(() => {
+      if (!cancelled && mounted.current) consumePendingOpenItem(targetNonce)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [consumePendingOpenItem, initialLoading, items, pendingOpenItem, source.scope])
+
+  const selectedItem = selectedItemId
+    ? items.find((item) => item.ref.remoteId === selectedItemId)
+      ?? (overrideItem && overrideItem.ref.remoteId === selectedItemId ? overrideItem : null)
+    : null
   if (selectedItem) lastSelectedRef.current = selectedItem
   const renderedItem = selectedItem ?? lastSelectedRef.current
 
@@ -490,6 +636,11 @@ export function ExternalWorkWorkspace({
                         col.items.map((item) => {
                           const isSelected = selectedItemId === item.ref.remoteId
                           const pr = PRIORITY_DOT_LABEL[item.priority]
+                          const linked = linkedTaskByRef.get(`${item.ref.providerId}:${item.ref.instanceId}:${item.ref.remoteId}`)
+                          const routing = !linked && activeSpaces.length > 0
+                            ? matchSpacesForExternalItem(item, activeSpaces, spaceSettings, lastJiraTargetSpaceId)
+                            : null
+                          const routedSpace = routing?.kind === 'unique' ? routing.recommendedSpace : null
                           return (
                             <article
                               key={item.ref.remoteId}
@@ -518,7 +669,18 @@ export function ExternalWorkWorkspace({
                               className={clsx('ew-card', isSelected && 'is-selected')}
                             >
                               <div className="flex items-center justify-between gap-2 text-my-2xs">
-                                <span className="font-mono text-my-tertiary">{item.ref.displayKey}</span>
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span className="shrink-0 font-mono text-my-tertiary">{item.ref.displayKey}</span>
+                                  {linked ? (
+                                    <span className="truncate rounded-my-base bg-my-info-subtle px-1.5 py-0.5 font-mono text-my-info-text" title={`已关联空间任务 ${linked.id}${linked.spaceName ? `（${linked.spaceName}）` : ''}`}>
+                                      {linked.id}
+                                    </span>
+                                  ) : routedSpace ? (
+                                    <span className="truncate rounded-my-base bg-my-layer-2 px-1.5 py-0.5 text-my-secondary" title={`命中空间映射：${routedSpace.name}`}>
+                                      → {routedSpace.name}
+                                    </span>
+                                  ) : null}
+                                </div>
                                 <span className={clsx('shrink-0', pr.className)}>{item.priorityName}</span>
                               </div>
 
@@ -552,7 +714,10 @@ export function ExternalWorkWorkspace({
 
                               <div className="mt-2.5 flex items-center justify-between gap-2 text-my-2xs text-my-tertiary">
                                 <span className="truncate">{item.assigneeName} · {item.itemTypeName}</span>
-                                <span className="shrink-0 tabular-nums">{formatRelativeTime(item.updatedAt)}</span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <TaskExecutionStatusPill taskId={item.ref.displayKey} compact />
+                                  <span className="tabular-nums">{formatRelativeTime(item.updatedAt)}</span>
+                                </div>
                               </div>
                             </article>
                           )
@@ -573,7 +738,13 @@ export function ExternalWorkWorkspace({
                       <span className="text-my-2xs tabular-nums text-my-tertiary">{col.items.length}</span>
                     </div>
                     <div className="divide-y divide-my-line">
-                      {col.items.map((item) => (
+                      {col.items.map((item) => {
+                        const linked = linkedTaskByRef.get(`${item.ref.providerId}:${item.ref.instanceId}:${item.ref.remoteId}`)
+                        const routing = !linked && activeSpaces.length > 0
+                          ? matchSpacesForExternalItem(item, activeSpaces, spaceSettings, lastJiraTargetSpaceId)
+                          : null
+                        const routedSpace = routing?.kind === 'unique' ? routing.recommendedSpace : null
+                        return (
                         <button
                           key={item.ref.remoteId}
                           type="button"
@@ -585,6 +756,15 @@ export function ExternalWorkWorkspace({
                         >
                           <span className="w-24 shrink-0 font-mono text-my-xs text-my-tertiary">{item.ref.displayKey}</span>
                           <span className="min-w-0 flex-1 truncate text-left text-my-sm text-my-primary">{item.title}</span>
+                          {linked ? (
+                            <span className="hidden shrink-0 rounded-my-base bg-my-info-subtle px-1.5 py-0.5 font-mono text-my-2xs text-my-info-text sm:inline">
+                              {linked.id}
+                            </span>
+                          ) : routedSpace ? (
+                            <span className="hidden shrink-0 rounded-my-base bg-my-layer-2 px-1.5 py-0.5 text-my-2xs text-my-secondary sm:inline">
+                              → {routedSpace.name}
+                            </span>
+                          ) : null}
                           <div className="hidden shrink-0 items-center gap-1.5 md:flex">
                             {item.signals.slice(0, 2).map((sig, idx) => (
                               <span
@@ -600,13 +780,16 @@ export function ExternalWorkWorkspace({
                               </span>
                             ))}
                           </div>
+                          <div className="shrink-0">
+                            <TaskExecutionStatusPill taskId={item.ref.displayKey} compact />
+                          </div>
                           <span className="w-20 shrink-0 truncate text-right text-my-xs text-my-secondary">{item.statusName}</span>
                           <span className="hidden w-20 shrink-0 truncate text-right text-my-xs text-my-tertiary sm:inline">{item.assigneeName}</span>
                           <span className="w-16 shrink-0 text-right text-my-2xs tabular-nums text-my-tertiary">
                             {formatRelativeTime(item.updatedAt)}
                           </span>
                         </button>
-                      ))}
+                      )})}
                     </div>
                   </section>
                 ))}
@@ -637,8 +820,8 @@ export function ExternalWorkWorkspace({
                   <span className="font-mono font-medium text-my-primary">{pendingStart.item.ref.displayKey}</span>
                   <span className="ml-1.5 text-my-secondary">
                     {executingStart
-                      ? `正在同步流转为「${pendingStart.action.targetStatusName}」…`
-                      : `将在 ${pendingStart.remainingSec} 秒后流转为「${pendingStart.action.targetStatusName}」`}
+                      ? `正在同步流转为「${pendingStart.action.targetStatusName}」${pendingStart.targetSpace ? `并纳入「${pendingStart.targetSpace.name}」` : ''}…`
+                      : `将在 ${pendingStart.remainingSec} 秒后流转为「${pendingStart.action.targetStatusName}」${pendingStart.targetSpace ? `并自动纳入「${pendingStart.targetSpace.name}」` : ''}`}
                   </span>
                 </div>
                 {!executingStart && (

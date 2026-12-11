@@ -10,6 +10,12 @@ import type {
 } from '../../../shared/bot-domain'
 import { formatBotErrorForUser, type BotErrorRecovery } from '../../../shared/bot-error-copy'
 import { api, hasIpc } from '../api'
+import {
+  notifyRendererDaemonIssue,
+  shouldSuppressDaemonCascadeError,
+  useDaemonHealth,
+  useDaemonRecoveryEffect,
+} from '../daemon/useDaemonHealth'
 
 const PINNED_MAIN_THREAD_KEY = 'crux.bot.personalMainThread.v1'
 const ATTENTION_EVENT = 'crux:assistant-attention'
@@ -55,9 +61,10 @@ function publishAttention(snapshot: BotAssistantSnapshot | null | undefined): vo
 
 export function useAssistantAttentionCount(enabled = true): AssistantAttentionSummary {
   const [summary, setSummary] = useState<AssistantAttentionSummary>(cachedAttention)
+  const daemonDegraded = useDaemonHealth((s) => s.snapshot.phase !== 'ready')
 
   useEffect(() => {
-    if (!enabled || !hasIpc || !Object.hasOwn(api, 'bot') || !api.bot) return
+    if (!enabled || daemonDegraded || !hasIpc || !Object.hasOwn(api, 'bot') || !api.bot) return
     let cancelled = false
     const onEvent = (event: Event): void => {
       const detail = (event as CustomEvent<AssistantAttentionSummary>).detail
@@ -80,7 +87,7 @@ export function useAssistantAttentionCount(enabled = true): AssistantAttentionSu
       window.removeEventListener(ATTENTION_EVENT, onEvent)
       window.clearInterval(timer)
     }
-  }, [enabled])
+  }, [daemonDegraded, enabled])
 
   return summary
 }
@@ -163,6 +170,8 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
   const [errorDetail, setErrorDetail] = useState<string | null>(null)
   const [pinnedThreadId, setPinnedState] = useState<string | null>(() => readPinnedThreadId())
   const [lastTakeOverNotice, setLastTakeOverNotice] = useState<string | null>(null)
+  const daemonHealth = useDaemonHealth((s) => s.snapshot)
+  const daemonDegraded = daemonHealth.phase !== 'ready'
   const hasSnapshotRef = useRef(false)
   const lastActivitySentRef = useRef(0)
 
@@ -174,12 +183,18 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
   }, [])
 
   const applyError = useCallback((code: string | undefined, message: string | undefined): void => {
+    const health = useDaemonHealth.getState().snapshot
+    if (shouldSuppressDaemonCascadeError(health, message, code)) {
+      notifyRendererDaemonIssue()
+      clearErrorState()
+      return
+    }
     const formatted = formatBotErrorForUser({ code, message })
     setError(formatted.message)
     setErrorCode(formatted.code ?? null)
     setErrorRecovery(formatted.recovery ?? null)
     setErrorDetail(formatted.detail ?? null)
-  }, [])
+  }, [clearErrorState])
 
   const setPinnedThreadId = useCallback((threadId: string | null) => {
     writePinnedThreadId(threadId)
@@ -211,9 +226,10 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
     setRestartingDaemon(true)
     clearErrorState()
     try {
-      const result = await api.daemon.restart()
-      if (!result.ok) {
-        applyError(result.code, result.error)
+      const ok = await useDaemonHealth.getState().switchNow(true)
+      if (!ok) {
+        const errMsg = useDaemonHealth.getState().actionError ?? undefined
+        if (errMsg) applyError(undefined, errMsg)
         return false
       }
       await refresh()
@@ -227,13 +243,21 @@ export function usePersonalAssistant(active: boolean): UsePersonalAssistantState
   }, [applyError, clearErrorState, refresh])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || daemonDegraded) return
     void refresh()
     const timer = window.setInterval(() => {
       void refresh()
     }, 12_000)
     return () => window.clearInterval(timer)
-  }, [enabled, refresh])
+  }, [daemonDegraded, enabled, refresh])
+
+  useEffect(() => {
+    if (daemonDegraded) clearErrorState()
+  }, [clearErrorState, daemonDegraded])
+
+  useDaemonRecoveryEffect(() => {
+    void refresh()
+  }, enabled)
 
   useEffect(() => {
     if (!enabled || !botApi) return

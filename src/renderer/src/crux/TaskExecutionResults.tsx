@@ -20,7 +20,7 @@ function ResultsDisclosure({ label, className = '', children }: { label: string;
 import { TeamMarkdown } from '../team/TeamMarkdown'
 import { PatchReviewGuide } from '../my/git/GitReviewGuide'
 import { useCrux } from './store'
-import { productTaskApi } from './development/ProductTaskEntry'
+import { productTaskApi } from './development/product-task-api'
 import { useTaskSource } from './pages/task-detail/use-task-source'
 import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts'
 import { SpaceGovernancePanel, type GovernanceEditorDraft, type GovernanceLessonSource } from './governance/SpaceGovernancePanel'

@@ -13,7 +13,9 @@ import { InteractionScope } from '../../utils/interaction-scope'
 import { observeCollaborationWorkspace, PRIORITY_LABEL, useCrux, visibleLabels } from '../store'
 import { useCollaborationPlatform, workflowKey } from '../collaboration-platform-store'
 import { useLocalExecutionSlot } from '../local-execution-slot'
-import { useTaskRuns } from '../task-run-store'
+import type { TaskExecutionExecutor } from '@shared/task-execution-session'
+import { taskExecutionApi, useTaskExecutions } from '../execution'
+import { resolveAgentBoundRepo, resolveAgentRuntimeMode } from '../execution/agent-config'
 import { Field, inputClass, textareaClass, Select } from '../ui'
 import { capturePostFiles, sendPostFiles, PostFilePicker } from './task-detail/TaskPostFiles'
 import { TaskAllocationPicker, type TaskAllocation } from './task-detail/TaskAllocationPicker'
@@ -431,30 +433,115 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     const acknowledge = draft.acknowledge()
     const result = await mutate('新建任务', async () => { const result = await api.crux.createTask(input); if (result.ok) acknowledge(); return result })
     if (result) {
-      if (autoEnqueueRun && allocation.executor && !triagePending) {
-        const execAgent = allocation.executor.kind === 'agent'
-          ? snapshot.agents.find((a) => a.id === allocation.executor?.id)
+      const execApi = taskExecutionApi()
+      if (autoEnqueueRun && allocation.executor && !triagePending && execApi) {
+        const selectedExecutor = allocation.executor
+        const execAgent = selectedExecutor.kind === 'agent'
+          ? snapshot.agents.find((a) => a.id === selectedExecutor.id)
           : undefined
+        const execCrew = selectedExecutor.kind === 'crew'
+          ? snapshot.crews.find((c) => c.id === selectedExecutor.id)
+          : undefined
+        const captainAgent = execCrew?.captain.kind === 'agent'
+          ? snapshot.agents.find((a) => a.id === execCrew.captain.id)
+          : undefined
+        const slotAgentId = execAgent?.id ?? captainAgent?.id ?? selectedExecutor.id
+        const slotSource = execAgent ?? captainAgent
         const slot = useLocalExecutionSlot.getState().resolveAgentSlot(
-          allocation.executor.id,
-          execAgent ? { runtimeKind: execAgent.runtimeKind, workingDirectory: execAgent.workingDirectory } : undefined
+          slotAgentId,
+          slotSource ? { runtimeKind: slotSource.runtimeKind, workingDirectory: slotSource.workingDirectory } : undefined
         ).slot
-        const agentMeta = useCollaborationPlatform.getState().getAgentMeta(allocation.executor.id)
-        useTaskRuns.getState().enqueueRun({
-          taskId: result.taskId,
-          spaceId,
-          executorKind: allocation.executor.kind,
-          executorId: allocation.executor.id,
-          executorName: allocation.executor.name,
-          runtimeKind: slot.runtimeKind,
-          model: slot.model,
-          workingDirectory: slot.workingDirectory,
-          localWorkdirPath: slot.localWorkdirPath,
-          isolationMode: agentMeta.isolationMode,
-          triggerSource: 'delegate',
-          prompt: `新建委派任务 ${result.taskId}「${title.trim()}」：\n${description.trim() || '请按任务标题分析并推进'}`,
-          runtimeReady: true
-        })
+        const agentMeta = useCollaborationPlatform.getState().getAgentMeta(slotAgentId)
+        const executor: TaskExecutionExecutor = execCrew
+          ? {
+              kind: 'crew',
+              crewId: execCrew.id,
+              crewName: execCrew.name,
+              ...(execCrew.captain.kind === 'agent' ? { captainAgentId: execCrew.captain.id } : {}),
+              memberAgentIds: execCrew.members.filter((m) => m.kind === 'agent').map((m) => m.id)
+            }
+          : {
+              kind: 'defined_agent',
+              agentId: selectedExecutor.id,
+              agentName: selectedExecutor.name,
+              ...(execAgent?.avatarId ? { avatarId: execAgent.avatarId } : {})
+            }
+        const skillSource = execAgent ?? captainAgent
+        const executorSkills = (skillSource?.skillIds ?? [])
+          .map((id) => snapshot.skills.find((s) => s.id === id))
+          .filter((s): s is NonNullable<typeof s> => Boolean(s))
+          .map((s) => ({ name: s.name, content: s.content }))
+        const executorInstructions = execCrew
+          ? [execCrew.instructions, captainAgent?.instructions].filter((v): v is string => Boolean(v?.trim())).join('\n\n') || undefined
+          : execAgent?.instructions?.trim() || undefined
+        const createdTask = result.data.tasks.find((item) => item.id === result.taskId)
+        const criteriaList = staged ? criteria.split(/\r?\n/).map((c) => c.trim()).filter(Boolean) : []
+        const candidateRepo =
+          resolveAgentBoundRepo(slotSource, slot) ||
+          useCollaborationPlatform.getState().getProjectRepo(`space:${spaceId}`) ||
+          ''
+        const spaceName = snapshot.spaces.find((sp) => sp.id === spaceId)?.name
+        const workspaceKey = context.key
+        const taskTitle = title.trim()
+        const taskDescription = description.trim() || undefined
+        const isGeneralWork = staged && workKind === 'general'
+
+        void (async () => {
+          try {
+            let repoRoot: string | undefined
+            let baseBranch: string | undefined
+            let isolation: 'worktree' | 'direct' | 'readonly' = 'readonly'
+            let intent: 'plan' | 'implement' = 'plan'
+            if (candidateRepo) {
+              const inspected = await execApi.inspectRepo(candidateRepo)
+              if (inspected.ok) {
+                repoRoot = inspected.data.repoRoot
+                baseBranch = inspected.data.currentBranch
+                if (!isGeneralWork && inspected.data.isGit && inspected.data.safeForWorktree && agentMeta.isolationMode === 'worktree') {
+                  isolation = 'worktree'
+                  intent = 'implement'
+                } else if (!isGeneralWork) {
+                  isolation = 'direct'
+                  intent = 'implement'
+                }
+              }
+            }
+            const launchRes = await useTaskExecutions.getState().launch({
+              workspaceKey,
+              spaceId,
+              ...(spaceName ? { spaceName } : {}),
+              taskId: result.taskId,
+              taskCreatedAt: createdTask?.createdAt,
+              taskTitle,
+              taskDescription,
+              acceptanceCriteria: criteriaList,
+              executor,
+              executorInstructions,
+              executorSkills,
+              intent,
+              isolation,
+              repoRoot,
+              baseBranch,
+              preferredRuntimeKind: slot.runtimeKind,
+              ...(slot.model && slot.model !== 'follow-runtime' ? { model: slot.model } : {}),
+              runtimeMode: resolveAgentRuntimeMode(agentMeta, slot),
+              maxConcurrency: agentMeta.concurrency
+            })
+            if (!launchRes.ok) {
+              useApp.getState().pushToast({
+                kind: 'warn',
+                title: '任务已创建，但未能自动启动执行',
+                body: launchRes.error
+              })
+            }
+          } catch (cause) {
+            useApp.getState().pushToast({
+              kind: 'warn',
+              title: '任务已创建，但未能自动启动执行',
+              body: cause instanceof Error ? cause.message : '自动启动执行时发生异常'
+            })
+          }
+        })()
       }
       onClose()
       useCrux.getState().openTask(result.taskId)
@@ -575,19 +662,19 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
             <Field label="负责人与 AI 委派执行者">
               <div className="flex min-w-0 flex-col gap-2">
                 <TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} disabled={disabled} />
-                {allocation.executor && !triagePending && (
+                {allocation.executor && !triagePending && taskExecutionApi() && (
                   <div className="flex items-center gap-2 pl-0.5 text-my-xs text-my-secondary">
                     <Checkbox
                       checked={autoEnqueueRun}
                       onChange={setAutoEnqueueRun}
                       disabled={disabled || locked}
-                      ariaLabel={`创建后立即派发给「${allocation.executor.name}」进入执行队列`}
+                      ariaLabel={`创建后立即由「${allocation.executor.name}」开始执行`}
                     />
                     <span
                       className="cursor-pointer select-none hover:text-my-primary"
                       onClick={() => { if (!disabled && !locked) setAutoEnqueueRun((checked) => !checked) }}
                     >
-                      创建后立即派发给「{allocation.executor.name}」进入执行队列
+                      创建后立即由「{allocation.executor.name}」开始执行
                     </span>
                   </div>
                 )}

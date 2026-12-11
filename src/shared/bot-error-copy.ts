@@ -1,4 +1,5 @@
 /** Translates raw daemon/IPC errors into calm Chinese user copy with recovery actions. */
+import { isDaemonVersionError } from './daemon/health'
 
 export type BotErrorRecovery = 'restart_daemon' | 'retry'
 
@@ -19,10 +20,10 @@ export function formatBotErrorForUser(input: {
   const raw = (input.message ?? '').trim()
   const code = input.code?.trim() || undefined
 
-  if (code === 'E_VERSION' || /outdated or unverified|--trellis-role|build freshness/i.test(raw)) {
+  if (isDaemonVersionError(raw, code)) {
     return {
       code: 'E_VERSION',
-      message: '后台小助手服务有新版本待切换，当前后台任务已完整保留。',
+      message: '后台 CruxBot 服务有新版本待切换，当前后台任务已完整保留。',
       recovery: 'restart_daemon',
       ...(raw ? { detail: raw } : {}),
     }
@@ -40,7 +41,7 @@ export function formatBotErrorForUser(input: {
   if (code === 'E_UNAVAILABLE' || /unavailable|offline|not running|exited before|disconnected/i.test(raw)) {
     return {
       code: 'E_UNAVAILABLE',
-      message: '后台小助手服务暂时离线，点击即可重新连接。',
+      message: '后台 CruxBot 服务暂时离线，点击即可重新连接。',
       recovery: 'retry',
       ...(raw ? { detail: raw } : {}),
     }
@@ -58,7 +59,7 @@ export function formatBotErrorForUser(input: {
   if (!raw || RAW_TECHNICAL_PATTERN.test(raw) || !CJK_PATTERN.test(raw)) {
     return {
       ...(code ? { code } : {}),
-      message: '小助手后台连接暂时受阻，请稍后重试。',
+      message: 'CruxBot 后台连接暂时受阻，请稍后重试。',
       recovery: 'retry',
       ...(raw ? { detail: raw } : {}),
     }

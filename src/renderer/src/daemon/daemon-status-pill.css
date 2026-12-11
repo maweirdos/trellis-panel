@@ -1,0 +1,349 @@
+/* Shell-level singleton daemon status pill and anchored non-modal popover. */
+.my-root .my-daemon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-header-control-height);
+  max-width: var(--my-space-224);
+  padding-inline: var(--my-space-10);
+  border: 1px solid var(--my-button-soft-border);
+  border-radius: var(--my-control-radius);
+  background: var(--my-button-soft-bg);
+  box-shadow: var(--my-button-soft-shadow);
+  color: var(--my-button-soft-text);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+  animation: my-daemon-pill-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-daemon-pill:hover:not(:disabled) {
+  background: var(--my-button-soft-hover);
+  border-color: var(--my-button-soft-border-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-daemon-pill:active:not(:disabled) {
+  background: var(--my-button-soft-active);
+}
+
+.my-root .my-daemon-pill[aria-expanded='true'] {
+  background: var(--my-button-soft-active);
+  border-color: var(--my-button-soft-border-hover);
+}
+
+.my-root .my-daemon-pill:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-daemon-pill.is-quiet {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--my-txt-secondary);
+  cursor: default;
+}
+
+.my-root .my-daemon-pill.is-nudging {
+  animation: my-daemon-pill-nudge 320ms var(--my-ease-out) backwards;
+}
+
+.my-root .my-daemon-pill-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  flex: 0 0 auto;
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-info-primary);
+}
+
+.my-root .my-daemon-pill-dot[data-tone='warning'] {
+  background: var(--my-bg-warning-primary);
+}
+
+.my-root .my-daemon-pill-dot[data-tone='danger'] {
+  background: var(--my-bg-danger-primary);
+}
+
+.my-root .my-daemon-pill-dot[data-tone='success'] {
+  background: var(--my-bg-success-primary);
+}
+
+.my-root .my-daemon-pill-dot.is-pulsing {
+  animation: my-daemon-dot-pulse 2s ease-in-out infinite;
+}
+
+.my-root .my-daemon-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .my-daemon-pill-meta {
+  padding-inline-start: var(--my-space-6);
+  border-inline-start: 1px solid var(--my-border-subtle-1);
+  color: var(--my-txt-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 960px) {
+  .my-root .my-daemon-pill-meta {
+    display: none;
+  }
+}
+
+/* Anchored non-modal popover (solid bg-elevated for crisp ClearType rendering) */
+.my-root .my-daemon-popover {
+  position: fixed;
+  z-index: var(--my-z-menu);
+  width: min(348px, calc(100vw - var(--my-space-16)));
+  padding: var(--my-space-14);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-200);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-ui);
+  line-height: var(--my-line-ui);
+  -webkit-app-region: no-drag;
+  animation: my-daemon-pop-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-daemon-popover[data-state='closing'] {
+  pointer-events: none;
+  animation: my-daemon-pop-out var(--my-motion-fast) var(--my-ease-exit) both;
+}
+
+.my-root .my-daemon-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-daemon-pop-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+}
+
+.my-root .my-daemon-pop-desc {
+  margin-top: var(--my-space-6);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-document);
+  overflow-wrap: anywhere;
+}
+
+.my-root .my-daemon-pop-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  margin-top: var(--my-space-10);
+  padding: var(--my-space-8) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+}
+
+.my-root .my-daemon-pop-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  min-width: 0;
+  font-size: var(--my-text-xs);
+}
+
+.my-root .my-daemon-pop-session-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-item-title);
+}
+
+.my-root .my-daemon-pop-session-state {
+  flex-shrink: 0;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .my-daemon-pop-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  margin-top: var(--my-space-10);
+  padding: var(--my-space-8) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+}
+
+.my-root .my-daemon-pop-setting-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.my-root .my-daemon-pop-setting-title {
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+}
+
+.my-root .my-daemon-pop-setting-hint {
+  margin-top: var(--my-space-2);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .my-daemon-pop-error {
+  margin-top: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+  overflow-wrap: anywhere;
+}
+
+.my-root .my-daemon-pop-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  margin-top: var(--my-space-12);
+}
+
+.my-root .my-daemon-pop-actions > .my-control:first-child {
+  margin-inline-start: calc(var(--my-space-10) * -1);
+}
+
+.my-root .my-daemon-pop-actions-right {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  margin-inline-start: auto;
+}
+
+.my-root .my-daemon-pop-details {
+  margin-top: var(--my-space-10);
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-daemon-pop-details-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: var(--my-space-2) var(--my-space-4);
+  margin-inline-start: calc(var(--my-space-4) * -1);
+  border-radius: var(--my-control-radius);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  cursor: pointer;
+  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-daemon-pop-details-trigger:hover {
+  color: var(--my-txt-primary);
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-daemon-pop-details-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-daemon-pop-details-chevron {
+  flex-shrink: 0;
+  transition: transform var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-daemon-pop-details-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.my-root .my-daemon-pop-details-body {
+  margin-top: var(--my-space-6);
+  padding: var(--my-space-8) var(--my-space-10);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  color: var(--my-txt-tertiary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: var(--my-line-document);
+  overflow-wrap: anywhere;
+}
+
+.my-root .my-daemon-pop-details-body dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--my-space-3) var(--my-space-10);
+  margin: 0;
+}
+
+.my-root .my-daemon-pop-details-body dt {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-daemon-pop-details-body dd {
+  margin: 0;
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-daemon-pop-details-raw {
+  margin: var(--my-space-6) 0 0;
+  padding-top: var(--my-space-6);
+  border-top: 1px solid var(--my-border-subtle);
+  white-space: pre-wrap;
+}
+
+@keyframes my-daemon-pill-in {
+  from { opacity: 0; transform: translateY(-2px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes my-daemon-pill-nudge {
+  0%, 100% { transform: none; }
+  25% { transform: translateX(-3px); }
+  75% { transform: translateX(3px); }
+}
+
+@keyframes my-daemon-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.42; }
+}
+
+@keyframes my-daemon-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes my-daemon-pop-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-3px) scale(0.985); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-daemon-pill,
+  .my-root .my-daemon-pill.is-nudging,
+  .my-root .my-daemon-pill-dot.is-pulsing,
+  .my-root .my-daemon-popover,
+  .my-root .my-daemon-popover[data-state='closing'] {
+    animation: none;
+    transition: none;
+  }
+}

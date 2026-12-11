@@ -30,6 +30,7 @@ import { JiraSourceDialog, type JiraPreparedSource } from './JiraSourceDialog'
 import { JiraFlowHeader } from './JiraFlowHeader'
 import { useJiraConfirmation } from './use-jira-confirmation'
 import { jiraImportSettled, useJiraImportSubmissions } from './use-jira-import-submissions'
+import { JiraGlobalAndSpacesMapping } from './JiraSpaceMappingSection'
 
 type PageData = { context: JiraData<'context'>; snapshot: JiraData<'snapshot'>; history: JiraData<'history'> }
 type Intent = { kind: 'plan'; initial?: JiraPlan; draft?: JiraPlan } | { kind: 'import' } | { kind: 'account' }
@@ -92,6 +93,7 @@ export function JiraProviderContent(props: ProviderWorkspaceProps): JSX.Element 
             </Button>
           </div>
         </IntegrationSection>
+        <JiraGlobalAndSpacesMapping connectionId={activeConnection?.id} />
         <IntegrationSection title="个人账号">
           <p className="text-my-sm text-my-tertiary">{!props.root ? '打开本机项目后可为当前代码库配置独立个人写入账号。' : '当前版本无法读取 Jira 后台工作区。'}</p>
         </IntegrationSection>
@@ -247,6 +249,7 @@ function JiraWorkspaceContent({ root, native, ownerKey, ...props }: ProviderWork
   return <div className="space-y-6">
     {!flowActive && <>
       <section aria-label="Jira 连接状态" className="jira-connection-status"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><p className="text-my-xs text-my-tertiary">Jira 实例</p><p className="my-item-title mt-1 break-words">{connection?.name ?? '尚未绑定 Jira 实例'}</p></div><span className={`jira-status-pill jira-status-pill-${!connection ? 'unverified' : !connection.enabled ? 'disabled' : connected ? 'authenticated' : connection.check}`} role="status">{connectionState}</span></div><p className="my-item-description mt-2">{connectionDescription}</p>{connection && connection.check === 'failed' && <div className="mt-3 flex flex-wrap items-center gap-2"><Button size="sm" onClick={props.onEditConnection}>更新凭证并重试</Button><Button size="sm" variant="ghost" onClick={reading.refresh}>刷新状态</Button></div>}</section>
+      <JiraGlobalAndSpacesMapping connectionId={connectionId} />
       <section aria-label="个人 Jira 账号" className="integration-account-row"><div className="min-w-0 flex-1 break-words text-my-sm"><h3 className="my-item-title inline">个人 Jira 账号</h3><span className="ml-2 text-my-tertiary">{account ? `${account.displayName || account.remoteUserId} · ${accountStates[account.state]}` : data ? '未绑定' : reading.resource.state === 'loading' ? '正在读取…' : '暂不可用'}</span></div><JiraSetupButton label="管理账号" reason={setupReason} busy={action.busy} variant="ghost" onClick={() => begin({ kind: 'account' })} trailing={<ChevronRight size={14} aria-hidden="true" />} /></section>
       {waiting}
       <JiraSetupSection title="项目同步" label="新建同步" reason={setupReason} busy={action.busy} onClick={() => begin({ kind: 'plan' })}>

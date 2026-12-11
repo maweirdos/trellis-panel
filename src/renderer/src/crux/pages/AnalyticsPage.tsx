@@ -7,8 +7,9 @@ import { PriorityIcon, StateGroupIcon } from '../../my/icons'
 import { Button, EmptyState, TriProgressBar } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
 import { matchDetectedRuntime, useLocalExecutionSlot } from '../local-execution-slot'
+import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, isActiveTaskExecutionStatus } from '@shared/task-execution-session'
+import { useTaskExecutions } from '../execution'
 import { PRIORITY_LABEL, spaceTasks, statusDisplayName, statusOf, useCrux } from '../store'
-import { AGENT_PRESENCE_META, computeAgentPresence, isActiveRunStatus, useTaskRuns } from '../task-run-store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
 import { MemberChip, PageHeader } from '../ui'
 
@@ -18,9 +19,12 @@ export function AnalyticsPage(): JSX.Element | null {
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
   const setModule = useCrux((s) => s.setModule)
-  const runs = useTaskRuns((s) => s.runs)
+  const sessions = useTaskExecutions((s) => s.sessions)
+  const ensureSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
   const [detectedRuntimes, setDetectedRuntimes] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
+
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetectedRuntimes)
@@ -66,8 +70,8 @@ export function AnalyticsPage(): JSX.Element | null {
       return { member, total: assigned.length, done: finished, inProgress: active }
     })
 
-    const spaceRuns = runs.filter((run) => !currentSpaceId || run.spaceId === currentSpaceId)
-    const activeRuns = spaceRuns.filter((run) => isActiveRunStatus(run.status)).length
+    const spaceSessions = sessions.filter((session) => !currentSpaceId || session.spaceId === currentSpaceId)
+    const activeRuns = spaceSessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
 
     return {
       total: tasks.length,
@@ -80,9 +84,9 @@ export function AnalyticsPage(): JSX.Element | null {
       memberLoads,
       agents,
       activeRuns,
-      totalRuns: spaceRuns.length
+      totalRuns: spaceSessions.length
     }
-  }, [snapshot, currentSpaceId, runs])
+  }, [snapshot, currentSpaceId, sessions])
 
   if (!snapshot || !stats) return null
 
@@ -272,7 +276,7 @@ export function AnalyticsPage(): JSX.Element | null {
                   {stats.agents.map((agent) => {
                     const resolved = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
                     const matched = matchDetectedRuntime(detectedRuntimes, resolved.runtimeKind, resolved.runtimeId)
-                    const presence = computeAgentPresence(agent.id, runs, Boolean(matched?.available && !matched?.setupRequired))
+                    const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', Boolean(matched?.available && !matched?.setupRequired))
                     const meta = AGENT_PRESENCE_META[presence.state]
                     const toneClass =
                       meta.tone === 'success'

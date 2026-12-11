@@ -6,6 +6,6 @@ registerExternalWorkPlugin(jiraFrontendPlugin)
 
 export { ExternalWorkWorkspace } from './ExternalWorkWorkspace'
 export { useExternalWorkSources } from './useExternalWorkSources'
-export { openExternalSourceInMyTasks, useExternalWorkNav } from './store'
+export { openExternalSourceInMyTasks, openExternalWorkItemInMyTasks, useExternalWorkNav } from './store'
 export { getExternalWorkPlugin, hasExternalWorkPlugin, listExternalWorkPlugins } from './registry'
 export type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'

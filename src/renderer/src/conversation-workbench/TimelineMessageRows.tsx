@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, Clock, Copy, GitFork, LoaderCircle, Pencil, Reply, RotateCcw, RotateCw, TriangleAlert } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Check, CheckSquare, Clock, Copy, FolderGit2, GitBranch, GitFork, LoaderCircle, Paperclip, Pencil, Reply, RotateCcw, RotateCw, Ticket, TriangleAlert } from 'lucide-react'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
 import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
+import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { Checkbox } from '../my/ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
@@ -30,6 +31,19 @@ export interface InlineMessageEditState {
   readonly onCancel: () => void
 }
 
+export interface TaskLaunchCardMeta {
+  readonly id: string
+  readonly providerLabel: string
+  readonly isExternal: boolean
+  readonly title: string
+  readonly intentLabel?: string
+  readonly isolationLabel?: string
+  readonly branchLabel?: string
+  readonly repoName?: string
+  readonly materialCount?: number
+  readonly onOpenOrigin?: () => void
+}
+
 export interface TimelineMessageActions {
   readonly onQuote?: (message: ConversationMessage, text: string) => void
   readonly onEdit?: (message: ConversationMessage) => void
@@ -43,6 +57,7 @@ export interface TimelineMessageActions {
   readonly onCite?: (citation: AssistantCitation) => void
   readonly onOpenCitation?: OpenAssistantCitation
   readonly sourceThreadId?: string
+  readonly taskLaunchCard?: TaskLaunchCardMeta | null
 }
 
 type MessageRowProps = TimelineMessageActions & {
@@ -248,6 +263,116 @@ function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditSta
   )
 }
 
+const TASK_LAUNCH_HEADER_RE = /^(?:开始执行|请分析|请审查)\s+([A-Za-z0-9_-]{2,48})(?:[：:]\s*([^\r\n]+))?(?:\r?\n+([\s\S]*))?$/
+const TASK_REVIEW_DEFAULT_PROMPT = '请对父会话改动进行独立只读审查并给出结论与风险项。'
+
+function parseTaskLaunchUserNote(text: string, card: TaskLaunchCardMeta): { readonly matched: boolean; readonly note?: string } {
+  const trimmed = text.trim()
+  if (!trimmed) return { matched: false }
+  if (trimmed === TASK_REVIEW_DEFAULT_PROMPT) {
+    return { matched: true }
+  }
+  const m = TASK_LAUNCH_HEADER_RE.exec(trimmed)
+  if (m) {
+    const [, matchedId, , trailing] = m
+    if (!matchedId || matchedId.toUpperCase() === card.id.toUpperCase()) {
+      const note = trailing?.trim()
+      return { matched: true, ...(note ? { note } : {}) }
+    }
+  }
+  if (
+    trimmed === `开始执行 ${card.id}`
+    || trimmed.startsWith(`开始执行 ${card.id}：`)
+    || trimmed.startsWith(`开始执行 ${card.id}:`)
+    || trimmed === `请分析 ${card.id}`
+    || trimmed.startsWith(`请分析 ${card.id}：`)
+    || trimmed.startsWith(`请分析 ${card.id}:`)
+    || trimmed === `请审查 ${card.id}`
+    || trimmed.startsWith(`请审查 ${card.id}：`)
+    || trimmed.startsWith(`请审查 ${card.id}:`)
+  ) {
+    return { matched: true }
+  }
+  // 任务来源会话的首条用户消息若为自定义启动说明，同样以任务引用卡 + 补充说明呈现
+  return { matched: true, note: trimmed }
+}
+
+function TaskLaunchReferenceCard({
+  card,
+  note,
+}: {
+  readonly card: TaskLaunchCardMeta
+  readonly note?: string
+}): JSX.Element {
+  const hasMeta = Boolean(card.repoName || card.branchLabel || card.isolationLabel || (card.materialCount ?? 0) > 0)
+  return (
+    <div className="conversation-task-ref-card" data-clickable={card.onOpenOrigin ? 'true' : undefined}>
+      <div className="conversation-task-ref-top">
+        <span className="conversation-task-ref-provider" data-external={card.isExternal ? 'true' : undefined}>
+          {card.isExternal ? <Ticket size={12} aria-hidden="true" /> : <CheckSquare size={12} aria-hidden="true" />}
+          <span>{card.providerLabel}</span>
+        </span>
+        <span className="conversation-task-ref-key">{card.id}</span>
+        {card.intentLabel && (
+          <span className="conversation-task-ref-intent">{card.intentLabel}</span>
+        )}
+        {card.onOpenOrigin && (
+          <button
+            type="button"
+            className="conversation-task-ref-open my-icon-control"
+            title={`查看原工单 ${card.id}`}
+            aria-label={`查看原工单 ${card.id}`}
+            onClick={card.onOpenOrigin}
+          >
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <div
+        className="conversation-task-ref-title"
+        role={card.onOpenOrigin ? 'button' : undefined}
+        tabIndex={card.onOpenOrigin ? 0 : undefined}
+        onClick={card.onOpenOrigin}
+        onKeyDown={card.onOpenOrigin ? (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            card.onOpenOrigin?.()
+          }
+        } : undefined}
+      >
+        {card.title}
+      </div>
+      {hasMeta && (
+        <div className="conversation-task-ref-meta">
+          {card.repoName && (
+            <span className="conversation-task-ref-pill">
+              <FolderGit2 size={11} aria-hidden="true" />
+              <span className="truncate">{card.repoName}</span>
+            </span>
+          )}
+          {(card.branchLabel || card.isolationLabel) && (
+            <span className="conversation-task-ref-pill font-mono">
+              <GitBranch size={11} aria-hidden="true" />
+              <span className="truncate">{card.branchLabel ?? card.isolationLabel}</span>
+            </span>
+          )}
+          {(card.materialCount ?? 0) > 0 && (
+            <span className="conversation-task-ref-pill tabular-nums">
+              <Paperclip size={11} aria-hidden="true" />
+              <span>材料 ×{card.materialCount}</span>
+            </span>
+          )}
+        </div>
+      )}
+      {note && (
+        <div className="conversation-task-ref-note">
+          {note}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const UserMessageRow = memo(function UserMessageRow({
   row,
   onQuote,
@@ -259,25 +384,37 @@ export const UserMessageRow = memo(function UserMessageRow({
   onRetryFailedMessage,
   onRollbackRun,
   onOpenCitation,
+  taskLaunchCard,
 }: MessageRowProps) {
   const { message } = row
   if (inlineEdit && inlineEdit.messageId === message.id) {
     return <InlineUserMessageEditor edit={inlineEdit} />
   }
-  const displayText = formatArtifactCommentsTextForDisplay(message.text)
+  const rawDisplayText = formatArtifactCommentsTextForDisplay(message.text)
+  const displayText = stripConversationAgentWirePrefix(rawDisplayText).body.trim() || rawDisplayText
   const isFailedMessage = Boolean(failedMessageId && failedMessageId === message.id)
+  const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
+  const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
   return (
     <article
       className="conversation-message conversation-message-user"
       data-user-message-row
+      data-task-launch-card={showTaskRefCard ? 'true' : undefined}
       data-failed={isFailedMessage ? 'true' : undefined}
     >
-      <div className="conversation-message-bubble" data-user-message-bubble>
-        <MessageAuthorHeading>你的消息</MessageAuthorHeading>
-        <MessageBody>
-          <UserMessageContextChips text={displayText} onOpenCitation={onOpenCitation} />
-        </MessageBody>
-      </div>
+      {showTaskRefCard && taskLaunchCard ? (
+        <div className="conversation-message-bubble conversation-message-bubble-card" data-user-message-bubble>
+          <MessageAuthorHeading>任务引用</MessageAuthorHeading>
+          <TaskLaunchReferenceCard card={taskLaunchCard} note={taskCardMatch?.note} />
+        </div>
+      ) : (
+        <div className="conversation-message-bubble" data-user-message-bubble>
+          <MessageAuthorHeading>你的消息</MessageAuthorHeading>
+          <MessageBody>
+            <UserMessageContextChips text={displayText} onOpenCitation={onOpenCitation} />
+          </MessageBody>
+        </div>
+      )}
       <MessageActions>
         <TimelineRowTimestamp createdAt={message.createdAt} />
         <span className="conversation-action-group">

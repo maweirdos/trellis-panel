@@ -13,7 +13,7 @@ import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { useInteractionGuard } from '../utils/interaction-scope'
-import { formatAgentWirePrefix, type ConversationAgentContext } from '../crux/agent-chat-bridge'
+import { formatAgentStandingInstructions, type ConversationAgentContext } from '../crux/agent-chat-bridge'
 import { encodeConversationAgentTags } from '../../../shared/conversation/agent-binding'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import type { OptimisticUserMessage } from './optimisticUserMessages'
@@ -60,6 +60,7 @@ interface Submission {
   readonly source?: ComposerDraftContent
   readonly draftId?: string
   readonly wireText?: string
+  readonly standingInstructions?: string
   readonly workTaskSourceText?: string
   readonly workTask?: ComposerWorkTaskSelection
   readonly codeTask?: ComposerCodeTaskSelection
@@ -131,6 +132,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
     const rawSeed = cleanSource || submittedContent(submission).attachments[0]?.name || message.text
     const title = Array.from(rawSeed.slice(0, 160)).slice(0, 80).join('').trimEnd()
     return api.conversationCreate({ cwd: root, commandId, messageId: message.id, text, ...workTaskSource,
+      ...(submission.standingInstructions ? { standingInstructions: submission.standingInstructions } : {}),
       title, instanceId: model.instanceId, model: model.id, ...(options ? { options } : {}),
       ...(submission.role ? { role: submission.role } : {}),
       ...(submission.runtimeMode ? { runtimeMode: submission.runtimeMode } : {}),
@@ -187,8 +189,7 @@ export function useComposerSend({
   const attachmentIntake = useComposerAttachments(root, threadId, key, interactive, task)
   const { text: draft, state, model, stash, attachments, references } = activeDraft
   const hasContent = hasComposerDraftContent(activeDraft)
-  const agentPrefix = !threadId && agentContext ? formatAgentWirePrefix(agentContext) : ''
-  const outgoingLength = (references.length ? outgoingText(activeDraft).length : draft.length) + agentPrefix.length
+  const outgoingLength = references.length ? outgoingText(activeDraft).length : draft.length
 
   useLayoutEffect(() => {
     if (!interactive || !canInteract() || state.phase !== 'accepted' || readComposerDraft(key).state !== state) return
@@ -269,8 +270,8 @@ export function useComposerSend({
     }
     if (deliveryIntent === 'steer' && (!threadId || !running || !canSteer || hasAttachments || references.length || selection.options?.length)) return
     const attachmentOnlyPrompt = '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]'
-    const baseWire = text || (references.length ? '请结合引用的会话内容回复。' : attachmentOnlyPrompt)
-    const wireText = agentPrefix ? `${agentPrefix}${baseWire}` : baseWire
+    const wireText = text || (references.length ? '请结合引用的会话内容回复。' : attachmentOnlyPrompt)
+    const standingInstructions = !threadId && agentContext ? formatAgentStandingInstructions(agentContext) : undefined
     const submission: Submission = {
       commandId: crypto.randomUUID(),
       root, threadId, ...(task ? { task: { ...task } } : {}),
@@ -284,6 +285,7 @@ export function useComposerSend({
       ...(!threadId && current.workTask ? { workTask: current.workTask } : {}),
       ...(!threadId && isComposerCodeTaskSelection(current.codeTask) ? { codeTask: current.codeTask } : {}),
       wireText,
+      ...(standingInstructions ? { standingInstructions } : {}),
       message: { id: crypto.randomUUID(), role: 'user',
         text: text || [...current.attachments.map(item => item.name), ...current.references.map(item => item.label)].join('、'),
         createdAt: new Date().toISOString() },

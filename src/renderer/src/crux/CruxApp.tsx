@@ -5,6 +5,7 @@ import { observeCollaborationWorkspace, useCrux } from './store'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
+import { useActiveExternalRefresh } from '../external-work/useActiveExternalRefresh'
 import { Button, Modal } from '../my/ui'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
@@ -81,6 +82,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const [orgDialogOpen, setOrgDialogOpen] = useState(false)
   const isVisible = host === 'web' || activeRoute === 'crux'
   const now = useCollaborationWorkspace(isVisible)
+  useActiveExternalRefresh(host === 'desktop' && isVisible)
   const space = snapshot?.spaces.find((entry) => entry.id === currentSpaceId)
   const enabledModules = resolveSpaceModules(space)
 

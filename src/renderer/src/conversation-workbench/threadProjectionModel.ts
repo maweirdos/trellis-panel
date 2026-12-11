@@ -574,6 +574,21 @@ export function deriveTimelineRows(
     const append = (row: ConversationTimelineEntry, startedAt: string | { readonly epochMilliseconds: number } | null | undefined): void => {
       turn.push({ row, time: timelineTime(startedAt) })
     }
+    const runTerminal = run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled'
+    const resolveWorkItemState = (
+      status: string,
+      exitCode?: number,
+    ): ConversationTimelineWorkEntry['state'] => {
+      if (status === 'failed') return 'failed'
+      if (status === 'completed') return 'done'
+      if (status === 'cancelled' || status === 'interrupted') return 'cancelled'
+      if (runTerminal) {
+        if (run.status === 'cancelled') return 'cancelled'
+        if (exitCode !== undefined && exitCode !== 0) return 'failed'
+        return 'done'
+      }
+      return 'running'
+    }
     if (runTurnItems) {
       for (const item of runTurnItems) {
         if (item.type === 'dynamic_tool' && item.title) {
@@ -592,8 +607,7 @@ export function deriveTimelineRows(
             ...(detail ? { detail } : {}),
             ...(mono ? { mono: true } : {}),
             toolName: item.toolName,
-            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            state: resolveWorkItemState(status),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'command_execution') {
@@ -605,8 +619,7 @@ export function deriveTimelineRows(
             detail: item.input,
             mono: true,
             toolName: 'command_execution',
-            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            state: resolveWorkItemState(status, item.exitCode),
             ...(item.output ? { output: item.output } : {}),
             ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
@@ -620,8 +633,7 @@ export function deriveTimelineRows(
             ...(item.pattern ? { detail: item.pattern } : {}),
             mono: true,
             toolName: 'file_search',
-            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            state: resolveWorkItemState(status),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'web_search') {
@@ -632,8 +644,7 @@ export function deriveTimelineRows(
             text: '搜索网页',
             ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
             toolName: 'web_search',
-            state: status === 'failed' ? 'failed' : status === 'completed' ? 'done'
-              : status === 'cancelled' || status === 'interrupted' ? 'cancelled' : 'running',
+            state: resolveWorkItemState(status),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'reasoning' && item.text.trim()) {
@@ -641,7 +652,7 @@ export function deriveTimelineRows(
             kind: 'reasoning',
             id: item.id,
             text: item.text.trim(),
-            streaming: item.streaming || item.status === 'running',
+            streaming: !runTerminal && (item.streaming || item.status === 'running'),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {

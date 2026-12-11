@@ -1,15 +1,26 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import {
-  Archive, AtSign, Bot, ChevronDown, ChevronRight, Copy, Cpu, FileText,
-  FolderGit2, GitBranch, Globe, History, Lock, Maximize2, MessageCircle,
+  AlertCircle, Archive, ArrowUpRight, AtSign, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Cpu, FileText,
+  FolderGit2, GitBranch, Globe, History, Loader2, Lock, Maximize2, MessageCircle,
   Minimize2, Monitor, MoreHorizontal, PauseCircle, Pencil, PlayCircle, Plug, Plus,
-  RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles,
+  RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles, Square,
   Star, Trash2, Users2, Wifi, Workflow, Wrench, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxRuntimeKind, CruxSnapshot, CruxWorkingDirectoryMode } from '@shared/crux'
+import {
+  displayConversationThreadTitle,
+  resolveConversationThreadAgent,
+  resolveConversationThreadOrigin,
+  type ConversationAggregatedThread,
+  type ConversationKnownAgent,
+} from '../../../../shared/conversation/agent-binding'
 import type { AcpAgentStatus, GatewayStatus, KbMcpStatus } from '../../../../shared/types'
 import { api, hasIpc } from '../../api'
+import { useConversationNavigation } from '../../conversation-workbench/conversation-navigation-store'
+import { openWorkOrigin } from '../../conversation-workbench/ConversationOriginChip'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../../conversation-workbench/SessionDeleteConfirmModal'
+import { formatRelativeTime } from '../../acp/conversation-selection'
 import { runtimeHealthLabel } from '../../acp/runtime-status'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { ToolBrandIcon } from '../../components/ToolBrandIcon'
@@ -38,11 +49,28 @@ import {
 } from '../local-execution-slot'
 import { RuntimePicker } from '../RuntimePicker'
 import { statusOf, useCrux } from '../store'
-import { AGENT_PRESENCE_META, computeAgentPresence, RUN_STATUS_META, useTaskRuns } from '../task-run-store'
+import {
+  AGENT_PRESENCE_META,
+  computeAgentPresenceFromSessions,
+  isActiveTaskExecutionStatus,
+  TASK_EXECUTION_STATUS_META,
+  type TaskExecutionExecutor,
+  type TaskExecutionSession
+} from '@shared/task-execution-session'
+import {
+  openExecutionSessionConversation,
+  openFocusedConversationInHome,
+  taskExecutionApi,
+  useTaskExecutions,
+} from '../execution'
+import {
+  resolveAgentBoundRepo,
+  resolveAgentRuntimeMode,
+} from '../execution/agent-config'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
 
-type FilterPill = 'all' | 'agent' | 'crew' | 'mine'
+type FilterPill = 'all' | 'working' | 'agent' | 'crew' | 'mine'
 type DrawerTab = 'settings' | 'history' | 'tasks'
 type AccordionSectionId =
   | 'instructions'
@@ -76,6 +104,22 @@ const IM_PLATFORMS: ReadonlyArray<{ id: AppBrandId; label: string }> = [
   { id: 'slack', label: 'Slack' }
 ]
 
+/** 剥离原始 Markdown 语法符号，生成干净可读的单行历史摘要。 */
+function stripMarkdownForPreview(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/^[-*+]\s+/gm, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 function buildAgentInput(agent: CruxAgent): CruxAgentInput & { id: string } {
   return {
     id: agent.id,
@@ -93,6 +137,37 @@ function buildAgentInput(agent: CruxAgent): CruxAgentInput & { id: string } {
 }
 
 /**
+ * 解析执行器（Agent 或 Crew）对应的指令文本与关联技能列表，供派发与重跑共用。
+ */
+function resolveExecutorContext(
+  snapshot: Pick<CruxSnapshot, 'agents' | 'crews' | 'skills'>,
+  executor: TaskExecutionExecutor
+): {
+  agent?: CruxAgent
+  executorInstructions?: string
+  executorSkills: Array<{ name: string; content: string }>
+} {
+  const crew = executor.kind === 'crew'
+    ? snapshot.crews.find((item) => item.id === executor.crewId)
+    : undefined
+  const agent = executor.kind === 'defined_agent'
+    ? snapshot.agents.find((item) => item.id === executor.agentId)
+    : crew?.captain.kind === 'agent'
+      ? snapshot.agents.find((item) => item.id === crew.captain.id)
+      : executor.kind === 'crew' && executor.captainAgentId
+        ? snapshot.agents.find((item) => item.id === executor.captainAgentId)
+        : undefined
+  const executorSkills = (agent?.skillIds ?? [])
+    .map((id) => snapshot.skills.find((skill) => skill.id === id))
+    .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill))
+    .map((skill) => ({ name: skill.name, content: skill.content }))
+  const executorInstructions = crew
+    ? [crew.instructions, agent?.instructions].filter((val): val is string => Boolean(val?.trim())).join('\n\n') || undefined
+    : agent?.instructions?.trim() || undefined
+  return { agent, executorInstructions, executorSkills }
+}
+
+/**
  * 「全部 Agent 和小队 / 空间 Agents」主从双栏视图：
  * - 容器查询自适应单/双列 + 悬停渐变浮层，绝不挤压文字
  * - 统一公共 ActionMenu（固定图标槽位、纯净透明底危险项）
@@ -103,10 +178,10 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
   const { snapshot, currentSpaceId, workspaceContext, busy, run, setCurrentSpace, setModule, openTask, beginCreateTask } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule, openTask: s.openTask, beginCreateTask: s.beginCreateTask })))
   const inspectAgentId = useAgentChatBridge((s) => s.inspectAgentId)
   const setInspectAgentId = useAgentChatBridge((s) => s.setInspectAgentId)
-  const runs = useTaskRuns((s) => s.runs)
-  const enqueueRun = useTaskRuns((s) => s.enqueueRun)
-  const stopRun = useTaskRuns((s) => s.stopRun)
-  const rerun = useTaskRuns((s) => s.rerun)
+  const sessions = useTaskExecutions((s) => s.sessions)
+  const ensureSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
+  const launchExecution = useTaskExecutions((s) => s.launch)
+  const stopExecution = useTaskExecutions((s) => s.stop)
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
   const setAgentSlotOverride = useLocalExecutionSlot((s) => s.setAgentOverride)
   const {
@@ -136,6 +211,8 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
   const [createCrewOpen, setCreateCrewOpen] = useState(false)
   const [assignTarget, setAssignTarget] = useState<{ kind: 'agent' | 'crew'; id: string; name: string; spaceId: string; runtimeKind: CruxRuntimeKind; workingDirectory: CruxWorkingDirectoryMode } | null>(null)
 
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
+
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetectedRuntimes)
     void ensureRuntimeInventoryLoaded()
@@ -147,6 +224,22 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
     if (scope === 'space') return snapshot.spaces.filter((sp) => sp.id === currentSpaceId)
     return snapshot.spaces.filter((sp) => !sp.archived)
   }, [snapshot, scope, currentSpaceId])
+
+  const workingAgentCount = useMemo(() => {
+    const allowedSpaceIds = new Set(spaceList.map((s) => s.id))
+    let count = 0
+    for (const agent of snapshot?.agents ?? []) {
+      if (Boolean(agent.archived) !== showArchived || !allowedSpaceIds.has(agent.spaceId)) continue
+      const p = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived)
+      if (p.activeCount > 0) count += 1
+    }
+    for (const crew of snapshot?.crews ?? []) {
+      if (Boolean(crew.archived) !== showArchived || !allowedSpaceIds.has(crew.spaceId)) continue
+      const p = computeAgentPresenceFromSessions(sessions, crew.id, 'crew', true)
+      if (p.activeCount > 0) count += 1
+    }
+    return count
+  }, [sessions, showArchived, snapshot?.agents, snapshot?.crews, spaceList])
 
   useEffect(() => {
     if (!inspectAgentId || !snapshot) return
@@ -176,6 +269,10 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
         if (agent.spaceId !== space.id) return false
         if (Boolean(agent.archived) !== showArchived) return false
         if (pill === 'crew') return false
+        if (pill === 'working') {
+          const p = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived)
+          if (p.activeCount === 0) return false
+        }
         if (pill === 'mine' && getAgentMeta(agent.id).visibility !== 'personal') return false
         if (searchLower && !`${agent.name} ${agent.description ?? ''}`.toLowerCase().includes(searchLower)) return false
         return true
@@ -184,6 +281,10 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
         if (crew.spaceId !== space.id) return false
         if (Boolean(crew.archived) !== showArchived) return false
         if (pill === 'agent' || pill === 'mine') return false
+        if (pill === 'working') {
+          const p = computeAgentPresenceFromSessions(sessions, crew.id, 'crew', true)
+          if (p.activeCount === 0) return false
+        }
         if (searchLower && !`${crew.name} ${crew.description ?? ''}`.toLowerCase().includes(searchLower)) return false
         return true
       })
@@ -243,32 +344,107 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
   const delegateExistingTask = async (
     taskId: string,
-    executor: { kind: 'agent' | 'crew'; id: string; name: string },
+    executorRef: { kind: 'agent' | 'crew'; id: string; name: string },
     runtimeKind: CruxRuntimeKind,
-    workingDirectory: CruxWorkingDirectoryMode
+    _workingDirectory: CruxWorkingDirectoryMode
   ): Promise<void> => {
     const task = snapshot.tasks.find((t) => t.id === taskId)
     if (!task || busy) return
-    const res = await run(`指派给 ${executor.name}`, () => api.crux.updateTask({
+    const res = await run(`指派给 ${executorRef.name}`, () => api.crux.updateTask({
       id: task.id,
-      patch: { executor }
+      patch: { executor: executorRef }
     }))
-    if (res?.ok) {
-      const matched = matchDetectedRuntime(detectedRuntimes, runtimeKind)
-      const runtimeReady = Boolean(matched ? matched.available && !matched.setupRequired : true)
-      enqueueRun({
-        taskId: task.id,
+    const execApi = taskExecutionApi()
+    if (!res?.ok || !execApi) return
+
+    const execCrew = executorRef.kind === 'crew'
+      ? snapshot.crews.find((c) => c.id === executorRef.id)
+      : undefined
+    const execAgent = executorRef.kind === 'agent'
+      ? snapshot.agents.find((a) => a.id === executorRef.id)
+      : undefined
+    const executor: TaskExecutionExecutor = execCrew
+      ? {
+          kind: 'crew',
+          crewId: execCrew.id,
+          crewName: execCrew.name,
+          ...(execCrew.captain.kind === 'agent' ? { captainAgentId: execCrew.captain.id } : {}),
+          memberAgentIds: execCrew.members.filter((m) => m.kind === 'agent').map((m) => m.id)
+        }
+      : {
+          kind: 'defined_agent',
+          agentId: executorRef.id,
+          agentName: executorRef.name,
+          ...(execAgent?.avatarId ? { avatarId: execAgent.avatarId } : {})
+        }
+    const { agent: slotAgent, executorInstructions, executorSkills } = resolveExecutorContext(snapshot, executor)
+    const slotAgentId = slotAgent?.id ?? executorRef.id
+    const slot = resolveAgentSlot(
+      slotAgentId,
+      slotAgent ? { runtimeKind: slotAgent.runtimeKind, workingDirectory: slotAgent.workingDirectory } : undefined
+    ).slot
+    const agentMeta = getAgentMeta(slotAgentId)
+    const candidateRepo =
+      resolveAgentBoundRepo(slotAgent, slot) ||
+      useCollaborationPlatform.getState().getProjectRepo(`space:${task.spaceId}`) ||
+      ''
+    const isGeneralWork = task.workKind === 'general'
+    const spaceName = snapshot.spaces.find((sp) => sp.id === task.spaceId)?.name
+
+    try {
+      let repoRoot: string | undefined
+      let baseBranch: string | undefined
+      let isolation: 'worktree' | 'direct' | 'readonly' = 'readonly'
+      let intent: 'plan' | 'implement' = 'plan'
+      if (candidateRepo) {
+        const inspected = await execApi.inspectRepo(candidateRepo)
+        if (inspected.ok) {
+          repoRoot = inspected.data.repoRoot
+          baseBranch = inspected.data.currentBranch
+          if (!isGeneralWork && inspected.data.isGit && inspected.data.safeForWorktree && agentMeta.isolationMode === 'worktree') {
+            isolation = 'worktree'
+            intent = 'implement'
+          } else if (!isGeneralWork) {
+            isolation = 'direct'
+            intent = 'implement'
+          }
+        }
+      }
+
+      const launchRes = await launchExecution({
+        workspaceKey: workspaceContext.key,
         spaceId: task.spaceId,
-        executorKind: executor.kind,
-        executorId: executor.id,
-        executorName: executor.name,
-        runtimeKind,
-        model: 'follow-runtime',
-        workingDirectory,
-        isolationMode: executor.kind === 'agent' ? getAgentMeta(executor.id).isolationMode : 'worktree',
-        triggerSource: 'delegate',
-        prompt: `请处理任务 ${task.id}：${task.title}`,
-        runtimeReady
+        ...(spaceName ? { spaceName } : {}),
+        taskId: task.id,
+        taskCreatedAt: task.createdAt,
+        taskTitle: task.title,
+        taskDescription: task.description,
+        acceptanceCriteria: task.acceptanceCriteria,
+        confirmedNotes: task.clarifications?.filter((note) => !note.withdrawn).map((note) => note.body),
+        executor,
+        executorInstructions,
+        executorSkills,
+        intent,
+        isolation,
+        repoRoot,
+        baseBranch,
+        preferredRuntimeKind: runtimeKind,
+        ...(slot.model && slot.model !== 'follow-runtime' ? { model: slot.model } : {}),
+        runtimeMode: resolveAgentRuntimeMode(agentMeta, slot),
+        maxConcurrency: agentMeta.concurrency
+      })
+      if (!launchRes.ok) {
+        useApp.getState().pushToast({
+          kind: 'warn',
+          title: `已指派给 ${executorRef.name}，但未能启动执行`,
+          body: launchRes.error
+        })
+      }
+    } catch (cause) {
+      useApp.getState().pushToast({
+        kind: 'warn',
+        title: `已指派给 ${executorRef.name}，但未能启动执行`,
+        body: cause instanceof Error ? cause.message : '启动执行时发生异常'
       })
     }
   }
@@ -352,6 +528,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
           <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-my-layer-2 p-0.5" role="tablist" aria-label="筛选类型">
             {([
               ['all', '全部'],
+              ['working', workingAgentCount > 0 ? `工作中 (${workingAgentCount})` : '工作中'],
               ['agent', 'Agent'],
               ['crew', '小队'],
               ['mine', '我的']
@@ -437,7 +614,9 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                         const runtimeLabel = slot.model === 'follow-runtime'
                           ? resolveRuntimeDisplayName(slot, detectedRuntimes)
                           : slot.model
-                        const presence = computeAgentPresence(agent.id, runs, agent.enabled && !agent.archived)
+                        const boundRepo = resolveAgentBoundRepo(agent, slot)
+                        const boundRepoName = boundRepo ? (boundRepo.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) ?? boundRepo) : ''
+                        const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived)
                         const isSelected = selection?.kind === 'agent' && selection.id === agent.id
                         const isStarred = favorites.some((f) => f.kind === 'agent' && f.id === agent.id)
                         const distinctRole = agent.description && agent.description.trim() !== agent.name.trim() ? agent.description.trim() : ''
@@ -447,6 +626,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                             key={agent.id}
                             role="button"
                             tabIndex={0}
+                            title={distinctRole || undefined}
                             data-selected={isSelected || undefined}
                             onClick={() => selectEntity({ kind: 'agent', id: agent.id })}
                             onKeyDown={(e) => {
@@ -466,55 +646,79 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                             </span>
 
                             <div className="min-w-0 flex-1">
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <span className="max-w-[60%] shrink-0 truncate text-my-sm font-medium text-my-primary">{agent.name}</span>
-                                {distinctRole && (
-                                  <span className="min-w-0 flex-1 truncate text-my-xs text-my-tertiary">- {distinctRole}</span>
-                                )}
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate text-my-sm font-medium text-my-primary">{agent.name}</span>
                                 {!agent.enabled && <span className="my-chip shrink-0">已停用</span>}
+                                {presence.activeSession && (
+                                  <Tooltip label={`正在执行 ${presence.activeSession.taskId} · 点击进入对话`}>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        openExecutionSessionConversation(presence.activeSession!, 'home')
+                                      }}
+                                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-my-info-subtle px-2 py-0.5 text-my-2xs tabular-nums text-my-info-text hover:opacity-90"
+                                    >
+                                      <span className="collab-presence-dot" data-state="working" />
+                                      <span>{presence.activeCount}/{meta.concurrency}</span>
+                                    </button>
+                                  </Tooltip>
+                                )}
                               </div>
                               <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-my-2xs text-my-tertiary">
-                                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-                                  {meta.visibility === 'personal' ? <Lock size={11} /> : <Globe size={11} />}
-                                  <span>{meta.visibility === 'personal' ? '私有' : '公开'}</span>
-                                </span>
-                                <span className="shrink-0">·</span>
                                 <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-my-secondary">
                                   <ToolBrandIcon brand={brandId} size={13} />
                                   <span>{runtimeLabel}</span>
                                 </span>
-                                <span className="shrink-0">·</span>
-                                <span className="truncate whitespace-nowrap">{machineName}</span>
-                                {presence.queuedCount > 0 && (
-                                  <span className="shrink-0 rounded-full bg-my-info-subtle px-1.5 py-0.5 tabular-nums text-my-info-text">
-                                    排队 {presence.queuedCount}
-                                  </span>
+                                {boundRepoName && (
+                                  <>
+                                    <span className="shrink-0">·</span>
+                                    <span className="inline-flex min-w-0 items-center gap-1 truncate font-mono" title={boundRepo}>
+                                      <FolderGit2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                                      <span className="truncate">{boundRepoName}</span>
+                                    </span>
+                                  </>
+                                )}
+                                {meta.visibility === 'personal' && (
+                                  <>
+                                    <span className="shrink-0">·</span>
+                                    <Tooltip label="仅自己可见">
+                                      <span className="inline-flex shrink-0 items-center text-my-icon-tertiary">
+                                        <Lock size={11} aria-hidden="true" />
+                                      </span>
+                                    </Tooltip>
+                                  </>
                                 )}
                               </div>
                             </div>
 
-                            {/* 悬停右侧渐变浮层：公共 ActionMenu + 收藏 + 对话 */}
+                            {/* 悬停右侧渐变浮层：纯图标快捷操作，不遮挡身份信息 */}
                             <div
                               className="collab-card-hover-actions"
                               onClick={(e) => e.stopPropagation()}
                               onKeyDown={(e) => e.stopPropagation()}
                             >
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={!agent.enabled || agent.archived}
-                                onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
-                              >
-                                <MessageCircle size={13} />对话
-                              </Button>
-                              <button
-                                type="button"
-                                aria-label={isStarred ? '取消收藏' : '收藏 Agent'}
-                                onClick={() => toggleFavorite('agent', agent.id, agent.spaceId)}
-                                className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
-                              >
-                                <Star size={14} className={isStarred ? 'fill-current text-my-warning-text' : ''} />
-                              </button>
+                              <Tooltip label="发起对话">
+                                <button
+                                  type="button"
+                                  aria-label={`与 ${agent.name} 对话`}
+                                  disabled={!agent.enabled || agent.archived}
+                                  onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
+                                  className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary disabled:opacity-40"
+                                >
+                                  <MessageCircle size={14} />
+                                </button>
+                              </Tooltip>
+                              <Tooltip label={isStarred ? '取消收藏' : '收藏'}>
+                                <button
+                                  type="button"
+                                  aria-label={isStarred ? '取消收藏' : '收藏 Agent'}
+                                  onClick={() => toggleFavorite('agent', agent.id, agent.spaceId)}
+                                  className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
+                                >
+                                  <Star size={14} className={isStarred ? 'fill-current text-my-warning-text' : ''} />
+                                </button>
+                              </Tooltip>
                               <ActionMenu
                                 width={168}
                                 ariaLabel={`${agent.name} 的更多操作`}
@@ -558,6 +762,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
                       {crews.map((crew) => {
                         const isSelected = selection?.kind === 'crew' && selection.id === crew.id
+                        const crewPresence = computeAgentPresenceFromSessions(sessions, crew.id, 'crew', true)
                         const chatAgent = [crew.captain, ...crew.members]
                           .filter((r) => r.kind === 'agent')
                           .map((r) => snapshot.agents.find((a) => a.id === r.id && a.enabled && !a.archived))
@@ -585,15 +790,29 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                               <Users2 size={19} />
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-2">
                                 <span className="truncate text-my-sm font-medium text-my-primary">{crew.name}</span>
                                 <span className="my-chip shrink-0">小队</span>
+                                {crewPresence.activeSession && (
+                                  <Tooltip label={`正在执行 ${crewPresence.activeSession.taskId} · 点击进入对话`}>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        openExecutionSessionConversation(crewPresence.activeSession!, 'home')
+                                      }}
+                                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-my-info-subtle px-2 py-0.5 text-my-2xs tabular-nums text-my-info-text hover:opacity-90"
+                                    >
+                                      <span className="collab-presence-dot" data-state="working" />
+                                      <span>{crewPresence.activeCount}</span>
+                                    </button>
+                                  </Tooltip>
+                                )}
                               </div>
                               <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-my-2xs text-my-tertiary">
-                                <span className="shrink-0 whitespace-nowrap">队长 {crew.captain.name}</span>
+                                <span className="shrink-0 whitespace-nowrap tabular-nums">{crew.members.length + 1} 成员</span>
                                 <span className="shrink-0">·</span>
-                                <span className="shrink-0 whitespace-nowrap tabular-nums">{crew.members.length + 1} 名成员</span>
-                                {crew.description && <span className="truncate whitespace-nowrap">· {crew.description}</span>}
+                                <span className="truncate whitespace-nowrap">队长 {crew.captain.name}</span>
                               </div>
                             </div>
                             <div
@@ -662,8 +881,50 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
               setRuntimeLaunchConfig={setRuntimeLaunchConfig}
               setAgentSlotOverride={setAgentSlotOverride}
               recordAgentInstructionVersion={recordAgentInstructionVersion}
-              stopRun={(runId) => { stopRun(runId) }}
-              rerun={(runId) => { rerun(runId, true) }}
+              stopSession={(sessionId) => { void stopExecution(sessionId) }}
+              rerunSession={(entry) => {
+                if (!taskExecutionApi()) return
+                const task = snapshot.tasks.find((t) => t.id === entry.taskId)
+                const { executorInstructions, executorSkills } = resolveExecutorContext(snapshot, entry.executor)
+                void launchExecution({
+                  workspaceKey: workspaceContext.key,
+                  spaceId: entry.spaceId,
+                  taskId: entry.taskId,
+                  taskCreatedAt: task?.createdAt ?? entry.taskCreatedAt,
+                  taskTitle: task?.title ?? entry.brief.taskTitle,
+                  taskDescription: task?.description,
+                  acceptanceCriteria: task?.acceptanceCriteria ?? entry.brief.acceptanceCriteria,
+                  confirmedNotes: task?.clarifications?.filter((n) => !n.withdrawn).map((n) => n.body) ?? entry.brief.confirmedNotes,
+                  executor: entry.executor,
+                  executorInstructions,
+                  executorSkills,
+                  intent: entry.intent,
+                  isolation: entry.workspace.isolation,
+                  repoRoot: entry.workspace.repoRoot,
+                  baseBranch: entry.workspace.baseBranch,
+                  instanceId: entry.engine.instanceId,
+                  model: entry.engine.model,
+                  ...(entry.engine.modelOptions?.length ? { modelOptions: entry.engine.modelOptions } : {}),
+                  runtimeMode: entry.engine.runtimeMode,
+                  maxConcurrency: entry.maxConcurrency,
+                  externalRef: entry.externalRef,
+                  userNote: entry.brief.userNote
+                }).then((res) => {
+                  if (!res.ok) {
+                    useApp.getState().pushToast({
+                      kind: 'warn',
+                      title: '未能重新执行任务',
+                      body: res.error
+                    })
+                  }
+                }).catch((cause: unknown) => {
+                  useApp.getState().pushToast({
+                    kind: 'warn',
+                    title: '未能重新执行任务',
+                    body: cause instanceof Error ? cause.message : '重新执行时发生异常'
+                  })
+                })
+              }}
             />
           )}
 
@@ -759,8 +1020,8 @@ function AgentInspectorDrawer({
   setRuntimeLaunchConfig,
   setAgentSlotOverride,
   recordAgentInstructionVersion,
-  stopRun,
-  rerun
+  stopSession,
+  rerunSession
 }: {
   agent: CruxAgent
   machineName: string
@@ -780,11 +1041,11 @@ function AgentInspectorDrawer({
   setRuntimeLaunchConfig: ReturnType<typeof useCollaborationPlatform.getState>['setRuntimeLaunchConfig']
   setAgentSlotOverride: ReturnType<typeof useLocalExecutionSlot.getState>['setAgentOverride']
   recordAgentInstructionVersion: ReturnType<typeof useCollaborationPlatform.getState>['recordAgentInstructionVersion']
-  stopRun: (runId: string) => void
-  rerun: (runId: string) => void
+  stopSession: (sessionId: string) => void
+  rerunSession: (session: TaskExecutionSession) => void
 }): JSX.Element | null {
   const { snapshot, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
-  const runs = useTaskRuns((s) => s.runs)
+  const sessions = useTaskExecutions((s) => s.sessions)
   const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
   const meta = useCollaborationPlatform((s) => s.getAgentMeta(agent.id))
   const updateAgentMeta = useCollaborationPlatform((s) => s.updateAgentMeta)
@@ -820,6 +1081,156 @@ function AgentInspectorDrawer({
   const [argDraft, setArgDraft] = useState('')
 
   const [addingRepo, setAddingRepo] = useState(false)
+  const [confirmHistoryDeleteKey, setConfirmHistoryDeleteKey] = useState<string | null>(null)
+  const [deletingHistoryKey, setDeletingHistoryKey] = useState<string | null>(null)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<SessionDeleteConfirmTarget | null>(null)
+  const [deleteConfirmBusy, setDeleteConfirmBusy] = useState(false)
+  const [deleteConfirmError, setDeleteConfirmError] = useState('')
+
+  useEffect(() => {
+    if (!confirmHistoryDeleteKey) return
+    const timer = window.setTimeout(() => setConfirmHistoryDeleteKey(null), 4000)
+    return () => window.clearTimeout(timer)
+  }, [confirmHistoryDeleteKey])
+
+  const refreshGlobalThreads = async (): Promise<void> => {
+    if (typeof api.conversationListAll === 'function') {
+      const res = await api.conversationListAll().catch(() => null)
+      if (res?.ok) useConversationNavigation.getState().setAggregatedThreads(res.items)
+    }
+  }
+
+  const handleRequestHistoryDelete = async (
+    item:
+      | { readonly kind: 'session'; readonly key: string; readonly title: string; readonly session: TaskExecutionSession }
+      | { readonly kind: 'thread'; readonly key: string; readonly title: string; readonly threadEntry: ConversationAggregatedThread },
+  ): Promise<void> => {
+    if (deletingHistoryKey) return
+    setConfirmHistoryDeleteKey(null)
+    setDeletingHistoryKey(item.key)
+    try {
+      if (item.kind === 'session') {
+        const entry = item.session
+        const active = isActiveTaskExecutionStatus(entry.status)
+        const client = taskExecutionApi()
+        const preflightRes = client ? await client.preflightRemove({ sessionId: entry.id }) : null
+        const preflight = preflightRes?.ok
+          ? preflightRes.data
+          : {
+              hasTaskSession: true,
+              sessionId: entry.id,
+              isRunning: active,
+              hasWorktree: entry.workspace.isolation === 'worktree',
+              worktreeDirty: false,
+              dirtyFileCount: 0,
+              dirtyRepos: [],
+              sampleFiles: [],
+              adopted: Boolean(entry.delivery?.adoptedAt),
+            }
+        if (active || preflight.isRunning || preflight.worktreeDirty) {
+          setDeleteConfirmError('')
+          setDeleteConfirmTarget({
+            sessionId: entry.id,
+            threadId: entry.threadId,
+            title: item.title,
+            preflight,
+            localRunning: active,
+          })
+          return
+        }
+        const removed = await useTaskExecutions.getState().remove({ sessionId: entry.id, force: false })
+        if (!removed.ok) {
+          setDeleteConfirmError(removed.code === 'WORKTREE_DIRTY' ? '' : removed.error)
+          setDeleteConfirmTarget({
+            sessionId: entry.id,
+            threadId: entry.threadId,
+            title: item.title,
+            preflight: removed.code === 'WORKTREE_DIRTY' ? { ...preflight, worktreeDirty: true } : preflight,
+            localRunning: active,
+          })
+          return
+        }
+        await refreshGlobalThreads()
+        return
+      }
+
+      const thread = item.threadEntry.thread
+      const applied = await api.conversationApply({
+        cwd: item.threadEntry.cwd,
+        command: {
+          type: 'thread.delete',
+          commandId: crypto.randomUUID(),
+          threadId: thread.id,
+        },
+      })
+      if (!applied.ok) {
+        if (applied.code === 'E_NOT_FOUND') {
+          await refreshGlobalThreads()
+          return
+        }
+        const isRunning = /运行中|停止|排队|审批/.test(applied.error)
+        setDeleteConfirmError(isRunning ? '' : applied.error)
+        setDeleteConfirmTarget({
+          threadId: thread.id,
+          cwd: item.threadEntry.cwd,
+          title: item.title,
+          preflight: {
+            hasTaskSession: false,
+            isRunning,
+            hasWorktree: false,
+            worktreeDirty: false,
+            dirtyFileCount: 0,
+            dirtyRepos: [],
+            sampleFiles: [],
+            adopted: false,
+          },
+          localRunning: isRunning,
+        })
+        return
+      }
+      await refreshGlobalThreads()
+    } finally {
+      setDeletingHistoryKey((current) => (current === item.key ? null : current))
+    }
+  }
+
+  const handleConfirmHistoryDelete = async (): Promise<void> => {
+    if (!deleteConfirmTarget || deleteConfirmBusy) return
+    setDeleteConfirmBusy(true)
+    setDeleteConfirmError('')
+    try {
+      const { sessionId, threadId, cwd } = deleteConfirmTarget
+      if (sessionId) {
+        const res = await useTaskExecutions.getState().remove({ sessionId, force: true })
+        if (!res.ok && res.code !== 'E_NOT_FOUND') {
+          setDeleteConfirmError(res.error)
+          return
+        }
+        setDeleteConfirmTarget(null)
+        await refreshGlobalThreads()
+        return
+      }
+      if (threadId && cwd) {
+        const res = await api.conversationApply({
+          cwd,
+          command: {
+            type: 'thread.delete',
+            commandId: crypto.randomUUID(),
+            threadId,
+            force: true,
+          },
+        })
+        if (!res.ok && res.code !== 'E_NOT_FOUND') {
+          setDeleteConfirmError(res.error)
+          return
+        }
+        setDeleteConfirmTarget(null)
+        await refreshGlobalThreads()
+      }
+    } finally {
+      setDeleteConfirmBusy(false)
+    }
+  }
   const [repoDraft, setRepoDraft] = useState('')
   const [authorOpen, setAuthorOpen] = useState(true)
 
@@ -856,12 +1267,134 @@ function AgentInspectorDrawer({
   const runtimeHealthy = Boolean(matchedRuntime && matchedRuntime.available && !matchedRuntime.setupRequired)
   const launchCfg = runtimeLaunchConfigs[runtimeBrandId] ?? runtimeLaunchConfigs[slot.runtimeKind] ?? { args: [], env: [], manualModels: [], isolationMode: meta.isolationMode }
 
-  const agentRuns = runs.filter((r) => r.executorKind === 'agent' && r.executorId === agent.id)
+  const agentSessions = sessions.filter((s) =>
+    (s.executor.kind === 'defined_agent' && s.executor.agentId === agent.id)
+    || (s.executor.kind === 'crew' && (s.executor.captainAgentId === agent.id || (s.executor.memberAgentIds?.includes(agent.id) ?? false)))
+  )
+  const aggregatedThreads = useConversationNavigation((s) => s.aggregatedThreads)
+  const setAggregatedThreads = useConversationNavigation((s) => s.setAggregatedThreads)
+
+  useEffect(() => {
+    if (aggregatedThreads || !hasIpc || typeof api.conversationListAll !== 'function') return
+    let cancelled = false
+    void api.conversationListAll().then((res) => {
+      if (!cancelled && res.ok) setAggregatedThreads(res.items)
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [aggregatedThreads, setAggregatedThreads])
+
+  const unifiedHistory = useMemo(() => {
+    const spaceById = new Map(snapshot.spaces.map((sp) => [sp.id, sp.name]))
+    const knownAgents: ConversationKnownAgent[] = snapshot.agents.map((item) => ({
+      id: item.id,
+      name: item.name,
+      spaceName: spaceById.get(item.spaceId),
+      avatarId: item.avatarId,
+    }))
+    const coveredThreadIds = new Set(
+      agentSessions.map((s) => s.threadId).filter((id): id is string => Boolean(id)),
+    )
+    type AgentHistoryItem =
+      | {
+          readonly kind: 'session'
+          readonly key: string
+          readonly title: string
+          readonly isActive: boolean
+          readonly updatedAtMs: number
+          readonly originLabel: string
+          readonly session: TaskExecutionSession
+        }
+      | {
+          readonly kind: 'thread'
+          readonly key: string
+          readonly isActive: boolean
+          readonly updatedAtMs: number
+          readonly originLabel: string
+          readonly origin: ReturnType<typeof resolveConversationThreadOrigin>
+          readonly title: string
+          readonly threadEntry: ConversationAggregatedThread
+        }
+
+    const taskTitleById = new Map(snapshot.tasks.map((t) => [t.id, t.title]))
+    const items: AgentHistoryItem[] = agentSessions.map((session) => {
+      const originLabel = session.externalRef
+        ? `${session.externalRef.providerId === 'jira' ? 'Jira' : session.externalRef.providerId.toUpperCase()} · ${session.externalRef.displayKey}`
+        : `任务 · ${session.taskId}`
+      const title = taskTitleById.get(session.taskId) ?? session.brief.taskTitle ?? session.taskId
+      return {
+        kind: 'session',
+        key: `session:${session.id}`,
+        title,
+        isActive: isActiveTaskExecutionStatus(session.status),
+        updatedAtMs: Date.parse(session.updatedAt) || Date.parse(session.createdAt) || 0,
+        originLabel,
+        session,
+      }
+    })
+
+    for (const threadEntry of aggregatedThreads ?? []) {
+      if (coveredThreadIds.has(threadEntry.thread.id)) continue
+      const binding = resolveConversationThreadAgent(threadEntry.thread, knownAgents)
+      if (binding?.id !== agent.id) continue
+      const origin = resolveConversationThreadOrigin(threadEntry.thread)
+      const originLabel = origin?.kind === 'external-work'
+        ? `${origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase()} · ${origin.id}`
+        : origin?.kind === 'space-task'
+          ? `任务 · ${origin.id}`
+          : '私聊'
+      const rawTs = threadEntry.thread.updatedAt ?? threadEntry.thread.createdAt
+      const updatedAtMs = typeof rawTs === 'string'
+        ? Date.parse(rawTs) || 0
+        : rawTs && typeof rawTs === 'object' && 'epochMilliseconds' in rawTs
+          ? rawTs.epochMilliseconds
+          : 0
+      items.push({
+        kind: 'thread',
+        key: `thread:${threadEntry.thread.id}`,
+        isActive: false,
+        updatedAtMs,
+        originLabel,
+        origin,
+        title: displayConversationThreadTitle(threadEntry.thread, binding) || threadEntry.thread.title || 'Agent 对话',
+        threadEntry,
+      })
+    }
+
+    return items.sort((a, b) => (b.isActive ? 1 : 0) - (a.isActive ? 1 : 0) || b.updatedAtMs - a.updatedAtMs)
+  }, [agent.id, agentSessions, aggregatedThreads, snapshot.agents, snapshot.spaces, snapshot.tasks])
   const delegatedTasks = snapshot.tasks.filter((t) => t.executor?.kind === 'agent' && t.executor.id === agent.id)
+  const executedExternalTasks = useMemo(() => {
+    const internalIds = new Set(delegatedTasks.map((t) => t.id))
+    const byKey = new Map<string, {
+      readonly key: string
+      readonly taskId: string
+      readonly title: string
+      readonly providerLabel: string
+      readonly session: TaskExecutionSession
+    }>()
+    for (const session of agentSessions) {
+      if (internalIds.has(session.taskId)) continue
+      const dedupKey = session.externalRef
+        ? `${session.externalRef.providerId}:${session.externalRef.remoteId || session.externalRef.displayKey}`
+        : `task:${session.taskId}`
+      if (byKey.has(dedupKey)) continue
+      byKey.set(dedupKey, {
+        key: dedupKey,
+        taskId: session.externalRef?.displayKey ?? session.taskId,
+        title: session.brief.taskTitle || session.taskId,
+        providerLabel: session.externalRef
+          ? (session.externalRef.providerId === 'jira' ? 'Jira' : session.externalRef.providerId.toUpperCase())
+          : '任务',
+        session,
+      })
+    }
+    return Array.from(byKey.values())
+  }, [agentSessions, delegatedTasks])
+  const totalAgentTasksCount = delegatedTasks.length + executedExternalTasks.length
   const agentAutomations = snapshot.automations.filter((a) => a.target.kind === 'agent' && a.target.id === agent.id)
   const availableSkills = snapshot.skills.filter((sk) => !sk.spaceId || sk.spaceId === agent.spaceId)
   const distinctRole = agent.description && agent.description.trim() !== agent.name.trim() ? agent.description.trim() : ''
-  const presence = computeAgentPresence(agent.id, runs, agent.enabled && !agent.archived && (matchedRuntime ? runtimeHealthy : true))
+  const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived && (matchedRuntime ? runtimeHealthy : true))
   const runtimeLabel = slot.model === 'follow-runtime' ? runtimeName : slot.model
 
   const saveAgentPatch = async (patch: Partial<CruxAgentInput>): Promise<void> => {
@@ -1262,10 +1795,10 @@ function AgentInspectorDrawer({
             设置
           </button>
           <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => onTabChange('history')}>
-            运行历史 <span className="ml-0.5 tabular-nums text-my-tertiary">{agentRuns.length}</span>
+            运行历史 <span className="ml-0.5 tabular-nums text-my-tertiary">{unifiedHistory.length}</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === 'tasks'} onClick={() => onTabChange('tasks')}>
-            任务 <span className="ml-0.5 tabular-nums text-my-tertiary">{delegatedTasks.length}</span>
+            任务 <span className="ml-0.5 tabular-nums text-my-tertiary">{totalAgentTasksCount}</span>
           </button>
         </div>
 
@@ -1732,12 +2265,12 @@ function AgentInspectorDrawer({
                     <ConfigRow label="审批模式默认" icon={<ShieldCheck size={13} />}>
                       <Select
                         className="w-48"
-                        value={meta.approvalMode ?? 'follow_runtime'}
+                        value={meta.approvalMode ?? 'auto'}
                         onChange={(v) => updateAgentMeta(agent.id, { approvalMode: v as AgentApprovalMode })}
                         options={[
-                          { value: 'follow_runtime', label: '跟随 Runtime' },
+                          { value: 'auto', label: '自动执行（免反复确认）' },
                           { value: 'ask', label: '高危改动前询问' },
-                          { value: 'auto', label: '自动执行' }
+                          { value: 'follow_runtime', label: '跟随 Runtime' }
                         ]}
                       />
                     </ConfigRow>
@@ -1862,6 +2395,48 @@ function AgentInspectorDrawer({
                           options={[...WORKDIR_MODE_OPTIONS]}
                         />
                       </ConfigRow>
+                      {slot.workingDirectory === 'repo' && (
+                        <div className="flex items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-2.5 py-2 text-my-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="text-my-2xs text-my-tertiary">绑定本机代码目录</div>
+                            <div
+                              className="truncate font-mono text-my-2xs text-my-primary"
+                              title={slot.localWorkdirPath || undefined}
+                            >
+                              {slot.localWorkdirPath.trim() ? slot.localWorkdirPath.trim() : '尚未绑定（建议绑定具体业务仓库目录）'}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {hasIpc && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  void api.pickProject().then((picked) => {
+                                    const nextPath = picked?.trim()
+                                    if (!nextPath) return
+                                    setAgentSlotOverride(agent.id, { workingDirectory: 'repo', localWorkdirPath: nextPath })
+                                    if (!agent.repositories.some((r) => r.name === nextPath)) {
+                                      void saveAgentPatch({ repositories: [...agent.repositories, { name: nextPath }] })
+                                    }
+                                  })
+                                }}
+                              >
+                                选择目录…
+                              </Button>
+                            )}
+                            {slot.localWorkdirPath.trim() && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setAgentSlotOverride(agent.id, { localWorkdirPath: '' })}
+                              >
+                                清除
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                       <ConfigRow label="目录隔离模式">
                         <Select
                           className="w-48"
@@ -2137,29 +2712,251 @@ function AgentInspectorDrawer({
           )}
 
           {tab === 'history' && (
-            agentRuns.length === 0 ? (
-              <EmptyState title="还没有可展示的运行" description="将任务指派给此 Agent 后，每次执行的日志、耗时与状态都会记录在这里。" />
+            unifiedHistory.length === 0 ? (
+              <EmptyState title="暂无运行记录" description="发起对话或指派任务后，记录会汇集在这里。" />
             ) : (
-              <div className="space-y-2">
-                {agentRuns.map((entry) => {
-                  const task = snapshot.tasks.find((t) => t.id === entry.taskId)
-                  return (
-                    <div key={entry.id} className="rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <button type="button" onClick={() => onOpenTask(entry.taskId)} className="min-w-0 flex-1 truncate text-left font-medium text-my-primary hover:underline">
-                          {entry.taskId} · {task?.title ?? '关联任务'}
-                        </button>
-                        <span className="my-chip">{RUN_STATUS_META[entry.status].label}</span>
+              <div className="flex flex-col divide-y divide-[var(--my-border-subtle)]">
+                {unifiedHistory.map((item) => {
+                  if (item.kind === 'thread') {
+                    const { threadEntry, originLabel, origin, title, updatedAtMs } = item
+                    const relTime = updatedAtMs ? formatRelativeTime(updatedAtMs) : ''
+                    const badgeLabel = origin?.kind === 'external-work'
+                      ? (origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase())
+                      : origin?.kind === 'space-task'
+                        ? '任务'
+                        : '私聊'
+                    return (
+                      <div
+                        key={item.key}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openFocusedConversationInHome({
+                          threadId: threadEntry.thread.id,
+                          cwd: threadEntry.cwd,
+                          source: threadEntry.source,
+                          agentId: agent.id,
+                          title,
+                        })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openFocusedConversationInHome({
+                              threadId: threadEntry.thread.id,
+                              cwd: threadEntry.cwd,
+                              source: threadEntry.source,
+                              agentId: agent.id,
+                              title,
+                            })
+                          }
+                        }}
+                        className="collab-history-row group"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="collab-history-tag">{badgeLabel}</span>
+                          <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">{title}</span>
+                          <div className="collab-history-tail">
+                            <span className="collab-history-rest font-mono text-my-2xs tabular-nums text-my-tertiary">
+                              {relTime || formatDateLabel(new Date(updatedAtMs || Date.now()).toISOString())}
+                            </span>
+                            <div
+                              className={`collab-history-actions ${confirmHistoryDeleteKey === item.key || deletingHistoryKey === item.key ? 'is-visible' : ''}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              {confirmHistoryDeleteKey === item.key ? (
+                                <button
+                                  type="button"
+                                  disabled={deletingHistoryKey === item.key}
+                                  onClick={() => void handleRequestHistoryDelete(item)}
+                                  className="collab-nav-confirm-pill"
+                                >
+                                  {deletingHistoryKey === item.key ? <Loader2 size={11} className="animate-spin" /> : '确认删除'}
+                                </button>
+                              ) : (
+                                <>
+                                  {origin && (origin.kind === 'space-task' || origin.kind === 'external-work') && (
+                                    <Tooltip label={`打开来源 ${originLabel}`}>
+                                      <button
+                                        type="button"
+                                        aria-label="打开来源"
+                                        onClick={() => openWorkOrigin(origin)}
+                                        className="collab-history-icon-btn"
+                                      >
+                                        <ArrowUpRight size={13} />
+                                      </button>
+                                    </Tooltip>
+                                  )}
+                                  <Tooltip label="删除会话">
+                                    <button
+                                      type="button"
+                                      aria-label={`删除 ${title}`}
+                                      disabled={deletingHistoryKey === item.key}
+                                      onClick={() => setConfirmHistoryDeleteKey(item.key)}
+                                      className="collab-history-icon-btn is-danger"
+                                    >
+                                      {deletingHistoryKey === item.key ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                                    </button>
+                                  </Tooltip>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                      <p className="mt-1 line-clamp-2 text-my-2xs text-my-tertiary">{entry.summary || entry.prompt}</p>
-                      <div className="mt-2 flex items-center justify-between text-my-2xs text-my-tertiary">
-                        <span>{formatDateLabel(entry.createdAt)}</span>
-                        <div className="flex gap-1.5">
-                          {['queued', 'dispatched', 'running', 'waiting_local_directory'].includes(entry.status) ? (
-                            <Button size="sm" variant="ghost" onClick={() => stopRun(entry.id)}>停止</Button>
-                          ) : (
-                            <Button size="sm" variant="ghost" onClick={() => rerun(entry.id)}>重跑</Button>
+                    )
+                  }
+
+                  const entry = item.session
+                  const task = snapshot.tasks.find((t) => t.id === entry.taskId)
+                  const rawSummary = entry.error
+                    || entry.messages.filter((m) => m.role === 'assistant').at(-1)?.text
+                    || entry.brief.userNote
+                    || ''
+                  const cleanPreview = stripMarkdownForPreview(rawSummary)
+                  const canRerun = Boolean(taskExecutionApi())
+                  const active = isActiveTaskExecutionStatus(entry.status)
+                  const statusMeta = TASK_EXECUTION_STATUS_META[entry.status]
+                  const badgeLabel = entry.externalRef
+                    ? (entry.externalRef.providerId === 'jira' ? 'Jira' : entry.externalRef.providerId.toUpperCase())
+                    : '任务'
+                  const titleText = task?.title ?? entry.brief.taskTitle ?? entry.taskId
+                  const relTime = formatRelativeTime(Date.parse(entry.updatedAt) || Date.parse(entry.createdAt) || 0)
+                  const statusIcon = active ? (
+                    <span
+                      className="collab-history-live-pill"
+                      data-tone={entry.status === 'awaiting_approval' ? 'warning' : 'info'}
+                    >
+                      <Loader2 size={11} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                      <span>{statusMeta.label}</span>
+                    </span>
+                  ) : entry.status === 'completed' || entry.status === 'awaiting_review' ? (
+                    <CheckCircle2 size={13} className="shrink-0 text-my-success-text" aria-hidden="true" />
+                  ) : entry.status === 'failed' ? (
+                    <AlertCircle size={13} className="shrink-0 text-my-danger-text" aria-hidden="true" />
+                  ) : (
+                    <span className="collab-presence-dot" data-state="idle" />
+                  )
+                  const isConfirmingDel = confirmHistoryDeleteKey === item.key
+                  const isDeletingItem = deletingHistoryKey === item.key
+
+                  return (
+                    <div
+                      key={item.key}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openExecutionSessionConversation(entry, 'home')}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          openExecutionSessionConversation(entry, 'home')
+                        }
+                      }}
+                      className={`collab-history-row group ${active ? 'is-running' : ''}`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="collab-history-tag" title={item.originLabel}>{badgeLabel}</span>
+                        <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary" title={`${entry.taskId} · ${titleText}`}>
+                          {titleText}
+                        </span>
+                        {active ? (
+                          <span className="inline-flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                            {statusIcon}
+                            <button
+                              type="button"
+                              aria-label="停止执行"
+                              title="停止执行"
+                              onClick={() => stopSession(entry.id)}
+                              className="collab-history-stop-btn"
+                            >
+                              <Square size={9} className="fill-current" aria-hidden="true" />
+                              <span>停止</span>
+                            </button>
+                          </span>
+                        ) : (
+                          <Tooltip label={statusMeta.label}>
+                            <span className="inline-flex shrink-0 items-center">{statusIcon}</span>
+                          </Tooltip>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-my-2xs text-my-tertiary">
+                          {cleanPreview || `${entry.taskId} · ${statusMeta.label}`}
+                        </span>
+                        <div className="collab-history-tail">
+                          {!isConfirmingDel && !isDeletingItem && (
+                            <span className="collab-history-rest font-mono text-my-2xs tabular-nums text-my-tertiary">
+                              {relTime || formatDateLabel(entry.createdAt)}
+                            </span>
                           )}
+                          <div
+                            className={`collab-history-actions ${isConfirmingDel || isDeletingItem ? 'is-visible' : ''}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
+                          >
+                            {isConfirmingDel ? (
+                              <button
+                                type="button"
+                                disabled={isDeletingItem}
+                                onClick={() => void handleRequestHistoryDelete(item)}
+                                className="collab-nav-confirm-pill"
+                              >
+                                {isDeletingItem ? <Loader2 size={11} className="animate-spin" /> : '确认删除'}
+                              </button>
+                            ) : (
+                              <>
+                                <Tooltip label={`查看原工单 ${entry.externalRef?.displayKey ?? entry.taskId}`}>
+                                  <button
+                                    type="button"
+                                    aria-label="查看原工单"
+                                    onClick={() => {
+                                      if (entry.externalRef) {
+                                        openWorkOrigin(
+                                          {
+                                            kind: 'external-work',
+                                            id: entry.externalRef.displayKey,
+                                            providerId: entry.externalRef.providerId,
+                                            title: entry.brief.taskTitle,
+                                            scope: `${entry.externalRef.connectionId}:${entry.externalRef.remoteId}`,
+                                          },
+                                          entry,
+                                        )
+                                      } else {
+                                        onOpenTask(entry.taskId)
+                                      }
+                                    }}
+                                    className="collab-history-icon-btn"
+                                  >
+                                    <ArrowUpRight size={13} />
+                                  </button>
+                                </Tooltip>
+                                {!active && (
+                                  <Tooltip label="重新执行">
+                                    <button
+                                      type="button"
+                                      aria-label="重新执行"
+                                      disabled={!canRerun}
+                                      onClick={() => rerunSession(entry)}
+                                      className="collab-history-icon-btn"
+                                    >
+                                      <RotateCcw size={12} />
+                                    </button>
+                                  </Tooltip>
+                                )}
+                                <Tooltip label={active ? '停止并删除' : '删除记录'}>
+                                  <button
+                                    type="button"
+                                    aria-label={active ? '停止并删除' : '删除记录'}
+                                    disabled={isDeletingItem}
+                                    onClick={() => setConfirmHistoryDeleteKey(item.key)}
+                                    className="collab-history-icon-btn is-danger"
+                                  >
+                                    {isDeletingItem ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                                  </button>
+                                </Tooltip>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2170,22 +2967,56 @@ function AgentInspectorDrawer({
           )}
 
           {tab === 'tasks' && (
-            delegatedTasks.length === 0 ? (
-              <EmptyState title="暂无指派的任务" description="点击上方「+ 创建或指派任务」，把第一个工作交给该 Agent。" />
+            totalAgentTasksCount === 0 ? (
+              <EmptyState title="暂无关联任务" description="指派任务或从工单发起执行后，会汇总在这里。" />
             ) : (
-              <div className="space-y-1.5">
+              <div className="flex flex-col divide-y divide-[var(--my-border-subtle)]">
                 {delegatedTasks.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => onOpenTask(t.id)}
-                    className="flex w-full items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-panel px-3 py-2.5 text-left hover:border-my-line-strong"
+                    className="collab-history-row flex w-full items-center justify-between gap-2 text-left"
                   >
                     <span className="min-w-0 flex-1">
-                      <span className="block font-mono text-my-2xs text-my-tertiary">{t.id}</span>
                       <span className="block truncate text-my-xs font-medium text-my-primary">{t.title}</span>
+                      <span className="mt-0.5 block font-mono text-my-2xs text-my-tertiary">{t.id}</span>
                     </span>
                     <StatusBadge status={statusOf(snapshot, t.statusId)} />
+                  </button>
+                ))}
+                {executedExternalTasks.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      if (item.session.externalRef) {
+                        openWorkOrigin(
+                          {
+                            kind: 'external-work',
+                            id: item.session.externalRef.displayKey,
+                            providerId: item.session.externalRef.providerId,
+                            title: item.title,
+                            scope: `${item.session.externalRef.connectionId}:${item.session.externalRef.remoteId}`,
+                          },
+                          item.session,
+                        )
+                      } else {
+                        openExecutionSessionConversation(item.session, 'home')
+                      }
+                    }}
+                    className="collab-history-row flex w-full items-center justify-between gap-2 text-left"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="collab-history-tag">{item.providerLabel}</span>
+                        <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">{item.title}</span>
+                      </span>
+                      <span className="mt-0.5 block font-mono text-my-2xs text-my-tertiary">{item.taskId}</span>
+                    </span>
+                    <span className="shrink-0 text-my-2xs text-my-tertiary">
+                      {TASK_EXECUTION_STATUS_META[item.session.status].label}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -2193,6 +3024,16 @@ function AgentInspectorDrawer({
           )}
         </div>
       </div>
+      <SessionDeleteConfirmModal
+        target={deleteConfirmTarget}
+        busy={deleteConfirmBusy}
+        error={deleteConfirmError}
+        onClose={() => {
+          setDeleteConfirmTarget(null)
+          setDeleteConfirmError('')
+        }}
+        onConfirm={() => void handleConfirmHistoryDelete()}
+      />
     </div>
   )
 }
@@ -2307,7 +3148,7 @@ function CrewInspectorDrawer({
   onSaveQuickReplies: (replies: Array<{ id: string; label: string; prompt: string }>) => void
 }): JSX.Element | null {
   const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
-  const runs = useTaskRuns((s) => s.runs)
+  const sessions = useTaskExecutions((s) => s.sessions)
   const [tab, setTab] = useState<'overview' | 'tasks'>('overview')
   const [replyLabel, setReplyLabel] = useState('')
   const [replyPrompt, setReplyPrompt] = useState('')
@@ -2378,7 +3219,7 @@ function CrewInspectorDrawer({
                 const isCap = ref.kind === crew.captain.kind && ref.id === crew.captain.id
                 if (ref.kind === 'agent') {
                   const ag = snapshot.agents.find((a) => a.id === ref.id)
-                  const presence = ag ? computeAgentPresence(ag.id, runs, ag.enabled && !ag.archived) : null
+                  const presence = ag ? computeAgentPresenceFromSessions(sessions, ag.id, 'agent', ag.enabled && !ag.archived) : null
                   return (
                     <button key={`a:${ref.id}`} type="button" onClick={() => ag && onSelectAgent(ag.id)} className="flex w-full items-center justify-between rounded-my-base bg-my-layer-1 px-2.5 py-2 text-left text-my-xs hover:bg-my-layer-2">
                       <span className="inline-flex items-center gap-2 font-medium text-my-primary">

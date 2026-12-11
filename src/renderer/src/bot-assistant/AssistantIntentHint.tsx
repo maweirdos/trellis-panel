@@ -29,7 +29,7 @@ export function AssistantIntentHint({
   return (
     <div
       role="region"
-      aria-label="小助手快捷动作"
+      aria-label="CruxBot 快捷动作"
       className="my-conversation-column mb-1.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-1.5 text-my-xs text-my-secondary">

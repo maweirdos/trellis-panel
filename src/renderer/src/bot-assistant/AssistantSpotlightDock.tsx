@@ -3,6 +3,7 @@ import { AlertCircle, Check, ChevronRight, GitBranch, Maximize2, Minus, Trash2 }
 import type { BotNeedsYouItem, BotPreflightAdoptResult, BotPreflightView } from '../../../shared/bot-domain'
 import { Button, SummaryDisclosure } from '../my/ui'
 import { isPreflightReviewable } from './usePersonalAssistant'
+import './assistant.css'
 
 interface AssistantSpotlightDockProps {
   readonly preflights: readonly BotPreflightView[]

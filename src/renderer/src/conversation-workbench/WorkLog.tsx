@@ -1,14 +1,17 @@
 import { useId, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
 import {
   Brain,
+  Check,
   ChevronRight,
   CircleAlert,
   CircleMinus,
+  Copy,
   FileText,
   Globe,
   Layers,
   LoaderCircle,
   Pencil,
+  Search,
   Terminal,
   Wrench,
 } from 'lucide-react'
@@ -28,32 +31,188 @@ type LineProps = Omit<ComponentProps<'div'>, 'className' | 'style' | 'children'>
 
 export type ToolCategory = 'artifact' | 'command' | 'search' | 'file' | 'edit' | 'tool'
 
+const SHELL_DETAIL_PREFIX = /^(?:["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?(?:pwsh|powershell)(?:\.exe)?["']?(?:\s+-(?:nologo|noprofile|noninteractive|sta|mta|executionpolicy\s+\S+))*\s+-(?:c|command)\s+|["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?cmd(?:\.exe)?["']?(?:\s+\/[a-z])*\s+\/c\s+|["']?(?:\/usr\/bin\/env\s+)?(?:\/[^\s"']*\/)?(?:bash|sh|zsh)["']?\s+-[a-z]*c\s+)/i
+
+function stripShellWrapper(raw?: string): string | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  if (!SHELL_DETAIL_PREFIX.test(trimmed)) return trimmed
+  const stripped = trimmed.replace(SHELL_DETAIL_PREFIX, '').trim()
+  if (stripped.length >= 2) {
+    const first = stripped[0]
+    const last = stripped[stripped.length - 1]
+    if ((first === '"' || first === "'") && last === first) {
+      return stripped.slice(1, -1).replace(/\\"/g, '"').trim() || trimmed
+    }
+  }
+  if ((stripped.startsWith('"') || stripped.startsWith("'")) && !stripped.slice(1).includes(stripped[0])) {
+    return stripped.slice(1).trim() || trimmed
+  }
+  return stripped || trimmed
+}
+
+function tokenizeSimpleShell(command: string): string[] {
+  const tokens: string[] = []
+  let current = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!
+    if (quote) {
+      if (ch === quote) quote = null
+      else current += ch
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current)
+        current = ''
+      }
+      continue
+    }
+    current += ch
+  }
+  if (current) tokens.push(current)
+  return tokens
+}
+
+interface PresentedWorkEntry {
+  readonly category: ToolCategory
+  readonly label: string
+  readonly chip?: string
+  readonly rawCommand?: string
+  readonly isMono: boolean
+  readonly isSearchNoMatch: boolean
+  readonly effectiveState: ConversationTimelineWorkEntry['state']
+}
+
+function extractSearchSummary(command: string): { pattern?: string; scope?: string } {
+  const tokens = tokenizeSimpleShell(command)
+  if (tokens.length === 0) return {}
+  const positional: string[] = []
+  let skipNext = false
+  const flagsWithArg = new Set(['-g', '--glob', '-t', '--type', '-A', '-B', '-C', '-m', '--max-count', '-e', '-f', '-Pattern', '-Path'])
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i]!
+    if (tok === '|' || tok === '&&' || tok === ';') break
+    if (skipNext) {
+      skipNext = false
+      continue
+    }
+    if (tok === '-e' || tok === '-Pattern') {
+      const next = tokens[i + 1]
+      if (next) {
+        positional.unshift(next)
+        i += 1
+      }
+      continue
+    }
+    if (flagsWithArg.has(tok)) {
+      skipNext = true
+      continue
+    }
+    if (tok.startsWith('-')) continue
+    positional.push(tok)
+  }
+  const pattern = positional[0]
+  const rawScope = positional[1]
+  const scope = rawScope
+    ? rawScope.replace(/^[./\\]+/, '').split(/[\\/]/).filter(Boolean).slice(-2).join('/')
+    : undefined
+  return { pattern, scope }
+}
+
+function extractFileSummary(command: string): string | undefined {
+  const tokens = tokenizeSimpleShell(command)
+  for (let i = 1; i < tokens.length; i += 1) {
+    const tok = tokens[i]!
+    if (tok === '|' || tok === '&&' || tok === ';') break
+    if (tok.startsWith('-')) continue
+    if (/^\d+(?:,\d+p)?$/.test(tok)) continue
+    return tok.replace(/^[./\\]+/, '').split(/[\\/]/).filter(Boolean).slice(-3).join('/')
+  }
+  return undefined
+}
+
+export function presentWorkEntry(entry: ConversationTimelineWorkEntry): PresentedWorkEntry {
+  const baseCat = classifyWorkEntry(entry)
+  const cleanDetail = baseCat === 'command' ? stripShellWrapper(entry.detail) : entry.detail?.trim()
+  if (baseCat === 'command' && cleanDetail) {
+    const firstToken = cleanDetail.split(/\s+/)[0]?.toLowerCase() ?? ''
+    if (/^(?:rg|ripgrep|grep|egrep|fgrep|git-grep|select-string)$/.test(firstToken)) {
+      const { pattern, scope } = extractSearchSummary(cleanDetail)
+      const isNoMatch = entry.exitCode === 1 && !entry.output?.trim()
+      const chip = pattern
+        ? (scope ? `${pattern} · ${scope}` : pattern)
+        : cleanDetail
+      return {
+        category: 'search',
+        label: '搜索代码',
+        chip,
+        rawCommand: cleanDetail,
+        isMono: true,
+        isSearchNoMatch: isNoMatch,
+        effectiveState: isNoMatch && entry.state === 'failed' ? 'done' : entry.state,
+      }
+    }
+    if (/^(?:cat|get-content|head|tail|sed|nl|bat)$/.test(firstToken) && !/[>|]/.test(cleanDetail)) {
+      const targetFile = extractFileSummary(cleanDetail)
+      return {
+        category: 'file',
+        label: '读取文件',
+        chip: targetFile ?? cleanDetail,
+        rawCommand: cleanDetail,
+        isMono: true,
+        isSearchNoMatch: false,
+        effectiveState: entry.state,
+      }
+    }
+  }
+  return {
+    category: baseCat,
+    label: entry.text,
+    chip: cleanDetail,
+    rawCommand: baseCat === 'command' ? cleanDetail : undefined,
+    isMono: Boolean(cleanDetail && (entry.mono || baseCat === 'command')),
+    isSearchNoMatch: false,
+    effectiveState: entry.state,
+  }
+}
+
 export function classifyWorkEntry(entry: Pick<ConversationTimelineWorkEntry, 'toolName' | 'text'>): ToolCategory {
   const source = `${entry.toolName ?? ''} ${entry.text}`.toLowerCase()
   if (/\bartifact\b|artifactdata|artifactcomments|产物/.test(source)) return 'artifact'
   if (/运行命令|\b(?:exec|shell|bash|command|terminal|pwsh|powershell|run_command)\b/.test(source)) return 'command'
-  if (/web_search|搜索网页|\b(?:search|grep|find|web|fetch)\b/.test(source)) return 'search'
+  if (/web_search|搜索网页|搜索代码|搜索文件|\b(?:search|grep|find|web|fetch)\b/.test(source)) return 'search'
   if (/修改文件|写入|\b(?:write|edit|patch|diff)\b/.test(source)) return 'edit'
   if (/查看图片|读取|\b(?:read|file|image)\b/.test(source)) return 'file'
   return 'tool'
 }
 
 function categoryIcon(category: ToolCategory): JSX.Element {
-  if (category === 'artifact') return <Layers size={14} aria-hidden="true" />
-  if (category === 'command') return <Terminal size={14} aria-hidden="true" />
-  if (category === 'search') return <Globe size={14} aria-hidden="true" />
-  if (category === 'edit') return <Pencil size={14} aria-hidden="true" />
-  if (category === 'file') return <FileText size={14} aria-hidden="true" />
-  return <Wrench size={14} aria-hidden="true" />
+  if (category === 'artifact') return <Layers size={13} aria-hidden="true" />
+  if (category === 'command') return <Terminal size={13} aria-hidden="true" />
+  if (category === 'search') return <Search size={13} aria-hidden="true" />
+  if (category === 'edit') return <Pencil size={13} aria-hidden="true" />
+  if (category === 'file') return <FileText size={13} aria-hidden="true" />
+  return <Wrench size={13} aria-hidden="true" />
 }
 
-export function workEntryIcon(entry: ConversationTimelineWorkEntry): JSX.Element {
-  if (entry.state === 'running') {
+export function workEntryIcon(
+  entry: ConversationTimelineWorkEntry,
+  override?: { readonly category?: ToolCategory; readonly state?: ConversationTimelineWorkEntry['state'] },
+): JSX.Element {
+  const effectiveState = override?.state ?? entry.state
+  if (effectiveState === 'running') {
     return <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
   }
-  if (entry.state === 'failed') return <CircleAlert size={13} aria-hidden="true" />
-  if (entry.state === 'cancelled') return <CircleMinus size={13} aria-hidden="true" />
-  return categoryIcon(classifyWorkEntry(entry))
+  if (effectiveState === 'failed') return <CircleAlert size={13} aria-hidden="true" />
+  if (effectiveState === 'cancelled') return <CircleMinus size={13} aria-hidden="true" />
+  if (entry.toolName === 'web_search') return <Globe size={13} aria-hidden="true" />
+  return categoryIcon(override?.category ?? classifyWorkEntry(entry))
 }
 
 const CATEGORY_PRIORITY: Record<ToolCategory, number> = {
@@ -96,9 +255,9 @@ export function summarizeWorkEntries(entries: readonly ConversationTimelineWorkE
   const counts = new Map<ToolCategory, number>()
   let hasFailure = false
   for (const entry of entries) {
-    if (entry.state === 'failed') hasFailure = true
-    const cat = classifyWorkEntry(entry)
-    counts.set(cat, (counts.get(cat) ?? 0) + 1)
+    const presented = presentWorkEntry(entry)
+    if (presented.effectiveState === 'failed') hasFailure = true
+    counts.set(presented.category, (counts.get(presented.category) ?? 0) + 1)
   }
   const ordered = [...counts.entries()].sort(
     ([catA], [catB]) => CATEGORY_PRIORITY[catA] - CATEGORY_PRIORITY[catB],
@@ -138,10 +297,6 @@ interface CompactWorkItem {
   readonly count: number
 }
 
-/**
- * Consecutive bare work entries (legacy logs without command/arg detail) with the exact same
- * label and state collapse into one tidy row (`运行命令 [4 次]`) instead of repeating 10 identical lines.
- */
 function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[]): readonly CompactWorkItem[] {
   const result: CompactWorkItem[] = []
   for (const entry of entries) {
@@ -198,81 +353,152 @@ export function WorkLogRow({ icon, label, chip, chipMono, meta, wrapLabel = fals
   )
 }
 
-const SHELL_DETAIL_PREFIX = /^(?:["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?(?:pwsh|powershell)(?:\.exe)?["']?(?:\s+-(?:nologo|noprofile|noninteractive|sta|mta|executionpolicy\s+\S+))*\s+-(?:c|command)\s+|["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?cmd(?:\.exe)?["']?(?:\s+\/[a-z])*\s+\/c\s+|["']?(?:\/usr\/bin\/env\s+)?(?:\/[^\s"']*\/)?(?:bash|sh|zsh)["']?\s+-[a-z]*c\s+)/i
+const RG_OUTPUT_LINE = /^([^\r\n:]{2,260}):(\d+):(.*)$/
 
-function sanitizeWorkDetail(entry: ConversationTimelineWorkEntry): string | undefined {
-  const raw = entry.detail?.trim()
-  if (!raw) return undefined
-  if (classifyWorkEntry(entry) !== 'command') return raw
-  if (!SHELL_DETAIL_PREFIX.test(raw)) return raw
-  const stripped = raw.replace(SHELL_DETAIL_PREFIX, '').trim()
-  if (stripped.length >= 2) {
-    const first = stripped[0]
-    const last = stripped[stripped.length - 1]
-    if ((first === '"' || first === "'") && last === first) {
-      return stripped.slice(1, -1).replace(/\\"/g, '"').trim() || raw
+function renderFormattedOutput(output: string, isSearchOutput: boolean): ReactNode {
+  if (!isSearchOutput) return output
+  const lines = output.split(/\r?\n/)
+  const hasMatches = lines.slice(0, 6).some((line) => RG_OUTPUT_LINE.test(line))
+  if (!hasMatches) return output
+  return lines.map((line, idx) => {
+    const match = RG_OUTPUT_LINE.exec(line)
+    if (!match) {
+      return (
+        <span key={idx} className="conversation-work-term-line">
+          {line}
+          {'\n'}
+        </span>
+      )
     }
-  }
-  if ((stripped.startsWith('"') || stripped.startsWith("'")) && !stripped.slice(1).includes(stripped[0])) {
-    return stripped.slice(1).trim() || raw
-  }
-  return stripped || raw
+    const [, filePath, lineNo, code] = match
+    return (
+      <span key={idx} className="conversation-work-term-line">
+        <span className="conversation-work-term-file">{filePath}</span>
+        <span className="conversation-work-term-lineno">:{lineNo}</span>
+        <span className="conversation-work-term-code">{code}</span>
+        {'\n'}
+      </span>
+    )
+  })
 }
 
 function WorkCommandTaskRow({
-  id,
   entry,
-  cleanDetail,
+  presented,
   chipText,
-  isMono,
 }: {
-  readonly id: string
   readonly entry: ConversationTimelineWorkEntry
-  readonly cleanDetail?: string
+  readonly presented: PresentedWorkEntry
   readonly chipText?: string
-  readonly isMono: boolean
 }): JSX.Element {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const [copied, setCopied] = useState(false)
   const outputId = useId()
-  const hasOutput = Boolean(entry.output?.trim())
-  const open = manualOpen ?? (entry.state === 'running')
-  const metaText = entry.exitCode !== undefined && entry.exitCode !== 0
-    ? `退出码 ${entry.exitCode}`
-    : entry.state === 'failed'
-      ? '未通过'
-      : entry.state === 'cancelled'
-        ? '已取消'
-        : undefined
+  const trimmedOutput = entry.output?.trimEnd() ?? ''
+  const hasOutput = trimmedOutput.length > 0
+  const open = manualOpen ?? (presented.effectiveState === 'running' && hasOutput)
+  const lineCount = hasOutput ? trimmedOutput.split(/\r?\n/).length : 0
+
+  const badgeTone: 'neutral' | 'danger' | 'muted' = presented.isSearchNoMatch
+    ? 'muted'
+    : (entry.exitCode !== undefined && entry.exitCode !== 0) || presented.effectiveState === 'failed'
+      ? 'danger'
+      : 'neutral'
+
+  const statusBadge = presented.isSearchNoMatch
+    ? '无匹配'
+    : entry.exitCode !== undefined && entry.exitCode !== 0
+      ? `退出码 ${entry.exitCode}`
+      : presented.effectiveState === 'failed'
+        ? '未通过'
+        : presented.effectiveState === 'cancelled'
+          ? '已取消'
+          : hasOutput
+            ? `${lineCount} 行`
+            : undefined
+
+  const canExpand = hasOutput || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
+
+  const handleCopy = (event: React.MouseEvent): void => {
+    event.stopPropagation()
+    const payload = trimmedOutput || presented.rawCommand || ''
+    if (!payload) return
+    void navigator.clipboard?.writeText(payload).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    }).catch(() => undefined)
+  }
+
   return (
-    <div className="conversation-work-task-item">
-      <WorkLogRow
-        key={id}
-        data-state={entry.state}
-        role="group"
-        aria-label={`${entry.text}${cleanDetail ? ` ${cleanDetail}` : ''}，${STATE_LABELS[entry.state]}`}
-        label={entry.text}
-        chip={chipText}
-        chipMono={isMono}
-        meta={metaText}
-        icon={workEntryIcon(entry)}
-      />
-      {hasOutput && (
-        <>
-          <button
-            type="button"
-            className="conversation-work-output-toggle"
-            aria-expanded={open}
-            aria-controls={outputId}
-            onClick={() => setManualOpen(!open)}
+    <div
+      className="conversation-work-cmd-card"
+      data-state={presented.effectiveState}
+      data-open={open ? 'true' : undefined}
+    >
+      <button
+        type="button"
+        className="conversation-work-cmd-trigger"
+        aria-expanded={canExpand ? open : undefined}
+        aria-controls={canExpand ? outputId : undefined}
+        disabled={!canExpand}
+        onClick={() => {
+          if (canExpand) setManualOpen(!open)
+        }}
+      >
+        <span className="conversation-work-icon" data-state={presented.effectiveState}>
+          <span>{workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}</span>
+        </span>
+        <span className="conversation-work-text">{presented.label}</span>
+        {chipText && (
+          <span
+            className={clsx('conversation-work-arg-chip', presented.isMono && 'conversation-work-arg-chip-mono')}
+            title={presented.rawCommand ?? chipText}
           >
-            <span>{open ? '收起输出' : '查看输出'}</span>
-          </button>
-          {open && (
-            <pre id={outputId} className="conversation-work-command-output my-scrollbar">
-              {entry.output}
+            {chipText}
+          </span>
+        )}
+        <span className="conversation-work-cmd-right">
+          {statusBadge && (
+            <span className="conversation-work-cmd-badge" data-tone={badgeTone}>
+              {statusBadge}
+            </span>
+          )}
+          {canExpand && (
+            <ChevronRight
+              size={12}
+              className="conversation-work-cmd-chevron"
+              data-open={open ? 'true' : undefined}
+              aria-hidden="true"
+            />
+          )}
+        </span>
+      </button>
+
+      {canExpand && open && (
+        <div id={outputId} className="conversation-work-terminal">
+          {presented.rawCommand && (
+            <div className="conversation-work-terminal-bar">
+              <code className="conversation-work-terminal-cmd" title={presented.rawCommand}>
+                $ {presented.rawCommand}
+              </code>
+              <button
+                type="button"
+                className="conversation-work-terminal-copy"
+                aria-label="复制输出"
+                title={copied ? '已复制' : '复制输出'}
+                onClick={handleCopy}
+              >
+                {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                <span>{copied ? '已复制' : '复制'}</span>
+              </button>
+            </div>
+          )}
+          {hasOutput && (
+            <pre className="conversation-work-terminal-body my-scrollbar">
+              {renderFormattedOutput(trimmedOutput, presented.category === 'search')}
             </pre>
           )}
-        </>
+        </div>
       )}
     </div>
   )
@@ -283,32 +509,36 @@ export function WorkTaskList({ entries }: { readonly entries: readonly Conversat
   return (
     <div className="conversation-work-task-list">
       {compacted.map(({ id, entry, count }) => {
-        const cleanDetail = sanitizeWorkDetail(entry)
-        const chipText = cleanDetail ?? (count > 1 ? `${count} 次` : undefined)
-        const isMono = Boolean(cleanDetail && (entry.mono || classifyWorkEntry(entry) === 'command'))
-        if (entry.output || (entry.exitCode !== undefined && entry.exitCode !== 0)) {
+        const presented = presentWorkEntry(entry)
+        const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
+        const hasExpandableCommand =
+          Boolean(entry.output?.trim())
+          || (entry.exitCode !== undefined && entry.exitCode !== 0)
+          || presented.category === 'command'
+          || presented.isSearchNoMatch
+          || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
+
+        if (hasExpandableCommand) {
           return (
             <WorkCommandTaskRow
               key={id}
-              id={id}
               entry={entry}
-              cleanDetail={cleanDetail}
+              presented={presented}
               chipText={chipText}
-              isMono={isMono}
             />
           )
         }
         return (
           <WorkLogRow
             key={id}
-            data-state={entry.state}
+            data-state={presented.effectiveState}
             role="group"
-            aria-label={`${entry.text}${cleanDetail ? ` ${cleanDetail}` : ''}，${STATE_LABELS[entry.state]}`}
-            label={entry.text}
+            aria-label={`${presented.label}${chipText ? ` ${chipText}` : ''}，${STATE_LABELS[presented.effectiveState]}`}
+            label={presented.label}
             chip={chipText}
-            chipMono={isMono}
-            meta={entry.state === 'failed' ? '未通过' : entry.state === 'cancelled' ? '已取消' : undefined}
-            icon={workEntryIcon(entry)}
+            chipMono={presented.isMono}
+            meta={presented.effectiveState === 'failed' ? '未通过' : presented.effectiveState === 'cancelled' ? '已取消' : undefined}
+            icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
           />
         )
       })}
@@ -373,11 +603,11 @@ export function WorkLogGroup({
 }): JSX.Element {
   const panelId = useId()
   const runningEntry = [...entries].reverse().find((entry) => entry.state === 'running')
+  const runningPresented = runningEntry ? presentWorkEntry(runningEntry) : undefined
   const isRunning = Boolean(runningEntry)
-  const runningDetail = runningEntry ? sanitizeWorkDetail(runningEntry) : undefined
   const { summary, category, hasFailure } = summarizeWorkEntries(entries)
   const heading = isRunning
-    ? `正在${runningEntry?.text ?? '执行工具'}`
+    ? `正在${runningPresented?.label ?? '执行工具'}`
     : summary
 
   return (
@@ -407,13 +637,13 @@ export function WorkLogGroup({
         <span className={isRunning ? 'conversation-live-label' : 'conversation-work-summary-text'}>
           {heading}
         </span>
-        {isRunning && runningDetail && (
-          <span className={clsx('conversation-work-arg-chip', runningEntry?.mono && 'conversation-work-arg-chip-mono')}>
-            {runningDetail}
+        {isRunning && runningPresented?.chip && (
+          <span className={clsx('conversation-work-arg-chip', runningPresented.isMono && 'conversation-work-arg-chip-mono')}>
+            {runningPresented.chip}
           </span>
         )}
-        {isRunning && entries.length > 1 && (
-          <span className="conversation-work-trigger-meta">{entries.length} 步</span>
+        {entries.length > 1 && (
+          <span className="conversation-work-trigger-meta tabular-nums">{entries.length} 步</span>
         )}
         <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />
       </button>

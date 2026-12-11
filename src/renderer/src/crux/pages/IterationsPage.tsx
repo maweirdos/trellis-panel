@@ -1,8 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { ArrowDownToLine, CheckCheck, ChevronRight, GitBranch, Loader2, Pencil, Play, Plus } from 'lucide-react'
+import { ArrowDownToLine, CheckCheck, ChevronRight, Download, GitBranch, Loader2, Pencil, Play, Plus } from 'lucide-react'
 import type { CruxIteration, CruxRecordVersionDeliveryInput, CruxSnapshot, CruxTask } from '@shared/crux'
 import { api } from '../../api'
 import { confirmDialog } from '../../components/Dialogs'
+import { JiraVersionPullModal } from '../../external-work/JiraVersionPullModal'
+import { useExternalWorkSources } from '../../external-work/useExternalWorkSources'
 import { Button, Checkbox, EmptyState, Modal, SearchInput, Tabs, Tooltip, TriProgressBar } from '../../my/ui'
 import { FlowIcon } from '../icons'
 import { useCrux, statusOf, isTriagePending } from '../store'
@@ -49,7 +51,10 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
   const [deliveryTarget, setDeliveryTarget] = useState<string | null>(null)
   const [moveTarget, setMoveTarget] = useState<string | null>(null)
   const [newTaskIteration, setNewTaskIteration] = useState<string | null>(null)
+  const [jiraPullOpen, setJiraPullOpen] = useState(false)
   const [closeError, setCloseError] = useState<string | null>(null)
+  const { sources: externalSources } = useExternalWorkSources()
+  const hasJiraSource = externalSources.some((src) => src.scope.providerId === 'jira')
   if (!snapshot) return null
 
   const space = snapshot.spaces.find((item) => item.id === spaceId)
@@ -159,6 +164,14 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
             <Tooltip label="新建任务"><button type="button" className="my-icon-control" disabled={busy || !writable} aria-label="新建版本任务" onClick={() => setNewTaskIteration(selected.id)}><Plus size={15} /></button></Tooltip>
             <Tooltip label="编辑范围与目标"><button type="button" className="my-icon-control" disabled={busy || !writable} aria-label="编辑版本范围与目标" onClick={() => setEditing(selected)}><Pencil size={15} /></button></Tooltip>
             <Tooltip label="移入已排期任务"><button type="button" className="my-icon-control" disabled={busy || !writable} aria-label="移入已排期任务" onClick={() => setMoveTarget(selected.id)}><ArrowDownToLine size={15} /></button></Tooltip>
+            {hasJiraSource && (
+              <Tooltip label="按修复版本从 Jira 拉取新增工单">
+                <Button size="sm" variant="outline" disabled={busy || !writable} onClick={() => setJiraPullOpen(true)}>
+                  <Download size={13} />
+                  <span>Jira 拉单</span>
+                </Button>
+              </Tooltip>
+            )}
             {selected.status === 'pending' && <Tooltip label={predecessorReady ? '开始版本' : predecessor ? `等待 ${predecessor.name} 截版` : '前置版本不可用'}><button type="button" className="my-icon-control my-button-primary" disabled={busy || !writable || !predecessorReady} aria-label="开始版本" onClick={() => void run('开始版本', () => api.crux.updateIteration({ id: selected.id, status: 'active' }))}><Play size={15} /></button></Tooltip>}
             {selected.status === 'active' && <Tooltip label="截版"><button type="button" className="my-icon-control my-button-primary" disabled={busy || !writable} aria-label="截版" onClick={() => { setConfirmEndId(selected.id); setCloseError(null) }}><CheckCheck size={15} /></button></Tooltip>}
           </>}
@@ -171,6 +184,15 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
       </section>}
     </>}
     <VersionEditor open={Boolean(editing && spaceId)} snapshot={snapshot} spaceId={spaceId ?? ''} iteration={editing && editing !== 'new' ? editing : undefined} onClose={() => setEditing(null)} onSaved={(id) => { setSelectedId(id); setUnfinishedOnly(false) }} />
+    {space && selected && (
+      <JiraVersionPullModal
+        open={jiraPullOpen}
+        onClose={() => setJiraPullOpen(false)}
+        snapshot={snapshot}
+        space={space}
+        iteration={selected}
+      />
+    )}
     <Modal open={Boolean(ending)} onClose={() => { if (!busy) setConfirmEndId(null) }} width={480} placement="center" ariaLabel="截版">
       <div className="flex flex-col gap-4 px-6 py-5">
         <h2 className="text-my-md font-medium text-my-primary">截版「{endingSnapshotRef.current.name}」</h2>

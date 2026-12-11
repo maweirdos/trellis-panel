@@ -11,6 +11,9 @@ import { COLLABORATION_MODULES } from '../crux/navigation'
 import { FlowIcon } from '../crux/icons'
 import { AgentAvatar } from '../crux/AgentAvatar'
 import { useAgentChatBridge } from '../crux/agent-chat-bridge'
+import { openExecutionSessionConversation, useTaskExecutions } from '../crux/execution'
+import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
+import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../crux/task-workspace-adapter'
 import { hasIpc } from '../api'
@@ -30,6 +33,14 @@ const PRIORITY_LABELS: Record<Priority, string> = {
   none: '无'
 }
 
+const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
+  approval: '待审',
+  failed: '异常',
+  running: '运行中',
+  queued: '排队中',
+  review: '待验收'
+}
+
 export function CommandPalette(): JSX.Element {
   const open = useMy((s) => s.paletteOpen)
   const setOpen = useMy((s) => s.setPaletteOpen)
@@ -37,6 +48,7 @@ export function CommandPalette(): JSX.Element {
   const projectRoot = useApp((s) => s.snapshot?.meta.root)
   const page = useApp((s) => s.page)
   const collaboration = useCrux((s) => s.snapshot)
+  const executionSessions = useTaskExecutions((s) => s.sessions)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
   const favorites = useCollaborationPlatform((s) => s.favorites)
   const theme = useMy((s) => s.theme)
@@ -70,6 +82,41 @@ export function CommandPalette(): JSX.Element {
 
     const activeSpace = collaboration?.spaces.find((item) => item.id === currentSpaceId)
       ?? collaboration?.spaces.find((item) => !item.archived)
+
+    const activityItems: CommandPaletteItem[] = buildActivitySections(executionSessions, {
+      focused: null,
+      isViewingChat: false
+    }).all.map((entry) => {
+      const icon = <ActivityGlyph kind={entry.kind} size="sm" />
+      const kindLabel = ACTIVITY_KIND_LABELS[entry.kind]
+      return {
+        id: `activity-${entry.id}`,
+        category: 'active',
+        section: '活跃会话',
+        label: `${entry.displayKey} · ${entry.title}`,
+        icon,
+        hint: kindLabel,
+        actionVerb: '切入',
+        keywords: `active activity 活跃 会话 ${kindLabel} ${entry.displayKey} ${entry.title} ${entry.executorName} ${entry.repoName}`,
+        preview: {
+          eyebrow: `活跃会话 · ${kindLabel}`,
+          code: entry.displayKey,
+          icon,
+          title: entry.title,
+          summary: entry.approval?.previewText ?? entry.activeStepText ?? entry.errorCode,
+          meta: [
+            { label: '状态', value: kindLabel },
+            { label: '执行者', value: entry.executorName },
+            { label: '仓库', value: entry.repoName }
+          ],
+          footerHint: '回车切入会话'
+        },
+        run: () => {
+          close()
+          openExecutionSessionConversation(entry.session, 'home')
+        }
+      }
+    })
 
     const teamTasks: CommandPaletteItem[] = [...(collaboration?.tasks ?? [])]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -387,16 +434,16 @@ export function CommandPalette(): JSX.Element {
         id: 'a-assistant',
         category: 'actions',
         section: '快捷操作',
-        label: '发起小助手对话',
+        label: '发起 CruxBot 对话',
         icon: <Sparkles size={14} />,
         hint: '自由对话',
         actionVerb: '打开',
-        keywords: 'chat assistant 小助手 对话 AI',
+        keywords: 'chat assistant cruxbot 对话 AI',
         preview: {
           eyebrow: '快捷操作',
           icon: <Sparkles size={15} />,
-          title: '发起小助手对话',
-          summary: '直接进入小助手对话界面，可随时挂载项目上下文或切换执行 Agent。',
+          title: '发起 CruxBot 对话',
+          summary: '直接进入 CruxBot 对话界面，可随时挂载项目上下文、派发任务或切换执行 Agent。',
           meta: [{ label: '范围', value: '全局工作台' }]
         },
         run: () => { close(); useAgentChatBridge.getState().startAgentChat(null) }
@@ -586,6 +633,7 @@ export function CommandPalette(): JSX.Element {
     const prioritizedTasks = page === 'crux' ? teamTasks : [...localIssues, ...teamTasks]
 
     const allItems: CommandPaletteItem[] = [
+      ...activityItems,
       ...prioritizedTasks,
       ...agents,
       ...spaces,
@@ -595,6 +643,7 @@ export function CommandPalette(): JSX.Element {
 
     const cats: CommandPaletteCategory[] = [
       { id: 'all', label: '全部' },
+      ...(activityItems.length > 0 ? [{ id: 'active', label: '活跃' }] : []),
       ...(prioritizedTasks.length > 0 ? [{ id: 'tasks', label: '任务' }] : []),
       ...(agents.length > 0 ? [{ id: 'agents', label: 'Agent' }] : []),
       ...(spaces.length > 0 ? [{ id: 'spaces', label: '空间' }] : []),
@@ -603,7 +652,7 @@ export function CommandPalette(): JSX.Element {
     ]
 
     return { items: allItems, categories: cats }
-  }, [data, collaboration, currentSpaceId, favorites, theme, go, close, setWorkItemsView, setPageMain, openIssue, setCreateIssueOpen, page, projectRoot])
+  }, [data, collaboration, executionSessions, currentSpaceId, favorites, theme, go, close, setWorkItemsView, setPageMain, openIssue, setCreateIssueOpen, page, projectRoot])
 
   return (
     <CommandPaletteSurface

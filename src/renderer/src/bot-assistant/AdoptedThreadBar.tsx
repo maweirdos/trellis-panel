@@ -32,7 +32,7 @@ export function AdoptThreadModal({
   }, [defaultObjective, open])
 
   return (
-    <Modal open={open} placement="center" width={480} ariaLabel="交给小助手接着跑" onClose={onClose}>
+    <Modal open={open} placement="center" width={480} ariaLabel="交给 CruxBot 接着跑" onClose={onClose}>
       <form
         className="space-y-4 p-5"
         onSubmit={(event) => {
@@ -44,7 +44,7 @@ export function AdoptThreadModal({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="my-item-title truncate">交给小助手接着跑</h2>
+            <h2 className="my-item-title truncate">交给 CruxBot 接着跑</h2>
             <p className="my-item-description truncate">{threadTitle}</p>
           </div>
           <button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}>
@@ -54,7 +54,7 @@ export function AdoptThreadModal({
 
         <div className="space-y-1.5">
           <label htmlFor={objectiveId} className="block text-my-xs font-medium text-my-secondary">
-            这一轮想让小助手完成什么目标
+            这一轮想让 CruxBot 完成什么目标
           </label>
           <textarea
             id={objectiveId}
@@ -96,7 +96,7 @@ export function AdoptThreadModal({
           </Button>
           <Button type="submit" size="sm" variant="primary" disabled={busy || !objective.trim()}>
             <Play size={13} aria-hidden="true" />
-            <span>确认交给小助手</span>
+            <span>确认交给 CruxBot</span>
           </Button>
         </div>
       </form>
@@ -124,7 +124,7 @@ export function AdoptedThreadBar({
   if (!route && !takeOverNotice) return null
 
   return (
-    <div className="border-b border-my-line bg-my-layer-2 py-2" role="region" aria-label="小助手托管状态">
+    <div className="border-b border-my-line bg-my-layer-2 py-2" role="region" aria-label="CruxBot 托管状态">
       <div className="my-conversation-column flex flex-wrap items-center justify-between gap-2">
         {route ? (
           <>
@@ -139,10 +139,10 @@ export function AdoptedThreadBar({
               />
               <span className="truncate text-my-primary">
                 {route.adoptedState === 'waiting_active_turn'
-                  ? '等当前回复结束后，小助手会自动接力推进'
+                  ? '等当前回复结束后，CruxBot 会自动接力推进'
                   : route.adoptedState === 'paused_needs_you'
-                    ? '小助手已暂停推进，等你查看或拍板'
-                    : `小助手正在接着跑（第 ${route.autonomousTurnsUsed}/${route.maxAutonomousTurns} 轮）`}
+                    ? 'CruxBot 已暂停推进，等你查看或拍板'
+                    : `CruxBot 正在接着跑（第 ${route.autonomousTurnsUsed}/${route.maxAutonomousTurns} 轮）`}
               </span>
               {route.objective && (
                 <span className="hidden truncate text-my-tertiary sm:inline">· {route.objective}</span>

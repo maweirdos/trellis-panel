@@ -108,6 +108,18 @@
   box-shadow: 0 0 0 2px var(--my-bg-shell);
   pointer-events: none;
 }
+.my-root .my-module-badge[data-tone='warning'] {
+  background: var(--my-bg-warning-primary);
+  color: var(--my-txt-on-color);
+}
+.my-root .my-module-badge[data-tone='danger'] {
+  background: var(--my-bg-danger-primary);
+  color: var(--my-txt-on-color);
+}
+.my-root .my-module-badge[data-tone='info'] {
+  background: var(--my-bg-info-primary);
+  color: var(--my-txt-on-color);
+}
 .my-root .my-module-status-dot {
   position: absolute;
   top: 4px;
@@ -337,7 +349,7 @@
 .my-root .my-window-search {
   display: flex; align-items: center; gap: var(--my-space-8);
   height: var(--my-header-control-height); min-width: 0; width: var(--my-header-search-width);
-  margin-left: auto; margin-right: var(--my-space-4); padding-inline: var(--my-space-10);
+  margin-left: 0; margin-right: var(--my-space-4); padding-inline: var(--my-space-10);
   border: 1px solid var(--my-border-subtle); border-radius: var(--my-control-radius);
   background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-secondary); font-size: var(--my-text-sm);
   transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);

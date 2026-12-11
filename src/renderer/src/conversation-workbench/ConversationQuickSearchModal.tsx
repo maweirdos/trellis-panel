@@ -266,7 +266,7 @@ export function ConversationQuickSearchModal({
         if (tab === 'agent' && !agent) continue
 
         const cleanTitle = displayConversationThreadTitle(item.thread, agent)
-        const searchable = `${cleanTitle} ${item.thread.title} ${item.projectName} ${agent?.name ?? '小助手'} ${agent?.spaceName ?? ''}`.toLowerCase()
+        const searchable = `${cleanTitle} ${item.thread.title} ${item.projectName} ${agent?.name ?? 'CruxBot'} ${agent?.spaceName ?? ''}`.toLowerCase()
         const matchedLocal = !q || searchable.includes(q)
         const matchedRemote = Boolean(q && remoteIds.has(item.thread.id))
         const contentMatch = q ? contentByThreadId.get(item.thread.id) : undefined

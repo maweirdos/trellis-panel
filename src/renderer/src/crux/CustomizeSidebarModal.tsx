@@ -23,7 +23,7 @@ interface GlobalNavMeta {
 const GLOBAL_NAV_META: Record<GlobalNavKey, GlobalNavMeta> = {
   inbox: { key: 'inbox', label: '收件箱', icon: <FlowIcon name="inbox" size={15} />, supportsBadged: true },
   'my-tasks': { key: 'my-tasks', label: '我的任务', icon: <FlowIcon name="tasks" size={15} /> },
-  chat: { key: 'chat', label: '小助手', icon: <Sparkles size={15} /> },
+  chat: { key: 'chat', label: 'CruxBot', icon: <Sparkles size={15} /> },
   'all-agents': { key: 'all-agents', label: '全部 Agent', icon: <FlowIcon name="agents" size={15} /> },
   marketplace: { key: 'marketplace', label: '市场', icon: <ShoppingBag size={14} /> }
 }

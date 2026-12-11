@@ -6,7 +6,7 @@ import { useApp } from '../store'
 import { Button } from '../my/ui'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { statusOf, useCrux } from './store'
-import { useTaskRuns } from './task-run-store'
+import { useTaskExecutions } from './execution'
 
 interface MissionStep {
   id: string
@@ -25,8 +25,11 @@ function useGetStartedSteps(): MissionStep[] {
   const openTask = useCrux((state) => state.openTask)
   const appProjectRoot = useApp((state) => state.snapshot?.meta.root)
   const customRuntimes = useCollaborationPlatform((state) => state.customRuntimes)
-  const runs = useTaskRuns((state) => state.runs)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const [detected, setDetected] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
+
+  useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetected)
@@ -44,7 +47,7 @@ function useGetStartedSteps(): MissionStep[] {
     activeAgents.some((agent) => agent.repositories.length > 0)
   )
   const delegatedTasks = snapshot.tasks.filter((task) => task.executor?.kind === 'agent' || task.executor?.kind === 'crew')
-  const hasDelegated = delegatedTasks.length > 0 || runs.length > 0
+  const hasDelegated = delegatedTasks.length > 0 || sessions.length > 0
   const hasReviewedDone = snapshot.tasks.some((task) =>
     (task.executor?.kind === 'agent' || task.executor?.kind === 'crew') &&
     statusOf(snapshot, task.statusId)?.category === 'done'

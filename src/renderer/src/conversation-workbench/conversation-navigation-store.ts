@@ -68,12 +68,15 @@ function writeCachedAggregatedThreads(items: readonly ConversationAggregatedThre
 
 interface ConversationNavigationStore {
   pendingOpen: PendingConversationOpenTarget | null
+  /** 全局对话页当前聚焦查看的跨目录会话（切换目录看历史对话，不触发全局 switchProject）。 */
+  activeCodeTarget: { cwd: string; source: 'work' | 'code'; threadId: string } | null
   groupMode: ConversationSidebarGroupMode
   scopeFilter: ConversationSidebarScopeFilter
   collapsedGroups: Record<string, boolean>
   aggregatedThreads: readonly ConversationAggregatedThread[] | undefined
   setPendingOpen: (target: PendingConversationOpenTarget | null) => void
   consumePendingOpen: () => PendingConversationOpenTarget | null
+  setActiveCodeTarget: (target: { cwd: string; source: 'work' | 'code'; threadId: string } | null) => void
   setGroupMode: (mode: ConversationSidebarGroupMode) => void
   setScopeFilter: (scope: ConversationSidebarScopeFilter) => void
   toggleGroupCollapsed: (groupKey: string) => void
@@ -84,6 +87,7 @@ const initialPrefs = readSidebarPrefs()
 
 export const useConversationNavigation = create<ConversationNavigationStore>()((set, get) => ({
   pendingOpen: null,
+  activeCodeTarget: null,
   groupMode: initialPrefs.groupMode === 'agent' || initialPrefs.groupMode === 'time' ? initialPrefs.groupMode : 'auto',
   scopeFilter: initialPrefs.scopeFilter === 'current' ? 'current' : 'all',
   collapsedGroups: initialPrefs.collapsedGroups && typeof initialPrefs.collapsedGroups === 'object' ? initialPrefs.collapsedGroups : {},
@@ -94,6 +98,7 @@ export const useConversationNavigation = create<ConversationNavigationStore>()((
     if (current) set({ pendingOpen: null })
     return current
   },
+  setActiveCodeTarget: (activeCodeTarget) => set({ activeCodeTarget }),
   setGroupMode: (groupMode) => {
     set({ groupMode })
     writeSidebarPrefs({ groupMode })

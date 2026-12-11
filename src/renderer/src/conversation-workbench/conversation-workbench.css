@@ -1463,6 +1463,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--my-settings-nav-group-gap);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .conversation-sidebar-section {
@@ -1666,6 +1669,8 @@
 .conversation-agent-group-items {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   padding-left: var(--my-space-6);
 }
 
@@ -1777,6 +1782,138 @@
   .conversation-agent-group-add {
     transition: none;
   }
+}
+
+/* 任务启动首条结构化引用卡片（替换纯文本 "开始执行 ..." 气泡） */
+.conversation-message-user[data-task-launch-card='true'] > .conversation-message-bubble-card {
+  width: min(100%, 460px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.conversation-task-ref-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-12) var(--my-space-14);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim);
+  text-align: left;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-task-ref-card[data-clickable='true']:hover {
+  border-color: var(--my-border-strong);
+}
+
+.conversation-task-ref-top {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.conversation-task-ref-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  white-space: nowrap;
+}
+
+.conversation-task-ref-provider[data-external='true'] {
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+}
+
+.conversation-task-ref-key {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-semibold);
+  color: var(--my-txt-secondary);
+  white-space: nowrap;
+}
+
+.conversation-task-ref-intent {
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-2);
+  border: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  white-space: nowrap;
+}
+
+.conversation-task-ref-open {
+  margin-left: auto;
+  display: inline-flex;
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-task-ref-title {
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  line-height: 1.45;
+  color: var(--my-txt-primary);
+  overflow-wrap: anywhere;
+}
+
+.conversation-task-ref-title[role='button'] {
+  cursor: pointer;
+}
+
+.conversation-task-ref-title[role='button']:hover {
+  color: var(--my-txt-accent-primary);
+}
+
+.conversation-task-ref-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.conversation-task-ref-pill {
+  display: inline-flex;
+  max-width: 220px;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  border: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.conversation-task-ref-note {
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  line-height: 1.55;
+  color: var(--my-txt-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------- Notification chime audition microinteractions ---------------- */

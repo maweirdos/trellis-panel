@@ -291,7 +291,7 @@ export interface ExternalImageLightboxProps {
   initialAttachmentId: string | null
   cachedThumbs: Readonly<Record<string, string>>
   onClose: () => void
-  onAskAgent: (attachment: ExternalWorkAttachment) => void
+  onAskAgent?: (attachment: ExternalWorkAttachment) => void
 }
 
 /** 全屏居中图片灯箱：默认复用 Crux 原生 Modal 传送门与 Esc 分层栈，看图丝滑不挤分屏。 */
@@ -416,17 +416,19 @@ export function ExternalImageLightbox({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                size="sm"
-                variant="soft"
-                onClick={() => {
-                  onClose()
-                  onAskAgent(current)
-                }}
-              >
-                <Sparkles size={12} />
-                <span>引用问 Agent</span>
-              </Button>
+              {onAskAgent && (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  onClick={() => {
+                    onClose()
+                    onAskAgent(current)
+                  }}
+                >
+                  <Sparkles size={12} />
+                  <span>引用问 Agent</span>
+                </Button>
+              )}
               {hasIpc && issueUrl && (
                 <Tooltip label={`在源系统打开 ${displayKey}`}>
                   <Button size="sm" variant="ghost" aria-label="在源系统打开" onClick={() => void api.openExternal(issueUrl)}>

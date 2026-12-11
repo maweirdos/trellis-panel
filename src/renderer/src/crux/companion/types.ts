@@ -54,6 +54,13 @@ export type CompanionTab =
       readonly title: string
       readonly agentId: string | null
     }
+  | {
+      readonly id: string
+      readonly kind: 'execution'
+      readonly title: string
+      readonly sessionId: string
+      readonly taskId: string
+    }
 
 export interface CompanionAgentLaunchOptions {
   readonly agentId: string | null
@@ -78,6 +85,8 @@ export interface CompanionHostBridge {
   readonly openArtifact: (artifact: CompanionArtifact) => void
   /** 召唤 Agent 在右侧伴随舞台并肩对话 / 调研 / 边看边改 */
   readonly openAgentChat: (options: CompanionAgentLaunchOptions) => void
+  /** 在右侧伴随舞台打开任务执行会话 */
+  readonly openTaskExecution: (options: { sessionId: string; taskId: string; title: string }) => void
 }
 
 export function designArtifactKey(documentId: string, candidateId?: string): string {
