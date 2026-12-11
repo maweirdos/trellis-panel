@@ -107,11 +107,11 @@ Use [Transaction Consistency Guide](./transaction-consistency-guide.md) when:
 > **Before changing ANY value, ALWAYS search first!**
 
 ```bash
-# Search for the value you're about to change
-rg "value_to_change" --type ts
+# Search for the value you're about to change (use git grep when rg is unavailable)
+git grep -n "value_to_change" -- "*.ts" "*.tsx"
 
 # Check how many files define this value
-rg "CONFIG_NAME" --type ts -c
+git grep -c "CONFIG_NAME" -- "*.ts" "*.tsx"
 ```
 
 This single habit prevents most "forgot to update X" bugs.
@@ -167,4 +167,4 @@ Found a new "didn't think of that" moment? Add it:
 
 ---
 
-**Language**: All documentation should be written in **English**.
+**Language**: Keep each existing guide in its established language; product/UI guidelines and Commit/PR descriptions use Chinese.

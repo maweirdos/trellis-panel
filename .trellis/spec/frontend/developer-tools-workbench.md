@@ -19,26 +19,26 @@ IDEA is an interaction reference, not a private theme or IDE implementation.
 
 ## 3. Contracts
 
-- The desktop global row carries Work/Code, team space, search, activity, account,
-  context collapse and native controls. Code engineering tools occupy a compact
-  secondary row owned by `TitleBar`: real project/development source and branch
-  state on the left, selected config and direct start/restart/stop on the right.
+- The desktop global row carries team space, search, activity, account,
+  context collapse and native controls (no global Work/Code mode switch).
+  Engineering tools occupy a compact secondary row owned by `TitleBar`: real
+  project/development source and branch state on the left, selected config and
+  direct start/restart/stop on the right.
   Preserve `no-drag` interactions. Keep the existing personal/team page components
   and their routing, filters, forms and task workflows.
-- Show the tools row only in Code engineering contexts or an open task surface;
+- Show the tools row only in bound engineering directory contexts or an open task surface;
   team/settings pages, creations and personal team-task lists do not gain
-  engineering controls merely because Code is selected. Private Code conversations
+  engineering controls merely because a directory exists. Private engineering conversations
   show the existing Git/run controls only when their fixed directory matches the
   actual loaded engineering source. The fixed directory caption shrinks through
   its tooltip wrapper and truncates without overlapping the adjacent branch.
-  Mode changes remain a
-  presentation preference and never prepare/rebind a task or start/stop a run.
+  View navigation never prepares/rebinds a task or starts/stops a run.
 - Private conversations have no personal/team selector. The global team-space
   switch retains its existing business scope without filtering, replacing or
   moving the current conversation or draft. Knowledge sources, requirement
   destinations and artifact publication scopes belong to their respective
   authorized business flows.
-  Private Code directory controls use that conversation's native grant rather
+  Private engineering directory controls use that conversation's native grant rather
   than the shell's selected project. Do not show another project's Git/run state
   beside a private conversation.
 - `ApplicationRunCenter` can expose a compact `activity` trigger in the global

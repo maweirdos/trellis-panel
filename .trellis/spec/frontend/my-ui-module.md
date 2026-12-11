@@ -28,11 +28,10 @@ double-click reset and globally reachable expand/collapse behavior.
 
 ## Desktop global header
 
-`TitleBar` owns one global row: brand, desktop Work/Code dropdown, team space,
-context collapse, command search, actual application activity and native
-window controls. `ShellViewSwitcher` retains the persisted
-`collaboration | development` values; its desktop dropdown changes only this
-presentation preference. Preserve the separate `host="web"` control.
+`TitleBar` owns one global row: brand, team space, context collapse, command
+search, actual application activity and native window controls. Desktop UI does
+not expose a Work/Code mode dropdown; preserve the separate `host="web"` control
+where applicable.
 
 `AccountMenu` lives at the bottom of the desktop module rail and retains the account
 identity, theme/settings actions and controlled `ConnectionPanel` with its dirty-close
@@ -63,9 +62,9 @@ rebinding an engineering project. Explicit space management uses the existing
 team destination. Refresh through the existing bootstrap; do not add a header
 poller or fabricate membership/data for browser previews.
 
-The compact Code tools row reuses `ProjectSwitcher`, `DevelopmentScopeTag`,
-`GitBranchControl` and `ApplicationPanel`. It is available in Code engineering
-areas and open task surfaces. Team/settings domains, API chat, creations and the
+The compact engineering tools row reuses `ProjectSwitcher`, `DevelopmentScopeTag`,
+`GitBranchControl` and `ApplicationPanel`. It is available in bound engineering
+directory areas and open task surfaces. Team/settings domains, API chat, creations and the
 personal team-task list retain their existing page design without this row.
 Preserve source mounting, native mutation guards and running-process authority;
 the header is not a new task or conversation router.

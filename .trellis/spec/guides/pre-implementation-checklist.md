@@ -43,9 +43,9 @@ Before implementing any logic:
 - [ ] **Pattern exists?** Search for similar patterns in the codebase first
 
   ```bash
-  # Example: Before implementing debounced save
-  rg "setTimeout.*save" src/
-  rg "debounce" src/
+  # Example: Before implementing debounced save (use git grep if rg is unavailable)
+  git grep -n "setTimeout.*save" -- src/
+  git grep -n "debounce" -- src/
   ```
 
 - [ ] **Will repeat?** Will this exact logic be needed in 2+ places?
@@ -65,7 +65,7 @@ Before defining types:
   - Never duplicate type definitions between main and renderer
 
 - [ ] **Existing type?** Does a similar type already exist?
-  - Search before creating: `rg "interface.*YourTypeName" src/`
+  - Search before creating: `git grep -n "interface.*YourTypeName" -- src/`
 
 ### 4. UI Components
 

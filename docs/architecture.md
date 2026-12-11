@@ -5,7 +5,7 @@
 | 要改的行为 | 入口与所有者 | 对外约束 |
 | --- | --- | --- |
 | 桌面窗口、工程切换与原生操作 | `src/main/bootstrap.ts` 选择进程角色，`src/main/index.ts` 组装 GUI，`src/main/state.ts` 持有当前工程和监听器 | `src/preload/index.ts` 提供桥接，`src/main/ipc/registry.ts` 对照 `src/shared/ipc-channels.ts` 注册通道 |
-| Work / Code 对话、工具调用与恢复 | `src/main/daemon/runtime/conversation.ts` 接入请求，`src/main/services/conversation/orchestration/` 执行命令，`providers/` 注册驱动 | `src/shared/conversation/` 定义会话、绑定、事件和恢复协议。Pi、ACP、Codex、Claude 和 OpenCode 驱动各自对接会话协议 |
+| 个人与工程目录对话、工具调用与恢复 | `src/main/daemon/runtime/conversation.ts` 接入请求，`src/main/services/conversation/orchestration/` 执行命令，`providers/` 注册驱动 | `src/shared/conversation/` 定义会话、绑定、事件和恢复协议（底层兼容历史 `'work' \| 'code'` 来源标识，UI 不设模式切换）。Pi、ACP、Codex、Claude 和 OpenCode 驱动各自对接会话协议 |
 | 本地 Trellis 工程与材料 | `src/main/services/scan.ts`、`watcher.ts`、`documents/` 读取工程；`scan.ts` 还按白名单更新任务元数据，并按预期的文件修改时间写回规范；`local-task/`、`trellis-import/` 处理本地生命周期与显式迁入 | `services/trellis-platforms.ts` 管理平台目录、展示顺序和旧标记。更新 task.json 时保留未识别字段。跨设备材料由确定版本的引用交接。[工程归属](workspace-ownership.md) |
 | 任务、分拣与阶段交接 | `src/shared/crux-domain/commands.ts` 解析命令并绑定操作人，`core.ts`、`planning.ts`、`agents.ts` 执行领域变更 | `workflow.ts` 从已知状态计算可用动作，`transition-task.ts` 在事务中重新检查身份、阶段和版本 |
 | 执行输入、成果与归档 | `src/shared/team-task-inputs.ts` 定义已采用材料；`team-execution-input.ts` 定义执行时固定的输入；`team-task-execution.ts` 定义执行身份 | Flow v1 的数据定义在 `src/shared/workflow/flow-v1.ts`，Jira 搜索 DTO 在 `src/shared/jira-search.ts`。团队服务直接读取相应领域契约。材料修订、执行代次与工作副本分别有自己的恢复条件。[团队执行](team-task-execution.md) |

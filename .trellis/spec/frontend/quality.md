@@ -11,37 +11,20 @@ Use npm with the repository's package lock. Install dependencies with `npm ci --
 
 ## Validation before commit
 
-Follow the root [local-only validation rule](../../../AGENTS.md). Keep temporary scripts, UI captures and fixtures in OS TEMP rather than the repository.
+Follow [shared code quality](../shared/code-quality.md) and the root [local-only validation rule](../../../AGENTS.md). Keep temporary scripts, UI captures and fixtures in OS TEMP rather than the repository.
 
-Run `npm run typecheck`, `npm run build` and `npm run check:ui` for affected frontend changes. Inspect the actual interaction in light/dark themes, constrained layouts, keyboard focus and error/retry states. Check DevTools for runtime errors. No lint command is configured.
+Run `npm run typecheck`, `npm run build` and `npm run check:ui` for affected frontend changes. Inspect actual interactions across affected themes (`light / dark / midnight`), constrained layouts, keyboard focus and error/retry states according to change risk. Check DevTools for runtime errors. No lint command is configured.
 
 
-## Forbidden Patterns
+## Frontend-Specific Quality Rules
+
+Universal rules (`No !`, `No any`, structured errors, naming) live in [shared/code-quality.md](../shared/code-quality.md). Frontend code additionally enforces:
 
 | Pattern                             | Reason             | Fix                                 |
 | ----------------------------------- | ------------------ | ----------------------------------- |
-| Non-null assertions (`!`)           | Type unsafe        | Use local variable after null check |
-| `any` type                          | Loses type safety  | Use proper types or `unknown`       |
 | Unused imports/variables            | Dead code          | Remove or prefix with `_`           |
 | Lexical declarations in bare `case` | ESLint error       | Wrap case body in `{}`              |
 | Duplicate constant definitions      | Maintenance burden | Use shared constants                |
-
----
-
-## Non-null Assertion Fix
-
-```typescript
-// Bad - non-null assertion
-if (result.success && result.data) {
-  doSomething(result.data!);
-}
-
-// Good - use local variable
-if (result.success && result.data) {
-  const data = result.data; // TypeScript knows this is defined
-  doSomething(data);
-}
-```
 
 ---
 
@@ -267,4 +250,4 @@ try {
 
 ---
 
-**Language**: All documentation must be written in **English**.
+**Language**: Keep each existing technical document in its established language; Chinese product/UI guidelines and Commit/PR descriptions use Chinese.

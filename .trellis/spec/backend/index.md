@@ -28,7 +28,7 @@ Desktop IPC runs in Electron. The local daemon and the independent Fastify team 
 | [window-appearance.md](./window-appearance.md)     | Ordinary native frame/theme decoration, resize preservation | Changing main-window chrome or theme updates |
 | [window-navigation.md](./window-navigation.md) | Trusted app documents, external links, redirects and popup routing | Adding windows or link navigation |
 | [task-conversations.md](./task-conversations.md) | Native session metadata, durable task links, bounded editor navigation and equal-width homepage entries | Task conversation continuation |
-| [private-conversations.md](./private-conversations.md) | Creator-private Work/Code drafts, native directory grants, exact runtime owners and explicit file delivery | Personal assistant entry and conversation context |
+| [private-conversations.md](./private-conversations.md) | Creator-private conversation drafts (managed or native directory grants, legacy `source: 'work' \| 'code'` compatible), exact runtime owners and explicit file delivery | Personal assistant entry and conversation context |
 | [task-planning.md](./task-planning.md) | Task-bound read-only ACP planning, fixed sources, completed-turn candidates, original material commands and cleanup fences | Technical planning and implementation preclaim |
 | [task-lessons.md](./task-lessons.md) | Completed task evidence, compared rule bases, explicit review and later adoption | Task result to rule draft integration |
 | [local-document-links.md](./local-document-links.md) | Narrow Markdown document opener, main-owned roots, safe paths and visible errors | Local HTML/PDF/Markdown/text links |

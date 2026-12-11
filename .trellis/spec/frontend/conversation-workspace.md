@@ -2,7 +2,7 @@
 
 ## Conversation v2 workbench
 
-Work, Code and authorized ordinary tasks use `ConversationWorkbench`. The host supplies the conversation scope. The composer stays mounted when the first message is admitted or when the user selects another thread. Drafts, controls and reading positions use the host scope and thread identity.
+Ordinary conversations and authorized tasks use `ConversationWorkbench`. The host supplies the conversation scope. The composer stays mounted when the first message is admitted or when the user selects another thread. Drafts, controls and reading positions use the host scope and thread identity.
 
 - Render the locally accepted user bubble before awaiting the command. Reconcile it by message ID. A definite refusal restores the original draft or makes it recoverable alongside newly typed text. If admission or delivery is uncertain, query the original command ID.
 - The transcript and its sibling controls each have a distinct React key. Mount one visible transcript per workbench. Verify by switching among populated threads and checking both the selected title and the visible transcript.
@@ -27,11 +27,11 @@ Profiles remain named local project-scoped assistant roles in the engineering co
 
 ### Private conversation ownership
 
-The private catalog identifies conversations independently of the shell's selected engineering project and team workspace. Renderer operations carry a conversation ID; native code resolves its fixed workspace and local creator. Work uses a managed durable directory. Code uses a native directory grant. Neither a sidebar selection nor Work/Code presentation changes an executing conversation's directory, native identity or permission principal.
+The private catalog identifies conversations independently of the shell's selected engineering project and team workspace. Renderer operations carry a conversation ID; native code resolves its fixed workspace and local creator. Conversations use either the application-managed durable directory or an explicit native directory grant (internal storage retains legacy `source: 'work' | 'code'` values for backward compatibility; UI exposes directory binding rather than a Work/Code mode switch). Sidebar or workspace selection never changes an executing conversation's directory, native identity or permission principal.
 
 Ordinary conversations have no personal/team classification, space selector or team-project bucket. A team login, membership change or workspace switch cannot partition their history or reset their drafts. Team resources and delivery targets are chosen and authorized by the resource, creation or formal task flow. Do not add conversation sharing, member invites or raw-chat publication. Formal task records, versioned materials and execution facts retain their existing authority. A selected file can become a private creation draft; publishing a fixed creation revision and adopting it into a task use the existing explicit commands.
 
-Keep draft and selection slots separate for each mode and private theme group under the native installation owner. The group UI uses the neutral label `分组`; it is independent of engineering projects and team spaces. Switching those selectors restores the destination slot without moving earlier conversations. Empty drafts do not fill the history list. History selection reads metadata and paged events without starting an engine. Send, cancellation and permission responses resolve the exact native session and generation; hidden or stale replies cannot overwrite the visible draft. The connection limit and cleanup guards remain authoritative.
+Keep draft and selection slots separate for each directory scope and private theme group under the native installation owner. The group UI uses the neutral label `分组`; it is independent of engineering projects and team spaces. Switching those selectors restores the destination slot without moving earlier conversations. Empty drafts do not fill the history list. History selection reads metadata and paged events without starting an engine. Send, cancellation and permission responses resolve the exact native session and generation; hidden or stale replies cannot overwrite the visible draft. The connection limit and cleanup guards remain authoritative.
 
 Private transcripts reuse the native timeline and process projection through a conversation-owned source client. Images and generated-document actions resolve through that client. Project knowledge saving, current-global-root file openers and implicit `.trellis/notes` writes do not belong to this surface. Show only actual selected files and bounded native file results; file presence or assistant prose alone cannot prove a completed task or submitted output.
 
@@ -45,8 +45,7 @@ focus, model menus, permission cards or generic spacing.
 
 The conversation header contains the title and a compact More menu. New
 conversation remains in the sidebar. Knowledge and New Requirement are labelled
-context controls immediately above the composer; Code also shows its actual
-directory and source-owned Git state there. Git reads the fixed conversation
+Context controls immediately above the composer; conversations bound to an engineering directory also show their actual directory and source-owned Git state there. Git reads the fixed conversation
 directory, never the shell project, and exposes branch/detached/unborn/non-Git
 and bounded repository-wide change counts. It does not stage or switch branches.
 Files remain reachable from the original plus/More menus.

@@ -4,7 +4,7 @@
 
 `shared/private-conversations.ts` owns validated catalog and IPC contracts. The desktop conversation service owns creator identity, draft persistence, logical project association and the fixed native directory. Preload exposes conversation IDs and opaque native directory grants, never a generic runtime RPC or a caller-selected actor/root.
 
-Personal Work requires no team account, space, logical project, role profile, Git or Trellis initialization. Its durable files live in an application-managed conversation directory. Code uses a directory explicitly selected through the native picker. Once a native identity is reserved, directory and runtime changes require a new conversation. Private theme classification changes metadata only.
+Personal conversations require no team account, space, logical project, role profile, Git or Trellis initialization. By default durable files live in an application-managed conversation directory; engineering conversations use a directory explicitly selected through the native picker (storage retains legacy `'work' | 'code'` source discriminators for backward compatibility without exposing a UI mode switch). Once a native identity is reserved, directory and runtime changes require a new conversation. Private theme classification changes metadata only.
 
 The creator is derived from the original native profile. The conversation API has no team context, space selector or team project classification. Resource access and artifact/task delivery retain their own business authorization. Recheck the exact native owner and physical directory after asynchronous boundaries. Switching an account, team workspace or engineering project cannot retarget a conversation or authorize an old permission request.
 
