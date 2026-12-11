@@ -6,33 +6,18 @@ import { providerWireContracts, PROVIDER_MUTATING_METHODS } from '../daemon-doma
 import { integrationNativeRequests, integrationNativeResults, integrationNativeMutations } from '../integration-native'
 import { providerCancellationRequests, providerCancellationResults } from '../provider-cancellation'
 import { workcopyOwnerSchema } from '../workcopy-use'
-import { processOwnerSchema, workspaceGrantSchema } from './identity'
+import { daemonIdentitySchema, processOwnerSchema, workspaceGrantSchema } from './identity'
 import { BOT_LIFECYCLE_CONTROLS, daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
 import { botRequests, botResults, BOT_MUTATING_METHODS } from '../bot-domain'
-export { processOwnerSchema, workspaceGrantSchema, type ProcessOwner, type WorkspaceGrant } from './identity'
-
-export const DAEMON_PROTOCOL_VERSION = 1 as const
-export const DAEMON_LIMITS = {
-  frameBytes: 256 * 1024, pendingCalls: 16, pendingBytes: 1024 * 1024,
-  controlPendingCalls: 4, controlPendingBytes: 256 * 1024, authenticationBytes: 128 * 1024,
-  connections: 16, requestMs: 15_000, handshakeMs: 8_000,
-  eventPage: 100, retainedEvents: 1000, jobs: 500, commands: 2000,
-  jobsPerWorkspace: 8, providerConcurrency: 2, storeBytes: 8 * 1024 * 1024
-} as const
-export const daemonErrorCodeSchema = z.enum(['E_INVALID_ARG', 'E_DENIED', 'E_CONFLICT', 'E_UNAVAILABLE', 'E_VERSION', 'E_BUSY', 'E_IO', 'E_UNKNOWN', 'E_RESET_REQUIRED'])
-export const daemonFailureSchema = z.object({ ok: z.literal(false), code: daemonErrorCodeSchema, error: z.string().max(400), outcome: z.enum(['not-admitted', 'unknown']), commandId: z.string().uuid().optional() }).strict()
-export type DaemonFailure = z.infer<typeof daemonFailureSchema>
-export type DaemonResult<T> = { ok: true; data: T } | DaemonFailure
-export const daemonIdentitySchema = z.object({
-  profileId: z.string().length(64), userId: z.string().min(1).max(256),
-  mode: z.enum(['development', 'production']), appVersion: z.string().min(1).max(64),
-  installationId: z.string().length(64)
-}).strict()
-export const daemonPreferencesSchema = z.object({ revision: z.number().int().positive().safe(), keepRunning: z.boolean(), startup: z.enum(['client', 'login', 'manual']) }).strict()
+export { daemonIdentitySchema, processOwnerSchema, workspaceGrantSchema, type DaemonIdentity, type ProcessOwner, type WorkspaceGrant } from './identity'
+import { DAEMON_LIMITS, DAEMON_PROTOCOL_VERSION, daemonPreferencesSchema } from './core'
+import { daemonPrewarmPayloadSchema, daemonPrewarmResultSchema, daemonResourceTierPayloadSchema, daemonResourceTierResultSchema } from './kernel-protocol'
+export { DAEMON_LIMITS, DAEMON_PROTOCOL_VERSION, daemonPreferencesSchema, type DaemonPreferences } from './core'
+export {
+  authenticatedSchema, authenticateSchema, challengeSchema, daemonErrorCodeSchema, daemonFailureSchema,
+  daemonNotificationSchema, daemonResponseSchema, type DaemonFailure, type DaemonNotification, type DaemonResult
+} from './envelope'
 export const eventCursorSchema = z.object({ epoch: z.string().uuid(), sequence: z.number().int().nonnegative().safe() }).strict()
-/** Authenticated connection hint only. Replay/snapshots retain all actual data. */
-export const daemonNotificationSchema = z.object({ type: z.literal('invalidation'), epoch: z.string().uuid(), workspaceId: z.string().min(1).max(128), source: z.enum(['runtime', 'integration']) }).strict()
-export type DaemonNotification = z.infer<typeof daemonNotificationSchema>
 export const daemonEventSchema = z.object({
   cursor: eventCursorSchema, workspaceId: z.string().max(128).nullable(),
   kind: z.enum(['job.changed', 'preferences.changed', 'workspace.changed', 'settings.changed', 'daemon.stopping']),
@@ -83,6 +68,8 @@ export const daemonPayloads = {
   'daemon.lifecycle.resolve': z.object({ expectedOwner: processOwnerSchema, nonce: z.string().uuid(), attemptId: z.string().uuid(), admissionId: z.string().uuid() }).strict(),
   'daemon.workcopyRecovery': workcopyRecoveryPayload,
   'daemon.logs': z.object({ after: z.number().int().nonnegative().safe().default(0), limit: z.number().int().min(1).max(100).default(50) }).strict(),
+  'daemon.resourceTier': daemonResourceTierPayloadSchema,
+  'daemon.prewarm': daemonPrewarmPayloadSchema,
   'workspace.grant': z.object({ workspaceId: z.string().min(1).max(128), root: z.string().min(1).max(4096), expectedRevision: z.number().int().nonnegative().safe() }).strict(),
   'workspace.revoke': z.object({}).strict(),
   'workspace.get': z.object({ workspaceId: z.string().min(1).max(128) }).strict(),
@@ -103,7 +90,7 @@ export type DaemonMethod = keyof typeof daemonPayloads
 export const DAEMON_CONTROL_METHODS: readonly DaemonMethod[] = [
   'runtime.privateCancel', 'runtime.privateEnd', 'runtime.privateRespond',
   'runtime.workcopyCleanup',
-  'daemon.status', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.lifecycle.resolve', 'daemon.workcopyRecovery', 'workspace.get', 'provider.read.cancel', 'jobs.cancel',
+  'daemon.status', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.lifecycle.resolve', 'daemon.workcopyRecovery', 'daemon.resourceTier', 'workspace.get', 'provider.read.cancel', 'jobs.cancel',
   'runtime.cancel', 'runtime.end', 'runtime.handoffCancel', 'runtime.permission',
   'runtime.workflow.stop', 'runtime.workflow.cancelRevision',
   'jira.workspace.cancelRead', 'jira.workspace.cancel',
@@ -118,10 +105,6 @@ export const daemonRequestSchema = z.object({
   workspace: workspaceGrantSchema.optional(), method: daemonMethodSchema, payload: z.unknown()
 }).strict()
 export type DaemonRequest = z.infer<typeof daemonRequestSchema>
-export const daemonResponseSchema = z.object({ type: z.literal('response'), requestId: z.string().uuid(), epoch: z.string().uuid(), result: z.union([z.object({ ok: z.literal(true), data: z.unknown() }).strict(), daemonFailureSchema]) }).strict()
-export const challengeSchema = z.object({ type: z.literal('challenge'), version: z.literal(1), epoch: z.string().uuid(), nonce: z.string().length(64), identity: daemonIdentitySchema, owner: processOwnerSchema }).strict()
-export const authenticateSchema = z.object({ type: z.literal('authenticate'), identity: daemonIdentitySchema, client: processOwnerSchema, proof: z.string().length(64), nativeGuiProof: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()
-export const authenticatedSchema = z.object({ type: z.literal('authenticated'), epoch: z.string().uuid(), proof: z.string().length(64) }).strict()
 export const eventPageSchema = z.object({ events: z.array(daemonEventSchema).max(DAEMON_LIMITS.eventPage), cursor: eventCursorSchema, hasMore: z.boolean(), resetRequired: z.boolean() }).strict()
 export const snapshotSchema = z.object({ status: daemonStatusSchema, workspace: workspaceGrantSchema.nullable(), jobs: z.array(integrationJobSchema).max(DAEMON_LIMITS.jobsPerWorkspace), cursor: eventCursorSchema }).strict()
 export const commandReceiptSchema = z.object({ commandId: z.string().uuid(), method: daemonMethodSchema, state: z.enum(['committed', 'unknown']), jobId: z.string().uuid().nullable(), committedAt: z.number().int().nonnegative().safe() }).strict()
@@ -142,6 +125,8 @@ export const daemonResults = {
   }).strict(),
   'daemon.startup.reconcile': daemonPreferencesSchema,
   'daemon.logs': z.object({ entries: z.array(z.object({ sequence: z.number(), at: z.number(), code: z.string().max(80) }).strict()).max(100), next: z.number(), resetRequired: z.boolean() }).strict(),
+  'daemon.resourceTier': daemonResourceTierResultSchema,
+  'daemon.prewarm': daemonPrewarmResultSchema,
   'workspace.grant': workspaceGrantSchema, 'workspace.revoke': z.null(),
   'workspace.get': workspaceGrantSchema.nullable(),
   'events.snapshot': snapshotSchema, 'events.replay': eventPageSchema,
@@ -151,8 +136,6 @@ export const daemonResults = {
   'jobs.cancel': integrationJobSchema, 'commands.get': commandReceiptSchema.nullable()
 } as const
 export type DaemonData<M extends DaemonMethod> = z.infer<(typeof daemonResults)[M]>
-export type DaemonIdentity = z.infer<typeof daemonIdentitySchema>
 export type DaemonStatus = z.infer<typeof daemonStatusSchema>
-export type DaemonPreferences = z.infer<typeof daemonPreferencesSchema>
 export type DaemonEvent = z.infer<typeof daemonEventSchema>
 export type EventCursor = z.infer<typeof eventCursorSchema>

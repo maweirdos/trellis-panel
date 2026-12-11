@@ -35,21 +35,23 @@ import {
   ConversationAttachmentWireBytesSchema, ConversationAttachmentWireKnowledgeSchema, conversationAttachmentReferenceFields,
 } from './conversation/attachments'
 
-export const RUNTIME_BULK = { chunkBytes: 96 * 1024, valueBytes: 128 * 1024 * 1024, spoolBytes: 512 * 1024 * 1024, transfers: 16, ttlMs: 10 * 60_000 } as const
+import {
+  RUNTIME_BULK,
+  runtimeBlobSchema,
+  runtimeCursorSchema,
+  runtimeStatusSchema,
+  runtimeWireSchema,
+  type RuntimeBlob,
+  type RuntimeCursor,
+  type RuntimeWire
+} from './daemon/wire'
+export { RUNTIME_BULK, runtimeBlobSchema, runtimeCursorSchema, runtimeStatusSchema, runtimeWireSchema, type RuntimeBlob, type RuntimeCursor, type RuntimeWire }
 const id = z.string().min(1).max(200).regex(/^[\w.-]+$/)
 const empty = z.object({}).strict()
 const conversationSequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const conversationPageLimit = z.number().int().min(1).max(CONVERSATION_READ_PAGE_LIMIT).optional()
 const taskConversation = z.object({ task: nativeConversationTaskSchema.optional() }).strict()
 export const desktopConversationTaskFields = { task: conversationTaskLocatorSchema.optional() }
-export const runtimeBlobSchema = z.object({ id: z.string().uuid(), bytes: z.number().int().min(0).max(RUNTIME_BULK.valueBytes), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
-export type RuntimeBlob = z.infer<typeof runtimeBlobSchema>
-/** Inline values stay below the control limit; a blob preserves original, untruncated JSON bytes. */
-export const runtimeWireSchema = z.union([z.object({ inline: z.unknown() }).strict(), z.object({ blob: runtimeBlobSchema }).strict()])
-export type RuntimeWire = z.infer<typeof runtimeWireSchema>
-export const runtimeStatusSchema = z.object({ authority: z.enum(['legacy', 'daemon']), admission: z.enum(['open', 'closed']), sessions: z.number().int().nonnegative(), workflows: z.number().int().nonnegative(), operations: z.number().int().nonnegative(), released: z.boolean(), reason: z.string().max(400).optional() }).strict()
-export const runtimeCursorSchema = z.object({ epoch: z.string().uuid(), sequence: z.number().int().nonnegative().safe() }).strict()
-export type RuntimeCursor = z.infer<typeof runtimeCursorSchema>
 const session = z.object({ sessionId: id }).strict()
 /** Payloads are parsed after bounded wire/blob resolution, immediately before invoking the real facade. */
 export const CONVERSATION_RUNTIME_METHODS: ReadonlySet<string> = new Set([
@@ -102,6 +104,8 @@ export const runtimeBodies = {
   'runtime.conversationDescribeDriver': taskConversation.extend({ instanceId: z.string().min(1).max(64).regex(/^[\w.-]+$/) }),
   'runtime.conversationCreate': taskConversation.extend({
     title: z.string().max(500).optional(), text: z.string().max(120000), workTaskSourceText: workTaskSourceTextSchema.optional(),
+    standingInstructions: z.string().max(120000).optional(),
+    hiddenContext: z.string().max(120000).optional(),
     model: z.string().min(1).max(8192), instanceId: z.string().min(1).max(64),
     commandId: z.string().uuid(), messageId: z.string().uuid().optional(),
     runtimeMode: conversationRuntimeModeSchema.optional(),

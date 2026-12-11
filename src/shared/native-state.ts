@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { runtimeWireSchema } from './daemon-runtime'
+import { runtimeWireSchema } from './daemon/wire'
 
 /** Native host-only state broker; preload exposes existing feature-specific facades. */
 export const nativeStateRequests = {

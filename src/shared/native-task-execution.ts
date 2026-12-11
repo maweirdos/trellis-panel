@@ -106,9 +106,4 @@ export type NativeTaskStart = z.infer<typeof nativeTaskStartSchema>
 export type NativeTaskExecutionRequest = z.infer<typeof nativeTaskExecutionRequestSchema>
 export type NativeTaskExecutionResult = z.infer<typeof nativeTaskExecutionResultSchema>
 export type NativeTaskCorrection = z.infer<typeof nativeTaskCorrectionSchema>
-/** Reserved controls cannot launch, submit outputs, authorize a directory or select another task. */
-export function isBoundedNativeTaskControl(method: string, wire: unknown): boolean {
-  if (method !== 'runtime.taskExecution' || !wire || typeof wire !== 'object' || !('inline' in wire)) return false
-  const value = nativeTaskExecutionRequestSchema.safeParse(wire.inline)
-  return value.success && ['stop', 'reconcile', 'permission'].includes(value.data.operation)
-}
+export { isBoundedNativeTaskControl } from './daemon/task-control-guard'

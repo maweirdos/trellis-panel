@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { jiraOAuthRelaySchema } from './jira-auth'
-import { runtimeWireSchema } from './daemon-runtime'
+import { runtimeWireSchema } from './daemon/wire'
 import { IpcErrorCode } from './ipc-errors'
 import {
   authorizationRequestSchema, bindingRequestSchema, connectionRequestSchema, deliveryReceiptSchema,

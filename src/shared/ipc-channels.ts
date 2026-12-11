@@ -94,6 +94,10 @@ export const ipcInvoke = {
   daemonLifecycleDialog: { state: 'daemonLifecycleDialog:state', decide: 'daemonLifecycleDialog:decide' },
   daemon: {
     inspectRecovery: 'daemon:inspectRecovery',
+    health: 'daemon:health',
+    refreshHealth: 'daemon:refreshHealth',
+    setAutoSwitchOnIdle: 'daemon:setAutoSwitchOnIdle',
+    switchNow: 'daemon:switchNow',
     status: 'daemon:status', start: 'daemon:start', stop: 'daemon:stop', restart: 'daemon:restart',
     preferences: 'daemon:preferences', setPreferences: 'daemon:setPreferences', reconcileStartup: 'daemon:reconcileStartup', logs: 'daemon:logs'
   },
@@ -484,6 +488,9 @@ export const ipcInvoke = {
   desktop: {
     setExplorerMenu: 'desktop:setExplorerMenu'
   },
+  resource: {
+    prewarmIntent: 'resource:prewarmIntent'
+  },
   doc: {
     open: 'doc:open',
     read: 'doc:read',
@@ -604,6 +611,26 @@ export const ipcInvoke = {
     localProviderSave: 'acp:local-provider.save',
     localProviderDelete: 'acp:local-provider.delete',
     providerCapabilities: 'acp:provider.capabilities'
+  },
+  taskExecution: {
+    list: 'taskExecution:list',
+    get: 'taskExecution:get',
+    inspectRepo: 'taskExecution:inspectRepo',
+    listEngines: 'taskExecution:listEngines',
+    pickRepo: 'taskExecution:pickRepo',
+    launch: 'taskExecution:launch',
+    steer: 'taskExecution:steer',
+    respondApproval: 'taskExecution:respondApproval',
+    stop: 'taskExecution:stop',
+    handToBot: 'taskExecution:handToBot',
+    reclaimFromBot: 'taskExecution:reclaimFromBot',
+    runChecks: 'taskExecution:runChecks',
+    revertTurn: 'taskExecution:revertTurn',
+    adoptChanges: 'taskExecution:adoptChanges',
+    syncOutputs: 'taskExecution:syncOutputs',
+    startReview: 'taskExecution:startReview',
+    preflightRemove: 'taskExecution:preflightRemove',
+    remove: 'taskExecution:remove'
   }
 } as const
 
@@ -635,6 +662,7 @@ export const ipcEvent = {
   /** FR：全局热键唤起主窗口时请求恢复上次阅读位置 */
   focusLastReading: 'bridge:focus-last-reading',
   daemonOpenSettings: 'daemon:open-settings',
+  daemonHealthChanged: 'daemon:healthChanged',
   /** T4：只读审阅派发阶段进度 */
   dispatchPhase: 'bridge:dispatch-phase',
   /** cli 长任务事件流（runId 关联，成对出现） */
@@ -649,6 +677,7 @@ export const ipcEvent = {
   creationsChanged: 'creations:changed',
   designWorkspaceEvent: 'designWorkspace:event',
   openArtifactEvent: 'openArtifact:event',
+  taskExecutionEvent: 'taskExecution:event',
   workflowDone: 'workflow:done',
   /** ACP 会话事件流（runId 关联，成对出现；TimelineEvent 双轨混排 + 权限请求） */
   acpOutput: 'acp:output',
@@ -660,6 +689,8 @@ export const ipcEvent = {
   daemonRuntimeReset: 'daemon:runtimeReset',
   /** 窗口最大化状态 */
   windowMaximized: 'window:maximized',
+  /** GUI 潮汐资源治理器向所有渲染窗口推送的当前资源档位（取代旧版无订阅者的 memory-pressure） */
+  resourceTier: 'resource:tier',
   documentOriginReturn: 'doc:origin-return',
   /** 速记窗已显示（渲染层收到后重新聚焦编辑区） */
   quickTodoShown: 'quicktodo:shown',

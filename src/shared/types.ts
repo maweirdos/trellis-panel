@@ -1032,6 +1032,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   creations?: import('./creation-api').CreationApi
   whiteboardV2?: import('./whiteboard-v2-api').WhiteboardV2Api
   openArtifact?: import('./open-artifact').OpenArtifactApi
+  taskExecution?: import('./task-execution-session').TaskExecutionApi
   integrations: import('./integrations').IntegrationApi
   /** Feature guards still detect an older loaded preload independently. */
   jiraIntegration?: import('./jira-integration').JiraIntegrationApi
@@ -1472,6 +1473,12 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   /** Requests normal GUI exit and its daemon-retention choice; success is not an exit receipt. */
   appQuit?: () => Promise<{ ok: true } | IpcFail>
   onWindowMaximized: (cb: (maximized: boolean) => void) => () => void
+  /** 订阅主进程资源治理器推送的四档潮汐状态（active / idle / background / pressure）。 */
+  onResourceTier?: (cb: (event: import('./resource-tier').ResourceTierEvent) => void) => () => void
+  /** 清理当前渲染进程 webFrame 的解码图片/字体/样式缓存（通常仅在 pressure 档调用）。 */
+  clearWebFrameCache?: () => void
+  /** 按用户交互意图请求主进程按需预热对应工作区/懒加载域。 */
+  prewarmIntent?: (intent: import('./resource-tier').PrewarmIntent) => Promise<{ ok: boolean; skipped?: boolean }>
 }
 
 export interface ContextHit {
