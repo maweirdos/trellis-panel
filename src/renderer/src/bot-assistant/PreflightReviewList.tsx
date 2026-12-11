@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'rea
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
+  Circle,
+  CircleDot,
   GitBranch,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -73,6 +77,156 @@ function sourceLabel(channel: BotPreflightView['sourceChannel']): string {
   return '桌面端'
 }
 
+type PreflightStepState = 'done' | 'active' | 'ready' | 'warning' | 'failed' | 'pending'
+
+interface PreflightStep {
+  readonly id: 'worktree' | 'implement' | 'verify' | 'adopt'
+  readonly label: string
+  readonly detail: string
+  readonly state: PreflightStepState
+}
+
+function derivePreflightSteps(item: BotPreflightView, headMoved: boolean): readonly PreflightStep[] {
+  const branch = item.targetBranch ?? '分离分支'
+  const baseShort = item.baseCommit.slice(0, 8)
+  const lastGate = item.gateAttempts.at(-1)
+
+  const worktreeStep: PreflightStep = item.status === 'queued'
+    ? {
+      id: 'worktree',
+      label: '隔离副本准备',
+      detail: `排队等待基于 ${branch} @ ${baseShort} 建立独立副本`,
+      state: 'active',
+    }
+    : headMoved
+      ? {
+        id: 'worktree',
+        label: '隔离副本准备',
+        detail: `基线 ${branch} @ ${baseShort}（当前分支已前进至 ${item.currentHeadCommit?.slice(0, 8)}）`,
+        state: 'warning',
+      }
+      : {
+        id: 'worktree',
+        label: '隔离副本准备',
+        detail: `已基于 ${branch} @ ${baseShort} 独立隔离`,
+        state: 'done',
+      }
+
+  const implementStep: PreflightStep = item.status === 'queued'
+    ? {
+      id: 'implement',
+      label: '隔离编码实现',
+      detail: `待 ${item.engine} 启动执行`,
+      state: 'pending',
+    }
+    : item.status === 'running'
+      ? {
+        id: 'implement',
+        label: '隔离编码实现',
+        detail: `${item.engine} 正在隔离副本中编写改动…`,
+        state: 'active',
+      }
+      : {
+        id: 'implement',
+        label: '隔离编码实现',
+        detail: `已由 ${item.engine} 修改 ${item.changedFiles.length} 个文件${item.repairAttempts > 0 ? ` · 自动重修 ${item.repairAttempts} 次` : ''}`,
+        state: 'done',
+      }
+
+  const verifyStep: PreflightStep = item.status === 'queued' || item.status === 'running'
+    ? {
+      id: 'verify',
+      label: '宿主机命令核验',
+      detail: item.verifyCommand ? `待执行：${item.verifyCommand}` : '待编码完成后进入核验',
+      state: 'pending',
+    }
+    : item.status === 'verifying'
+      ? {
+        id: 'verify',
+        label: '宿主机命令核验',
+        detail: item.verifyCommand ? `正在执行：${item.verifyCommand}` : '正在宿主机执行命令核验…',
+        state: 'active',
+      }
+      : lastGate
+        ? {
+          id: 'verify',
+          label: '宿主机命令核验',
+          detail: `${lastGate.command} · 退出码 ${lastGate.exitCode ?? '未知'}（共 ${item.gateAttempts.length} 次）`,
+          state: lastGate.passed ? 'done' : 'failed',
+        }
+        : {
+          id: 'verify',
+          label: '宿主机命令核验',
+          detail: item.verifyCommand ? `命令：${item.verifyCommand}` : '未配置自动核验命令',
+          state: item.status === 'gate_failed' ? 'failed' : 'done',
+        }
+
+  const adoptStep: PreflightStep = item.status === 'ready_to_adopt'
+    ? {
+      id: 'adopt',
+      label: '核对并采纳回工作区',
+      detail: `补丁 ${item.patchDigest ? item.patchDigest.slice(0, 8) : '待生成'} 已就绪，等待你确认采纳`,
+      state: 'ready',
+    }
+    : item.status === 'conflict_stale'
+      ? {
+        id: 'adopt',
+        label: '核对并采纳回工作区',
+        detail: item.driftReason ?? '分支或补丁已变化，请先刷新核对',
+        state: 'warning',
+      }
+      : item.status === 'gate_failed'
+        ? {
+          id: 'adopt',
+          label: '核对并采纳回工作区',
+          detail: '核验未通过，暂不可采纳（原工作区完好未动）',
+          state: 'failed',
+        }
+        : item.status === 'adopted'
+          ? {
+            id: 'adopt',
+            label: '核对并采纳回工作区',
+            detail: '已采纳并合入原工作区',
+            state: 'done',
+          }
+          : {
+            id: 'adopt',
+            label: '核对并采纳回工作区',
+            detail: '核验完成后供你人工核对采纳',
+            state: 'pending',
+          }
+
+  return [worktreeStep, implementStep, verifyStep, adoptStep]
+}
+
+function StepStatusIcon({ state }: { readonly state: PreflightStepState }): JSX.Element {
+  switch (state) {
+    case 'done':
+      return <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-my-success-text" aria-hidden="true" />
+    case 'active':
+      return <Loader2 size={13} className="mt-0.5 shrink-0 animate-spin text-my-info-text motion-reduce:animate-none" aria-hidden="true" />
+    case 'ready':
+      return <CircleDot size={13} className="mt-0.5 shrink-0 text-my-info-text" aria-hidden="true" />
+    case 'warning':
+      return <AlertTriangle size={13} className="mt-0.5 shrink-0 text-my-warning-text" aria-hidden="true" />
+    case 'failed':
+      return <XCircle size={13} className="mt-0.5 shrink-0 text-my-danger-text" aria-hidden="true" />
+    default:
+      return <Circle size={13} className="mt-0.5 shrink-0 text-my-tertiary" aria-hidden="true" />
+  }
+}
+
+function stepStateLabel(state: PreflightStepState): string {
+  switch (state) {
+    case 'done': return '已完成'
+    case 'active': return '执行中'
+    case 'ready': return '待你核对'
+    case 'warning': return '需注意'
+    case 'failed': return '未通过'
+    default: return '待执行'
+  }
+}
+
 export interface PreflightReviewListProps {
   readonly preflights: readonly BotPreflightView[]
   readonly busy: boolean
@@ -104,6 +258,7 @@ function PreflightReviewCard({
   const isInFlight = item.status === 'queued' || item.status === 'running' || item.status === 'verifying'
   const lastGate = item.gateAttempts.at(-1)
   const headMoved = Boolean(item.currentHeadCommit && item.currentHeadCommit !== item.baseCommit)
+  const steps = derivePreflightSteps(item, headMoved)
   const canAdopt = Boolean(item.patchDigest) && (
     item.status === 'ready_to_adopt' ||
     (item.status === 'conflict_stale' && !headMoved)
@@ -163,7 +318,7 @@ function PreflightReviewCard({
         <p className="my-item-description whitespace-pre-wrap">{item.summary}</p>
       )}
 
-      {item.driftReason && (
+      {item.driftReason && item.status !== 'conflict_stale' && (
         <div
           role="status"
           className="rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs text-my-warning-text"
@@ -172,24 +327,62 @@ function PreflightReviewCard({
         </div>
       )}
 
-      {lastGate && (
-        <div className="space-y-1 rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-my-xs tabular-nums">
-            <span className="truncate text-my-secondary">命令：{lastGate.command}</span>
-            <span className={lastGate.passed ? 'text-my-success-text' : 'text-my-danger-text'}>
-              退出码 {lastGate.exitCode ?? '未知'} · 第 {item.gateAttempts.length}/3 次
-              {item.repairAttempts > 0 ? `（已自动重修 ${item.repairAttempts} 次）` : ''}
-            </span>
-          </div>
-          {lastGate.outputTail && (
-            <SummaryDisclosure summary="查看检查输出日志">
-              <pre className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-my-base border border-my-line bg-my-layer-2 p-2 font-mono text-my-2xs text-my-secondary">
-                {lastGate.outputTail}
-              </pre>
-            </SummaryDisclosure>
-          )}
-        </div>
-      )}
+      <ol
+        aria-label="隔离预做执行步骤"
+        className="space-y-1.5 rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-2"
+      >
+        {steps.map((step, index) => {
+          const titleTone =
+            step.state === 'failed'
+              ? 'text-my-danger-text'
+              : step.state === 'warning'
+                ? 'text-my-warning-text'
+                : step.state === 'pending'
+                  ? 'text-my-tertiary'
+                  : 'text-my-primary'
+          return (
+            <li key={step.id} className="space-y-1">
+              <div className="flex items-start gap-2 text-my-xs">
+                <StepStatusIcon state={step.state} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                    <span className={`font-medium tabular-nums ${titleTone}`}>
+                      {index + 1}. {step.label}
+                    </span>
+                    <span className="sr-only">（{stepStateLabel(step.state)}）</span>
+                  </div>
+                  <p className="mt-0.5 break-words text-my-xs text-my-secondary tabular-nums">
+                    {step.detail}
+                  </p>
+                </div>
+              </div>
+              {step.id === 'verify' && item.gateAttempts.length > 0 && (
+                <div className="ml-5 space-y-1.5 border-l border-my-line pl-2.5">
+                  {item.gateAttempts.length > 1 && (
+                    <ul className="space-y-0.5 text-my-2xs text-my-tertiary tabular-nums">
+                      {item.gateAttempts.map((attempt) => (
+                        <li key={attempt.attempt} className="flex items-center justify-between gap-2">
+                          <span className="truncate">第 {attempt.attempt} 次：{attempt.command}</span>
+                          <span className={attempt.passed ? 'shrink-0 text-my-success-text' : 'shrink-0 text-my-danger-text'}>
+                            {attempt.passed ? '通过' : `退出码 ${attempt.exitCode ?? '未知'}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {lastGate?.outputTail && (
+                    <SummaryDisclosure summary="查看检查输出日志">
+                      <pre className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-my-base border border-my-line bg-my-layer-2 p-2 font-mono text-my-2xs text-my-secondary">
+                        {lastGate.outputTail}
+                      </pre>
+                    </SummaryDisclosure>
+                  )}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
 
       <SummaryDisclosure
         summary={`查看改动明细与 Diff（${item.changedFiles.length} 个文件${item.patchDigest ? ` · ${item.patchDigest.slice(0, 8)}` : ''}）`}
