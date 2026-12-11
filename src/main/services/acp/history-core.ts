@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import { compactSqliteDatabase, enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
+import { compactSqliteDatabase } from '../storage/zstd-codec'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -67,8 +68,8 @@ export class AcpHistoryCore {
     const fresh = !existsSync(path)
     this.db = new DatabaseSync(path)
     try {
+      applyBoundedSqlitePragmas(this.db, { enableIncrementalAutoVacuumIfFresh: fresh })
       if (fresh) {
-        enableIncrementalAutoVacuumIfFresh(this.db)
         this.db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;')
         this.db.exec(SCHEMA)
         this.db.prepare('INSERT INTO archive_meta VALUES(?,?)').run('version', String(DB_VERSION))
@@ -83,6 +84,7 @@ export class AcpHistoryCore {
       if (!epoch?.value) throw new Error('Conversation archive identity missing; original database retained')
       this.epoch = epoch.value
       this.db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000; PRAGMA secure_delete=ON;')
+      runBoundedIncrementalVacuum(this.db)
     } catch (error) { this.db.close(); throw error }
   }
   close(): void { this.db.close() }

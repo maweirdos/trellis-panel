@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { CONVERSATION_DDL, CONVERSATION_SCHEMA_VERSION } from './schema'
 import { enableIncrementalAutoVacuumIfFresh } from '../../storage/zstd-codec'
+import { registerSqliteDatabase } from '../../sqlite-pragmas'
 
 export interface ConversationDatabase extends DatabaseSync {}
 
@@ -15,8 +16,8 @@ export function openConversationDatabase(directory: string): DatabaseSync {
   database.exec('PRAGMA journal_mode = WAL')
   database.exec('PRAGMA journal_size_limit = 4194304')
   database.exec('PRAGMA synchronous = NORMAL')
-  database.exec('PRAGMA temp_store = MEMORY')
-  database.exec('PRAGMA cache_size = -16384')
+  database.exec('PRAGMA temp_store = FILE')
+  database.exec('PRAGMA cache_size = -8192')
   database.exec('PRAGMA foreign_keys = ON')
   database.exec('PRAGMA busy_timeout = 5000')
   database.exec('BEGIN IMMEDIATE')
@@ -57,6 +58,7 @@ export function openConversationDatabase(directory: string): DatabaseSync {
       .run(String(CONVERSATION_SCHEMA_VERSION))
     database.prepare("INSERT OR IGNORE INTO conversation_meta (key, value) VALUES ('storage_id', ?)").run(randomUUID())
     database.exec('COMMIT')
+    registerSqliteDatabase(`conversation-v2:${resolved}`, database, { cacheSizeKiB: 8192 })
     return database
   } catch (error) {
     database.exec('ROLLBACK')

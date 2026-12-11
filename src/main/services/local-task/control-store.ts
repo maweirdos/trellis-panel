@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
+import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
 import {
   CONTROL_SCHEMA_V1_DDL,
   STORE_DB_VERSION,
@@ -60,6 +61,7 @@ export class LocalControlStore {
     try {
       db = new DatabaseSync(path)
       db.exec(`PRAGMA busy_timeout=${LOCAL_CONTROL_MAIN_BUSY_TIMEOUT_MS}; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;`)
+      applyBoundedSqlitePragmas(db, { enableIncrementalAutoVacuumIfFresh: true })
     } catch (e) {
       this.closeQuietly(db)
       this.state = isTransientControlLock(e) ? 'busy' : 'corrupted'

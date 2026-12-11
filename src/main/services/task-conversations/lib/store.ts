@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, existsSync, lstatSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { externalConversationSchema, type ExternalConversation, type TaskConversationBinding } from '../../../../shared/task-conversations'
 import { CONTROL_SCHEMA_V1_DDL, STORE_DB_VERSION } from '../../observability/store-core'
+import { applyBoundedSqlitePragmas } from '../../sqlite-pragmas'
 import { runtimeDirOf, taskRefFor, type KnownTaskDir } from '../../task-identity'
 import { aliasTarget, sameTask, type TaskOwner } from './identity'
 import { TaskConversationError } from '../types'
@@ -36,10 +37,12 @@ export class ConversationStore {
     mkdirSync(directory, { recursive: true })
     if (!inside(root, realpathSync(directory))) throw new TaskConversationError('E_CONFLICT', '控制库目录不属于当前项目')
     const path = join(directory, 'control.sqlite')
-    if (existsSync(path)) ownedPath(root, path)
+    const fresh = !existsSync(path)
+    if (!fresh) ownedPath(root, path)
     this.db = new DatabaseSync(path)
     try {
       this.db.exec('PRAGMA busy_timeout=50;')
+      applyBoundedSqlitePragmas(this.db, { enableIncrementalAutoVacuumIfFresh: fresh })
       const base = this.version('control_schema_meta', 'dbVersion')
       const own = this.version('task_conversation_meta', 'schemaVersion')
       if (base > STORE_DB_VERSION || own > 1) throw new TaskConversationError('E_UNAVAILABLE', '控制库由更新版本创建，拒绝写入')

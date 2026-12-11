@@ -84,6 +84,40 @@ interface CachedBacklinkFile {
 const backlinkFileCache = new Map<string, CachedBacklinkFile>()
 const BACKLINK_CACHE_LIMIT = 4096
 
+function normalizePathPrefix(root: string): string {
+  const abs = resolve(root)
+  const withSep = abs.endsWith(sep) ? abs : abs + sep
+  return process.platform === 'win32' ? withSep.toLowerCase() : withSep
+}
+
+function belongsToRoot(filePath: string, normalizedPrefix: string): boolean {
+  const normalized = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath)
+  return normalized.startsWith(normalizedPrefix) || normalized + sep === normalizedPrefix
+}
+
+/** 释放全量扫描与文档搜索 LRU 缓存（关闭项目或退出时调用）。 */
+export function clearScanCaches(): void {
+  taskDirCache.clear()
+  sessionFileCache.clear()
+  docFileCache.clear()
+  backlinkFileCache.clear()
+}
+
+/**
+ * 切换项目时释放不属于当前项目的旧缓存条目，
+ * 同时保留刚扫描完成的新项目缓存，避免二次全盘重读。
+ */
+export function clearScanCachesExceptRoot(keepRoot: string): void {
+  const prefix = normalizePathPrefix(keepRoot)
+  for (const cache of [taskDirCache, sessionFileCache, docFileCache, backlinkFileCache] as const) {
+    for (const key of cache.keys()) {
+      if (!belongsToRoot(key, prefix)) {
+        cache.delete(key)
+      }
+    }
+  }
+}
+
 function parseTaskRecord(taskJsonPath: string, knownStat?: { mtimeMs: number; size: number }): {
   record: TaskRecord | null
   error?: string

@@ -91,6 +91,18 @@ const WAIT_READY_SCRIPT = `(async () => {
   return true;
 })()`
 
+const activeDesignThumbnailManagers = new Set<DesignThumbnailManager>()
+
+/**
+ * 内存压力或主窗口长时隐藏时，立即释放所有空闲中的设计工作台离屏缩略图窗口并清空其内存缓存
+ * （磁盘缓存完整保留，下次按需零丢失回源）。
+ */
+export function disposeIdleThumbnailWindow(): void {
+  for (const manager of activeDesignThumbnailManagers) {
+    manager.disposeIdleWindow()
+  }
+}
+
 export class DesignThumbnailManager {
   private readonly deps: DesignThumbnailDeps
   private readonly memoryCache = new Map<string, MemoryThumbEntry>()
@@ -104,6 +116,7 @@ export class DesignThumbnailManager {
 
   constructor(deps: DesignThumbnailDeps) {
     this.deps = deps
+    activeDesignThumbnailManagers.add(this)
   }
 
   private thumbsDir(): string {
@@ -219,8 +232,22 @@ export class DesignThumbnailManager {
     void this.enqueueCapture(documentId, revision, priority).catch(() => undefined)
   }
 
+  disposeIdleWindow(): boolean {
+    if (this.disposed) return false
+    this.memoryCache.clear()
+    if (this.draining || this.pendingQueue.size > 0) return false
+    if (this.idleDisposeTimer) {
+      clearTimeout(this.idleDisposeTimer)
+      this.idleDisposeTimer = null
+    }
+    if (!this.reusableWindow) return false
+    this.destroyReusableWindow()
+    return true
+  }
+
   dispose(): void {
     this.disposed = true
+    activeDesignThumbnailManagers.delete(this)
     if (this.idleDisposeTimer) {
       clearTimeout(this.idleDisposeTimer)
       this.idleDisposeTimer = null

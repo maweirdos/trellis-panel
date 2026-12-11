@@ -329,6 +329,18 @@ function buildCaptureInspectionScript(artifactType: string): string {
   })(${JSON.stringify(artifactType)})`
 }
 
+const activeOpenArtifactThumbnailManagers = new Set<OpenArtifactThumbnailManager>()
+
+/**
+ * 内存压力或主窗口长时隐藏时，立即释放所有空闲中的 Open Artifact 离屏缩略图窗口并清空其内存缓存
+ * （磁盘缓存完整保留，下次按需零丢失回源）。
+ */
+export function disposeIdleThumbnailWindow(): void {
+  for (const manager of activeOpenArtifactThumbnailManagers) {
+    manager.disposeIdleWindow()
+  }
+}
+
 export class OpenArtifactThumbnailManager {
   private readonly deps: ThumbnailManagerDeps
   private readonly memoryCache = new Map<string, MemoryCacheEntry>()
@@ -343,6 +355,7 @@ export class OpenArtifactThumbnailManager {
 
   constructor(deps: ThumbnailManagerDeps) {
     this.deps = deps
+    activeOpenArtifactThumbnailManagers.add(this)
   }
 
   private rememberMemory(id: string, entry: MemoryCacheEntry): void {
@@ -501,8 +514,22 @@ export class OpenArtifactThumbnailManager {
     }
   }
 
+  disposeIdleWindow(): boolean {
+    if (this.disposed) return false
+    this.memoryCache.clear()
+    if (this.draining || this.pendingQueue.size > 0) return false
+    if (this.idleDisposeTimer) {
+      clearTimeout(this.idleDisposeTimer)
+      this.idleDisposeTimer = null
+    }
+    if (!this.reusableWindow) return false
+    this.destroyReusableWindow()
+    return true
+  }
+
   dispose(): void {
     this.disposed = true
+    activeOpenArtifactThumbnailManagers.delete(this)
     for (const timer of this.debounceTimers.values()) {
       clearTimeout(timer)
     }

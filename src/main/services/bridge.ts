@@ -1,10 +1,12 @@
 import { app, BrowserWindow } from 'electron'
 import { errorText } from '../../shared/errors'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, copyFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, watch, type FSWatcher } from 'fs'
 import { join } from 'path'
-import { watch, type FSWatcher } from 'chokidar'
 import { appCliPowerShell, appCliScript } from './access/app-cli'
 import { accessEndpointPath } from './access/endpoint'
+import { broadcastHostEvent, installHostEventSink, installWindowBroadcaster } from './host-event-sink'
+
+export { installHostEventSink }
 
 /**
  * AI-tool bridge: lets codex / zcode / trellis hooks talk to the panel.
@@ -23,6 +25,9 @@ export interface BridgeHandlers {
 }
 
 let inboxWatcher: FSWatcher | null = null
+const inboxDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const INBOX_SETTLE_MS = 250
+const MAX_PENDING_INBOX_FILES = 256
 
 export function bridgeDir(): string {
   return join(app.getPath('userData'), 'bridge')
@@ -54,19 +59,58 @@ export function startInbox(handlers: BridgeHandlers): void {
       // best effort
     }
   }
+  const scheduleFile = (file: string): void => {
+    if (!file.endsWith('.json')) return
+    const existing = inboxDebounceTimers.get(file)
+    if (existing) clearTimeout(existing)
+    else if (inboxDebounceTimers.size >= MAX_PENDING_INBOX_FILES) return
+    const timer = setTimeout(() => {
+      inboxDebounceTimers.delete(file)
+      if (!existsSync(file)) return
+      processFile(file)
+    }, INBOX_SETTLE_MS)
+    timer.unref()
+    inboxDebounceTimers.set(file, timer)
+  }
+  const drainDirectory = (): void => {
+    try {
+      for (const f of readdirSync(dir)) scheduleFile(join(dir, f))
+    } catch {
+      // ignore
+    }
+  }
   // drain leftovers first
   try {
     for (const f of readdirSync(dir)) processFile(join(dir, f))
   } catch {
     // ignore
   }
-  inboxWatcher = watch(dir, { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 250 } })
-  inboxWatcher.on('add', processFile)
+  try {
+    inboxWatcher = watch(dir, { persistent: false }, (_eventType, rawFilename) => {
+      if (!rawFilename) {
+        drainDirectory()
+        return
+      }
+      if (!rawFilename.endsWith('.json')) return
+      scheduleFile(join(dir, rawFilename))
+    })
+    inboxWatcher.on('error', () => {
+      stopInbox()
+    })
+  } catch {
+    inboxWatcher = null
+  }
 }
 
 export function stopInbox(): void {
+  for (const timer of inboxDebounceTimers.values()) clearTimeout(timer)
+  inboxDebounceTimers.clear()
   if (inboxWatcher) {
-    inboxWatcher.close().catch(() => undefined)
+    try {
+      inboxWatcher.close()
+    } catch {
+      // ignore
+    }
     inboxWatcher = null
   }
 }
@@ -192,13 +236,6 @@ exit /b 1
   }
 }
 
-let hostEventSink: ((channel: string, payload: unknown) => void) | undefined
-/** Installed once by the rendererless execution host; observers cannot affect execution. */
-export function installHostEventSink(sink: (channel: string, payload: unknown) => void): () => void {
-  if (hostEventSink) throw new Error('A host event sink is already installed')
-  hostEventSink = sink
-  return () => { if (hostEventSink === sink) hostEventSink = undefined }
-}
 const AUXILIARY_SKIP_CHANNELS = new Set([
   'snapshot:updated',
   'acp:output',
@@ -220,10 +257,12 @@ function shouldSkipWindowBroadcast(w: BrowserWindow, channel: string): boolean {
   return false
 }
 
-export function broadcastToWindows(channel: string, payload: unknown): void {
-  try { hostEventSink?.(channel, payload) }
-  catch { process.emitWarning('Host observation delivery failed; native execution remains owned.', { code: 'TRELLIS_HOST_OBSERVER' }) }
+installWindowBroadcaster((channel, payload) => {
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed() && !shouldSkipWindowBroadcast(w, channel)) w.webContents.send(channel, payload)
   }
+})
+
+export function broadcastToWindows(channel: string, payload: unknown): void {
+  broadcastHostEvent(channel, payload)
 }

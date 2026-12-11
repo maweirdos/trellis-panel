@@ -1,8 +1,9 @@
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 import { promises as fs } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import { DesktopTeamError, MAX_PENDING_BYTES, MAX_PENDING_COUNT, MAX_RPC_BYTES, type WorkerOperation, type WorkerResponse } from './types'
 
@@ -62,7 +63,7 @@ export class DesktopTeamStore {
     }
   }
   private async start(): Promise<void> {
-    const worker = new Worker(this.workerFile)
+    const worker = createBoundedWorker(this.workerFile)
     this.worker = worker
     worker.on('message', (message: WorkerResponse) => {
       if (this.worker !== worker) return

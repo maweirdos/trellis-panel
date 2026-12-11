@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 import { randomUUID } from 'node:crypto'
 import {
   observationQueryRequestSchema,
@@ -27,6 +27,7 @@ import {
   type PanelBinding
 } from './identity'
 import { redactText, type StoreBindingContext, type StoreLimits, type VerifyAliasesResult } from './store-core'
+import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import type { ObservationWorkerRequest, ObservationWorkerResponse } from './observation-worker'
 import { readTrellisTaskId, scanKnownTaskDirs, taskRefFor, observationRuntimeExists } from '../task-identity'
@@ -149,7 +150,7 @@ function killWorker(reason: Error): void {
 function ensureWorker(): Worker {
   clearIdleTerminateTimer()
   if (worker !== null) return worker
-  const w = new Worker(resolveWorkerFile())
+  const w = createBoundedWorker(resolveWorkerFile())
   w.unref()
   w.on('message', (msg: ObservationWorkerResponse) => {
     const entry = pending.get(msg.requestId)
@@ -342,6 +343,8 @@ export async function initObservationForRoot(
     workerBinding = null
     void workerRequest({ op: 'close', args: null }).catch(() => {
       /* 关闭失败留给 exit 兜底；下一项目 init 会重建连接 */
+    }).finally(() => {
+      scheduleIdleTerminate()
     })
   }
   // 先探测后创建：无绑定痕迹的项目不写入任何 runtime 文件
@@ -521,6 +524,7 @@ export function unsubscribeObservations(subscriptionId: string): void {
   if (!sub) return
   clearInterval(sub.timer)
   subscriptions.delete(subscriptionId)
+  scheduleIdleTerminate()
 }
 
 /* ---------------- 别名编排（taskRef 身份与归档续接） ---------------- */

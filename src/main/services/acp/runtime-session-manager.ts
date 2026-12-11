@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import * as Effect from 'effect/Effect'
 import type { AcpAgentConfig, AcpSessionStatus } from '../../../shared/types'
 import { resolveAdmittedLocalProvider } from './local-providers'
@@ -151,8 +151,8 @@ export type AcpRuntimeCapacityDecision =
 
 export type AcpRuntimeCapacityReason = AcpRuntimeReleaseClassification | 'capacity-release-required' | 'capacity-reserved'
 
-export const RECENT_USE_PIN_MS = 10 * 60_000
-export const IDLE_RELEASE_AFTER_MS = 30 * 60_000
+export const RECENT_USE_PIN_MS = 2 * 60_000
+export const IDLE_RELEASE_AFTER_MS = 5 * 60_000
 export const IDLE_RELEASE_POLL_MS = 60_000
 const OWNER_CAPACITY = 4
 const UNKNOWN_OWNER_CAPACITY = 1
@@ -181,7 +181,7 @@ export function boundedProviderFamily(value: string): AcpRuntimeProviderFamily {
 
 function providerFamily(runtime: AcpAgentConfig | undefined, fallbackAgentId: string): AcpRuntimeProviderFamily {
   if (runtime?.launchKind === 'local') {
-    try { return boundedProviderFamily(resolveAdmittedLocalProvider(app.getPath('userData'), runtime.id).agentId) }
+    try { return boundedProviderFamily(resolveAdmittedLocalProvider(getUserDataPath(), runtime.id).agentId) }
     catch { return 'unknown' }
   }
   const runtimeId = runtime?.id ?? fallbackAgentId

@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
-import { compactSqliteDatabase, enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
+import { compactSqliteDatabase } from '../storage/zstd-codec'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, statSync } from 'fs'
 import { join } from 'path'
@@ -276,10 +277,10 @@ export class ObservationStoreCore {
     let db: DatabaseSync | null = null
     try {
       db = new DatabaseSync(path)
-      if (fresh) enableIncrementalAutoVacuumIfFresh(db)
       // busy_timeout 与 Python Hook 生产者的 5ms 预算不同：这是 worker 侧对
       // 短暂锁竞争的有限等待（与 control 连接对称，G4-1 check P2）
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000;')
+      applyBoundedSqlitePragmas(db, { enableIncrementalAutoVacuumIfFresh: fresh })
     } catch (e) {
       // 打开/PRAGMA 即失败：必须关闭句柄（Windows 上残留句柄会让重建 rename 报 EBUSY）
       if (db !== null) {
@@ -302,6 +303,7 @@ export class ObservationStoreCore {
       }
       const check = db.prepare('PRAGMA quick_check(1)').get() as { quick_check?: unknown } | undefined
       if (check?.quick_check !== 'ok') throw new Error('quick_check failed')
+      runBoundedIncrementalVacuum(db)
       this.obs = db
       this.obsState = 'active'
       this.obsPauseReason = null
@@ -390,6 +392,7 @@ export class ObservationStoreCore {
       db = new DatabaseSync(path)
       // busy_timeout 与主进程 LocalControlStore 对称：双写者短事务共存（G4-1 check P2）
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=2000;')
+      applyBoundedSqlitePragmas(db, { enableIncrementalAutoVacuumIfFresh: fresh })
     } catch (e) {
       if (db !== null) {
         try {
@@ -433,6 +436,7 @@ export class ObservationStoreCore {
         current = m.toVersion
       }
       db.prepare("INSERT OR REPLACE INTO control_schema_meta(key, value) VALUES('dbVersion', ?)").run(String(current))
+      runBoundedIncrementalVacuum(db)
       this.ctrl = db
       this.ctrlState = 'active'
     } catch (e) {

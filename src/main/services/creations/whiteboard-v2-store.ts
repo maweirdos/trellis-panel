@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
+import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
 import { z } from 'zod'
 import { assertCreationMember, assertCreationRevision, authorizeWhiteboardCommand, canReadWhiteboard, executeWhiteboardCommand, summarizeWhiteboard, visibleCreationComments, CreationError } from '../../../shared/creations-domain'
 import { CREATION_MAX_RESPONSE_BYTES, creationBodySchema, creationCommandReplySchema, creationCommandResultSchema, type CreationActorContext, type CreationCommandReply, type CreationCommandResult } from '../../../shared/creations'
@@ -47,8 +47,8 @@ export class WhiteboardV2LocalStore {
     if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile()) fail('STORE_PATH', 'Whiteboard database file cannot be verified')
     const db = new DatabaseSync(path)
     try {
-      enableIncrementalAutoVacuumIfFresh(db)
       db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;')
+      applyBoundedSqlitePragmas(db, { enableIncrementalAutoVacuumIfFresh: true })
       db.exec('BEGIN IMMEDIATE')
       try {
         const id = Number(db.prepare('PRAGMA application_id').get()?.application_id)

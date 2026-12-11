@@ -1,6 +1,6 @@
 /** Only the owned worker opens this private team-client database. */
 import { DatabaseSync } from 'node:sqlite'
-import { enableIncrementalAutoVacuumIfFresh } from '../storage/zstd-codec'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -41,7 +41,7 @@ export class DesktopTeamStoreCore {
     this.db = new DatabaseSync(path)
     try {
       this.db.exec('PRAGMA busy_timeout=50')
-      if (fresh) enableIncrementalAutoVacuumIfFresh(this.db)
+      applyBoundedSqlitePragmas(this.db, { enableIncrementalAutoVacuumIfFresh: fresh })
       const storedVersion = fresh ? 0 : Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
       if (!fresh) {
         if (this.db.prepare('PRAGMA application_id').get()?.application_id !== 0x54445431 || ![1, 2, 3, 4, 5, 6].includes(storedVersion)) throw new DesktopTeamError('STORE_VERSION', '团队本地存储版本未知，原文件已保留')
@@ -75,6 +75,7 @@ export class DesktopTeamStoreCore {
           if (record.state === 'dispatching') this.saveCommand({ ...record, state: 'acknowledgement-unknown', outcomeUnknown: true, updatedAt: Date.now(), lastErrorCode: 'PROCESS_RESTART_AFTER_DISPATCH' })
         }
       })
+      runBoundedIncrementalVacuum(this.db)
     } catch (error) { this.db.close(); throw error }
   }
   close(): void { this.db.close() }

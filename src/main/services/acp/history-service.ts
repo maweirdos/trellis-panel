@@ -1,6 +1,7 @@
-import { app } from 'electron'
-import { Worker } from 'node:worker_threads'
+import { getUserDataPath } from '../../daemon/host-env'
+import type { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
+import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import { canonicalDirectory } from './metadata'
 import type { AcpSessionRecord, TimelineEvent } from '../../../shared/types'
@@ -23,15 +24,43 @@ let bufferedBytes = 0
 let bufferedCount = 0
 let worker: Worker | undefined
 let ready: Promise<void> | undefined
+let drainingClose: Promise<void> | undefined
 let nextId = 1
 let timer: NodeJS.Timeout | undefined
 let idleTimer: NodeJS.Timeout | undefined
 let writing: Promise<void> | undefined
 const HEALTH_CACHE_LIMIT = 512
-const WORKER_IDLE_TTL_MS = 180_000
+const WORKER_IDLE_TTL_MS = 120_000
+const IDLE_CLOSE_TIMEOUT_MS = 2_000
 
 function clearIdleTimer(): void {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined }
+}
+function retireIdleWorker(): void {
+  const stale = worker
+  if (!stale) return
+  worker = undefined
+  ready = undefined
+  const closeRequestId = nextId++
+  const work = new Promise<void>((resolveClose) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(closeTimeout)
+      void stale.terminate().catch(() => undefined).finally(resolveClose)
+    }
+    const closeTimeout = setTimeout(finish, IDLE_CLOSE_TIMEOUT_MS)
+    closeTimeout.unref()
+    stale.on('message', (message: HistoryWorkerResponse) => {
+      if (message.requestId === closeRequestId) finish()
+    })
+    stale.once('exit', finish)
+    try { stale.postMessage({ op: 'close', requestId: closeRequestId } satisfies HistoryWorkerRequest) }
+    catch { finish() }
+  })
+  drainingClose = work
+  void work.finally(() => { if (drainingClose === work) drainingClose = undefined })
 }
 function scheduleIdleClose(): void {
   clearIdleTimer()
@@ -39,13 +68,7 @@ function scheduleIdleClose(): void {
   idleTimer = setTimeout(() => {
     idleTimer = undefined
     if (!worker || requests.size > 0 || buffered.size > 0 || writing || timer) return
-    const active = worker
-    void request({ op: 'close' }).catch(() => undefined).finally(() => {
-      if (worker === active && requests.size === 0 && buffered.size === 0 && !writing) {
-        worker = undefined; ready = undefined
-        void active.terminate().catch(() => undefined)
-      }
-    })
+    retireIdleWorker()
   }, WORKER_IDLE_TTL_MS)
   idleTimer.unref()
 }
@@ -97,8 +120,10 @@ function request<T>(operation: HistoryOperation): Promise<T> {
 }
 export function ensureAcpHistory(): Promise<void> {
   if (ready) return ready
+  clearIdleTimer()
   ready = (async () => {
-    const active = new Worker(neighborWorkerFile('history-worker.js', 'TRELLIS_ACP_HISTORY_WORKER_FILE'))
+    if (drainingClose) await drainingClose.catch(() => undefined)
+    const active = createBoundedWorker(neighborWorkerFile('history-worker.js', 'TRELLIS_ACP_HISTORY_WORKER_FILE'))
     worker = active
     active.on('message', (message: HistoryWorkerResponse) => {
       const entry = requests.get(message.requestId)
@@ -111,8 +136,8 @@ export function ensureAcpHistory(): Promise<void> {
     active.on('error', (error) => { if (worker === active) { worker = undefined; ready = undefined; unavailable(error) } })
     active.on('exit', (code) => { if (worker === active) { worker = undefined; ready = undefined; unavailable(new Error(`Conversation archive worker exited (${code})`)) } })
     active.unref()
-    const directory = join(app.getPath('userData'), 'acp')
-    await request({ op: 'init', directory, sourceDirectory: join(app.getPath('userData'), 'acp-sessions') })
+    const directory = join(getUserDataPath(), 'acp')
+    await request({ op: 'init', directory, sourceDirectory: join(getUserDataPath(), 'acp-sessions') })
   })().catch((error: unknown) => {
     const active = worker; worker = undefined; ready = undefined
     if (active) void active.terminate()
@@ -125,7 +150,7 @@ export function ensureAcpHistory(): Promise<void> {
 /** Called at admission, before the bounded compatibility cache is trimmed. */
 export function archiveAcpEvent(record: AcpSessionRecord, event?: TimelineEvent): void {
   const id = record.sessionId
-  if (readHistoryDeletion(join(app.getPath('userData'), 'acp'), record.projectRoot, id)) return
+  if (readHistoryDeletion(join(getUserDataPath(), 'acp'), record.projectRoot, id)) return
   let item = buffered.get(id)
   if (!item) { item = { record, events: [], dirty: true, pendingBytes: 0 }; buffered.set(id, item) }
   item.record = record; item.dirty = true
@@ -203,7 +228,10 @@ export async function flushAcpHistory(): Promise<void> {
   const completion: Promise<void> = operation.catch((error: unknown) => {
     unavailable(error instanceof Error ? error : new Error(String(error)))
     throw error
-  }).finally(() => { if (writing === completion) writing = undefined })
+  }).finally(() => {
+    if (writing === completion) writing = undefined
+    scheduleIdleClose()
+  })
   writing = completion
   return completion
 }
@@ -254,8 +282,12 @@ export async function readAcpTitleMaterial(root: string, sessionId: string): Pro
 export async function stopAcpHistory(): Promise<void> {
   clearIdleTimer()
   await flushAcpHistory()
-  if (!worker) return
+  if (!worker) {
+    if (drainingClose) await drainingClose.catch(() => undefined)
+    return
+  }
   await request({ op: 'close' })
   const active = worker; worker = undefined; ready = undefined
   await active.terminate()
+  if (drainingClose) await drainingClose.catch(() => undefined)
 }

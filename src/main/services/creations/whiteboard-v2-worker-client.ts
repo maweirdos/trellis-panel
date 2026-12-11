@@ -1,8 +1,9 @@
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 import { resolve } from 'node:path'
 import { creationCommandReplySchema, type CreationCommandReply } from '../../../shared/creations'
 import { whiteboardV2ListInputSchema, whiteboardV2ListSchema, whiteboardV2ViewInputSchema, whiteboardV2ViewSchema, type WhiteboardV2Command, type WhiteboardV2List, type WhiteboardV2View } from '../../../shared/creation-whiteboard-v2'
 import type { z } from 'zod'
+import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import type { PendingWhiteboardV2 } from './whiteboard-v2-store'
 import { WHITEBOARD_WORKER_MAX_MESSAGE_BYTES, WHITEBOARD_WORKER_MAX_PENDING_BYTES, WHITEBOARD_WORKER_MAX_PENDING_COUNT,
@@ -17,9 +18,16 @@ export class WhiteboardWorkerError extends Error {
   }
 }
 
+const WHITEBOARD_WORKER_IDLE_TTL_MS = 120_000
+const WHITEBOARD_IDLE_CLOSE_TIMEOUT_MS = 2_000
+
 /** Trusted main-process client only; callers must derive and revalidate actor/source authority. */
 export class WhiteboardV2WorkerClient {
   private worker: Worker | null = null
+  private starting: Promise<void> | null = null
+  private drainingClose: Promise<void> | null = null
+  private idleTimer: NodeJS.Timeout | null = null
+  private idleParked = false
   private readonly pendingRequests = new Map<number, Pending>()
   private readonly retained = new Map<number, Retained>()
   private pendingBytes = 0
@@ -28,20 +36,86 @@ export class WhiteboardV2WorkerClient {
   private closing: Promise<void> | null = null
   private closed = false
   private closeAttempted = false
-  private constructor(private readonly timeoutMs: number, private readonly root: string, private readonly workerFile: string) {}
+  private constructor(
+    private readonly timeoutMs: number,
+    private readonly root: string,
+    private readonly workerFile: string,
+    private readonly idleTtlMs: number
+  ) {}
 
-  static async open(input: { root: string; workerFile?: string; requestTimeoutMs?: number }): Promise<WhiteboardV2WorkerClient> {
+  static async open(input: { root: string; workerFile?: string; requestTimeoutMs?: number; idleTtlMs?: number }): Promise<WhiteboardV2WorkerClient> {
     const timeout = input.requestTimeoutMs ?? 15000
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 120000) throw new WhiteboardWorkerError('INVALID_INPUT', 'Invalid whiteboard worker timeout')
     const root = resolve(input.root), workerFile = input.workerFile ?? neighborWorkerFile('whiteboard-v2-worker.js', 'TRELLIS_WHITEBOARD_V2_WORKER_FILE')
-    const client = new WhiteboardV2WorkerClient(timeout, root, workerFile)
-    const worker = new Worker(workerFile)
-    client.worker = worker
-    worker.on('message', (raw: unknown) => client.receive(worker, raw))
-    worker.on('error', () => client.lost(worker))
-    worker.on('exit', () => client.lost(worker))
-    try { await client.request({ op: 'init', root }); return client }
-    catch (error) { if (client.worker === worker) client.lost(worker); await worker.terminate(); throw error }
+    const client = new WhiteboardV2WorkerClient(timeout, root, workerFile, input.idleTtlMs ?? WHITEBOARD_WORKER_IDLE_TTL_MS)
+    await client.startWorker()
+    return client
+  }
+  private clearIdleTimer(): void {
+    if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null }
+  }
+  private scheduleIdleClose(): void {
+    this.clearIdleTimer()
+    if (this.closed || this.closing || !this.worker || this.pendingRequests.size > 0 || this.retained.size > 0 || this.idleTtlMs <= 0) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if (this.closed || this.closing || !this.worker || this.pendingRequests.size > 0 || this.retained.size > 0) return
+      this.retireIdleWorker()
+    }, this.idleTtlMs)
+    this.idleTimer.unref()
+  }
+  private retireIdleWorker(): void {
+    const stale = this.worker
+    if (!stale) return
+    this.worker = null
+    this.idleParked = true
+    const closeRequestId = ++this.nextId
+    const work = new Promise<void>((resolveClose) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        void stale.terminate().catch(() => undefined).finally(resolveClose)
+      }
+      const timer = setTimeout(finish, WHITEBOARD_IDLE_CLOSE_TIMEOUT_MS)
+      timer.unref()
+      stale.on('message', (raw: unknown) => {
+        const parsed = whiteboardWorkerResponseSchema.safeParse(raw)
+        if (parsed.success && parsed.data.requestId === closeRequestId) finish()
+      })
+      stale.once('exit', finish)
+      try { stale.postMessage({ requestId: closeRequestId, operation: { op: 'close' } }) }
+      catch { finish() }
+    })
+    this.drainingClose = work
+    void work.finally(() => { if (this.drainingClose === work) this.drainingClose = null })
+  }
+  private startWorker(): Promise<void> {
+    if (this.starting) return this.starting
+    if (this.worker) return Promise.resolve()
+    this.clearIdleTimer()
+    const work = (async () => {
+      if (this.drainingClose) await this.drainingClose.catch(() => undefined)
+      if (this.closed) throw new WhiteboardWorkerError('STORE_UNAVAILABLE', 'Whiteboard worker is unavailable')
+      const worker = createBoundedWorker(this.workerFile)
+      this.worker = worker
+      this.idleParked = false
+      worker.on('message', (raw: unknown) => this.receive(worker, raw))
+      worker.on('error', () => this.lost(worker))
+      worker.on('exit', () => this.lost(worker))
+      try { await this.request({ op: 'init', root: this.root }) }
+      catch (error) { if (this.worker === worker) this.lost(worker); await worker.terminate(); throw error }
+    })()
+    this.starting = work
+    void work.finally(() => { if (this.starting === work) this.starting = null }).catch(() => undefined)
+    return work
+  }
+  private async call<T>(input: WhiteboardWorkerOperation): Promise<T> {
+    if (!this.closed && (this.starting || (!this.worker && this.idleParked))) {
+      await this.startWorker()
+    }
+    return this.request<T>(input)
   }
   private error(code: string, message: string, unknown: boolean, operation: WhiteboardWorkerOperation): WhiteboardWorkerError {
     return new WhiteboardWorkerError(code, message, unknown, isWhiteboardWrite(operation) ? structuredClone(operation) : undefined)
@@ -53,6 +127,8 @@ export class WhiteboardV2WorkerClient {
   }
   private lost(worker: Worker): void {
     if (this.worker !== worker) return
+    this.clearIdleTimer()
+    this.idleParked = false
     this.worker = null
     for (const [id, entry] of this.pendingRequests) {
       clearTimeout(entry.timer)
@@ -121,7 +197,7 @@ export class WhiteboardV2WorkerClient {
     const response = parsed.data, entry = this.pendingRequests.get(response.requestId)
     if (!entry) return
     this.pendingRequests.delete(response.requestId); this.pendingBytes -= entry.bytes; clearTimeout(entry.timer)
-    if (entry.timedOut) { this.retain(response.requestId, entry); if (!this.pendingRequests.size) worker.unref(); return }
+    if (entry.timedOut) { this.retain(response.requestId, entry); if (!this.pendingRequests.size) { worker.unref(); this.scheduleIdleClose() } return }
     if (!response.ok) {
       const unknown = isWhiteboardWrite(entry.operation) && response.outcomeUnknown
       if (unknown) this.retain(response.requestId, entry)
@@ -134,9 +210,10 @@ export class WhiteboardV2WorkerClient {
         entry.reject(this.error(unknown ? 'ACKNOWLEDGEMENT_UNKNOWN' : 'STORE_UNAVAILABLE', 'Whiteboard worker response could not be verified', unknown, entry.operation))
       }
     }
-    if (!this.pendingRequests.size) worker.unref()
+    if (!this.pendingRequests.size) { worker.unref(); this.scheduleIdleClose() }
   }
   private request<T>(input: WhiteboardWorkerOperation, allowClosing = false): Promise<T> {
+    this.clearIdleTimer()
     const operation = whiteboardWorkerOperationSchema.parse(input), worker = this.worker
     if (!worker || (this.closed && !allowClosing)) return Promise.reject(this.error('STORE_UNAVAILABLE', 'Whiteboard worker is unavailable', false, operation))
     const bytes = Buffer.byteLength(JSON.stringify(operation))
@@ -162,7 +239,7 @@ export class WhiteboardV2WorkerClient {
       try { worker.postMessage({ requestId, operation }) }
       catch {
         this.pendingRequests.delete(requestId); this.pendingBytes -= bytes; clearTimeout(entry.timer)
-        if (!this.pendingRequests.size) worker.unref()
+        if (!this.pendingRequests.size) { worker.unref(); this.scheduleIdleClose() }
         reject(this.error('STORE_UNAVAILABLE', 'Whiteboard worker request was not dispatched', false, operation))
       }
     })
@@ -172,17 +249,19 @@ export class WhiteboardV2WorkerClient {
     const waiting = [...this.pendingRequests.values()].filter((entry) => entry.timedOut && isWhiteboardWrite(entry.operation)).map((entry) => entry.operation as WhiteboardWorkerWrite)
     return structuredClone([...this.retained.values()].map((entry) => entry.operation).concat(waiting))
   }
-  list(query: z.input<typeof whiteboardV2ListInputSchema>, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<WhiteboardV2List> { return this.request({ op: 'list', query: whiteboardV2ListInputSchema.parse(query), actor, source }) }
-  view(id: string, selection: z.input<typeof whiteboardV2ViewInputSchema>, actor: WhiteboardWorkerActor): Promise<WhiteboardV2View | null> { return this.request({ op: 'view', id, selection: whiteboardV2ViewInputSchema.parse(selection), actor }) }
-  command(command: WhiteboardV2Command, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply> { return this.request({ op: 'command', command, actor, source }) }
-  receipt(command: WhiteboardV2Command, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply | null> { return this.request({ op: 'receipt', command, actor, source }) }
-  receiptById(creationId: string, commandId: string, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply | null> { return this.request({ op: 'receipt-by-id', creationId, commandId, actor, source }) }
-  pending(source: WhiteboardWorkerSource, id: string, actor: WhiteboardWorkerActor): Promise<PendingWhiteboardV2 | null> { return this.request({ op: 'pending', source, id, actor }) }
-  reserve(pending: PendingWhiteboardV2, actor: WhiteboardWorkerActor): Promise<void> { return this.request({ op: 'reserve', pending, actor }) }
-  settle(pending: PendingWhiteboardV2, actor: WhiteboardWorkerActor): Promise<void> { return this.request({ op: 'settle', pending, actor }) }
+  list(query: z.input<typeof whiteboardV2ListInputSchema>, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<WhiteboardV2List> { return this.call({ op: 'list', query: whiteboardV2ListInputSchema.parse(query), actor, source }) }
+  view(id: string, selection: z.input<typeof whiteboardV2ViewInputSchema>, actor: WhiteboardWorkerActor): Promise<WhiteboardV2View | null> { return this.call({ op: 'view', id, selection: whiteboardV2ViewInputSchema.parse(selection), actor }) }
+  command(command: WhiteboardV2Command, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply> { return this.call({ op: 'command', command, actor, source }) }
+  receipt(command: WhiteboardV2Command, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply | null> { return this.call({ op: 'receipt', command, actor, source }) }
+  receiptById(creationId: string, commandId: string, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource): Promise<CreationCommandReply | null> { return this.call({ op: 'receipt-by-id', creationId, commandId, actor, source }) }
+  pending(source: WhiteboardWorkerSource, id: string, actor: WhiteboardWorkerActor): Promise<PendingWhiteboardV2 | null> { return this.call({ op: 'pending', source, id, actor }) }
+  reserve(pending: PendingWhiteboardV2, actor: WhiteboardWorkerActor): Promise<void> { return this.call({ op: 'reserve', pending, actor }) }
+  settle(pending: PendingWhiteboardV2, actor: WhiteboardWorkerActor): Promise<void> { return this.call({ op: 'settle', pending, actor }) }
   /** Release only the exact original operation after authenticated durable reconciliation. */
   async reconcileRetained(creationId: string, commandId: string, actor: WhiteboardWorkerActor, source: WhiteboardWorkerSource, assertCurrent: () => Promise<void>, expectedCommand?: WhiteboardV2Command): Promise<void> {
-    if (this.closed || !this.worker) throw new WhiteboardWorkerError('STORE_UNAVAILABLE', 'Whiteboard worker is unavailable')
+    if (this.closed) throw new WhiteboardWorkerError('STORE_UNAVAILABLE', 'Whiteboard worker is unavailable')
+    if (this.starting || (!this.worker && this.idleParked)) await this.startWorker()
+    if (!this.worker) throw new WhiteboardWorkerError('STORE_UNAVAILABLE', 'Whiteboard worker is unavailable')
     const id = creationId.toLowerCase()
     if ([...this.pendingRequests.values()].some((entry) => isWhiteboardWrite(entry.operation) && whiteboardWriteId(entry.operation).toLowerCase() === id)) {
       throw new WhiteboardWorkerError('PENDING_OPERATION', 'Original whiteboard operation is still awaiting its reply', true)
@@ -213,6 +292,7 @@ export class WhiteboardV2WorkerClient {
       if (this.retained.get(requestId) !== entry) throw new WhiteboardWorkerError('PENDING_OPERATION', 'Original whiteboard operation changed during reconciliation', true)
     }
     for (const [requestId, entry] of entries) { this.retained.delete(requestId); this.retainedBytes -= entry.bytes }
+    this.scheduleIdleClose()
   }
   private async preserveRetained(): Promise<void> {
     const original = [...this.retained.values()].map((entry) => structuredClone(entry.operation))
@@ -252,9 +332,13 @@ export class WhiteboardV2WorkerClient {
   close(): Promise<void> {
     if (this.closing) return this.closing
     this.closed = true
+    this.clearIdleTimer()
+    this.idleParked = false
     const retry = this.closeAttempted
     this.closeAttempted = true
     const work = (async () => {
+      if (this.starting) await this.starting.catch(() => undefined)
+      if (this.drainingClose) await this.drainingClose.catch(() => undefined)
       if (retry && this.retained.size) {
         try { await this.preserveRetained() }
         catch (error) {

@@ -1,4 +1,4 @@
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 import { relative as pathRelative, sep } from 'node:path'
 import {
   DOCUMENT_DIFF_CONTEXT_LINES,
@@ -14,6 +14,7 @@ import {
 import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
 import { latestCommitBaseline, type GitBaseline, type GitBaselineFailureStatus } from './git-baseline'
 import { realRootOf, resolveAuthorizedDocumentPath } from './paths'
+import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import type { DiffWorkerRequest, DiffWorkerResponse, UnifiedDiffCore } from './diff-worker'
 
@@ -121,7 +122,7 @@ function killWorker(reason: Error): void {
 
 function ensureWorker(): Worker {
   if (worker !== null) return worker
-  const w = new Worker(resolveWorkerFile())
+  const w = createBoundedWorker(resolveWorkerFile())
   w.unref()
   w.on('message', (msg: DiffWorkerResponse) => {
     if (msg.ok) settleOk(msg.id, msg.result)

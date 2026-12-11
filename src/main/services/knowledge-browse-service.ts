@@ -1,4 +1,5 @@
-import { Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
+import { createBoundedWorker } from './worker-limits'
 import { neighborWorkerFile } from './worker-path'
 import type { KbBrowseInput, KbBrowseSuccess, KbLibrary, KbSearchScope, KbSearchResult } from '../../shared/types'
 
@@ -36,7 +37,7 @@ function reset(active: Worker, error: Error): void {
 function getWorker(): Worker {
   clearIdleTimer()
   if (worker) return worker
-  const active = new Worker(neighborWorkerFile('knowledge-browse-worker.js', 'TRELLIS_KB_BROWSE_WORKER_FILE'))
+  const active = createBoundedWorker(neighborWorkerFile('knowledge-browse-worker.js', 'TRELLIS_KB_BROWSE_WORKER_FILE'))
   worker = active
   active.on('message', (message: { requestId: number; ok: boolean; result?: KbBrowseSuccess | KbSearchResult; error?: string }) => {
     const entry = pending.get(message.requestId)
