@@ -7,10 +7,10 @@ import { z } from 'zod'
 import { cachedGuardianExecutable, nativeResource, powershellPath, processIdentity, protectDirectory } from './native'
 import { readBounded, writeExclusiveAtomic } from './files'
 import { nativeJobProofSchema } from './job-proof'
-import { processOwnerSchema } from '../../shared/daemon'
+import { processOwnerSchema } from '../../shared/daemon/identity'
 import { DaemonError } from './errors'
 import { verifyGuiJobRoot } from './lifecycle-native'
-import { fastDetachProcess } from './win32-fast'
+import { fastDetachProcess, fastWaitGuiJobExit } from './win32-fast'
 
 const markerPrefix = '--trellis-gui-contained='
 const sameBirth = (a: string, b: string): boolean => BigInt(a) / 10n === BigInt(b) / 10n
@@ -90,9 +90,12 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
     throw new DaemonError('E_DENIED', '桌面监护器与原启动身份不一致。')
   }
   if (!app.isPackaged) {
-    const released = z.object({ nonce: z.literal(nonce), cleaned: z.literal(true) }).strict().parse(JSON.parse(
-      await nativeLaunch([nativeResource('windows-lifecycle.ps1'), '-Mode', 'gui-wait', '-SpecPath', specPath, '-CacheDir', cacheDir])))
-    if (!released.cleaned) throw new DaemonError('E_UNKNOWN', '桌面原范围尚未结束。', 'unknown')
+    const fastReleased = await fastWaitGuiJobExit(specPath)
+    if (!fastReleased || fastReleased.nonce !== nonce || !fastReleased.cleaned) {
+      const released = z.object({ nonce: z.literal(nonce), cleaned: z.literal(true) }).strict().parse(JSON.parse(
+        await nativeLaunch([nativeResource('windows-lifecycle.ps1'), '-Mode', 'gui-wait', '-SpecPath', specPath, '-CacheDir', cacheDir])))
+      if (!released.cleaned) throw new DaemonError('E_UNKNOWN', '桌面原范围尚未结束。', 'unknown')
+    }
   }
   return false
 }

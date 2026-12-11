@@ -30,7 +30,14 @@ function bundleFile(): string {
   return join(__dirname, 'daemon-host.js')
 }
 function bundleEntry(): BigIntStats {
-  const entry = lstatSync(bundleFile(), { bigint: true })
+  let entry: BigIntStats
+  try { entry = lstatSync(bundleFile(), { bigint: true }) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new DaemonError('E_VERSION', 'The daemon output bundle is missing (ENOENT daemon-host.js). Wait for build completion and retry.')
+    }
+    throw error
+  }
   if (!entry.isFile() || entry.isSymbolicLink()) throw new DaemonError('E_DENIED', 'The daemon output bundle must be a regular file without redirection.')
   if (entry.size > BigInt(BUILD_BYTES)) throw new DaemonError('E_VERSION', 'The daemon output bundle exceeds its build limit.')
   return entry
@@ -85,6 +92,9 @@ export function publishDaemonBuild(context: DaemonContext, lease: DaemonLease, b
   if (build.modifiedAt > startedAt || build.capturedAt < startedAt || build.capturedAt > lease.acquiredAt) throw new DaemonError('E_VERSION', 'The daemon bundle changed during owner startup. Preserve its lease and finish the build before starting again.')
   const stamp = buildStampSchema.parse({ version: 1, lease, sha256: build.sha256, capturedAt: build.capturedAt, idleStopVersion: 1 })
   writeExclusiveAtomic(stampFile(context, lease), JSON.stringify(stamp))
+}
+export function daemonBundleFilePath(): string {
+  return bundleFile()
 }
 export function currentDaemonBuild(): DaemonBuild { return expectedDaemonBuild() }
 export function daemonBuildFreshness(context: DaemonContext, lease: DaemonLease, expected = expectedDaemonBuild()): DaemonBuildFreshness {

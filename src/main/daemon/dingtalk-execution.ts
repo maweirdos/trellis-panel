@@ -6,8 +6,10 @@ import { dingExecutionSchema, type DingExecution } from '../../shared/dingtalk-i
 import { readAcpHostPolicyOutcome } from '../../shared/acp-host-policy'
 import type { DingTalkExecutionPort } from '../services/integrations/dingtalk-workspace/ports'
 import { IntegrationError } from '../services/integrations/types'
-import { canonicalDirectory } from '../services/acp/metadata'
+import { canonicalDirectory } from './path-utils'
 import type { DaemonRuntime } from './runtime'
+
+export type DingTalkRuntimePort = Pick<DaemonRuntime, 'pack' | 'unpack' | 'dispatch' | 'status'>
 
 /** RFC4122 UUIDv5: original inbox command is the namespace; each native effect
  * has a distinct stable command ID in RuntimeHost's existing receipt store. */
@@ -24,7 +26,7 @@ const failure = z.object({ ok: z.literal(false), code: z.string().optional() }).
 
 /** Only an adapter to the real RuntimeHost. No ACP constructor, process owner,
  * transcript store, permission responder or second execution ledger exists here. */
-export function createDingTalkExecution(runtime: DaemonRuntime, assertGrant: (grant: WorkspaceGrant) => void): DingTalkExecutionPort & { close(): void } {
+export function createDingTalkExecution(runtime: DingTalkRuntimePort, assertGrant: (grant: WorkspaceGrant) => void): DingTalkExecutionPort & { close(): void } {
   const deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   const admitting = new Map<string, Promise<DingExecution>>()
   function result(input: Evidence, state: DingExecution['state'], detail: string, extra: Partial<DingExecution> = {}): DingExecution {

@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { daemonManager } from '../services/daemon-client/manager'
 import { DaemonError, daemonFailure } from './errors'
-import { daemonPreferencesSchema } from '../../shared/daemon'
+import { daemonPreferencesSchema } from '../../shared/daemon/core'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { configureDaemonLifecycleDialog, showDaemonLifecycleConfirmation, runDaemonLifecycleWithDialog } from '../services/daemon-lifecycle-dialog'

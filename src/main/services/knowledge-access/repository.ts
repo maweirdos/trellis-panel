@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
@@ -36,7 +36,7 @@ const MAX_STATE = 20 * 1024 * 1024
 
 function contained(root: string, target: string): boolean { const rel = relative(root, target); return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !rel.includes(':')) }
 function storagePath(root: string): string {
-  const userData = app.getPath('userData')
+  const userData = getUserDataPath()
   mkdirSync(userData, { recursive: true })
   const base = realpathSync(userData)
   let rootIdentity = resolve(root)

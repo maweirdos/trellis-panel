@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Effect from 'effect/Effect'
+import type { ResourceTier } from '../../../../shared/resource-tier'
 import { DaemonError } from '../../../daemon/errors'
 import { pathKey } from '../../task-conversations/lib/paths'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
@@ -56,10 +56,10 @@ export interface ProviderSessionManagerPorts {
   hasInFlightDispatchForDriver?(root: string, driver: ConversationDriverSession): boolean
 }
 
-const IDLE_SWEEP_INTERVAL_MS = 60_000
-const IDLE_DRIVER_TTL_MS = 10 * 60_000
-const IDLE_OVER_CAP_TTL_MS = 2 * 60_000
-const MAX_IDLE_DRIVERS = 2
+const IDLE_SWEEP_INTERVAL_MS = 30_000
+const IDLE_DRIVER_TTL_MS = 2 * 60_000
+const IDLE_OVER_CAP_TTL_MS = 60_000
+const MAX_IDLE_DRIVERS = 1
 
 export const driverSlotKey = (instanceId: string, cwd: string, ownerScope?: string): string =>
   JSON.stringify(ownerScope === undefined ? [instanceId, pathKey(cwd)] : [instanceId, pathKey(cwd), ownerScope])
@@ -80,7 +80,6 @@ export class ProviderSessionManager {
   readonly verifiedDeletionCloses = new WeakMap<ConversationDriverSession, string>()
   private readonly lastUsedAt = new WeakMap<ConversationDriverSession, number>()
   private readonly descriptorCache: DriverDescriptorCache
-  private readonly backgroundPrewarms = new Set<string>()
   private idleSweepTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(private readonly ports: ProviderSessionManagerPorts) {
@@ -109,12 +108,39 @@ export class ProviderSessionManager {
     if (this.ports.isClosing()) return false
     const { driver } = owned
     if (this.closingDrivers.has(driver) || this.verifiedDeletionCloses.has(driver)) return false
-    if (this.driverOpenings.has(key) || this.backgroundPrewarms.has(key)) return false
+    if (this.driverOpenings.has(key)) return false
     if (this.preparingDrivers.has(driver)) return false
     if (this.ports.hasActiveTurnForDriver(driver)) return false
     if (this.ports.hasPendingNativeRequestForDriver?.(driver)) return false
     if (this.ports.hasInFlightDispatchForDriver?.(owned.root, driver)) return false
     return true
+  }
+
+  /** 由 Daemon ResourceGovernor 按档位驱动空闲驱动进程回收。 */
+  quiesce(tier: ResourceTier): void {
+    if (tier === 'active' || this.ports.isClosing()) return
+    if (this.processes.size === 0) {
+      this.stopIdleSweeper()
+      return
+    }
+    try {
+      this.ports.assertOwner()
+    } catch {
+      return
+    }
+    if (tier === 'idle') {
+      this.sweepIdleDrivers()
+      return
+    }
+    const now = Date.now()
+    const maxIdleMs = tier === 'pressure' ? 0 : 30_000
+    for (const [key, owned] of this.processes.entries()) {
+      if (!this.canEvictIdleSlot(key, owned)) continue
+      const lastUsed = this.lastUsedAt.get(owned.driver) ?? now
+      if (tier === 'pressure' || this.uncertainDrivers.has(owned.driver) || !owned.driver.isAvailable() || now - lastUsed >= maxIdleMs) {
+        void this.closeOwned(key, owned).catch(() => {})
+      }
+    }
   }
 
   private sweepIdleDrivers(): void {
@@ -416,19 +442,17 @@ export class ProviderSessionManager {
       && !this.uncertainDrivers.has(liveReady.driver)
 
     if (!hasLiveReady) {
-      const cached = this.descriptorCache.load(cacheLookup)
+      const cached = this.descriptorCache.load(cacheLookup) ?? this.descriptorCache.loadByFingerprint(cacheLookup)
       if (cached) {
         if (!ordinaryTask && ownerScope === undefined) {
           this.descriptorCache.recordRecentSlot({ cwd, projectId, instanceId })
         }
-        this.scheduleBackgroundDriverPrewarm(cwd, projectId, instanceId, registration, fingerprint, ordinaryTask, ownerScope)
         return cached
       }
       if (!ordinaryTask && ownerScope === undefined && await this.isDriverCliInstalled(registration.driverKind)) {
         const fallback = bundledFallbackDescriptor(registration.driverKind, registration.configurationKey?.() ?? fingerprint)
         if (fallback) {
           this.descriptorCache.recordRecentSlot({ cwd, projectId, instanceId })
-          this.scheduleBackgroundDriverPrewarm(cwd, projectId, instanceId, registration, fingerprint, ordinaryTask, ownerScope)
           return fallback
         }
       }
@@ -455,50 +479,6 @@ export class ProviderSessionManager {
     }
   }
 
-  private scheduleBackgroundDriverPrewarm(
-    cwd: string,
-    projectId: string,
-    instanceId: string,
-    registration: ConversationDriverRegistration,
-    fingerprint: string,
-    ordinaryTask: boolean,
-    ownerScope?: string,
-  ): void {
-    if (this.ports.isClosing()) return
-    const key = driverSlotKey(registration.instanceId, cwd, ownerScope)
-    if (this.backgroundPrewarms.has(key) || this.driverOpenings.has(key)) return
-    this.backgroundPrewarms.add(key)
-    const assertBackgroundCurrent = (): void => {
-      this.ports.assertOwner()
-      if (this.ports.isClosing()) throw new DaemonError('E_UNAVAILABLE', 'Conversation kernel is shutting down.')
-      this.assertDriverFingerprint(instanceId, fingerprint)
-    }
-    setImmediate(() => {
-      void (async () => {
-        try {
-          if (this.ports.isClosing()) return
-          const { driver, unpin } = await this.ensureDriver(cwd, projectId, registration, assertBackgroundCurrent, ordinaryTask, ownerScope, undefined, undefined, true)
-          try {
-            if (this.ports.isClosing() || !driver.describe) return
-            const describe = driver.describe.bind(driver)
-            const result = await this.driverFence.run(assertBackgroundCurrent, () => runBounded(describe(), this.ports.deadlines.thread, '预热引擎能力'))
-            assertBackgroundCurrent()
-            this.descriptorCache.save(
-              { instanceId, driverKind: registration.driverKind, cwd, ordinaryTask, ownerScope, configurationFingerprint: fingerprint },
-              result,
-            )
-          } finally {
-            unpin()
-          }
-        } catch {
-          // 后台预热失败静默忽略；用户实际发消息或主动刷新时会走正常前台错误反馈。
-        } finally {
-          this.backgroundPrewarms.delete(key)
-        }
-      })()
-    })
-  }
-
   private async isDriverCliInstalled(driverKind: string): Promise<boolean> {
     try {
       if (driverKind === 'codex') {
@@ -515,23 +495,9 @@ export class ProviderSessionManager {
     }
   }
 
-  prewarmRecentDrivers(defaults: ReadonlyArray<{ cwd: string; projectId: string; instanceId: string }> = []): void {
-    if (this.ports.isClosing()) return
-    const combined = [...this.descriptorCache.listRecentSlots(), ...defaults]
-    const seen = new Set<string>()
-    let scheduled = 0
-    for (const slot of combined) {
-      if (scheduled >= 1) break
-      const slotKey = `${pathKey(slot.cwd)}\0${slot.instanceId}`
-      if (seen.has(slotKey)) continue
-      seen.add(slotKey)
-      if (!existsSync(slot.cwd)) continue
-      const registration = this.ports.driverRegistry.get(slot.instanceId)
-      if (!registration) continue
-      const fingerprint = this.configurationFingerprint(registration)
-      this.scheduleBackgroundDriverPrewarm(slot.cwd, slot.projectId, slot.instanceId, registration, fingerprint, false)
-      scheduled += 1
-    }
+  prewarmRecentDrivers(_defaults: ReadonlyArray<{ cwd: string; projectId: string; instanceId: string }> = []): void {
+    // 禁止空载静默拉起 codex.exe / claude.exe 子进程，避免常驻内存与句柄膨胀；
+    // 保留方法签名兼容现有调用方，驱动仅在用户真实发起会话/探测时按需启动。
   }
 
   foregroundOpeningCount(): number {

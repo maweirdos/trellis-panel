@@ -1,7 +1,9 @@
-import { app } from 'electron'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
+import { getUserDataPath } from '../../daemon/host-env'
+import { canonicalDirectory } from '../../daemon/path-utils'
 import { createHash } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync, renameSync } from 'fs'
-import { dirname, join, resolve } from 'path'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'fs'
+import { dirname, join } from 'path'
 import type { AcpAgentProfile, AcpSessionRecord } from '../../../shared/types'
 import { idSchema, objectValue, profileSchema } from './types'
 import { readHistoryDeletion } from './history-deletion'
@@ -9,13 +11,9 @@ import { isRecoverableRuntimeRecord } from './runtime-definitions'
 import { getSettings } from '../store'
 import { ACP_RECOVERY_COMMIT_PENDING_MESSAGE } from '../../../shared/acp-recovery'
 
-export function canonicalDirectory(directory: string): string {
-  let value: string
-  try { value = realpathSync(resolve(directory)) } catch { value = resolve(directory) }
-  return process.platform === 'win32' ? value.replace(/[\\/]+$/, '').toLowerCase() : value
-}
+export { canonicalDirectory }
 
-export function acpDataPath(...parts: string[]): string { return join(app.getPath('userData'), 'acp', ...parts) }
+export function acpDataPath(...parts: string[]): string { return join(getUserDataPath(), 'acp', ...parts) }
 
 export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true })
@@ -49,7 +47,7 @@ export function saveProfiles(root: string, profiles: AcpAgentProfile[]): void {
 export function persistRecord(record: AcpSessionRecord): void {
   idSchema.parse(record.sessionId)
   if (readHistoryDeletion(acpDataPath(), record.projectRoot, record.sessionId)) throw new Error('此会话已永久删除或正在清理，不能重新写入')
-  const path = join(app.getPath('userData'), 'acp-sessions', `${record.sessionId}.json`)
+  const path = join(getUserDataPath(), 'acp-sessions', `${record.sessionId}.json`)
   if (!backedUp.has(path) && existsSync(path)) {
     const bytes = readFileSync(path)
     const sha = createHash('sha256').update(bytes).digest('hex')
@@ -58,14 +56,14 @@ export function persistRecord(record: AcpSessionRecord): void {
     const backup = join(directory, `${sha}.json`)
     if (!existsSync(backup)) writeFileSync(backup, bytes, { flag: 'wx' })
     if (createHash('sha256').update(readFileSync(backup)).digest('hex') !== sha) throw new Error('历史原始记录备份校验失败')
-    backedUp.add(path)
+    backedUp.set(path, true)
   }
   writeJson(path, record)
 }
-const backedUp = new Set<string>()
+const backedUp = new BoundedMap<string, true>({ maxEntries: 1024 })
 
 export function readRecords(): AcpSessionRecord[] {
-  const dir = join(app.getPath('userData'), 'acp-sessions')
+  const dir = join(getUserDataPath(), 'acp-sessions')
   if (!existsSync(dir)) return []
   const records: AcpSessionRecord[] = []
   const legacyIds = (getSettings().acp?.agents ?? []).map(item => item.id)
@@ -78,7 +76,7 @@ export function readRecords(): AcpSessionRecord[] {
       const record = raw as unknown as AcpSessionRecord
       if (readHistoryDeletion(acpDataPath(), record.projectRoot, record.sessionId)) continue
       const legacy = record.schemaVersion !== 2
-      const canResume = !legacy && isRecoverableRuntimeRecord(record, legacyIds, app.getPath('userData'))
+      const canResume = !legacy && isRecoverableRuntimeRecord(record, legacyIds, getUserDataPath())
         && typeof record.backendSessionId === 'string' && record.backendSessionId.trim().length > 0 && record.canResume === true
       records.push({ ...record, status: legacy ? 'legacy' : record.status === 'closed' || record.status === 'error' ? record.status : 'disconnected',
         error: record.recovery?.commitPending ? ACP_RECOVERY_COMMIT_PENDING_MESSAGE : record.error,

@@ -6,6 +6,8 @@ import {
   type ExternalWorkData,
   type ExternalWorkParsedRequest
 } from '../../../../../../shared/external-work'
+import { BoundedMap } from '../../../../../../shared/collections/bounded-map'
+import type { ResourceTier } from '../../../../../../shared/resource-tier'
 import { IpcErrorCode } from '../../../../../../shared/ipc-errors'
 import {
   JiraV2Error,
@@ -49,6 +51,7 @@ const LIST_FIELDS = [
   'updated',
   'created',
   'project',
+  'components',
   'parent',
   'fixVersions',
   'attachment',
@@ -59,7 +62,17 @@ const LIST_FIELDS = [
 const IMAGE_ALLOWLIST = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const FIELD_CACHE_TTL_MS = 5 * 60_000
 
-const fieldNameCache = new Map<string, { expiresAt: number; names: Map<string, string> }>()
+const fieldNameCache = new BoundedMap<string, Map<string, string>>({
+  maxEntries: 64,
+  ttlMs: FIELD_CACHE_TTL_MS
+})
+
+/** 由 Daemon ResourceGovernor 在降档时调用，清理过期字段缓存并在 pressure 档激进收缩。 */
+export function pruneJiraFieldNameCache(tier: ResourceTier = 'idle'): void {
+  fieldNameCache.pruneExpired()
+  if (tier === 'background') fieldNameCache.trimTo(0.5)
+  else if (tier === 'pressure') fieldNameCache.trimTo(0.25)
+}
 
 function assertJiraConnection(connection: ResolvedConnection): ReturnType<typeof jiraConfig> {
   if (connection.public.providerId !== 'jira' || !connection.public.enabled) {
@@ -107,7 +120,8 @@ async function resolveFieldNames(
   signal?: AbortSignal
 ): Promise<Map<string, string>> {
   const cached = fieldNameCache.get(connection.instanceId)
-  if (cached && cached.expiresAt > Date.now()) return cached.names
+  if (cached) return cached
+  fieldNameCache.pruneExpired()
   const cfg = assertJiraConnection(connection)
   const opts = jiraOptions(connection, signal)
   const names = new Map<string, string>()
@@ -118,7 +132,7 @@ async function resolveFieldNames(
       const name = textOf(row.name)
       if (id && name) names.set(id, name)
     }
-    fieldNameCache.set(connection.instanceId, { expiresAt: Date.now() + FIELD_CACHE_TTL_MS, names })
+    fieldNameCache.set(connection.instanceId, names)
   } catch {
     // 字段字典读取失败不阻断工单浏览
   }

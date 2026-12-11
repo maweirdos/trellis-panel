@@ -1,5 +1,5 @@
 /** Trellis application facade. Native ACP framing, turns, controls and child cleanup are project-owned. */
-import { app } from 'electron'
+import { getUserDataPath } from '../daemon/host-env'
 import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../shared/private-conversations'
 import { captureAcpPermissionToolFacts, formatAcpPermissionReview, isAcpPermissionReviewable, type AcpPermissionToolFacts } from '../../shared/acp-permission-review'
 import { acpConfigOptionAcknowledgement, acpModelSelection, assertPlanningObservation, establishPlanningPolicy, taskPlanningModelSelection, verifyPlanningPolicy, rejectPlanningPermission, planningPermissionReview, samePlanningPolicy, type AcpConfigOptionAcknowledgement, type PlanningPolicyPort, type PlanningObservation } from './acp/task-planning-policy'
@@ -9,7 +9,7 @@ import { nativeTaskFailure } from './native-task-failure'
 import { createHash, randomUUID } from 'crypto'
 import { existsSync, readFileSync, statSync } from 'fs'
 import { join, relative } from 'path'
-import { broadcastToWindows } from './bridge'
+import { broadcastHostEvent as broadcastToWindows, forwardNonDaemonTimeline } from './host-event-sink'
 import { noteTaskDir } from './observability/service'
 import { parseTrellisTaskPath } from './task-identity'
 import { ipcEvent } from '../../shared/ipc-channels'
@@ -126,11 +126,11 @@ const idleReleaseTimer = setInterval(() => { void releaseVerifiedIdleRuntimes() 
 idleReleaseTimer.unref()
 
 const sessionDeletion = new SessionDeletion({
-  userData: () => app.getPath('userData'), drain: drainAcpHistory, eraseArchive: deleteAcpHistoryArchive,
+  userData: () => getUserDataPath(), drain: drainAcpHistory, eraseArchive: deleteAcpHistoryArchive,
   capture: async (root, id) => { const result = await getAcpHistorySession(root, id); return result.ok ? result.session : result },
   assertSafe: async (root, id) => {
-    const workflow = await import('./workflow-desktop')
-    if (await workflow.isManagedWorkflowOrigin(root, id, undefined, true)) throw new Error('此会话关联托管工作流，请从工作流入口停止并处理关联记录')
+    const checker = (globalThis as Record<symbol, ((r: string, sessionId: string) => Promise<boolean>) | undefined>)[Symbol.for('crux.managedWorkflowOriginChecker')]
+    if (checker && await checker(root, id)) throw new Error('此会话关联托管工作流，请从工作流入口停止并处理关联记录')
     if (resuming.has(id) || resumeRequests.has(id) || recoveryRequests.has(id)) throw new Error('此会话正在连接或恢复，请等待完成后先结束会话')
     const live = sessions.get(id)
     if (live && !belongs(root, live.meta)) throw new Error('此会话不属于当前项目')
@@ -943,7 +943,7 @@ export async function getAcpPiImage(root: string, id: string, imageId: string): 
   }
   if (owner.sessionId !== id || owner.engine !== 'pi' || !belongs(root, owner)) return ipcFail(IpcErrorCode.NotFound, '当前项目没有此 Pi 会话')
   try {
-    const directory = join(app.getPath('userData'), 'pi', 'sessions', createHash('sha256').update(owner.projectRoot).digest('hex'), id)
+    const directory = join(getUserDataPath(), 'pi', 'sessions', createHash('sha256').update(owner.projectRoot).digest('hex'), id)
     return { ok: true, image: readPiImage(directory, imageId) }
   } catch { return ipcFail(IpcErrorCode.Io, '图片不存在或无法通过校验') }
 }
@@ -1335,7 +1335,7 @@ async function createSessionRuntime(meta: AcpSessionRecord, config: AcpAgentConf
   } catch { /* Ordinary native dialogue remains usable with an explicit unavailable diagnostic. */ }
   const runtime: ConversationRuntime = config.id === 'pi' && config.launchKind === 'sdk' ? new PiConversationRuntime({ meta, argv,
     assertExecutionCurrent: async () => { await session.platformOwner?.assertCurrent(); session.platformOwner?.assertActive() },
-    dataDirectory: app.getPath('userData'), initialModelId: recoveryModelId, windowsJobLauncher: !nativeJobs && process.platform === 'win32' ? nativeResource('windows-pi-engine.ps1') : undefined,
+    dataDirectory: getUserDataPath(), initialModelId: recoveryModelId, windowsJobLauncher: !nativeJobs && process.platform === 'win32' ? nativeResource('windows-pi-engine.ps1') : undefined,
     nativeJobs,
     mcpServers: () => knowledge?.servers().map(server => ({ name: 'trellis_knowledge', config: { type: 'http', url: server.url, headers: Object.fromEntries(server.headers.map(header => [header.name, header.value])), exposure: 'direct' } })) ?? [],
     onState: (state, mode) => { session.meta.currentModeId = mode; projectPiState(session.meta, state) },
@@ -1540,7 +1540,7 @@ export function newWorkflowAcpSession(projectRoot: string, input: unknown): Prom
   return pending
 }
 function runtimeRecordAvailable(meta: Pick<AcpSessionRecord, 'agentId' | 'engine' | 'runtimeSnapshot'>): boolean {
-  return isRecoverableRuntimeRecord(meta, (getSettings().acp?.agents ?? []).map(item => item.id), app.getPath('userData'))
+  return isRecoverableRuntimeRecord(meta, (getSettings().acp?.agents ?? []).map(item => item.id), getUserDataPath())
 }
 const readSessionCapability = (record: RuntimeRecord, capability: 'prompt' | 'mcp', field: string): unknown =>
   (record.negotiated.capabilities.session as Record<string, Record<string, unknown> | undefined> | undefined)?.[capability]?.[field]
@@ -2800,8 +2800,13 @@ export async function configureAcpSession(projectRoot: string, sessionId: string
 }
 
 export function closeAcpAdmission(): void { shuttingDown = true }
+export async function quiesceAcp(tier: import('../../shared/resource-tier').ResourceTier): Promise<void> {
+  if (tier === 'active' || shuttingDown) return
+  await releaseVerifiedIdleRuntimes().catch(() => [])
+}
 export async function shutdownAcp(): Promise<void> {
   shuttingDown = true
+  clearInterval(idleReleaseTimer)
   const results = await Promise.all([...sessions.values()].map((session) => stopRuntimeOwner(session, 'shutdown', '应用退出')))
   const failed = results.find((result) => result.ok === false)
   await knowledgeMcpBridge.close()
@@ -2837,7 +2842,7 @@ export function emitTrellisTimeline(
   taskDir?: string
 ): void {
   if (!process.argv.includes('--trellis-role=daemon')) {
-    void import('./daemon-client/acp-notifications').then(client => client.emitTrellisTimeline(projectRoot, kind, text, payload, taskDir)).catch(error => process.emitWarning(errorMessage(error), { code: 'TRELLIS_RUNTIME_OBSERVER' }))
+    forwardNonDaemonTimeline(projectRoot, kind, text, payload, taskDir)
     return
   }
   const ev: TimelineEvent = {

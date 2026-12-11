@@ -1,15 +1,16 @@
-import { app } from 'electron'
+import { getAppDataPath, getAppName, getAppPath, isPackagedApp } from './host-env'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { daemonIdentitySchema, processOwnerSchema, type ProcessOwner } from '../../shared/daemon'
+import { daemonIdentitySchema, processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
 import type { DaemonContext } from './context'
 import { type DaemonLease, daemonLeaseSchema, readLease } from './lease'
 import { DaemonError } from './errors'
 import { readBounded, writeAtomic } from './files'
 import { nativeResource, powershellPath, sameOwner } from './native'
+import { resolveRustPipeExecutable } from './native-rust-bin'
 import { fastContainedController, fastDiscoverGui, fastInspectProcess, fastVerifyCurrentGuiJob } from './win32-fast'
 import { WINDOWS_WORKCOPY_COMMAND } from '../services/workcopy-use/windows-command'
 import { nativeJobProofSchema } from './job-proof'
@@ -98,6 +99,7 @@ async function query(mode: 'inspect' | 'discover-gui', input: unknown, cacheDir?
     const parsed = z.object({
       executables: z.array(z.string()).min(1).max(3),
       appPath: z.string().nullable(),
+      daemonAppPath: z.string().nullable().optional(),
       excludePid: z.number().int(),
       excludeOwner: processOwnerSchema.optional(),
       userId: z.string(),
@@ -368,10 +370,15 @@ async function legacyScope(context: DaemonContext, owner: ProcessOwner, inspecti
       && args[3] === '-ExecutionPolicy' && args[4] === 'Bypass' && args[5] === '-File'
       && args[6].toLowerCase() === pipePath.toLowerCase() && args[7] === '-Name'
       && validPipeNames.includes(args[8])
+    const rustPipeExe = resolveRustPipeExecutable()
     const nativePipeExe = args.length === 1
-      && dirname(child.owner.executable).toLowerCase() === pipeCacheDir.toLowerCase()
-      && /^crux-pipe-[a-f0-9]{64}\.exe$/i.test(child.owner.executable.split(/[\\/]/).pop() ?? '')
       && validPipeNames.includes(args[0])
+      && (
+        (dirname(child.owner.executable).toLowerCase() === pipeCacheDir.toLowerCase()
+          && /^crux-pipe-[a-f0-9]{64}\.exe$/i.test(child.owner.executable.split(/[\\/]/).pop() ?? ''))
+        || (rustPipeExe !== undefined
+          && realpathSync.native(child.owner.executable).toLowerCase() === rustPipeExe.toLowerCase())
+      )
     const pipe = psPipe || nativePipeExe
     const chromium = child.owner.executable.toLowerCase() === owner.executable.toLowerCase()
       && args.some(arg => /^--type=(renderer|gpu-process|utility|crashpad-handler)$/.test(arg))
@@ -413,9 +420,9 @@ export async function prepareDaemonTermination(context: DaemonContext, lease: Da
 /** Main-owned installation discovery only; no renderer paths/PIDs are accepted. */
 export async function prepareGuiTermination(context: DaemonContext, options?: { recoverExitedLegacy?: boolean }): Promise<DaemonTermination | null> {
   const target = context.lifecycleInstallation
-  const appPath = target?.appPath ?? realpathSync(app.getAppPath())
+  const appPath = target?.appPath ?? realpathSync(getAppPath())
   const executable = target?.executable ?? realpathSync(process.execPath)
-  const defaultProfile = join(app.getPath('appData'), app.getName())
+  const defaultProfile = join(getAppDataPath(), getAppName())
   const ownerFile = join(context.directory, 'gui-lifecycle-owner.json')
   let guiOwner: ProcessOwner | undefined
   if (existsSync(ownerFile)) {
@@ -446,7 +453,7 @@ export async function prepareGuiTermination(context: DaemonContext, options?: { 
   }
   const cacheDir = join(context.directory, 'native-cache')
   const discovered = z.object({ candidates: z.array(processDetailsSchema).max(8) }).parse(await query('discover-gui', {
-    executables, appPath: target || app.isPackaged ? null : appPath, excludePid: process.pid,
+    executables, appPath: target || isPackagedApp() ? null : appPath, daemonAppPath: appPath, excludePid: process.pid,
     excludeOwner: ownLauncher,
     userId: context.identity.userId, userData: context.userData, guiOwner, daemonOwner: lease?.owner,
     allowDefaultProfile: existsSync(defaultProfile) && realpathSync.native(defaultProfile).toLowerCase() === realpathSync.native(context.userData).toLowerCase()

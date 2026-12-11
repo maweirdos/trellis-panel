@@ -1,10 +1,10 @@
-import { app } from 'electron'
+import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from './host-env'
 import { protectedStorage as safeStorage, installProtectedStorage } from './protected-storage'
 import { NativeProtection, decodeProtectedCiphertext } from './protection'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { daemonIdentitySchema, type DaemonIdentity, type ProcessOwner } from '../../shared/daemon'
+import { daemonIdentitySchema, type DaemonIdentity, type ProcessOwner } from '../../shared/daemon/identity'
 import { processIdentity, protectDirectory } from './native'
 import { readBounded, writeAtomic } from './files'
 import { DaemonError } from './errors'
@@ -30,14 +30,13 @@ function assertExistingDirectory(directory: string): void {
 /** Private construction detail only; public ordinary callers cannot select the
  * historical purpose or skip their compatibility/admission barriers. */
 async function createContextBase(purpose: 'ordinary' | 'historical-control'): Promise<DaemonContext> {
-  if (!app.isReady()) throw new DaemonError('E_UNAVAILABLE', 'Daemon context requires Electron readiness.')
   const owner = await processIdentity(process.pid)
   if (!owner) throw new DaemonError('E_UNAVAILABLE', 'The current native process identity is unavailable.')
-  const userData = resolve(app.getPath('userData'))
+  const userData = resolve(getUserDataPath())
   if (purpose === 'ordinary') mkdirSync(userData, { recursive: true })
   else assertExistingDirectory(userData)
   const canonical = realpathSync(userData)
-  const mode = app.isPackaged ? 'production' : 'development'
+  const mode = isPackagedApp() ? 'production' : 'development'
   const profileId = digest(`${owner.userId}\0${canonical.toLowerCase()}\0${mode}`)
   const directory = join(canonical, 'daemon-v1', mode)
   if (purpose === 'ordinary') mkdirSync(directory, { recursive: true })
@@ -47,7 +46,7 @@ async function createContextBase(purpose: 'ordinary' | 'historical-control'): Pr
     await protectDirectory(join(canonical, 'daemon-v1'))
     await protectDirectory(directory)
   }
-  const identity = daemonIdentitySchema.parse({ profileId, userId: owner.userId, mode, appVersion: app.getVersion(), installationId: digest(realpathSync(app.getAppPath()).toLowerCase()) })
+  const identity = daemonIdentitySchema.parse({ profileId, userId: owner.userId, mode, appVersion: getAppVersion(), installationId: digest(realpathSync(getAppPath()).toLowerCase()) })
   const protection = new NativeProtection(directory, canonical, profileId)
   await protection.initialize()
   const context: DaemonContext = {
@@ -113,7 +112,7 @@ export async function createDaemonContext(): Promise<DaemonContext> {
 export async function createLifecycleControlContext(targetInstallation?: string): Promise<DaemonContext> {
   const context = await createContextBase('ordinary')
   if (targetInstallation) {
-    if (!app.isPackaged || !process.argv.includes('--trellis-role=maintenance')) throw new DaemonError('E_DENIED', '仅安装维护入口可选择被替换的安装目录。')
+    if (!isPackagedApp() || !process.argv.includes('--trellis-role=maintenance')) throw new DaemonError('E_DENIED', '仅安装维护入口可选择被替换的安装目录。')
     const target = realpathSync(targetInstallation)
     const appPath = realpathSync(join(target, 'resources', 'app.asar'))
     const executable = realpathSync(join(target, basename(process.execPath)))

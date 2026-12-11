@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { copyFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteText } from '../local-task/prd'
@@ -9,7 +9,7 @@ import { integrationStateSchema as stateSchema, integrationStateV1Schema as stat
 export { storedConnectionSchema } from './stored-schema'
 export type { StoredConnection, IntegrationState } from './stored-schema'
 
-function filePath(): string { return join(app.getPath('userData'), 'integrations.json') }
+function filePath(): string { return join(getUserDataPath(), 'integrations.json') }
 export function readIntegrationState(): IntegrationState {
   const authority = integrationStatePort()
   if (authority) return authority.read()
@@ -19,7 +19,7 @@ export function readIntegrationState(): IntegrationState {
     if (statSync(path).size > 2 * 1024 * 1024) throw new Error('limit')
     const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
     if (raw && typeof raw === 'object' && 'version' in raw && raw.version === 1) {
-      assertLegacySettingsWriter(app.getPath('userData'))
+      assertLegacySettingsWriter(getUserDataPath())
       const previous = stateV1Schema.parse(raw)
       const next = stateSchema.parse({ ...previous, version: 2, legacyImports: {} })
       const backup = path + '.v1.bak'
@@ -34,7 +34,7 @@ export function readIntegrationState(): IntegrationState {
 export function updateIntegrationState<T>(change: (state: IntegrationState) => T): T {
   const authority = integrationStatePort()
   if (authority) return authority.update(change)
-  assertLegacySettingsWriter(app.getPath('userData'))
+  assertLegacySettingsWriter(getUserDataPath())
   const state = readIntegrationState()
   const result = change(state)
   try {

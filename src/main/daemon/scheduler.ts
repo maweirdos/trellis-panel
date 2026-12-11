@@ -1,5 +1,5 @@
 import type { WorkspaceGrant } from '../../shared/daemon'
-import { DAEMON_LIMITS } from '../../shared/daemon'
+import { DAEMON_LIMITS } from '../../shared/daemon/core'
 import type { IntegrationJob, IntegrationSource, IntegrationWorkInput } from '../../shared/integration-work'
 import type { IntegrationRegistry } from '../services/integrations/registry'
 import type { IntegrationAdmissionPort, IntegrationWorkPort } from '../services/integrations/work-ports'
@@ -7,20 +7,35 @@ import type { ResolvedConnection } from '../services/integrations/types'
 import { DaemonRepository } from './repository'
 import { DaemonError } from './errors'
 
+export interface LazyIntegrationRegistryPort {
+  resolveRegistry(): Promise<IntegrationRegistry>
+}
+
 /** One scheduler, existing provider registry, persisted dispatch before any adapter call. */
 export class IntegrationScheduler {
   private readonly running = new Map<string, AbortController>()
   private closed = false
-  constructor(private readonly repository: DaemonRepository, private readonly registry: IntegrationRegistry, private readonly admission?: IntegrationAdmissionPort) {}
+  constructor(
+    private readonly repository: DaemonRepository,
+    private readonly registry: IntegrationRegistry | LazyIntegrationRegistryPort,
+    private readonly admission?: IntegrationAdmissionPort
+  ) {}
+  private async getRegistry(): Promise<IntegrationRegistry> {
+    return 'resolveRegistry' in this.registry ? this.registry.resolveRegistry() : this.registry
+  }
   async authorize(grant: WorkspaceGrant, source: IntegrationSource, input: IntegrationWorkInput): Promise<void> {
     if (this.closed) throw new DaemonError('E_UNAVAILABLE', 'Daemon admission is closed.')
-    const work = this.registry.catalog().find((item) => item.id === source.providerId) ? this.registry.get(source.providerId).work : undefined
+    const reg = await this.getRegistry()
+    const work = reg.catalog().find((item) => item.id === source.providerId) ? reg.get(source.providerId).work : undefined
     if (!work?.supports(input.kind) || !this.admission) throw new DaemonError('E_UNAVAILABLE', 'This provider work adapter and connection authority are not installed. Configure the provider after the lifecycle migration.')
     this.assertConnection(await this.admission.resolve(grant, source), source)
     if (this.closed) throw new DaemonError('E_UNAVAILABLE', 'Daemon admission closed while resolving the original connection.')
   }
   private assertConnection(connection: ResolvedConnection, source: IntegrationSource): void {
     if (!connection.public.enabled || connection.public.id !== source.connectionId || connection.public.revision !== source.connectionRevision || connection.public.providerId !== source.providerId || connection.instanceId !== source.instanceId) throw new DaemonError('E_CONFLICT', 'The provider returned a different connection/instance revision from the original admission.')
+  }
+  hasQueuedJobs(): boolean {
+    return this.repository.peekJobs().some(job => job.state === 'queued')
   }
   async tick(): Promise<void> {
     if (this.closed || !this.admission) return
@@ -38,6 +53,7 @@ export class IntegrationScheduler {
       }
     }
     if (queued.length === 0) return
+    const reg = await this.getRegistry()
     for (const rawJob of queued) {
       if (unknownWorkspaces?.has(rawJob.workspaceId) || unknownConnections?.has(`${rawJob.source.connectionId}\0${rawJob.source.instanceId}`)) continue
       if (this.running.size >= DAEMON_LIMITS.providerConcurrency) return
@@ -46,7 +62,7 @@ export class IntegrationScheduler {
       const workspace = this.repository.admission(original.id)
       if (!workspace || JSON.stringify(this.repository.grant(original.workspaceId)) !== JSON.stringify(workspace)) continue
       let work: IntegrationWorkPort | undefined
-      try { work = this.registry.get(original.source.providerId).work } catch { continue }
+      try { work = reg.get(original.source.providerId).work } catch { continue }
       if (!work?.supports(original.input.kind)) continue
       const port = work
       const abort = new AbortController()

@@ -45,7 +45,8 @@ function read(context: DaemonContext): Grant {
 export async function ensureNativeGuiGrant(context: DaemonContext, lease: DaemonLease, assertOwner: () => void): Promise<void> {
   assertOwner(); assertLease(context, lease)
   const actual = await processIdentity(process.pid)
-  if (!process.versions.electron || process.type !== 'browser' || !actual || !sameOwner(actual, context.owner) || !sameOwner(actual, lease.owner)) throw new DaemonError('E_DENIED', 'Only the leased native application owner may issue its GUI grant.')
+  const validHostType = process.type === 'browser' || (process.type === undefined && process.argv.includes('--trellis-role=daemon'))
+  if (!process.versions.electron || !validHostType || !actual || !sameOwner(actual, context.owner) || !sameOwner(actual, lease.owner)) throw new DaemonError('E_DENIED', 'Only the leased native application owner may issue its GUI grant.')
   assertOwner(); assertLease(context, lease)
   if (existsSync(path(context))) {
     try { read(context); return }

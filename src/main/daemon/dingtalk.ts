@@ -8,9 +8,8 @@ import { getSettings } from '../services/store'
 import { IntegrationError } from '../services/integrations/types'
 import { digest } from '../services/integrations/dingtalk-workspace/repository'
 import type { DaemonContext } from './context'
-import type { DaemonRuntime } from './runtime'
 import type { DaemonWorkspaceScope } from './workspace-scope'
-import { createDingTalkExecution } from './dingtalk-execution'
+import { createDingTalkExecution, type DingTalkRuntimePort } from './dingtalk-execution'
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<unknown>
 export interface DingTalkCompositionInput {
@@ -19,7 +18,7 @@ export interface DingTalkCompositionInput {
   scope: Pick<DaemonWorkspaceScope, 'current' | 'capture' | 'assert'>
   currentGrant(workspaceId: string): WorkspaceGrant | null
   assertAdmission?(grant: WorkspaceGrant): void
-  runtime: DaemonRuntime
+  runtime: DingTalkRuntimePort
   /** Optional ws-compatible proxy adapter. Without it, configured proxies are
    * explicitly unavailable; Stream never silently opens a direct connection. */
   streamNetwork?: DingTalkStreamNetwork

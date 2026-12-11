@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { z } from 'zod'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { workcopyAcquireSchema, workcopyConsumerAccessSchema, workcopyLeaseSchema, workcopyReleaseSchema, type WorkcopyAcquire, type WorkcopyIdentity, type WorkcopyLease, type WorkcopyOwner, type WorkcopyRelease, type WorkcopyUseFact } from '../../../shared/workcopy-use'
 import { DaemonError } from '../../daemon/errors'
 import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../daemon/files'
@@ -29,14 +30,15 @@ export class WorkcopyUseConflict extends DaemonError {
 /** One instance belongs to the existing daemon owner. Its durable leases never expire. */
 export class WorkcopyUseRegistry {
   private leases = new Map<string, WorkcopyLease>()
-  private released = new Map<string, ReleasedUse>()
-  private consumerMutations = new Map<string, ConsumerMutation>()
+  /** 内存索引有界 LRU（全量释放回执仍持久落盘于 workcopy-use-released/<token>.json，不丢失永久防重放语义）。 */
+  private released = new BoundedMap<string, ReleasedUse>({ maxEntries: 512 })
+  private consumerMutations = new BoundedMap<string, ConsumerMutation>({ maxEntries: 256 })
   constructor(private file: string, private assertOwner: () => void) {
     assertOwner()
     if (existsSync(file)) {
       const saved = storeSchema.parse(JSON.parse(readBounded(file, 4 * 1024 * 1024)))
-      this.released = new Map(saved.released.map(receipt => [receipt.token, receipt]))
-      this.consumerMutations = new Map(saved.consumerMutations.map(receipt => [receipt.token, receipt]))
+      for (const receipt of saved.released) this.released.set(receipt.token, receipt)
+      for (const receipt of saved.consumerMutations) this.consumerMutations.set(receipt.token, receipt)
       for (const lease of saved.leases) {
         if (this.leases.has(lease.token)) throw new DaemonError('E_IO', '工作副本登记重复，原文件已保留。')
         const released = this.releaseReceipt(lease.token)
@@ -45,10 +47,14 @@ export class WorkcopyUseRegistry {
       }
     }
   }
-  private publish(next: Map<string, WorkcopyLease>, released = this.released, mutations = this.consumerMutations): void {
+  private publish(next: Map<string, WorkcopyLease>, released: Iterable<[string, ReleasedUse]> = this.released, mutations: Iterable<[string, ConsumerMutation]> = this.consumerMutations): void {
     this.assertOwner()
-    const receipts = new Map(released)
-    const consumerMutations = new Map([...mutations].filter(([token]) => next.has(token)))
+    const receipts = new BoundedMap<string, ReleasedUse>({ maxEntries: 512 })
+    for (const [token, receipt] of released) receipts.set(token, receipt)
+    const consumerMutations = new BoundedMap<string, ConsumerMutation>({ maxEntries: 256 })
+    for (const [token, mutation] of mutations) {
+      if (next.has(token)) consumerMutations.set(token, mutation)
+    }
     let text = JSON.stringify(storeSchema.parse({ version: 1, leases: [...next.values()], released: [...receipts.values()], consumerMutations: [...consumerMutations.values()] }))
     while (Buffer.byteLength(text) > 4 * 1024 * 1024 && receipts.size) {
       const oldest = receipts.keys().next().value
@@ -158,7 +164,6 @@ export class WorkcopyUseRegistry {
     const original = this.releaseReceipt(token)
     if (!original || !sameOwner(original.owner, owner)) throw new DaemonError('E_DENIED', '原释放回执所有者不一致。')
     const released = new Map(this.released); released.set(token, { token, owner, at: Date.now() })
-    while (released.size > 1024) { const oldest = released.keys().next().value; if (oldest) released.delete(oldest) }
     this.publish(next, released)
   }
   private releasePath(token: string): string { return join(dirname(this.file), 'workcopy-use-released', `${token}.json`) }

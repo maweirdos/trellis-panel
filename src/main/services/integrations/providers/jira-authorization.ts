@@ -1,4 +1,6 @@
-import { shell } from 'electron'
+import { BoundedMap } from '../../../../shared/collections/bounded-map'
+import type { ResourceTier } from '../../../../shared/resource-tier'
+import { openHostExternalUrl } from '../../../daemon/host-env'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { z } from 'zod'
@@ -23,8 +25,13 @@ const tokenResponseSchema = z.object({
 })
 const accountSchema = z.object({ key: z.string().min(1).max(512).optional(), name: z.string().min(1).max(512), active: z.boolean() })
 const refreshes = new Map<string, Promise<string>>()
-const verifiedAccounts = new Map<string, number>()
+const verifiedAccounts = new BoundedMap<string, number>({ maxEntries: 256, ttlMs: 24 * 60 * 60_000 })
 const accountChecks = new Map<string, Promise<void>>()
+
+export function pruneJiraVerifiedAccounts(tier: ResourceTier = 'idle'): void {
+  verifiedAccounts.pruneExpired()
+  if (tier === 'pressure') verifiedAccounts.trimTo(0.25)
+}
 
 export function assertJiraCurrent(c: ResolvedConnection): StoredConnection | undefined {
   if (c.public.providerId !== 'jira' || !c.public.enabled) throw new IntegrationError('请启用 Jira 连接', 'denied')
@@ -257,7 +264,7 @@ export async function authorizeJira(c: ResolvedConnection, signal: AbortSignal, 
   const timeout = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(Math.max(1, Math.min(5 * 60_000, (relay?.expiresAt ?? Date.now() + 5 * 60_000) - Date.now())))])
   let openBrowser: () => void = () => {}
   const opening = new Promise<void>((resolve, reject) => {
-    openBrowser = () => { void shell.openExternal(url.href).then(resolve, () => reject(new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io'))) }
+    openBrowser = () => { void openHostExternalUrl(url.href).then(resolve, () => reject(new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io'))) }
   })
   const receive = async (): ReturnType<AuthorizationPort['authorize']> => {
     let code: string

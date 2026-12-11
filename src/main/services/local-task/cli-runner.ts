@@ -6,7 +6,7 @@ import type { WorkcopyLease } from '../../../shared/workcopy-use'
 import { runNativeWorkcopyCommand, recoverNativeWorkcopyCommand } from '../workcopy-use/native-command'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
 import { DaemonError } from '../../daemon/errors'
-import { daemonClientContext } from '../daemon-client/manager'
+import { workcopyUseClientContext } from '../workcopy-use/client'
 import { checkedDirectory, directoryIdentity } from '../private-conversations/files'
 
 /**
@@ -82,7 +82,7 @@ export async function runTaskStartCli(options: TaskCliSpawnOptions, dirName: str
 /** Read-only absence proof at native-command's original receipt key. IO/redirect errors are not absence. */
 export async function taskCliReceiptExists(root: string, operationId: string): Promise<boolean> {
   z.string().uuid().parse(operationId)
-  let parent = checkedDirectory((await daemonClientContext()).directory)
+  let parent = checkedDirectory((await workcopyUseClientContext()).directory)
   const entry = (name: string): ReturnType<typeof lstatSync> | null => {
     const identity = directoryIdentity(parent)
     try {

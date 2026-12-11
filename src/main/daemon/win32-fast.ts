@@ -5,9 +5,9 @@
  * 将高频单次 450ms–2360ms 的 PowerShell 冷启动压降至 <1ms；
  * 任何非 Windows 平台或异常情况返回 undefined，由调用方安全回退至既有脚本。
  */
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { ProcessOwner } from '../../shared/daemon'
 
 /** Windows FILETIME (1601-01-01) 到 .NET DateTime UTC Ticks (0001-01-01) 的精确偏移 */
@@ -40,6 +40,16 @@ const JOB_OBJECT_QUERY = 0x0004
 const JOB_OBJECT_TERMINATE = 0x0008
 const PROCESS_TERMINATE = 0x0001
 const ERROR_FILE_NOT_FOUND = 2
+const ERROR_ACCESS_DENIED = 5
+const ERROR_ALREADY_EXISTS = 183
+const SW_SHOWNORMAL = 1
+const HKEY_CURRENT_USER = process.arch === 'ia32' ? 0x80000001n : 0xffffffff80000001n
+const KEY_READ = 0x20019
+const KEY_SET_VALUE = 0x0002
+const REG_SZ = 1
+const REG_BINARY = 3
+const WINDOWS_RUN_SUBKEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+const WINDOWS_STARTUP_APPROVED_SUBKEY = 'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'
 const CREATE_NEW_PROCESS_GROUP = 0x00000200
 const CREATE_UNICODE_ENVIRONMENT = 0x00000400
 const CREATE_BREAKAWAY_FROM_JOB = 0x01000000
@@ -134,12 +144,31 @@ interface Win32Bindings {
   NtQuerySystemInformation: (infoClass: number, info: Buffer, len: number, retLen: Uint32Array) => number
   NtQueryInformationProcess: (process: unknown, infoClass: number, info: Buffer | null, len: number, retLen: Uint32Array) => number
   CommandLineToArgvW: (cmdLine: string, numArgsOut: Int32Array) => unknown
+  CreateMutexW: (attrs: unknown | null, initialOwner: boolean, name: string) => unknown
+  ShellExecuteW: (hwnd: unknown | null, op: string, file: string, params: string | null, dir: string | null, showCmd: number) => bigint
+  RegOpenKeyExW: (hKey: bigint, subKey: string, options: number, samDesired: number, outKey: BigUint64Array) => number
+  RegCreateKeyExW: (
+    hKey: bigint,
+    subKey: string,
+    reserved: number,
+    cls: string | null,
+    options: number,
+    samDesired: number,
+    secAttrs: unknown | null,
+    outKey: BigUint64Array,
+    disposition: unknown | null
+  ) => number
+  RegQueryValueExW: (hKey: bigint, valueName: string, reserved: unknown | null, typeOut: Uint32Array, data: Buffer | null, sizeInOut: Uint32Array) => number
+  RegSetValueExW: (hKey: bigint, valueName: string, reserved: number, type: number, data: Buffer, size: number) => number
+  RegDeleteValueW: (hKey: bigint, valueName: string) => number
+  RegCloseKey: (hKey: bigint) => number
 }
 
 interface SharedWin32FastState {
   bindings?: Win32Bindings | null
   selfIdentity?: ProcessOwner
   selfSidBytes?: Buffer
+  retainedMutexes?: Set<unknown>
 }
 
 const SHARED_WIN32_FAST_KEY = Symbol.for('crux.win32.fast.state.v2')
@@ -267,7 +296,15 @@ function loadBindings(): Win32Bindings | null {
       ),
       NtQuerySystemInformation: ntdll.func('int32 __stdcall NtQuerySystemInformation(uint32, void *, uint32, _Out_ uint32 *)'),
       NtQueryInformationProcess: ntdll.func(`int32 __stdcall NtQueryInformationProcess(${nativePtrType}, uint32, void *, uint32, _Out_ uint32 *)`),
-      CommandLineToArgvW: shell32.func(`${nativePtrType} __stdcall CommandLineToArgvW(str16, _Out_ int32 *)`)
+      CommandLineToArgvW: shell32.func(`${nativePtrType} __stdcall CommandLineToArgvW(str16, _Out_ int32 *)`),
+      CreateMutexW: kernel32.func(`${nativePtrType} __stdcall CreateMutexW(void *, bool, str16)`),
+      ShellExecuteW: shell32.func('uintptr __stdcall ShellExecuteW(void *, str16, str16, str16, str16, int32)'),
+      RegOpenKeyExW: advapi32.func('int32 __stdcall RegOpenKeyExW(uintptr, str16, uint32, uint32, _Out_ uintptr *)'),
+      RegCreateKeyExW: advapi32.func('int32 __stdcall RegCreateKeyExW(uintptr, str16, uint32, str16, uint32, uint32, void *, _Out_ uintptr *, void *)'),
+      RegQueryValueExW: advapi32.func('int32 __stdcall RegQueryValueExW(uintptr, str16, void *, _Out_ uint32 *, void *, _Inout_ uint32 *)'),
+      RegSetValueExW: advapi32.func('int32 __stdcall RegSetValueExW(uintptr, str16, uint32, uint32, void *, uint32)'),
+      RegDeleteValueW: advapi32.func('int32 __stdcall RegDeleteValueW(uintptr, str16)'),
+      RegCloseKey: advapi32.func('int32 __stdcall RegCloseKey(uintptr)')
     }
     void LocalStr16
     void NativePtr
@@ -960,6 +997,7 @@ export function fastInspectProcess(input: {
 export function fastDiscoverGui(spec: {
   executables: string[]
   appPath: string | null
+  daemonAppPath?: string | null
   excludePid: number
   excludeOwner?: ProcessOwner
   userId: string
@@ -978,6 +1016,8 @@ export function fastDiscoverGui(spec: {
     if (!canonicalUserData) return undefined
     const canonicalAppPath = spec.appPath ? canonicalWinPath(spec.appPath) : null
     if (spec.appPath && !canonicalAppPath) return undefined
+    const canonicalDaemonAppPath = spec.daemonAppPath ? canonicalWinPath(spec.daemonAppPath) : null
+    if (spec.daemonAppPath && !canonicalDaemonAppPath) return undefined
 
     // 若存在存活的 daemonOwner，复核其命令行归属；若有任何异常交回原脚本处理
     if (spec.daemonOwner) {
@@ -993,6 +1033,12 @@ export function fastDiscoverGui(spec: {
             if (tail.length !== 3 || !isAbsolute(tail[0])) return undefined
             const daemonApp = canonicalWinPath(tail[0])
             if (!daemonApp || daemonApp.toLowerCase() !== canonicalAppPath.toLowerCase()) return undefined
+            tail = tail.slice(1)
+          } else if (tail.length === 3 && canonicalDaemonAppPath) {
+            // 打包态 ELECTRON_RUN_AS_NODE=1 守护进程携带物理 app.asar 入口作为 argv[1]；兼容无入口的旧版 2 参数守护进程。
+            if (!isAbsolute(tail[0])) return undefined
+            const daemonApp = canonicalWinPath(tail[0])
+            if (!daemonApp || daemonApp.toLowerCase() !== canonicalDaemonAppPath.toLowerCase()) return undefined
             tail = tail.slice(1)
           }
           if (tail.length !== 2 || tail[0] !== '--trellis-role=daemon' || !/^--trellis-user-data-base64=[A-Za-z0-9+/=]+$/.test(tail[1])) {
@@ -1290,6 +1336,334 @@ export function fastContainedController(input: FastContainedControllerInput): Fa
     }
   } catch {
     closeAll()
+    return undefined
+  }
+}
+
+function readBoundedSafeJson(bindings: Win32Bindings, filePath: string, limit = 1048576): Record<string, unknown> | null {
+  try {
+    const stat = lstatSync(filePath)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit) return null
+    const attrs = bindings.GetFileAttributesW(filePath)
+    if (attrs === INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) return null
+    const parsed: unknown = JSON.parse(readFileSync(filePath, 'utf8'))
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function parseProcessOwnerRecord(raw: unknown): ProcessOwner | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  if (
+    typeof record.pid !== 'number'
+    || !Number.isInteger(record.pid)
+    || record.pid <= 0
+    || typeof record.startedAt !== 'string'
+    || !/^\d+$/.test(record.startedAt)
+    || typeof record.userId !== 'string'
+    || record.userId.length === 0
+    || typeof record.executable !== 'string'
+    || record.executable.length === 0
+  ) {
+    return null
+  }
+  return {
+    pid: record.pid,
+    startedAt: record.startedAt,
+    userId: record.userId,
+    executable: record.executable
+  }
+}
+
+/**
+ * 进程内等价实现 `windows-lifecycle.ps1 -Mode gui-wait`：
+ * 复用既有 koffi Win32 绑定捕获受管 GUI root 与 guardian 的原进程句柄，
+ * 以 50ms 异步低频轮询等待任一退出后清理命名 Job 并核验清空，
+ * 彻底消除开发态常驻的 powershell.exe 进程。
+ * 任何平台/权限/核验异常均返回 undefined，由调用方安全回退至 PowerShell 脚本。
+ */
+export async function fastWaitGuiJobExit(specPath: string): Promise<{ nonce: string; cleaned: true } | undefined> {
+  const bindings = loadBindings()
+  if (!bindings) return undefined
+  const self = fastProcessIdentity(process.pid)
+  if (!self) return undefined
+
+  let rootHandle: unknown | null = null
+  let guardianHandle: unknown | null = null
+  let jobHandle: unknown | null = null
+
+  const closeAll = (): void => {
+    if (rootHandle) { bindings.CloseHandle(rootHandle); rootHandle = null }
+    if (guardianHandle) { bindings.CloseHandle(guardianHandle); guardianHandle = null }
+    if (jobHandle) { bindings.CloseHandle(jobHandle); jobHandle = null }
+  }
+
+  try {
+    const spec = readBoundedSafeJson(bindings, specPath)
+    const proof = readBoundedSafeJson(bindings, join(dirname(specPath), 'proof.json'))
+    if (!spec || !proof) return undefined
+    const nonce = typeof spec.nonce === 'string' ? spec.nonce : ''
+    if (!nonce || proof.nonce !== nonce || proof.jobName !== `Global\\CruxGui-${nonce}`) return undefined
+
+    const rootOwner = parseProcessOwnerRecord(proof.root)
+    const guardianOwner = parseProcessOwnerRecord(proof.guardian)
+    if (!rootOwner || !guardianOwner) return undefined
+
+    const capturedRoot = captureOriginalHandle(bindings, rootOwner, self.userId, true)
+    if (!capturedRoot) return undefined
+    rootHandle = capturedRoot.handle
+
+    const capturedGuardian = captureOriginalHandle(bindings, guardianOwner, self.userId, true)
+    if (!capturedGuardian) return undefined
+    guardianHandle = capturedGuardian.handle
+
+    const isHandleExited = (handle: unknown): boolean => {
+      const state = bindings.WaitForSingleObject(handle, 0)
+      if (state === WAIT_OBJECT_0) return true
+      if (state === 258) return false
+      throw new Error('native-wait-failed')
+    }
+
+    while (rootHandle && !isHandleExited(rootHandle) && guardianHandle && !isHandleExited(guardianHandle)) {
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+    }
+
+    const openedJob = bindings.OpenJobObjectW(JOB_OBJECT_QUERY | JOB_OBJECT_TERMINATE, false, proof.jobName)
+    if (isNullPtr(openedJob)) {
+      if (bindings.GetLastError() !== ERROR_FILE_NOT_FOUND) return undefined
+      jobHandle = null
+    } else {
+      jobHandle = openedJob
+    }
+
+    const accounting = Buffer.alloc(48)
+    const isJobEmpty = (): boolean => {
+      if (!jobHandle) return true
+      if (!bindings.QueryInformationJobObject(jobHandle, 1, accounting, 48, null)) {
+        throw new Error('native-job-query-failed')
+      }
+      return accounting.readUInt32LE(40) === 0
+    }
+
+    if (jobHandle && !isJobEmpty()) {
+      if (!bindings.TerminateJobObject(jobHandle, 71) && !isJobEmpty()) {
+        return undefined
+      }
+    }
+
+    const deadline = Date.now() + 10_000
+    while ((rootHandle && !isHandleExited(rootHandle)) || !isJobEmpty()) {
+      if (Date.now() > deadline) return undefined
+      await new Promise<void>(resolve => setTimeout(resolve, 15))
+    }
+
+    return { nonce, cleaned: true }
+  } catch {
+    return undefined
+  } finally {
+    closeAll()
+  }
+}
+
+/**
+ * 获取 Windows 命名互斥量作为纯 Node 进程单实例锁（替代 Electron app.requestSingleInstanceLock）。
+ * - 返回 `{ release }`：当前进程独占取得互斥量（句柄保留直至 release 或进程退出，崩溃时内核自动释放）。
+ * - 返回 `null`：已有其他实例持有同名互斥量（ERROR_ALREADY_EXISTS=183 或 ERROR_ACCESS_DENIED=5）。
+ * - 返回 `undefined`：非 Windows 平台或 Win32 FFI 不可用。
+ */
+export function fastAcquireNamedMutex(name: string): { release(): void } | null | undefined {
+  if (!name || name.length > 256 || name.includes('\0')) return undefined
+  const bindings = loadBindings()
+  if (!bindings) return undefined
+  try {
+    const handle = bindings.CreateMutexW(null, false, name)
+    const err = bindings.GetLastError()
+    if (isNullPtr(handle)) {
+      return err === ERROR_ACCESS_DENIED ? null : undefined
+    }
+    if (err === ERROR_ALREADY_EXISTS) {
+      bindings.CloseHandle(handle)
+      return null
+    }
+    const state = sharedState()
+    state.retainedMutexes ??= new Set<unknown>()
+    state.retainedMutexes.add(handle)
+    let released = false
+    return {
+      release(): void {
+        if (released) return
+        released = true
+        state.retainedMutexes?.delete(handle)
+        try { bindings.CloseHandle(handle) } catch { /* ignore */ }
+      }
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 纯 Node 下通过 Win32 ShellExecuteW 打开 http(s) 外部链接，无 cmd.exe 注入风险且不依赖 Electron shell。
+ */
+export function fastOpenExternalUrl(rawUrl: string): boolean | undefined {
+  if (!rawUrl || /[\u0000-\u001f\u007f]/.test(rawUrl)) return false
+  let parsed: URL
+  try { parsed = new URL(rawUrl) } catch { return false }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  const bindings = loadBindings()
+  if (!bindings) return undefined
+  try {
+    const result = bindings.ShellExecuteW(null, 'open', parsed.href, null, null, SW_SHOWNORMAL)
+    return result > 32n
+  } catch {
+    return undefined
+  }
+}
+
+function parseWin32CommandLine(bindings: Win32Bindings, cmdLine: string): string[] | null {
+  if (!cmdLine.trim()) return null
+  const argcOut = new Int32Array([0])
+  const argvPtr = bindings.CommandLineToArgvW(cmdLine, argcOut)
+  if (isNullPtr(argvPtr) || argcOut[0] <= 0 || argcOut[0] > 4096) return null
+  try {
+    const decoded = bindings.koffi.decode(argvPtr, bindings.koffi.array('str16', argcOut[0])) as string[]
+    return Array.isArray(decoded) && decoded.every(item => typeof item === 'string') ? decoded : null
+  } finally {
+    bindings.LocalFree(argvPtr)
+  }
+}
+
+export type WindowsLoginItemSnapshot =
+  | { present: false }
+  | { present: true; enabled: boolean; path: string; args: string[] }
+
+/**
+ * 读取当前用户 HKCU\...\Run 下的命名自启项并结合 StartupApproved\Run 判定启用状态，
+ * 与 Electron app.getLoginItemSettings 在 Windows 下的语义与契约保持一致。
+ */
+export function fastGetWindowsLoginItem(name: string): WindowsLoginItemSnapshot | undefined {
+  if (!name || name.length > 256 || name.includes('\0')) return undefined
+  const bindings = loadBindings()
+  if (!bindings) return undefined
+  try {
+    const keyOut = new BigUint64Array([0n])
+    const openRc = bindings.RegOpenKeyExW(HKEY_CURRENT_USER, WINDOWS_RUN_SUBKEY, 0, KEY_READ, keyOut)
+    if (openRc === ERROR_FILE_NOT_FOUND) return { present: false }
+    if (openRc !== 0 || keyOut[0] === 0n) return undefined
+    let rawCommand = ''
+    try {
+      const typeOut = new Uint32Array([0])
+      const sizeOut = new Uint32Array([0])
+      const probeRc = bindings.RegQueryValueExW(keyOut[0], name, null, typeOut, null, sizeOut)
+      if (probeRc === ERROR_FILE_NOT_FOUND) return { present: false }
+      if (probeRc !== 0 || typeOut[0] !== REG_SZ || sizeOut[0] === 0 || sizeOut[0] > 65536) return undefined
+      const buf = Buffer.alloc(sizeOut[0])
+      const readRc = bindings.RegQueryValueExW(keyOut[0], name, null, typeOut, buf, sizeOut)
+      if (readRc !== 0 || typeOut[0] !== REG_SZ) return undefined
+      rawCommand = buf.subarray(0, sizeOut[0]).toString('utf16le').replace(/\0+$/, '')
+    } finally {
+      bindings.RegCloseKey(keyOut[0])
+    }
+    const argv = parseWin32CommandLine(bindings, rawCommand)
+    if (!argv || argv.length === 0) return { present: false }
+
+    let enabled = true
+    const approvedOut = new BigUint64Array([0n])
+    if (bindings.RegOpenKeyExW(HKEY_CURRENT_USER, WINDOWS_STARTUP_APPROVED_SUBKEY, 0, KEY_READ, approvedOut) === 0 && approvedOut[0] !== 0n) {
+      try {
+        const typeOut = new Uint32Array([0])
+        const sizeOut = new Uint32Array([0])
+        if (bindings.RegQueryValueExW(approvedOut[0], name, null, typeOut, null, sizeOut) === 0
+          && typeOut[0] === REG_BINARY && sizeOut[0] >= 1 && sizeOut[0] <= 64) {
+          const data = Buffer.alloc(sizeOut[0])
+          if (bindings.RegQueryValueExW(approvedOut[0], name, null, typeOut, data, sizeOut) === 0 && sizeOut[0] >= 1) {
+            // Windows StartupApproved 首字节奇数（0x03/0x07）表示在任务管理器中被禁用，偶数（0x02/0x06）表示启用。
+            enabled = (data[0] & 1) === 0
+          }
+        }
+      } finally {
+        bindings.RegCloseKey(approvedOut[0])
+      }
+    }
+    return { present: true, enabled, path: argv[0], args: argv.slice(1) }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 写入或清理当前用户 HKCU\...\Run 命名自启项（与 Electron app.setLoginItemSettings 格式兼容）。
+ */
+export function fastSetWindowsLoginItem(input: {
+  name: string
+  enabled: boolean
+  path: string
+  args: readonly string[]
+}): boolean | undefined {
+  if (!input.name || input.name.length > 256 || input.name.includes('\0')) return undefined
+  const bindings = loadBindings()
+  if (!bindings) return undefined
+  try {
+    if (input.enabled) {
+      const commandLine = [quoteWin32Arg(input.path), ...input.args.map(quoteWin32Arg)].join(' ')
+      if (commandLine.length >= 32767) return false
+      const keyOut = new BigUint64Array([0n])
+      const rc = bindings.RegCreateKeyExW(HKEY_CURRENT_USER, WINDOWS_RUN_SUBKEY, 0, null, 0, KEY_SET_VALUE, null, keyOut, null)
+      if (rc !== 0 || keyOut[0] === 0n) return false
+      try {
+        const payload = Buffer.from(commandLine + '\0', 'utf16le')
+        if (bindings.RegSetValueExW(keyOut[0], input.name, 0, REG_SZ, payload, payload.length) !== 0) return false
+      } finally {
+        bindings.RegCloseKey(keyOut[0])
+      }
+      const approvedOut = new BigUint64Array([0n])
+      if (bindings.RegOpenKeyExW(HKEY_CURRENT_USER, WINDOWS_STARTUP_APPROVED_SUBKEY, 0, KEY_READ | KEY_SET_VALUE, approvedOut) === 0 && approvedOut[0] !== 0n) {
+        try {
+          const typeOut = new Uint32Array([0])
+          const sizeOut = new Uint32Array([0])
+          if (bindings.RegQueryValueExW(approvedOut[0], input.name, null, typeOut, null, sizeOut) === 0
+            && typeOut[0] === REG_BINARY && sizeOut[0] >= 1 && sizeOut[0] <= 64) {
+            const existing = Buffer.alloc(sizeOut[0])
+            if (bindings.RegQueryValueExW(approvedOut[0], input.name, null, typeOut, existing, sizeOut) === 0 && (existing[0] & 1) === 1) {
+              const enabledBytes = Buffer.alloc(12)
+              enabledBytes[0] = 0x02
+              bindings.RegSetValueExW(approvedOut[0], input.name, 0, REG_BINARY, enabledBytes, enabledBytes.length)
+            }
+          }
+        } finally {
+          bindings.RegCloseKey(approvedOut[0])
+        }
+      }
+      return true
+    }
+
+    const runOut = new BigUint64Array([0n])
+    const openRunRc = bindings.RegOpenKeyExW(HKEY_CURRENT_USER, WINDOWS_RUN_SUBKEY, 0, KEY_SET_VALUE, runOut)
+    if (openRunRc === 0 && runOut[0] !== 0n) {
+      try {
+        const delRc = bindings.RegDeleteValueW(runOut[0], input.name)
+        if (delRc !== 0 && delRc !== ERROR_FILE_NOT_FOUND) return false
+      } finally {
+        bindings.RegCloseKey(runOut[0])
+      }
+    } else if (openRunRc !== ERROR_FILE_NOT_FOUND) {
+      return false
+    }
+
+    const approvedOut = new BigUint64Array([0n])
+    if (bindings.RegOpenKeyExW(HKEY_CURRENT_USER, WINDOWS_STARTUP_APPROVED_SUBKEY, 0, KEY_SET_VALUE, approvedOut) === 0 && approvedOut[0] !== 0n) {
+      try {
+        bindings.RegDeleteValueW(approvedOut[0], input.name)
+      } finally {
+        bindings.RegCloseKey(approvedOut[0])
+      }
+    }
+    return true
+  } catch {
     return undefined
   }
 }

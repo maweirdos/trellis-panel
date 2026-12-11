@@ -1,4 +1,5 @@
 import type { DaemonRequest, ProcessOwner } from '../../shared/daemon'
+import type { ResourceTier } from '../../shared/resource-tier'
 import type { NativeGuiAuthority } from './native-gui-grant'
 
 export interface DaemonDomainPort {
@@ -9,6 +10,10 @@ export interface DaemonDomainPort {
   handles(method: DaemonRequest['method']): boolean
   dispatch(request: DaemonRequest, actor: ProcessOwner, nativeGui?: NativeGuiAuthority): Promise<unknown>
   poll(): Promise<void>
+  hasPollableWork?(): boolean
+  quiesce?(tier: ResourceTier): Promise<void>
+  prewarmIntent?(intent: string): Promise<{ loaded: string[]; skipped: boolean }>
+  onResourceTier?(input: { tier: ResourceTier; freeBytes?: number; at?: number }): ResourceTier
   shutdown(): Promise<void>
   /** Atomically fences intake and refuses active/unknown native owners without
    * cancelling them. Only genuinely idle owners enter canonical shutdown. */

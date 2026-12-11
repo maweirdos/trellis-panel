@@ -1,13 +1,13 @@
 /** Explicit, pinned adapter provisioning. Discovery and Start never install. */
-import { app, dialog } from 'electron'
+import { getAppPath, getUserDataPath, isPackagedApp, showHostOpenDialog } from '../../daemon/host-env'
 import { execFile, spawn, type ChildProcess } from 'child_process'
-import { readFileSync, realpathSync, statSync } from 'fs'
+import { realpathSync, statSync } from 'fs'
 import { delimiter, dirname, isAbsolute, join, normalize } from 'path'
 import type { AcpAgentConfig, AcpAgentStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress, Settings } from '../../../shared/types'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { getSettings, setSettings } from '../store'
 import { acpDataPath, writeJson } from './metadata'
-import { errorMessage, objectValue } from './types'
+import { errorMessage } from './types'
 import { resolveNodeRuntime, validateNodeExecutable, type NodeExecutable, type NodeRuntime } from './managed-node'
 import { resolveZcodeInstallation, resolveZcodeOverride } from './zcode-installation'
 import { prepareBundledZcodeStartup } from './zcode-startup'
@@ -18,12 +18,13 @@ import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, resolveAcpLaunchOpti
 import type { AcpRuntimeDefaults } from '../../../shared/types'
 import { compareReleaseVersions, openCodeRelease, OPENCODE_MIGRATION_GUIDE, OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION, parseReleaseVersion } from './native-releases'
 import { BUILTINS, BUNDLED, NATIVES, isManaged, isNative, isBundled, isSupportedRuntimeSnapshot as supportsRuntimeSnapshot, type BuiltinId, type NativeId, type BundledId } from './runtime-definitions'
+import { inspectManagedRuntime, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
 import { listLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
 
 export { BUILTINS }
 
 export function isSupportedRuntimeSnapshot(config: AcpAgentConfig): boolean {
-  return supportsRuntimeSnapshot(config, app.getPath('userData'))
+  return supportsRuntimeSnapshot(config, getUserDataPath())
 }
 
 export const NATIVE_TOOLS_DIAGNOSTIC = '工具由适配器原生能力提供；ACP 客户端文件和终端回调未启用，实际工具以该适配器报告和运行结果为准。'
@@ -97,7 +98,7 @@ async function externalNode({ sqlite = false, npm = false }: { sqlite?: boolean;
 async function externalNodeFor(settings: Settings['acp'], { sqlite = false, npm = false, discoveryRefresh }: { sqlite?: boolean; npm?: boolean; discoveryRefresh?: boolean } = {}): Promise<NodeRuntime> {
   return resolveNodeRuntime({
     explicitPath: settings?.nodePath,
-    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    resourcesPath: isPackagedApp() ? process.resourcesPath : undefined,
     pathNode: findExecutable(process.platform === 'win32' ? 'node.exe' : 'node'),
     sqlite,
     validate: discoveryRefresh === undefined ? undefined : (path, options = {}) => {
@@ -116,18 +117,14 @@ function npmCliFor(nodePath: string): string | undefined {
   return [join(dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(dirname(nodePath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(regularFile)
 }
 
-function installedEntry(id: BuiltinId): string | undefined {
+function inspectInstalledManaged(id: BuiltinId): ManagedRuntimeInspection {
   const spec = BUILTINS[id]
-  const directory = acpDataPath('runtimes', id, spec.version)
-  const packageDir = join(directory, 'node_modules', ...spec.packageName.split('/'))
-  try {
-    const manifest = objectValue(JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')))
-    if (manifest.version !== spec.version || manifest.name !== spec.packageName) return undefined
-    const bin = typeof manifest.bin === 'string' ? manifest.bin : objectValue(manifest.bin)[spec.bin]
-    if (typeof bin !== 'string') return undefined
-    const entry = join(packageDir, bin)
-    return regularFile(entry) ? entry : undefined
-  } catch { return undefined }
+  return inspectManagedRuntime(id, acpDataPath('runtimes', id, spec.version))
+}
+
+function installedEntry(id: BuiltinId): string | undefined {
+  const inspection = inspectInstalledManaged(id)
+  return inspection.status === 'ready' ? inspection.entry : undefined
 }
 
 export function runtimeDefinitions(): AcpAgentConfig[] {
@@ -160,7 +157,7 @@ function runtimeDefinitionsFor(settings: Settings['acp']): AcpAgentConfig[] {
     else items.push(custom)
   }
   let localProviders: AcpAgentConfig[] = []
-  try { localProviders = listLocalProviders(app.getPath('userData')).map(provider => ({
+  try { localProviders = listLocalProviders(getUserDataPath()).map(provider => ({
     id: provider.id, name: provider.name, command: `${provider.agentId} · ${provider.name}`, enabled: provider.enabled,
     launchKind: 'local' as const, executable: provider.executable, args: [...provider.argv], env: structuredClone(provider.env)
   })) }
@@ -251,18 +248,18 @@ async function latestNativeVersion(packageName: string, source: string, node: No
 
 /** bundled 适配器 entry 解析（dev/prod 收敛一处）：dev 直读源码，打包读 electron-builder extraResources 复制产物。 */
 export function resolveAdapterEntry(): string | undefined {
-  const base = app.isPackaged
+  const base = isPackagedApp()
     ? join(process.resourcesPath, 'adapters', 'zcode-acp')
-    : join(app.getAppPath(), 'adapters', 'zcode-acp')
+    : join(getAppPath(), 'adapters', 'zcode-acp')
   const entry = join(base, 'src', 'index.mjs')
   return regularFile(entry) ? entry : undefined
 }
 
 /** ACP v1 agents are launched through the bundled v1→v2 stdio bridge. */
 export function resolveAcpV1BridgeEntry(): string | undefined {
-  const base = app.isPackaged
+  const base = isPackagedApp()
     ? join(process.resourcesPath, 'adapters', 'acp-v1-bridge')
-    : join(app.getAppPath(), 'adapters', 'acp-v1-bridge')
+    : join(getAppPath(), 'adapters', 'acp-v1-bridge')
   const entry = join(base, 'src', 'index.mjs')
   return regularFile(entry) ? entry : undefined
 }
@@ -312,10 +309,16 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
           'Pi 使用原生 SDK 而非 ACP v2；ACP provider 矩阵中保持未验证，不能凭安装状态可用'] }
     }
     if (isManaged(config)) {
-      const entry = installedEntry(config.id)
+      const inspection = inspectInstalledManaged(config.id)
+      const entry = inspection.status === 'ready' ? inspection.entry : undefined
+      const adapterLine = inspection.status === 'ready'
+        ? '适配器已安装；认证和 ACP v2 就绪状态将在启动时验证'
+        : inspection.status === 'incomplete'
+          ? `检测到不完整的本地安装（${inspection.issue}），请重新点击安装修复`
+          : '请显式安装此 Runtime；启动不会自动下载'
       return { ...base, available: !!node && !!entry, health: !node ? 'executable_missing' : !entry ? 'adapter_missing' : 'not_checked',
         adapterVersion: BUILTINS[config.id].version, setupRequired: !entry,
-        diagnostics: [nodeError || `Node ${node?.version}；ACP v2 运行时`, entry ? '适配器已安装；认证和 ACP v2 就绪状态将在启动时验证' : '请显式安装此 Runtime；启动不会自动下载', NATIVE_TOOLS_DIAGNOSTIC] }
+        diagnostics: [nodeError || `Node ${node?.version}；ACP v2 运行时`, adapterLine, NATIVE_TOOLS_DIAGNOSTIC] }
     }
     if (isNative(config)) {
       const spec = NATIVES[config.id]
@@ -437,7 +440,7 @@ export async function runtimeLaunchSnapshot(config: AcpAgentConfig): Promise<{ i
     const defaults = resolveAcpLaunchOptions(selection.runtimeDefaults, undefined, process.platform)
     if (config.launchKind === 'sdk' && defaults.args?.length) throw new Error('Pi SDK 不支持额外启动参数；请清除执行引擎的参数后重试')
     const argv = [...await launchArgv(config), ...acpExtraArgv(defaults)]
-    const env = { ...acpLaunchEnvironment(config, defaults, process.platform), ...(config.launchKind === 'local' ? localProviderLaunchEnvironment(app.getPath('userData'), config) : {}) }
+    const env = { ...acpLaunchEnvironment(config, defaults, process.platform), ...(config.launchKind === 'local' ? localProviderLaunchEnvironment(getUserDataPath(), config) : {}) }
     const localSelection = config.launchKind === 'local' ? { ...selection, localProviderEnv: env } : selection
     return { identity: runtimeVerificationIdentity(config, argv, localSelection), argv, env }
   } catch (error) {
@@ -467,7 +470,7 @@ export async function resolveAcpRuntimeLaunch(id: string): Promise<{ config: Acp
 
 export function runtimeProcessEnv(config: AcpAgentConfig, options: AcpRuntimeDefaults): Record<string, string> {
   return config.launchKind === 'local'
-    ? { ...acpProcessEnv(options, process.platform), ...localProviderLaunchEnvironment(app.getPath('userData'), config) }
+    ? { ...acpProcessEnv(options, process.platform), ...localProviderLaunchEnvironment(getUserDataPath(), config) }
     : acpLaunchEnvironment(config, options, process.platform)
 }
 
@@ -483,9 +486,10 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
   if (config.launchKind === 'managed' && !isManaged(config)) throw new Error('历史 Runtime 固定版本不可用，请保留历史并显式创建新会话')
   if (isManaged(config)) {
     const node = await externalNode()
-    const entry = installedEntry(config.id)
-    if (!entry) throw new Error('Runtime 尚未安装，请先点击安装；启动不会自动下载')
-    return [node.path, entry]
+    const inspection = inspectInstalledManaged(config.id)
+    if (inspection.status === 'incomplete') throw new Error(`Runtime 安装不完整（${inspection.issue}），请先重新安装；启动不会自动下载`)
+    if (inspection.status !== 'ready') throw new Error('Runtime 尚未安装，请先点击安装；启动不会自动下载')
+    return [node.path, inspection.entry]
   }
   if (isNative(config)) {
     const spec = NATIVES[config.id]
@@ -513,7 +517,7 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
       ...(bundledAutomationAllowed() ? ['--enable-automation-tools'] : [])]
   }
   if (config.launchKind === 'local') {
-    const provider = resolveAdmittedLocalProvider(app.getPath('userData'), config.id)
+    const provider = resolveAdmittedLocalProvider(getUserDataPath(), config.id)
     return [provider.executable, ...provider.argv]
   }
   throw new Error(LEGACY_CUSTOM_RUNTIME_ERROR)
@@ -804,25 +808,40 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
       if (isNative(config)) return await setupNativeRuntime(config, settings, node, npmCli, tracker)
       const spec = BUILTINS[id as BuiltinId]
       const directory = acpDataPath('runtimes', id, spec.version)
+      const stagingDirectory = prepareManagedStagingDirectory(directory)
       const commandSummary = `npm install --save-exact ${spec.packageName}@${spec.version}`
       tracker.patch({ targetVersion: spec.version, commandSummary })
       tracker.setPhase('installing', `正在下载并安装 v${spec.version}`, `执行 ${commandSummary}`)
       tracker.appendLog(`> ${commandSummary}`)
-      writeJson(join(directory, 'package.json'), { name: `trellis-acp-${id}`, private: true, version: '1.0.0' })
-      await runStreamed(
-        node.path,
-        [npmCli, 'install', '--prefix', directory, '--no-audit', '--no-fund', '--save-exact', '--loglevel=http', `${spec.packageName}@${spec.version}`],
-        {
-          timeout: 180000,
-          onPid: pid => tracker.patch({ pid }),
-          onLine: line => tracker.appendLog(line)
+      try {
+        writeJson(join(stagingDirectory, 'package.json'), { name: `trellis-acp-${id}`, private: true, version: '1.0.0' })
+        await runStreamed(
+          node.path,
+          [npmCli, 'install', '--prefix', stagingDirectory, '--no-audit', '--no-fund', '--save-exact', '--loglevel=http', `${spec.packageName}@${spec.version}`],
+          {
+            timeout: MANAGED_RUNTIME_SETUP_TIMEOUT_MS,
+            onPid: pid => tracker.patch({ pid }),
+            onLine: line => tracker.appendLog(line)
+          }
+        )
+        tracker.patch({ pid: undefined })
+        tracker.setPhase('verifying', '正在核验适配器安装结果', `检查 ${spec.packageName}@${spec.version}`)
+        const stagedInspection = inspectManagedRuntime(id as BuiltinId, stagingDirectory, { requireReceipt: false })
+        if (stagedInspection.status !== 'ready') {
+          const detail = stagedInspection.status === 'incomplete' ? `（${stagedInspection.issue}）` : ''
+          throw new Error(`安装结果缺少预期版本、入口或平台组件${detail}，未标记为可用`)
         }
-      )
-      tracker.patch({ pid: undefined })
-      tracker.setPhase('verifying', '正在核验适配器安装结果', `检查 ${spec.packageName}@${spec.version}`)
-      if (!installedEntry(id as BuiltinId)) throw new Error('安装结果缺少预期版本或入口，未标记为可用')
-      writeJson(join(directory, 'trellis-runtime.json'), { schemaVersion: 1, packageName: spec.packageName, version: spec.version, nodePath: node.path, installedAt: Date.now() })
-      tracker.appendLog(`适配器入口核验通过：v${spec.version}`)
+        writeJson(join(stagingDirectory, 'trellis-runtime.json'), { schemaVersion: 1, packageName: spec.packageName, version: spec.version, nodePath: node.path, installedAt: Date.now() })
+        promoteStagedDirectory(stagingDirectory, directory)
+        const finalInspection = inspectInstalledManaged(id as BuiltinId)
+        if (finalInspection.status !== 'ready') {
+          const detail = finalInspection.status === 'incomplete' ? `（${finalInspection.issue}）` : ''
+          throw new Error(`安装落盘核验未通过${detail}，未标记为可用`)
+        }
+      } finally {
+        removeDirectoryQuietly(stagingDirectory)
+      }
+      tracker.appendLog(`适配器入口与平台组件核验通过：v${spec.version}`)
       tracker.setPhase('refreshing', '正在刷新本机 Runtime 状态', '重新同步引擎清单')
       const refreshed = await listAcpAgents(true)
       tracker.succeed(`已完成 v${spec.version} 安装`, spec.version)
@@ -838,7 +857,7 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
 export type AcpSettingsWriter = (patch: Partial<Settings>) => Promise<Settings>
 const localSettingsWriter: AcpSettingsWriter = async patch => setSettings(patch)
 export async function pickAcpNode(write: AcpSettingsWriter = localSettingsWriter): Promise<{ ok: true; cancelled?: boolean; nodePath?: string; agents?: AcpAgentStatus[] } | IpcFail> {
-  const selection = await dialog.showOpenDialog({ title: '选择独立 Node.js（>=22.13）', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Node.js', extensions: ['exe'] }] : [] })
+  const selection = await showHostOpenDialog({ title: '选择独立 Node.js（>=22.13）', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Node.js', extensions: ['exe'] }] : [] })
   const nodePath = selection.filePaths[0]
   if (selection.canceled || !nodePath) return { ok: true, cancelled: true }
   const previous = getSettings().acp
@@ -863,7 +882,7 @@ export async function pickAcpRuntimePath(id: string, write: AcpSettingsWriter = 
   const native = Object.hasOwn(NATIVES, id)
   const spec = native ? NATIVES[id as NativeId] : Object.hasOwn(BUNDLED, id) ? BUNDLED[id as BundledId] : undefined
   if (!spec) return ipcFail(IpcErrorCode.InvalidArg, '仅原生直连与内置 Runtime 支持配置 CLI 路径')
-  const selection = await dialog.showOpenDialog({ title: native ? `选择 ${spec.name} 可执行文件` : `选择 ${spec.name} 安装目录`, properties: native ? ['openFile'] : ['openDirectory'] })
+  const selection = await showHostOpenDialog({ title: native ? `选择 ${spec.name} 可执行文件` : `选择 ${spec.name} 安装目录`, properties: native ? ['openFile'] : ['openDirectory'] })
   const selected = selection.filePaths[0]
   if (selection.canceled || !selected) return { ok: true, cancelled: true }
   let selectedPath = selected

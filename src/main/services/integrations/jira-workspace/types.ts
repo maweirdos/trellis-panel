@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { workspaceGrantSchema, type WorkspaceGrant } from '../../../../shared/daemon'
+import { workspaceGrantSchema, type WorkspaceGrant } from '../../../../shared/daemon/identity'
 import { integrationAccountSchema, integrationSourceSchema } from '../../../../shared/integration-work'
 import { jiraConflictSchema, jiraDiagnosticSchema, jiraFieldsSchema, jiraIssueSchema, jiraItemReceiptSchema, jiraPlanSchema, jiraPreviewSchema } from '../../../../shared/jira-integration'
 import type { IntegrationSource } from '../../../../shared/integration-work'

@@ -15,7 +15,7 @@ export interface RuntimeLifecyclePorts {
   taskExecutions: { busy(): boolean; shutdown(): Promise<void> | void; ownsWorkspace(root: string): boolean }
   workcopies: RuntimeWorkcopyLifecyclePort
   materialTimers: Map<string, ReturnType<typeof setTimeout>>
-  watchers: Map<string, import('chokidar').FSWatcher>
+  watchers: Map<string, { close(): Promise<void> }>
   /** The new conversation kernel owns Codex child processes and must release them on quit. */
   conversation: { shutdown(): Promise<void>; activityCount(): number; ownsWorkspace(within: (path: string) => boolean): boolean }
   stopKnowledgeReads(): void

@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { isPackagedApp } from '../../../../daemon/host-env'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -61,7 +61,7 @@ const effect = <Value>(action: () => Promise<Value>): Effect.Effect<Value, Error
 function nodeExecutable(): Promise<string> {
   return resolveNodeRuntime({
     explicitPath: getSettings().acp?.nodePath,
-    resourcesPath: app.isPackaged ? process.resourcesPath : undefined,
+    resourcesPath: isPackagedApp() ? process.resourcesPath : undefined,
     pathNode: findExecutable(process.platform === 'win32' ? 'node.exe' : 'node'),
     validate: async (path, options) => {
       const node = await validateNodeExecutable(path, options)

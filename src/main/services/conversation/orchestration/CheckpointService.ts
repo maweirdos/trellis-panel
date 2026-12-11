@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { BoundedMap } from '../../../../shared/collections/bounded-map'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -302,7 +303,7 @@ function buildDiffFilesFromGit(
  * 3. 回滚前校验工作区归属，拦截多会话并发重叠目录写入冲突，并保留 `.gitignore` 忽略目录（如 `node_modules`）。
  */
 export class CheckpointService {
-  private readonly shadowCaptureCounts = new Map<string, number>()
+  private readonly shadowCaptureCounts = new BoundedMap<string, number>({ maxEntries: 256 })
 
   constructor(
     private readonly projections: ConversationProjectionStore,

@@ -11,7 +11,7 @@ import { installTaskProgressEvents } from './task-progress-events'
 import type { AcpSessionRecord, AcpSessionStatus } from '../../../shared/types'
 import { CruxWorkBindings, reconcileCruxWork } from './task-workspace-records'
 import { projectTeamTaskToLocal } from './team-task-projection'
-import type { NativeTaskProgressSender } from './task-progress-sender'
+import { NativeTaskProgressSender } from './task-progress-sender'
 import { DesktopTeamError } from '../team-platform/types'
 import { readCruxWorkSource, type CruxWorkWorkspaceView } from './task-workspace-source'
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from './work-project'
@@ -87,8 +87,8 @@ export class CruxTaskProgressRuntime {
   }
   private async sender(pin: Row['pin']): Promise<NativeTaskProgressSender> {
     this.assertSending()
-    const { DesktopTeamService } = await import('../team-platform/service')
-    return DesktopTeamService.taskProgressSender(join(this.userData, 'team-platform'), pin)
+    return new NativeTaskProgressSender(join(this.userData, 'team-platform'), pin)
+
   }
   private async pinnedSource(row: Row, sender: NativeTaskProgressSender, expected?: CruxWorkSource): Promise<CruxWorkSource> {
     const remote = await sender.snapshot()

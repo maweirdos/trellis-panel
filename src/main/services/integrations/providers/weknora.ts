@@ -1,4 +1,5 @@
-import { net } from 'electron'
+import { getHostNetFetch } from '../../../daemon/host-env'
+import { proxiedFetch } from '../../proxy'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '../types'
@@ -23,11 +24,15 @@ function base(connection: ResolvedConnection): string {
 async function request(connection: ResolvedConnection, path: string, signal?: AbortSignal, payload?: unknown, write = false, includeEnvelope = false): Promise<unknown> {
   const combined = AbortSignal.any([AbortSignal.timeout(write ? 30_000 : 15_000), ...(signal ? [signal] : [])])
   try {
-    const response = await net.fetch(base(connection) + path, {
+    const fetchImpl = getHostNetFetch()
+    const requestInit: RequestInit = {
       method: payload === undefined ? 'GET' : 'POST', redirect: 'error', signal: combined,
       headers: { 'X-API-Key': connection.secrets.apiKey, ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(payload === undefined ? {} : { body: JSON.stringify(payload) })
-    })
+    }
+    const response = fetchImpl
+      ? await fetchImpl(base(connection) + path, requestInit)
+      : await proxiedFetch(base(connection) + path, requestInit as unknown as Record<string, unknown>)
     if (!response.ok) {
       await response.body?.cancel()
       if ([401, 403].includes(response.status)) throw new IntegrationError('WeKnora 拒绝访问，请检查凭证与知识库权限', 'denied')

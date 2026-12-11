@@ -1,11 +1,11 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { join } from 'path'
 import { atomicWriteText } from '../local-task/prd'
 
 export const ACCESS_ENDPOINT_FILE = 'access-endpoint.json'
 
 export function accessEndpointPath(): string {
-  return join(app.getPath('userData'), ACCESS_ENDPOINT_FILE)
+  return join(getUserDataPath(), ACCESS_ENDPOINT_FILE)
 }
 
 /** Discovery contains no credentials; the installed client reads the sibling token file. */

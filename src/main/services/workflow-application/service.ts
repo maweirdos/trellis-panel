@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import {
   canonicalWorkflowJson, compileWorkflowDefinition, workflowDefinitionSchema, runManifestSchema, runRefSchema, workflowLayoutSchema, contextReceiptSchema,
   type WorkflowJson, type WorkflowScope, type RunRef, type ExecutionEvent, type WorkflowRun,
@@ -242,7 +242,7 @@ export class WorkflowApplicationService {
       let references: unknown[] = []
       let design: unknown[] = []
       let predecessorRun: RunRef | undefined
-      assertReview = () => { predecessorRun = assertExecutionReview(this.projectRoot, task.taskDir, taskId, origin, input.origin, join(app.getPath('userData'), 'private-conversations'), knowledge, references, design) }
+      assertReview = () => { predecessorRun = assertExecutionReview(this.projectRoot, task.taskDir, taskId, origin, input.origin, join(getUserDataPath(), 'private-conversations'), knowledge, references, design) }
       const prefix = `${task.relativeDir}/`
       const fixed = async (path: string, expected: string, kind: StoredWorkflowMaterial['material']['kind'] = 'other'): Promise<StoredWorkflowMaterial> => {
         const material = await capture(prefix + path, kind, 'baseline', true, expected, REQUIREMENT_MATERIAL + path)

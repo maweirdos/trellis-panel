@@ -1,5 +1,5 @@
 import type { ProxyAgent as UndiciProxyAgent } from 'undici'
-import { session } from 'electron'
+import { setHostSessionProxy } from '../daemon/host-env'
 import { getSettings } from './store'
 
 /**
@@ -57,12 +57,12 @@ export async function applyChromiumProxy(): Promise<void> {
   try {
     const p = getSettings().proxy
     if (!p?.enabled || !p.url) {
-      await session.defaultSession.setProxy({ mode: 'direct' })
+      await setHostSessionProxy({ mode: 'direct' })
       return
     }
     const rules = chromiumProxyRules(p.url)
     if (!rules) return
-    await session.defaultSession.setProxy({
+    await setHostSessionProxy({
       mode: 'fixed_servers',
       proxyRules: rules,
       proxyBypassRules: '<local>;localhost;127.0.0.1;*.localhost'

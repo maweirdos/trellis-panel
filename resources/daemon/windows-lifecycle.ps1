@@ -219,6 +219,7 @@ try {
     $candidates = @()
     $ambiguous = $false
     if ($spec.appPath) { $spec.appPath = [CruxLifecycleNative]::CanonicalPath([string]$spec.appPath) }
+    $daemonAppPath = if ($spec.daemonAppPath) { [CruxLifecycleNative]::CanonicalPath([string]$spec.daemonAppPath) } else { $null }
     $spec.userData = [CruxLifecycleNative]::CanonicalPath([string]$spec.userData)
     $executables = if ($spec.executables) { @($spec.executables) } else { @($spec.executable) }
     if ($executables.Count -lt 1 -or $executables.Count -gt 3) { throw 'identity-changed' }
@@ -236,6 +237,10 @@ try {
           if ($spec.appPath) {
             if ($daemonArgs.Count -ne 3 -or -not [IO.Path]::IsPathRooted($daemonArgs[0]) -or
               [CruxLifecycleNative]::CanonicalPath($daemonArgs[0]) -ine $spec.appPath) { throw 'original-command-changed' }
+            $daemonArgs = @($daemonArgs | Select-Object -Skip 1)
+          } elseif ($daemonArgs.Count -eq 3 -and $daemonAppPath) {
+            if (-not [IO.Path]::IsPathRooted($daemonArgs[0]) -or
+              [CruxLifecycleNative]::CanonicalPath($daemonArgs[0]) -ine $daemonAppPath) { throw 'original-command-changed' }
             $daemonArgs = @($daemonArgs | Select-Object -Skip 1)
           }
           if ($daemonArgs.Count -ne 2 -or $daemonArgs[0] -cne '--trellis-role=daemon' -or

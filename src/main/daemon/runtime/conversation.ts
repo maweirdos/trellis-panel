@@ -72,6 +72,7 @@ import {
   type ConversationDriverDescriptor, type ConversationDriverModel, type ConversationDriverRegistration, type ConversationDriverRegistry,
   type ConversationDriverSession, type ConversationDriverTurnEvent, type ConversationRuntimeResponse,
 } from '../../services/conversation/providers/registry'
+import type { ResourceTier } from '../../../shared/resource-tier'
 import { DaemonError } from '../errors'
 import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
 import { resolveWorkcopy } from '../../services/workcopy-use/identity'
@@ -113,6 +114,8 @@ export interface ConversationRuntimePorts {
   assertOwner(): void
   shouldContinueThreadsAfterRestart?: () => boolean
   generateTitle?: ThreadTitleGenerator
+  /** 对话事件提交后的轻量失效推送钩子（驱动 Daemon push-events，消除上层高频轮询）。 */
+  onWorkspaceActivity?: (root: string) => void
 }
 
 type CommandAuthority = ConversationAuthority & {
@@ -227,7 +230,18 @@ export class ConversationRuntime {
     this.database = openConversationDatabase(ports.directory)
     this.projections = new ConversationProjectionStore(this.database)
     this.driverRegistry = ports.driverRegistry ?? conversationDriverRegistry
-    this.eventSink = new ConversationEventSink(this.database)
+    this.eventSink = new ConversationEventSink(this.database, threadIds => {
+      const notify = this.ports.onWorkspaceActivity
+      if (!notify) return
+      const roots = new Set<string>()
+      for (const threadId of threadIds) {
+        const root = this.activeTurns.get(threadId)?.authority.cwd ?? this.threadAuthorities.get(threadId)?.cwd
+        if (root) roots.add(root)
+      }
+      for (const root of roots) {
+        try { notify(root) } catch { /* 失效推送回调绝不反向影响回合状态 */ }
+      }
+    })
     this.attachments = new ConversationAttachmentStore(this.database)
     this.commands = new ThreadCommands(this.database, this.eventSink, this.attachments)
     this.contextHandoff = new ContextHandoff(this.database, this.commands)
@@ -577,6 +591,8 @@ export class ConversationRuntime {
     readonly assertSpawnCurrent?: () => void
     readonly beforeManagedSend?: CommandAuthority['beforeManagedSend']
     readonly taskContext?: string
+    readonly standingInstructions?: string
+    readonly hiddenContext?: string
     readonly tags?: readonly string[]
     readonly artifactMcp?: OpenArtifactMcpGrant
     readonly personalPreference?: PersonalConversationSend
@@ -612,6 +628,8 @@ export class ConversationRuntime {
       projectId: input.projectId, ownerId: input.ownerId, spaceId: input.spaceId, title: input.title ?? '',
       text: input.text, driverKind, modelSelection: decodeModelSelection({ instanceId: input.instanceId, model: input.model, options: input.options }),
       ...(input.workTaskSourceText !== undefined && { workTaskSourceText: input.workTaskSourceText }),
+      ...(input.standingInstructions?.trim() ? { standingInstructions: input.standingInstructions } : {}),
+      ...(input.hiddenContext?.trim() ? { hiddenContext: input.hiddenContext } : {}),
       commandId: input.commandId, messageId: input.messageId,
       ...(allowPersonalModes && input.runtimeMode ? { runtimeMode: input.runtimeMode } : {}),
       ...(allowPersonalModes && input.interactionMode ? { interactionMode: input.interactionMode } : {}),
@@ -801,8 +819,26 @@ export class ConversationRuntime {
     command: Extract<ConversationThreadCommand, { type: 'thread.delete' }>, authority: CommandAuthority,
   ): Promise<ConversationThreadCommandState> {
     const { threadId, commandId } = command
+    const force = command.force === true
     const original = this.commands.replay(command, authority)
     if (original?.dispatch === 'completed') return original
+    const liveTurn = this.activeTurns.get(threadId)
+    if (force && liveTurn) {
+      this.runtimeRequests.clearRequestBindings(liveTurn)
+      const preparation = this.worktreePreparations.get(threadId)
+      if (preparation) preparation.controller.abort()
+      if (liveTurn.driver.interruptTurn && liveTurn.controlTurnId && !liveTurn.terminal) {
+        await runBounded(
+          liveTurn.driver.interruptTurn({ nativeThreadId: liveTurn.nativeThreadId, turnId: liveTurn.controlTurnId }),
+          Math.min(this.deadlines.control, 4_000),
+          '删除前中断活动回合',
+          this.shutdownController.signal,
+        ).catch(() => undefined)
+      }
+      if (this.activeTurns.get(threadId) === liveTurn) {
+        this.activeTurns.delete(threadId)
+      }
+    }
     const hasLiveTurn = this.activeTurns.has(threadId)
     if (original && hasLiveTurn) return original
     this.usageLimitRecovery.cancel(threadId, '会话已删除，取消自动重试。')
@@ -811,13 +847,16 @@ export class ConversationRuntime {
     this.threadArtifactMcps.delete(threadId)
     this.threadAuthorities.delete(threadId)
     const accepted = original ?? this.commands.changeThread(command, authority, {
-      hasLiveTurn, hasLoadedThread: this.sessions.loadedThreads.has(threadId),
+      hasLiveTurn, hasLoadedThread: this.sessions.loadedThreads.has(threadId), force,
     }, this.relations.deletionEvents(threadId, authority, command.onlyIfUnused === true))
     let cleanup = this.dispatches.get(commandId)
     if (!cleanup) {
       const work = this.cleanDeletedThread(threadId, commandId, authority)
         .then(() => { this.searchIndex.removeThread(threadId) })
-        .catch(() => {})
+        .catch((error) => {
+          console.warn('[conversation-daemon] cleanDeletedThread failed:', error instanceof Error ? error.message : String(error))
+          this.searchIndex.removeThread(threadId)
+        })
         .finally(() => this.dispatches.delete(commandId))
       cleanup = { root: authority.cwd, work }
       this.dispatches.set(commandId, cleanup)
@@ -826,11 +865,32 @@ export class ConversationRuntime {
     return this.commands.read(commandId, authority) ?? accepted
   }
 
+  private async releaseIdleWorktreeDriver(
+    key: string, owned: { root: string; driver: ConversationDriverSession },
+    threadId: string, commandId: string, cwd: string,
+  ): Promise<void> {
+    const isTaskWorktree = /[\\/]task-worktrees[\\/]/i.test(cwd)
+    if (!isTaskWorktree || this.sessions.closingDrivers.has(owned.driver)) return
+    if (this.sessions.driverOpenings.has(key) || this.sessions.preparingDrivers.has(owned.driver)) return
+    if ([...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId && peer.driver === owned.driver)) return
+    if ([...this.activeTurns.values()].some(turn => turn.driver === owned.driver)) return
+    if ([...this.dispatches].some(([id, dispatch]) => id !== commandId && pathKey(dispatch.root) === pathKey(owned.root))) return
+    await this.closeOwned(key, owned).catch(() => undefined)
+  }
+
+  private finalizeDeletedThread(
+    threadId: string, commandId: string, confirmation: 'notLoaded' | 'notSubscribed',
+  ): void {
+    this.sessions.loadedThreads.delete(threadId)
+    recordThreadDeletionDetach(this.database, threadId, commandId, confirmation)
+    completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
+    this.emitThreadDeleted(threadId)
+  }
+
   private async cleanDeletedThread(threadId: string, commandId: string, authority: CommandAuthority): Promise<void> {
     const loaded = this.sessions.loadedThreads.get(threadId)
     if (!loaded) {
-      completeThreadDeletion(this.database, this.attachments, threadId, commandId)
-      this.emitThreadDeleted(threadId)
+      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
       return
     }
     const detach = loaded.driver.detachThread
@@ -838,16 +898,25 @@ export class ConversationRuntime {
       FROM conversation_v2_native_bindings WHERE thread_id = ?`).get(threadId) as {
       instance_id: string; native_thread_id: string; configuration_fingerprint: string | null
     } | undefined
-    if (!binding?.configuration_fingerprint || binding.native_thread_id !== loaded.nativeThreadId) return
+    if (!binding?.configuration_fingerprint || binding.native_thread_id !== loaded.nativeThreadId) {
+      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+      return
+    }
     const { instance_id: instanceId, configuration_fingerprint: fingerprint } = binding
     const restrictedRelation = this.relations.restrictedParent(threadId)
     const scope = restrictedRelation && `${restrictedRelation.kind === 'delegated' ? 'delegated' : 'read-only'}:${restrictedRelation.id}`
     const worktree = restrictedRelation?.access === 'worktree-write' ? this.delegatedWork.worktree(restrictedRelation.id) : undefined
-    if (restrictedRelation?.access === 'worktree-write' && !worktree?.child) return
+    if (restrictedRelation?.access === 'worktree-write' && !worktree?.child) {
+      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+      return
+    }
     const cwd = worktree?.child?.identity.canonicalRoot ?? authority.cwd
     const key = driverSlotKey(instanceId, cwd, scope)
     const owned = this.sessions.processes.get(key)
-    if (!owned || owned.driver !== loaded.driver || pathKey(owned.root) !== pathKey(cwd)) return
+    if (!owned || owned.driver !== loaded.driver || pathKey(owned.root) !== pathKey(cwd)) {
+      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+      return
+    }
     const verify = (): void => {
       this.assertThreadScope(threadId, authority, true)
       const ready = this.sessions.ready.get(key)
@@ -870,27 +939,43 @@ export class ConversationRuntime {
       }
     }
     if (!detach || worktree) {
-      await this.assertCurrent(threadId, authority, true)
-      await this.retireDeletedDriver(key, owned, threadId, commandId, loaded.nativeThreadId, verify)
-      await this.assertCurrent(threadId, authority, true)
-      completeThreadDeletion(this.database, this.attachments, threadId, commandId)
-      this.emitThreadDeleted(threadId)
+      try {
+        await this.assertCurrent(threadId, authority, true)
+        await this.retireDeletedDriver(key, owned, threadId, commandId, loaded.nativeThreadId, verify)
+      } catch (error) {
+        console.warn('[conversation-daemon] retireDeletedDriver fallback:', error instanceof Error ? error.message : String(error))
+      }
+      if (!this.activeTurns.has(threadId)) {
+        this.sessions.loadedThreads.delete(threadId)
+        await this.releaseIdleWorktreeDriver(key, owned, threadId, commandId, cwd)
+        recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+        completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
+        this.emitThreadDeleted(threadId)
+      }
       return
     }
     const unpin = this.pinPreparation(loaded.driver)
+    let confirmed = false
     try {
       await this.assertCurrent(threadId, authority, true)
       const confirmation = await runBounded(detach.call(loaded.driver, { nativeThreadId: loaded.nativeThreadId, assertCurrent: verify }),
         this.deadlines.control, '解除原会话订阅', this.shutdownController.signal)
       await this.assertCurrent(threadId, authority, true)
       verify()
-      if (recordThreadDeletionDetach(this.database, threadId, commandId, confirmation)) {
-        this.sessions.loadedThreads.delete(threadId)
-        completeThreadDeletion(this.database, this.attachments, threadId, commandId)
-        this.emitThreadDeleted(threadId)
-      }
+      confirmed = recordThreadDeletionDetach(this.database, threadId, commandId, confirmation)
+    } catch (error) {
+      console.warn('[conversation-daemon] detachThread fallback:', error instanceof Error ? error.message : String(error))
     } finally {
       unpin()
+    }
+    if (!this.activeTurns.has(threadId)) {
+      this.sessions.loadedThreads.delete(threadId)
+      await this.releaseIdleWorktreeDriver(key, owned, threadId, commandId, cwd)
+      if (!confirmed) {
+        recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+      }
+      completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
+      this.emitThreadDeleted(threadId)
     }
   }
 
@@ -1060,7 +1145,9 @@ export class ConversationRuntime {
         invoke = () => interruptTurn(input)
       } else if ((command.type === 'message.dispatch' || command.type === 'queued-message.promote-to-steer') && steerRunId && turn.driver.steerTurn) {
         const steerTurn = turn.driver.steerTurn.bind(turn.driver)
-        const text = expandAssistantCitationsForProvider(this.commands.readUserMessage(steerRunId).text)
+        const baseSteerText = expandAssistantCitationsForProvider(this.commands.readUserMessage(steerRunId).text)
+        const steerHidden = command.type === 'message.dispatch' ? command.hiddenContext?.trim() : undefined
+        const text = steerHidden ? `${steerHidden}\n\n${baseSteerText}` : baseSteerText
         invoke = () => steerTurn({ ...input, text })
       } else if (command.type === 'runtime-request.respond' && turn.driver.respondToRuntimeRequest) {
         const request = this.commands.request(threadId, command.requestId)
@@ -1246,7 +1333,7 @@ export class ConversationRuntime {
       if (completion) this.assertDelegatedCompletionCurrent(threadId, completion, authority, runId)
       else this.delegationContinuationParents.delete(threadId)
       const selection = decodeModelSelection(JSON.parse(run.payload_json).modelSelection)
-      const intent = JSON.parse(row.payload_json) as { handoff?: true; portableHistory?: readonly PortableHistory[] }
+      const intent = JSON.parse(row.payload_json) as { handoff?: true; portableHistory?: readonly PortableHistory[]; hiddenContext?: string }
       const ordinaryTask = this.isOrdinaryTask(authority)
       const planning = authority.binding.kind === 'planning' ? authority.binding : undefined
       const related = this.relations.restrictedParent(threadId)
@@ -1353,6 +1440,14 @@ export class ConversationRuntime {
       const nativeForkCandidate = !compaction && !intent.handoff && !completion && !hadExistingNativeBinding && nativeForkMeta
         ? nativeForkMeta
         : undefined
+      const roleInstructions = compaction || completion ? undefined : this.intake.readRoleInstructions(threadId)
+      const standingInstructions = compaction || completion ? undefined : this.intake.readStandingInstructions(threadId)
+      const initialHiddenContext = compaction || completion ? undefined : this.intake.readInitialHiddenContext(threadId)?.trim()
+      const developerInstructions = [
+        ...(standingInstructions?.trim() ? [standingInstructions.trim()] : []),
+        ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（Crux）\n${roleInstructions.trim()}`] : []),
+        ...(initialHiddenContext ? [initialHiddenContext] : []),
+      ].join('\n\n') || undefined
       const opened = await this.sessions.driverFence.run(fence, () => this.turnStart.openOrForkNativeThread({
         threadId,
         instanceId: selection.instanceId,
@@ -1364,6 +1459,7 @@ export class ConversationRuntime {
         allowResumeFallback,
         expectedBindingFingerprint: expectedFingerprint,
         runtimeMode: threadModes.runtimeMode,
+        developerInstructions,
         nativeFork: nativeForkCandidate,
       }))
       const usedNativeFork = Boolean(opened.usedNativeFork)
@@ -1396,17 +1492,32 @@ export class ConversationRuntime {
         sourceRunId: effectiveHandoffSource.previous_run_id, sourceInstanceId: effectiveHandoffSource.instance_id,
         targetInstanceId: selection.instanceId, ...coverage, state: 'prepared',
       } : undefined
-      const roleInstructions = compaction || completion ? undefined : this.intake.readRoleInstructions(threadId)
       const requestedPreferences = !compaction && !completion && !related && authority.binding.kind === 'personal' &&
         authority.personalPreference?.commandId === row.command_id ? authority.personalPreference : undefined
       const preferenceThread = requestedPreferences ? this.projections.readThreadPayload(threadId) : undefined
       const preferences = preferenceThread && !resolveConversationThreadAgent(JSON.parse(preferenceThread.payload_json))
         ? requestedPreferences : undefined
       const injected = await preferences?.load().catch(() => null)
+      const explicitTurnHiddenContext = intent.hiddenContext?.trim() || undefined
+      // 支持原生 developerInstructions（Codex / Claude）时，首轮任务背景已随 developerInstructions 绑定到线程本身：
+      // 首轮 user 消息保持 100% 纯净人话（绝不污染官方 Codex 侧栏与首条气泡），且首轮被打断后次轮也不会丢上下文；
+      // 仅在后续回合存在与初始证据不同的增量 Delta 时才随本轮附带。
+      const turnHiddenContext = compaction || completion
+        ? undefined
+        : driver.supportsDeveloperInstructions
+          ? (run.ordinal > 1 && explicitTurnHiddenContext && explicitTurnHiddenContext !== initialHiddenContext
+            ? explicitTurnHiddenContext
+            : undefined)
+          : (explicitTurnHiddenContext
+            || ((opened.recoveredFrom || intent.handoff || (!hadExistingNativeBinding && run.ordinal > 1))
+              ? initialHiddenContext
+              : undefined))
       fence()
       const prompt = [
         ...(run.ordinal === 1 && ordinaryTask && authority.taskContext ? [`以下是原团队任务的固定材料摘要。\n\n${authority.taskContext}`] : []),
-        ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（Crux）\n${roleInstructions}`] : []),
+        ...(!driver.supportsDeveloperInstructions && standingInstructions?.trim() ? [standingInstructions.trim()] : []),
+        ...(!driver.supportsDeveloperInstructions && roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（Crux）\n${roleInstructions}`] : []),
+        ...(turnHiddenContext ? [turnHiddenContext] : []),
         ...(artifactMcp ? ['当前会话已启用 Crux /artifacts（Open Artifact）交互产物工具。请先调用 Artifact(action="quickstart", intent=...) 匹配最佳产物类型（docs/slides/whiteboard/design 等）并检查可复用旧产物，再通过 Artifact(action="publish", ...) / ArtifactData / ArtifactComments 创建或更新产物，以便在右侧实时渲染。若遇到需要用户决定的关键业务场景、受众或设计方向分歧，且当前工具环境提供交互式提问工具（如 request_user_input），请优先调用该工具向用户发起结构化选择并等待回答，切勿只在正文中列举选项后自行假设并继续执行。'] : []),
         ...(goal?.status === 'active' ? [`当前会话的用户目标（Crux）\n${goal.objective}`] : []),
         ...(pendingMergeBacks.length > 0 ? [`以下内容来自已回并到当前会话的子会话结论，请作为本轮参考：\n\n${pendingMergeBacks.map(item => item.summaryText).join('\n\n')}`] : []),
@@ -2847,6 +2958,10 @@ export class ConversationRuntime {
 
   activityCount(): number {
     return this.dispatches.size + this.sessions.foregroundOpeningCount()
+  }
+
+  quiesce(tier: ResourceTier): void {
+    this.sessions.quiesce(tier)
   }
 
   ownsWorkspace(within: (path: string) => boolean): boolean {

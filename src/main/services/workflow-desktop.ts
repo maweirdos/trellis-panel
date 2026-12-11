@@ -12,7 +12,7 @@ import { listAcpAgents, listAcpProfiles, listAcpSessions, listOwnedAcpSessionFac
 import { runtimeDefinitions } from './acp/setup'
 import { createFacadeWorkflowAcpPort } from './workflow-runtime/facade-port'
 import { WorkflowApplicationService, WorkflowApplicationError, readLocalApplicationDefinition, type ApplicationNodePolicy, type VerifiedApplicationExecutor } from './workflow-application'
-import { listFlows } from './flow'
+import { listFlows } from './flow-list'
 import { readDocument } from './documents'
 import { getDocumentViews, readerMaterialOwner } from './document-views'
 import { canonicalWorkspaceRoot, executionWorkspaceRoot, claimWorkspaceAdmission, waitForWorkspaceAdmissions, workspaceProjects, registerWorkspaceProject, WorkflowAdmissionError, type NativeAdmissionOwner } from './workflow-admission'

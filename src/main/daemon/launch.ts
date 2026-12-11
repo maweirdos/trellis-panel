@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process'
-import { app } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
+import { getAppPath, getAppVersion, isPackagedApp } from './host-env'
 import { cachedGuardianExecutable, nativeResource, powershellPath, processIdentity, protectDirectory } from './native'
 import { DaemonError } from './errors'
 import { readBounded, writeExclusiveAtomic } from './files'
@@ -19,7 +19,7 @@ export async function launchDaemonProcess(args: string[], env: NodeJS.ProcessEnv
     || !/^--trellis-user-data-base64=[A-Za-z0-9+/=]+$/.test(args.at(-1) ?? '') || args.some(arg => arg.includes('\0'))
     || (args.length === 3 && !isAbsolute(args[0]))) throw new DaemonError('E_INVALID_ARG', 'Invalid native daemon bootstrap arguments.')
   const userData = realpathSync(Buffer.from((args.at(-1) ?? '').slice('--trellis-user-data-base64='.length), 'base64').toString('utf8'))
-  const mode = app.isPackaged ? 'production' : 'development'
+  const mode = isPackagedApp() ? 'production' : 'development'
   const owner = await processIdentity(process.pid)
   if (!owner) throw new DaemonError('E_UNAVAILABLE', 'Daemon launch requires the current native user identity.')
   const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
@@ -29,12 +29,23 @@ export async function launchDaemonProcess(args: string[], env: NodeJS.ProcessEnv
   const specPath = join(directory, 'launch.json')
   writeExclusiveAtomic(specPath, JSON.stringify({
     version: 1, nonce, jobName: `Global\\CruxDaemon-${nonce}`, executable: realpathSync(process.execPath), args,
-    identity: { userId: owner.userId, mode, appVersion: app.getVersion(),
-      profileId: hash(`${owner.userId}\0${userData.toLowerCase()}\0${mode}`), installationId: hash(realpathSync(app.getAppPath()).toLowerCase()) }
+    identity: { userId: owner.userId, mode, appVersion: getAppVersion(),
+      profileId: hash(`${owner.userId}\0${userData.toLowerCase()}\0${mode}`), installationId: hash(realpathSync(getAppPath()).toLowerCase()) }
   }))
   const environment = { ...env }
   for (const key of Object.keys(environment)) {
     if (/^(CRUX|TRELLIS)_DEV_(LAUNCH|RESTART)/i.test(key)) delete environment[key]
+  }
+  if (args.length === 3) {
+    // 守护进程统一以纯 Node（ELECTRON_RUN_AS_NODE=1）+ 紧凑新生代（--max-semi-space-size=4）运行，
+    // 彻底消除第 2 套完整 Electron 进程树；bootstrap.ts 启动后会立即清理这两项环境变量防子进程继承污染。
+    environment.ELECTRON_RUN_AS_NODE = '1'
+    const existingNodeOptions = (environment.NODE_OPTIONS ?? '').trim()
+    if (!/(?:^|\s)--max-semi-space-size(?:=|\s|$)/.test(existingNodeOptions)) {
+      environment.NODE_OPTIONS = existingNodeOptions
+        ? `${existingNodeOptions} --max-semi-space-size=4`
+        : '--max-semi-space-size=4'
+    }
   }
   // 优先直接通过 Win32 CreateProcessW(BREAKAWAY) 拉起受保护的 14KB 原生 guardian（~40ms），
   // 首次尚未生成缓存时回退至 windows-lifecycle.ps1（并在 Resume 后自动编译落盘供后续启动复用）。

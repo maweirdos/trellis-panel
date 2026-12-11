@@ -3,11 +3,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync, readdirSync } from 'node:fs'
 import { z } from 'zod'
-import { watch, type FSWatcher } from 'chokidar'
+import { createNativeTreeWatcher, type NativeTreeWatcher } from '../../services/native-tree-watcher'
 import { CONVERSATION_RUNTIME_METHODS, runtimeBodies, runtimeRequests, type RuntimeMethod, type RuntimeRequest, type RuntimeResult, type RuntimeCursor, type RuntimeBodyMethod, type RuntimeWire } from '../../../shared/daemon-runtime'
 import type { WorkspaceGrant } from '../../../shared/daemon'
 import * as acp from '../../services/acp'
-import { installHostEventSink } from '../../services/bridge'
+import { installHostEventSink } from '../../services/host-event-sink'
 import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
 import { DaemonError } from '../errors'
 import { RuntimeBlobs } from './blobs'
@@ -45,14 +45,14 @@ import { RuntimeSessionService } from './session-runtime'
 import { LifecycleService, type RuntimeBlocker, type RuntimeStatus } from './lifecycle'
 import { ConversationRuntime, type PersonalConversationSend } from './conversation'
 import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
-import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences'
+import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences-core'
 import { createNativeConversationDriverRegistry } from '../../services/conversation/providers/registry'
 import { loadDriverFingerprintKey } from '../../services/conversation/providers/core/catalog'
 import { createPiDriverRegistration } from '../../services/conversation/providers/pi/driver'
 import type { ConversationAuthority } from '../../../shared/conversation/desktop'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../services/private-conversations/files'
 import { nativeConversationTaskSchema } from '../../../shared/conversation/task-native'
-import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '../../services/conversation/task-scope'
+import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '../../services/conversation/task-scope-daemon'
 import { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
 import { observePlanningConversation, startPlanningConversation } from './planning-conversations'
 import type { TaskPlanningRuntimeCatalog } from '../../../shared/conversation/task-planning-runtime'
@@ -168,6 +168,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     driverRegistry: conversationDrivers,
     workcopies,
     shouldContinueThreadsAfterRestart: ports.shouldContinueThreadsAfterRestart,
+    onWorkspaceActivity: root => events.notifyActivity(root),
   })
   const managedConversation = managedTaskConversationPort({
     kernel: conversation, drivers: conversationDrivers, adapterVersion: BUILTINS.codex.version,
@@ -186,7 +187,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
   let operations = 0, sessionAdmissions = 0
   const knowledge = createRuntimeKnowledge(() => !closed && !released)
   const taskProgress = new CruxTaskProgressRuntime(ports.directory, ports.userData ?? ports.directory, ports.assertOwner, () => { ports.assertOwner(); ports.assertAuthority() })
-  const watchers = new Map<string, FSWatcher>()
+  const watchers = new Map<string, NativeTreeWatcher>()
   const materialTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const admission = new AdmissionService(ports)
   const conversationReads = new ConversationReadService({ acp })
@@ -320,7 +321,6 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       watchers.delete(oldestRoot)
       void oldestWatcher.close().catch(() => undefined)
     }
-    const watcher = watch(join(root, '.trellis'), { ignoreInitial: true, depth: 8, awaitWriteFinish: { stabilityThreshold: 800 }, ignored: /[\\/]\.panel[\\/]|[\\/]\.runtime[\\/]/ })
     const changed = (path: string, event: 'add' | 'change' | 'unlink'): void => {
       if (closed) return
       try { ports.assertOwner(); ports.assertAuthority() }
@@ -334,8 +334,15 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
         void verifyMaterialChange(root, generation, path, event).then(material => { if (material && !closed) { ports.assertOwner(); acp.emitAcpMaterialChange(material) } }).catch(() => { /* The next source read still verifies actual bytes. */ })
       }, 800))
     }
-    watcher.on('add', path => changed(path, 'add')).on('change', path => changed(path, 'change')).on('unlink', path => changed(path, 'unlink'))
-    watcher.on('error', () => { /* An unavailable observer never claims verified filesystem events. */ })
+    const watcher = createNativeTreeWatcher(join(root, '.trellis'), {
+      maxDepth: 8,
+      persistent: false,
+      debounceMs: 50,
+      awaitWriteFinishMs: 800,
+      ignored: [/(^|[/\\])\.panel(?:[/\\]|$)/, /(^|[/\\])\.runtime(?:[/\\]|$)/],
+      onFile: changed,
+      onError: () => { /* An unavailable observer never claims verified filesystem events. */ }
+    })
     watchers.set(root, watcher)
   }
   async function execute(method: RuntimeBodyMethod, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown> {
@@ -662,24 +669,9 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     unpack(root, wire) { ports.assertOwner(); ports.assertAuthority(); return blobs.unpack(root, wire) },
     ownsWorkspace: root => lifecycle.ownsWorkspace(root),
     release: () => lifecycle.release(),
-    prewarm: (recentProjectRoots = []) => {
-      const defaults: Array<{ cwd: string; projectId: string; instanceId: string }> = []
-      try {
-        const profile = ports.userData ?? ports.directory
-        const defaultWorkRoot = ownedDirectory(profile, 'conversation-v2-workspace')
-        const identity = directoryIdentity(defaultWorkRoot)
-        const projectId = createHash('sha256').update(JSON.stringify([pathKey(defaultWorkRoot), identity])).digest('hex')
-        defaults.push({ cwd: defaultWorkRoot, projectId, instanceId: 'codex' })
-      } catch { /* ignore */ }
-      for (const candidate of recentProjectRoots.slice(0, 1)) {
-        try {
-          const checked = checkedDirectory(candidate)
-          const identity = directoryIdentity(checked)
-          const projectId = createHash('sha256').update(JSON.stringify([pathKey(checked), identity])).digest('hex')
-          defaults.push({ cwd: checked, projectId, instanceId: 'codex' })
-        } catch { /* ignore */ }
-      }
-      conversation.prewarmRecentDrivers(defaults)
+    prewarm: (_recentProjectRoots = []) => {
+      // 保留方法签名兼容调用方，但禁止空载自动预热拉起外部 codex/claude 进程；
+      // 对话驱动改由首次用户会话按需启动，并在空闲 2 分钟后由 ProviderSessionManager 自动回收。
     },
     observe: listener => events.observe(listener), catchUp: (root, cursor, limit) => events.catchUp(root, cursor, limit),
     async dispatch<M extends RuntimeMethod>(method: M, payload: RuntimeRequest<M>, context: RuntimeDispatchContext): Promise<RuntimeResult<M>> {

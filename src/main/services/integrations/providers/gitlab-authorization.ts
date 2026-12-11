@@ -1,4 +1,4 @@
-import { shell } from 'electron'
+import { openHostExternalUrl } from '../../../daemon/host-env'
 import { createServer } from 'node:http'
 import { z } from 'zod'
 import { GITLAB_OAUTH_REDIRECT_URI, GITLAB_OAUTH_SCOPES } from '../../../../shared/integrations'
@@ -119,7 +119,7 @@ function browserCallback(authorizationUrl: URL, expectedState: string, signal: A
     server.listen(Number(redirect.port), '127.0.0.1', () => {
       server.unref()
       if (signal.aborted || settled) { server.close(); server.closeAllConnections(); return }
-      void shell.openExternal(authorizationUrl.href).catch(() => finish(new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io')))
+      void openHostExternalUrl(authorizationUrl.href).catch(() => finish(new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io')))
     })
   })
 }

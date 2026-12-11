@@ -1,18 +1,52 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { ProcessOwner } from '../../../shared/daemon/identity'
 import { workcopyLeaseSchema, workcopyUseResultSchema, type WorkcopyAcquire, type WorkcopyLease, type WorkcopyRelease, type WorkcopyUseResult } from '../../../shared/workcopy-use'
 import { DaemonError } from '../../daemon/errors'
 import { processIdentity, sameOwner } from '../../daemon/native'
 import { writeExclusiveAtomic } from '../../daemon/files'
-import { daemonClientContext } from '../daemon-client/manager'
-import { nativeDomainCall } from '../daemon-client/runtime'
 import { resolveWorkcopy, assertWorkcopyObservation } from './identity'
 import { retainedWorkcopyUseSchema as retainedSchema, workcopyOwnerKey as ownerKey, workcopyOwnerJournalPath, readWorkcopyOwnerJournal as read, writeWorkcopyOwnerJournal as save, type RetainedWorkcopyUse } from './owner-journal'
 export type { RetainedWorkcopyUse } from './owner-journal'
+
+export interface WorkcopyUseClientContext {
+  readonly directory: string
+  readonly owner: ProcessOwner
+}
+
+export interface WorkcopyUseClientPort {
+  getContext(): Promise<WorkcopyUseClientContext>
+  call(root: string, method: 'runtime.workcopyUse' | 'runtime.workcopyCleanup', body: unknown, commandId?: string): Promise<unknown>
+}
+
+const WORKCOPY_CLIENT_PORT_KEY = Symbol.for('crux.workcopyUseClientPort')
+interface SharedWorkcopyClientPortState { port?: WorkcopyUseClientPort }
+const workcopyClientGlobal = globalThis as Record<symbol, SharedWorkcopyClientPortState | undefined>
+function getPortState(): SharedWorkcopyClientPortState {
+  return workcopyClientGlobal[WORKCOPY_CLIENT_PORT_KEY] ??= {}
+}
+
+/** 由宿主（GUI 注入 daemon-client 远程端口，Daemon 注入本地进程内端口）安装，彻底切断 Daemon 对 daemon-client 的反向依赖。 */
+export function installWorkcopyUseClientPort(port: WorkcopyUseClientPort): () => void {
+  const state = getPortState()
+  state.port = port
+  return () => { if (state.port === port) state.port = undefined }
+}
+
+function requireWorkcopyUseClientPort(): WorkcopyUseClientPort {
+  const port = getPortState().port
+  if (!port) throw new DaemonError('E_UNAVAILABLE', '工作副本客户端端口尚未安装。')
+  return port
+}
+
+export function workcopyUseClientContext(): Promise<WorkcopyUseClientContext> {
+  return requireWorkcopyUseClientPort().getContext()
+}
+
 const acquisitions = new Map<string, Promise<WorkcopyLease>>()
 async function journalFile(owner: WorkcopyAcquire['owner']): Promise<string> {
-  return workcopyOwnerJournalPath((await daemonClientContext()).directory, owner)
+  return workcopyOwnerJournalPath((await workcopyUseClientContext()).directory, owner)
 }
 
 function commandId(value: unknown): string {
@@ -22,11 +56,11 @@ function commandId(value: unknown): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 async function call(root: string, body: unknown, id?: string): Promise<WorkcopyUseResult> {
-  return workcopyUseResultSchema.parse(await nativeDomainCall(root, 'runtime.workcopyUse', body, id))
+  return workcopyUseResultSchema.parse(await requireWorkcopyUseClientPort().call(root, 'runtime.workcopyUse', body, id))
 }
 /** Private capabilities for native recovery; never project these into renderer/team state. */
 export async function listRetainedWorkcopyUses(): Promise<RetainedWorkcopyUse[]> {
-  const directory = join((await daemonClientContext()).directory, 'workcopy-native-owners')
+  const directory = join((await workcopyUseClientContext()).directory, 'workcopy-native-owners')
   if (!existsSync(directory)) return []
   const values: RetainedWorkcopyUse[] = []
   for (const file of readdirSync(directory)) {
@@ -55,7 +89,7 @@ async function acquireNative(root: string, input: WorkcopyAcquire): Promise<Work
   const identity = resolveWorkcopy(root)
   assertWorkcopyObservation(identity, input.expected)
   const file = await journalFile(input.owner)
-  const context = await daemonClientContext()
+  const context = await workcopyUseClientContext()
   if (!existsSync(file)) {
     const intent: RetainedWorkcopyUse = { version: 1, root, host: context.owner, state: 'prepared', lease: {
       token: input.token ?? randomUUID(), identity, owner: input.owner, kind: input.kind, state: 'held', acquiredAt: Date.now()
@@ -89,7 +123,7 @@ async function acquireNative(root: string, input: WorkcopyAcquire): Promise<Work
 }
 export async function releaseWorkcopyUse(root: string, lease: WorkcopyLease, outcome: WorkcopyRelease['outcome'], reason?: string): Promise<void> {
   workcopyLeaseSchema.parse(lease)
-  const result = workcopyUseResultSchema.parse(await nativeDomainCall(root, 'runtime.workcopyCleanup', { operation: 'release', token: lease.token, owner: lease.owner, outcome, reason }, commandId(['release', lease.token, outcome])))
+  const result = workcopyUseResultSchema.parse(await requireWorkcopyUseClientPort().call(root, 'runtime.workcopyCleanup', { operation: 'release', token: lease.token, owner: lease.owner, outcome, reason }, commandId(['release', lease.token, outcome])))
   if (result.operation !== 'release' || outcome !== 'unknown' && !result.released) throw new DaemonError('E_CONFLICT', '原工作副本占用尚未确认释放，请核对原运行。')
   const file = await journalFile(lease.owner)
   if (existsSync(file)) {
@@ -123,7 +157,7 @@ export async function updateWorkcopyConsumerTasks(root: string, lease: WorkcopyL
 async function consumerCleanup(root: string, lease: WorkcopyLease, operation: 'consumer-read' | 'consumer-restrict', taskKeys?: string[]): Promise<WorkcopyLease> {
   const body = { operation, root, token: lease.token, owner: lease.owner, identityId: lease.identity.id,
     ...(operation === 'consumer-restrict' ? { expectedRevision: lease.consumerAccess?.revision ?? 0, taskKeys } : {}) }
-  const result = workcopyUseResultSchema.parse(await nativeDomainCall(root, 'runtime.workcopyCleanup', body,
+  const result = workcopyUseResultSchema.parse(await requireWorkcopyUseClientPort().call(root, 'runtime.workcopyCleanup', body,
     operation === 'consumer-read' ? randomUUID() : commandId([operation, lease.token, lease.consumerAccess?.revision ?? 0, taskKeys ?? []])))
   if (result.operation !== operation || result.lease.token !== lease.token) throw new DaemonError('E_UNKNOWN', '原服务消费登记核对未确认。', 'unknown')
   const file = await journalFile(lease.owner)

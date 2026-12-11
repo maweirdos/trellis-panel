@@ -1,13 +1,14 @@
-import { app } from 'electron'
 import type { DaemonContext } from './context'
 import { DaemonError } from './errors'
+import { getHostUiLoginItemCapabilities, isPackagedApp } from './host-env'
 import type { StartupRegistration } from './repository'
+import { fastGetWindowsLoginItem, fastSetWindowsLoginItem } from './win32-fast'
 
 /** An independent named Windows login entry; never overwrites the GUI's autoStart value. */
 export class WindowsDaemonStartup {
   constructor(private readonly context: DaemonContext) {}
   assertAvailable(): void {
-    if (process.platform !== 'win32' || !app.isPackaged) throw new DaemonError('E_UNAVAILABLE', 'Daemon login startup is available only in the installed Windows application. Use client or manual mode in development.')
+    if (process.platform !== 'win32' || !isPackagedApp()) throw new DaemonError('E_UNAVAILABLE', 'Daemon login startup is available only in the installed Windows application. Use client or manual mode in development.')
   }
   private name(): string { return `Crux.Daemon.${this.context.identity.profileId}` }
   private args(): string[] { return ['--trellis-role=daemon', `--trellis-user-data-base64=${Buffer.from(this.context.userData).toString('base64')}`] }
@@ -18,12 +19,31 @@ export class WindowsDaemonStartup {
   verifyOriginal(registration: StartupRegistration, enabled: boolean): boolean {
     this.assertAvailable()
     if (registration.name !== this.name()) throw new DaemonError('E_DENIED', 'The original startup entry belongs to a different profile.')
-    const items = app.getLoginItemSettings({ path: registration.executable, args: registration.args }).launchItems.filter((item) => item.name === registration.name && item.scope === 'user')
-    return enabled ? items.length === 1 && items[0].enabled && items[0].path.toLowerCase() === registration.executable.toLowerCase() && JSON.stringify(items[0].args) === JSON.stringify(registration.args) : items.length === 0
+    const snapshot = fastGetWindowsLoginItem(registration.name)
+      ?? getHostUiLoginItemCapabilities()?.getLoginItem?.(registration.name, registration.executable, registration.args)
+    if (!snapshot) {
+      throw new DaemonError('E_UNAVAILABLE', 'Windows startup registration inspection is unavailable.')
+    }
+    if (!enabled) return !snapshot.present
+    return snapshot.present
+      && snapshot.enabled
+      && snapshot.path.toLowerCase() === registration.executable.toLowerCase()
+      && JSON.stringify(snapshot.args) === JSON.stringify(registration.args)
   }
   apply(enabled: boolean): void {
     this.assertAvailable()
-    app.setLoginItemSettings({ openAtLogin: enabled, enabled, path: process.execPath, args: this.args(), name: this.name() })
+    const args = this.args()
+    const name = this.name()
+    const applied = fastSetWindowsLoginItem({ name, enabled, path: process.execPath, args })
+    if (applied === undefined) {
+      const uiFallback = getHostUiLoginItemCapabilities()?.setLoginItem
+      if (!uiFallback) {
+        throw new DaemonError('E_UNAVAILABLE', 'Windows startup registration is unavailable in this host process.')
+      }
+      uiFallback({ openAtLogin: enabled, enabled, path: process.execPath, args, name })
+    } else if (!applied) {
+      throw new DaemonError('E_UNKNOWN', 'Windows did not confirm the daemon login entry. Inspect startup settings and reconcile the original command.', 'unknown')
+    }
     if (!this.verify(enabled)) throw new DaemonError('E_UNKNOWN', 'Windows did not confirm the daemon login entry. Inspect startup settings and reconcile the original command.', 'unknown')
   }
 }

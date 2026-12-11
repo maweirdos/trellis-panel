@@ -1,7 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { TextDecoder } from 'node:util'
 import { z } from 'zod'
-import { DAEMON_LIMITS, processOwnerSchema, type ProcessOwner } from '../../shared/daemon'
+import { DAEMON_LIMITS } from '../../shared/daemon/core'
+import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
 import { cachedPipeExecutable, nativeResource, powershellPath } from './native'
 import { DaemonError } from './errors'
 
@@ -24,7 +25,7 @@ const bridgeEventSchema = z.discriminatedUnion('type', [
 ])
 /** Windows user-DACL adapter. No TCP listener or unrestricted pipe fallback. */
 export async function listenNativePipe(name: string, connected: (peer: NativePeer) => void, fatal: () => void, cacheDir?: string): Promise<NativeServer> {
-  const cachedExe = cacheDir ? cachedPipeExecutable(cacheDir) : undefined
+  const cachedExe = cachedPipeExecutable(cacheDir)
   const child: ChildProcessWithoutNullStreams = cachedExe
     ? spawn(cachedExe, [name], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     : (() => {

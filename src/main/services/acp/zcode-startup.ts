@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getAppPath, getUserDataPath, isPackagedApp } from '../../daemon/host-env'
 import { execFile } from 'node:child_process'
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -10,17 +10,17 @@ const preparations = new Map<string, Promise<void>>()
 const resultSchema = z.object({ version: z.literal(1), status: z.enum(['prepared', 'unsupported', 'degraded', 'fallback']) }).passthrough()
 
 export function zcodeStartupCacheDirectory(): string {
-  try { return join(realpathSync.native(app.getPath('userData')), 'acp', 'runtime-cache', 'zcode') }
+  try { return join(realpathSync.native(getUserDataPath()), 'acp', 'runtime-cache', 'zcode') }
   catch { return acpDataPath('runtime-cache', 'zcode') }
 }
 
 function loaderPath(): string {
-  return app.isPackaged
+  return isPackagedApp()
     ? join(process.resourcesPath, 'adapters', 'zcode-acp', 'src', 'managed-zcode-launch.cjs')
-    : join(app.getAppPath(), 'adapters', 'zcode-acp', 'src', 'managed-zcode-launch.cjs')
+    : join(getAppPath(), 'adapters', 'zcode-acp', 'src', 'managed-zcode-launch.cjs')
 }
 function cacheDirectory(): string {
-  const root = app.getPath('userData')
+  const root = getUserDataPath()
   const directory = zcodeStartupCacheDirectory()
   mkdirSync(directory, { recursive: true })
   for (const item of [root, join(root, 'acp'), join(root, 'acp', 'runtime-cache'), directory]) {

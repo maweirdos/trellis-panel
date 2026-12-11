@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../daemon/host-env'
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join, dirname } from 'path'
 import { randomBytes } from 'crypto'
@@ -46,7 +46,7 @@ const DEFAULTS: Settings = {
 let cache: Settings | null = null
 
 function settingsPath(): string {
-  return join(app.getPath('userData'), 'settings.json')
+  return join(getUserDataPath(), 'settings.json')
 }
 
 function newToken(): string {
@@ -75,7 +75,7 @@ export function getSettings(): Settings {
 function persist(strict = false): void {
   if (!cache) return
   // Outside the legacy best-effort catch: a migration fence must never look like a successful save.
-  assertLegacySettingsWriter(app.getPath('userData'))
+  assertLegacySettingsWriter(getUserDataPath())
   try {
     const p = settingsPath()
     mkdirSync(dirname(p), { recursive: true })
@@ -91,7 +91,7 @@ export function setSettings(patch: Partial<Settings>, strict = false): Settings 
   assertLegacyAcpAgentsUnchanged(getSettings(), patch)
   const authority = settingsPersistence()
   if (authority) return authority.write(patch, strict)
-  assertLegacySettingsWriter(app.getPath('userData'))
+  assertLegacySettingsWriter(getUserDataPath())
   const cur = getSettings()
   const next = mergeSettings(cur, patch)
   cache = next

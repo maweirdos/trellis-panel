@@ -1,6 +1,8 @@
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { daemonPayloads, DAEMON_LIMITS, MUTATING_DAEMON_METHODS, type DaemonRequest, type DaemonStatus, type WorkspaceGrant } from '../../shared/daemon'
+import { kernelPayloads, DAEMON_LIMITS } from '../../shared/daemon/kernel-protocol'
+import { ALL_MUTATING_DAEMON_METHODS, BOT_MUTATING_SET } from '../../shared/daemon/method-manifest'
+import type { DaemonRequest, DaemonStatus, ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
 import type { DaemonContext } from './context'
 import type { DaemonLease } from './lease'
 import { assertLease } from './lease'
@@ -12,12 +14,10 @@ import type { IntegrationScheduler } from './scheduler'
 import type { DaemonLog } from './log'
 import { WindowsDaemonStartup } from './startup'
 import type { DaemonDomainPort } from './domain-port'
-import type { ProcessOwner } from '../../shared/daemon'
-import { canonicalDirectory } from '../services/acp/metadata'
+import { canonicalDirectory } from './path-utils'
 import { assertNativeGuiGrant, type NativeGuiAuthority } from './native-gui-grant'
 import { isBoundedWorkcopyCleanup } from '../../shared/workcopy-use'
-import { isBoundedNativeTaskControl } from '../../shared/native-task-execution'
-import { BOT_MUTATING_METHODS } from '../../shared/bot-domain'
+import { isBoundedNativeTaskControl } from '../../shared/daemon/task-control-guard'
 import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS } from '../../shared/daemon/lifecycle'
 
 export class DaemonDispatcher {
@@ -89,8 +89,8 @@ export class DaemonDispatcher {
     return actual
   }
   async dispatch(request: DaemonRequest, actor: ProcessOwner, nativeGui?: NativeGuiAuthority): Promise<unknown> {
-    if (request.method.startsWith('feishu.workspace.') || request.method.startsWith('runtime.private') || request.method === 'runtime.workflowCutover' || request.method.startsWith('runtime.taskExecution') || request.method === 'runtime.cruxProgress' || request.method === 'runtime.workcopyUse' || request.method === 'runtime.workcopyCleanup' || BOT_MUTATING_METHODS.includes(request.method as never)) assertNativeGuiGrant(this.context, this.lease.epoch, actor, nativeGui)
-    const management = ['daemon.status', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.lifecycle.resolve', 'daemon.workcopyRecovery', 'daemon.logs', 'commands.get'].includes(request.method)
+    if (request.method.startsWith('feishu.workspace.') || request.method.startsWith('runtime.private') || request.method === 'runtime.workflowCutover' || request.method.startsWith('runtime.taskExecution') || request.method === 'runtime.cruxProgress' || request.method === 'runtime.workcopyUse' || request.method === 'runtime.workcopyCleanup' || BOT_MUTATING_SET.has(request.method)) assertNativeGuiGrant(this.context, this.lease.epoch, actor, nativeGui)
+    const management = ['daemon.status', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.lifecycle.resolve', 'daemon.workcopyRecovery', 'daemon.logs', 'daemon.resourceTier', 'daemon.prewarm', 'commands.get'].includes(request.method)
       || LIFECYCLE_RUNTIME_CONTROLS.includes(request.method)
       || BOT_LIFECYCLE_CONTROLS.includes(request.method)
       || isBoundedWorkcopyCleanup(request.method, request.payload)
@@ -101,7 +101,7 @@ export class DaemonDispatcher {
     finally { if (!management) this.operations-- }
   }
   private async stop(request: DaemonRequest): Promise<unknown> {
-    const input = daemonPayloads['daemon.stop'].parse(request.payload)
+    const input = kernelPayloads['daemon.stop'].parse(request.payload)
     if (!sameOwner(input.expectedOwner, this.context.owner)) throw new DaemonError('E_CONFLICT', 'The daemon owner changed before stop.')
     if (input.lifecycle && (input.idleOnly || input.lifecycle.nonce !== this.lease.nonce)) throw new DaemonError('E_CONFLICT', '生命周期确认不属于当前后台代次。')
     const committed = this.repository.committedResult(request)
@@ -172,7 +172,7 @@ export class DaemonDispatcher {
   private async dispatchRequest(request: DaemonRequest, actor: ProcessOwner, nativeGui?: NativeGuiAuthority): Promise<unknown> {
     assertLease(this.context, this.lease)
     if (request.expectedEpoch !== this.lease.epoch) throw new DaemonError('E_CONFLICT', 'Daemon epoch changed. Reconnect and inspect the original command receipt.')
-    const mutating = MUTATING_DAEMON_METHODS.includes(request.method)
+    const mutating = ALL_MUTATING_DAEMON_METHODS.has(request.method)
     if (mutating && !request.commandId) throw new DaemonError('E_INVALID_ARG', 'Mutations require a stable commandId.')
     if (this.stopping && mutating && request.method !== 'daemon.stop' && request.method !== 'daemon.workcopyRecovery' && !LIFECYCLE_RUNTIME_CONTROLS.includes(request.method) && !BOT_LIFECYCLE_CONTROLS.includes(request.method) && !isBoundedWorkcopyCleanup(request.method, request.payload) && !isBoundedNativeTaskControl(request.method, request.payload)) throw new DaemonError('E_UNAVAILABLE', 'Daemon is stopping. Inspect the retained command receipt.')
     // The private original lease remains cleanable after grant revocation.
@@ -183,8 +183,18 @@ export class DaemonDispatcher {
       if (committed.found) return committed.data
     }
     switch (request.method) {
+      case 'daemon.resourceTier': {
+        const input = kernelPayloads['daemon.resourceTier'].parse(request.payload)
+        const tier = this.domains?.onResourceTier?.(input) ?? input.tier
+        return { tier }
+      }
+      case 'daemon.prewarm': {
+        const input = kernelPayloads['daemon.prewarm'].parse(request.payload)
+        if (!this.domains?.prewarmIntent) return { loaded: [], skipped: true }
+        return await this.domains.prewarmIntent(input.intent)
+      }
       case 'daemon.lifecycle.resolve': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         if (!sameOwner(input.expectedOwner, this.context.owner) || input.nonce !== this.lease.nonce) throw new DaemonError('E_CONFLICT', '退出准入核验目标已变化。')
         if (this.lifecycleAdmission) {
           if (this.lifecycleAdmission !== input.attemptId || this.lifecycleAdmissionCommand !== input.admissionId) throw new DaemonError('E_CONFLICT', '后台已由另一个退出请求关闭接纳。')
@@ -199,7 +209,7 @@ export class DaemonDispatcher {
         return { state: 'not-admitted', attemptId: input.attemptId, admissionId: input.admissionId }
       }
       case 'daemon.lifecycle.admit': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         if (!sameOwner(input.expectedOwner, this.context.owner) || input.lifecycle.nonce !== this.lease.nonce) throw new DaemonError('E_CONFLICT', '退出准入目标已变化。')
         if (this.retiredLifecycleAdmissions.has(input.lifecycle.attemptId)) throw new DaemonError('E_CONFLICT', '原退出准入已核验为未接纳，延迟请求不能再次关闭接纳。')
         if (this.lifecycleAdmission && this.lifecycleAdmission !== input.lifecycle.attemptId) throw new DaemonError('E_BUSY', '原退出请求已关闭接纳。')
@@ -213,13 +223,13 @@ export class DaemonDispatcher {
         }
         return this.repository.command(request, () => ({ admitted: true as const }))
       }
-      case 'daemon.status': daemonPayloads[request.method].parse(request.payload); return await this.status()
+      case 'daemon.status': kernelPayloads[request.method].parse(request.payload); return await this.status()
       case 'daemon.preferences.get':
-        daemonPayloads[request.method].parse(request.payload)
+        kernelPayloads[request.method].parse(request.payload)
         if (this.repository.startupIntent()) throw new DaemonError('E_UNKNOWN', 'Startup registration needs native reconciliation. Inspect daemon status and its original command ID.', 'unknown')
         return this.repository.preferences()
       case 'daemon.preferences.set': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         if (input.startup === 'login' || this.repository.preferences().startup === 'login') {
           const startup = new WindowsDaemonStartup(this.context)
           startup.assertAvailable()
@@ -227,9 +237,9 @@ export class DaemonDispatcher {
         }
         return this.repository.setPreferences(request, input)
       }
-      case 'daemon.logs': { const input = daemonPayloads[request.method].parse(request.payload); return this.log.page(input.after, input.limit) }
+      case 'daemon.logs': { const input = kernelPayloads[request.method].parse(request.payload); return this.log.page(input.after, input.limit) }
       case 'daemon.startup.reconcile': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         const startup = new WindowsDaemonStartup(this.context)
         startup.assertAvailable()
         return this.repository.reconcileStartup(input.originalCommandId, (preferences, registration) => startup.verifyOriginal(registration, preferences.startup === 'login'))
@@ -237,37 +247,37 @@ export class DaemonDispatcher {
       case 'daemon.stop': return this.stop(request)
       case 'daemon.workcopyRecovery': {
         if (!this.domains?.recoverWorkcopy) throw new DaemonError('E_UNAVAILABLE', '当前后台没有证据式工作副本恢复能力。')
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         if (input.commandId !== request.commandId) throw new DaemonError('E_CONFLICT', '恢复确认的 command ID 与请求不一致。')
         const { commandId: _commandId, ...recovery } = input
         return await this.domains.recoverWorkcopy(recovery)
       }
       case 'workspace.grant': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         if (!isAbsolute(input.root) || !statSync(input.root).isDirectory()) throw new DaemonError('E_INVALID_ARG', 'Authorize an existing absolute workspace directory from native code.')
         const change = () => this.repository.grantWorkspace(request, { ...input, root: realpathSync(input.root) })
         const previous = this.repository.grant(input.workspaceId)
         return previous && this.domains ? this.domains.withWorkspaceChange(previous, change) : change()
       }
       case 'workspace.revoke': {
-        daemonPayloads[request.method].parse(request.payload)
+        kernelPayloads[request.method].parse(request.payload)
         const grant = this.workspace(request), change = () => this.repository.revoke(request, grant)
         return this.domains ? this.domains.withWorkspaceChange(grant, change) : change()
       }
-      case 'workspace.get': return this.repository.grant(daemonPayloads[request.method].parse(request.payload).workspaceId)
+      case 'workspace.get': return this.repository.grant(kernelPayloads[request.method].parse(request.payload).workspaceId)
       case 'events.snapshot': {
-        daemonPayloads[request.method].parse(request.payload)
+        kernelPayloads[request.method].parse(request.payload)
         const workspace = request.workspace ? this.workspace(request) : null
         return { status: await this.status(), workspace, jobs: workspace ? this.repository.jobs(workspace.workspaceId).filter(activeJob) : [], cursor: this.repository.cursor() }
       }
       case 'events.replay': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         return this.repository.replay(input.after, request.workspace ? this.workspace(request).workspaceId : null, input.limit)
       }
-      case 'events.subscribe': daemonPayloads[request.method].parse(request.payload); this.workspace(request); return { subscribed: true }
-      case 'events.unsubscribe': daemonPayloads[request.method].parse(request.payload); this.workspace(request); return null
+      case 'events.subscribe': kernelPayloads[request.method].parse(request.payload); this.workspace(request); return { subscribed: true }
+      case 'events.unsubscribe': kernelPayloads[request.method].parse(request.payload); this.workspace(request); return null
       case 'jobs.list': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         const jobs = this.repository.jobs(this.workspace(request).workspaceId)
         const offset = input.after ? jobs.findIndex((job) => job.id === input.after) : -1
         if (input.after && offset < 0) throw new DaemonError('E_RESET_REQUIRED', 'The job page cursor is unknown. Reload the workspace snapshot.')
@@ -281,9 +291,9 @@ export class DaemonDispatcher {
         if (!items.length && jobs.length > offset + 1) throw new DaemonError('E_BUSY', 'The retained job exceeds the control-page budget; inspect its bounded detail.')
         return { items, next: jobs.length > offset + 1 + items.length ? items.at(-1)?.id ?? null : null }
       }
-      case 'jobs.get': { const input = daemonPayloads[request.method].parse(request.payload); return this.repository.job(input.id, this.workspace(request).workspaceId) }
+      case 'jobs.get': { const input = kernelPayloads[request.method].parse(request.payload); return this.repository.job(input.id, this.workspace(request).workspaceId) }
       case 'jobs.enqueue': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         const workspace = this.workspace(request)
         await this.scheduler.authorize(workspace, input.source, input.input)
         assertLease(this.context, this.lease); this.workspace(request)
@@ -291,11 +301,11 @@ export class DaemonDispatcher {
         return this.repository.enqueue(request, input, workspace)
       }
       case 'jobs.cancel': {
-        const input = daemonPayloads[request.method].parse(request.payload)
+        const input = kernelPayloads[request.method].parse(request.payload)
         const job = this.repository.cancel(request, input.id, input.revision, this.workspace(request))
         this.scheduler.cancel(job.id); return job
       }
-      case 'commands.get': { const input = daemonPayloads[request.method].parse(request.payload); return this.repository.receipt(input.commandId, request.workspace ? this.workspace(request).workspaceId : null) }
+      case 'commands.get': { const input = kernelPayloads[request.method].parse(request.payload); return this.repository.receipt(input.commandId, request.workspace ? this.workspace(request).workspaceId : null) }
     }
     throw new DaemonError('E_UNAVAILABLE', 'The declared native method has no installed application owner.')
   }

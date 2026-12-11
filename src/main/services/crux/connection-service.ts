@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -42,7 +42,7 @@ let lastContext = ''
 let gitlabGeneration = 0
 let gitlabAuthorization: AbortController | null = null
 type WorkspaceView = { snapshot: CruxSnapshot; context: CruxWorkspaceContext; taskId?: string }
-const directory = (): string => join(app.getPath('userData'), 'crux-remote')
+const directory = (): string => join(getUserDataPath(), 'crux-remote')
 const selectionFile = (): string => join(directory(), 'selection.json')
 const localContext = (): CruxWorkspaceContext => ({ key: 'local', connectionId: null, projectId: null, projectName: null, actorId: peekSnapshot().members.find((member) => member.role === 'owner')?.id ?? null, canManage: true, revision: 0, state: 'local', pendingCount: 0, authorizationRevision: workspaceGeneration })
 onLocalCruxAuthorityChanged(() => {
@@ -54,7 +54,7 @@ async function instance(restoreSelection = true): Promise<CruxRemoteClient> {
   if (stopped) throw new CruxRemoteClientError('SERVICE_CLOSED', '团队协作服务正在退出')
   if (!client) {
     client = (async () => {
-      const value = new CruxRemoteClient({ dataDir: app.getPath('userData'), withService: (work) => withService((service) => work(service)), onChanged: (context, viewFingerprint) => {
+      const value = new CruxRemoteClient({ dataDir: getUserDataPath(), withService: (work) => withService((service) => work(service)), onChanged: (context, viewFingerprint) => {
         localSourceSelected = context.state === 'local'
         const fingerprint = JSON.stringify([context, viewFingerprint ?? null])
         if (fingerprint === lastContext) return
@@ -102,7 +102,7 @@ export async function cruxWorkspaceSnapshot(): Promise<WorkspaceView> {
 export async function cruxWorkspaceCurrentView(): Promise<WorkspaceView> {
   if (stopped) throw new CruxRemoteClientError('SERVICE_CLOSED', '团队协作服务正在退出')
   if (!client && !existsSync(selectionFile())) {
-    if (!existsSync(join(app.getPath('userData'), 'crux', 'store.json'))) throw new CruxRemoteClientError('SOURCE_UNAVAILABLE', '本机尚无协作数据')
+    if (!existsSync(join(getUserDataPath(), 'crux', 'store.json'))) throw new CruxRemoteClientError('SOURCE_UNAVAILABLE', '本机尚无协作数据')
     return { snapshot: loadSnapshot(), context: localContext() }
   }
   return materialize((await instance()).snapshot())

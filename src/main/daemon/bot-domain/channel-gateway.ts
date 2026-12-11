@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
+import type { ResourceTier } from '../../../shared/resource-tier'
 import {
   computeEffectiveCapabilities,
   botChannelKindSchema,
@@ -257,7 +259,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
 
   private readonly bursts = new Map<string, BurstBucket>()
   private readonly mutedTopics = new Set<string>()
-  private readonly rateBuckets = new Map<string, number[]>()
+  private readonly rateBuckets: BoundedMap<string, number[]>
   private readonly connections = new Map<string, ConnectionStats>()
   private readonly mirroredEntries: BotMirroredDmEntry[] = []
   private mirrorEnabled: boolean
@@ -273,6 +275,11 @@ export class BotChannelGateway implements ChannelGatewayPort {
     this.rateLimitWindowMs = Math.max(1_000, options.rateLimitWindowMs ?? 60_000)
     this.rateLimitMaxBursts = Math.max(1, options.rateLimitMaxBursts ?? 6)
     this.now = options.now ?? (() => Date.now())
+    this.rateBuckets = new BoundedMap<string, number[]>({
+      maxEntries: 512,
+      ttlMs: this.rateLimitWindowMs,
+      now: this.now
+    })
     this.onStartPreflight = options.onStartPreflight
     this.mirrorEnabled = this.loadPersistedMirrorSetting()
     this.reconcileUnknownTriageReceipts()
@@ -488,6 +495,9 @@ export class BotChannelGateway implements ChannelGatewayPort {
     const nowMs = this.now()
     const rateKey = this.groupRateKeyFor(input)
     const recent = (this.rateBuckets.get(rateKey) ?? []).filter(ts => nowMs - ts < this.rateLimitWindowMs)
+    if (recent.length === 0) {
+      this.rateBuckets.delete(rateKey)
+    }
     if (recent.length >= this.rateLimitMaxBursts) {
       this.rateBuckets.set(rateKey, recent)
       this.bumpStat(input.channel, input.connectionId, 'rateLimitedDrops')
@@ -616,7 +626,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
     }
 
     if (OWNER_DM_MUTATION_RE.test(input.queryText)) {
-      const replyText = '当前阶段私聊小助手仅支持「只读」查询卡点、待拍板和今日摘要，不会直接改代码、推远端或替你审批。请在桌面端确认操作。'
+      const replyText = '当前阶段私聊 CruxBot 仅支持「只读」查询卡点、待拍板和今日摘要，不会直接改代码、推远端或替你审批。请在桌面端确认操作。'
       this.recordMirroredEntryIfEnabled({
         channel: input.channel,
         senderLabel: input.senderLabel ?? '我（已绑定）',
@@ -632,7 +642,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
     const adopted = this.storage.listAdoptedThreadsWithContext(botId)
     const candidates = this.storage.readDailyBriefCandidates(botId).filter(item => !item.dismissed)
 
-    const lines: string[] = ['【Crux 小助手只读进度同步】']
+    const lines: string[] = ['【CruxBot 只读进度同步】']
     if (needsYou.length > 0) {
       lines.push(`• 待你拍板（${needsYou.length} 项）：${needsYou.slice(0, 3).map(item => item.title).join('；')}`)
     }
@@ -709,7 +719,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
         header,
         view.summary ?? '已完成隔离副本运行。',
         `四层边界：副本 ${view.networkBoundary.workcopyIsolation} ｜ 沙箱 ${view.networkBoundary.engineSandbox} ｜ 校验 ${view.networkBoundary.hostVerification} ｜ 模型 ${view.networkBoundary.remoteModelAccess}`,
-        `预做编号：${view.preflightId.slice(0, 8)}。请回到 Crux 桌面端【小助手 / 收件箱】核对 Diff 后决定「确认采纳」或「丢弃副本」。`,
+        `预做编号：${view.preflightId.slice(0, 8)}。请回到 Crux 桌面端【CruxBot / 收件箱】核对 Diff 后决定「确认采纳」或「丢弃副本」。`,
       ]
       const replyText = lines.join('\n').slice(0, 2000)
       this.recordMirroredEntryIfEnabled({
@@ -877,6 +887,19 @@ export class BotChannelGateway implements ChannelGatewayPort {
     return [...this.mirroredEntries]
   }
 
+  pruneCaches(tier: ResourceTier = 'idle'): void {
+    const nowMs = this.now()
+    this.rateBuckets.pruneExpired()
+    for (const [key, timestamps] of [...this.rateBuckets]) {
+      const live = timestamps.filter(ts => nowMs - ts < this.rateLimitWindowMs)
+      if (live.length === 0) this.rateBuckets.delete(key)
+      else if (live.length !== timestamps.length) this.rateBuckets.set(key, live)
+    }
+    if (tier === 'pressure') {
+      this.rateBuckets.trimTo(0.25)
+    }
+  }
+
   close(): void {
     this.closed = true
     for (const bucket of this.bursts.values()) {
@@ -884,5 +907,6 @@ export class BotChannelGateway implements ChannelGatewayPort {
       clearTimeout(bucket.flushTimer)
     }
     this.bursts.clear()
+    this.rateBuckets.clear()
   }
 }

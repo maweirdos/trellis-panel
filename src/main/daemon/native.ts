@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon'
+import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
 import { DaemonError } from './errors'
 import { nativeDiagnosticSchema } from './native-diagnostic'
+import { resolveRustGuardianExecutable, resolveRustPipeExecutable } from './native-rust-bin'
 import { fastIsDirectoryProtected, fastProcessIdentity, fastProtectDirectory } from './win32-fast'
 
 export function nativeResource(name: string): string {
@@ -87,11 +88,13 @@ function guardianBinaryHash(): string | null {
 }
 
 /**
- * 返回受保护 native-cache 目录内预编译的轻量原生 guardian 可执行文件（~14KB），
- * 仅在目录通过独占 DACL 核验且目标为非符号链接普通文件时启用，否则无缝回退 PowerShell 脚本。
+ * 优先返回无窗原生 Rust `crux-guardian.exe`（零 CLR、零 conhost、WaitForMultipleObjects 0% 空载 CPU），
+ * 缺失时回退至受保护 native-cache 目录内预编译的 C# guardian，仍不可用时由调用方回退 PowerShell 脚本。
  */
 export function cachedGuardianExecutable(cacheDir: string): string | undefined {
   if (process.platform !== 'win32') return undefined
+  const rustExe = resolveRustGuardianExecutable()
+  if (rustExe) return rustExe
   const hash = guardianBinaryHash()
   if (!hash) return undefined
   try {
@@ -122,11 +125,14 @@ export function pipeBinaryHash(): string | null {
 }
 
 /**
- * 返回受保护 native-cache 目录内预编译的轻量原生命名管道可执行文件（~14KB，零 PowerShell/System.Web 依赖）。
- * 仅在目录通过独占 DACL 核验且目标为非符号链接普通文件时启用，否则无缝回退 windows-pipe.ps1（首启编译缓存）。
+ * 优先返回无窗原生 Rust `crux-pipe.exe`（零 CLR、零 conhost），
+ * 缺失时回退至受保护 native-cache 目录内预编译的 C# 管道助手，仍不可用时由调用方回退 windows-pipe.ps1。
  */
-export function cachedPipeExecutable(cacheDir: string): string | undefined {
+export function cachedPipeExecutable(cacheDir?: string): string | undefined {
   if (process.platform !== 'win32') return undefined
+  const rustExe = resolveRustPipeExecutable()
+  if (rustExe) return rustExe
+  if (!cacheDir) return undefined
   const hash = pipeBinaryHash()
   if (!hash) return undefined
   try {

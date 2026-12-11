@@ -2,13 +2,12 @@ import { randomUUID, createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema } from '../../../shared/daemon'
+import { processOwnerSchema } from '../../../shared/daemon/identity'
 import { workcopyLeaseSchema, type WorkcopyLease } from '../../../shared/workcopy-use'
 import { DaemonError } from '../../daemon/errors'
 import { readBounded, writeAtomic } from '../../daemon/files'
 import { processIdentity, sameOwner } from '../../daemon/native'
-import { daemonClientContext } from '../daemon-client/manager'
-import { acquireWorkcopyUse, releaseWorkcopyUse } from './client'
+import { acquireWorkcopyUse, releaseWorkcopyUse, workcopyUseClientContext } from './client'
 import { resolveWorkcopy } from './identity'
 import { cleanupNativeWorkcopyCommands } from './native-command'
 
@@ -22,7 +21,7 @@ const read = (file: string): Preparation => schema.parse(JSON.parse(readBounded(
 const save = (file: string, record: Preparation): void => writeAtomic(file, JSON.stringify(schema.parse(record)))
 async function location(root: string, operationId: string): Promise<string> {
   schema.shape.operationId.parse(operationId)
-  const context = await daemonClientContext()
+  const context = await workcopyUseClientContext()
   return join(context.directory, 'workcopy-preparations', `${createHash('sha256').update(JSON.stringify([root.toLowerCase(), operationId])).digest('hex')}.json`)
 }
 /** Verify the original native host is gone, then reconcile every enclosed job. */
@@ -57,7 +56,7 @@ export async function withNativeWorkcopyPreparation<T>(root: string, operationId
   let record: Preparation | undefined
   try {
     if (existsSync(file) && read(file).state !== 'released' && !await recoverPreparation(file)) throw new DaemonError('E_UNKNOWN', '原任务准备或子进程尚未核对清理，请恢复原操作。', 'unknown')
-    const identity = resolveWorkcopy(root), context = await daemonClientContext(), generation = randomUUID()
+    const identity = resolveWorkcopy(root), context = await workcopyUseClientContext(), generation = randomUUID()
     const planned: WorkcopyLease = { token: randomUUID(), identity, owner: { kind: 'git', id: operationId, generation, label: '准备任务开发环境' }, kind: 'tree-change', state: 'held', acquiredAt: Date.now() }
     record = { version: 1, operationId, root, host: context.owner, lease: planned, state: 'acquiring' }
     save(file, record)

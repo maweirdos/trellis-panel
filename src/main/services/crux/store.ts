@@ -4,6 +4,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
+import { getUserDataPath } from '../../daemon/host-env'
 import { cruxSnapshotSchema as snapshotSchema } from '../../../shared/crux-schema'
 import { configureCruxDomainStore } from '../../../shared/crux-domain/store'
 import type { CruxSnapshot } from '../../../shared/crux'
@@ -37,9 +38,7 @@ function notifyAuthorityChanged(): void {
 function storeDir(): string {
   const override = process.env.CRUX_STORE_DIR
   if (override) return override
-  // 延迟 require，保持服务层可在无 Electron 测试环境加载
-  const { app } = require('electron') as typeof import('electron')
-  return join(app.getPath('userData'), 'crux')
+  return join(getUserDataPath(), 'crux')
 }
 
 function storeFile(): string {

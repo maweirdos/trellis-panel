@@ -1,7 +1,13 @@
 import type { DaemonFailure } from '../../shared/daemon'
 
+const DAEMON_ERROR_BRAND = Symbol.for('crux.DaemonError')
+
 export class DaemonError extends Error {
+  readonly [DAEMON_ERROR_BRAND] = true
   constructor(readonly code: DaemonFailure['code'], message: string, readonly outcome: DaemonFailure['outcome'] = 'not-admitted') { super(message) }
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return typeof value === 'object' && value !== null && (DAEMON_ERROR_BRAND in value)
+  }
 }
 export function daemonFailure(error: unknown, commandId?: string): DaemonFailure {
   return {

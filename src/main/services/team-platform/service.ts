@@ -1,5 +1,5 @@
 import { verifiedCutoverAdmission, originalExecutionCommand } from '../workflow-cutover/admission'
-import { shell } from 'electron'
+import { openHostExternalUrl } from '../../daemon/host-env'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot } from '../../../shared/crux-remote'
@@ -270,7 +270,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   private closed = false
   private constructor(private readonly store: DesktopTeamStore, private readonly options: DesktopTeamOptions) {
     this.http = new TeamHttp(options.fetch ?? ((url, init) => proxiedFetch(url, init as unknown as Record<string, unknown>)), options.httpTimeoutMs ?? 15000)
-    this.protection = options.protectSecret ?? protectSecret; this.reveal = options.revealSecret ?? revealSecret; this.browser = options.openExternal ?? ((url) => shell.openExternal(url))
+    this.protection = options.protectSecret ?? protectSecret; this.reveal = options.revealSecret ?? revealSecret; this.browser = options.openExternal ?? ((url) => openHostExternalUrl(url))
   }
   static async open(options: DesktopTeamOptions): Promise<DesktopTeamService> {
     if (!Number.isSafeInteger(options.httpTimeoutMs ?? 15000) || (options.httpTimeoutMs ?? 15000) < 1 || (options.httpTimeoutMs ?? 15000) > 120000) throw new DesktopTeamError('INVALID_INPUT', '团队服务等待时限无效')

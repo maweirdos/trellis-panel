@@ -56,8 +56,18 @@ export function executionWorkspaceRoot(projectRoot: string, cwd?: string): strin
 export type NativeAdmissionOwner = { sessionId: string; connectionGeneration: string }
 type Entry = { owner?: NativeAdmissionOwner; settled: Promise<void>; settle: () => void; nativeBusy?: () => boolean; canRecover?: (owner: NativeAdmissionOwner) => boolean }
 type AdmissionGroup = { kind: 'ordinary'; projectKey: string; entries: Set<Entry> } | { kind: 'managed'; entry: Entry }
-const admissions = new Map<string, AdmissionGroup>()
-const idleProbes = new Set<symbol>()
+const WORKFLOW_ADMISSION_KEY = Symbol.for('crux.workflowAdmission')
+interface SharedWorkflowAdmissionState {
+  readonly admissions: Map<string, AdmissionGroup>
+  readonly idleProbes: Set<symbol>
+}
+const workflowAdmissionGlobal = globalThis as Record<symbol, SharedWorkflowAdmissionState | undefined>
+const workflowAdmissionState = workflowAdmissionGlobal[WORKFLOW_ADMISSION_KEY] ??= {
+  admissions: new Map<string, AdmissionGroup>(),
+  idleProbes: new Set<symbol>()
+}
+const admissions = workflowAdmissionState.admissions
+const idleProbes = workflowAdmissionState.idleProbes
 const entriesFor = (group: AdmissionGroup): Entry[] => group.kind === 'ordinary' ? [...group.entries] : [group.entry]
 /** A temporary, independently owned fence; never releases an execution token or
  * reopens the host's permanent shutdown admission. Unknown ownership is busy. */

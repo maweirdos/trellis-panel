@@ -9,7 +9,7 @@ import { DaemonError } from '../../daemon/errors'
 import { NativeTaskProgressSender } from '../crux/task-progress-sender'
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../crux/work-project'
 import { checkedDirectory, hash, pathKey, readRegular } from '../private-conversations/files'
-import { assertTaskPlanningSource, taskPlanningSourceSchema } from './source'
+import { assertTaskPlanningSource, taskPlanningSourceSchema } from './source-schema'
 
 export const planningIntentDirectory = 'task-planning-v2'
 const digest = z.string().regex(/^[a-f0-9]{64}$/)

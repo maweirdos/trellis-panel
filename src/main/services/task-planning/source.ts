@@ -1,32 +1,26 @@
 import { currentPostInput, fixedPostInput } from '../../../shared/crux'
-import { agentAttachment, readAgentAttachments } from '../crux/post-attachments'
+import { readAgentAttachments } from '../crux/post-attachments'
 import { createCruxTaskMaterialsService } from '../crux/task-materials'
 import { existsSync } from 'node:fs'
 import { z } from 'zod'
-import { taskPlanningQuerySchema, type TaskPlanningQuery } from '../../../shared/task-planning'
+import { type TaskPlanningQuery } from '../../../shared/task-planning'
 import { nativePreparationPinSchema } from '../../../shared/native-task-preparation'
-import { teamTaskRefSchema } from '../../../shared/team-task-execution'
 import { taskInputCanonical } from '../../../shared/team-canonical'
-import { taskInputBundleDigestText, taskInputBundleSchema } from '../../../shared/team-task-inputs'
+import { taskInputBundleDigestText } from '../../../shared/team-task-inputs'
 import { teamTaskDevelopmentContextSchema } from '../../../shared/team-task-development'
 import { cruxGovernanceInputSchema } from '../../../shared/crux-work'
-import { teamCodeResourceSchema } from '../../../shared/team-code-resources'
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../crux/work-project'
 import { createTaskMaterialInputs } from '../crux/task-material-inputs'
 import { checkedDirectory, hash, readRegular } from '../private-conversations/files'
+import {
+  assertTaskPlanningSource,
+  taskPlanningFileSchema as fileSchema,
+  taskPlanningSourceDigest as sourceDigest,
+  taskPlanningSourceSchema,
+  type TaskPlanningSource
+} from './source-schema'
 
-const digest = z.string().regex(/^[a-f0-9]{64}$/)
-const fileSchema = z.object({ path: z.string().min(1).max(8192), body: z.string().max(200_000), digest, bytes: z.number().int().nonnegative() }).strict()
-export const taskPlanningSourceSchema = z.object({
-  version: z.literal(1), query: taskPlanningQuerySchema, pin: nativePreparationPinSchema, task: teamTaskRefSchema,
-  taskUpdatedAt: z.string(), title: z.string(), description: z.string(), acceptanceCriteria: z.array(z.string()),
-  inputBundle: taskInputBundleSchema.nullable(),
-  resource: teamCodeResourceSchema.nullable(), resourceSelection: z.string(),
-  root: z.string().min(1).max(8192), directoryIdentity: digest, repository: z.string(),
-  documents: z.array(fileSchema).max(80), observations: z.array(fileSchema).max(64), attachments: z.array(agentAttachment).optional(),
-  digest
-}).strict()
-export type TaskPlanningSource = z.infer<typeof taskPlanningSourceSchema>
+export { assertTaskPlanningSource, taskPlanningSourceSchema, type TaskPlanningSource }
 export interface TaskPlanningSourceAccess {
   pin: z.infer<typeof nativePreparationPinSchema>
   context: z.infer<typeof teamTaskDevelopmentContextSchema>
@@ -34,7 +28,6 @@ export interface TaskPlanningSourceAccess {
 }
 const corePaths = ['AGENTS.md', 'CLAUDE.md', 'CODEX.md', 'PRODUCT.md', 'DESIGN.md', '.trellis/workflow.md', '.trellis/spec/index.md', '.trellis/spec/backend/index.md', '.trellis/spec/frontend/index.md', '.trellis/spec/shared/index.md', 'package.json']
 const decoder = new TextDecoder('utf-8', { fatal: true })
-const sourceDigest = (source: Omit<TaskPlanningSource, 'digest'>): string => hash(taskInputCanonical(source))
 
 /** Full bodies only. An index or missing optional file never masquerades as a full rule. */
 export async function captureTaskPlanningSource(
@@ -90,13 +83,4 @@ export async function captureTaskPlanningSource(
   if (Buffer.byteLength(text) > 768 * 1024 || text.length > 170_000) throw Error('本次固定资料超过完整规划输入上限，请缩小选取范围；不会截断资料。')
   access.assertCurrent()
   return taskPlanningSourceSchema.parse({ ...source, digest: sourceDigest(source) })
-}
-
-export function assertTaskPlanningSource(source: TaskPlanningSource): void {
-  const { digest: expected, ...body } = source
-  if (sourceDigest(body) !== expected || cruxWorkProjectIdentity(source.root) !== source.directoryIdentity) throw Error('原规划来源或物理目录身份已变化。')
-  for (const file of source.observations) {
-    const current = readRegular(source.root, file.path, 256 * 1024)
-    if (current.bytes.length !== file.bytes || hash(current.bytes) !== file.digest) throw Error(`固定工程资料已变化：${file.path}`)
-  }
 }

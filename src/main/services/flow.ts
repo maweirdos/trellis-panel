@@ -1,60 +1,18 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync, rmSync, mkdirSync, statSync } from 'fs'
+import { existsSync, writeFileSync, rmSync, mkdirSync, statSync } from 'fs'
 import { join } from 'path'
 import { getSettings } from './store'
 import { aiChat } from './ai'
 import { GatewayManager } from './gateway/manager'
+import { flowsDir, listFlows, readFlow } from './flow-list'
 import type { FlowDef, FlowSummary } from '../../shared/types'
+
+export { listFlows, readFlow }
 
 /**
  * AI 工作流（Flow）：.trellis/flows/<id>.flow.json。
  * 自然语言 → AI 生成 Flow DSL（阶段 / 子代理 / 工具 / 门禁 / 钩子）→ 保存 → 运行时执行。
  * 设计借鉴 subagent 编排系统的核心概念，但面向不懂编程的用户：JSON、中文步骤名、一键运行。
  */
-
-function flowsDir(root: string): string {
-  return join(root, '.trellis', 'flows')
-}
-
-export function listFlows(root: string): FlowSummary[] {
-  const dir = flowsDir(root)
-  const out: FlowSummary[] = []
-  if (!existsSync(dir)) return out
-  for (const name of readdirSync(dir).sort()) {
-    if (!name.endsWith('.flow.json')) continue
-    try {
-      const def = JSON.parse(readFileSync(join(dir, name), 'utf-8')) as FlowDef
-      if (!def?.id || !Array.isArray(def.phases)) continue
-      out.push(summarize(def, join(dir, name)))
-    } catch {
-      // 单个损坏文件跳过
-    }
-  }
-  return out
-}
-
-function summarize(def: FlowDef, path: string): FlowSummary {
-  return {
-    id: def.id,
-    name: def.name,
-    description: def.description,
-    phaseCount: def.phases.length,
-    stepCount: def.phases.reduce((n, p) => n + p.steps.length, 0),
-    inputNames: (def.inputs ?? []).map((i) => i.name),
-    updatedAt: def.updatedAt ?? 0,
-    path
-  }
-}
-
-export function readFlow(root: string, id: string): FlowDef | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(id)) return null
-  const p = join(flowsDir(root), `${id}.flow.json`)
-  if (!existsSync(p)) return null
-  try {
-    return JSON.parse(readFileSync(p, 'utf-8')) as FlowDef
-  } catch {
-    return null
-  }
-}
 
 /** 结构校验：返回用户可读的问题清单（空数组 = 通过） */
 export function validateFlow(def: unknown): string[] {

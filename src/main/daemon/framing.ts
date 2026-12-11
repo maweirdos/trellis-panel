@@ -1,5 +1,5 @@
 import { TextDecoder } from 'node:util'
-import { DAEMON_LIMITS } from '../../shared/daemon'
+import { DAEMON_LIMITS } from '../../shared/daemon/core'
 import { DaemonError } from './errors'
 
 export function encodeFrame(value: unknown): Buffer {

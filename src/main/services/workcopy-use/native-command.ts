@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema, type ProcessOwner } from '../../../shared/daemon'
+import { processOwnerSchema, type ProcessOwner } from '../../../shared/daemon/identity'
 import {
   workcopyIdentitySchema, workcopyLeaseSchema, workcopyObservationSchema, workcopyOwnerSchema,
   type WorkcopyLease, type WorkcopyObservation, type WorkcopyRelease,
@@ -96,9 +96,8 @@ function nativeResult(directory: string, id: string, stdout: string, stderr: str
 }
 /** Never replays the command. Reconciles and stops only its original named job. */
 export async function recoverNativeWorkcopyCommand(root: string, operationId: string): Promise<NativeWorkcopyCommandResult> {
-  const { daemonClientContext } = await import('../daemon-client/manager')
-  const { releaseWorkcopyUse } = await import('./client')
-  const { directory, file } = location((await daemonClientContext()).directory, root, operationId)
+  const { releaseWorkcopyUse, workcopyUseClientContext } = await import('./client')
+  const { directory, file } = location((await workcopyUseClientContext()).directory, root, operationId)
   if (!existsSync(file)) throw new DaemonError('E_CONFLICT', '未找到原生命令回执；不能重建命令身份。')
   const running = pending.get(file)
   if (running) return running
@@ -117,8 +116,8 @@ export async function recoverNativeWorkcopyCommand(root: string, operationId: st
 }
 /** The enclosing native preparation owns these receipts and their lease token. */
 export async function cleanupNativeWorkcopyCommands(lease: WorkcopyLease): Promise<boolean> {
-  const { daemonClientContext } = await import('../daemon-client/manager')
-  const context = await daemonClientContext(), directory = join(context.directory, 'workcopy-commands')
+  const { workcopyUseClientContext } = await import('./client')
+  const context = await workcopyUseClientContext(), directory = join(context.directory, 'workcopy-commands')
   if (!existsSync(directory)) return true
   const { readdirSync } = await import('node:fs')
   for (const name of readdirSync(directory)) {
@@ -243,7 +242,7 @@ export async function recoverDaemonWorkcopyCommand(
 async function run(root: string, input: NativeWorkcopyCommand, admission?: DaemonCommandAdmission): Promise<NativeWorkcopyCommandResult> {
   if (process.platform !== 'win32') throw new DaemonError('E_UNAVAILABLE', '此命令入口尚无可恢复的原生进程容器，未接纳写入。')
   admission?.assertCurrent()
-  const stateDirectory = admission ? admission.directory : (await (await import('../daemon-client/manager')).daemonClientContext()).directory
+  const stateDirectory = admission ? admission.directory : (await (await import('./client')).workcopyUseClientContext()).directory
   const { file, directory } = location(stateDirectory, root, input.operationId)
   const digest = hash([root, input.executable, input.args, input.env ?? null, input.timeoutMs ?? 30_000, input.maxOutputBytes ?? 64 * 1024, input.maxErrorBytes ?? 64 * 1024])
   const current = pending.get(file)
@@ -302,10 +301,9 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
       if (outcome === 'cleanup-confirmed' && !result.released) throw new DaemonError('E_UNKNOWN', '原工作树准备登记尚未确认释放。', 'unknown')
     }
   } else {
-    const { daemonClientContext } = await import('../daemon-client/manager')
-    const { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse } = await import('./client')
+    const { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse, workcopyUseClientContext } = await import('./client')
     const identity = resolveWorkcopy(root)
-    host = (await daemonClientContext()).owner
+    host = (await workcopyUseClientContext()).owner
     if (input.lease) await assertWorkcopyUse(root, input.lease)
     lease = input.lease ?? await acquireWorkcopyUse(root, { kind: 'writer', owner, expected: identity })
     release = (outcome, reason) => releaseWorkcopyUse(root, lease, outcome, reason)
