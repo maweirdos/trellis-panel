@@ -62,6 +62,33 @@ export function OverviewPage(): JSX.Element | null {
   const canCreateTask = !space.archived && (canManage || !context.actorId || space.memberIds.includes(context.actorId))
 
   const activeAgents = snapshot.agents.filter((agent) => agent.spaceId === space.id && agent.enabled && !agent.archived)
+  const categoryCounts = {
+    done: 0,
+    in_review: 0,
+    in_progress: 0,
+    blocked: 0,
+    pending: 0,
+    cancelled: 0,
+  }
+  for (const task of tasks) {
+    const category = statusOf(snapshot, task.statusId)?.category
+    if (category === 'done') categoryCounts.done += 1
+    else if (category === 'in_review') categoryCounts.in_review += 1
+    else if (category === 'in_progress') categoryCounts.in_progress += 1
+    else if (category === 'blocked') categoryCounts.blocked += 1
+    else if (category === 'cancelled') categoryCounts.cancelled += 1
+    else categoryCounts.pending += 1
+  }
+  const activeTaskTotal = tasks.length - categoryCounts.cancelled
+  const completionRate = activeTaskTotal > 0 ? Math.round((categoryCounts.done / activeTaskTotal) * 100) : 0
+  const distributionSegments = [
+    { key: 'done', label: '已完成', count: categoryCounts.done, color: 'var(--my-txt-success-primary)' },
+    { key: 'in_review', label: '待评审', count: categoryCounts.in_review, color: 'var(--my-txt-warning-primary)' },
+    { key: 'in_progress', label: '进行中', count: categoryCounts.in_progress, color: 'var(--my-txt-info-primary)' },
+    { key: 'blocked', label: '受阻', count: categoryCounts.blocked, color: 'var(--my-txt-danger-primary)' },
+    { key: 'pending', label: '待开始', count: categoryCounts.pending, color: 'var(--my-border-strong-1)' },
+  ] as const
+
   const attention = tasks
     .filter((task) => {
       const cat = statusOf(snapshot, task.statusId)?.category
@@ -124,6 +151,71 @@ export function OverviewPage(): JSX.Element | null {
             <span className="truncate text-my-xs text-my-tertiary">{card.detail}</span>
           </button>
         ))}
+      </section>
+
+      <section className="my-card flex min-w-0 flex-col gap-2.5 p-4" aria-label="任务推进分布">
+        <header className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="my-item-title text-my-sm font-medium text-my-primary">任务推进分布</h2>
+          {activeTaskTotal > 0 ? (
+            <span className="text-my-xs tabular-nums text-my-secondary">
+              已完成 <strong className="font-medium text-my-primary">{categoryCounts.done}</strong> / {activeTaskTotal} 项 · {completionRate}%
+              {categoryCounts.cancelled > 0 && (
+                <span className="text-my-tertiary">（另已取消 {categoryCounts.cancelled}）</span>
+              )}
+            </span>
+          ) : (
+            <span className="text-my-xs text-my-tertiary">暂无推进中的任务</span>
+          )}
+        </header>
+        {activeTaskTotal > 0 ? (
+          <>
+            <div
+              className="flex h-2 w-full gap-px overflow-hidden rounded-full bg-my-layer-1"
+              role="img"
+              aria-label={distributionSegments
+                .filter((seg) => seg.count > 0)
+                .map((seg) => `${seg.label} ${seg.count} 项`)
+                .join('，')}
+            >
+              {distributionSegments
+                .filter((seg) => seg.count > 0)
+                .map((seg) => {
+                  const pct = (seg.count / activeTaskTotal) * 100
+                  return (
+                    <div
+                      key={seg.key}
+                      title={`${seg.label}：${seg.count} 项（${Math.round(pct)}%）`}
+                      style={{ width: `${pct}%`, minWidth: '4px', backgroundColor: seg.color }}
+                    />
+                  )
+                })}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              {distributionSegments.map((seg) => {
+                const pct = Math.round((seg.count / activeTaskTotal) * 100)
+                return (
+                  <button
+                    key={seg.key}
+                    type="button"
+                    onClick={() => setModule('tasks')}
+                    className={`inline-flex items-center gap-1.5 rounded-my-base px-1 py-0.5 text-my-xs tabular-nums transition-colors hover:bg-my-layer-1 ${seg.count > 0 ? 'text-my-secondary hover:text-my-primary' : 'text-my-tertiary'}`}
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: seg.color, opacity: seg.count > 0 ? 1 : 0.35 }}
+                      aria-hidden="true"
+                    />
+                    <span>{seg.label}</span>
+                    <span className={seg.count > 0 ? 'font-medium text-my-primary' : 'text-my-tertiary'}>{seg.count}</span>
+                    {seg.count > 0 && <span className="text-my-tertiary">({pct}%)</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        ) : (
+          <p className="text-my-xs text-my-tertiary">当前空间暂无可统计任务，创建任务后将自动呈现状态占比。</p>
+        )}
       </section>
 
       <div className="grid min-h-0 gap-4 lg:grid-cols-3">
