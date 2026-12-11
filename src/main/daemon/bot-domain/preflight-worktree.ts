@@ -481,7 +481,7 @@ export class PreflightWorktreeCoordinator {
       throw new DaemonError('E_DENIED', '安全红线拦截：预做流程严禁执行 git push、强推、hard reset 或改写正式工单。')
     }
     if (profile.paused100At || profile.spentWeightedTokens >= profile.monthlyWeightedTokensLimit) {
-      throw new DaemonError('E_BUSY', '本月小助手自动用量已达上限，无法发起新的隔离预做。')
+      throw new DaemonError('E_BUSY', '本月 CruxBot 自动用量已达上限，无法发起新的隔离预做。')
     }
 
     const identity = resolveWorkcopy(input.repoRoot)

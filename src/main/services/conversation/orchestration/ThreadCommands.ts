@@ -534,6 +534,7 @@ export class ThreadCommands {
           .run(requestedAt, requestedAt, threadId)
         this.insertEffect(input, steer ? 'provider-turn.steer' : 'provider-turn.start', {
           runId, configurationFingerprint: selection.configurationFingerprint, ...steer,
+          ...(input.type === 'message.dispatch' && input.hiddenContext?.trim() ? { hiddenContext: input.hiddenContext } : {}),
           ...(portableHistory?.length && { portableHistory }),
           ...(input.type === 'thread.handoff' && { handoff: true }),
           ...(completion && { delegatedCompletion: completion.intent }),

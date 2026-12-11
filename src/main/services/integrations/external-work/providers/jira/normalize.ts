@@ -317,6 +317,10 @@ export function normalizeJiraWorkItem(
   const labels = Array.isArray(fields.labels)
     ? fields.labels.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0).slice(0, 100)
     : []
+  const components = rowsOf(Array.isArray(fields.components) ? fields.components : [])
+    .map((comp) => textOf(comp.name).trim())
+    .filter(Boolean)
+    .slice(0, 50)
   const sprintName = extractSprintName(fields)
   const fieldNames = ctx.fieldNames ?? new Map<string, string>()
   const epicKey = extractEpicKey(fields, fieldNames)
@@ -393,6 +397,7 @@ export function normalizeJiraWorkItem(
     signals,
     providerMeta: {
       epicKey,
+      components,
       linksCount: links.length,
       subtasksCount: subtasks.length
     }
@@ -406,6 +411,7 @@ export function normalizeJiraWorkItem(
     externalDocs,
     providerDetail: {
       epicKey,
+      components,
       parent,
       subtasks,
       links,

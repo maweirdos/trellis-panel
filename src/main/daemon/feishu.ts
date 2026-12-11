@@ -942,7 +942,7 @@ export function installFeishu(options: FeishuOptions) {
         return { sent: false, reason: 'no_verified_owner_channel' }
       }
 
-      const text = `【Crux 小助手】${input.title}\n${input.body}`.trim().slice(0, 2000)
+      const text = `【CruxBot】${input.title}\n${input.body}`.trim().slice(0, 2000)
       try {
         await vendor.sendDirectText(
           credentials(targetRow),

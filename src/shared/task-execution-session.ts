@@ -1,0 +1,786 @@
+import { z } from 'zod'
+import { formatBotErrorForUser } from './bot-error-copy'
+
+/**
+ * 任务执行器定义：必须指向已定义的岗位 Agent 或协作小队 Crew（严禁使用无归属的幽灵执行器）。
+ */
+export const taskExecutionExecutorSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('defined_agent'),
+    agentId: z.string().min(1),
+    agentName: z.string().min(1),
+    avatarId: z.string().min(1).optional(),
+  }),
+  z.object({
+    kind: z.literal('crew'),
+    crewId: z.string().min(1),
+    crewName: z.string().min(1),
+    captainAgentId: z.string().min(1).optional(),
+    memberAgentIds: z.array(z.string().min(1)).optional(),
+  }),
+])
+
+export type TaskExecutionExecutor = z.infer<typeof taskExecutionExecutorSchema>
+
+export const taskExecutionIntentSchema = z.enum(['plan', 'implement', 'review'])
+export type TaskExecutionIntent = z.infer<typeof taskExecutionIntentSchema>
+
+export const taskExecutionIsolationSchema = z.enum(['worktree', 'direct', 'readonly'])
+export type TaskExecutionIsolation = z.infer<typeof taskExecutionIsolationSchema>
+
+export const taskExecutionRuntimeModeSchema = z.enum([
+  'approval-required',
+  'auto-accept-edits',
+  'auto',
+  'full-access',
+])
+export type TaskExecutionRuntimeMode = z.infer<typeof taskExecutionRuntimeModeSchema>
+
+export const taskExecutionStatusSchema = z.enum([
+  'queued',
+  'preparing',
+  'running',
+  'awaiting_approval',
+  'awaiting_review',
+  'completed',
+  'failed',
+  'stopped',
+])
+export type TaskExecutionStatus = z.infer<typeof taskExecutionStatusSchema>
+
+export const taskExecutionPinnedMaterialRefSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  version: z.string().min(1),
+})
+
+export const taskExecutionPinnedMaterialInputSchema = taskExecutionPinnedMaterialRefSchema.extend({
+  excerpt: z.string().optional(),
+})
+
+export const taskExecutionReviewContextSchema = z.object({
+  parentSessionId: z.string().min(1),
+  parentExecutorName: z.string().min(1),
+  files: z.array(
+    z.object({
+      path: z.string().min(1),
+      status: z.enum(['added', 'modified', 'deleted', 'renamed']),
+      additions: z.number().int().nonnegative(),
+      deletions: z.number().int().nonnegative(),
+    }),
+  ),
+  checks: z.array(
+    z.object({
+      command: z.string().min(1),
+      passed: z.boolean(),
+      exitCode: z.number().int().nullable(),
+    }),
+  ),
+})
+export type TaskExecutionReviewContext = z.infer<typeof taskExecutionReviewContextSchema>
+
+export const taskExecutionExternalRefSchema = z.object({
+  providerId: z.string().min(1),
+  connectionId: z.string().min(1),
+  connectionRevision: z.number().int().positive(),
+  instanceId: z.string().min(1),
+  remoteId: z.string().min(1),
+  displayKey: z.string().min(1),
+  url: z.string().optional(),
+  itemKind: z.string().optional(),
+  projectKey: z.string().optional(),
+  projectName: z.string().optional(),
+})
+export type TaskExecutionExternalRef = z.infer<typeof taskExecutionExternalRefSchema>
+
+/** 判断两个外部工作项引用是否指向同一远端工单（厂商无关）。 */
+export function sameTaskExternalRef(
+  a?: { readonly providerId?: string; readonly instanceId?: string; readonly remoteId?: string; readonly displayKey?: string } | null,
+  b?: { readonly providerId?: string; readonly instanceId?: string; readonly remoteId?: string; readonly displayKey?: string } | null,
+): boolean {
+  if (!a || !b) return false
+  if (a.providerId !== b.providerId) return false
+  if (a.instanceId && b.instanceId && a.instanceId !== b.instanceId) return false
+  if (a.remoteId && b.remoteId) return a.remoteId === b.remoteId
+  return Boolean(a.displayKey && b.displayKey && a.displayKey === b.displayKey)
+}
+
+export const taskExecutionContextSnapshotSchema = z.object({
+  deliveryChannel: z.enum(['developer_instructions', 'user_prompt_fallback']),
+  executorLabel: z.string().min(1),
+  userPrompt: z.string(),
+  standingInstructions: z.string(),
+  evidenceBlock: z.string(),
+  estimatedChars: z.number().int().nonnegative(),
+  estimatedTokens: z.number().int().nonnegative(),
+  stats: z.object({
+    descriptionChars: z.number().int().nonnegative(),
+    criteriaCount: z.number().int().nonnegative(),
+    notesCount: z.number().int().nonnegative(),
+    ruleCount: z.number().int().nonnegative(),
+    materialCount: z.number().int().nonnegative(),
+    childRepoCount: z.number().int().nonnegative(),
+    hasReviewContext: z.boolean(),
+  }),
+  /** WireNoteMemory：已确认送达模型的契约指纹集合，防多轮重复下发破坏提示词缓存。 */
+  deliveredDeltaDigests: z.array(z.string().min(1)).optional(),
+  lastDeltaAt: z.string().min(1).optional(),
+})
+export type TaskExecutionContextSnapshot = z.infer<typeof taskExecutionContextSnapshotSchema>
+
+export const taskExecutionBriefSchema = z.object({
+  taskId: z.string().min(1),
+  spaceId: z.string().min(1),
+  taskTitle: z.string().min(1),
+  acceptanceCriteria: z.array(z.string()),
+  confirmedNotes: z.array(z.string()),
+  pinnedMaterials: z.array(taskExecutionPinnedMaterialRefSchema),
+  matchedRuleTitles: z.array(z.string()),
+  intent: taskExecutionIntentSchema,
+  userNote: z.string().optional(),
+  reviewContext: taskExecutionReviewContextSchema.optional(),
+  contextDigest: z.string().min(1),
+  contextSnapshot: taskExecutionContextSnapshotSchema.optional(),
+})
+export type TaskExecutionBrief = z.infer<typeof taskExecutionBriefSchema>
+
+export const taskExecutionStepSchema = z.object({
+  id: z.string().min(1),
+  kind: z.enum(['thinking', 'tool', 'command', 'file', 'status']),
+  title: z.string(),
+  detail: z.string().optional(),
+  command: z.string().optional(),
+  exitCode: z.number().int().optional(),
+  output: z.string().optional(),
+  filePaths: z.array(z.string().min(1)).optional(),
+  status: z.enum(['running', 'done', 'error']),
+  startedAt: z.string().min(1),
+  finishedAt: z.string().min(1).optional(),
+})
+export type TaskExecutionStep = z.infer<typeof taskExecutionStepSchema>
+
+export const taskExecutionApprovalChangeSchema = z.object({
+  path: z.string().min(1),
+  patch: z.string().optional(),
+  oldText: z.string().optional(),
+  newText: z.string().optional(),
+})
+
+export const taskExecutionApprovalOptionSchema = z.object({
+  optionId: z.string().min(1),
+  name: z.string().min(1),
+  kind: z.string().optional(),
+})
+
+export const taskExecutionApprovalSchema = z.object({
+  requestId: z.string().min(1),
+  tool: z.string().min(1),
+  command: z.string().optional(),
+  cwd: z.string().optional(),
+  changes: z.array(taskExecutionApprovalChangeSchema).optional(),
+  options: z.array(taskExecutionApprovalOptionSchema),
+  createdAt: z.string().min(1),
+  resolvedOptionId: z.string().min(1).optional(),
+  resolvedOptionName: z.string().min(1).optional(),
+  resolvedAt: z.string().min(1).optional(),
+})
+export type TaskExecutionApproval = z.infer<typeof taskExecutionApprovalSchema>
+
+export const taskExecutionMessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(['user', 'assistant', 'system']),
+  text: z.string(),
+  createdAt: z.string().min(1),
+  turnIndex: z.number().int().nonnegative(),
+})
+export type TaskExecutionMessage = z.infer<typeof taskExecutionMessageSchema>
+
+export const taskExecutionDiffFileSchema = z.object({
+  path: z.string().min(1),
+  status: z.enum(['added', 'modified', 'deleted', 'renamed']),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative(),
+  patch: z.string().optional(),
+})
+export type TaskExecutionDiffFile = z.infer<typeof taskExecutionDiffFileSchema>
+
+export const taskExecutionCheckResultSchema = z.object({
+  command: z.string().min(1),
+  exitCode: z.number().int().nullable(),
+  output: z.string(),
+  passed: z.boolean(),
+  ranAt: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+})
+export type TaskExecutionCheckResult = z.infer<typeof taskExecutionCheckResultSchema>
+
+export const taskExecutionArtifactSchema = z.object({
+  path: z.string().min(1),
+  label: z.string().min(1),
+  kind: z.enum(['doc', 'image', 'code', 'other']),
+  verifiedExists: z.boolean(),
+  bytes: z.number().int().nonnegative().optional(),
+})
+export type TaskExecutionArtifact = z.infer<typeof taskExecutionArtifactSchema>
+
+export const taskExecutionDeliverySchema = z.object({
+  baseSha: z.string().min(1).optional(),
+  lastTurnCheckpointSha: z.string().min(1).optional(),
+  childTurnCheckpointShas: z.record(z.string().min(1), z.string().min(1)).optional(),
+  files: z.array(taskExecutionDiffFileSchema),
+  checks: z.array(taskExecutionCheckResultSchema),
+  artifacts: z.array(taskExecutionArtifactSchema),
+  adoptedAt: z.string().min(1).optional(),
+  adoptTargetBranch: z.string().min(1).optional(),
+  syncedToTaskAt: z.string().min(1).optional(),
+  reviewSessionId: z.string().min(1).optional(),
+})
+export type TaskExecutionDelivery = z.infer<typeof taskExecutionDeliverySchema>
+
+export const taskExecutionBotDelegationSchema = z.object({
+  botId: z.string().min(1),
+  botName: z.string().min(1),
+  adoptedAt: z.string().min(1),
+  state: z.enum(['driving', 'paused_needs_you', 'released']),
+  routeId: z.string().min(1).optional(),
+})
+export type TaskExecutionBotDelegation = z.infer<typeof taskExecutionBotDelegationSchema>
+
+export const taskExecutionChildRepoKindSchema = z.enum([
+  'submodule',
+  'nested_git',
+  'linked_git',
+])
+export type TaskExecutionChildRepoKind = z.infer<typeof taskExecutionChildRepoKindSchema>
+
+export const taskExecutionChildWorktreeSchema = z.object({
+  relPath: z.string().min(1),
+  repoRoot: z.string().min(1),
+  worktreePath: z.string().min(1),
+  worktreeBranch: z.string().min(1),
+  baseSha: z.string().min(1),
+  baseBranch: z.string().min(1).optional(),
+  kind: taskExecutionChildRepoKindSchema,
+  dirtyAtStart: z.boolean().optional(),
+})
+export type TaskExecutionChildWorktree = z.infer<typeof taskExecutionChildWorktreeSchema>
+
+export const taskExecutionWorkspaceSchema = z.object({
+  repoRoot: z.string().min(1),
+  repoName: z.string().min(1),
+  baseBranch: z.string().min(1).optional(),
+  isolation: taskExecutionIsolationSchema,
+  worktreePath: z.string().min(1).optional(),
+  worktreeBranch: z.string().min(1).optional(),
+  baseDriftCommits: z.array(z.string()).optional(),
+  dirtyAtStart: z.boolean().optional(),
+  childWorktrees: z.array(taskExecutionChildWorktreeSchema).optional(),
+  materializedIncludes: z.array(z.string()).optional(),
+})
+export type TaskExecutionWorkspace = z.infer<typeof taskExecutionWorkspaceSchema>
+
+export const taskExecutionModelOptionSelectionSchema = z.object({
+  id: z.string().min(1),
+  value: z.union([z.string().min(1), z.boolean()]),
+})
+export type TaskExecutionModelOptionSelection = z.infer<typeof taskExecutionModelOptionSelectionSchema>
+
+export const taskExecutionEngineOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  category: z.string().min(1).optional(),
+  modelId: z.string().min(1).optional(),
+  turnSelectable: z.boolean().optional(),
+  current: z.string().optional(),
+  choices: z.array(
+    z.object({
+      value: z.string().min(1),
+      label: z.string().min(1),
+    }),
+  ),
+})
+export type TaskExecutionEngineOption = z.infer<typeof taskExecutionEngineOptionSchema>
+
+export const taskExecutionEngineSchema = z.object({
+  driverKind: z.enum(['claude', 'codex', 'pi']),
+  instanceId: z.string().min(1),
+  model: z.string().min(1),
+  modelOptions: z.array(taskExecutionModelOptionSelectionSchema).optional(),
+  supportsManagedSandbox: z.boolean(),
+  runtimeMode: taskExecutionRuntimeModeSchema.optional(),
+})
+export type TaskExecutionEngine = z.infer<typeof taskExecutionEngineSchema>
+
+export const taskExecutionEngineModelSchema = z.object({
+  id: z.string().min(1),
+  displayName: z.string().min(1),
+  isDefault: z.boolean(),
+})
+
+export const taskExecutionEngineChoiceSchema = z.object({
+  instanceId: z.string().min(1),
+  driverKind: z.enum(['claude', 'codex', 'pi']),
+  displayName: z.string().min(1),
+  supportsManagedSandbox: z.boolean(),
+  provisional: z.boolean().optional(),
+  models: z.array(taskExecutionEngineModelSchema),
+  options: z.array(taskExecutionEngineOptionSchema).optional(),
+  selectedModel: z.string().min(1).optional(),
+  unavailableReason: z.string().optional(),
+})
+export type TaskExecutionEngineChoice = z.infer<typeof taskExecutionEngineChoiceSchema>
+
+export const taskExecutionSessionSchema = z.object({
+  id: z.string().min(1),
+  workspaceKey: z.string().min(1),
+  spaceId: z.string().min(1),
+  taskId: z.string().min(1),
+  taskCreatedAt: z.string().min(1).optional(),
+  executor: taskExecutionExecutorSchema,
+  intent: taskExecutionIntentSchema,
+  status: taskExecutionStatusSchema,
+  engine: taskExecutionEngineSchema,
+  workspace: taskExecutionWorkspaceSchema,
+  brief: taskExecutionBriefSchema,
+  externalRef: taskExecutionExternalRefSchema.optional(),
+  threadId: z.string().min(1).optional(),
+  activeRunId: z.string().min(1).optional(),
+  messages: z.array(taskExecutionMessageSchema),
+  steps: z.array(taskExecutionStepSchema),
+  approvals: z.array(taskExecutionApprovalSchema),
+  delivery: taskExecutionDeliverySchema.optional(),
+  botDelegation: taskExecutionBotDelegationSchema.optional(),
+  delegatedByBot: z
+    .object({
+      botId: z.string().min(1),
+      botName: z.string().min(1),
+    })
+    .optional(),
+  parentSessionId: z.string().min(1).optional(),
+  queueReason: z.string().optional(),
+  maxConcurrency: z.number().int().min(1).max(8).optional(),
+  error: z.string().optional(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+  finishedAt: z.string().min(1).optional(),
+})
+export type TaskExecutionSession = z.infer<typeof taskExecutionSessionSchema>
+
+export const taskExecutionChildRepoSchema = z.object({
+  relPath: z.string().min(1),
+  repoRoot: z.string().min(1),
+  repoName: z.string().min(1),
+  kind: taskExecutionChildRepoKindSchema,
+  currentBranch: z.string().min(1).optional(),
+  dirty: z.boolean(),
+  changedCount: z.number().int().nonnegative().optional(),
+  safeForWorktree: z.boolean(),
+})
+export type TaskExecutionChildRepo = z.infer<typeof taskExecutionChildRepoSchema>
+
+export const taskExecutionRepoInspectionSchema = z.object({
+  repoRoot: z.string().min(1),
+  repoName: z.string().min(1),
+  isGit: z.boolean(),
+  currentBranch: z.string().min(1).optional(),
+  branches: z.array(z.string()),
+  dirty: z.boolean(),
+  changedCount: z.number().int().nonnegative().optional(),
+  safeForWorktree: z.boolean(),
+  childRepos: z.array(taskExecutionChildRepoSchema).optional(),
+  warning: z.string().optional(),
+})
+export type TaskExecutionRepoInspection = z.infer<typeof taskExecutionRepoInspectionSchema>
+
+export const taskExecutionLaunchRequestSchema = z.object({
+  workspaceKey: z.string().min(1),
+  spaceId: z.string().min(1),
+  spaceName: z.string().min(1).optional(),
+  taskId: z.string().min(1),
+  taskCreatedAt: z.string().min(1).optional(),
+  taskTitle: z.string().min(1),
+  taskDescription: z.string().optional(),
+  acceptanceCriteria: z.array(z.string()).optional(),
+  confirmedNotes: z.array(z.string()).optional(),
+  pinnedMaterials: z.array(taskExecutionPinnedMaterialInputSchema).optional(),
+  matchedRuleTitles: z.array(z.string()).optional(),
+  executor: taskExecutionExecutorSchema,
+  executorInstructions: z.string().optional(),
+  executorSkills: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        content: z.string(),
+      }),
+    )
+    .optional(),
+  intent: taskExecutionIntentSchema,
+  isolation: taskExecutionIsolationSchema,
+  repoRoot: z.string().min(1).optional(),
+  baseBranch: z.string().min(1).optional(),
+  preferredRuntimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(),
+  instanceId: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  modelOptions: z.array(taskExecutionModelOptionSelectionSchema).optional(),
+  runtimeMode: taskExecutionRuntimeModeSchema.optional(),
+  maxConcurrency: z.number().int().min(1).max(8).optional(),
+  userNote: z.string().optional(),
+  reviewContext: taskExecutionReviewContextSchema.optional(),
+  externalRef: taskExecutionExternalRefSchema.optional(),
+  delegatedByBot: z
+    .object({
+      botId: z.string().min(1),
+      botName: z.string().min(1),
+    })
+    .optional(),
+})
+export type TaskExecutionLaunchRequest = z.infer<typeof taskExecutionLaunchRequestSchema>
+
+export const taskExecutionEventSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('session_updated'),
+    session: taskExecutionSessionSchema,
+  }),
+  z.object({
+    type: z.literal('session_removed'),
+    sessionId: z.string().min(1),
+  }),
+])
+export type TaskExecutionEvent = z.infer<typeof taskExecutionEventSchema>
+
+export type TaskExecutionResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; code?: string; error: string }
+
+export const taskExecutionListFilterSchema = z.object({
+  workspaceKey: z.string().min(1).optional(),
+  spaceId: z.string().min(1).optional(),
+  taskId: z.string().min(1).optional(),
+})
+export type TaskExecutionListFilter = z.infer<typeof taskExecutionListFilterSchema>
+
+export const taskExecutionSessionIdSchema = z.string().min(1)
+
+export const taskExecutionDeletePreflightInputSchema = z
+  .object({
+    sessionId: z.string().min(1).optional(),
+    threadId: z.string().min(1).optional(),
+  })
+  .refine((value) => Boolean(value.sessionId || value.threadId), {
+    message: '必须提供 sessionId 或 threadId',
+  })
+export type TaskExecutionDeletePreflightInput = z.infer<
+  typeof taskExecutionDeletePreflightInputSchema
+>
+
+export interface TaskExecutionDeletePreflight {
+  readonly hasTaskSession: boolean
+  readonly sessionId?: string
+  readonly isRunning: boolean
+  readonly hasWorktree: boolean
+  readonly worktreeDirty: boolean
+  readonly dirtyFileCount: number
+  readonly dirtyRepos: string[]
+  readonly sampleFiles: string[]
+  readonly adopted: boolean
+}
+
+export const taskExecutionRemoveInputSchema = z.union([
+  z.string().min(1),
+  z.object({
+    sessionId: z.string().min(1),
+    force: z.boolean().optional(),
+  }),
+])
+export type TaskExecutionRemoveInput = z.infer<typeof taskExecutionRemoveInputSchema>
+
+export const taskExecutionInspectRepoInputSchema = z.string().min(1).optional()
+
+export const taskExecutionListEnginesInputSchema = z.string().min(1).optional()
+
+export const taskExecutionSteerInputSchema = z.object({
+  sessionId: z.string().min(1),
+  text: z.string().trim().min(1),
+  acceptanceCriteria: z.array(z.string()).optional(),
+  confirmedNotes: z.array(z.string()).optional(),
+})
+export type TaskExecutionSteerInput = z.infer<typeof taskExecutionSteerInputSchema>
+
+export const taskExecutionRespondApprovalInputSchema = z.object({
+  sessionId: z.string().min(1),
+  requestId: z.string().min(1),
+  optionId: z.string().min(1),
+})
+export type TaskExecutionRespondApprovalInput = z.infer<
+  typeof taskExecutionRespondApprovalInputSchema
+>
+
+export const taskExecutionHandToBotInputSchema = z.object({
+  sessionId: z.string().min(1),
+  botId: z.string().min(1).optional(),
+  botName: z.string().min(1).optional(),
+  objective: z.string().optional(),
+})
+export type TaskExecutionHandToBotInput = z.infer<typeof taskExecutionHandToBotInputSchema>
+
+export const taskExecutionRunChecksInputSchema = z.object({
+  sessionId: z.string().min(1),
+  commands: z.array(z.string().min(1)).optional(),
+})
+export type TaskExecutionRunChecksInput = z.infer<typeof taskExecutionRunChecksInputSchema>
+
+export const taskExecutionSyncOutputsInputSchema = z.object({
+  sessionId: z.string().min(1),
+  commentBody: z.string().optional(),
+  artifactPaths: z.array(z.string().min(1)).optional(),
+})
+export type TaskExecutionSyncOutputsInput = z.infer<typeof taskExecutionSyncOutputsInputSchema>
+
+export interface TaskExecutionApi {
+  list(filter?: TaskExecutionListFilter): Promise<TaskExecutionResult<TaskExecutionSession[]>>
+  get(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  inspectRepo(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionRepoInspection>>
+  listEngines(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>>
+  pickRepo(): Promise<TaskExecutionResult<TaskExecutionRepoInspection | null>>
+  launch(req: TaskExecutionLaunchRequest): Promise<TaskExecutionResult<TaskExecutionSession>>
+  steer(input: TaskExecutionSteerInput): Promise<TaskExecutionResult<TaskExecutionSession>>
+  respondApproval(
+    input: TaskExecutionRespondApprovalInput,
+  ): Promise<TaskExecutionResult<TaskExecutionSession>>
+  stop(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  handToBot(input: TaskExecutionHandToBotInput): Promise<TaskExecutionResult<TaskExecutionSession>>
+  reclaimFromBot(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  runChecks(input: TaskExecutionRunChecksInput): Promise<TaskExecutionResult<TaskExecutionSession>>
+  revertTurn(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  adoptChanges(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  syncOutputs(
+    input: TaskExecutionSyncOutputsInput,
+  ): Promise<TaskExecutionResult<TaskExecutionSession>>
+  startReview(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  preflightRemove(
+    input: TaskExecutionDeletePreflightInput,
+  ): Promise<TaskExecutionResult<TaskExecutionDeletePreflight>>
+  remove(input: TaskExecutionRemoveInput): Promise<TaskExecutionResult<{ sessionId: string }>>
+  onEvent(listener: (event: TaskExecutionEvent) => void): () => void
+}
+
+export type TaskExecutionStatusTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger'
+
+export const TASK_EXECUTION_STATUS_META: Record<
+  TaskExecutionStatus,
+  { label: string; tone: TaskExecutionStatusTone }
+> = {
+  queued: { label: '排队中', tone: 'neutral' },
+  preparing: { label: '准备中', tone: 'info' },
+  running: { label: '执行中', tone: 'info' },
+  awaiting_approval: { label: '待审批', tone: 'warning' },
+  awaiting_review: { label: '待验收', tone: 'warning' },
+  completed: { label: '已完成', tone: 'success' },
+  failed: { label: '执行失败', tone: 'danger' },
+  stopped: { label: '已停止', tone: 'neutral' },
+}
+
+export const TASK_EXECUTION_INTENT_META: Record<
+  TaskExecutionIntent,
+  { label: string; shortLabel: string; description: string }
+> = {
+  plan: {
+    label: '只读规划',
+    shortLabel: '规划',
+    description: '只读勘察任务背景与代码库，输出分步实施方案',
+  },
+  implement: {
+    label: '隔离实现',
+    shortLabel: '实现',
+    description: '在隔离工作区编写并自检改动，交付差异与验证结果',
+  },
+  review: {
+    label: '独立审查',
+    shortLabel: '审查',
+    description: '只读核查代码差异、缺陷风险与验收条件覆盖度',
+  },
+}
+
+export type AgentPresenceState = 'idle' | 'working' | 'blocked' | 'error' | 'offline'
+
+export const AGENT_PRESENCE_META: Record<
+  AgentPresenceState,
+  { label: string; tone: TaskExecutionStatusTone }
+> = {
+  idle: { label: '空闲', tone: 'neutral' },
+  working: { label: '执行中', tone: 'info' },
+  blocked: { label: '待审批', tone: 'warning' },
+  error: { label: '异常', tone: 'danger' },
+  offline: { label: '离线', tone: 'neutral' },
+}
+
+export function formatUserFacingError(
+  error: unknown,
+  fallback = '任务执行请求失败，请稍后重试。',
+): string {
+  let raw = ''
+  let code: string | undefined
+
+  if (typeof error === 'string') {
+    raw = error.trim()
+  } else if (error instanceof Error) {
+    raw = error.message.trim()
+    if ('code' in error && typeof (error as { code?: unknown }).code === 'string') {
+      code = (error as { code: string }).code
+    }
+  } else if (error && typeof error === 'object') {
+    const rec = error as Record<string, unknown>
+    if (typeof rec.code === 'string') code = rec.code
+    if (typeof rec.error === 'string') raw = rec.error.trim()
+    else if (typeof rec.message === 'string') raw = rec.message.trim()
+  }
+
+  raw = raw.replace(/^(?:DaemonError|Error):\s*/i, '').trim()
+
+  if (
+    code === 'E_VERSION' ||
+    /outdated or unverified|--trellis-role|build freshness/i.test(raw)
+  ) {
+    return '后台守护进程有新版本待切换（当前仍有执行中的任务，暂不可静默重启）。请先停止或等待当前任务完成后重启应用或守护进程，再使用 CruxBot 托管。'
+  }
+
+  if (/\b404\b|model_not_found|unknown model|invalid model|model .*not found|unsupported model/i.test(raw)) {
+    return '所选模型当前不可用或已失效，请在执行配置中重新选择可用模型后再试。'
+  }
+
+  if (code === 'E_NOT_FOUND') {
+    return '未找到对应的后台执行线程或资源，可能已被清理或已过期。'
+  }
+
+  if (code === 'E_DENIED') {
+    return '当前操作未获工作区授权，请核对目标仓库目录状态后重试。'
+  }
+
+  if (code === 'E_BUSY' || /active session|executing|正在运行|执行中的会话/i.test(raw)) {
+    return formatBotErrorForUser({ code: 'E_BUSY', message: raw }).message
+  }
+
+  if (
+    code === 'E_UNAVAILABLE' ||
+    /unavailable|offline|not running|exited before|disconnected|ECONNREFUSED|EPIPE/i.test(raw)
+  ) {
+    return '后台执行服务暂时离线或连接已断开，请稍后重试。'
+  }
+
+  if (code === 'E_CONFLICT' || /ownership changed|owner changed|conflict|已变更/i.test(raw)) {
+    return '后台状态刚刚发生变化，请刷新同步最新状态后再试。'
+  }
+
+  if (
+    code === 'EBUSY' ||
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    code === 'ENOTEMPTY' ||
+    /\b(?:EBUSY|EPERM|EACCES|ENOTEMPTY)\b|resource busy or locked/i.test(raw)
+  ) {
+    return '目标工作树目录正被系统或其他程序短暂占用，请稍后重试或确认强制清理。'
+  }
+
+  if (code === 'ENOENT' || /\bENOENT\b/i.test(raw)) {
+    return '目标文件或工作区目录已不存在。'
+  }
+
+  const hasRawTechnicalLeak =
+    /(?:--trellis-[a-z-]+|E_[A-Z_]+|\bDaemonError\b|\bZodError\b|at\s+[A-Za-z0-9_$.]+\s*\()/i.test(
+      raw,
+    )
+  const hasCjk = /[\u4e00-\u9fff]/.test(raw)
+
+  if (raw && hasCjk && !hasRawTechnicalLeak) {
+    return raw
+  }
+
+  // 仅对守护进程/机器人域的 `E_*` 错误码走 CruxBot 文案翻译，绝不把文件/Git 错误误报成 CruxBot 断连
+  if (raw && code?.startsWith('E_')) {
+    const botTranslated = formatBotErrorForUser({ code, message: raw }).message
+    if (botTranslated && !/--trellis-/i.test(botTranslated)) {
+      return botTranslated
+    }
+  }
+
+  return fallback
+}
+
+export const formatUserFacingExecutionError = formatUserFacingError
+
+export function isActiveTaskExecutionStatus(status: TaskExecutionStatus): boolean {
+  return (
+    status === 'queued' ||
+    status === 'preparing' ||
+    status === 'running' ||
+    status === 'awaiting_approval'
+  )
+}
+
+function matchesExecutor(
+  executor: TaskExecutionExecutor,
+  executorId: string,
+  executorKind: 'agent' | 'crew',
+): boolean {
+  if (executorKind === 'crew') {
+    return executor.kind === 'crew' && executor.crewId === executorId
+  }
+  if (executor.kind === 'defined_agent') {
+    return executor.agentId === executorId
+  }
+  if (executor.kind === 'crew') {
+    return (
+      executor.captainAgentId === executorId ||
+      (executor.memberAgentIds?.includes(executorId) ?? false)
+    )
+  }
+  return false
+}
+
+function compareSessionRecency(a: TaskExecutionSession, b: TaskExecutionSession): number {
+  const updatedDiff = b.updatedAt.localeCompare(a.updatedAt)
+  if (updatedDiff !== 0) {
+    return updatedDiff
+  }
+  return b.createdAt.localeCompare(a.createdAt)
+}
+
+export function computeAgentPresenceFromSessions(
+  sessions: readonly TaskExecutionSession[],
+  executorId: string,
+  executorKind: 'agent' | 'crew',
+  runtimeOnline?: boolean,
+): {
+  state: AgentPresenceState
+  activeSession?: TaskExecutionSession
+  recentSession?: TaskExecutionSession
+  activeCount: number
+} {
+  const matching = sessions
+    .filter((session) => matchesExecutor(session.executor, executorId, executorKind))
+    .slice()
+    .sort(compareSessionRecency)
+
+  const activeSessions = matching.filter((session) => isActiveTaskExecutionStatus(session.status))
+  const blockedSession = activeSessions.find((session) => session.status === 'awaiting_approval')
+  const activeSession = blockedSession ?? activeSessions[0]
+  const recentSession = matching[0]
+
+  let state: AgentPresenceState = 'idle'
+  if (blockedSession) {
+    state = 'blocked'
+  } else if (activeSessions.length > 0) {
+    state = 'working'
+  } else if (runtimeOnline === false) {
+    state = 'offline'
+  } else if (recentSession?.status === 'failed') {
+    state = 'error'
+  }
+
+  return {
+    state,
+    activeSession,
+    recentSession,
+    activeCount: activeSessions.length,
+  }
+}

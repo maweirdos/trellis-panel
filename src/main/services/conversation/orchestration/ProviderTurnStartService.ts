@@ -92,9 +92,10 @@ export class ProviderTurnStartService {
     readonly allowResumeFallback?: boolean
     readonly expectedBindingFingerprint?: string
     readonly runtimeMode?: RuntimeMode
+    readonly developerInstructions?: string
     readonly nativeFork?: NativeForkCandidate
   }): Promise<OpenedNativeThreadResult> {
-    const { threadId, instanceId, model, cwd, driver, artifactMcp, runtimeMode, expectedBindingFingerprint } = input
+    const { threadId, instanceId, model, cwd, driver, artifactMcp, runtimeMode, developerInstructions, expectedBindingFingerprint } = input
     if (
       input.nativeFork
       && driver.forkThread
@@ -141,6 +142,7 @@ export class ProviderTurnStartService {
       Boolean(input.allowResumeFallback),
       expectedBindingFingerprint,
       runtimeMode,
+      developerInstructions,
     )
   }
 
@@ -155,6 +157,7 @@ export class ProviderTurnStartService {
     allowResumeFallback = false,
     expectedBindingFingerprint?: string,
     runtimeMode?: RuntimeMode,
+    developerInstructions?: string,
   ): Promise<OpenedNativeThreadResult> {
     const loaded = this.ports.sessions.loadedThreads.get(threadId)
     const existing = fresh ? undefined : this.ports.projections.readNativeBindingOrRunFallback(threadId)
@@ -200,7 +203,7 @@ export class ProviderTurnStartService {
       )
       this.ports.sessions.loadedThreads.delete(threadId)
       const replacementId = await runBounded(
-        driver.startThread(model, cwd, artifactMcp, runtimeMode),
+        driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions),
         this.ports.deadlines.thread,
         '建立接力原生会话',
         this.ports.shutdownSignal,
@@ -230,12 +233,18 @@ export class ProviderTurnStartService {
     try {
       const nativeThreadId = decision.type === 'resume_existing' && driver.resumeThread
         ? await runBounded(
-          driver.resumeThread({ nativeThreadId: decision.nativeThreadId, cwd, model, ...(artifactMcp ? { artifactMcp } : {}) }),
+          driver.resumeThread({
+            nativeThreadId: decision.nativeThreadId,
+            cwd,
+            model,
+            ...(artifactMcp ? { artifactMcp } : {}),
+            ...(developerInstructions ? { developerInstructions } : {}),
+          }),
           this.ports.deadlines.thread,
           '恢复原生会话',
           this.ports.shutdownSignal,
         )
-        : await runBounded(driver.startThread(model, cwd, artifactMcp, runtimeMode), this.ports.deadlines.thread, '建立原生会话', this.ports.shutdownSignal)
+        : await runBounded(driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions), this.ports.deadlines.thread, '建立原生会话', this.ports.shutdownSignal)
       if (!nativeThreadId || (decision.type === 'resume_existing' && nativeThreadId !== decision.nativeThreadId)) {
         this.ports.sessions.uncertainDrivers.add(driver)
         throw new DaemonError('E_CONFLICT', '引擎没有确认原生会话身份。')

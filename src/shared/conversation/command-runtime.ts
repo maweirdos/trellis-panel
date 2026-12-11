@@ -31,6 +31,7 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({
     ...base, ...conversationAttachmentReferenceFields, type: z.literal('message.dispatch'), messageId: id, text, model, instanceId,
     workTaskSourceText: workTaskSourceTextSchema.optional(),
+    hiddenContext: z.string().max(60000).optional(),
     deliveryIntent: z.enum(['auto', 'steer']).optional(), options: conversationModelOptionsSchema.optional(),
     references: conversationHistoryReferencesSchema.optional(),
     manualContinuationOfRunId: id.optional(),
@@ -39,7 +40,7 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('thread.rename'), title: z.string().trim().min(1).max(500) }).strict(),
   z.object({ ...base, type: z.literal('thread.pin'), pinned: z.boolean() }).strict(),
   z.object({ ...base, type: z.literal('thread.archive'), archived: z.boolean() }).strict(),
-  z.object({ ...base, type: z.literal('thread.delete'), onlyIfUnused: z.literal(true).optional() }).strict(),
+  z.object({ ...base, type: z.literal('thread.delete'), onlyIfUnused: z.literal(true).optional(), force: z.literal(true).optional() }).strict(),
   z.object({
     ...base, type: z.literal('thread.fork'), targetThreadId: id, sourcePoint: conversationForkSourceSchema,
     sideChat: z.boolean().optional(), readOnly: z.literal(true).optional(), title: z.string().trim().min(1).max(500).optional(),

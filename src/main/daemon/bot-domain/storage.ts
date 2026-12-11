@@ -528,7 +528,14 @@ export class BotStorage {
   ensureDefaultPersonalAssistant(nowIso = new Date().toISOString()): BotProfile {
     return this.transaction(() => {
       const existing = this.database.prepare("SELECT * FROM bot_profiles WHERE kind = 'personal_assistant' ORDER BY created_at ASC LIMIT 1").get() as ProfileRow | undefined
-      if (existing) return mapProfile(existing)
+      if (existing) {
+        if (existing.name === '小助手') {
+          this.database.prepare('UPDATE bot_profiles SET name = ?, updated_at = ? WHERE bot_id = ?').run('CruxBot', nowIso, existing.bot_id)
+          const updated = this.database.prepare('SELECT * FROM bot_profiles WHERE bot_id = ?').get(existing.bot_id) as ProfileRow
+          return mapProfile(updated)
+        }
+        return mapProfile(existing)
+      }
       const dir = ensureSafeDirectory(this.botsBaseDir, DEFAULT_ASSISTANT_ID)
       const capabilities: BotCapability[] = [
         'read_workspace',
@@ -544,7 +551,7 @@ export class BotStorage {
       this.database.prepare(`INSERT INTO bot_profiles (
         bot_id, kind, template_id, template_version, name, space_id, workspace_root, directory_path,
         engine_binding_json, capability_ceiling_json, current_period_ym, created_at, updated_at
-      ) VALUES (?, 'personal_assistant', 'personal-assistant-v1', 1, '小助手', NULL, NULL, ?, ?, ?, ?, ?, ?)`)
+      ) VALUES (?, 'personal_assistant', 'personal-assistant-v1', 1, 'CruxBot', NULL, NULL, ?, ?, ?, ?, ?, ?)`)
         .run(DEFAULT_ASSISTANT_ID, dir, JSON.stringify(engineBinding), JSON.stringify(capabilities), currentYm(nowIso), nowIso, nowIso)
       const inserted = this.database.prepare('SELECT * FROM bot_profiles WHERE bot_id = ?').get(DEFAULT_ASSISTANT_ID) as ProfileRow
       return mapProfile(inserted)
@@ -1134,7 +1141,7 @@ export class BotStorage {
       const threadRow = this.database.prepare(`SELECT payload_json FROM conversation_v2_projection_threads
         WHERE thread_id = ? AND deleted_at IS NULL`).get(input.threadId) as { payload_json: string } | undefined
       if (!threadRow) {
-        throw new DaemonError('E_CONFLICT', '目标对话不存在或已删除，不能交给小助手。')
+        throw new DaemonError('E_CONFLICT', '目标对话不存在或已删除，不能交给 CruxBot。')
       }
       const clampedMaxTurns = Math.min(BOT_HARD_MAX_AUTONOMOUS_TURNS, Math.max(1, Math.trunc(input.maxTurns)))
       const existing = this.database.prepare(`SELECT * FROM bot_thread_routes

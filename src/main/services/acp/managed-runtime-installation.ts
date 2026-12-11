@@ -1,0 +1,168 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
+import { createRequire } from 'module'
+import { dirname, join } from 'path'
+import { BUILTINS, type BuiltinId } from './runtime-catalog'
+import { objectValue } from './types'
+
+export const MANAGED_RUNTIME_SETUP_TIMEOUT_MS = 600_000
+
+export type ManagedRuntimeInspection =
+  | { status: 'ready'; entry: string }
+  | { status: 'missing' }
+  | { status: 'incomplete'; issue: string }
+
+interface CodexPlatformTarget {
+  packageName: string
+  targetTriple: string
+  binaryName: string
+}
+
+function regularFile(path: string): boolean {
+  try { return statSync(path).isFile() } catch { return false }
+}
+
+function codexPlatformTarget(platform: NodeJS.Platform, arch: string): CodexPlatformTarget | undefined {
+  if (platform === 'win32') {
+    if (arch === 'x64') return { packageName: '@openai/codex-win32-x64', targetTriple: 'x86_64-pc-windows-msvc', binaryName: 'codex.exe' }
+    if (arch === 'arm64') return { packageName: '@openai/codex-win32-arm64', targetTriple: 'aarch64-pc-windows-msvc', binaryName: 'codex.exe' }
+    return undefined
+  }
+  if (platform === 'darwin') {
+    if (arch === 'x64') return { packageName: '@openai/codex-darwin-x64', targetTriple: 'x86_64-apple-darwin', binaryName: 'codex' }
+    if (arch === 'arm64') return { packageName: '@openai/codex-darwin-arm64', targetTriple: 'aarch64-apple-darwin', binaryName: 'codex' }
+    return undefined
+  }
+  if (platform === 'linux' || platform === 'android') {
+    if (arch === 'x64') return { packageName: '@openai/codex-linux-x64', targetTriple: 'x86_64-unknown-linux-musl', binaryName: 'codex' }
+    if (arch === 'arm64') return { packageName: '@openai/codex-linux-arm64', targetTriple: 'aarch64-unknown-linux-musl', binaryName: 'codex' }
+  }
+  return undefined
+}
+
+function checkCodexPlatformDependency(adapterEntry: string, platform: NodeJS.Platform, arch: string): string | undefined {
+  let codexEntry: string
+  try { codexEntry = createRequire(adapterEntry).resolve('@openai/codex/bin/codex.js') }
+  catch { return '缺少 @openai/codex 入口文件' }
+  const target = codexPlatformTarget(platform, arch)
+  if (!target) return undefined
+  let vendorRoot: string
+  try {
+    const platformManifest = createRequire(codexEntry).resolve(`${target.packageName}/package.json`)
+    vendorRoot = join(dirname(platformManifest), 'vendor')
+  } catch {
+    vendorRoot = join(dirname(codexEntry), '..', 'vendor')
+  }
+  const binary = join(vendorRoot, target.targetTriple, 'bin', target.binaryName)
+  return regularFile(binary) ? undefined : `缺少平台依赖 ${target.packageName} 或可执行文件 ${target.binaryName}`
+}
+
+function checkClaudePlatformDependency(adapterEntry: string, platform: NodeJS.Platform, arch: string): string | undefined {
+  let sdkEntryPath: string
+  try { sdkEntryPath = createRequire(adapterEntry).resolve('@anthropic-ai/claude-agent-sdk') }
+  catch { return '缺少 @anthropic-ai/claude-agent-sdk 依赖' }
+  const sdkManifestPath = join(dirname(sdkEntryPath), 'package.json')
+  let optionalDeps: Record<string, unknown>
+  try { optionalDeps = objectValue(objectValue(JSON.parse(readFileSync(sdkManifestPath, 'utf8'))).optionalDependencies) }
+  catch { return '无法读取 @anthropic-ai/claude-agent-sdk 清单' }
+  const basePackage = `@anthropic-ai/claude-agent-sdk-${platform}-${arch}`
+  const candidates = platform === 'linux' ? [basePackage, `${basePackage}-musl`] : [basePackage]
+  const declared = candidates.filter((name) => typeof optionalDeps[name] === 'string')
+  if (declared.length === 0) return undefined
+  const sdkRequire = createRequire(sdkManifestPath)
+  const binaryName = platform === 'win32' ? 'claude.exe' : 'claude'
+  for (const packageName of declared) {
+    try {
+      const platformManifest = sdkRequire.resolve(`${packageName}/package.json`)
+      if (regularFile(join(dirname(platformManifest), binaryName))) return undefined
+    } catch { /* Continue checking alternative platform variants such as musl. */ }
+  }
+  return `缺少平台依赖 ${declared[0]} 或可执行文件 ${binaryName}`
+}
+
+function checkManagedReceipt(directory: string, id: BuiltinId): string | undefined {
+  const spec = BUILTINS[id]
+  const receiptPath = join(directory, 'trellis-runtime.json')
+  if (!regularFile(receiptPath)) return '缺少安装完成标记 trellis-runtime.json'
+  try {
+    const receipt = objectValue(JSON.parse(readFileSync(receiptPath, 'utf8')))
+    if (receipt.schemaVersion !== 1 || receipt.packageName !== spec.packageName || receipt.version !== spec.version) {
+      return '安装完成标记与目标版本不匹配'
+    }
+    return undefined
+  } catch {
+    return '安装完成标记损坏'
+  }
+}
+
+export function inspectManagedRuntime(
+  id: BuiltinId,
+  directory: string,
+  options: { requireReceipt?: boolean; platform?: NodeJS.Platform; arch?: string } = {}
+): ManagedRuntimeInspection {
+  if (!existsSync(directory)) return { status: 'missing' }
+  const spec = BUILTINS[id]
+  const packageDir = join(directory, 'node_modules', ...spec.packageName.split('/'))
+  let entry: string
+  try {
+    const manifest = objectValue(JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')))
+    if (manifest.version !== spec.version || manifest.name !== spec.packageName) {
+      return { status: 'incomplete', issue: `适配器版本不匹配，预期 ${spec.packageName}@${spec.version}` }
+    }
+    const bin = typeof manifest.bin === 'string' ? manifest.bin : objectValue(manifest.bin)[spec.bin]
+    if (typeof bin !== 'string') return { status: 'incomplete', issue: `缺少入口定义 ${spec.bin}` }
+    entry = join(packageDir, bin)
+    if (!regularFile(entry)) return { status: 'incomplete', issue: `缺少适配器入口文件 ${bin}` }
+  } catch {
+    return { status: 'incomplete', issue: `缺少 ${spec.packageName} 清单文件` }
+  }
+  const platform = options.platform ?? process.platform
+  const arch = options.arch ?? process.arch
+  const platformIssue = id === 'codex'
+    ? checkCodexPlatformDependency(entry, platform, arch)
+    : id === 'claude'
+      ? checkClaudePlatformDependency(entry, platform, arch)
+      : undefined
+  if (platformIssue) return { status: 'incomplete', issue: platformIssue }
+  if (options.requireReceipt !== false) {
+    const receiptIssue = checkManagedReceipt(directory, id)
+    if (receiptIssue) return { status: 'incomplete', issue: receiptIssue }
+  }
+  return { status: 'ready', entry }
+}
+
+export function removeDirectoryQuietly(directory: string): void {
+  try { rmSync(directory, { recursive: true, force: true }) } catch { /* Best-effort staging/backup cleanup. */ }
+}
+
+export function prepareManagedStagingDirectory(targetDirectory: string): string {
+  const parent = dirname(targetDirectory)
+  const staging = join(parent, `.${stageDirectoryPrefix(targetDirectory)}-${process.pid}`)
+  mkdirSync(parent, { recursive: true })
+  removeDirectoryQuietly(staging)
+  mkdirSync(staging, { recursive: true })
+  return staging
+}
+
+function stageDirectoryPrefix(targetDirectory: string): string {
+  const parts = targetDirectory.split(/[\\/]/).filter(Boolean)
+  const version = parts.at(-1) ?? 'runtime'
+  return `${version}.stage`
+}
+
+export function promoteStagedDirectory(stagingDirectory: string, targetDirectory: string): void {
+  if (!existsSync(targetDirectory)) {
+    renameSync(stagingDirectory, targetDirectory)
+    return
+  }
+  const backupDirectory = join(dirname(targetDirectory), `.${stageDirectoryPrefix(targetDirectory)}.old-${process.pid}-${Date.now()}`)
+  renameSync(targetDirectory, backupDirectory)
+  try {
+    renameSync(stagingDirectory, targetDirectory)
+  } catch (error) {
+    if (!existsSync(targetDirectory) && existsSync(backupDirectory)) {
+      try { renameSync(backupDirectory, targetDirectory) } catch { /* Preserve original failure. */ }
+    }
+    throw error
+  }
+  removeDirectoryQuietly(backupDirectory)
+}

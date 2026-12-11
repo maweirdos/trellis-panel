@@ -316,6 +316,7 @@ export class ClaudeDriver implements ConversationDriverSession {
     resume = false,
     artifactMcp?: OpenArtifactMcpGrant,
     permissionMode: PermissionMode = this.resolvePermissionMode(),
+    developerInstructions?: string,
   ): ClaudeThread {
     this.assertCurrent()
     let transport: ClaudeOwnedTransport | undefined
@@ -384,11 +385,13 @@ export class ClaudeDriver implements ConversationDriverSession {
           })
         }
       : undefined
+    const appendedSystemPrompt = developerInstructions?.trim() || undefined
     thread = new ClaudeThread(this.query, {
       cwd: this.opts.cwd,
       env: this.env,
       pathToClaudeCodeExecutable: this.executable,
       permissionMode,
+      ...(appendedSystemPrompt ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: appendedSystemPrompt } } : {}),
       ...(permissionMode === 'bypassPermissions' ? { allowDangerouslySkipPermissions: true } : {}),
       ...(interactivePermissions ? { canUseTool } : { tools: [] }),
       settingSources: ['user'],
@@ -475,7 +478,17 @@ export class ClaudeDriver implements ConversationDriverSession {
 
   readonly listModels = () => this.describe().pipe(Effect.map(catalog => catalog.models))
 
-  private async ensure(id: string, model: string, cwd: string, resume: boolean, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode): Promise<string> {
+  readonly supportsDeveloperInstructions = true as const
+
+  private async ensure(
+    id: string,
+    model: string,
+    cwd: string,
+    resume: boolean,
+    artifactMcp?: OpenArtifactMcpGrant,
+    runtimeMode?: RuntimeMode,
+    developerInstructions?: string,
+  ): Promise<string> {
     this.assertCurrent(cwd)
     const available = (await this.readCatalog()).models.find(item => item.value === model)
     if (!available) throw new DaemonError('E_UNAVAILABLE', `Claude SDK 未报告模型 ${model}。`)
@@ -495,7 +508,7 @@ export class ClaudeDriver implements ConversationDriverSession {
         throw new DaemonError('E_CONFLICT', 'Claude 未在原工程找到要恢复的原生会话。')
       }
     }
-    const thread = this.create(id, available, resume, artifactMcp, this.resolvePermissionMode(runtimeMode))
+    const thread = this.create(id, available, resume, artifactMcp, this.resolvePermissionMode(runtimeMode), developerInstructions)
     try {
       await deadline(thread.query.initializationResult(), 30_000, 'Claude SDK 未确认初始化。')
       this.threads.set(id, thread)
@@ -503,10 +516,10 @@ export class ClaudeDriver implements ConversationDriverSession {
     } catch (error) { await this.remove(thread); throw error }
   }
 
-  readonly startThread = (model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode) =>
-    run(() => this.ensure(randomUUID(), model, cwd, false, artifactMcp, runtimeMode))
-  readonly resumeThread = ({ nativeThreadId, cwd, model, artifactMcp }: ConversationResumeThreadInput) =>
-    run(() => this.ensure(nativeThreadId, model, cwd, true, artifactMcp))
+  readonly startThread = (model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode, developerInstructions?: string) =>
+    run(() => this.ensure(randomUUID(), model, cwd, false, artifactMcp, runtimeMode, developerInstructions))
+  readonly resumeThread = ({ nativeThreadId, cwd, model, artifactMcp, developerInstructions }: ConversationResumeThreadInput) =>
+    run(() => this.ensure(nativeThreadId, model, cwd, true, artifactMcp, undefined, developerInstructions))
 
   readonly startTurn = (id: string, cwd: string, text: string, model: string, publish: ConversationDriverEventListener, context?: ConversationStartTurnContext) => run(async () => {
     this.assertCurrent(cwd)

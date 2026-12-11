@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
@@ -210,6 +210,52 @@ export class DriverDescriptorCache {
     } catch {
       return undefined
     }
+  }
+
+  loadByFingerprint(input: DriverDescriptorCacheLookup): ConversationDriverDescriptor | undefined {
+    const now = Date.now()
+    let best: { cachedAt: number; descriptor: ConversationDriverDescriptor } | undefined
+    const accept = (cachedAt: number, descriptor: ConversationDriverDescriptor): void => {
+      if (descriptor.provisional || now - cachedAt >= CACHE_TTL_MS) return
+      if (!best || cachedAt > best.cachedAt) best = { cachedAt, descriptor }
+    }
+    const prefix = JSON.stringify([input.instanceId, input.driverKind])
+    for (const [key, entry] of this.memory.entries()) {
+      if (entry.configurationFingerprint !== input.configurationFingerprint) continue
+      if (!key.startsWith(prefix.slice(0, -1))) continue
+      try {
+        const tuple = JSON.parse(key) as [string, string, string, boolean, string | null]
+        if (tuple[0] === input.instanceId && tuple[1] === input.driverKind
+          && tuple[3] === input.ordinaryTask && (tuple[4] ?? undefined) === input.ownerScope) {
+          accept(entry.cachedAt, entry.descriptor)
+        }
+      } catch { /* ignore malformed key */ }
+    }
+    try {
+      if (existsSync(this.cacheDir)) {
+        for (const name of readdirSync(this.cacheDir)) {
+          if (!name.endsWith('.json') || name === 'recent-slots.json') continue
+          const file = join(this.cacheDir, name)
+          const stat = lstatSync(file)
+          if (!stat.isFile() || stat.isSymbolicLink()) continue
+          const parsed = cacheEntrySchema.safeParse(JSON.parse(readBounded(file, MAX_CACHE_BYTES)))
+          if (!parsed.success) continue
+          const entry = parsed.data
+          if (
+            entry.instanceId === input.instanceId
+            && entry.driverKind === input.driverKind
+            && entry.ordinaryTask === input.ordinaryTask
+            && (entry.ownerScope ?? undefined) === input.ownerScope
+            && entry.configurationFingerprint === input.configurationFingerprint
+          ) {
+            accept(entry.cachedAt, entry.descriptor as unknown as ConversationDriverDescriptor)
+          }
+        }
+      }
+    } catch { /* 跨目录复用失败不影响后续回退 */ }
+    if (!best) return undefined
+    const cloned = structuredClone(best.descriptor)
+    return { ...cloned, skills: undefined }
   }
 
   save(input: DriverDescriptorCacheLookup, descriptor: ConversationDriverDescriptor): void {

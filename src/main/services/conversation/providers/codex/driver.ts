@@ -375,14 +375,19 @@ export class CodexDriver implements ConversationDriverSession {
     return { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }
   }
 
+  readonly supportsDeveloperInstructions = true as const
+
   readonly startThread = (
     model: string, cwd: string, _artifactMcp?: unknown, runtimeMode?: import('../../../../../shared/conversation/providerPolicy').RuntimeMode,
+    developerInstructions?: string,
   ): Effect.Effect<string, Error> => {
     const client = this.requireClient()
     const policy = this.resolveThreadPolicy(runtimeMode)
+    const instructions = developerInstructions?.trim() || undefined
     return this.taskThreadConfig(cwd).pipe(
       Effect.flatMap(config => this.guard(client.request('thread/start', {
         model, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, ...(config && { config }),
+        ...(instructions ? { developerInstructions: instructions } : {}),
         ...(!this.ordinaryTask && !this.managedExecution && { dynamicTools: [...codexDelegationTools, ...codexArtifactTools] }),
       }))),
       Effect.timeout(REQUEST_TIMEOUT),
@@ -395,12 +400,14 @@ export class CodexDriver implements ConversationDriverSession {
     )
   }
 
-  readonly resumeThread = ({ nativeThreadId, model, cwd }: ConversationResumeThreadInput): Effect.Effect<string, Error> => {
+  readonly resumeThread = ({ nativeThreadId, model, cwd, developerInstructions }: ConversationResumeThreadInput): Effect.Effect<string, Error> => {
     const policy = this.resolveThreadPolicy()
+    const instructions = developerInstructions?.trim() || undefined
     return this.taskThreadConfig(cwd).pipe(
       Effect.flatMap(config => this.guard(this.requireClient().request('thread/resume', {
         threadId: nativeThreadId, model, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox,
         excludeTurns: true, ...(config && { config }),
+        ...(instructions ? { developerInstructions: instructions } : {}),
       }))),
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.flatMap(response => Effect.try({

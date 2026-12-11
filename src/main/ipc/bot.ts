@@ -70,12 +70,12 @@ export function registerBotIpc(deps: WindowDeps): void {
     raw: unknown,
   ): Promise<BotIpcResult<z.output<(typeof botResults)[M]>>> => {
     if (!isMainFrame(event)) {
-      return { ok: false, code: IpcErrorCode.Denied, error: '小助手仅允许桌面主窗口操作。' }
+      return { ok: false, code: IpcErrorCode.Denied, error: 'CruxBot 仅允许桌面主窗口操作。' }
     }
     bindWindowFocusHeartbeat()
     const parsed = botRequests[method].safeParse(raw)
     if (!parsed.success) {
-      return { ok: false, code: IpcErrorCode.InvalidArg, error: '小助手请求参数有误。' }
+      return { ok: false, code: IpcErrorCode.InvalidArg, error: 'CruxBot 请求参数有误。' }
     }
     try {
       const data = await callBotDaemon(method, parsed.data as z.input<(typeof botRequests)[M]>)

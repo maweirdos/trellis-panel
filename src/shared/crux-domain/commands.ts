@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxConversationLinkSchema, cruxFeishuSourceSchema, cruxTaskOutputReviewPatchSchema, cruxTaskSharedMaterialSchema } from '../crux-schema'
+import { externalWorkItemRefSchema } from '../external-work'
 import { taskSourceFiles } from '../task-source-files'
 import type { CruxSnapshot, CruxSpace } from '../crux'
 import { withCruxDomainSnapshot } from './store'
@@ -45,7 +46,7 @@ export const cruxMutationInputSchemas = {
   removeTaskStatus: z.object({ id }).strict(),
   createLabel: z.object({ spaceId: id.optional(), name, color: z.string().max(100).optional() }).strict(),
   archiveLabel: z.object({ id }).strict(),
-  createTask: z.object({ ...taskFields, spaceId: id, title: name, creatorId: id.optional(), typeId: id.optional(), triagePending: z.boolean().optional(), lightweightSource: z.literal('conversation').optional(), handoff: cruxTaskHandoffSchema.optional(), bindConversation: cruxConversationLinkSchema.optional(), feishuSource: cruxFeishuSourceSchema.optional() }).strict(),
+  createTask: z.object({ ...taskFields, spaceId: id, title: name, creatorId: id.optional(), typeId: id.optional(), triagePending: z.boolean().optional(), lightweightSource: z.literal('conversation').optional(), handoff: cruxTaskHandoffSchema.optional(), bindConversation: cruxConversationLinkSchema.optional(), feishuSource: cruxFeishuSourceSchema.optional(), externalRef: externalWorkItemRefSchema.optional() }).strict(),
   updateTask: z.object({ id, patch: taskPatch }).strict(),
   restoreLightweightTask: z.object({ taskId: id, expectedUpdatedAt: z.string().min(1), statusId: id.optional(), assigneeIds: ids.max(2000).optional() }).strict(),
   transitionTask: cruxTransitionTaskInputSchema,

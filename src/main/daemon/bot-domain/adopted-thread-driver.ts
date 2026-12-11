@@ -40,7 +40,7 @@ function sha256(text: string): string {
 
 /**
  * 半途托管单写者代次锁驱动器：
- * - 点击「交给小助手接着跑」写入唯一 adopted_goal 路由 + conversation_v2_thread_goals。
+ * - 点击「交由 CruxBot 接着跑」写入唯一 adopted_goal 路由 + conversation_v2_thread_goals。
  * - 若当前有正在生成的回合，静待其 settled 再无缝接力；否则立即抢锁开启第 1 轮。
  * - 用户点击「我来接手」立即递增并作废旧代次；同毫秒撞车时，旧回合终态回调持旧代次 CAS 必败，0 派发下一轮。
  * - 硬上限最多 5 轮、单次持续时长与加权 Token 熔断阈值，到达后自动切「待拍板」。
@@ -94,7 +94,7 @@ export class AdoptedThreadDriver {
 
     const blocking = this.storage.continuation.hasBlockingState(input.threadId)
     if (blocking.hasPendingRequest || blocking.hasUnknownOutcome) {
-      throw new DaemonError('E_BUSY', '当前对话还有未确认的请求或上一轮状态未核对，请先处理后再交给小助手。')
+      throw new DaemonError('E_BUSY', '当前对话还有未确认的请求或上一轮状态未核对，请先处理后再交由 CruxBot。')
     }
 
     const activeTurn = this.conversation?.hasActiveTurn(input.threadId) ?? false
@@ -215,7 +215,7 @@ export class AdoptedThreadDriver {
       this.onNotify?.({
         kind: 'adopt_paused',
         threadId: ev.threadId,
-        title: '小助手已暂停托管（待核对）',
+        title: 'CruxBot 已暂停托管（待核对）',
         body: '刚才那一轮没拿到确认回执，等你回桌面看看再决定是否继续。',
       })
       return { action: 'paused_needs_you', leaseGeneration: paused.leaseGeneration }
@@ -230,14 +230,14 @@ export class AdoptedThreadDriver {
         kind: 'business_question',
         priority: 'urgent',
         title: ev.status === 'failed' ? '托管遇到报错，需要你处理' : '托管等待你确认',
-        summary: ev.detail?.trim() || `上一轮以「${ev.status}」结束，小助手已停下等你拍板。`,
+        summary: ev.detail?.trim() || `上一轮以「${ev.status}」结束，CruxBot 已停下等你拍板。`,
         options: ['我来接手', '查看原因'],
         requiresNativeGuiGrant: true,
       }, nowIso)
       this.onNotify?.({
         kind: 'adopt_paused',
         threadId: ev.threadId,
-        title: '小助手遇到卡点停下来了',
+        title: 'CruxBot 遇到卡点停下来了',
         body: ev.detail?.trim().slice(0, 160) || '上一轮未顺利通过或正等待你确认，回来拍板后可随时继续。',
       })
       return { action: 'paused_needs_you', leaseGeneration: paused.leaseGeneration }
@@ -256,7 +256,7 @@ export class AdoptedThreadDriver {
         threadId: ev.threadId,
         kind: 'budget_alert',
         priority: 'normal',
-        title: monthlyExceeded ? '本月小助手用量已达上限，托管已暂停' : '单次托管用量达到熔断线，已暂停',
+        title: monthlyExceeded ? '本月 CruxBot 用量已达上限，托管已暂停' : '单次托管用量达到熔断线，已暂停',
         summary: '已保留目前全部上下文与工作成果，你可以在确认后手动接手或调整额度。',
         options: ['我来接手'],
         requiresNativeGuiGrant: true,
@@ -264,7 +264,7 @@ export class AdoptedThreadDriver {
       this.onNotify?.({
         kind: 'adopt_paused',
         threadId: ev.threadId,
-        title: '小助手达到用量保护上限并已暂停',
+        title: 'CruxBot 达到用量保护上限并已暂停',
         body: '为防止空转消耗额度，本次托管已主动停下，成果已保留。',
       })
       return { action: 'paused_needs_you', leaseGeneration: paused.leaseGeneration }
@@ -299,14 +299,14 @@ export class AdoptedThreadDriver {
 
     if (claim.outcome === 'turn_cap_reached' || claim.outcome === 'duration_cap_reached') {
       const reason = claim.outcome === 'turn_cap_reached'
-        ? `已达到设定的连续推进上限（${claim.route.maxAutonomousTurns} 轮），小助手停下来等你验收。`
-        : '已达到本次托管时间上限，小助手已停下来等你回来看结果。'
+        ? `已达到设定的连续推进上限（${claim.route.maxAutonomousTurns} 轮），CruxBot 停下来等你验收。`
+        : '已达到本次托管时间上限，CruxBot 已停下来等你回来看结果。'
       this.storage.createNeedsYou({
         botId: claim.route.botId,
         threadId,
         kind: 'delivery_ready',
         priority: 'normal',
-        title: '小助手已完成本阶段托管，等你验收',
+        title: 'CruxBot 已完成本阶段托管，等你验收',
         summary: `${reason}\n目标：${claim.objective.slice(0, 300)}`,
         options: ['我来接手', '查看记录'],
         requiresNativeGuiGrant: true,
@@ -314,7 +314,7 @@ export class AdoptedThreadDriver {
       this.onNotify?.({
         kind: 'adopt_completed',
         threadId,
-        title: '小助手这段托管跑完了',
+        title: 'CruxBot 这段托管跑完了',
         body: reason,
       })
       return { action: 'completed_cap', leaseGeneration: claim.route.leaseGeneration }
@@ -384,7 +384,7 @@ export class AdoptedThreadDriver {
           threadId,
           kind: 'business_question',
           priority: 'normal',
-          title: '小助手无法自动发出下一轮，需要你接手',
+          title: 'CruxBot 无法自动发出下一轮，需要你接手',
           summary: dispatchResult.reason ?? '当前会话状态发生变化，已停在原处保留上下文。',
           options: ['我来接手'],
           requiresNativeGuiGrant: true,

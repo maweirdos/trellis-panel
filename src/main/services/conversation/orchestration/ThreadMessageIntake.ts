@@ -34,6 +34,8 @@ export interface NewThreadRequest extends ConversationAttachmentReferences {
   readonly title: string
   readonly text: string
   readonly workTaskSourceText?: string
+  readonly standingInstructions?: string
+  readonly hiddenContext?: string
   readonly role?: ConversationProjectRoleSelection
   readonly tags?: readonly string[]
   readonly driverKind: ProviderDriverKind
@@ -172,7 +174,21 @@ export class ThreadMessageIntake {
       this.database.prepare(`
         INSERT INTO conversation_v2_effect_outbox (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at, created_at, updated_at)
         VALUES (?, ?, ?, 'provider-turn.start', ?, 'pending', ?, ?, ?)
-      `).run(randomUUID(), commandId, threadId, JSON.stringify({ runId, configurationFingerprint, roleInstructions }), acceptedAt, acceptedAt, acceptedAt)
+      `).run(
+        randomUUID(),
+        commandId,
+        threadId,
+        JSON.stringify({
+          runId,
+          configurationFingerprint,
+          roleInstructions,
+          ...(scope.standingInstructions?.trim() ? { standingInstructions: scope.standingInstructions } : {}),
+          ...(scope.hiddenContext?.trim() ? { hiddenContext: scope.hiddenContext } : {}),
+        }),
+        acceptedAt,
+        acceptedAt,
+        acceptedAt,
+      )
     })
   }
 
@@ -184,6 +200,26 @@ export class ThreadMessageIntake {
       WHERE receipt.thread_id = ? AND receipt.command_type = 'thread.create' AND effect.effect_type = 'provider-turn.start'
     `).get(threadId)
     return typeof row?.instructions === 'string' ? row.instructions : undefined
+  }
+
+  readStandingInstructions(threadId: string): string | undefined {
+    const row = this.database.prepare(`
+      SELECT json_extract(effect.payload_json, '$.standingInstructions') AS instructions
+      FROM conversation_v2_command_receipts receipt
+      JOIN conversation_v2_effect_outbox effect ON effect.command_id = receipt.command_id
+      WHERE receipt.thread_id = ? AND receipt.command_type = 'thread.create' AND effect.effect_type = 'provider-turn.start'
+    `).get(threadId)
+    return typeof row?.instructions === 'string' ? row.instructions : undefined
+  }
+
+  readInitialHiddenContext(threadId: string): string | undefined {
+    const row = this.database.prepare(`
+      SELECT json_extract(effect.payload_json, '$.hiddenContext') AS context
+      FROM conversation_v2_command_receipts receipt
+      JOIN conversation_v2_effect_outbox effect ON effect.command_id = receipt.command_id
+      WHERE receipt.thread_id = ? AND receipt.command_type = 'thread.create' AND effect.effect_type = 'provider-turn.start'
+    `).get(threadId)
+    return typeof row?.context === 'string' ? row.context : undefined
   }
 
   readCommand(commandId: string, ownerId: string, spaceId: string, projectId: string): ConversationCommandReceipt | undefined {

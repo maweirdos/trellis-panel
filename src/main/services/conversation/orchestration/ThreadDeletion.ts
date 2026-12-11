@@ -21,6 +21,7 @@ const confirmations = ['unsubscribed', 'notSubscribed', 'notLoaded', 'windowsJob
 export interface ThreadDeletionState {
   readonly hasLiveTurn?: boolean
   readonly hasLoadedThread?: boolean
+  readonly force?: boolean
 }
 
 export function isThreadDeletionComplete(detail: string | null | undefined): boolean {
@@ -57,11 +58,13 @@ export function planThreadDeletion(
     running: number
     queued: number
   }
-  if (outstanding.uncertain) throw new DaemonError('E_BUSY', '请先用原命令核对送达或审批结果，再删除会话。')
-  if (outstanding.running || state.hasLiveTurn) {
-    throw new DaemonError('E_BUSY', '请返回会话停止原回合（如引擎支持），或等待它及后台工作结束后再删除。')
+  if (!state.force) {
+    if (outstanding.uncertain) throw new DaemonError('E_BUSY', '当前会话有未核对的审批或请求，可选择强制删除以直接清理。')
+    if (outstanding.running || state.hasLiveTurn) {
+      throw new DaemonError('E_BUSY', '当前会话仍在运行中，请先停止或选择「停止并删除」。')
+    }
+    if (outstanding.queued) throw new DaemonError('E_BUSY', '当前会话仍有排队中的消息，请先清空或选择强制删除。')
   }
-  if (outstanding.queued) throw new DaemonError('E_BUSY', '请先撤回排队的消息，再删除会话。')
 
   const payload = { ...current, deletedAt: occurredAt, updatedAt: occurredAt, titleRegeneration: null }
   return {
@@ -72,10 +75,25 @@ export function planThreadDeletion(
         SET deleted_at = ?, updated_at = ?, payload_json = ? WHERE thread_id = ? AND deleted_at IS NULL`)
         .run(occurredAt, occurredAt, JSON.stringify(payload), threadId)
       if (updated.changes !== 1) throw new DaemonError('E_CONFLICT', '原会话已删除。')
-      database.prepare(`UPDATE conversation_v2_effect_outbox
-        SET status = 'cancelled', last_error = '会话已删除，取消自动续接。', updated_at = ?, completed_at = ?
-        WHERE thread_id = ? AND effect_type = 'provider-runtime.continue' AND status IN ('pending', 'running')`)
-        .run(occurredAt, occurredAt, threadId)
+      if (state.force) {
+        database.prepare(`UPDATE conversation_v2_effect_outbox
+          SET status = 'cancelled', last_error = '会话已强制删除，取消进行中任务。', updated_at = ?, completed_at = ?
+          WHERE thread_id = ? AND status IN ('pending', 'running')`)
+          .run(occurredAt, occurredAt, threadId)
+        database.prepare(`UPDATE conversation_v2_projection_runs
+          SET status = 'cancelled', completed_at = ?
+          WHERE thread_id = ? AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')`)
+          .run(occurredAt, threadId)
+        database.prepare(`UPDATE conversation_v2_projection_runtime_requests
+          SET status = 'cancelled'
+          WHERE thread_id = ? AND status IN ('pending', 'responding', 'pending-reconciliation')`)
+          .run(threadId)
+      } else {
+        database.prepare(`UPDATE conversation_v2_effect_outbox
+          SET status = 'cancelled', last_error = '会话已删除，取消自动续接。', updated_at = ?, completed_at = ?
+          WHERE thread_id = ? AND effect_type = 'provider-runtime.continue' AND status IN ('pending', 'running')`)
+          .run(occurredAt, occurredAt, threadId)
+      }
     },
   }
 }
@@ -96,6 +114,7 @@ export function recordThreadDeletionDetach(
 export function completeThreadDeletion(
   database: DatabaseSync, attachments: ConversationAttachmentStore,
   threadId: string, commandId: string,
+  options?: { readonly allowDetachedFallback?: boolean },
 ): void {
   database.exec('BEGIN IMMEDIATE')
   try {
@@ -109,7 +128,11 @@ export function completeThreadDeletion(
       .get(commandId, threadId) as { detail: string | null; has_native_binding: number } | undefined
     const legacy = pending?.detail === null || pending?.detail === 'thread.cleanup.pending'
     const nativeConfirmation = confirmations.find(status => pending?.detail === `${nativeCleanupConfirmed}${status}`)
-    const confirmed = pending?.detail === cleanupPending || nativeConfirmation !== undefined || legacy && !pending?.has_native_binding
+    const fallbackAllowed = Boolean(options?.allowDetachedFallback && pending?.detail === nativeCleanupPending)
+    const confirmed = pending?.detail === cleanupPending
+      || nativeConfirmation !== undefined
+      || fallbackAllowed
+      || (legacy && !pending?.has_native_binding)
     if (confirmed) {
       attachments.releaseDeletedThreadClaims(threadId)
       database.prepare('DELETE FROM conversation_v2_native_bindings WHERE thread_id = ?').run(threadId)
@@ -125,8 +148,13 @@ export function completeThreadDeletion(
       try {
         database.prepare('DELETE FROM conversation_v2_message_fts WHERE thread_id = ?').run(threadId)
       } catch { /* FTS5 未启用时跳过 */ }
+      const completedDetail = nativeConfirmation
+        ? `${cleanupComplete}:${nativeConfirmation}`
+        : fallbackAllowed
+          ? `${cleanupComplete}:notLoaded`
+          : cleanupComplete
       const completed = database.prepare('UPDATE conversation_v2_command_targets SET detail = ? WHERE command_id = ?')
-        .run(nativeConfirmation ? `${cleanupComplete}:${nativeConfirmation}` : cleanupComplete, commandId)
+        .run(completedDetail, commandId)
       if (completed.changes !== 1) throw new Error('The original thread deletion cleanup could not be recorded.')
     }
     database.exec('COMMIT')

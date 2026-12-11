@@ -547,6 +547,21 @@ export function createTask(input: CruxTaskInput): { snapshot: CruxSnapshot; task
       }
       if (!input.triagePending && !input.assigneeIds?.length) fail('直接安排需要选择负责人')
     }
+    if (input.externalRef) {
+      const existingByExternal = draft.tasks.find(
+        (task) =>
+          task.externalRef &&
+          task.externalRef.providerId === input.externalRef!.providerId &&
+          task.externalRef.instanceId === input.externalRef!.instanceId &&
+          task.externalRef.remoteId === input.externalRef!.remoteId,
+      )
+      if (existingByExternal) {
+        if (existingByExternal.spaceId !== space.id) {
+          fail(`该外部工作项已纳入其他空间任务（${existingByExternal.id}）`)
+        }
+        return existingByExternal.id
+      }
+    }
     space.taskSeq += 1
     const taskId = `${space.key}-${space.taskSeq}`
     const typeId = input.typeId ?? draft.taskTypes.find((t) => t.spaceId === space.id && t.isDefault)?.id
@@ -580,6 +595,7 @@ export function createTask(input: CruxTaskInput): { snapshot: CruxSnapshot; task
       lightweightSource: input.lightweightSource,
       handoff: input.handoff,
       ...(input.feishuSource ? { feishuSource: input.feishuSource } : {}),
+      ...(input.externalRef ? { externalRef: input.externalRef } : {}),
       ...(input.bindConversation ? { conversations: [{ ...input.bindConversation, actorId: creator.id }] } : {}),
       workKind: usesWorkflow ? input.workKind ?? 'code' : undefined,
       acceptanceCriteria: input.acceptanceCriteria,

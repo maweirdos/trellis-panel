@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { taskSourceFiles } from './task-source-files'
+import { externalWorkItemRefSchema } from './external-work'
 import { teamRoleSchema } from './team-platform'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 import { executionTestDeliverySchema } from './team-execution-artifacts'
@@ -226,7 +227,8 @@ export const cruxSnapshotSchema = z.object({
     relations: z.array(z.object({ kind: z.enum(['blocks', 'related', 'duplicate']), taskId: id })),
     createdAt: z.string(), updatedAt: z.string(), completedAt: z.string().optional(), triagePending: z.boolean().optional(),
     workKind: cruxTaskWorkKindSchema.optional(), acceptanceCriteria: z.array(z.string()).optional(), workflow: cruxTaskWorkflowSchema.optional(), handoff: cruxTaskHandoffSchema.optional(),
-    sharedMaterials: z.array(cruxTaskSharedMaterialSchema).max(100).optional(), feishuSource: cruxFeishuSourceSchema.optional()
+    sharedMaterials: z.array(cruxTaskSharedMaterialSchema).max(100).optional(), feishuSource: cruxFeishuSourceSchema.optional(),
+    externalRef: externalWorkItemRefSchema.optional()
   })),
   comments: z.array(record.extend({ taskId: id, authorId: id, body: z.string(), mentions: ids, createdAt: z.string(), parentId: id.optional(), resolved: z.boolean().optional(), sourceId: z.string().uuid().optional(), sourceFiles: taskSourceFiles.optional() })),
   activities: z.array(record.extend({ taskId: id, kind: z.string(), text: z.string(), at: z.string() })),

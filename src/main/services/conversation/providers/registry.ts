@@ -30,6 +30,7 @@ export interface ConversationResumeThreadInput {
   readonly cwd: string
   readonly model: string
   readonly artifactMcp?: OpenArtifactMcpGrant
+  readonly developerInstructions?: string
 }
 
 export interface ConversationForkThreadInput {
@@ -175,12 +176,13 @@ export interface ConversationCompactThreadInput {
 export type ConversationThreadDetachConfirmation = 'unsubscribed' | 'notSubscribed' | 'notLoaded'
 
 export interface ConversationDriverSession {
+  readonly supportsDeveloperInstructions?: true
   isAvailable(): boolean
   close(): Effect.Effect<void, Error>
   listModels(): Effect.Effect<readonly ConversationDriverModel[], Error>
   describe?(): Effect.Effect<ConversationDriverDescriptor, Error>
   validatePromptAttachments?(attachments: readonly ChatAttachment[]): void
-  startThread(model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode): Effect.Effect<string, Error>
+  startThread(model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode, developerInstructions?: string): Effect.Effect<string, Error>
   resumeThread?(input: ConversationResumeThreadInput): Effect.Effect<string, Error>
   forkThread?(input: ConversationForkThreadInput): Effect.Effect<string, Error>
   detachThread?(input: { readonly nativeThreadId: string; assertCurrent(): void }): Effect.Effect<ConversationThreadDetachConfirmation, Error>

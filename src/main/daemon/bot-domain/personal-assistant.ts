@@ -52,7 +52,7 @@ export function dailyBriefScheduleId(botId: string): string {
 }
 
 /**
- * 个人常驻小助手业务协调器：
+ * 个人常驻 CruxBot 业务协调器：
  * 1) 维护默认关闭的只读「今日摘要」（零 Shell，不擅自改代码或派单）；
  * 2) 管理一次性 PR/CI 盯梢（`once_wait`）与独立过期定时器；
  * 3) 执行 90 秒桌面活跃检测：人在桌面活跃时只弹桌面提醒，严禁重复轰炸手机/IM。
@@ -133,7 +133,7 @@ export class PersonalAssistantCoordinator {
       const kind: BotNotificationEvent['kind'] = schedule.kind === 'once_wait' ? 'watch_fired' : 'brief_ready'
       const body = probe.summary?.trim() || (schedule.kind === 'once_wait'
         ? `${schedule.title} 已有结果，本次盯梢已自动结束。`
-        : '今日摘要已准备好，打开【小助手】可折叠查看。')
+        : '今日摘要已准备好，打开【CruxBot】可折叠查看。')
       this.emitNotification({
         kind,
         title: schedule.kind === 'once_wait' ? `盯梢完成：${schedule.title}` : '今日摘要已更新',

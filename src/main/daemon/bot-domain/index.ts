@@ -540,7 +540,7 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
     activity(): DaemonActivity {
       const summary = storage.activeWorkSummary()
       const sessions: DaemonActivity['sessions'] = summary.adoptedRoutes.map(route => ({
-        title: `小助手托管对话 (${route.threadId.slice(0, 8)})`,
+        title: `CruxBot 托管对话 (${route.threadId.slice(0, 8)})`,
         state: route.adoptedState === 'driving' ? 'interruptible' : 'idle',
       }))
       const otherWork = summary.runningSchedules.length + activeOps.size + summary.unknownReceipts
@@ -554,7 +554,7 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
     assertIdleForRestart() {
       input.assertOwner()
       if (hasActiveWork()) {
-        throw new DaemonError('E_BUSY', '有正在运行的小助手任务或待核对的机器人操作，需要确认中断后重启。')
+        throw new DaemonError('E_BUSY', '有正在运行的 CruxBot 任务或待核对的机器人操作，需要确认中断后重启。')
       }
     },
     closeAdmission,
@@ -574,7 +574,7 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
         list.push({
           domain: 'workflow',
           state: 'active',
-          label: `小助手托管会话 ${route.threadId.slice(0, 8)}`,
+          label: `CruxBot 托管会话 ${route.threadId.slice(0, 8)}`,
           ...(route.workspaceRoot ? { rootId: rootIdHash(route.workspaceRoot) } : {}),
           ownerGeneration: String(route.leaseGeneration),
           evidence: 'kernel-transition',
@@ -592,7 +592,7 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
         list.push({
           domain: 'workflow',
           state: 'unknown',
-          label: `${summary.unknownReceipts} 笔小助手副作用回执待核对`,
+          label: `${summary.unknownReceipts} 笔 CruxBot 副作用回执待核对`,
           evidence: 'kernel-transition',
         })
       }

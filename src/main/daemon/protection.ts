@@ -72,10 +72,12 @@ const profiles = new Map<string, ProfileKeys>()
 /** One immutable per-profile key, OS wrapped independently of Electron's role
  * Local State. Historical keys are read-only compatibility inputs, never copied. */
 export class NativeProtection implements ProtectedStoragePort {
+  readonly authorityId: string
   private readonly keys: ProfileKeys
   constructor(private readonly directory: string, private readonly userData: string, private readonly profileId: string) {
     if (!/^[a-f0-9]{64}$/.test(profileId)) throw new DaemonError('E_DENIED', 'Native protection requires a canonical profile identity.')
     const id = `${directory}\0${profileId}`
+    this.authorityId = `${directory}\0${userData}\0${profileId}`
     const cached = profiles.get(id)
     this.keys = cached ?? { legacy: new Map<string, Buffer>() }
     if (!cached) profiles.set(id, this.keys)

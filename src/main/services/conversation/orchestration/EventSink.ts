@@ -10,7 +10,10 @@ export class ConversationEventSink {
   private readonly commandReceipts: ConversationCommandReceiptStore
   private readonly lifecycle = new EventEmitter()
 
-  constructor(private readonly database: DatabaseSync) {
+  constructor(
+    private readonly database: DatabaseSync,
+    private readonly onCommit?: (threadIds: ReadonlySet<string>) => void,
+  ) {
     this.eventStore = new ConversationEventStore(database)
     this.commandReceipts = new ConversationCommandReceiptStore(database)
   }
@@ -71,6 +74,14 @@ export class ConversationEventSink {
     if (input.hostEvents?.length && this.lifecycle.eventNames().length) {
       for (const threadId of new Set(input.hostEvents.map(event => event.threadId))) {
         this.lifecycle.emit(`thread:${threadId}`)
+      }
+    }
+    if (this.onCommit && ((input.events && input.events.length > 0) || (input.hostEvents && input.hostEvents.length > 0))) {
+      const committedThreads = new Set<string>()
+      for (const event of input.events ?? []) committedThreads.add(event.threadId)
+      for (const event of input.hostEvents ?? []) committedThreads.add(event.threadId)
+      if (committedThreads.size > 0) {
+        try { this.onCommit(committedThreads) } catch { /* 失效推送回调绝不能中断核心事务提交 */ }
       }
     }
     return result

@@ -1,5 +1,6 @@
 import type { CruxWorkspaceContext } from './crux-remote'
 import type { TeamRole } from './team-platform'
+import type { ExternalWorkItemRef } from './external-work'
 import type { z } from 'zod'
 import type { RecordTaskDeliveryInput } from './task-delivery'
 import type {
@@ -150,6 +151,7 @@ export interface CruxTaskRelation {
 
 export interface CruxTask {
   feishuSource?: z.infer<typeof import('./crux-schema').cruxFeishuSourceSchema>
+  externalRef?: ExternalWorkItemRef
   sharedMaterials?: CruxTaskSharedMaterial[]
   outputReview?: CruxTaskOutputReview
   conversations?: { id: string; title: string; actorId: string }[]
@@ -523,6 +525,7 @@ export type CruxTaskOutputReviewPatch = z.infer<typeof cruxTaskOutputReviewPatch
 
 export interface CruxTaskInput {
   feishuSource?: CruxTask['feishuSource']
+  externalRef?: ExternalWorkItemRef
   bindConversation?: { id: string; title: string }
   handoff?: CruxTaskHandoff
   spaceId: CruxID

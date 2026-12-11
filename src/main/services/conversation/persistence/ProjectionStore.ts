@@ -185,6 +185,16 @@ export class ConversationProjectionStore {
     this.database.prepare(`UPDATE conversation_v2_projection_messages SET streaming = 0, updated_at = ?,
       payload_json = json_patch(payload_json, ?) WHERE run_id = ? AND role = 'assistant'`)
       .run(settledAt, JSON.stringify({ streaming: false, updatedAt: settledAt }), runId)
+    // 同步收口该回合下仍滞留 running 状态的 turn_items（避免流式丢包导致回合已结束但工具条永远转圈）
+    const itemTerminalStatus = status === 'cancelled' ? 'cancelled' : 'completed'
+    this.database.prepare(`UPDATE conversation_v2_projection_turn_items SET status = ?, updated_at = ?,
+      payload_json = json_patch(payload_json, ?) WHERE run_id = ? AND status = 'running'`)
+      .run(
+        itemTerminalStatus,
+        settledAt,
+        JSON.stringify({ status: itemTerminalStatus, streaming: false, completedAt: settledAt, updatedAt: settledAt }),
+        runId,
+      )
     this.touchThread(threadId, settledAt)
   }
 
