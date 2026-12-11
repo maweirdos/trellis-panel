@@ -1,8 +1,8 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { checkedDirectory, directoryIdentity, pathKey } from './files'
-import { PrivateConversations } from './service'
+import { localPrivateCreatorIdentity } from './creator-identity'
 import { ConversationStorage } from './storage'
 import { RequirementKnowledgeService } from './requirement-knowledge'
 import { IntegrationError } from '../integrations/types'
@@ -25,10 +25,9 @@ export async function authorizeRequirementKnowledgeForWorkflow(input: {
   const identity = identitySchema.parse({ conversationId: input.conversationId, creatorId: input.creatorId })
   const snapshots = z.array(requirementKnowledgeSourceSnapshotSchema).max(128).parse(input.snapshots)
   input.assertCurrent()
-  const userData = checkedDirectory(app.getPath('userData'))
+  const userData = checkedDirectory(getUserDataPath())
   // creatorIdentity uses the same owner derivation as the private conversation service.
-  const privateService = new PrivateConversations({ directory: () => userData, native: async () => { throw new IntegrationError('只读授权不支持原生执行', 'denied') }, publish: () => {} })
-  const creatorId = privateService.creatorIdentity()
+  const creatorId = localPrivateCreatorIdentity(userData)
   if (creatorId !== identity.creatorId) throw new IntegrationError('需求来源不属于当前本机创建者', 'denied')
   // read() never migrates old catalog records or writes to the conversation.
   const storage = new ConversationStorage(checkedDirectory(join(userData, 'private-conversations')), creatorId, userData)
@@ -42,7 +41,7 @@ export async function authorizeRequirementKnowledgeForWorkflow(input: {
   const fingerprint = ownerFingerprint(original)
   const assertCurrent = (): void => {
     input.assertCurrent()
-    if (pathKey(checkedDirectory(app.getPath('userData'))) !== pathKey(userData) || privateService.creatorIdentity() !== identity.creatorId
+    if (pathKey(checkedDirectory(getUserDataPath())) !== pathKey(userData) || localPrivateCreatorIdentity(userData) !== identity.creatorId
       || ownerFingerprint(storage.read(identity.conversationId)) !== fingerprint || directoryIdentity(root) !== original.rootIdentity) {
       throw new IntegrationError('原会话或创建者身份已变化', 'denied')
     }
@@ -55,5 +54,5 @@ export async function authorizeRequirementKnowledgeForWorkflow(input: {
       await service.authorizeSnapshots(owner, snapshots.slice(offset, offset + 8))
     }
     assertCurrent()
-  } finally { service.dispose(); privateService.dispose() }
+  } finally { service.dispose() }
 }

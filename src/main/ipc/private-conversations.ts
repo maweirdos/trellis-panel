@@ -9,7 +9,9 @@ import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
 import { conversationAttachmentReadSchema, conversationOpenFileSchema, conversationReadFileSchema, conversationPreviewImageSchema, CONVERSATION_IMAGE_PREVIEW_MAX_BYTES, type ConversationResult } from '../../shared/private-conversations'
 import { detectAcpImageMime } from '../../shared/acp-images'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { PrivateConversations, ConversationError, privateConversationNative } from '../services/private-conversations/service'
+import { PrivateConversations, ConversationError } from '../services/private-conversations/service'
+import { runtimeCall } from '../services/daemon-client/runtime'
+import type { RuntimeBody, RuntimeBodyMethod } from '../../shared/daemon-runtime'
 import { DesignWorkspaceError } from '../services/design-workspace/types'
 import { saveSelectedFile } from '../services/private-conversations/files'
 import { convertDocx, DocxConversionError } from '../services/docx-preview'
@@ -31,14 +33,20 @@ import { handle } from './registry'
 import type { WindowDeps } from './deps'
 import { registerTaskPlanningIpc } from './task-planning'
 import { registerDesignWorkspaceIpc } from './design-workspace'
+import { registerResourceParticipant } from '../services/resource-governor'
 
 export function registerPrivateConversationsIpc(deps: WindowDeps): PrivateConversations {
   const knowledge = new RequirementKnowledgeService()
   let requirements: ConversationRequirements
+  const privateConversationNative = <T, M extends RuntimeBodyMethod>(method: M, body: RuntimeBody<M>, commandId?: string, current?: () => boolean): Promise<T> => runtimeCall<T, M>('', method, body, commandId, current)
   const service = new PrivateConversations({ directory: () => app.getPath('userData'), native: privateConversationNative,
     workspaceHasRequirements: id => requirements.hasDrafts(id),
     publish: (channel, payload) => { if (Object.values(ipcEvent).includes(channel as typeof ipcEvent.acpOutput)) broadcastToWindows(channel, payload) },
     active: () => { const main = deps.getMain(); return Boolean(main && !main.isDestroyed() && main.isVisible() && !main.isMinimized()) } })
+  registerResourceParticipant({
+    id: 'private-conversations-observer',
+    onTier(next) { service.setResourceTier(next) }
+  })
   registerTaskPlanningIpc(service, deps.getMain)
   registerDesignWorkspaceIpc(deps, service)
   requirements = new ConversationRequirements({

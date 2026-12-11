@@ -2,7 +2,7 @@ import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electr
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
-import { workspaceGrantSchema } from '../../shared/daemon'
+import { workspaceGrantSchema } from '../../shared/daemon/identity'
 import { desktopConversationTaskFields, runtimeBodies } from '../../shared/daemon-runtime'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode, noProject, type IpcFail } from '../../shared/ipc-errors'
@@ -26,6 +26,7 @@ import { readHostConversationAttachmentFile } from '../services/conversation/att
 import { readConversationUsageLimits } from '../services/conversation/providers/usage-limits'
 import { captureDesktopConversationTask, conversationTaskDirectoryName } from '../services/conversation/task-scope'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../services/private-conversations/files'
+import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import { registerProjectWorkbenchIpc } from './project-workbench'
 import { openArtifactService } from '../services/open-artifact/service'
@@ -84,6 +85,10 @@ function findRegisteredRecentProject(userData: string, requestedRoot: string): s
     } catch {
       continue
     }
+  }
+  if (!isInsideTaskWorkspace(userData, requestedRoot)) {
+    const trusted = getTaskExecutionOrchestrator().findTrustedExecutionRoot(requestedRoot)
+    if (trusted) return trusted
   }
   return null
 }
@@ -351,6 +356,9 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     for (const recent of (getSettings().recentProjects ?? []).slice(0, MAX_RECENT_AGGREGATE_ROOTS)) {
       addTarget(recent, 'code')
     }
+    for (const trusted of getTaskExecutionOrchestrator().listTrustedExecutionRoots()) {
+      addTarget(trusted, 'code')
+    }
     return targets
   }
 
@@ -359,7 +367,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
     if (!scope.matchesRoot(root)) return changed()
     return inScope(scope, () => searchConversationThreads(scope.root, withTask(scope, parsed.data), scope.isCurrent))
-  }, 0, 1)
+  }, 0, 1, true, ([root, input]) => !input || typeof input !== 'object' || !('task' in input) || input.task === undefined)
 
   register(ipcInvoke.conversation.checkpointDiff, (scope, [input, ...extra]) => {
     const parsed = checkpointDiffSchema.safeParse(input)
@@ -367,7 +375,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationCheckpointDiff(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
 
   handle(ipcInvoke.conversation.listAll, async (event, rawFilter: unknown, ...extra: unknown[]) => {
     const window = getMain()
@@ -394,6 +402,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
 
     if (!sameDocument()) return changed()
     const deduped = new Map<string, ConversationAggregatedThread>()
+    const succeededRootKeys = new Set<string>()
     let firstFailure: IpcFail | null = null
     let succeededCount = 0
 
@@ -405,6 +414,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
         continue
       }
       succeededCount += 1
+      succeededRootKeys.add(pathKey(target.root))
       for (const thread of res.threads) {
         if (!deduped.has(thread.id)) {
           deduped.set(thread.id, {
@@ -418,6 +428,12 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     }
 
     if (succeededCount === 0 && firstFailure) return firstFailure
+    if (!parsed.data.archived && !parsed.data.query && succeededRootKeys.size > 0) {
+      getTaskExecutionOrchestrator().reconcileMissingThreads(
+        succeededRootKeys,
+        new Set(deduped.keys()),
+      )
+    }
     const items = [...deduped.values()]
       .sort((a, b) => {
         const pinDiff = threadTimestampMs(b.thread.pinnedAt) - threadTimestampMs(a.thread.pinnedAt)
@@ -535,7 +551,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
     if (!scope.matchesRoot(root)) return changed()
     return inScope(scope, () => listConversationThreads(scope.root, scope.isCurrent, withTask(scope, parsed.data)))
-  }, 0, 1)
+  }, 0, 1, true, ([, filter]) => !filter || typeof filter !== 'object' || !('task' in filter) || filter.task === undefined)
   register(ipcInvoke.conversation.read, (scope, [threadId, root, task, ...extra]) => {
     const parsed = threadIdSchema.safeParse(threadId)
     const locator = conversationTaskLocatorSchema.optional().safeParse(task)
@@ -570,21 +586,21 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
         return first
       }
     })
-  }, 1, 2, false)
+  }, 1, 2, false, ([, , task]) => task === undefined)
   register(ipcInvoke.conversation.events, (scope, [input, ...extra]) => {
     const parsed = eventsSchema.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationEvents(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.command, (scope, [commandId, root, task, ...extra]) => {
     const parsed = commandIdSchema.safeParse(commandId)
     const locator = conversationTaskLocatorSchema.optional().safeParse(task)
     if (!locator.success || extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
     if (!scope.matchesRoot(root)) return changed()
     return inScope(scope, () => readConversationCommand(scope.root, parsed.data, scope.isCurrent, scope.task))
-  }, 1, 2, false)
+  }, 1, 2, false, ([, , task]) => task === undefined)
   register(ipcInvoke.conversation.apply, (scope, [input, ...extra]) => {
     const parsed = applySchema.safeParse(input)
     if (extra.length) return invalid()
@@ -633,10 +649,25 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           removedIds: result.receipt.rollbackArtifacts.removedIds,
         }).catch(() => undefined)
       }
+      if (
+        result.ok
+        && body.command.type === 'thread.delete'
+        && result.receipt.dispatch === 'completed'
+      ) {
+        await getTaskExecutionOrchestrator()
+          .removeByThreadId(body.command.threadId, {
+            skipThreadDelete: true,
+            force: body.command.force === true,
+            detachIfDirty: true,
+          })
+          .catch(() => undefined)
+      }
       return result
     }, body.command.commandId)
   }, 0, 0, true, ([input]) => {
     if (!input || typeof input !== 'object' || ('task' in input && input.task !== undefined)) return false
+    const cwd = 'cwd' in input && typeof input.cwd === 'string' ? input.cwd : undefined
+    if (cwd && getTaskExecutionOrchestrator().findTrustedExecutionRoot(cwd)) return true
     const command = 'command' in input ? input.command : undefined
     return Boolean(command && typeof command === 'object' && 'type' in command && typeof command.type === 'string' && recentMetadataCommands.has(command.type))
   })
@@ -653,27 +684,27 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationEventDelta(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.history, (scope, [input, ...extra]) => {
     const parsed = historySchema.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationHistory(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.drivers, (scope, [cwd, task, ...extra]) => {
     const parsed = conversationTaskLocatorSchema.optional().safeParse(task)
     if (!parsed.success || extra.length || !rootSchema.safeParse(cwd).success) return invalid()
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => listConversationDrivers(scope.root, scope.isCurrent, scope.task))
-  }, 0, 1, false)
+  }, 0, 1, false, ([, task]) => task === undefined)
   register(ipcInvoke.conversation.describeDriver, (scope, [input, ...extra]) => {
     const parsed = describeDriverSchema.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => describeConversationDriver(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.attachmentStage, (scope, [input, ...extra]) => {
     const parsed = attachmentStage.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
@@ -689,7 +720,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
       }), page.isCurrent))
     }
     return inScope(scope, () => stageConversationAttachment(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.attachmentPick, async (scope, [input, ...extra]) => {
     const parsed = attachmentTarget.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
@@ -710,28 +741,28 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
         : error instanceof DaemonError && error.code === 'E_CONFLICT' ? IpcErrorCode.Conflict : IpcErrorCode.Io
       return ipcFail(code, error instanceof DaemonError ? error.message : '无法读取所选文件。')
     }
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.attachmentList, (scope, [input, ...extra]) => {
     const parsed = attachmentTarget.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...target } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => listConversationAttachments(scope.root, withTask(scope, target), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.attachmentRelease, (scope, [input, ...extra]) => {
     const parsed = attachmentRelease.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => releaseConversationAttachment(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.attachmentRead, (scope, [input, ...extra]) => {
     const parsed = attachmentRead.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationAttachment(scope.root, withTask(scope, body), scope.isCurrent))
-  })
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   handle(ipcInvoke.conversation.usageLimits, (event, raw?: unknown, ...extra: unknown[]) => {
     const window = getMain()
     if (!window || !captureAppWindowDocument(window, event)) {

@@ -1,6 +1,7 @@
 import '../shared/csp-validation'
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
+import type { PrewarmIntent, ResourceTierEvent } from '../shared/resource-tier'
 import { normalizeThemePreference } from '../shared/theme'
 import type { DocumentWindowApi, DocumentOriginReturn } from '../shared/document-windows'
 import type {
@@ -44,6 +45,7 @@ import type { CruxWorkApi } from '../shared/crux-work'
 import type { ConversationApi } from '../shared/private-conversations'
 import type { DesignWorkspaceApi, DesignWorkspacePushEvent } from '../shared/design-workspace'
 import type { OpenArtifactApi, OpenArtifactPushEvent } from '../shared/open-artifact'
+import type { TaskExecutionApi, TaskExecutionEvent } from '../shared/task-execution-session'
 import { speech } from './speech'
 
 /** 订阅推送信封（subscriptionId 关联；backend/ipc/observability.ts 广播口径） */
@@ -138,6 +140,27 @@ async function invokeCrux<K extends CruxInvokeMethod>(method: K, input?: unknown
 
 const api = {
   speech,
+  taskExecution: {
+    list: (filter) => ipcRenderer.invoke(ipcInvoke.taskExecution.list, filter),
+    get: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.get, sessionId),
+    inspectRepo: (repoRoot) => ipcRenderer.invoke(ipcInvoke.taskExecution.inspectRepo, repoRoot),
+    listEngines: (repoRoot) => ipcRenderer.invoke(ipcInvoke.taskExecution.listEngines, repoRoot),
+    pickRepo: () => ipcRenderer.invoke(ipcInvoke.taskExecution.pickRepo),
+    launch: (req) => ipcRenderer.invoke(ipcInvoke.taskExecution.launch, req),
+    steer: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.steer, input),
+    respondApproval: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.respondApproval, input),
+    stop: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.stop, sessionId),
+    handToBot: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.handToBot, input),
+    reclaimFromBot: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.reclaimFromBot, sessionId),
+    runChecks: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.runChecks, input),
+    revertTurn: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.revertTurn, sessionId),
+    adoptChanges: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.adoptChanges, sessionId),
+    syncOutputs: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.syncOutputs, input),
+    startReview: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.startReview, sessionId),
+    preflightRemove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.preflightRemove, input),
+    remove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.remove, input),
+    onEvent: (listener) => subscribe<TaskExecutionEvent>(ipcEvent.taskExecutionEvent, listener)
+  } satisfies TaskExecutionApi,
   designWorkspace: {
     list: () => ipcRenderer.invoke(ipcInvoke.designWorkspace.list),
     get: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.get, input),
@@ -509,6 +532,11 @@ const api = {
     stop: () => ipcRenderer.invoke(ipcInvoke.daemon.stop),
     restart: () => ipcRenderer.invoke(ipcInvoke.daemon.restart),
     inspectRecovery: () => ipcRenderer.invoke(ipcInvoke.daemon.inspectRecovery),
+    health: () => ipcRenderer.invoke(ipcInvoke.daemon.health),
+    refreshHealth: () => ipcRenderer.invoke(ipcInvoke.daemon.refreshHealth),
+    setAutoSwitchOnIdle: (enabled) => ipcRenderer.invoke(ipcInvoke.daemon.setAutoSwitchOnIdle, { enabled }),
+    switchNow: (input) => ipcRenderer.invoke(ipcInvoke.daemon.switchNow, input),
+    onHealthChanged: (listener) => subscribe(ipcEvent.daemonHealthChanged, listener),
     onOpenSettings: (listener) => subscribe(ipcEvent.daemonOpenSettings, listener),
     preferences: () => ipcRenderer.invoke(ipcInvoke.daemon.preferences),
     setPreferences: (input) => ipcRenderer.invoke(ipcInvoke.daemon.setPreferences, input),
@@ -961,6 +989,10 @@ const api = {
   windowClose: () => ipcRenderer.send(ipcInvoke.win.close),
   appQuit: () => ipcRenderer.invoke(ipcInvoke.win.quit),
   onWindowMaximized: (cb: (maximized: boolean) => void) => subscribe(ipcEvent.windowMaximized, cb),
+  onResourceTier: (cb: (event: ResourceTierEvent) => void) => subscribe<ResourceTierEvent>(ipcEvent.resourceTier, cb),
+  clearWebFrameCache: () => { webFrame.clearCache() },
+  prewarmIntent: (intent: PrewarmIntent) =>
+    ipcRenderer.invoke(ipcInvoke.resource.prewarmIntent, intent) as Promise<{ ok: boolean; skipped?: boolean }>,
 
   docOpen: (opts: { key: string; title: string; file: string; theme: string }) =>
     ipcRenderer.invoke(ipcInvoke.doc.open, opts) as Promise<{ ok: boolean; focused?: boolean; error?: string }>,

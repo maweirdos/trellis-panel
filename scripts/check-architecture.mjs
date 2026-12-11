@@ -189,8 +189,37 @@ function loadKind(kind, query) {
   return kind
 }
 
+// Bare package specifiers (npm packages) per file, classified by load kind (static / require / dynamic / lazy-require).
+// Local resolution above only produces first-party nodes; closure gates below also need third-party leaves.
+const packageReferences = new Map()
+function packageName(id) {
+  if (id.startsWith('.') || id.startsWith('/') || /^[a-zA-Z]:/.test(id) || isBuiltin(id) || /^electron(?:\/|$)/.test(id)) return null
+  const parts = id.split('/')
+  return id.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+}
+
+const electronDirectImporters = new Map()
 for (const [file, refs] of references) {
-  references.set(file, refs.map(ref => resolveReference(file, ref)).filter(Boolean))
+  const packages = []
+  for (const ref of refs) {
+    if (ref.kind !== 'type') {
+      const [id] = ref.specifier.split('?', 2)
+      if (/^electron(?:\/|$)/.test(id)) {
+        if (!electronDirectImporters.has(file)) electronDirectImporters.set(file, new Set())
+        electronDirectImporters.get(file).add(id)
+      }
+    }
+  }
+  const resolved = []
+  for (const ref of refs) {
+    const local = resolveReference(file, ref)
+    if (local) { resolved.push(local); continue }
+    const [id] = ref.specifier.split('?', 2)
+    const name = ref.kind === 'type' ? null : packageName(id)
+    if (name) packages.push({ name, specifier: id, kind: ref.kind })
+  }
+  packageReferences.set(file, packages)
+  references.set(file, resolved)
 }
 
 // The standalone service installs only its own lockfile. Even a type import of the
@@ -270,8 +299,155 @@ function checkGraph(name, entries, teamWeb) {
 
 const baseCount = checkGraph('source', files.filter(file => layers.get(file) !== web), false)
 const webCount = checkGraph('team-web', files.filter(file => layers.get(file) === web), true)
+
+// Pure-Node daemon host gate: src/main/daemon/host.ts must not transitively import electron.
+{
+  const daemonHostEntry = 'src/main/daemon/host.ts'
+  if (references.has(daemonHostEntry)) {
+    const parent = new Map([[daemonHostEntry, null]])
+    const queue = [daemonHostEntry]
+    while (queue.length > 0) {
+      const current = queue.shift()
+      if (electronDirectImporters.has(current)) {
+        const chain = []
+        let cursor = current
+        while (cursor) {
+          chain.unshift(cursor)
+          cursor = parent.get(cursor)
+        }
+        const ids = [...electronDirectImporters.get(current)].join(', ')
+        violations.add('Daemon pure-Node boundary violation: ' + chain.join(' -> ') + ' imports ' + ids)
+      }
+      for (const ref of references.get(current) ?? []) {
+        const kind = loadKind(ref.kind, ref.query)
+        if (kind === 'type' || kind === 'asset') continue
+        if (!parent.has(ref.target)) {
+          parent.set(ref.target, current)
+          queue.push(ref.target)
+        }
+      }
+    }
+  }
+}
+// Startup static-closure gate: synchronous (static import / eager require) closures of the startup entries
+// must not reach the full daemon wire protocol or heavy leaf packages; those belong behind import()/lazy require.
+const GUI_STARTUP_FORBIDDEN = {
+  files: ['src/shared/daemon/protocol.ts', 'src/shared/daemon-runtime.ts'],
+  packages: ['effect', '@tiptap/*', 'marked', 'fflate', 'electron-updater', 'undici', 'parse5', 'css-tree', 'js-yaml']
+}
+const DAEMON_KERNEL_FORBIDDEN = {
+  files: [
+    'src/shared/daemon/protocol.ts',
+    'src/shared/daemon-runtime.ts',
+    'src/shared/bot-domain.ts',
+    'src/main/services/acp.ts',
+    'src/main/services/workflow-desktop.ts',
+    'src/main/daemon/integration-legacy.ts',
+    'src/main/daemon/jira.ts',
+    'src/main/daemon/gitlab.ts',
+    'src/main/daemon/external-work.ts',
+    'src/main/daemon/feishu.ts',
+    'src/main/daemon/feishu-domain.ts',
+    'src/main/daemon/dingtalk.ts',
+    'src/main/daemon/dingtalk-domain.ts'
+  ],
+  prefixes: [
+    'src/main/services/daemon-client/',
+    'src/main/services/acp/',
+    'src/main/services/integrations/providers/',
+    'src/main/services/integrations/jira-workspace/',
+    'src/main/services/integrations/gitlab-workspace/',
+    'src/main/services/integrations/feishu-workspace/',
+    'src/main/services/integrations/dingtalk-workspace/',
+    'src/main/services/integrations/external-work/',
+    'src/main/daemon/bot-domain/',
+    'src/main/services/team-platform/',
+    'src/main/services/conversation/',
+    'src/main/services/workflow-application/',
+    'src/main/services/workflow-cutover/',
+    'src/main/services/crux/',
+    'src/main/services/knowledge-access/',
+    'src/main/services/pi/'
+  ],
+  packages: ['effect']
+}
+const STATIC_CLOSURE_RULES = [
+  { entry: 'src/main/bootstrap.ts', ...GUI_STARTUP_FORBIDDEN },
+  { entry: 'src/main/daemon/gui-scope.ts', ...GUI_STARTUP_FORBIDDEN },
+  { entry: 'src/main/index.ts', ...GUI_STARTUP_FORBIDDEN },
+  { entry: 'src/main/desktop-runtime-deps.ts', files: [], packages: ['marked', 'fflate', '@tiptap/*', 'parse5', 'css-tree', 'electron-updater'] },
+  { entry: 'src/renderer/src/main.tsx', files: ['src/shared/daemon/protocol.ts', 'src/shared/daemon-runtime.ts'], packages: ['effect', '@tiptap/*', 'marked', 'zod'] },
+  { entry: 'src/main/daemon/host.ts', ...DAEMON_KERNEL_FORBIDDEN }
+]
+const closureStats = []
+function matchesPackage(name, pattern) {
+  return pattern.endsWith('/*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern
+}
+for (const rule of STATIC_CLOSURE_RULES) {
+  if (!references.has(rule.entry)) {
+    violations.add('Static closure gate entry is missing: ' + rule.entry)
+    continue
+  }
+  const parent = new Map([[rule.entry, null]])
+  const queue = [rule.entry]
+  const chainOf = (file) => {
+    const chain = []
+    for (let cursor = file; cursor; cursor = parent.get(cursor)) chain.unshift(cursor)
+    return chain.join(' -> ')
+  }
+  let bytes = 0
+  while (queue.length > 0) {
+    const current = queue.shift()
+    bytes += readFileSync(current).byteLength
+    if (current !== rule.entry && (rule.files.includes(current) || (rule.prefixes ?? []).some(prefix => current.startsWith(prefix)))) {
+      violations.add('Static closure violation (' + rule.entry + '): ' + chainOf(current))
+    }
+    for (const pkg of packageReferences.get(current) ?? []) {
+      if (pkg.kind !== 'static' && pkg.kind !== 'require') continue
+      if (rule.packages.some(pattern => matchesPackage(pkg.name, pattern))) {
+        violations.add('Static closure violation (' + rule.entry + '): ' + chainOf(current) + ' -> ' + pkg.specifier)
+      }
+    }
+    for (const ref of references.get(current) ?? []) {
+      const kind = loadKind(ref.kind, ref.query)
+      if (kind !== 'static' && kind !== 'require') continue
+      if (!parent.has(ref.target)) {
+        parent.set(ref.target, current)
+        queue.push(ref.target)
+      }
+    }
+  }
+  closureStats.push(rule.entry.split('/').pop() + ' ' + parent.size + ' files/' + Math.round(bytes / 1024) + ' KB')
+}
+
+// Daemon capability isolation gate: no daemon capability module may reach services/daemon-client/** (even dynamically).
+for (const capEntry of files.filter(f => f.startsWith('src/main/daemon/capabilities/') && f.endsWith('.ts'))) {
+  const parent = new Map([[capEntry, null]])
+  const queue = [capEntry]
+  while (queue.length > 0) {
+    const current = queue.shift()
+    if (current.startsWith('src/main/services/daemon-client/')) {
+      const chain = []
+      for (let cursor = current; cursor; cursor = parent.get(cursor)) chain.unshift(cursor)
+      violations.add('Daemon capability layer-inversion violation (' + capEntry + '): ' + chain.join(' -> '))
+      break
+    }
+    for (const ref of references.get(current) ?? []) {
+      const kind = loadKind(ref.kind, ref.query)
+      if (kind === 'type' || kind === 'asset') continue
+      if (!parent.has(ref.target)) {
+        parent.set(ref.target, current)
+        queue.push(ref.target)
+      }
+    }
+  }
+}
+
 if (dot) console.log([...dotLines, '}'].join('\n'))
 if (violations.size) {
   for (const violation of violations) console.error(violation)
   process.exitCode = 1
-} else if (!dot) console.log('Architecture verified: ' + files.length + ' files, ' + baseCount + ' source and ' + webCount + ' team-web local references')
+} else if (!dot) {
+  console.log('Architecture verified: ' + files.length + ' files, ' + baseCount + ' source and ' + webCount + ' team-web local references')
+  console.log('Startup static closures: ' + closureStats.join('; '))
+}

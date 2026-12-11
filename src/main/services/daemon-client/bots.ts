@@ -12,7 +12,8 @@ import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
 import { DaemonError } from '../../daemon/errors'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
-import { daemonClientContext, daemonManager } from './manager'
+import { emitDaemonHealthSignal } from './health-signal'
+import { daemonClientContext, upgradeDaemonInPlace } from './manager'
 import { nativeGuiDaemonConnectionPool } from './pool'
 
 async function connectBotClient(context: Awaited<ReturnType<typeof daemonClientContext>>, isEmergency: boolean): Promise<{
@@ -29,15 +30,16 @@ async function connectBotClient(context: Awaited<ReturnType<typeof daemonClientC
     return { client, dedicated: undefined }
   } catch (error) {
     if (error instanceof DaemonError && error.code === 'E_VERSION') {
-      // Idle outdated daemon is upgraded silently by daemonManager.start(); busy owners keep E_BUSY safely.
-      const started = await daemonManager.start()
-      if (started.ok) {
+      emitDaemonHealthSignal({ kind: 'version-mismatch', detail: error.message })
+      // 仅在旧后台完全空闲时无弹窗静默热切；若有活跃任务则安全保留原 E_VERSION，绝不从后台轮询弹出独立 Modal。
+      const upgraded = await upgradeDaemonInPlace({ allowInterrupt: false })
+      if (upgraded.ok) {
         const refreshed = await daemonClientContext()
         const nextClient = await nativeGuiDaemonConnectionPool(refreshed).get()
         requireCurrentDaemonBuild(refreshed, nextClient.lease)
         return { client: nextClient, dedicated: undefined }
       }
-      throw new DaemonError(started.code, started.error, started.outcome)
+      throw error
     }
     throw error
   }
@@ -59,7 +61,7 @@ export async function callBotDaemon<M extends BotDaemonMethod>(
     dedicatedClient = dedicated
 
     if (isEmergency && JSON.stringify(readLease(context)) !== JSON.stringify(client.lease)) {
-      throw new DaemonError('E_CONFLICT', '后台小助手宿主身份已变更，请重试操作。')
+      throw new DaemonError('E_CONFLICT', '后台 CruxBot 宿主身份已变更，请重试操作。')
     }
 
     const reply = await client.request(

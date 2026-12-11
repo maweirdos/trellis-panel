@@ -1,6 +1,8 @@
 import { createConnection, type Socket } from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { authenticatedSchema, challengeSchema, daemonNotificationSchema, daemonResponseSchema, daemonResults, DAEMON_LIMITS, MUTATING_DAEMON_METHODS, type DaemonData, type DaemonMethod, type DaemonNotification, type DaemonPayload, type DaemonResult, type WorkspaceGrant, type ProcessOwner } from '../../../shared/daemon'
+import { authenticatedSchema, challengeSchema, daemonNotificationSchema, daemonResponseSchema, type DaemonNotification, type DaemonResult } from '../../../shared/daemon/envelope'
+import { DAEMON_LIMITS } from '../../../shared/daemon/core'
+import type { DaemonData, DaemonMethod, DaemonPayload, WorkspaceGrant, ProcessOwner } from '../../../shared/daemon/protocol'
 import type { DaemonContext } from '../../daemon/context'
 import { readLease, verifiedLease, type DaemonLease } from '../../daemon/lease'
 import { sameOwner } from '../../daemon/native'
@@ -11,6 +13,23 @@ import { loadNativeGuiGrant } from '../../daemon/native-gui-grant'
 
 export interface DaemonRequestOptions { workspace?: WorkspaceGrant; commandId?: string; timeoutMs?: number }
 type Pending = { method: DaemonMethod; bytes: number; commandId?: string; timer: ReturnType<typeof setTimeout>; complete: (value: DaemonResult<unknown>) => void }
+type WireProtocol = typeof import('../../../shared/daemon/protocol')
+
+/**
+ * 完整业务线协议（按方法的结果 schema 与变更方法表，连带 effect）不进入 GUI 启动静态闭包：
+ * 首次连接时与握手并行异步加载，连接对象只在协议表就绪后交付，故请求与响应路径始终同步可用。
+ */
+let wireProtocol: WireProtocol | undefined
+let wireProtocolLoad: Promise<WireProtocol> | undefined
+function loadWireProtocol(): Promise<WireProtocol> {
+  if (wireProtocol) return Promise.resolve(wireProtocol)
+  wireProtocolLoad ??= import('../../../shared/daemon/protocol').then((mod) => { wireProtocol = mod; return mod }, (error: unknown) => { wireProtocolLoad = undefined; throw error })
+  return wireProtocolLoad
+}
+function requireWireProtocol(): WireProtocol {
+  if (!wireProtocol) throw new DaemonError('E_UNAVAILABLE', 'The daemon wire protocol is not loaded yet.')
+  return wireProtocol
+}
 
 /** Native-only. Disconnect never cancels admitted work and writes are never automatically retried. */
 export class DaemonClient {
@@ -43,6 +62,17 @@ export class DaemonClient {
     return this.connectWithAuthority(context, await loadNativeGuiGrant(context))
   }
   private static async connectWithAuthority(context: DaemonContext, nativeGui?: (challenge: unknown, client: ProcessOwner) => string): Promise<DaemonClient> {
+    const protocolReady = loadWireProtocol()
+    const client = await this.handshake(context, nativeGui)
+    try {
+      await protocolReady
+    } catch (error) {
+      client.close()
+      throw error
+    }
+    return client
+  }
+  private static async handshake(context: DaemonContext, nativeGui?: (challenge: unknown, client: ProcessOwner) => string): Promise<DaemonClient> {
     const lease = await verifiedLease(context)
     if (!lease) throw new DaemonError('E_UNAVAILABLE', 'No verified daemon is running for this user/profile. Start it explicitly.')
     await context.protection.refresh()
@@ -95,7 +125,7 @@ export class DaemonClient {
         if (response.result.commandId && response.result.commandId !== pending.commandId) result = daemonFailure(new DaemonError('E_UNKNOWN', 'Daemon acknowledgement refers to a different command. Inspect the original command receipt.', 'unknown'), pending.commandId)
         else result = { ...response.result, ...(pending.commandId ? { commandId: pending.commandId } : {}) }
       } else {
-        const data = daemonResults[pending.method].safeParse(response.result.data)
+        const data = requireWireProtocol().daemonResults[pending.method].safeParse(response.result.data)
         result = data.success ? { ok: true, data: data.data } : daemonFailure(new DaemonError('E_UNKNOWN', 'Daemon returned an invalid result. Inspect the original command receipt.', 'unknown'), pending.commandId)
       }
     } catch { result = daemonFailure(new DaemonError('E_UNKNOWN', 'Daemon returned an invalid result. Inspect the original command receipt.', 'unknown'), pending.commandId) }
@@ -117,7 +147,9 @@ export class DaemonClient {
   }
   async request<M extends DaemonMethod>(method: M, payload: DaemonPayload<M>, options: DaemonRequestOptions = {}): Promise<DaemonResult<DaemonData<M>>> {
     if (this.closed || this.socket.destroyed) return daemonFailure(new DaemonError('E_UNAVAILABLE', 'The daemon client is disconnected.'), options.commandId)
-    const commandId = MUTATING_DAEMON_METHODS.includes(method) || options.commandId ? options.commandId ?? randomUUID() : undefined
+    const protocol = wireProtocol
+    if (!protocol) return daemonFailure(new DaemonError('E_UNAVAILABLE', 'The daemon wire protocol is not loaded yet.'), options.commandId)
+    const commandId = protocol.MUTATING_DAEMON_METHODS.includes(method) || options.commandId ? options.commandId ?? randomUUID() : undefined
     const requestId = randomUUID()
     let frame: Buffer
     try { frame = encodeFrame({ type: 'request', version: 1, requestId, expectedEpoch: this.epoch, method, payload, ...(commandId ? { commandId } : {}), ...(options.workspace ? { workspace: options.workspace } : {}) }) }

@@ -9,7 +9,6 @@ import type { ConversationRead, ConversationSend } from '../../../shared/private
 import { IpcErrorCode } from '../../../shared/ipc-errors'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
 import { saveSelectedFile } from '../private-conversations/files'
-import { zipSync, strToU8 } from 'fflate'
 import { writeRevision } from '../private-conversations/requirement-files'
 import { DesignStorage, defaultFrames, makeSnapshot } from './storage'
 import { assertGenerationCurrent, assertPageHtml, generationEvents, readGeneration } from './source'
@@ -817,6 +816,8 @@ export class DesignWorkspace {
     let bytes: Buffer
     if (input.format === 'prototype') bytes = Buffer.from(prototype)
     else {
+      // 压缩库只在导出源码包时加载，不进入主进程 IPC 注册的同步闭包。
+      const { zipSync, strToU8 } = await import('fflate')
       const entries: Record<string, Uint8Array> = { 'index.html': strToU8(prototype) }
       for (const page of snapshot.pages) entries[`pages/${page.id}.html`] = strToU8(page.html)
       entries['design.json'] = strToU8(JSON.stringify({ version: 1, id: managed.record.id, title: snapshot.title, revision: snapshot.revision, frames: snapshot.frames,

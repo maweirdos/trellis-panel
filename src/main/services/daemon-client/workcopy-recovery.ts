@@ -1,13 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkcopyRecoveryInput, WorkcopyRecoveryResult } from '../../../shared/bootstrap'
 import type { DaemonResult } from '../../../shared/daemon'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { daemonFailure } from '../../daemon/errors'
 import { readLease, verifiedLease } from '../../daemon/lease'
 import { processIdentity, sameOwner } from '../../daemon/native'
 import { DaemonClient } from './client'
 import { daemonClientContext } from './manager'
 
-const attempts = new Map<string, { commandId: string; promise: Promise<DaemonResult<WorkcopyRecoveryResult>> }>()
+const attempts = new BoundedMap<string, { commandId: string; promise: Promise<DaemonResult<WorkcopyRecoveryResult>> }>({
+  maxEntries: 128,
+  ttlMs: 30 * 60_000
+})
 const leaseDigest = (token: string): string => createHash('sha256').update(token).digest('hex')
 
 function payload(input: WorkcopyRecoveryInput, commandId: string): { leaseId: string; owner: WorkcopyRecoveryInput['owner']; acceptedEvidence: WorkcopyRecoveryInput['acceptedEvidence']; commandId: string } {

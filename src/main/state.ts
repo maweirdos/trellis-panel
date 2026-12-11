@@ -9,9 +9,11 @@ import { app } from 'electron'
 import { join, resolve, relative, sep, extname } from 'path'
 import { readFileSync, writeFileSync, statSync, existsSync, mkdirSync, rmSync } from 'fs'
 import { BrowserWindow } from 'electron'
-import { scanProject, TEXT_EXTS } from './services/scan'
+import { scanProject, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
 import { TrellisWatcher } from './services/watcher'
-import { clearDocumentCache, clearReaderDocuments, routeReaderDocumentChange, resolveAuthorizedDocumentPath } from './services/documents'
+import { clearDocumentCache } from './services/documents/controller'
+import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
+import { resolveAuthorizedDocumentPath } from './services/documents/paths'
 import { getSettings, pushRecentProject } from './services/store'
 import { clearGitCache } from './services/git'
 import { recordActivity } from './services/activity'
@@ -20,7 +22,7 @@ import { deliverToast } from './services/notifications'
 import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
 import { prewarmConversationWorkspace, selectRuntimeObservationRoot } from './services/daemon-client/runtime'
 import { createTaskRecordAt } from './services/task-record'
-import { closeObservationForProject, initObservationForRoot } from './services/observability'
+import { registerLazySyncCleanup, trackLazyCleanupLoad } from './ipc/lazy-ipc'
 import { startHttpApi, stopHttpApi } from './services/httpapi'
 import { WeknoraSpecSyncer } from './services/weknora'
 import { accessEventLog } from './services/access/event-log'
@@ -40,6 +42,39 @@ let latestSnapshot: ProjectSnapshot | null = null
 /** task dirs seen in the current project — drives the Inbox "new task" diff */
 let knownTaskDirs = new Set<string>()
 export const watcher = new TrellisWatcher()
+
+type ObservabilityModule = typeof import('./services/observability')
+let observabilityMod: ObservabilityModule | null = null
+let observabilityPromise: Promise<ObservabilityModule> | null = null
+
+function loadObservability(): Promise<ObservabilityModule> {
+  if (observabilityMod) return Promise.resolve(observabilityMod)
+  if (observabilityPromise) return observabilityPromise
+  const pending = import('./services/observability').then((mod) => {
+    observabilityMod = mod
+    registerLazySyncCleanup('observation', mod.stopObservationWorker)
+    return mod
+  })
+  observabilityPromise = pending
+  trackLazyCleanupLoad('observation', pending)
+  void pending.catch(() => {
+    if (observabilityPromise === pending) observabilityPromise = null
+  })
+  return pending
+}
+
+const SNAPSHOT_COALESCE_MS = 150
+const SNAPSHOT_MAX_WAIT_MS = 600
+let snapshotTimer: ReturnType<typeof setTimeout> | null = null
+let snapshotCoalesceStartedAt = 0
+
+function clearPendingSnapshotTimer(): void {
+  if (snapshotTimer) {
+    clearTimeout(snapshotTimer)
+    snapshotTimer = null
+  }
+  snapshotCoalesceStartedAt = 0
+}
 
 /* WeKnora spec 同步：变更进队列，静默期后批量推送公司库 */
 const weknoraSpecSync = new WeknoraSpecSyncer({
@@ -185,7 +220,34 @@ function toastFocusTask(dirName: string, t: ToastEvent): void {
   })
 }
 
+/**
+ * 面向高频文件变更的有界合并防抖（150ms 合并窗口、600ms 最大等待上限），
+ * 避免 AI 批量写文件时反复触发同步全盘扫描与全量 IPC 克隆拷贝；
+ * 显式直接调用（如创建/删除/修改任务）仍走 `sendSnapshot()` 保持同步即时语义。
+ */
+export function scheduleSnapshot(): void {
+  if (!projectRoot) return
+  const capturedRoot = projectRoot
+  const capturedGeneration = projectGeneration
+  const now = Date.now()
+  if (snapshotCoalesceStartedAt === 0) snapshotCoalesceStartedAt = now
+  const remainingCap = SNAPSHOT_MAX_WAIT_MS - (now - snapshotCoalesceStartedAt)
+  if (remainingCap <= 0) {
+    if (!snapshotTimer) sendSnapshot()
+    return
+  }
+  const delay = Math.min(SNAPSHOT_COALESCE_MS, remainingCap)
+  if (snapshotTimer) clearTimeout(snapshotTimer)
+  snapshotTimer = setTimeout(() => {
+    clearPendingSnapshotTimer()
+    if (projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
+    sendSnapshot()
+  }, delay)
+  snapshotTimer.unref()
+}
+
 export function sendSnapshot(): void {
+  clearPendingSnapshotTimer()
   if (!projectRoot) return
   try {
     latestSnapshot = scanProject(projectRoot)
@@ -272,17 +334,23 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
     if (!snap.meta.trellisExists) {
       return ipcFail(IpcErrorCode.InvalidArg, '该目录下没有 .trellis/ —— 请先在项目中运行 trellis init')
     }
+    const prevRoot = projectRoot
     projectRoot = snap.meta.root
     selectRuntimeObservationRoot(projectRoot)
     projectGeneration += 1
+    clearPendingSnapshotTimer()
     clearMaterialTimers()
     const openedGeneration = projectGeneration
     pushRecentProject(projectRoot)
+    // 切换不同项目时及时释放旧项目的扫描/搜索 LRU 缓存，同时保留刚扫出的新项目缓存
+    if (prevRoot && prevRoot !== snap.meta.root) {
+      clearScanCachesExceptRoot(snap.meta.root)
+    }
     // S0 G2：切换项目清空文档缓存（缓存键含 canonicalPath，但避免旧项目全文驻留）；
     // 同时清空变更信号桥的会话监听（渲染端同步清空全部阅读会话）
     clearDocumentCache()
     clearReaderDocuments()
-    watcher.start(projectRoot, () => { if (projectRoot === snap.meta.root && projectGeneration === openedGeneration) sendSnapshot() }, (path, ev) => {
+    watcher.start(projectRoot, () => { if (projectRoot === snap.meta.root && projectGeneration === openedGeneration) scheduleSnapshot() }, (path, ev) => {
       if (projectRoot !== snap.meta.root || projectGeneration !== openedGeneration) return
       if (ev !== 'unlink') routeSpecFileSync(path)
       routeMaterialNotice(path, ev)
@@ -296,11 +364,17 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
     latestSnapshot = snap
     knownTaskDirs = new Set(snap.tasks.map((t) => t.dirName))
     recordActivity(snap)
-    // S0 G3：观测存储懒初始化（已有绑定才拉起 worker；无绑定不创建任何文件）。
+    // S0 G3：观测存储懒初始化（按需加载模块且已有绑定才拉起 worker；无绑定不创建任何文件）。
     // 异步进行且失败不阻塞项目打开——读取失败按未初始化口径呈现，不算打开失败。
-    void initObservationForRoot(projectRoot).catch(() => {
-      /* 观测初始化失败不影响阅读；下次打开/显式绑定重试 */
-    })
+    const obsRoot = projectRoot
+    void loadObservability()
+      .then((mod) => {
+        if (projectRoot !== obsRoot || projectGeneration !== openedGeneration) return
+        return mod.initObservationForRoot(obsRoot)
+      })
+      .catch(() => {
+        /* 观测初始化失败不影响阅读；下次打开/显式绑定重试 */
+      })
     const warmRoot = projectRoot
     setImmediate(() => { void prewarmConversationWorkspace(warmRoot) })
     return { ok: true, snapshot: snap }
@@ -311,16 +385,22 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
 
 export function closeProjectAt(): void {
   projectGeneration += 1
+  clearPendingSnapshotTimer()
   watcher.stop()
   projectRoot = null
+  latestSnapshot = null
   selectRuntimeObservationRoot(null)
   knownTaskDirs = new Set()
+  panelWrittenAt.clear()
   clearMaterialTimers()
+  clearScanCaches()
+  clearGitCache()
   clearDocumentCache()
   clearReaderDocuments()
   syncWeknoraSpecConfig()
-  // S0 G3：取消观测订阅并关闭库连接（design §5.2 关闭工作区后停止轮询；数据保留）
-  closeObservationForProject()
+  // S0 G3：取消观测订阅并关闭库连接（仅当观测模块已加载过时执行；数据保留）
+  observabilityMod?.closeObservationForProject()
+  uiHooks?.rebuildTray()
 }
 
 /* ---------------- pending focus task（深链聚焦，窗口未就绪时暂存） ---------------- */
@@ -478,8 +558,10 @@ export function applyAutoStart(): void {
 }
 
 export function stopTimers(): void {
+  clearPendingSnapshotTimer()
   watcher.stop()
   weknoraSpecSync.stop()
   clearMaterialTimers()
+  clearScanCaches()
   stopHttpApi()
 }

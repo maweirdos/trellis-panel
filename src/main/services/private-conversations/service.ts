@@ -7,8 +7,8 @@ import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import type { AcpSessionRecord } from '../../../shared/types'
 import type { AcpHistoryEventPage } from '../../../shared/acp-history'
 import type { RuntimeBody, RuntimeBodyMethod, RuntimeCursor } from '../../../shared/daemon-runtime'
-import { runtimeCall } from '../daemon-client/runtime'
 import { ipcEvent } from '../../../shared/ipc-channels'
+import type { ResourceTier } from '../../../shared/resource-tier'
 import { checkedDirectory, directoryIdentity, eligibleWorkspaceFile, FileSizeLimitError, hash, ownedDirectory, readRegular, workspaceFiles, importSelectedFiles, removeImportedFiles, pathKey, inputFileName } from './files'
 import { conversationConfigureSchema, conversationRecoverModelSchema } from '../../../shared/acp-configuration'
 import { ConversationStorage, ConversationStorageError as ConversationError, type ConversationRow as Row, type ConversationMigrationBatch } from './storage'
@@ -37,6 +37,7 @@ export class PrivateConversations {
   private cancelledSends = new Set<string>()
   private observers = new Map<string, { id: string; selected: boolean; busy: boolean; cursor: RuntimeCursor | null; nextAt: number; touchedAt: number; live: boolean }>()
   private observerTimer?: NodeJS.Timeout
+  private resourceTier: ResourceTier = 'active'
   private designHooks?: {
     prepareSend(id: string, input: contract.ConversationSend, current?: () => void): Promise<{ input: contract.ConversationSend; displayText?: string; assertCurrent?: () => void }>
     hasConversation(id: string): boolean
@@ -580,6 +581,29 @@ export class PrivateConversations {
     await this.authorized(row)
     return value.ok ? { ok: true as const, value: value.image } : value
   }
+  /** 由 GUI ResourceGovernor 驱动：active 750ms / idle 3000ms / background 与 pressure 暂停轮询。 */
+  setResourceTier(tier: ResourceTier): void {
+    if (this.resourceTier === tier) return
+    const wasPaused = this.resourceTier === 'background' || this.resourceTier === 'pressure'
+    this.resourceTier = tier
+    this.syncObserverTimer()
+    if (wasPaused && (tier === 'active' || tier === 'idle') && this.observers.size > 0) {
+      for (const state of this.observers.values()) state.nextAt = 0
+      void this.observeTick()
+    }
+  }
+  private observerIntervalMs(): number | null {
+    if (this.resourceTier === 'background' || this.resourceTier === 'pressure') return null
+    return this.resourceTier === 'idle' ? 3_000 : 750
+  }
+  private syncObserverTimer(): void {
+    if (this.observerTimer) { clearInterval(this.observerTimer); this.observerTimer = undefined }
+    if (!this.observers.size) return
+    const intervalMs = this.observerIntervalMs()
+    if (intervalMs === null) return
+    this.observerTimer = setInterval(() => { void this.observeTick() }, intervalMs)
+    this.observerTimer.unref()
+  }
   private observe(id: string): void {
     for (const state of this.observers.values()) state.selected = state.id === id
     const previous = this.observers.get(id)
@@ -587,15 +611,17 @@ export class PrivateConversations {
     for (const [key, state] of this.observers) if (!state.live && !state.selected && !state.busy) this.observers.delete(key)
     if (this.observers.size >= 8) return
     this.observers.set(id, { id, selected: true, busy: false, cursor: null, nextAt: 0, touchedAt: Date.now(), live: false })
-    if (!this.observerTimer) { this.observerTimer = setInterval(() => { void this.observeTick() }, 750); this.observerTimer.unref() }
-    void this.observeTick()
+    if (!this.observerTimer) this.syncObserverTimer()
+    if (this.observerIntervalMs() !== null) void this.observeTick()
   }
   private async observeTick(): Promise<void> {
-    const visible = this.ports.active?.() !== false
+    if (this.observerIntervalMs() === null) return
+    const visible = this.resourceTier === 'active' && this.ports.active?.() !== false
+    const idleBackoff = this.resourceTier === 'idle' ? 3_000 : 750
     await Promise.allSettled([...this.observers.values()].map(async state => {
       if (state.busy || state.nextAt > Date.now()) return
       if (!state.live && Date.now() - state.touchedAt > 15_000) { this.observers.delete(state.id); return }
-      state.busy = true; state.nextAt = Date.now() + (visible ? 1500 : 15_000)
+      state.busy = true; state.nextAt = Date.now() + (visible ? 1500 : this.resourceTier === 'idle' ? 3_000 : 15_000)
       try {
         const row = await this.owned(state.id)
         const page = await this.ports.native<{ ok: true; cursor: RuntimeCursor; resetRequired: boolean; hasMore: boolean; events: Array<{ channel: string; payload: unknown }>; session: AcpSessionRecord } | IpcFail, 'runtime.privateRead'>('runtime.privateRead', { ...this.nativeOwner(row), operation: 'updates', after: state.cursor })
@@ -605,7 +631,7 @@ export class PrivateConversations {
         state.live = page.session.connectionOwned === true || page.session.cleanupRequired === true || Boolean(page.session.pendingPermissions?.length)
         const busy = ['starting', 'busy', 'awaiting_permission', 'cancelling'].includes(page.session.status)
         if (!busy) this.rememberPreview(row, page.session)
-        state.nextAt = Date.now() + (visible && page.hasMore ? 0 : visible && busy ? 750 : 15_000)
+        state.nextAt = Date.now() + (visible && page.hasMore ? 0 : busy ? idleBackoff : 15_000)
         if (page.resetRequired) { this.ports.publish(ipcEvent.acpState, { ...page.session, session: { ...page.session, events: [] } }); this.ports.publish(ipcEvent.daemonRuntimeReset, { projectRoot: row.conversation.workspace.root }) }
         for (const event of page.events) this.ports.publish(event.channel, event.payload)
       } catch (error) {
@@ -617,4 +643,3 @@ export class PrivateConversations {
   }
   dispose(): void { this.releaseDirectoryGrants(); this.releasePdfLocators(); this.previewSources.clear(); this.observers.clear(); if (this.observerTimer) { clearInterval(this.observerTimer); this.observerTimer = undefined } }
 }
-export function privateConversationNative<T, M extends RuntimeBodyMethod>(method: M, body: RuntimeBody<M>, commandId?: string, current?: () => boolean): Promise<T> { return runtimeCall<T, M>('', method, body, commandId, current) }

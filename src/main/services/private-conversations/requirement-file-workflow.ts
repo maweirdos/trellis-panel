@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getUserDataPath } from '../../daemon/host-env'
 import { z } from 'zod'
 import { checkedDirectory, hash, pathKey } from './files'
 import { PrivateConversations } from './service'
@@ -8,7 +8,7 @@ const fileSchema = z.object({ fileId: z.string().min(1).max(256), originalPath: 
 /** Reopen the original creator's current conversation and verify every selected original file. */
 export async function authorizeRequirementFilesForWorkflow(input: { conversationId: string; creatorId: string; files: unknown[]; assertCurrent(): void }): Promise<void> {
   const files = z.array(fileSchema).max(24).parse(input.files)
-  const userData = checkedDirectory(app.getPath('userData'))
+  const userData = checkedDirectory(getUserDataPath())
   const service = new PrivateConversations({ directory: () => userData, native: async () => { throw new Error('只读授权不支持原生执行') }, publish: () => {} })
   try {
     input.assertCurrent()

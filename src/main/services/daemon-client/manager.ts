@@ -1,4 +1,5 @@
-import { app } from 'electron'
+import { realpathSync } from 'node:fs'
+import { getAppPath, getAppVersion } from '../../daemon/host-env'
 import { createDaemonContext, createLifecycleControlContext, type DaemonContext } from '../../daemon/context'
 import { processIdentity, sameOwner } from '../../daemon/native'
 import { readLease, verifiedLease } from '../../daemon/lease'
@@ -8,7 +9,8 @@ import { launchDaemonProcess } from '../../daemon/launch'
 import { DaemonError, daemonFailure } from '../../daemon/errors'
 import { DaemonClient } from './client'
 import { runDaemonLifecycle, type LifecycleConfirmation, type LifecycleOptions } from './lifecycle'
-import { daemonConnectionPool } from './pool'
+import { daemonConnectionPool, disposeDaemonPools } from './pool'
+import { emitDaemonHealthSignal } from './health-signal'
 import { assertLifecycleReleased } from '../../daemon/lifecycle-fence'
 import type { DaemonApi, DaemonData, DaemonMethod, DaemonPayload, DaemonPreferences, DaemonResult, DaemonStatus } from '../../../shared/daemon'
 
@@ -86,7 +88,7 @@ async function startOwned(): Promise<DaemonResult<DaemonStatus>> {
         if (live && sameOwner(live, existing.owner)) {
           const freshness = daemonBuildFreshness(inspection, existing)
           // Ordinary same-build attachment preserves executing work and epoch.
-          if (freshness.state === 'current' && existing.identity.appVersion === app.getVersion()) {
+          if (freshness.state === 'current' && existing.identity.appVersion === getAppVersion()) {
             const attached = await status()
             if (!attached.ok) return attached
             if (attached.data.epoch !== existing.epoch || !sameOwner(attached.data.owner, existing.owner)) throw new DaemonError('E_CONFLICT', '后台接回时原 owner 已变化。')
@@ -100,7 +102,7 @@ async function startOwned(): Promise<DaemonResult<DaemonStatus>> {
       const native = await context()
       assertLifecycleReleased(native)
       if (await verifiedLease(native)) throw new DaemonError('E_CONFLICT', 'A daemon owner appeared before launch. Retry attachment; no replacement was started.')
-      const args = [...(app.isPackaged ? [] : [app.getAppPath()]), '--trellis-role=daemon', `--trellis-user-data-base64=${Buffer.from(native.userData).toString('base64')}`]
+      const args = [realpathSync(getAppPath()), '--trellis-role=daemon', `--trellis-user-data-base64=${Buffer.from(native.userData).toString('base64')}`]
       const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL; delete env.CRUX_DEBUG_PORT; delete env.CRUX_DEV_LAUNCH_ID; delete env.CRUX_DEV_LAUNCH_PID; delete env.CRUX_DEV_LAUNCH_ROOT
       // Inherited stderr can itself be a control caller's pipe and prevent its
       // close event indefinitely. The bootstrap persists bounded failure facts.
@@ -150,21 +152,92 @@ async function stopOwned(): Promise<DaemonResult<null>> {
   try {
     // This explicit Stop is already authorized by its quit/settings/CLI caller.
     await stopDaemonForLifecycle({ reason: 'restart', silentProgress: true, confirm: async () => true })
+    emitDaemonHealthSignal({ kind: 'lifecycle-completed' })
     return { ok: true, data: null }
   } catch (error) { return failure(error) }
 }
 function stop(): Promise<DaemonResult<null>> {
   return lifecycle('stop', stopOwned)
 }
-function start(): Promise<DaemonResult<DaemonStatus>> { return lifecycle('start', startOwned) }
+function start(): Promise<DaemonResult<DaemonStatus>> {
+  return lifecycle('start', async () => {
+    const result = await startOwned()
+    if (result.ok) emitDaemonHealthSignal({ kind: 'lifecycle-completed' })
+    return result
+  })
+}
+/**
+ * 供顶栏健康协调器使用的受控升级切换：
+ * - 绕过独立 BrowserWindow 生命周期弹窗，杜绝后台轮询抢焦点弹窗；
+ * - allowInterrupt=false 时只走原子空闲准入，有任何活跃或不确定任务立即返回 LifecycleCancelled；
+ * - allowInterrupt=true 仅由用户在顶栏原位 Popover 二次确认后触发。
+ */
+export function upgradeDaemonInPlace(options: { readonly allowInterrupt: boolean }): Promise<DaemonResult<DaemonStatus>> {
+  return lifecycle('restart', async () => {
+    try {
+      const inspection = await createLifecycleControlContext()
+      const existing = readLease(inspection)
+      if (existing) {
+        const live = await processIdentity(existing.owner.pid)
+        if (live && sameOwner(live, existing.owner)) {
+          await runDaemonLifecycle(inspection, {
+            reason: options.allowInterrupt ? 'restart' : 'build-change',
+            targetBuild: currentDaemonBuild().sha256,
+            silentProgress: true,
+            confirm: async () => options.allowInterrupt,
+          })
+          contextPromise = undefined
+          disposeDaemonPools()
+        }
+      }
+      const started = await startOwned()
+      if (started.ok) emitDaemonHealthSignal({ kind: 'lifecycle-completed' })
+      return started
+    } catch (error) {
+      return failure(error)
+    }
+  })
+}
 export const daemonManager: DaemonApi = {
   protocolVersion: 1, status, start, stop,
   restart: () => lifecycle('restart', async () => {
-    try { await stopDaemonForLifecycle({ reason: 'restart' }); return startOwned() }
+    try {
+      await stopDaemonForLifecycle({ reason: 'restart', silentProgress: true })
+      const started = await startOwned()
+      if (started.ok) emitDaemonHealthSignal({ kind: 'lifecycle-completed' })
+      return started
+    }
     catch (error) { return failure(error) }
   }),
   preferences: () => call('daemon.preferences.get', {}),
   setPreferences: (input: DaemonPreferences) => call('daemon.preferences.set', input),
   reconcileStartup: (originalCommandId) => call('daemon.startup.reconcile', { originalCommandId }),
   logs: (input) => call('daemon.logs', input)
+}
+
+/** 非阻塞推送 GUI 潮汐资源档位给已运行的 Daemon（若 Daemon 未运行则静默跳过，绝不拉起进程或阻塞 GUI）。 */
+export function pushResourceTierToDaemon(tier: import('../../../shared/resource-tier').ResourceTier, freeBytes?: number): void {
+  void (async () => {
+    try {
+      const native = await context()
+      if (!readLease(native)) return
+      const client = await daemonConnectionPool(native).getControl()
+      await client.request('daemon.resourceTier', { tier, ...(freeBytes !== undefined ? { freeBytes } : {}), at: Date.now() })
+    } catch {
+      /* 档位推送为尽力而为操作，静默失败不阻塞 GUI */
+    }
+  })()
+}
+
+/** 意图触发的 Daemon 侧轻量预热：仅加载对应能力域模块，绝不拉起外部 CLI 子进程。 */
+export async function prewarmDaemonIntent(intent: string): Promise<{ loaded: string[]; skipped: boolean }> {
+  try {
+    const native = await context()
+    if (!readLease(native)) return { loaded: [], skipped: true }
+    const client = await daemonConnectionPool(native).getControl()
+    const result = await client.request('daemon.prewarm', { intent })
+    return result.ok ? result.data : { loaded: [], skipped: true }
+  } catch {
+    return { loaded: [], skipped: true }
+  }
 }

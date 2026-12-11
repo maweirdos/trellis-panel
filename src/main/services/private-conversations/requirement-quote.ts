@@ -1,4 +1,12 @@
-import { Lexer, type Token, type Tokens } from 'marked'
+import type { Token, Tokens } from 'marked'
+
+type MarkedLexer = typeof import('marked').Lexer
+let markedLexer: MarkedLexer | undefined
+/** marked 只在引文无法按原文直接命中时才需要，按需加载，避免进入主进程 IPC 注册的同步闭包。 */
+function lexer(): MarkedLexer {
+  markedLexer ??= (require('marked') as typeof import('marked')).Lexer
+  return markedLexer
+}
 
 const normalize = (value: string): string => value.replace(/\s+/g, ' ').trim()
 function entities(value: string): string {
@@ -37,5 +45,5 @@ function visible(tokens: readonly Token[], depth = 0): string {
 export function hasRequirementQuote(markdown: string, quote: string): boolean {
   if (markdown.includes(quote)) return true
   const selected = normalize(quote)
-  return Boolean(selected && normalize(visible(Lexer.lex(markdown, { gfm: true }))).includes(selected))
+  return Boolean(selected && normalize(visible(lexer().lex(markdown, { gfm: true }))).includes(selected))
 }

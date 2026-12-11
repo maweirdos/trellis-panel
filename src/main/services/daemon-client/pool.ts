@@ -1,9 +1,22 @@
-import { DAEMON_LIMITS, type DaemonNotification, type DaemonStatus, type WorkspaceGrant } from '../../../shared/daemon'
+import { DAEMON_LIMITS } from '../../../shared/daemon/core'
+import type { DaemonNotification, DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
 import type { DaemonContext } from '../../daemon/context'
 import { DaemonError } from '../../daemon/errors'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
+import { emitDaemonHealthSignal } from './health-signal'
 import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
+
+function guardCurrentBuild(context: DaemonContext, lease: DaemonClient['lease']): void {
+  try {
+    requireCurrentDaemonBuild(context, lease)
+  } catch (error) {
+    if (error instanceof DaemonError && error.code === 'E_VERSION') {
+      emitDaemonHealthSignal({ kind: 'version-mismatch', detail: error.message })
+    }
+    throw error
+  }
+}
 
 type Subscription = {
   client: DaemonClient
@@ -51,7 +64,7 @@ export class DaemonConnectionPool {
       if (this.client?.connected) {
         // Do not tear down an already-shared socket on a build mismatch: its
         // admitted commands retain their original results and background work.
-        if (!this.management) requireCurrentDaemonBuild(this.context, this.client.lease)
+        if (!this.management) guardCurrentBuild(this.context, this.client.lease)
         return this.client
       }
     }
@@ -61,7 +74,7 @@ export class DaemonConnectionPool {
       try {
         if (this.disposed || generation !== this.generation) throw new DaemonError('E_UNAVAILABLE', 'The original desktop connection attempt was detached.')
         if (!client.connected || JSON.stringify(readLease(this.context)) !== JSON.stringify(client.lease)) throw new DaemonError('E_CONFLICT', 'Daemon ownership changed while attaching.')
-        if (!this.management) requireCurrentDaemonBuild(this.context, client.lease)
+        if (!this.management) guardCurrentBuild(this.context, client.lease)
         this.client = client
         client.onDisconnect(() => {
           if (this.client !== client) return
@@ -89,12 +102,12 @@ export class DaemonConnectionPool {
   /** Connection capabilities/one-way authority cutover only. Management status
    * uses a fresh RPC so mutable counts/preferences are never served from here. */
   status(client: DaemonClient): Promise<DaemonStatus> {
-    if (!this.management) requireCurrentDaemonBuild(this.context, client.lease)
+    if (!this.management) guardCurrentBuild(this.context, client.lease)
     const existing = this.statuses.get(client)
     if (existing) return existing
     const pending = client.request('daemon.status', {}).then(result => {
       if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
-      if (!this.management) requireCurrentDaemonBuild(this.context, client.lease)
+      if (!this.management) guardCurrentBuild(this.context, client.lease)
       if (result.data.epoch !== client.epoch || JSON.stringify(result.data.owner) !== JSON.stringify(client.lease.owner) || JSON.stringify(result.data.identity) !== JSON.stringify(this.context.identity)) {
         client.close()
         throw new DaemonError('E_CONFLICT', 'Daemon status does not match its authenticated owner.')
@@ -293,6 +306,12 @@ export function observePooledWorkspace(
       } else {
         release?.(); release = undefined; disconnect?.(); disconnect = undefined
         attached = undefined; grant = undefined
+        if (error instanceof DaemonError && (error.code === 'E_VERSION' || error.code === 'E_UNAVAILABLE')) {
+          emitDaemonHealthSignal({
+            kind: error.code === 'E_VERSION' ? 'version-mismatch' : 'unavailable',
+            detail: error.message,
+          })
+        }
         try { unavailable(error) }
         catch { process.emitWarning('Native daemon outage observer failed.', { code: 'TRELLIS_DAEMON_OBSERVER' }) }
       }

@@ -9,7 +9,9 @@ import { existsSync, readFileSync } from 'fs'
 import * as nodeModule from 'node:module'
 import brandIdentity from '../../resources/brand/identity.json'
 import { configureDaemonLifecycleDialog, showDaemonLifecycleConfirmation, runDaemonLifecycleWithDialog, lifecycleDialogWasClosed } from './services/daemon-lifecycle-dialog'
-import { configureLifecycleConfirmation, daemonManager } from './services/daemon-client/manager'
+import { configureLifecycleConfirmation, daemonManager, pushResourceTierToDaemon } from './services/daemon-client/manager'
+import { installGuiWorkcopyUseClientPort } from './services/daemon-client/workcopy-port'
+import { daemonHealthCoordinator } from './services/daemon-client/health-coordinator'
 import { developmentLifecycle, installGuiLifecycleEndpoint } from './services/gui-lifecycle'
 import { LifecycleCancelled } from './services/daemon-client/lifecycle'
 import { applyMainWindowAppearance, mainWindowAppearance } from './services/window-appearance'
@@ -26,6 +28,7 @@ import type { DaemonStatus } from '../shared/daemon'
 import { FLOATING_TASK_WINDOWS } from '../shared/floating-window'
 import type { CapsuleApi, WindowDeps } from './ipc/deps'
 import { readerWindowBounds } from './services/document-window-placement'
+import { attachWindowToResourceGovernor, startGuiResourceGovernor, stopGuiResourceGovernor } from './services/resource-governor'
 
 type DesktopRuntimeDeps = typeof import('./desktop-runtime-deps')
 let desktopDeps: DesktopRuntimeDeps | null = null
@@ -50,6 +53,7 @@ let capsuleShape: 'pill' | 'card' = 'card'
 let quickTodo: BrowserWindow | null = null
 let quickTodoIdleTimer: ReturnType<typeof setTimeout> | null = null
 const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
+let prewarmTimer: ReturnType<typeof setTimeout> | null = null
 let tray: Tray | null = null
 let daemonTray: ReturnType<DesktopRuntimeDeps['createDaemonTray']> | undefined
 let daemonTrayTimer: ReturnType<typeof setInterval> | undefined
@@ -194,6 +198,7 @@ function createWindow(): void {
   })
   win.on('maximize', () => win?.webContents.send(ipcEvent.windowMaximized, true))
   win.on('unmaximize', () => win?.webContents.send(ipcEvent.windowMaximized, false))
+  attachWindowToResourceGovernor(win)
   win.on('closed', () => {
     fullRendererAttached = false
     win = null
@@ -258,6 +263,49 @@ function clearQuickTodoIdleTimer(): void {
     clearTimeout(quickTodoIdleTimer)
     quickTodoIdleTimer = null
   }
+}
+
+function stopMemoryPressureMonitor(): void {
+  stopGuiResourceGovernor()
+  if (prewarmTimer) {
+    clearTimeout(prewarmTimer)
+    prewarmTimer = null
+  }
+}
+
+/**
+ * 主进程空闲 / 低内存压力回收（仅释放可无损重建的离屏缩略图窗、隐藏速记窗与文档内存缓存，
+ * 绝不清理用户登录态、Cookies 或持久化 Storage）。
+ * 由 GUI 唯一潮汐治理器（ResourceGovernor）按 background / pressure 档位驱动。
+ */
+async function reclaimIdleMainMemory(_reason: 'background' | 'pressure'): Promise<void> {
+  if (guiClosing) return
+  const idleQuickTodo = getQuickTodo()
+  if (idleQuickTodo && !idleQuickTodo.isVisible()) {
+    clearQuickTodoIdleTimer()
+    idleQuickTodo.destroy()
+  }
+  const deps = desktopDeps
+  if (!deps) return
+  try {
+    const [openArtifactThumb, designThumb, docController] = await Promise.all([
+      import('./services/open-artifact/thumbnail'),
+      import('./services/design-workspace/thumbnail'),
+      import('./services/documents/controller')
+    ])
+    openArtifactThumb.disposeIdleThumbnailWindow()
+    designThumb.disposeIdleThumbnailWindow()
+    docController.clearDocumentCache()
+  } catch { /* 内存回收为尽力而为操作，不阻断主进程运行 */ }
+}
+
+function startMemoryPressureMonitor(): void {
+  startGuiResourceGovernor({
+    isClosing: () => guiClosing,
+    onReclaimBackground: () => reclaimIdleMainMemory('background'),
+    onReclaimPressure: () => reclaimIdleMainMemory('pressure'),
+    onPushDaemonTier: (tier, freeBytes) => { pushResourceTierToDaemon(tier, freeBytes) }
+  })
 }
 
 /**
@@ -476,6 +524,8 @@ function registerGlobalShortcut(): void {
 function setupUpdater(): void {
   if (!app.isPackaged) return
   const deps = requireDesktop()
+  // 先读设置：未开启自动更新时不加载 electron-updater，避免启动期白白拉入重型更新器及其依赖树。
+  if (!deps.getSettings().desktop.autoUpdate) return
   const autoUpdater = deps.getAutoUpdater()
   if (!autoUpdater) return
   autoUpdater.autoDownload = false
@@ -484,9 +534,7 @@ function setupUpdater(): void {
   })
   autoUpdater.on('update-not-available', () => undefined)
   autoUpdater.on('error', () => undefined)
-  if (deps.getSettings().desktop.autoUpdate) {
-    autoUpdater.checkForUpdates().catch(() => undefined)
-  }
+  autoUpdater.checkForUpdates().catch(() => undefined)
 }
 
 /* ---------------- deep link ---------------- */
@@ -572,6 +620,7 @@ async function bootGui(): Promise<void> {
 const keepControllerAlive = (): void => {}
 app.on('window-all-closed', keepControllerAlive)
 await app.whenReady()
+installGuiWorkcopyUseClientPort()
 configureDaemonLifecycleDialog({
   load: window => loadAppWindow(window, { mode: 'daemon-lifecycle', theme: desktopUiPreferences().theme }),
   getMain: () => win && !win.isDestroyed() ? win : null,
@@ -629,6 +678,8 @@ if (!gotLock) {
           () => deps.setRuntimeClientAdmissionClosed(true)
         ] : []),
         () => { if (collaborationTimer) { clearInterval(collaborationTimer); collaborationTimer = null } },
+        () => daemonHealthCoordinator.stop(),
+        () => stopMemoryPressureMonitor(),
         ...(deps ? [
           deps.stopTimers, deps.stopInbox, deps.abortAll, deps.stopDiffWorker, deps.stopKnowledgeBrowseWorker, deps.stopWorkflowSubscriptions,
           deps.closeTaskConversations, deps.stopObservationWorker, deps.detachRuntimeObservers
@@ -740,14 +791,17 @@ if (!gotLock) {
       },
       stopGuiWork: async () => { await Promise.all([deps.appRuntime.shutdown(), deps.closeDesktopTeamService()]) },
       detach: async () => {
+        pushResourceTierToDaemon('background')
         deps.detachRuntimeObservers()
         await Promise.all([deps.closeCreationService(), deps.disposeOpenArtifactService(), deps.closeCruxWorkspace(), disposeGuiLifecycle?.()])
       },
       finalize: () => {
+        pushResourceTierToDaemon('background')
         disposeDaemonTray()
         tray?.destroy()
         tray = null
         if (collaborationTimer) { clearInterval(collaborationTimer); collaborationTimer = null }
+        stopMemoryPressureMonitor()
         deps.stopTimers()
         deps.stopInbox()
         deps.abortAll()
@@ -755,6 +809,7 @@ if (!gotLock) {
         deps.stopKnowledgeBrowseWorker()
         deps.stopWorkflowSubscriptions()
         deps.closeTaskConversations()
+        deps.disposePrivateConversations()
         deps.stopObservationWorker()
         globalShortcut.unregisterAll()
         deps.accessServer.stop()
@@ -838,6 +893,7 @@ if (!gotLock) {
     fullRendererAttached = true; fullRendererEverAttached = true
     if (!desktopIngressStarted) {
       desktopIngressStarted = true
+      daemonHealthCoordinator.start((snapshot) => deps.broadcastToWindows(ipcEvent.daemonHealthChanged, snapshot))
       deps.resumeDesktopTeamBackground()
       deps.resumeCruxWorkspace()
       const tickCollaboration = (): void => {
@@ -856,16 +912,18 @@ if (!gotLock) {
           deps.toast({ kind: 'info', title: 'AI 工具更新了任务', body: text ?? `${source} → ${taskDir ? basename(taskDir) : '任务'}` })
         }
       })
-      // 预热 nativeGui 命名管道长连接与默认 Work 对话目录授权，避免首次点击「对话」时现场建连握手。
-      setImmediate(() => {
-        if (guiClosing) return
+      // 仅对默认 Work 目录保留轻量管道长连接预热（仅建连与授权，不唤醒任何 AI Agent）；
+      // 已打开项目的管道授权交由 state.openProjectAt 按需预热，避免启动期无条件双目录预热。
+      prewarmTimer = setTimeout(() => {
+        prewarmTimer = null
+        if (guiClosing || !win || win.isDestroyed() || !win.isVisible()) return
         try {
           const workRoot = deps.ownedDirectory(app.getPath('userData'), 'conversation-v2-workspace')
           void deps.prewarmConversationWorkspace(workRoot)
-          const activeRoot = deps.getProjectRoot()
-          if (activeRoot && existsSync(activeRoot)) void deps.prewarmConversationWorkspace(activeRoot)
         } catch { /* ignore */ }
-      })
+      }, 1_500)
+      prewarmTimer.unref()
+      startMemoryPressureMonitor()
       // 速记窗改为首次按快捷键按需创建，避免启动期无条件常驻第二个完整 Chromium Renderer 进程占用 50-120MB 内存。
       // 启动完成后主动落盘 V8 编译缓存（Windows 强杀退出不会自动刷盘）。
       try {

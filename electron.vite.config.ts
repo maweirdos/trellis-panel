@@ -4,6 +4,7 @@ import { resolve, relative, dirname } from 'path'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import esbuild from 'esbuild'
+import ts from 'typescript'
 import type { Plugin } from 'vite'
 import { reactHookRefresh } from './scripts/vite-hook-refresh'
 import { canonicalTeamOrigin } from './src/main/services/team-platform/http'
@@ -21,7 +22,6 @@ function desktopTeamOrigin(command: 'build' | 'serve'): string {
 }
 
 const ROLE_TARGETS: ReadonlyArray<readonly [string, string]> = [
-  ['src/main/daemon/gui-scope.ts', 'gui-scope.js'],
   ['src/main/daemon/host.ts', 'daemon-host.js'],
   ['src/main/daemon/control.ts', 'daemon-control.js'],
   ['src/main/daemon/maintenance.ts', 'daemon-maintenance.js'],
@@ -34,19 +34,41 @@ const DAEMON_LAZY_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['src/main/services/acp/core/runtime.ts', 'daemon-acp-core.js']
 ]
 
-function externalizeDaemonLazyChunksPlugin(): esbuild.Plugin {
+/** Daemon 按业务域懒加载的能力模块（独立 CJS 产物，由 DaemonCapabilityLoader 按需加载，启动期零解析零执行）。 */
+const DAEMON_CAPABILITY_TARGETS: ReadonlyArray<readonly [string, string]> = [
+  ['src/main/daemon/capabilities/conversation.ts', 'daemon-cap-conversation.js'],
+  ['src/main/daemon/capabilities/acp.ts', 'daemon-cap-acp.js'],
+  ['src/main/daemon/capabilities/task-execution.ts', 'daemon-cap-task-execution.js'],
+  ['src/main/daemon/capabilities/integrations.ts', 'daemon-cap-integrations.js'],
+  ['src/main/daemon/capabilities/im-channels.ts', 'daemon-cap-im-channels.js'],
+  ['src/main/daemon/capabilities/team.ts', 'daemon-cap-team.js'],
+  ['src/main/daemon/capabilities/knowledge.ts', 'daemon-cap-knowledge.js'],
+  ['src/main/daemon/capabilities/pi.ts', 'daemon-cap-pi.js']
+]
+
+function externalizeDaemonLazyChunksPlugin(excludeEntry?: string): esbuild.Plugin {
+  const excludedAbs = excludeEntry ? resolve(__dirname, excludeEntry).replace(/\\/g, '/').toLowerCase() : null
   const map = new Map<string, string>()
-  for (const [entry, filename] of DAEMON_LAZY_TARGETS) {
+  for (const [entry, filename] of [...DAEMON_LAZY_TARGETS, ...DAEMON_CAPABILITY_TARGETS]) {
     const abs = resolve(__dirname, entry).replace(/\\/g, '/').toLowerCase()
+    if (excludedAbs && abs === excludedAbs) continue
     const noExt = abs.replace(/\.ts$/, '')
     map.set(abs, `./${filename}`)
     map.set(noExt, `./${filename}`)
   }
+  // 其他能力域（如 task-execution）对 services/acp 的引用统一外部化为 ./daemon-cap-acp.js，
+  // 确保整个 Daemon 进程仅存在一份 ACP sessions 单例且杜绝 644 KB 重复打包。
+  const acpCapAbs = resolve(__dirname, 'src/main/daemon/capabilities/acp.ts').replace(/\\/g, '/').toLowerCase()
+  if (excludedAbs !== acpCapAbs) {
+    const acpSvcAbs = resolve(__dirname, 'src/main/services/acp.ts').replace(/\\/g, '/').toLowerCase()
+    map.set(acpSvcAbs, './daemon-cap-acp.js')
+    map.set(acpSvcAbs.replace(/\.ts$/, ''), './daemon-cap-acp.js')
+  }
   return {
     name: 'externalize-daemon-lazy-chunks',
     setup(build) {
-      build.onResolve({ filter: /(?:app-server\/runtime|core\/runtime)(?:\.ts)?$/ }, (args) => {
-        if (!args.resolveDir) return null
+      build.onResolve({ filter: /(?:app-server\/runtime|core\/runtime|daemon\/capabilities\/[a-z-]+|\/capabilities\/[a-z-]+|services\/acp|\/acp)(?:\.ts)?$/ }, (args) => {
+        if (!args.resolveDir || args.path.startsWith('./daemon-')) return null
         const candidate = resolve(args.resolveDir, args.path).replace(/\\/g, '/').toLowerCase()
         const target = map.get(candidate)
         return target ? { path: target, external: true } : null
@@ -96,13 +118,134 @@ const KEPT_SHIKI_THEMES = new Set([
   'github-light', 'github-dark', 'github-light-default', 'github-dark-default', 'min-light', 'min-dark'
 ])
 
-/** 剔除独立 Worker 内未使用的 60+ 份 zod v4 多语言错误文案（每个 Worker 节省 ~350 KB 磁盘与解析开销）。 */
+const NON_ASCII_RE = /[^\x00-\x7f]/
+
+function escapeCodeUnitsToAscii(text: string, unicodeRegex = false): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const cu = text.charCodeAt(i)
+    if (cu <= 0x7f) {
+      out += text[i]
+      continue
+    }
+    if (unicodeRegex && cu >= 0xd800 && cu <= 0xdbff && i + 1 < text.length) {
+      const low = text.charCodeAt(i + 1)
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        const cp = ((cu - 0xd800) << 10) + (low - 0xdc00) + 0x10000
+        out += `\\u{${cp.toString(16)}}`
+        i += 1
+        continue
+      }
+    }
+    out += `\\u${cu.toString(16).padStart(4, '0')}`
+  }
+  return out
+}
+
+function escapeNonAsciiRegexLiteral(literal: string): string {
+  const lastSlash = literal.lastIndexOf('/')
+  if (lastSlash <= 0) return literal
+  const body = literal.slice(1, lastSlash)
+  const flags = literal.slice(lastSlash + 1)
+  const unicode = flags.includes('u') || flags.includes('v')
+  return `/${escapeCodeUnitsToAscii(body, unicode)}/${flags}`
+}
+
+/**
+ * 兜底将 esbuild / Rolldown 保留的非 ASCII 正则字面量与无插值 `String.raw` 模板转为等价纯 ASCII 源码，
+ * 确保 V8 始终以 One-Byte（Latin-1）而非双倍 UTF-16 存储整份脚本源码。
+ */
+function ensureOneByteAsciiJs(code: string, filename: string): string {
+  if (!NON_ASCII_RE.test(code)) return code
+  const sourceFile = ts.createSourceFile(filename, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const replacements: Array<{ start: number; end: number; text: string }> = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isRegularExpressionLiteral(node)) {
+      const orig = node.getText(sourceFile)
+      if (NON_ASCII_RE.test(orig)) {
+        replacements.push({
+          start: node.getStart(sourceFile),
+          end: node.getEnd(),
+          text: escapeNonAsciiRegexLiteral(orig)
+        })
+      }
+      return
+    }
+    if (
+      ts.isTaggedTemplateExpression(node) &&
+      ts.isNoSubstitutionTemplateLiteral(node.template) &&
+      ts.isPropertyAccessExpression(node.tag) &&
+      ts.isIdentifier(node.tag.expression) &&
+      node.tag.expression.text === 'String' &&
+      node.tag.name.text === 'raw'
+    ) {
+      const templateRaw = node.template.rawText
+      if (typeof templateRaw === 'string' && NON_ASCII_RE.test(templateRaw)) {
+        const escapedLiteral = escapeCodeUnitsToAscii(JSON.stringify(templateRaw))
+        replacements.push({
+          start: node.getStart(sourceFile),
+          end: node.getEnd(),
+          text: escapedLiteral
+        })
+      }
+      return
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  if (replacements.length === 0) return code
+  replacements.sort((a, b) => b.start - a.start)
+  let next = code
+  for (const rep of replacements) {
+    next = next.slice(0, rep.start) + rep.text + next.slice(rep.end)
+  }
+  return next
+}
+
+function ensureOneByteAsciiFile(filePath: string): void {
+  if (!existsSync(filePath)) return
+  const original = readFileSync(filePath, 'utf8')
+  const updated = ensureOneByteAsciiJs(original, filePath)
+  if (updated !== original) writeFileSync(filePath, updated, 'utf8')
+}
+
+function ensureOneByteAsciiChunkPlugin(enabled: boolean): Plugin {
+  return {
+    name: 'ensure-one-byte-ascii-chunks',
+    apply: 'build',
+    renderChunk(code, chunk) {
+      if (!enabled || !NON_ASCII_RE.test(code)) return null
+      const updated = ensureOneByteAsciiJs(code, chunk.fileName)
+      return updated === code ? null : { code: updated, map: null }
+    }
+  }
+}
+
+/** 剔除独立 Worker 内未使用的 60+ 份 zod v4 多语言错误文案以及未调用的 compile / fromJSONSchema 引擎（每个 Worker 节省 ~480 KB 磁盘与解析开销）。 */
 function stripUnusedZodLocalesEsbuildPlugin(): esbuild.Plugin {
   return {
     name: 'strip-unused-zod-locales',
     setup(build) {
       build.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]locales[\\/]index\.(?:m?js|cjs)$/ }, (args) => ({
         contents: 'export { default as en } from "./en.js";\nexport { default as zhCN } from "./zh-CN.js";\n',
+        loader: 'js',
+        resolveDir: dirname(args.path)
+      }))
+      build.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]core[\\/]compile\.(?:m?js|cjs)$/ }, (args) => ({
+        contents: [
+          'export const INVALID = Symbol.for("zod.compile.invalid");',
+          'export class ZodCompileAsyncError extends Error { constructor(m = "zod compile is disabled in workers") { super(m); this.name = "ZodCompileAsyncError"; } }',
+          'export class ZodCompileUnsupportedError extends Error { constructor(m = "zod compile is disabled in workers") { super(m); this.name = "ZodCompileUnsupportedError"; } }',
+          'export function compile() { throw new ZodCompileUnsupportedError(); }',
+          'export function withParser(schema) { return schema; }',
+          'export function compileFn() { throw new ZodCompileUnsupportedError(); }',
+          ''
+        ].join('\n'),
+        loader: 'js',
+        resolveDir: dirname(args.path)
+      }))
+      build.onLoad({ filter: /[\\/]zod[\\/]v4[\\/]classic[\\/]from-json-schema\.(?:m?js|cjs)$/ }, (args) => ({
+        contents: 'export function fromJSONSchema() { throw new Error("zod fromJSONSchema is disabled in workers"); }\n',
         loader: 'js',
         resolveDir: dirname(args.path)
       }))
@@ -227,13 +370,13 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           platform: 'node',
           format: 'esm',
           target: 'node24',
+          charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
           logLevel: 'warning'
         }))
       }
 
-      const daemonLazyPlugin = externalizeDaemonLazyChunksPlugin()
       for (const [entry, filename] of ROLE_TARGETS) {
         const outfile = resolve(__dirname, 'out/main', filename)
         if (freshOutput(outfile)) continue
@@ -246,9 +389,30 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           format: 'cjs',
           platform: 'node',
           target: 'node22',
+          charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
-          plugins: [daemonLazyPlugin],
+          plugins: [externalizeDaemonLazyChunksPlugin(entry)],
+          logLevel: 'warning'
+        }))
+      }
+
+      for (const [entry, filename] of DAEMON_CAPABILITY_TARGETS) {
+        const outfile = resolve(__dirname, 'out/main', filename)
+        if (freshOutput(outfile)) continue
+        tasks.push(esbuild.build({
+          entryPoints: [resolve(__dirname, entry)],
+          outfile,
+          bundle: true,
+          packages: 'external',
+          external: ['electron'],
+          format: 'cjs',
+          platform: 'node',
+          target: 'node22',
+          charset: 'ascii',
+          minify: !isDevServe,
+          treeShaking: true,
+          plugins: [externalizeDaemonLazyChunksPlugin(entry)],
           logLevel: 'warning'
         }))
       }
@@ -265,6 +429,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           format: 'cjs',
           platform: 'node',
           target: 'node22',
+          charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
           logLevel: 'warning'
@@ -282,6 +447,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           format: 'cjs',
           platform: 'node',
           target: 'node22',
+          charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
           plugins: [zodLocalePlugin],
@@ -290,6 +456,91 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       }
 
       await Promise.all(tasks)
+      if (!isDevServe) {
+        ensureOneByteAsciiFile(piEngineOut)
+        ensureOneByteAsciiFile(piCompletionOut)
+        for (const [, filename] of ROLE_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+        for (const [, filename] of DAEMON_CAPABILITY_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+        for (const [, filename] of DAEMON_LAZY_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+        for (const [, filename] of WORKER_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+      }
+      // 运行中的宿主以 daemon-host.js 的哈希判断是否需要切换版本。
+      const companionsDigest = createHash('sha256')
+      for (const [, filename] of [...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]) {
+        const content = readFileSync(resolve(__dirname, 'out/main', filename))
+        companionsDigest.update(filename).update('\0').update(createHash('sha256').update(content).digest())
+      }
+      const hostPath = resolve(__dirname, 'out/main/daemon-host.js')
+      const originalHost = readFileSync(hostPath, 'utf8')
+      const hostBody = originalHost.replace(/\n\/\/ crux-companions-sha256=[a-f0-9]{64}\n$/, '')
+      const stampedHost = `${hostBody}\n// crux-companions-sha256=${companionsDigest.digest('hex')}\n`
+      if (stampedHost !== originalHost) writeFileSync(hostPath, stampedHost, 'utf8')
+
+      // 架构硬门禁：daemon-host、全部能力域及延迟加载内核以 ELECTRON_RUN_AS_NODE=1 纯 Node 运行，
+      // 产物中严禁出现任何 require("electron") / require('electron')，防止回退引入第 2 套 Electron。
+      const zeroElectronOutputs = [
+        'index.js',
+        'daemon-host.js',
+        ...DAEMON_CAPABILITY_TARGETS.map(([, filename]) => filename),
+        ...DAEMON_LAZY_TARGETS.map(([, filename]) => filename)
+      ]
+      const electronRequireRe = /\brequire\(\s*["']electron(?:\/[^"']*)?["']\s*\)/g
+      for (const filename of zeroElectronOutputs) {
+        const outPath = resolve(__dirname, 'out/main', filename)
+        if (!existsSync(outPath)) continue
+        const emitted = readFileSync(outPath, 'utf8')
+        const matches = emitted.match(electronRequireRe)
+        if (matches && matches.length > 0) {
+          throw new Error(`[zero-electron gate] out/main/${filename} contains ${matches.length} forbidden require("electron") reference(s). Daemon bundles must remain pure Node.`)
+        }
+      }
+      // 主进程启动产物门禁（生产构建）：防止 gui-scope 膨胀或回退拉入 protocol / effect。
+      if (!isDevServe) {
+        const guiScopePath = resolve(__dirname, 'out/main/gui-scope.js')
+        if (!existsSync(guiScopePath)) {
+          throw new Error('[main-artifact gate] out/main/gui-scope.js is missing.')
+        }
+        const guiScopeBytes = statSync(guiScopePath).size
+        const MAX_GUI_SCOPE_BYTES = 64 * 1024
+        if (guiScopeBytes > MAX_GUI_SCOPE_BYTES) {
+          throw new Error(`[main-artifact gate] out/main/gui-scope.js is ${(guiScopeBytes / 1024).toFixed(1)} KB (limit ${(MAX_GUI_SCOPE_BYTES / 1024).toFixed(0)} KB).`)
+        }
+        const guiScopeSource = readFileSync(guiScopePath, 'utf8')
+        if (/require\(\s*["']effect(?:\/[^"']*)?["']\s*\)/.test(guiScopeSource) || guiScopeSource.includes('daemonPayloads')) {
+          throw new Error('[main-artifact gate] out/main/gui-scope.js must not pull in effect or shared/daemon/protocol.')
+        }
+        const guiPath = resolve(__dirname, 'out/main/gui.js')
+        if (existsSync(guiPath)) {
+          const guiSource = readFileSync(guiPath, 'utf8')
+          const forbiddenTopRequire = guiSource.match(/require\(\s*["'](effect(?:\/[^"']*)?|marked|fflate|electron-updater|parse5|css-tree)["']\s*\)/)
+          if (forbiddenTopRequire) {
+            throw new Error(`[main-artifact gate] out/main/gui.js eagerly requires forbidden package "${forbiddenTopRequire[1]}".`)
+          }
+        }
+        // Daemon 内核产物门禁（生产构建）：严控常驻内核体积并防止能力域或 GUI 客户端回流。
+        const daemonHostPath = resolve(__dirname, 'out/main/daemon-host.js')
+        if (!existsSync(daemonHostPath)) {
+          throw new Error('[daemon-artifact gate] out/main/daemon-host.js is missing.')
+        }
+        const daemonHostBytes = statSync(daemonHostPath).size
+        const MAX_DAEMON_HOST_BYTES = 550 * 1024
+        if (daemonHostBytes > MAX_DAEMON_HOST_BYTES) {
+          throw new Error(`[daemon-artifact gate] out/main/daemon-host.js is ${(daemonHostBytes / 1024).toFixed(1)} KB (limit ${(MAX_DAEMON_HOST_BYTES / 1024).toFixed(0)} KB).`)
+        }
+        const daemonHostSource = readFileSync(daemonHostPath, 'utf8')
+        if (/require\(\s*["']effect(?:\/[^"']*)?["']\s*\)/.test(daemonHostSource)) {
+          throw new Error('[daemon-artifact gate] out/main/daemon-host.js must not eagerly require effect.')
+        }
+        if (daemonHostSource.includes('daemonPayloads') || daemonHostSource.includes('daemonClientContext')) {
+          throw new Error('[daemon-artifact gate] out/main/daemon-host.js must not pull in shared/daemon/protocol or services/daemon-client.')
+        }
+        for (const [, capFilename] of DAEMON_CAPABILITY_TARGETS) {
+          const capPath = resolve(__dirname, 'out/main', capFilename)
+          if (!existsSync(capPath) || statSync(capPath).size === 0) {
+            throw new Error(`[daemon-artifact gate] Capability bundle out/main/${capFilename} is missing or empty.`)
+          }
+        }
+      }
       if (isDevServe && sourceFingerprint) {
         try {
           mkdirSync(resolve(__dirname, 'node_modules/.cache/crux'), { recursive: true })
@@ -304,6 +555,7 @@ export default defineConfig(({ command }) => ({
   main: {
     plugins: [
       externalizeDepsPlugin(),
+      ensureOneByteAsciiChunkPlugin(command === 'build'),
       bundleMainCompanions(command === 'serve')
     ],
     build: {
@@ -311,21 +563,25 @@ export default defineConfig(({ command }) => ({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/bootstrap.ts'),
+          'gui-scope': resolve(__dirname, 'src/main/daemon/gui-scope.ts'),
           gui: resolve(__dirname, 'src/main/index.ts')
         },
         // Sibling role bundles emitted in closeBundle are resolved at runtime from out/main.
-        // gui + desktop-runtime-deps are code-split by Rollup so module singletons stay unified.
-        external: ['electron', './gui-scope.js', './daemon-host.js', './daemon-control.js', './daemon-maintenance.js'],
-        output: { format: 'cjs', entryFileNames: '[name].js', chunkFileNames: 'gui-shared-[name]-[hash].js' }
+        // gui-scope + gui + desktop-runtime-deps are code-split by Rollup so module singletons stay unified.
+        external: ['electron', './daemon-host.js', './daemon-control.js', './daemon-maintenance.js'],
+        // V8 stores an entire script as UTF-16 if any character is above U+00FF; ASCII escaping keeps sources one-byte.
+        output: { format: 'cjs', charset: 'ascii', comments: command === 'build' ? false : undefined, entryFileNames: '[name].js', chunkFileNames: 'gui-shared-[name]-[hash].js' }
       }
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin(), {
+    plugins: [externalizeDepsPlugin(), ensureOneByteAsciiChunkPlugin(command === 'build'), {
       name: 'bundle-docx-sandbox-preload', apply: 'build', async closeBundle() {
+        const outfile = resolve(__dirname, 'out/preload/docx-preview.js')
         await esbuild.build({ entryPoints: [resolve(__dirname, 'src/preload/docx-preview.ts')],
-          outfile: resolve(__dirname, 'out/preload/docx-preview.js'), bundle: true, platform: 'node',
-          format: 'cjs', target: 'node22', external: ['electron'], minify: command === 'build', treeShaking: true, logLevel: 'warning' })
+          outfile, bundle: true, platform: 'node',
+          format: 'cjs', target: 'node22', charset: 'ascii', external: ['electron'], minify: command === 'build', treeShaking: true, logLevel: 'warning' })
+        if (command === 'build') ensureOneByteAsciiFile(outfile)
       }
     }],
     build: {
@@ -333,7 +589,7 @@ export default defineConfig(({ command }) => ({
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/preload/index.ts') },
         external: ['electron'],
-        output: { format: 'cjs', entryFileNames: '[name].js' }
+        output: { format: 'cjs', charset: 'ascii', comments: command === 'build' ? false : undefined, entryFileNames: '[name].js' }
       }
     }
   },
@@ -396,21 +652,92 @@ export default defineConfig(({ command }) => ({
         clientFiles: ['./src/main.tsx']
       }
     },
-    plugins: [pruneRendererAssetsPlugin(), reactHookRefresh(resolve(__dirname, 'src/renderer/src')), react()],
+    plugins: [
+      pruneRendererAssetsPlugin(),
+      ensureOneByteAsciiChunkPlugin(command === 'build'),
+      {
+        name: 'verify-renderer-startup-artifacts',
+        apply: 'build',
+        closeBundle() {
+          if (command !== 'build') return
+          const indexHtmlPath = resolve(__dirname, 'out/renderer/index.html')
+          if (!existsSync(indexHtmlPath)) return
+          const html = readFileSync(indexHtmlPath, 'utf8')
+          const preloads = [...html.matchAll(/<link rel="modulepreload"[^>]*href="([^"]+)"/g)].map((m) => m[1])
+          const MAX_PRELOAD_COUNT = 16
+          const MAX_PRELOAD_BYTES = 200 * 1024
+          if (preloads.length > MAX_PRELOAD_COUNT) {
+            throw new Error(`[renderer-artifact gate] out/renderer/index.html has ${preloads.length} modulepreload chunks (limit ${MAX_PRELOAD_COUNT}): ${preloads.join(', ')}`)
+          }
+          let totalBytes = 0
+          for (const href of preloads) {
+            const rel = href.replace(/^\.\//, '')
+            if (/(?:^|\/)(?:vendor-effect|vendor-zod|vendor-tiptap|vendor-markdown|vendor-legend-list|vendor-base-ui|daemon)-[^/]+\.js$/.test(rel)) {
+              throw new Error(`[renderer-artifact gate] out/renderer/index.html must not modulepreload heavy/protocol chunk "${href}".`)
+            }
+            const chunkPath = resolve(__dirname, 'out/renderer', rel)
+            if (!existsSync(chunkPath)) continue
+            totalBytes += statSync(chunkPath).size
+            const content = readFileSync(chunkPath, 'utf8')
+            if (content.includes('daemonPayloads') || content.includes('DAEMON_CONTROL_METHODS')) {
+              throw new Error(`[renderer-artifact gate] First-paint preloaded chunk "${href}" is polluted with shared/daemon/protocol.`)
+            }
+          }
+          if (totalBytes > MAX_PRELOAD_BYTES) {
+            throw new Error(`[renderer-artifact gate] First-paint modulepreload total is ${(totalBytes / 1024).toFixed(1)} KB (limit ${(MAX_PRELOAD_BYTES / 1024).toFixed(0)} KB).`)
+          }
+        }
+      },
+      reactHookRefresh(resolve(__dirname, 'src/renderer/src')),
+      react()
+    ],
+    worker: {
+      rollupOptions: {
+        output: { charset: 'ascii', comments: command === 'build' ? false : undefined }
+      }
+    },
     build: {
+      minify: command === 'build',
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/renderer/index.html'), 'docx-preview': resolve(__dirname, 'src/renderer/docx-preview.html') },
         output: {
-          manualChunks(id) {
-            if (!id.includes('node_modules')) return undefined
-            const normalized = id.replace(/\\/g, '/')
-            if (normalized.includes('/@tiptap/') || normalized.includes('/prosemirror-') || normalized.includes('/linkifyjs/')) return 'vendor-tiptap'
-            if (normalized.includes('/effect/')) return 'vendor-effect'
-            if (normalized.includes('/zod/')) return 'vendor-zod'
-            if (normalized.includes('/react-markdown/') || normalized.includes('/remark-') || normalized.includes('/rehype-') || normalized.includes('/micromark') || normalized.includes('/mdast-') || normalized.includes('/hast-') || normalized.includes('/unified/') || normalized.includes('/marked/')) return 'vendor-markdown'
-            if (normalized.includes('/@legendapp/list/')) return 'vendor-legend-list'
-            if (normalized.includes('/@base-ui/')) return 'vendor-base-ui'
-            return undefined
+          charset: 'ascii',
+          comments: command === 'build' ? false : undefined,
+          // 使用 Rolldown codeSplitting 显式分层并关闭递归吞并，防止下游库把 React/scheduler 抢进懒加载 vendor chunk 进而拖入首屏 modulepreload。
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              {
+                name: 'vendor-react',
+                priority: 100,
+                test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/
+              },
+              {
+                name: 'vendor-tiptap',
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:@tiptap|prosemirror-|linkifyjs)/
+              },
+              {
+                name: 'vendor-effect',
+                priority: 20,
+                test: /[\\/]node_modules[\\/]effect[\\/]/
+              },
+              {
+                name: 'vendor-zod',
+                priority: 20,
+                test: /[\\/]node_modules[\\/]zod[\\/]/
+              },
+              {
+                name: 'vendor-markdown',
+                priority: 20,
+                test: /[\\/]node_modules[\\/](?:react-markdown|remark-|rehype-|micromark|mdast-|hast-|unified|marked)[\\/]/
+              },
+              {
+                name: 'vendor-legend-list',
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@legendapp[\\/]list[\\/]/
+              }
+            ]
           }
         }
       }

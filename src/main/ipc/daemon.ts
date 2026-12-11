@@ -1,6 +1,14 @@
-import { daemonPayloads, daemonPreferencesSchema, type DaemonFailure, type DaemonResult } from '../../shared/daemon'
+import {
+  daemonHealthAutoSwitchInputSchema,
+  daemonHealthSwitchInputSchema,
+  type DaemonFailure,
+  type DaemonResult,
+} from '../../shared/daemon'
+import { daemonPreferencesSchema } from '../../shared/daemon/core'
+import { daemonPayloads } from '../../shared/daemon/protocol'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
+import { daemonHealthCoordinator } from '../services/daemon-client/health-coordinator'
 import { daemonManager, daemonBuildFreshnessForCurrentOwner } from '../services/daemon-client/manager'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
@@ -18,6 +26,23 @@ export function registerDaemonIpc(deps: WindowDeps): void {
     if (!status.ok) return status
     const freshness = await daemonBuildFreshnessForCurrentOwner(status.data)
     return { ok: true, data: { build: freshness?.state ?? 'unknown', epoch: status.data.epoch } }
+  }))
+  handle(ipcInvoke.daemon.health, (event) => invoke(event, async () => ({
+    ok: true,
+    data: daemonHealthCoordinator.current(),
+  })))
+  handle(ipcInvoke.daemon.refreshHealth, (event) => invoke(event, () => daemonHealthCoordinator.refresh(true)))
+  handle(ipcInvoke.daemon.setAutoSwitchOnIdle, (event, raw: unknown) => invoke(event, async () => {
+    const input = daemonHealthAutoSwitchInputSchema.safeParse(raw)
+    return input.success
+      ? daemonHealthCoordinator.setAutoSwitch(input.data.enabled)
+      : fail(IpcErrorCode.InvalidArg, '无效的自动切换配置参数。')
+  }))
+  handle(ipcInvoke.daemon.switchNow, (event, raw: unknown) => invoke(event, async () => {
+    const input = raw === undefined ? { success: true as const, data: {} } : daemonHealthSwitchInputSchema.safeParse(raw)
+    return input.success
+      ? daemonHealthCoordinator.switchNow(input.data)
+      : fail(IpcErrorCode.InvalidArg, '无效的后台切换参数。')
   }))
   handle(ipcInvoke.daemon.start, (event) => invoke(event, () => daemonManager.start()))
   handle(ipcInvoke.daemon.stop, (event) => invoke(event, () => daemonManager.stop()))

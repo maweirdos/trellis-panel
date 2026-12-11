@@ -9,10 +9,10 @@ import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
 import { DAEMON_OBSERVATION, daemonConnectionPool, nativeGuiDaemonConnectionPool, disposeDaemonPools, observePooledWorkspace } from './pool'
-import { broadcastToWindows } from '../bridge'
+import { broadcastHostEvent as broadcastToWindows } from '../host-event-sink'
 import { ipcEvent } from '../../../shared/ipc-channels'
 import { canonicalDirectory } from '../acp/metadata'
-import { MUTATING_DAEMON_METHODS, type DaemonMethod, type DaemonPayload } from '../../../shared/daemon'
+import { MUTATING_DAEMON_METHODS, type DaemonMethod, type DaemonPayload } from '../../../shared/daemon/protocol'
 import { LEGACY_INTEGRATION_MUTATIONS, legacyIntegrationRequestSchema } from '../../../shared/integration-native'
 import { PROVIDER_READ_LIMITS, providerReadControlSchema, providerReadTimeout, type ProviderReadControl, type ProviderReadMethod } from '../../../shared/provider-cancellation'
 import { JIRA_DAEMON } from '../../../shared/jira-integration'
@@ -390,6 +390,71 @@ export function detachRuntimeObservers(): void { for (const stop of [...observer
 export function selectRuntimeObservationRoot(root: string | null): void {
   for (const [observed, stop] of observers) if (!root || canonicalDirectory(observed) !== canonicalDirectory(root)) stop()
   if (root && ![...observers.keys()].some(observed => canonicalDirectory(observed) === canonicalDirectory(root))) observeRuntime(root)
+}
+
+/**
+ * 订阅指定工作区的原生对话事件推送（复用 Daemon push-events 失效通道）：
+ * 有事件提交时在 ~25ms 内唤醒 onActivity 增量拉取；无事件时按 healthMs 极低频保活，彻底取代 280ms 定时轮询。
+ */
+export function observeConversationWorkspace(
+  root: string,
+  onActivity: () => Promise<boolean> | boolean,
+  onUnavailable?: (error: unknown) => void,
+): () => void {
+  let stopped = false
+  let dispose: (() => void) | undefined
+  let startTimer: ReturnType<typeof setTimeout> | undefined
+  let startFailures = 0
+
+  const stop = (): void => {
+    stopped = true
+    dispose?.()
+    dispose = undefined
+    if (startTimer) {
+      clearTimeout(startTimer)
+      startTimer = undefined
+    }
+  }
+
+  const start = async (): Promise<void> => {
+    try {
+      const context = await daemonClientContext()
+      if (stopped) return
+      const pool = daemonConnectionPool(context)
+      dispose = observePooledWorkspace(
+        pool,
+        async client => {
+          const status = await pool.status(client)
+          if (status.runtimeAuthority !== 'daemon') {
+            throw new DaemonError('E_UNAVAILABLE', '后台 Runtime 尚未就绪。')
+          }
+          if (stopped) throw new DaemonError('E_CONFLICT', '观察已停止。')
+          const captured = await scope(client, root, () => !stopped)
+          if (!captured || stopped) throw new DaemonError('E_CONFLICT', '工作区已失效。')
+          return captured
+        },
+        'runtime',
+        async (_client, _grant, current) => {
+          if (stopped || !current()) return false
+          return Boolean(await onActivity())
+        },
+        error => {
+          if (!stopped) onUnavailable?.(error)
+        },
+      )
+    } catch (error) {
+      if (stopped) return
+      onUnavailable?.(error)
+      startFailures = Math.min(startFailures + 1, 5)
+      startTimer = setTimeout(
+        () => { void start() },
+        Math.min(DAEMON_OBSERVATION.healthMs, DAEMON_OBSERVATION.retryMs * 2 ** (startFailures - 1)),
+      )
+    }
+  }
+
+  void start()
+  return stop
 }
 
 /** Main-only native facade. No root or native authority is accepted from a renderer request body. */
