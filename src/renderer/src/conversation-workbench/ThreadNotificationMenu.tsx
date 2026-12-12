@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { Bell, BellOff, Play, Volume2, VolumeX } from 'lucide-react'
+import { Bell, BellOff, Bot, MoreHorizontal, Play, Tag, Volume2, VolumeX } from 'lucide-react'
 import { prefersReducedMotion } from '../my/motion'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
 import {
@@ -34,7 +34,7 @@ function ChimeWaveIcon({ kind, token }: { readonly kind: ChimeAuditionKind; read
   )
 }
 
-export function ThreadNotificationMenu(): JSX.Element {
+export function ThreadNotificationMenu({ onTags, onAdopt }: { onTags?: () => void; onAdopt?: () => void }): JSX.Element {
   const settings = useThreadNotificationSettings()
   const [audition, setAudition] = useState<AuditionState | null>(null)
   const timerRef = useRef<number | null>(null)
@@ -101,6 +101,7 @@ export function ThreadNotificationMenu(): JSX.Element {
         : '正在试听审批提示音'
 
   const anyEnabled = settings.soundEnabled || settings.desktopEnabled
+  const hasThreadActions = Boolean(onTags || onAdopt)
 
   return (
     <Dropdown
@@ -113,18 +114,22 @@ export function ThreadNotificationMenu(): JSX.Element {
         <button
           type="button"
           className="my-icon-control"
-          title={anyEnabled ? '后台完成与审批提醒：已开启' : '后台完成与审批提醒：已静音'}
-          aria-label="后台完成与审批提醒设置"
+          title={hasThreadActions ? '会话操作与提醒设置' : anyEnabled ? '后台完成与审批提醒：已开启' : '后台完成与审批提醒：已静音'}
+          aria-label={hasThreadActions ? '会话操作与提醒设置' : '后台完成与审批提醒设置'}
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={toggle}
         >
-          {anyEnabled ? <Bell size={15} aria-hidden="true" /> : <BellOff size={15} aria-hidden="true" />}
+          {hasThreadActions ? <MoreHorizontal size={16} aria-hidden="true" />
+            : anyEnabled ? <Bell size={15} aria-hidden="true" /> : <BellOff size={15} aria-hidden="true" />}
         </button>
       )}
     >
-      {() => (
+      {close => (
         <>
+          {onTags && <DropdownItem icon={<Tag size={14} />} onClick={() => { close(); onTags() }}>标签与置后提醒</DropdownItem>}
+          {onAdopt && <DropdownItem icon={<Bot size={14} />} onClick={() => { close(); onAdopt() }}>交给 CruxBot 托管</DropdownItem>}
+          {hasThreadActions && <DropdownDivider />}
           <DropdownHeader>后台提醒与提示音</DropdownHeader>
           <DropdownItem
             selected={settings.soundEnabled}

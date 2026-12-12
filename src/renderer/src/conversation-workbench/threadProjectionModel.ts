@@ -22,6 +22,8 @@ import type {
 } from '../../../shared/conversation/orchestrationV2'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import type { ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
+import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
+import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
 
 export type ConversationThread = Pick<
   OrchestrationV2AppThread,
@@ -74,7 +76,9 @@ export type ConversationTimelineWorkEntry = {
   readonly detail?: string
   readonly mono?: boolean
   readonly toolName?: string | null
-  readonly state: 'running' | 'done' | 'failed' | 'cancelled'
+  readonly state: 'running' | 'done' | 'failed' | 'cancelled' | 'unknown' | 'waiting' | 'stopping'
+  readonly noMatch?: boolean
+  readonly outputOmitted?: boolean
   readonly output?: string
   readonly exitCode?: number
   readonly at?: string
@@ -90,7 +94,8 @@ export type ConversationTimelineReasoningEntry = {
 
 type ConversationTimelineEntry =
   | { readonly kind: 'message'; readonly id: string; readonly message: ConversationMessage
-      readonly forkRunId?: string; readonly showAssistantMeta?: boolean }
+      readonly section?: 'answer'
+      readonly forkRunId?: string; readonly showAssistantMeta?: boolean; readonly withdrawn?: boolean }
   | ConversationTimelineWorkEntry
   | ConversationTimelineReasoningEntry
   | {
@@ -100,9 +105,11 @@ type ConversationTimelineEntry =
       readonly variant: 'recovery' | 'continuation'
       readonly at?: string
     }
-  | { readonly kind: 'plan'; readonly id: string; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'proposed_plan' | 'todo_list' }> }
+  | { readonly kind: 'plan'; readonly id: string; readonly run: ConversationRun; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'proposed_plan' | 'todo_list' }> }
   | { readonly kind: 'file-change'; readonly id: string; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }> }
   | { readonly kind: 'relation'; readonly id: string; readonly item: ConversationThreadRelations['children'][number] }
+
+type ProcessEntry = Extract<ConversationTimelineEntry, { kind: 'work' | 'reasoning' | 'message' }>
 
 export type ConversationTimelineRow =
   | ConversationTimelineEntry
@@ -114,8 +121,9 @@ export type ConversationTimelineRow =
   | {
       readonly kind: 'work-fold'
       readonly id: string
+      readonly section?: 'summary'
       readonly durationMs: number
-      readonly entries: readonly ConversationTimelineEntry[]
+      readonly entries: readonly ProcessEntry[]
     }
 
 export interface ConversationThreadProjection {
@@ -195,21 +203,20 @@ function hasUnheldQueuedRun(
   return !projection.queuePaused && projection.queuedRuns.length > 0
 }
 
-/**
- * deriveResumableRunId：
- * 返回最近一次被停止或中断且可直接从输入框主按钮继续的回合编号；
- * 仅被撤回的未启动排队消息、压缩运行或待核对回合不触发继续。
- */
+export function latestExecutedRun(runs: readonly ConversationRun[]): ConversationRun | undefined {
+  return runs.reduce<ConversationRun | undefined>((latest, run) => {
+    if (run.status === 'queued' || run.compaction || isWithdrawnQueuedRun(run)) return latest
+    return !latest || latest.ordinal < run.ordinal ? run : latest
+  }, undefined)
+}
+
 export function deriveResumableRunId(
   projection: Pick<ConversationThreadProjection, 'runs' | 'thread' | 'queuePaused' | 'queuedRuns'> | undefined,
 ): string | null {
   if (!projection || projection.thread.archivedAt || hasActiveNonQueuedRun(projection.runs) || hasUnheldQueuedRun(projection)) {
     return null
   }
-  const latestExecuted = [...projection.runs]
-    .filter((run) => run.status !== 'queued' && !run.compaction && !isWithdrawnQueuedRun(run))
-    .sort((left, right) => left.ordinal - right.ordinal)
-    .at(-1)
+  const latestExecuted = latestExecutedRun(projection.runs)
   if (!latestExecuted || latestExecuted.outcomeUnknown) return null
   if (latestExecuted.status === 'interrupted' || latestExecuted.status === 'cancelled') {
     return latestExecuted.id
@@ -303,6 +310,28 @@ export function runStartIso(run: ConversationRun | undefined): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null
 }
 
+export function pendingWorkState(run: ConversationRun): ConversationTimelineWorkEntry['state'] {
+  if (run.outcomeUnknown) return 'unknown'
+  if (!run.lifecycle?.backgroundRunning && (run.lifecycle?.foregroundEnded || !isActiveRun(run))) {
+    return run.status === 'cancelled' || run.status === 'interrupted' ? 'cancelled' : 'unknown'
+  }
+  if (run.lifecycle?.stopRequested) return 'stopping'
+  if (run.status === 'waiting' || run.status === 'queued') return 'waiting'
+  return 'running'
+}
+
+function workState(run: ConversationRun, item: ConversationProjectedWorkItem): ConversationTimelineWorkEntry['state'] {
+  if (item.status === 'failed') return 'failed'
+  if (item.status === 'cancelled' || item.status === 'interrupted') return 'cancelled'
+  if (item.type === 'command_execution') {
+    if (item.outputIndicatesFailure || (item.exitCode !== undefined && item.exitCode !== 0)) return 'failed'
+    if (item.exitCode === 0) return 'done'
+  }
+  if (item.status === 'completed') return 'done'
+  const pending = pendingWorkState(run)
+  return pending === 'running' && item.status !== 'running' ? 'waiting' : pending
+}
+
 function groupWorkEntries(
   entries: readonly ConversationTimelineEntry[],
   runId: string,
@@ -321,7 +350,7 @@ function groupWorkEntries(
     bucket = []
   }
   for (const entry of entries) {
-    if (entry.kind === 'work') {
+    if (entry.kind === 'work' && (entry.state === 'done' || entry.state === 'running')) {
       bucket.push(entry)
     } else {
       flush()
@@ -353,9 +382,7 @@ function completedWorkLog(
   }
   const start = timelineTime(run.startedAt ?? run.requestedAt)
   const end = timelineTime(run.completedAt)
-  if (start === undefined || end === undefined || end < start) {
-    return groupWorkEntries(entries, run.id)
-  }
+  const durationMs = start !== undefined && end !== undefined && end >= start ? end - start : 0
   const finalReply = entries[finalIndex]
   if (finalReply?.kind !== 'message' || finalReply.message.streaming) {
     return groupWorkEntries(entries, run.id)
@@ -364,7 +391,7 @@ function completedWorkLog(
   const hasWork = history.some(entry => entry.kind === 'work' || entry.kind === 'reasoning')
   const allSettled = history.every(entry =>
     (entry.kind === 'message' && !entry.message.streaming) ||
-    (entry.kind === 'work' && entry.state !== 'running') ||
+    (entry.kind === 'work' && entry.state !== 'running' && entry.state !== 'waiting' && entry.state !== 'stopping') ||
     (entry.kind === 'reasoning' && !entry.streaming) ||
     entry.kind === 'notice' ||
     entry.kind === 'plan' ||
@@ -372,45 +399,39 @@ function completedWorkLog(
     entry.kind === 'relation')
   if (!hasWork || !allSettled) return groupWorkEntries(entries, run.id)
 
-  const retainedIndices = history.reduce<number[]>((indices, entry, index) => {
-    if (entry.kind === 'message' && isSubstantiveAssistantMessage(entry.message.text)) {
-      indices.push(index)
-    }
-    return indices
-  }, [])
-
-  if (retainedIndices.length === 0) {
-    return [
-      { kind: 'work-fold', id: `work-fold:${run.id}`, durationMs: end - start, entries: history },
-      ...groupWorkEntries(entries.slice(finalIndex), run.id),
-    ]
-  }
-
   const rows: ConversationTimelineRow[] = []
-  let cursor = 0
+  let segment: ProcessEntry[] = []
   let foldIndex = 0
-  const flushProcessSegment = (segment: readonly ConversationTimelineEntry[], includeDuration: boolean): void => {
+  const flushProcessSegment = (): void => {
     if (!segment.length) return
-    if (segment.some((entry) => entry.kind === 'work' || entry.kind === 'reasoning')) {
-      rows.push({
-        kind: 'work-fold',
-        id: foldIndex === 0 ? `work-fold:${run.id}` : `work-fold:${run.id}:${foldIndex}`,
-        durationMs: includeDuration ? end - start : 0,
-        entries: segment,
-      })
-      foldIndex += 1
-    } else {
-      rows.push(...groupWorkEntries(segment, run.id))
-    }
+    rows.push({
+      kind: 'work-fold',
+      id: foldIndex === 0 ? `work-fold:${run.id}` : `work-fold:${run.id}:${foldIndex}`,
+      durationMs: foldIndex === 0 ? durationMs : 0,
+      entries: segment,
+    })
+    foldIndex += 1
+    segment = []
   }
 
-  for (const retainedIndex of retainedIndices) {
-    flushProcessSegment(history.slice(cursor, retainedIndex), foldIndex === 0)
-    rows.push(history[retainedIndex])
-    cursor = retainedIndex + 1
+  for (const entry of history) {
+    if (entry.kind === 'reasoning' || entry.kind === 'work' ||
+      (entry.kind === 'message' && !isSubstantiveAssistantMessage(entry.message.text))) {
+      segment.push(entry)
+    } else {
+      flushProcessSegment()
+      rows.push(entry)
+    }
   }
-  flushProcessSegment(history.slice(cursor), foldIndex === 0)
-  rows.push(...groupWorkEntries(entries.slice(finalIndex), run.id))
+  flushProcessSegment()
+  const first = rows[0]
+  if (rows.length === 1 && first.kind === 'work-fold') {
+    rows[0] = { ...first, section: 'summary' }
+    rows.push(finalReply)
+  } else {
+    rows.push({ ...finalReply, section: 'answer' })
+  }
+  rows.push(...groupWorkEntries(entries.slice(finalIndex + 1), run.id))
   return rows
 }
 
@@ -426,7 +447,7 @@ interface CachedRunDerivation {
 }
 
 const runRowCache = new WeakMap<ConversationRun, CachedRunDerivation>()
-const standaloneMessageRowCache = new WeakMap<ConversationMessage, ConversationTimelineRow>()
+const standaloneMessageRowCache = new WeakMap<ConversationMessage, Extract<ConversationTimelineRow, { kind: 'message' }>>()
 
 function sameRefList<T>(a: readonly T[] | undefined, b: readonly T[] | undefined): boolean {
   if (a === b) return true
@@ -437,7 +458,7 @@ function sameRefList<T>(a: readonly T[] | undefined, b: readonly T[] | undefined
   return true
 }
 
-function getStandaloneMessageRow(message: ConversationMessage): ConversationTimelineRow {
+function getStandaloneMessageRow(message: ConversationMessage): Extract<ConversationTimelineRow, { kind: 'message' }> {
   let cached = standaloneMessageRowCache.get(message)
   if (!cached) {
     cached = { kind: 'message', id: message.id, message }
@@ -522,7 +543,8 @@ export function deriveTimelineRows(
         omittedPromptId = prompt.id
         omittedPromptIds.add(prompt.id)
       } else {
-        const promptRow = getStandaloneMessageRow(prompt)
+        const original = getStandaloneMessageRow(prompt)
+        const promptRow = isWithdrawnQueuedRun(run) ? { ...original, withdrawn: true } : original
         runRows.push(promptRow)
         place(promptRow)
       }
@@ -531,25 +553,9 @@ export function deriveTimelineRows(
     const append = (row: ConversationTimelineEntry, startedAt: string | { readonly epochMilliseconds: number } | null | undefined): void => {
       turn.push({ row, time: timelineTime(startedAt) })
     }
-    const runTerminal = run.status === 'completed' || run.status === 'failed' || run.status === 'cancelled'
-    const resolveWorkItemState = (
-      status: string,
-      exitCode?: number,
-    ): ConversationTimelineWorkEntry['state'] => {
-      if (status === 'failed') return 'failed'
-      if (status === 'completed') return 'done'
-      if (status === 'cancelled' || status === 'interrupted') return 'cancelled'
-      if (runTerminal) {
-        if (run.status === 'cancelled') return 'cancelled'
-        if (exitCode !== undefined && exitCode !== 0) return 'failed'
-        return 'done'
-      }
-      return 'running'
-    }
     if (runTurnItems) {
       for (const item of runTurnItems) {
         if (item.type === 'dynamic_tool' && item.title) {
-          const status = item.status
           const rawInput = item.input && typeof item.input === 'object' && !Array.isArray(item.input)
             ? item.input as Record<string, unknown>
             : null
@@ -564,11 +570,13 @@ export function deriveTimelineRows(
             ...(detail ? { detail } : {}),
             ...(mono ? { mono: true } : {}),
             toolName: item.toolName,
-            state: resolveWorkItemState(status),
+            state: workState(run, item),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'command_execution') {
-          const status = item.status
+          const noMatch = item.status === 'completed' && item.exitCode === 1 && !item.outputIndicatesFailure
+            && !item.outputOmitted && !item.output?.trim()
+            && /^(?:rg|ripgrep|grep|egrep|fgrep|git-grep)\s+[^|;&\r\n]+$/iu.test(item.input.trim())
           append({
             kind: 'work',
             id: item.id,
@@ -576,13 +584,14 @@ export function deriveTimelineRows(
             detail: item.input,
             mono: true,
             toolName: 'command_execution',
-            state: resolveWorkItemState(status, item.exitCode),
+            state: noMatch ? 'done' : workState(run, item),
+            noMatch,
+            outputOmitted: item.outputOmitted,
             ...(item.output ? { output: item.output } : {}),
             ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'file_search') {
-          const status = item.status
           append({
             kind: 'work',
             id: item.id,
@@ -590,18 +599,17 @@ export function deriveTimelineRows(
             ...(item.pattern ? { detail: item.pattern } : {}),
             mono: true,
             toolName: 'file_search',
-            state: resolveWorkItemState(status),
+            state: workState(run, item),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'web_search') {
-          const status = item.status
           append({
             kind: 'work',
             id: item.id,
             text: '搜索网页',
             ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
             toolName: 'web_search',
-            state: resolveWorkItemState(status),
+            state: workState(run, item),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'reasoning' && item.text.trim()) {
@@ -609,11 +617,11 @@ export function deriveTimelineRows(
             kind: 'reasoning',
             id: item.id,
             text: item.text.trim(),
-            streaming: !runTerminal && (item.streaming || item.status === 'running'),
+            streaming: isActiveRun(run) && !run.lifecycle?.foregroundEnded && (item.streaming || item.status === 'running'),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {
-          append({ kind: 'plan', id: item.id, item }, item.startedAt)
+          append({ kind: 'plan', id: item.id, item, run }, item.startedAt)
         } else if (item.type === 'file_change') {
           append({ kind: 'file-change', id: item.id, item }, item.startedAt)
         } else if (item.type === 'system_notice' && item.message.trim()) {
@@ -693,6 +701,11 @@ export function partitionQueuedRuns(
     dispatchingRun: ordered[0],
     waitingQueuedRuns: ordered.slice(1),
   }
+}
+
+export function userMessageText(text: string): string {
+  const display = formatArtifactCommentsTextForDisplay(text)
+  return stripConversationAgentWirePrefix(display).body.trim() || display
 }
 
 export function queuedRunsWithText(

@@ -6,10 +6,11 @@ style ownership and executable checks live in [css-design.md](./css-design.md).
 ## Shared sidebar geometry
 
 Context owners consume `useSidebarWidthStyle` and `SidebarResizeHandle`.
-`tpanel.my.ui` stores the sidebar width alongside font/collapse preferences,
-clamped to220–400px. The Standard default is240px; switching density selects
-224/240/256px for Compact/Standard/Comfortable. Existing stored widths remain
-valid, and users can still resize manually. Shell context and Knowledge/Spec/Channels/Chat/ACP-owned browsers must not
+Use `my-sidebar-heading` for primary module titles in the context sidebar.
+`crux.my.ui` stores custom widths clamped to 220–400px. Preserve existing widths.
+Changing density or double-clicking the separator restores the current default
+of 256/272/288px for Compact/Standard/Comfortable.
+Shell context and Knowledge/Spec/Channels/Chat/ACP-owned browsers must not
 render duplicate sidebars or invent a separate width. Preserve drag, keyboard,
 double-click reset and globally reachable expand/collapse behavior.
 

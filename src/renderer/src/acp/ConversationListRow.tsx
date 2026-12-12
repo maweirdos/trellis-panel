@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert, Trash2, X } from 'lucide-react'
+import { ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button, Modal } from '../my/ui'
 import { useEscLayer } from '../utils/use-esc-layer'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { ConversationActivityIndicator } from './ConversationActivityIndicator'
-import { formatRelativeTime } from './conversation-selection'
+import { formatConversationListTime } from '../conversation-workbench/chatTimestamp'
 
 export interface ConversationListRowProps {
   id: string
@@ -21,6 +21,7 @@ export interface ConversationListRowProps {
   pendingApprovalCount?: number
   time?: number
   previewId?: string
+  deleting?: boolean
   leading?: ReactNode
   badge?: string
   status?: ReactNode
@@ -29,8 +30,6 @@ export interface ConversationListRowProps {
   onSelect(): void
   onTogglePin?(): void
   onToggleArchive?(): void
-  onQuickDelete?(): void
-  deleting?: boolean
   onPreview?(element: HTMLButtonElement): void
   onDismissPreview?(): void
 }
@@ -69,6 +68,7 @@ export function ConversationListRow({
   pendingApprovalCount,
   time,
   previewId,
+  deleting,
   leading,
   badge,
   status,
@@ -77,38 +77,13 @@ export function ConversationListRow({
   onSelect,
   onTogglePin,
   onToggleArchive,
-  onQuickDelete,
-  deleting,
   onPreview,
   onDismissPreview
 }: ConversationListRowProps): JSX.Element {
-  const relativeTime = formatRelativeTime(time)
-  const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const itemRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!confirmingDelete) return
-    const timer = window.setTimeout(() => setConfirmingDelete(false), 4000)
-    const onPointerDown = (event: PointerEvent): void => {
-      if (itemRef.current && event.target instanceof Node && !itemRef.current.contains(event.target)) {
-        setConfirmingDelete(false)
-      }
-    }
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === 'Escape') setConfirmingDelete(false)
-    }
-    window.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [confirmingDelete])
-
-  useEffect(() => {
-    if (deleting) setConfirmingDelete(false)
-  }, [deleting])
+  const relativeTime = formatConversationListTime(time)
+  const timestamp = relativeTime && time ? new Date(time) : undefined
+  const preciseTime = timestamp?.toLocaleString()
+  const hasActions = Boolean(actions || onTogglePin || onToggleArchive)
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.altKey && event.shiftKey && (event.key === 'P' || event.key === 'p')) {
@@ -128,17 +103,9 @@ export function ConversationListRow({
 
   return (
     <div
-      ref={itemRef}
-      className={clsx(
-        'acp-recent-item',
-        busy && 'is-busy',
-        awaitingApproval && 'is-awaiting-approval',
-        pinned && 'is-pinned',
-        confirmingDelete && 'is-confirming-delete',
-      )}
+      className="acp-recent-item"
       data-selected={selected || undefined}
       data-awaiting-approval={awaitingApproval || undefined}
-      data-confirm-delete={confirmingDelete || undefined}
       onKeyDown={handleKeyDown}
     >
       <button
@@ -158,77 +125,34 @@ export function ConversationListRow({
       >
         {leading && <span className="acp-recent-leading">{leading}</span>}
         {unread && !selected && <span className="acp-recent-unread-dot" aria-label="未读" />}
-        <span className="acp-recent-title my-item-title" title={badge ? `${title} · ${badge}` : title}>
+        <span className="acp-recent-title my-item-title" title={onPreview ? undefined : [title, badge, ...tags ?? [], preciseTime].filter(Boolean).join(' · ')}>
           {title}
         </span>
-
-        {/* 常态下的 Meta 区域：待审批提醒、进行时动效、置顶图钉、相对时间 */}
         <span className="acp-recent-meta">
-          {awaitingApproval ? (
+          {deleting && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-label="正在检查删除影响" />}
+          {awaitingApproval && (
             <span
               className="acp-recent-approval-badge"
               aria-label={pendingApprovalCount && pendingApprovalCount > 1 ? `有 ${pendingApprovalCount} 项待审批` : '待审批'}
             >
               <ShieldAlert size={11} aria-hidden="true" />
-              <span>{pendingApprovalCount && pendingApprovalCount > 1 ? `待审批 ${pendingApprovalCount}` : '待审批'}</span>
+              {pendingApprovalCount && pendingApprovalCount > 1 ? pendingApprovalCount : null}
             </span>
-          ) : (
-            busy && <ConversationActivityIndicator />
           )}
-          {pinned && <Pin size={12} className="acp-recent-pin shrink-0" aria-label="已置顶" />}
-          {tags && tags.slice(0, 2).map(tag => <span key={tag} className="acp-recent-tag-badge" title={tag}>{tag}</span>)}
-          {badge && <span className="acp-recent-dir-badge" title={badge}>{badge}</span>}
-          {!awaitingApproval && relativeTime && <time className="acp-recent-time">{relativeTime}</time>}
+          {busy && !awaitingApproval && <ConversationActivityIndicator />}
+          {pinned && !busy && !awaitingApproval && <Pin size={11} aria-label="已置顶" />}
           {status}
         </span>
+        {timestamp && <time className="acp-recent-time" dateTime={timestamp.toISOString()} aria-label={preciseTime}>{relativeTime}</time>}
       </button>
 
-      {/* 悬浮/聚焦/菜单打开时的一体化快捷工具栏（支持 行内两步确认删除） */}
-      <div className="acp-recent-actions" onClick={(e) => e.stopPropagation()}>
-        {confirmingDelete && onQuickDelete ? (
-          <span className="acp-recent-confirm-group">
-            <button
-              type="button"
-              className="acp-recent-confirm-delete"
-              disabled={deleting}
-              aria-label={`确认删除 ${title}`}
-              onClick={(event) => {
-                event.stopPropagation()
-                setConfirmingDelete(false)
-                onDismissPreview?.()
-                onQuickDelete()
-              }}
-            >
-              {deleting ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : '确认删除'}
-            </button>
-            <button
-              type="button"
-              className="acp-recent-action-btn my-icon-control"
-              title="取消删除"
-              aria-label="取消删除"
-              onClick={(event) => {
-                event.stopPropagation()
-                setConfirmingDelete(false)
-              }}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          </span>
-        ) : (
-          <>
-            {awaitingApproval ? (
-              <span className="acp-recent-approval-dot" title="当前会话等待审批" aria-hidden="true">
-                <ShieldAlert size={12} />
-              </span>
-            ) : (
-              busy && <ConversationActivityIndicator className="acp-recent-actions-indicator" />
-            )}
+      {hasActions && <div className="acp-recent-actions">
             {onToggleArchive && (
               <button
                 type="button"
                 className="acp-recent-action-btn my-icon-control"
-                title={archived ? '取消归档 (Ctrl+Alt+A)' : '归档 (Ctrl+Alt+A)'}
                 aria-label={archived ? '取消归档' : '归档'}
+                title={archived ? '取消归档 (Ctrl+Alt+A)' : '归档 (Ctrl+Alt+A)'}
                 onClick={(event) => {
                   event.stopPropagation()
                   onDismissPreview?.()
@@ -242,8 +166,8 @@ export function ConversationListRow({
               <button
                 type="button"
                 className="acp-recent-action-btn my-icon-control"
-                title={pinned ? '取消置顶 (Alt+Shift+P)' : '置顶 (Alt+Shift+P)'}
                 aria-label={pinned ? '取消置顶' : '置顶'}
+                title={pinned ? '取消置顶 (Alt+Shift+P)' : '置顶 (Alt+Shift+P)'}
                 onClick={(event) => {
                   event.stopPropagation()
                   onDismissPreview?.()
@@ -253,26 +177,8 @@ export function ConversationListRow({
                 {pinned ? <PinOff size={13} strokeWidth={1.5} /> : <Pin size={13} />}
               </button>
             )}
-            {onQuickDelete && (
-              <button
-                type="button"
-                className="acp-recent-action-btn is-danger my-icon-control"
-                title="删除会话"
-                aria-label={`删除 ${title}`}
-                disabled={deleting}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onDismissPreview?.()
-                  setConfirmingDelete(true)
-                }}
-              >
-                {deleting ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Trash2 size={13} strokeWidth={1.5} />}
-              </button>
-            )}
-            {actions}
-          </>
-        )}
-      </div>
+        {actions}
+      </div>}
 
       {error && <p role="alert" className="acp-session-menu-error">{error}</p>}
     </div>
@@ -283,7 +189,7 @@ export interface ConversationPreviewContent {
   id: string
   title: string
   summary: string
-  time: number
+  time?: number
   metadata: ReactNode
 }
 export interface ConversationListPreviewState extends ConversationPreviewContent { left: number; top: number; host: Element }
@@ -312,9 +218,10 @@ export function useConversationListPreview(owner: string, enabled: boolean): {
   const schedule = (value: ConversationPreviewContent, element: HTMLButtonElement): void => {
     if (!canInteract() || !enabled) return
     dismiss(); hovered.current = value.id
-    const rect = element.getBoundingClientRect(), host = element.closest('.my-root') ?? document.body
+    const host = element.closest('.my-root') ?? document.body
     timer.current = setTimeout(() => {
       if (!canInteract() || latest.current.owner !== owner || !latest.current.enabled || hovered.current !== value.id || !element.isConnected) return
+      const rect = (element.closest('.acp-recent-item') ?? element).getBoundingClientRect()
       const width = 260, height = 110, gap = 10
       const left = rect.right + gap + width <= window.innerWidth - gap ? rect.right + gap : Math.max(gap, rect.left - width - gap)
       setPreview({ ...value, left, top: Math.max(gap, Math.min(rect.top - 4, window.innerHeight - height - gap)), host })
@@ -324,7 +231,11 @@ export function useConversationListPreview(owner: string, enabled: boolean): {
 }
 
 export function ConversationListPreview({ id, preview }: { id: string; preview: ConversationListPreviewState | null }): JSX.Element | null {
-  return preview ? createPortal(<div role="tooltip" id={id} className="acp-recent-tooltip" style={{ left: preview.left, top: preview.top }}><div><strong>{preview.title}</strong><time>{new Date(preview.time).toLocaleString([], { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></div><p>{preview.summary}</p><small>{preview.metadata}</small></div>, preview.host) : null
+  return preview ? createPortal(<div role="tooltip" id={id} className="acp-recent-tooltip" style={{ left: preview.left, top: preview.top }}>
+    <p className="my-item-title">{preview.title}</p>
+    {preview.summary && <p>{preview.summary}</p>}
+    <small>{preview.metadata}{preview.time && <time> · {new Date(preview.time).toLocaleString()}</time>}</small>
+  </div>, preview.host) : null
 }
 
 export function ConversationRenameDialog({ open, title, error, busy, onTitle, onClose, onSave }: {

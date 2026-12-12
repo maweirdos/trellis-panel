@@ -3,10 +3,10 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ArrowUpRight, Check, CheckSquare, Clock, Copy, FolderGit2, GitBranch, GitFork, LoaderCircle, Paperclip, Pencil, Reply, RotateCcw, RotateCw, Ticket, TriangleAlert } from 'lucide-react'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
-import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
-import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
+import { userMessageText } from './threadProjectionModel'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
 import { Checkbox } from '../my/ui'
+import { AgentActivityMark } from '../acp/AgentActivityMark'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { captureAssistantCitation } from './AssistantCitationSource'
@@ -390,8 +390,15 @@ export const UserMessageRow = memo(function UserMessageRow({
   if (inlineEdit && inlineEdit.messageId === message.id) {
     return <InlineUserMessageEditor edit={inlineEdit} />
   }
-  const rawDisplayText = formatArtifactCommentsTextForDisplay(message.text)
-  const displayText = stripConversationAgentWirePrefix(rawDisplayText).body.trim() || rawDisplayText
+  const displayText = userMessageText(message.text)
+  if (row.withdrawn) return (
+    <article className="my-item-description flex min-w-0 items-center justify-end gap-2" data-user-message-row>
+      <span className="shrink-0">未发送</span>
+      <span className="min-w-0 max-w-[60%] truncate" title={displayText}>{displayText}</span>
+      {onEdit && <button type="button" className="my-icon-control shrink-0" title="取回消息内容" aria-label="取回消息内容"
+        onClick={() => onEdit({ ...message, text: displayText })}><Pencil size={13} aria-hidden="true" /></button>}
+    </article>
+  )
   const isFailedMessage = Boolean(failedMessageId && failedMessageId === message.id)
   const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
   const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
@@ -495,32 +502,23 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
   )
 })
 
-/**
- * Upstream WorkingTimelineRow: a muted 24px line with a live elapsed timer and a
- * sweeping focus band while the model runs. Reduced motion hides the band.
- */
-export function WorkingTimelineRow({ startedAt, label, showStatus, waitingForUser = false }: {
+export function WorkingTimelineRow({ identity, startedAt, label, showStatus, waitingForUser = false }: {
+  readonly identity?: ReactNode
   readonly startedAt?: string
   readonly label?: string
   readonly showStatus: boolean
   readonly waitingForUser?: boolean
 }) {
   const elapsed = useElapsedLabel(startedAt)
-  const status = label ?? '正在思考与处理…'
-  const visibleStatus = waitingForUser ? status : showStatus || !startedAt ? status : '正在继续生成…'
+  const visibleStatus = waitingForUser ? label ?? '等待你确认' : showStatus ? label ?? '正在处理' : '处理中'
   return (
-    <div className="conversation-working" role="status" data-waiting={waitingForUser ? 'true' : undefined}>
-      <div className="conversation-working-status">
-        {waitingForUser ? (
-          <Clock size={13} aria-hidden="true" />
-        ) : (
-          <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
-        )}
-        <span className={waitingForUser ? 'conversation-working-paused-label' : 'conversation-live-label'}>
-          {visibleStatus}
-        </span>
-        {startedAt && <span className="conversation-working-time">· {elapsed}</span>}
-      </div>
+    <div className="conversation-turn-heading" data-waiting={waitingForUser || undefined}>
+      {identity}
+      <span className="conversation-working-status" role="status">
+        {waitingForUser ? <Clock size={13} aria-hidden="true" /> : !identity ? <AgentActivityMark /> : null}
+        <span className="truncate">{visibleStatus}</span>
+      </span>
+      {startedAt && <span className="conversation-working-time" role="timer">{elapsed}</span>}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FileDiff, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
 import type { PersonalAssistantIntent } from '../../../shared/bot-intent'
 import { AdoptThreadModal, AdoptedThreadBar } from '../bot-assistant/AdoptedThreadBar'
 import type { AssistantDrawerTab } from '../bot-assistant/AssistantCompanionDrawer'
@@ -33,13 +33,15 @@ import { ConversationSidebar } from '../acp/ConversationSidebar'
 import { ConversationWorkspaceHeader } from '../acp/ConversationWorkspaceHeader'
 import { ManagedWorkflowRecovery } from '../acp/workflow/ManagedWorkflowRecovery'
 import { api, hasIpc } from '../api'
-import { ApplicationPanel } from '../applications/ApplicationPanel'
+import { ConversationEngineeringActions } from './ConversationEngineeringActions'
+import { ConversationHistoryControls } from './ConversationHistoryControls'
 import { AgentAvatar } from '../crux/AgentAvatar'
+import { BrandMark } from '../my/BrandMark'
+import { BrandWordmark } from '../my/BrandWordmark'
 import { useCrux } from '../crux/store'
 import { buildCruxAgentContext, listChatEligibleAgents, matchCatalogModelForRuntime, resolveCatalogPresetOptions, useAgentChatBridge } from '../crux/agent-chat-bridge'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { runtimeKindLabel, useLocalExecutionSlot } from '../crux/local-execution-slot'
-import { GitBranchControl } from '../git-workspace/GitBranchControl'
 import { closeGitWorkspace } from '../git-workspace/useGitWorkspace'
 import { ProjectConversationIntake } from '../knowledge/ProjectConversationIntake'
 import { FeedbackNotice, isDaemonOutdatedError, summarizeFeedbackMessage } from '../my/FeedbackNotice'
@@ -79,6 +81,7 @@ import { ChildThreadApprovals } from './ChildThreadApprovals'
 import { ConversationActivityControls } from './ConversationActivityControls'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
+import { userMessageText } from './threadProjectionModel'
 import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
 import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
@@ -88,6 +91,7 @@ import { ConversationSideThreadComposer, sideThreadDraftScope } from './Conversa
 import type { ConversationCitationNavigation } from './ConversationTimeline'
 import { ConversationTranscript } from './ConversationTranscript'
 import { ThreadFindBar } from './ThreadFindBar'
+import { findThreadMatches } from './threadFindHighlights'
 import { ThreadTagsSnoozeModal, formatSnoozeLabel } from './ThreadTagsSnoozeModal'
 import { deriveNextPromptSuggestion } from './promptSuggestion'
 import { useMultipleModelSend } from './useMultipleModelSend'
@@ -394,7 +398,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [threadFindOpen, setThreadFindOpen] = useState(false)
   const [threadFindQuery, setThreadFindQuery] = useState('')
   const [threadFindIndex, setThreadFindIndex] = useState(0)
-  const [scrollToRowRequest, setScrollToRowRequest] = useState<{ readonly rowId: string; readonly nonce: number } | null>(null)
+  const [findRevision, setFindRevision] = useState(0)
   const pendingJumpFindRef = useRef<{ readonly threadId: string; readonly query: string } | null>(null)
   const lastVisitedMarkRef = useRef<string | null>(null)
   const groupMode = useConversationNavigation((state) => state.groupMode)
@@ -415,18 +419,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [listError, setListError] = useState('')
   const [listRevision, setListRevision] = useState(0)
   const refreshThreadList = useCallback(() => setListRevision(value => value + 1), [])
-  const [management, setManagement] = useState<{ thread: OrchestrationV2AppThread; cwd: string; action: 'rename' | 'delete'; title: string }>()
+  const [management, setManagement] = useState<{ thread: OrchestrationV2AppThread; cwd: string; title: string }>()
   const [pendingChange, setPendingChange] = useState(() => readPendingThreadChange(rootKey))
   const [managementError, setManagementError] = useState('')
   const [cleanupPending, setCleanupPending] = useState(false)
   const [deletingThreadId, setDeletingThreadId] = useState<string | null>(null)
-  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<SessionDeleteConfirmTarget | null>(null)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<(SessionDeleteConfirmTarget & { scope: string }) | null>(null)
   const [deleteConfirmBusy, setDeleteConfirmBusy] = useState(false)
   const [deleteConfirmError, setDeleteConfirmError] = useState('')
   const taskExecutionSessionIdsKey = useTaskExecutions((state) => state.sessions.map((item) => item.id).join(','))
   const prevTaskSessionIdsKeyRef = useRef<string | null>(null)
   const [controlFailure, setControlFailure] = useState<Extract<ConversationApplyResult, { ok: false }>>()
-  const [queueEdit, setQueueEdit] = useState<{ threadId: string; runId: string; text: string }>()
   const [tagsSnoozeOpen, setTagsSnoozeOpen] = useState(false)
   const [dismissedRollbackUnrestoredId, setDismissedRollbackUnrestoredId] = useState<string | null>(null)
   const [dismissedFailedRunId, setDismissedFailedRunId] = useState<string | null>(null)
@@ -512,6 +515,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   // Existing unscoped drafts belong to the local profile. Connected accounts use their own draft keys.
   const draftScopeKey = workspaceContext.state === 'local' ? rootKey : panelScopeKey
   const readScopeKey = JSON.stringify([conversationPanelScope(panelScopeKey), workspaceContext.authorizationRevision ?? 0])
+  const currentReadScope = useRef(readScopeKey)
+  currentReadScope.current = readScopeKey
   const finishCitationRoute = useCallback((request: CitationRouteRequest, found: boolean): void => {
     if (currentCitationRoute.current !== request) return
     currentCitationRoute.current = null
@@ -524,7 +529,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     currentCitationRoute.current = null
   }, [interactive, readScopeKey])
   const controller = useConversationThread(root, target, interactive && hasIpc, readScopeKey, task, refreshThreadList)
-  const { active: read, reload, loadEarlier, loadingEarlier, stop, queue } = controller
+  const { active: read, reload, loadEarlier, loadingEarlier, stop } = controller
   const daemonHealth = useDaemonHealth((state) => state.snapshot)
 
   useEffect(() => {
@@ -699,6 +704,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const cleaningSide = useRef(false)
   const currentPanelOwner = useRef(panelKey)
   currentPanelOwner.current = panelKey
+  const currentSurface = useRef(panel.active)
+  currentSurface.current = panel.active
   const comparisonModels = useMemo(() => catalog.models.filter(model => model.instanceId === 'codex'), [catalog.models])
 
   async function loadComparisonModels(): Promise<void> {
@@ -723,7 +730,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   function hidePanel(restoreFocus = true): void {
     panel.hide()
     if (restoreFocus) requestAnimationFrame(() => {
-      if (currentPanelOwner.current !== panelKey || !canInteract()) return
+      if (currentPanelOwner.current !== panelKey || currentSurface.current || !canInteract()) return
       const previous = panelReturnFocus.current
       if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true })
       else panelTrigger.current?.focus({ preventScroll: true })
@@ -847,7 +854,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     targetRef.current = next
     setTarget(next)
     setControlFailure(undefined)
-    setQueueEdit(undefined)
     setRollbackDialog(undefined)
     setEditRerunDialog(undefined)
     setTagsSnoozeOpen(false)
@@ -864,7 +870,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       setThreadFindOpen(false)
       setThreadFindQuery('')
       setThreadFindIndex(0)
-      setScrollToRowRequest(null)
     }
     setSidebarOpen(false)
   }
@@ -1004,29 +1009,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [taskExecutionSessionIdsKey])
 
-  // 挂载自愈：如果 localStorage 中残留了旧版卡死的 pendingChange，自动静默核对并释放锁，不再永久阻塞删除操作
-  const reconciledPendingKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!interactive || !hasIpc || !pendingChange) return
-    const key = `${rootKey}:${pendingChange.command.commandId}`
-    if (reconciledPendingKeyRef.current === key) return
-    reconciledPendingKeyRef.current = key
+    if (!interactive || !hasIpc || !pendingChange || changingThread.current) return
     const { command, cwd: targetCwd = root } = pendingChange
     let cancelled = false
     void (async () => {
       try {
-        if (command.type === 'thread.delete') {
-          const result = await api.conversationApply({ cwd: targetCwd, command, ...(task && { task }) })
-          if (cancelled || !mounted.current) return
-          if (result.ok && result.receipt.dispatch === 'completed') {
-            changeConfirmed(command)
-            return
-          }
-          // 无论历史旧守护进程是否仍返回待核对，先刷新列表并释放卡死的全局锁
-          clearPendingChangeState()
-          setListRevision(value => value + 1)
-          return
-        }
         const check = await api.conversationThreadCommand({
           cwd: targetCwd,
           threadId: command.threadId,
@@ -1035,9 +1023,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         })
         if (cancelled || !mounted.current) return
         if (check.ok && check.receipt?.dispatch === 'completed') changeConfirmed(command)
-        else clearPendingChangeState()
-      } catch {
-        if (!cancelled && mounted.current) clearPendingChangeState()
+        else if (command.type === 'thread.delete') {
+          setCleanupPending(true)
+          setManagementError('上次删除结果待核对，请刷新会话列表。')
+          setListRevision(value => value + 1)
+        } else clearPendingChangeState()
+      } catch (error) {
+        if (!cancelled && mounted.current) setManagementError(conversationError(error))
       }
     })()
     return () => { cancelled = true }
@@ -1087,7 +1079,23 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   function changeThread(intent: ThreadChangeIntent, targetCwd = root): void {
-    void applyThreadChange({ ...intent, commandId: crypto.randomUUID() }, targetCwd)
+    const operation = applyThreadChange({ ...intent, commandId: crypto.randomUUID() }, targetCwd)
+    if (intent.type !== 'thread.archive' || !intent.archived) return
+    const title = sidebarAggregatedItems.find(item => item.thread.id === intent.threadId &&
+      projectRootKey(item.cwd) === projectRootKey(targetCwd))?.thread.title
+    void operation.then(result => {
+      if (!result.ok || !mounted.current || !canInteract() || currentReadScope.current !== readScopeKey) return
+      useApp.getState().pushToast({
+        kind: 'info', title: '会话已归档', body: title,
+        action: { label: '撤销', onClick: () => {
+          if (!mounted.current || !canInteract() || currentReadScope.current !== readScopeKey || changingThread.current) {
+            useApp.getState().pushToast({ kind: 'info', title: '请在归档会话中恢复' })
+            return
+          }
+          changeThread({ ...intent, archived: false }, targetCwd)
+        } },
+      })
+    })
   }
 
   async function requestDeleteThread(
@@ -1099,13 +1107,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     setDeletingThreadId(thread.id)
     setManagementError('')
     try {
-      const localRunning = thread.id === hostThreadId && Boolean(activeRun)
+      const localRunning = thread.id === hostThreadId && projectRootKey(targetCwd) === projectRootKey(root) && Boolean(activeRun)
       const client = taskExecutionApi()
       const preflightRes = client
         ? await client.preflightRemove({ threadId: thread.id })
         : null
-      if (!mounted.current || !canInteract()) return
-      const preflight = preflightRes?.ok
+      if (!mounted.current || !canInteract() || currentReadScope.current !== readScopeKey) return
+      if (preflightRes && !preflightRes.ok) {
+        setManagementError(preflightRes.error)
+        return
+      }
+      const preflight = preflightRes
         ? preflightRes.data
         : {
             hasTaskSession: false,
@@ -1118,63 +1130,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             adopted: false,
           }
 
-      // 运行中或工作树存在未提交改动时弹出明确预检确认窗；干净会话零弹窗直接删除
-      if (localRunning || preflight.isRunning || preflight.worktreeDirty) {
-        setDeleteConfirmError('')
-        setDeleteConfirmTarget({
-          threadId: thread.id,
-          sessionId: preflight.sessionId,
-          cwd: targetCwd,
-          title: displayTitle,
-          preflight,
-          localRunning,
-        })
-        return
-      }
-
-      if (preflight.sessionId) {
-        const removed = await useTaskExecutions.getState().remove({
-          sessionId: preflight.sessionId,
-          force: false,
-        })
-        if (!mounted.current || !canInteract()) return
-        if (!removed.ok) {
-          if (removed.code === 'WORKTREE_DIRTY') {
-            setDeleteConfirmError('')
-            setDeleteConfirmTarget({
-              threadId: thread.id,
-              sessionId: preflight.sessionId,
-              cwd: targetCwd,
-              title: displayTitle,
-              preflight: { ...preflight, worktreeDirty: true },
-              localRunning,
-            })
-            return
-          }
-          setManagementError(removed.error)
-          return
-        }
-        clearPendingChangeState()
-        if (targetRef.current?.threadId === thread.id) select(null)
-        setListRevision(value => value + 1)
-        return
-      }
-
-      const deleted = await applyThreadChange(
-        { type: 'thread.delete', threadId: thread.id, commandId: crypto.randomUUID() },
-        targetCwd,
-      )
-      if (!deleted.ok && mounted.current && canInteract() && deleted.error && /运行中|停止|排队|审批/.test(deleted.error)) {
-        setManagementError('')
-        setDeleteConfirmError('')
-        setDeleteConfirmTarget({
-          threadId: thread.id,
-          cwd: targetCwd,
-          title: displayTitle,
-          preflight,
-          localRunning: true,
-        })
-      }
+      setDeleteConfirmError('')
+      setDeleteConfirmTarget({
+        scope: readScopeKey, threadId: thread.id, sessionId: preflight.sessionId, cwd: targetCwd,
+        title: displayTitle, preflight, localRunning,
+      })
     } catch (error) {
       if (mounted.current && canInteract()) setManagementError(conversationError(error))
     } finally {
@@ -1183,13 +1143,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   async function confirmDeleteThread(): Promise<void> {
-    if (!deleteConfirmTarget || deleteConfirmBusy || !canInteract()) return
+    if (!deleteConfirmTarget || deleteConfirmTarget.scope !== currentReadScope.current || deleteConfirmBusy || !writable || !canInteract()) return
     setDeleteConfirmBusy(true)
     setDeleteConfirmError('')
     try {
-      const { sessionId, threadId, cwd: targetCwd = root } = deleteConfirmTarget
+      const { sessionId, threadId, cwd: targetCwd = root, preflight, localRunning } = deleteConfirmTarget
+      const force = Boolean(localRunning || preflight.isRunning || preflight.worktreeDirty)
       if (sessionId) {
-        const removed = await useTaskExecutions.getState().remove({ sessionId, force: true })
+        const removed = await useTaskExecutions.getState().remove({ sessionId, force: preflight.worktreeDirty })
         if (!mounted.current || !canInteract()) return
         if (!removed.ok) {
           setDeleteConfirmError(removed.error)
@@ -1203,7 +1164,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }
       if (threadId) {
         const res = await applyThreadChange(
-          { type: 'thread.delete', threadId, commandId: crypto.randomUUID(), force: true },
+          { type: 'thread.delete', threadId, commandId: crypto.randomUUID(), ...(force && { force: true }) },
           targetCwd,
         )
         if (!mounted.current || !canInteract()) return
@@ -1633,57 +1594,48 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const outcomeUnknown = composer.state.phase === 'unknown'
   const draftMessage = submitting || outcomeUnknown ? submission?.message : undefined
   const visibleThreadId = target?.threadId ?? ''
-  const acknowledgedIds = new Set<string>(projection?.messages.map((message) => message.id))
+  const timelineKey = JSON.stringify([readScopeKey, visibleThreadId, panelStorage])
+  const acknowledgedIds = useMemo(() => new Set<string>(projection?.messages.map(message => message.id)), [projection?.messages])
   const reconciled = reconcileOptimisticUserMessages(optimistic, visibleThreadId, acknowledgedIds)
   if (reconciled !== optimistic) setOptimistic(reconciled)
 
-  const { dispatchingRun, waitingQueuedRuns } = projection
-    ? partitionQueuedRuns(projection)
-    : { dispatchingRun: undefined, waitingQueuedRuns: [] }
-  const queued = projection ? queuedRunsWithText(waitingQueuedRuns, projection.messages) : []
-  const queuedMessageIds = new Set<string>(queued.map(({ run }) => run.userMessageId))
-  const rows: ConversationTimelineRow[] = (projection?.rows ?? []).filter(row => !queuedMessageIds.has(row.id))
-  const optimisticMessages = [...reconciled.messages]
-  if (draftMessage && !acknowledgedIds.has(draftMessage.id) && !optimisticMessages.some(message => message.id === draftMessage.id)) {
-    optimisticMessages.push(draftMessage)
-  }
-  for (const message of optimisticMessages) {
-    rows.push({ kind: 'message', id: message.id, message: { ...message, runId: null, streaming: false } })
-  }
-  const normalizedFindQuery = threadFindOpen ? threadFindQuery.trim().toLowerCase() : ''
-  const matchedFindRowIds = useMemo(() => {
-    if (!normalizedFindQuery) return [] as string[]
-    const matchesText = (row: ConversationTimelineRow): string => {
-      if (row.kind === 'message') return row.message.text
-      if (row.kind === 'reasoning') return row.text
-      if (row.kind === 'plan') {
-        return row.item.type === 'proposed_plan'
-          ? row.item.markdown
-          : row.item.steps.map(step => step.text).join('\n')
-      }
-      if (row.kind === 'work') return `${row.text} ${row.detail ?? ''} ${row.output ?? ''}`
-      if (row.kind === 'work-group') return row.entries.map(e => `${e.text} ${e.detail ?? ''} ${e.output ?? ''}`).join('\n')
-      if (row.kind === 'work-fold') return row.entries.map(e => e.kind === 'message' ? e.message.text : e.kind === 'work' ? `${e.text} ${e.detail ?? ''}` : '').join('\n')
-      return ''
+  const { dispatchingRun, queued } = useMemo(() => {
+    if (!projection) return { dispatchingRun: undefined, queued: [] }
+    const partition = partitionQueuedRuns(projection)
+    return { dispatchingRun: partition.dispatchingRun, queued: queuedRunsWithText(partition.waitingQueuedRuns, projection.messages) }
+  }, [projection])
+  const rows = useMemo<readonly ConversationTimelineRow[]>(() => {
+    const original = projection?.rows ?? []
+    if (!queued.length && !reconciled.messages.length && !draftMessage) return original
+    const queuedMessageIds = new Set<string>(queued.map(({ run }) => run.userMessageId))
+    const visible = original.filter(row => !queuedMessageIds.has(row.id))
+    const optimisticMessages = [...reconciled.messages]
+    if (draftMessage && !acknowledgedIds.has(draftMessage.id) && !optimisticMessages.some(message => message.id === draftMessage.id)) {
+      optimisticMessages.push(draftMessage)
     }
-    return rows.filter(row => matchesText(row).toLowerCase().includes(normalizedFindQuery)).map(row => row.id)
-  }, [normalizedFindQuery, rows])
-  const matchedFindRowSet = useMemo(() => new Set(matchedFindRowIds), [matchedFindRowIds])
-  const clampedFindIndex = matchedFindRowIds.length ? Math.min(threadFindIndex, matchedFindRowIds.length - 1) : 0
-  const highlightedFindRowId = matchedFindRowIds[clampedFindIndex] ?? null
+    for (const message of optimisticMessages) {
+      visible.push({ kind: 'message', id: message.id, message: { ...message, runId: null, streaming: false } })
+    }
+    return visible
+  }, [acknowledgedIds, draftMessage, projection?.rows, queued, reconciled.messages])
+  const normalizedFindQuery = threadFindOpen ? threadFindQuery.trim().toLowerCase() : ''
+  const findMatches = useMemo(() => findThreadMatches(rows, normalizedFindQuery), [normalizedFindQuery, rows])
+  const matchedFindRowSet = useMemo(() => new Set(findMatches.map(match => match.rowId)), [findMatches])
+  const matchCount = findMatches.length
+  const clampedFindIndex = matchCount ? Math.min(threadFindIndex, matchCount - 1) : 0
+  const highlightedFindRowId = findMatches[clampedFindIndex]?.rowId ?? null
+  const highlightedEntryId = findMatches[clampedFindIndex]?.entryId
 
   const jumpToFindIndex = useCallback((nextIndex: number) => {
-    if (!matchedFindRowIds.length) return
-    const wrapped = (nextIndex + matchedFindRowIds.length) % matchedFindRowIds.length
+    if (!matchCount) return
+    const wrapped = (nextIndex + matchCount) % matchCount
     setThreadFindIndex(wrapped)
-    setScrollToRowRequest(prev => ({ rowId: matchedFindRowIds[wrapped], nonce: (prev?.nonce ?? 0) + 1 }))
-  }, [matchedFindRowIds])
+    setFindRevision(value => value + 1)
+  }, [matchCount])
 
-  useEffect(() => {
-    if (matchedFindRowIds.length && threadFindOpen && normalizedFindQuery) {
-      setScrollToRowRequest(prev => ({ rowId: matchedFindRowIds[0], nonce: (prev?.nonce ?? 0) + 1 }))
-    }
-  }, [matchedFindRowIds, normalizedFindQuery, threadFindOpen])
+  const scrollToRowRequest = useMemo(() => highlightedFindRowId
+    ? { rowId: highlightedFindRowId, entryId: highlightedEntryId, nonce: findRevision } : null,
+  [findRevision, highlightedFindRowId, highlightedEntryId, normalizedFindQuery])
 
   useEffect(() => {
     if (!interactive || !writable || !projection || read?.error || taskScope || isDelegatedThread) return
@@ -1697,7 +1649,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     })
   }, [controller, interactive, isDelegatedThread, projection, read?.error, taskScope, writable])
 
-  const runPending = Boolean(run && isActiveRun(run))
+  const pendingRun = activeRun ?? dispatchingRun
   const runningProvider = catalog.instances.find(item => item.instanceId === activeRun?.modelSelection.instanceId)?.driverKind
   const loadingThread = Boolean(target && !projection && !read?.error)
   const draftIsEmpty = !target && !rows.length && composer.state.phase === 'idle'
@@ -1771,7 +1723,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     void operation.then(result => {
       if (!mounted.current || !canInteract() || targetRef.current?.threadId !== originalThread) return
       setControlFailure(result.ok ? undefined : result)
-      if (result.ok && result.source === 'reconcile') setQueueEdit(undefined)
     })
   }
 
@@ -1819,7 +1770,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   const {
     resumableRunId,
-    hasHeldQueuedRuns,
     canResume,
     resumeLabel,
     isResuming,
@@ -1862,15 +1812,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onOpenEngineSettings: () => useApp.getState().setPage('machines'),
   })
 
-  const controlNotice = controlFailure && <ConversationIssue
-    title={controlFailure.uncertain ? '操作结果待核对' : '会话操作未完成'}
-    reason={controlFailure.reason} uncertain={controlFailure.uncertain}
-    actions={controlFailure.uncertain && <Button size="sm" variant="outline"
-      disabled={controller.pendingCommands.has(controlFailure.commandId)}
-      onClick={() => applyControl(controller.checkCommand(controlFailure.commandId))}>查询回执</Button>}
-  />
   const threadChangeActions = (pendingChange || managementError) && <>
-    {pendingChange && writable && <Button type="button" size="sm" variant="outline"
+    {pendingChange?.command.type === 'thread.delete' && <Button type="button" size="sm" variant="outline"
+      onClick={refreshThreadList}>刷新列表</Button>}
+    {pendingChange && pendingChange.command.type !== 'thread.delete' && writable && <Button type="button" size="sm" variant="outline"
       onClick={() => void applyThreadChange(pendingChange.command, pendingChange.cwd ?? root)}>重试</Button>}
     <Button type="button" size="sm" variant="ghost" onClick={clearPendingChangeState}>关闭</Button>
   </>
@@ -1998,10 +1943,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       const mod = event.ctrlKey || event.metaKey
       if (!mod) return
       const targetEl = event.target instanceof HTMLElement ? event.target : null
+      if (targetEl?.closest('.conversation-queue-editor')) return
       const inEditor = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest('input, textarea, select, [role="textbox"]')))
       const key = event.key.toLowerCase()
       if (key === 'f' && !event.shiftKey) {
-        if (projection && !quickSearchOpen && !management && !queueEdit && !rollbackDialog && !editRerunDialog) {
+        if (projection && !quickSearchOpen && !management && !rollbackDialog && !editRerunDialog) {
           event.preventDefault()
           setThreadFindOpen(true)
           return
@@ -2017,13 +1963,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         setQuickSearchOpen(true)
         return
       }
-      if (aggregatedMode && key === 'n' && !event.shiftKey && writable && !management && !queueEdit) {
+      if (aggregatedMode && key === 'n' && !event.shiftKey && writable && !management) {
         event.preventDefault()
         setQuickSearchOpen(false)
         startNewConversation()
         return
       }
-      if (aggregatedMode && key === 'o' && !event.shiftKey && canOpenLocalProject && (quickSearchOpen || (!inEditor && !management && !queueEdit))) {
+      if (aggregatedMode && key === 'o' && !event.shiftKey && canOpenLocalProject && (quickSearchOpen || (!inEditor && !management))) {
         event.preventDefault()
         setQuickSearchOpen(false)
         openLocalDirectoryForNewChat()
@@ -2031,12 +1977,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [aggregatedMode, canOpenLocalProject, editRerunDialog, interactive, management, openLocalDirectoryForNewChat, projection, queueEdit, quickSearchOpen, rollbackDialog, startNewConversation, writable])
+  }, [aggregatedMode, canOpenLocalProject, editRerunDialog, interactive, management, openLocalDirectoryForNewChat, projection, quickSearchOpen, rollbackDialog, startNewConversation, writable])
 
   const selectedThreadAgent = useMemo(
     () => (selectedThread ? resolveConversationThreadAgent(selectedThread, knownAgents) : null),
     [knownAgents, selectedThread],
   )
+  const assistantName = selectedThreadAgent?.name ?? (!selectedThread || lockedThread ? activeAgentContext?.name : undefined)
+  const assistantAvatar = selectedThreadAgent ? selectedThreadAgent.avatarId : activeAgentAvatarId
+  const assistantIdentity = useMemo(() => assistantName ? (
+    <Tooltip label={assistantName}>
+      <span className="conversation-turn-avatar" tabIndex={0} role="img" aria-label={assistantName}>
+        <AgentAvatar avatarId={assistantAvatar} size={16} />
+      </span>
+    </Tooltip>
+  ) : <>
+    <BrandMark size={16} />
+    <BrandWordmark width={32} />
+    <span className="sr-only">Crux</span>
+  </>, [assistantName, assistantAvatar])
   const selectedThreadTitle = useMemo(
     () => (selectedThread ? displayConversationThreadTitle(selectedThread, selectedThreadAgent) : undefined),
     [selectedThread, selectedThreadAgent],
@@ -2234,7 +2193,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     <Dropdown width={300} className="min-w-0 max-w-52" trigger={({ open, toggle }) => (
       <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-primary"
         aria-label="选择对话对象" aria-expanded={open} onClick={toggle}>
-        {activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : <Sparkles size={14} className="shrink-0" aria-hidden="true" />}
+        {activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : <BrandMark size={16} />}
         <span className="min-w-0 truncate font-medium">{activeAgentContext ? activeAgentContext.name : 'CruxBot'}</span>
         <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
       </button>
@@ -2244,7 +2203,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           <DropdownHeader>选择对话对象</DropdownHeader>
           <button type="button" onClick={() => { selectChatAgent(null); appliedAgentModelRef.current = null; close() }}
             className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
-            <Sparkles size={14} className="shrink-0" />
+            <BrandMark size={16} />
             <span className="min-w-0 flex-1 truncate">CruxBot（通用自由对话）</span>
             {!activeAgentContext && <Check size={14} className="shrink-0 text-my-icon-accent" />}
           </button>
@@ -2275,10 +2234,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const directoryChoices = projectChoices(appRoot, recentProjects)
   const workdirControl = (source === 'work' || source === 'code') && !taskScope && !compact ? (
     target ? (
-      <Tooltip side="bottom" label="对话进行中，工作目录已固定。新建对话可切换其他目录。">
-        <span tabIndex={0} className="my-chip inline-flex max-w-44 min-w-0 items-center gap-1 text-my-xs text-my-secondary">
-          <Lock size={12} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">{code ? projectNameFromPath(root) : '托管目录'}</span>
+      <Tooltip side="bottom" wrap label={`工作目录已固定 · ${projection?.thread.worktreePath ?? root}`}>
+        <span tabIndex={0} className="conversation-fixed-directory" role="img"
+          aria-label={`工作目录已固定 · ${projection?.thread.worktreePath ?? root}`}>
+          <Lock size={13} aria-hidden="true" />
         </span>
       </Tooltip>
     ) : (
@@ -2337,7 +2296,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       : null
   ), [fileLinks, openArtifact.artifactLinkHandler])
 
-  const retainedQueueEdit = useRetainedValue(queueEdit)
   const retainedRollbackDialog = useRetainedValue(rollbackDialog)
   const retainedManagement = useRetainedValue(management)
 
@@ -2460,7 +2418,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }
     }
     // P1：当前会话操作、侧聊或回滚还原反馈
-    if (!queueEdit && controlFailure && !shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)) {
+    if (controlFailure && !shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)) {
       const pendingCheck = Boolean(controlFailure.commandId && controller.pendingCommands.has(controlFailure.commandId))
       return {
         id: `control:${controlFailure.commandId ?? controlFailure.reason}`,
@@ -2709,14 +2667,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const activeViewportInsets: OpenArtifactViewportInsets = panel.active?.kind === 'artifact'
     ? (artifactInsetsBySurface[panel.active.id] ?? { left: 0, right: 0 })
     : { left: 0, right: 0 }
-  const isTimelineWorking = Boolean(submitting || loadingThread || (runPending && !read?.error))
-  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 crux…'
+  const isTimelineWorking = Boolean(submitting || loadingThread || (pendingRun && !read?.error))
+  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送…'
+    : pendingRun?.lifecycle?.stopRequested ? '正在停止'
     : hasPendingRuntimeRequest ? '等待你确认后继续'
-      : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
+      : pendingRun?.status === 'queued' || pendingRun?.status === 'preparing' ? '已受理，等待模型…'
         : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
           : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
-            : '正在连接并发送给模型…'
-  const workingStartedAtIso = runStartIso(activeRun ?? dispatchingRun)
+          : '正在连接模型…'
+  const workingStartedAtIso = runStartIso(pendingRun)
   const floatingRuntimeRequestsNode = projection && hasPendingRuntimeRequest ? (
     <>
       <ChildThreadApprovals
@@ -2737,13 +2696,24 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       />
     </>
   ) : undefined
+  const queueTray = <ConversationQueue controller={controller} queued={queued} queuePaused={Boolean(projection?.queuePaused)}
+    activeRunId={activeRun?.id ?? null} canSteer={canSteer} disabled={!writable || !projection || Boolean(read?.error)}
+    canEdit={!controlFailure?.uncertain}
+    onWithdrawn={text => {
+      if (!canInteract() || targetRef.current?.threadId !== visibleThreadId) return
+      updateComposerDraft(composer.draftKey, draft =>
+        draft.state.phase === 'idle' && !hasComposerDraftContent(draft) && !draft.workTask && !draft.codeTask
+          ? { ...draft, text: userMessageText(text) } : draft)
+    }} />
   const composerNode = taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
+    {queueTray}
     <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
   </div> : <ConversationComposer
     interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
     root={root}
     placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
+    queueTray={queueTray}
     collapsed={Boolean(inlineMessageEdit)}
     quietDisabled={isChassisUnavailable}
     suppressModelStatusHint={isChassisUnavailable}
@@ -2760,7 +2730,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     forceStopping={isForceStopping}
     stopUnconfirmed={Boolean(activeRun?.lifecycle?.stopRequested)}
     canResume={canResume} resuming={isResuming} resumeLabel={resumeLabel}
-    onResume={hasHeldQueuedRuns || resumableRunId !== null ? handleResume : undefined}
+    onResume={resumableRunId !== null ? handleResume : undefined}
     queuePaused={Boolean(projection?.queuePaused)}
     canSteer={canSteer && activeRun?.modelSelection.model === selectedModel?.id}
     leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
@@ -2798,9 +2768,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     promptSuggestion={projection && !archivedThread && !read?.error ? deriveNextPromptSuggestion({
       threadId: projection.thread.id,
       runs: projection.runs,
-      messages: projection.messages,
       turnItems: projection.turnItems,
-      interactionMode: effectiveInteractionMode,
     }) : null}
     onOpenCitation={openAssistantCitation}
     projectPaths={code && projectAvailable && projection ? { cwd: root, threadId: projection.thread.id, task } : undefined}
@@ -2899,6 +2867,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const cur = timelineHandlersRef.current
     if (cur.run) void cur.handleRetryFailedRun(cur.run.id)
   }, [])
+  const quotePlanStep = useCallback((text: string) => {
+    if (!writable || !visibleThreadId || targetRef.current?.threadId !== visibleThreadId || !canInteract()) return
+    const current = timelineHandlersRef.current
+    const label = `步骤 · ${text}`
+    if (!current.composer.references.some(reference => reference.label === label && reference.text === text)) {
+      current.composer.addReference({ id: crypto.randomUUID(), label, text })
+    }
+    current.focusComposer()
+  }, [canInteract, visibleThreadId, writable])
   const stableQuoteMessage = useCallback((message: { readonly role: string }, text: string) => {
     const cur = timelineHandlersRef.current
     cur.composer.addReference({
@@ -2945,6 +2922,48 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       onOpenOrigin: () => openWorkOrigin(origin, linkedSession),
     }
   }, [linkedSession, selectedThread])
+
+  function toggleSurface(surface: ConversationRightPanelSurface, trigger: HTMLElement): void {
+    if (!canInteract() || !panelKey || targetRef.current?.threadId !== hostThreadId) return
+    panelReturnFocus.current = trigger
+    if (panel.active?.id === surface.id) {
+      hidePanel()
+    } else {
+      setAssistantDrawerOpen(false)
+      panel.open(surface)
+    }
+  }
+
+  const threadActions = projection && <>
+    {panelKey && code && !taskScope && !compact && projectAvailable && (
+      <Tooltip label="查看工程改动" side="bottom">
+        <button type="button" className="my-icon-control" aria-label="查看工程改动" aria-pressed={panel.active?.id === 'changes'}
+          onClick={event => toggleSurface({ kind: 'changes', id: 'changes' }, event.currentTarget)}>
+          <FileDiff size={15} aria-hidden="true" />
+        </button>
+      </Tooltip>
+    )}
+    {panelKey && projection.checkpoints.length > 0 && <Tooltip label="检查点与文件差异" side="bottom">
+      <button type="button" className="my-icon-control" aria-label="查看检查点与文件差异"
+        aria-pressed={panel.active?.kind === 'checkpoints'}
+        onClick={event => toggleSurface(conversationCheckpointsSurface(), event.currentTarget)}>
+        <History size={15} aria-hidden="true" />
+      </button>
+    </Tooltip>}
+    <Tooltip label="在当前对话中查找 · Ctrl F" side="bottom">
+      <button type="button" className="my-icon-control" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
+        onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>
+    </Tooltip>
+  </>
+  const panelButton = panelKey && projection &&
+    (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) &&
+    <button type="button" ref={panelTrigger} className="my-icon-control"
+      title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
+      onClick={() => {
+        if (!canInteract()) return
+        if (panel.active) hidePanel()
+        else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
+      }}><PanelRight size={16} aria-hidden="true" /></button>
 
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
@@ -3028,27 +3047,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }}
       /></Suspense>
     )}
-    <Modal open={Boolean(queueEdit)} placement="center" onClose={() => setQueueEdit(undefined)} ariaLabel="编辑排队消息" width={500}>
-      {retainedQueueEdit && <form className="space-y-4 p-4" onSubmit={event => {
-        event.preventDefault()
-        if (!queueEdit || !queueEdit.text.trim() || targetRef.current?.threadId !== queueEdit.threadId || controller.pendingCommands.size || controlFailure?.uncertain) return
-        const edit = queueEdit
-        applyControl(queue.edit(edit.runId, edit.text).then(result => {
-          if (result.ok && mounted.current) setQueueEdit(current => current === edit ? undefined : current)
-          return result
-        }))
-      }}>
-        <h2 className="text-my-lg font-medium">编辑排队消息</h2>
-        <textarea className="my-input w-full" rows={5} aria-label="排队消息" maxLength={CONVERSATION_TEXT_LIMIT} value={retainedQueueEdit.text}
-          onChange={event => setQueueEdit(current => current ? { ...current, text: event.target.value } : undefined)} />
-        {controlNotice}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => setQueueEdit(undefined)}>取消</Button>
-          <Button type="submit" variant="primary"
-            disabled={!retainedQueueEdit.text.trim() || Boolean(controller.pendingCommands.size) || controlFailure?.uncertain}>保存</Button>
-        </div>
-      </form>}
-    </Modal>
     <Modal open={Boolean(rollbackDialog)} placement="center" onClose={() => { if (!rollbackDialog?.pending) setRollbackDialog(undefined) }}
       ariaLabel="回滚会话到指定轮次" width={480}>
       {retainedRollbackDialog && (() => {
@@ -3181,7 +3179,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       })()}
     </Modal>
     <SessionDeleteConfirmModal
-      target={deleteConfirmTarget}
+      target={deleteConfirmTarget?.scope === readScopeKey ? deleteConfirmTarget : null}
       busy={deleteConfirmBusy}
       error={deleteConfirmError}
       onClose={() => {
@@ -3190,28 +3188,21 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }}
       onConfirm={() => void confirmDeleteThread()}
     />
-    <Modal open={Boolean(management)} placement="center" onClose={() => setManagement(undefined)} ariaLabel={retainedManagement?.action === 'delete' ? '删除会话' : '重命名会话'} width={420}>
+    <Modal open={Boolean(management)} placement="center" onClose={() => setManagement(undefined)} ariaLabel="重命名会话" width={420}>
       {retainedManagement && <form className="space-y-4 p-4" onSubmit={event => {
         event.preventDefault()
         if (!management) return
         const threadId = management.thread.id
-        if (management.action === 'rename') {
-          if (management.title.trim()) void changeThread({ type: 'thread.rename', threadId, title: management.title }, management.cwd)
-        } else {
-          setManagement(undefined)
-          void requestDeleteThread(management.thread, management.cwd, management.title)
-        }
+        if (management.title.trim()) void changeThread({ type: 'thread.rename', threadId, title: management.title }, management.cwd)
       }}>
-        <h2 className="text-my-lg font-medium">{retainedManagement.action === 'delete' ? '删除会话' : '重命名会话'}</h2>
-        {retainedManagement.action === 'rename' ? <input className="my-input w-full" aria-label="会话名称" maxLength={500} value={retainedManagement.title}
+        <h2 className="text-my-lg font-medium">重命名会话</h2>
+        <input className="my-input w-full" aria-label="会话名称" maxLength={500} value={retainedManagement.title}
           onChange={event => setManagement(current => current ? { ...current, title: event.target.value } : undefined)} />
-          : <p className="my-item-description">删除「{retainedManagement.title}」及其消息记录。</p>}
         {managementError && <ConversationIssue title="未能更新会话" reason={managementError}
           actions={threadChangeActions} />}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setManagement(undefined)}>取消</Button>
-          <Button type="submit" variant={retainedManagement.action === 'delete' ? 'danger' : 'primary'}
-            disabled={retainedManagement.action === 'rename' && !retainedManagement.title.trim()}>{retainedManagement.action === 'delete' ? '删除' : '保存'}</Button>
+          <Button type="submit" variant="primary" disabled={!retainedManagement.title.trim()}>保存</Button>
         </div>
       </form>}
     </Modal>
@@ -3239,13 +3230,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     )}
     {!embeddedCrux && <ContextRegion collapsed={collapsed && !sidebarOpen}><div className="acp-navigation-host flex min-h-0 shrink-0">
     <ConversationSidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} ariaLabel={`${workspaceLabel}历史`} resizable={!compact}
-      title={taskScope ? <strong className="my-item-title truncate" title={taskScope.title}>{taskScope.title}</strong>
+      title={taskScope ? <strong className="my-sidebar-heading truncate" title={taskScope.title}>{taskScope.title}</strong>
         : projectIntake ? <Dropdown trigger={({ open, toggle }) => <button type="button" className="acp-module-switch" aria-label="切换对话模块" aria-expanded={open} onClick={toggle}>
-        <strong>{source === 'native' ? '原生对话' : '对话'}</strong><ChevronDown size={13} aria-hidden="true" />
+        <strong className="my-sidebar-heading">{source === 'native' ? '原生对话' : '对话'}</strong><ChevronDown size={13} aria-hidden="true" />
       </button>}>{(close) => <div onClick={close}><ModuleLinks domain="agents" agentView={agentView === 'native' ? 'native' : 'conversation'} /></div>}</Dropdown>
-        : <strong>对话</strong>}
+        : <strong className="my-sidebar-heading">对话</strong>}
       actions={aggregatedMode ? (
         <div className="conversation-sidebar-toolbar">
+          <Tooltip side="bottom" label="搜索对话 · Ctrl Shift F">
+            <button type="button" className="conversation-sidebar-tool-btn my-icon-control" aria-label="搜索对话"
+              aria-keyshortcuts="Control+Shift+F" onClick={() => setQuickSearchOpen(true)}>
+              <Search size={15} aria-hidden="true" />
+            </button>
+          </Tooltip>
           <Dropdown
             align="right"
             width={184}
@@ -3284,32 +3281,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </>
             )}
           </Dropdown>
+          {writable && <Tooltip side="bottom" label="新建对话 · Ctrl N">
+            <button type="button" className="conversation-sidebar-tool-btn my-icon-control" aria-label="新建对话"
+              aria-keyshortcuts="Control+N" onClick={() => startNewConversation()}>
+              <SquarePen size={15} aria-hidden="true" />
+            </button>
+          </Tooltip>}
         </div>
       ) : undefined}
-      primaryAction={aggregatedMode ? (
-        <>
-          {writable && (
-            <button
-              type="button"
-              className="my-nav-item conversation-sidebar-action"
-              onClick={() => startNewConversation()}
-            >
-              <SquarePen size={15} aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">新建对话</span>
-              <kbd className="my-kbd">Ctrl N</kbd>
-            </button>
-          )}
-          <button
-            type="button"
-            className="my-nav-item conversation-sidebar-action"
-            onClick={() => setQuickSearchOpen(true)}
-          >
-            <Search size={15} aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">搜索对话</span>
-            <kbd className="my-kbd">Ctrl ⇧F</kbd>
-          </button>
-        </>
-      ) : <div className="grid gap-2">{writable && <button type="button" className="my-nav-item" onClick={() => openDraft()}><Plus size={15} aria-hidden="true" />新建对话</button>}
+      primaryAction={aggregatedMode ? undefined : <div className="grid gap-2">{writable && <button type="button" className="my-nav-item" onClick={() => openDraft()}><Plus size={15} aria-hidden="true" />新建对话</button>}
         <SearchInput value={query} onChange={value => setQuery(value.slice(0, 160))} size="sm" placeholder="搜索对话" /></div>}>
       {(() => {
         const listCascadeSuppressed = shouldSuppressDaemonCascadeError(daemonHealth, listError)
@@ -3360,7 +3340,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onToggleArchive={(item) => void changeThread({ type: 'thread.archive', threadId: item.thread.id, archived: !item.thread.archivedAt }, item.cwd)}
           onRename={(item) => {
             const binding = resolveConversationThreadAgent(item.thread, knownAgents)
-            setManagement({ thread: item.thread, cwd: item.cwd, action: 'rename', title: displayConversationThreadTitle(item.thread, binding) })
+            setManagement({ thread: item.thread, cwd: item.cwd, title: displayConversationThreadTitle(item.thread, binding) })
           }}
           onDelete={(item) => {
             const binding = resolveConversationThreadAgent(item.thread, knownAgents)
@@ -3387,14 +3367,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             onSelect={() => thread.id === targetRef.current?.threadId ? setSidebarOpen(false) : select({ threadId: thread.id })}
             onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: thread.id, pinned: !thread.pinnedAt }) : undefined}
             onToggleArchive={writable ? () => void changeThread({ type: 'thread.archive', threadId: thread.id, archived: !thread.archivedAt }) : undefined}
-            onQuickDelete={writable ? () => void requestDeleteThread(thread, root, cleanTitle) : undefined}
-            deleting={deletingThreadId === thread.id}
             actions={writable && <Dropdown trigger={({ open, toggle }) => <button type="button" className="acp-recent-action-btn my-icon-control"
               aria-label={`${cleanTitle}的更多操作`} aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} aria-hidden="true" /></button>}>
               {close => <>
                 <DropdownItem icon={<Sparkles size={14} aria-hidden="true" />} onClick={() => { close(); void changeThread({ type: 'thread.title.regenerate', threadId: thread.id }) }}>重新生成标题</DropdownItem>
                 <DropdownItem icon={<Check size={14} aria-hidden="true" />} onClick={() => { close(); void changeThread(unread ? { type: 'thread.visit', threadId: thread.id } : { type: 'thread.mark-unread', threadId: thread.id }) }}>{unread ? '标为已读' : '标为未读'}</DropdownItem>
-                <DropdownItem icon={<Pencil size={14} aria-hidden="true" />} onClick={() => { close(); setManagement({ thread, cwd: root, action: 'rename', title: cleanTitle }) }}>重命名</DropdownItem>
+                <DropdownItem icon={<Pencil size={14} aria-hidden="true" />} onClick={() => { close(); setManagement({ thread, cwd: root, title: cleanTitle }) }}>重命名</DropdownItem>
                 <DropdownItem danger icon={<Trash2 size={14} aria-hidden="true" />} onClick={() => { close(); void requestDeleteThread(thread, root, cleanTitle) }}>删除</DropdownItem>
               </>}
             </Dropdown>} />
@@ -3461,7 +3439,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {selectedThread && (
             <>
               {!embeddedCrux.hideCloseButton && (
-                <ConversationOriginChip thread={selectedThread} session={linkedSession} compact />
+                <ConversationOriginChip thread={selectedThread} session={linkedSession} />
               )}
               <ConversationBotOwnerChip
                 thread={selectedThread}
@@ -3556,20 +3534,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </Tooltip>
           )}
-          {projection && projection.checkpoints.length > 0 && <button type="button" className="my-icon-control"
-            title="查看检查点与文件差异" aria-label="查看检查点与文件差异"
-            aria-pressed={panel.active?.kind === 'checkpoints'}
-            onClick={() => {
-              if (!canInteract()) return
-              if (panel.active?.kind === 'checkpoints') hidePanel()
-              else {
-                if (!panel.active && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
-                panel.open(conversationCheckpointsSurface())
-              }
-            }}><History size={15} aria-hidden="true" /></button>}
-          {projection && <button type="button" className="my-icon-control"
-            title="在当前对话中查找 (Ctrl+F)" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
-            onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>}
+          {threadActions}
           {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
             <Tooltip label="交给 CruxBot 托管">
               <button
@@ -3614,37 +3579,35 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </>
           )}
-          {projection && (projectAvailable || projection.relations.children.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
-            title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
-            onClick={() => {
-              if (!canInteract()) return
-              if (panel.active) hidePanel()
-              else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
-            }}><PanelRight size={16} aria-hidden="true" /></button>}
+          {panelButton}
         </>} />
       : <ConversationWorkspaceHeader leading={<>
+        {aggregatedMode && interactive && <ConversationHistoryControls
+          scope={JSON.stringify([workspaceContext.key, workspaceContext.actorId, workspaceContext.instanceId,
+            workspaceContext.epoch, workspaceContext.authorizationRevision])}
+          source={source} root={root} threadId={target?.threadId} items={sidebarAggregatedItems} onOpen={openAggregatedThread} />}
         {onBackToTask && <button type="button" className="my-icon-control" title="返回任务" aria-label="返回任务" onClick={onBackToTask}>
           <ArrowLeft size={16} aria-hidden="true" />
         </button>}
         <button type="button" className="my-icon-control acp-mobile-only"
           aria-label="打开会话导航" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}><PanelLeft size={16} aria-hidden="true" /></button>
       </>}
-        identity={<div className="flex min-w-0 flex-1 items-center gap-2">
+        identity={<div className="conversation-thread-identity">
           {agentPickerControl ?? (
             selectedThreadAgent ? (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} />
-                <span className="shrink-0 text-my-sm font-medium text-my-secondary">{selectedThreadAgent.name}</span>
-                <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
-                <strong className="truncate">{selectedThreadTitle}</strong>
-              </span>
+              <>
+                <Tooltip label={selectedThreadAgent.name}>
+                  <span className="shrink-0" aria-label={selectedThreadAgent.name}><AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /></span>
+                </Tooltip>
+                <strong className="truncate" title={selectedThreadTitle}>{selectedThreadTitle}</strong>
+              </>
             ) : (
-              <strong className="truncate">{selectedThreadTitle ?? taskScope?.title ?? (target ? '会话' : draftRole?.name ?? '新建对话')}</strong>
+              <strong className="truncate" title={selectedThreadTitle ?? taskScope?.title}>{selectedThreadTitle ?? taskScope?.title ?? (target ? '会话' : draftRole?.name ?? '新建对话')}</strong>
             )
           )}
           {selectedThread && (
             <>
-              <ConversationOriginChip thread={selectedThread} session={linkedSession} compact />
+              <ConversationOriginChip thread={selectedThread} session={linkedSession} />
               <ConversationBotOwnerChip
                 thread={selectedThread}
                 route={currentAdoptedRoute}
@@ -3677,31 +3640,18 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {workdirControl}
         </div>}
         actions={<>
-          {interactive && code && !compact && !taskScope && <><GitBranchControl /><ApplicationPanel /></>}
+          {interactive && code && !compact && !taskScope && (!target || projection?.thread.id === hostThreadId) &&
+            <ConversationEngineeringActions root={root} worktreePath={projection?.thread.worktreePath}
+              terminalThreadId={projectAvailable && writable && !archivedThread && !read?.error ? hostThreadId : undefined} />}
           {interactive && code && !compact && <ManagedWorkflowRecovery key={rootKey} root={root} />}
-          {projection && writable && !archivedThread && <button type="button" className="my-icon-control"
+          {compact && projection && writable && !archivedThread && <button type="button" className="my-icon-control"
             title="标签与置后提醒" aria-label="标签与置后提醒"
             onClick={() => setTagsSnoozeOpen(true)}><Tag size={15} aria-hidden="true" /></button>}
-          {projection && projection.checkpoints.length > 0 && <button type="button" className="my-icon-control"
-            title="查看检查点与文件差异" aria-label="查看检查点与文件差异"
-            aria-pressed={panel.active?.kind === 'checkpoints'}
-            onClick={() => {
-              if (!canInteract()) return
-              if (panel.active?.kind === 'checkpoints') hidePanel()
-              else {
-                if (!panel.active && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
-                panel.open(conversationCheckpointsSurface())
-              }
-            }}><History size={15} aria-hidden="true" /></button>}
-          {projection && <button type="button" className="my-icon-control"
-            title="在当前对话中查找 (Ctrl+F)" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
-            onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>}
-          {!compact && <ThreadNotificationMenu />}
-          {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
-            <Button size="sm" variant="ghost" onClick={() => setAdoptModalOpen(true)}>
-              交给 CruxBot
-            </Button>
-          )}
+          {threadActions}
+          {!compact && <ThreadNotificationMenu
+            onTags={projection && writable && !archivedThread ? () => setTagsSnoozeOpen(true) : undefined}
+            onAdopt={isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute
+              ? () => setAdoptModalOpen(true) : undefined} />}
           {isPersonalBriefHost && (
             <>
               {assistantActiveCount > 0 && (
@@ -3734,13 +3684,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </>
           )}
-          {projection && (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) && <button type="button" ref={panelTrigger} className="my-icon-control"
-            title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
-            onClick={() => {
-              if (!canInteract()) return
-              if (panel.active) hidePanel()
-              else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
-            }}><PanelRight size={17} aria-hidden="true" /></button>}
+          {panelButton}
         </>} />}
       projectIntake={projectIntake && <ProjectConversationIntake root={root} enabled={writable}
         canAppend={Boolean(projection && !archivedThread)} onAppend={appendIntake}
@@ -3788,7 +3732,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           <ThreadFindBar
             open={threadFindOpen}
             query={threadFindQuery}
-            matchCount={matchedFindRowIds.length}
+            matchCount={matchCount}
             activeMatchIndex={clampedFindIndex}
             onQueryChange={(next) => {
               setThreadFindQuery(next)
@@ -3799,7 +3743,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             onClose={() => setThreadFindOpen(false)}
           />
         )}
-        <ConversationTranscript key={`timeline:${visibleThreadId}`} threadId={`${rootKey}:${visibleThreadId}`} rows={rows}
+        <ConversationTranscript key={timelineKey} threadId={timelineKey} rows={rows}
+          assistantIdentity={assistantIdentity}
+          stopping={Boolean(pendingRun?.lifecycle?.stopRequested)}
           findQuery={threadFindOpen ? threadFindQuery : ''}
           highlightedRowId={highlightedFindRowId}
           matchedRowIds={matchedFindRowSet}
@@ -3827,19 +3773,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           failedMessageId={!isChassisUnavailable && canRetryFailedRun ? failedUserMessageId : null}
           retryingFailedRun={Boolean(run && recoveringRunId === run.id)}
           onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? stableRetryFailedMessage : undefined}
-          working={submitting || loadingThread || runPending && !read?.error}
+          working={isTimelineWorking}
           workingWaitingForUser={hasPendingRuntimeRequest}
-          workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 crux…'
-            : hasPendingRuntimeRequest ? '等待你确认后继续'
-              : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
-                : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
-                  : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
-                    : '正在连接并发送给模型…'}
-          workingStartedAt={runStartIso(activeRun ?? dispatchingRun)}
-          workingUserMessageId={(activeRun ?? dispatchingRun)?.userMessageId ?? draftMessage?.id}
+          workingLabel={workingLabelText}
+          workingStartedAt={workingStartedAtIso}
+          workingUserMessageId={pendingRun?.userMessageId ?? draftMessage?.id}
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
           onLoadEarlier={loadEarlier}
           onQuote={writable && projection ? stableQuoteMessage : undefined}
+          onQuotePlanStep={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
           onEdit={writable && projection ? stableEditMessage : undefined}
           emptyTitle={target ? '暂无消息' : activeAgentContext ? `与 ${activeAgentContext.name} 开始对话` : undefined}
           hideEmptyState={Boolean(read?.error) || Boolean(isPersonalBriefHost && !activeAgentContext && draftIsEmpty)}
@@ -3884,12 +3826,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             />
             <ConversationRuntimeRequests controller={controller} requests={projection.runtimeRequests} disabled={!writable}
               cwd={root} threadId={projection.thread.id} task={task} />
-            <ConversationQueue controller={controller} queued={queued} queuePaused={projection.queuePaused}
-              activeRunId={activeRun?.id ?? null} canSteer={canSteer} disabled={!writable}
-              onEditRequested={controlFailure?.uncertain ? undefined : (queuedRun, text) => {
-                setControlFailure(undefined)
-                setQueueEdit({ threadId: visibleThreadId, runId: queuedRun.id, text })
-              }} />
           </>}
           {taskScope?.canSend === false && !hasIpc && <ConversationIssue title="请在 crux 桌面端使用原生对话" />}
           {taskScope?.canSend === false && read?.error && !shouldSuppressDaemonCascadeError(daemonHealth, read.error) && <ConversationIssue title="无法读取会话" reason={read.error}
@@ -4112,10 +4048,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               composerNode={composerNode}
               onSwitchToConversationTab={() => setFullscreenTab('conversation')}
               onOpenSideChat={openSideChatFromPanel}
-              onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'rename', title: fullscreenConversationTitle }) : undefined}
+              onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, title: fullscreenConversationTitle }) : undefined}
               onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !isThreadPinned }) : undefined}
               onToggleArchive={writable ? () => void changeThread({ type: 'thread.archive', threadId: projection.thread.id, archived: !projection.thread.archivedAt }) : undefined}
-              onDelete={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'delete', title: fullscreenConversationTitle }) : undefined}
+              onDelete={writable && currentAppThread ? () => void requestDeleteThread(currentAppThread, root, fullscreenConversationTitle) : undefined}
             />
           </Suspense>
         )

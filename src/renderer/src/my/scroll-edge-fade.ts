@@ -9,7 +9,8 @@
  * - 利用 MutationRecord 定向只标记真正受影响的滚动容器，避免流式输出时每帧对全文档执行 querySelectorAll。
  */
 
-const SELECTOR = '.my-fade-scroll, .my-fade-scroll-x'
+const VERTICAL = '.my-fade-scroll, [data-scroll-edges="vertical"]'
+const SELECTOR = `${VERTICAL}, .my-fade-scroll-x`
 const THRESHOLD = 2
 
 let installed = false
@@ -41,7 +42,7 @@ function measureBatch(elements: Iterable<HTMLElement>): FadePatch[] {
   const patches: FadePatch[] = []
   for (const el of elements) {
     if (!isElementVisible(el)) continue
-    const vertical = el.classList.contains('my-fade-scroll')
+    const vertical = el.matches(VERTICAL)
     const horizontal = el.classList.contains('my-fade-scroll-x')
     let top = false
     let bottom = false

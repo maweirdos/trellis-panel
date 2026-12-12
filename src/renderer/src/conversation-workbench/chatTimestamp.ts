@@ -1,3 +1,19 @@
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
+
+export function formatConversationListTime(timestamp?: number, nowMs = Date.now()): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return ''
+  const minutes = Math.floor((nowMs - timestamp) / 60_000)
+  if (minutes >= 0 && minutes < 60) return minutes ? `${minutes}分钟前` : '刚刚'
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return ''
+  const today = calendarDay(new Date(nowMs))
+  const day = calendarDay(date)
+  if (day.index === today.index) return timeFormatter.format(date)
+  if (day.index === today.index - 1) return '昨天'
+  const monthDay = `${date.getMonth() + 1}/${date.getDate()}`
+  return day.year === today.year ? monthDay : `${String(day.year).slice(-2)}/${monthDay}`
+}
+
 /**
  * Day-aware timestamp formatter for conversation messages (formatDayAwareTimestamp).
  * Today shows only the time, yesterday is named, older days show a numeric date first.
@@ -5,7 +21,7 @@
 export function formatDayAwareTimestamp(isoDate: string, nowMs: number = Date.now()): string {
   const date = new Date(isoDate)
   if (!Number.isFinite(date.getTime())) return ''
-  const time = formatTime(date)
+  const time = timeFormatter.format(date)
   const today = calendarDay(new Date(nowMs))
   const messageDay = calendarDay(date)
   const dayDiff = today.index - messageDay.index
@@ -13,10 +29,6 @@ export function formatDayAwareTimestamp(isoDate: string, nowMs: number = Date.no
   if (dayDiff === 1) return `昨天 ${time}`
   const sameYear = messageDay.year === today.year
   return `${sameYear ? '' : `${messageDay.year}/`}${date.getMonth() + 1}/${date.getDate()} ${time}`
-}
-
-function formatTime(date: Date): string {
-  return date.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
 }
 
 interface CalendarDay {

@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronDown, Loader2, PackagePlus, Play, Plus, Ref
 import { hasIpc } from '../api'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
+import { projectRootKey } from '../my/navigation'
 import { Button, Dropdown, Modal, ModalPresence, Tooltip } from '../my/ui'
 import { ApplicationConfigDialog } from './ApplicationConfigDialog'
 import { ApplicationList } from './ApplicationList'
@@ -52,7 +53,7 @@ function CloseMenuForEditor({ active, close }: { active: boolean; close: () => v
 }
 
 /** One stable header owner for selection, direct actions and configuration dialogs. */
-export function ApplicationPanel(): JSX.Element {
+export function ApplicationPanel({ root }: { root?: string | null }): JSX.Element | null {
   const state = useApplications()
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -70,6 +71,7 @@ export function ApplicationPanel(): JSX.Element {
   const live = state.apps.filter((app) => ['starting', 'running', 'stopping'].includes(app.processState)).length
   const pending = state.apps.filter((app) => app.approval === 'pending').length
   const projectName = useApp((current) => current.snapshot?.meta.name)
+  if (root && projectRootKey(state.root) !== projectRootKey(root)) return null
   const running = Boolean(selected?.canStop || selected?.processState === 'stopping')
   const runAction = running ? 'stop' : 'start'
   const runLabel = !selected ? '添加运行配置' : running ? `停止 ${selected.definition.name}` : `启动 ${selected.definition.name}`
@@ -79,7 +81,7 @@ export function ApplicationPanel(): JSX.Element {
   return <div className="my-run-toolbar no-drag" aria-label="应用运行控制">
     <Dropdown key={`popup-${state.generation}`} align="right" placement="bottom" layoutKey={`${state.generation}:${state.apps.length}`} trigger={({ open, toggle }) => <span className="my-application-trigger" data-open={open}><Tooltip label={label} side="bottom" align="right">
       <button ref={trigger} type="button" className="my-control my-button-ghost my-run-config-trigger" aria-label={label} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={toggle}>
-        <Terminal size={15} strokeWidth={1.7} aria-hidden="true" /><span className="min-w-0 truncate text-my-sm">{selected?.definition.name ?? '运行配置'}</span>{pending > 0 && <TriangleAlert size={12} className="shrink-0 text-my-warning-text" aria-hidden="true" />}<ChevronDown size={12} className="shrink-0 text-my-tertiary" />
+        <Settings2 size={15} strokeWidth={1.7} aria-hidden="true" /><span className="min-w-0 truncate text-my-sm">{selected?.definition.name ?? '运行配置'}</span>{pending > 0 && <TriangleAlert size={12} className="shrink-0 text-my-warning-text" aria-hidden="true" />}<ChevronDown size={12} className="shrink-0 text-my-tertiary" />
       </button>
     </Tooltip></span>}>
       {(close) => <div id={id} role="dialog" aria-label="项目应用" className="my-applications-popup">
@@ -101,7 +103,7 @@ export function ApplicationPanel(): JSX.Element {
         <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-my-line px-3 py-2"><span className="text-my-xs text-my-tertiary">当前项目</span><Button size="sm" variant="ghost" disabled={!state.root} onClick={() => { close(); useMy.getState().setToolView('run'); useApp.getState().setPage('devtools') }}>在运行页打开<ArrowUpRight size={12} /></Button></footer>
       </div>}
     </Dropdown>
-    <Tooltip label={runLabel} side="bottom"><button type="button" className={running ? 'my-icon-control text-my-danger-text' : 'my-icon-control'} aria-label={runLabel} disabled={runDisabled} onClick={(event) => { if (selected) void runApplication(selected, runAction, state.generation); else openApplicationEditor({ kind: 'new' }, state.generation, event.currentTarget) }}>{busy ? <Loader2 size={15} className="animate-spin" /> : running ? <Square size={15} /> : <Play size={15} />}</button></Tooltip>
+    <Tooltip label={runLabel} side="bottom"><button type="button" className={running ? 'my-icon-control text-my-danger-text' : 'my-icon-control'} aria-label={runLabel} disabled={runDisabled} onClick={(event) => { if (selected) void runApplication(selected, runAction, state.generation); else openApplicationEditor({ kind: 'new' }, state.generation, event.currentTarget) }}>{busy ? <Loader2 size={15} className="animate-spin motion-reduce:animate-none" /> : running ? <Square size={15} /> : selected ? <Play size={15} /> : <Plus size={15} />}</button></Tooltip>
     <ApplicationDialogs key={`dialogs-${state.generation}`} />
   </div>
 }

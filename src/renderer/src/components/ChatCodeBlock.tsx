@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useState, type JSX } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Check, Copy, TriangleAlert, WrapText } from 'lucide-react'
 import type * as HighlightModule from '../conversation-workbench/highlightChatCode'
 import type { ChatCodeBlockProps } from './MarkdownView'
@@ -8,48 +8,37 @@ import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 let loadedHighlightModule: typeof HighlightModule | null = null
 
-/**
- * Markdown code block renderer for conversation messages:
- * a bordered secondary frame whose header carries the language and icon-only
- * wrap/copy actions. Copy keeps crux's guarded clipboard feedback.
- */
+export const ChatCodeText = memo(function ChatCodeText({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
+  const appearance = themeColorScheme(useMy(state => state.theme))
+  const source = useRef<HTMLElement>(null)
+  const canHighlight = language && !streaming && code.length <= 40_000 && code.trim().length > 0
+  useLayoutEffect(() => {
+    const text = source.current?.firstChild
+    if (!language || !canHighlight || !(text instanceof Text) || !CSS.highlights) return
+    if (loadedHighlightModule) {
+      const hit = loadedHighlightModule.peekCachedChatCodeHighlight(code, language, appearance)
+      if (hit.hit && hit.tokens) return loadedHighlightModule.paintChatCode(text, hit.tokens)
+    }
+    let current = true
+    let clear: (() => void) | undefined
+    void import('../conversation-workbench/highlightChatCode')
+      .then(async module => {
+        if (!current) return
+        loadedHighlightModule = module
+        const tokens = await module.highlightChatCode(code, language, appearance)
+        if (current && tokens) clear = module.paintChatCode(text, tokens)
+      }).catch(() => undefined)
+    return () => {
+      current = false
+      clear?.()
+    }
+  }, [appearance, code, language, canHighlight])
+  return canHighlight ? <code ref={source}>{code}</code> : <>{children}</>
+})
+
 export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
   const copy = useCopyFeedback(code)
   const [wrapped, setWrapped] = useState(true)
-  const appearance = themeColorScheme(useMy(state => state.theme))
-  const cachedSync = !streaming && language && loadedHighlightModule
-    ? loadedHighlightModule.peekCachedChatCodeHighlight(code, language, appearance)
-    : null
-  const [highlight, setHighlight] = useState<{
-    code: string
-    language: string
-    appearance: 'light' | 'dark'
-    tokens: Awaited<ReturnType<typeof HighlightModule.highlightChatCode>>
-  } | undefined>(() => (cachedSync?.hit && language ? { code, language, appearance, tokens: cachedSync.tokens } : undefined))
-  useEffect(() => {
-    if (!language || streaming || !code.trim() || code.length > 40_000) return
-    if (loadedHighlightModule) {
-      const hit = loadedHighlightModule.peekCachedChatCodeHighlight(code, language, appearance)
-      if (hit.hit) {
-        setHighlight((prev) => (prev?.code === code && prev.language === language && prev.appearance === appearance && prev.tokens === hit.tokens
-          ? prev : { code, language, appearance, tokens: hit.tokens }))
-        return
-      }
-    }
-    let current = true
-    void import('../conversation-workbench/highlightChatCode')
-      .then(module => {
-        loadedHighlightModule = module
-        return current ? module.highlightChatCode(code, language, appearance) : undefined
-      })
-      .then(tokens => {
-        if (current && tokens) setHighlight({ code, language, appearance, tokens })
-      }).catch(() => undefined)
-    return () => { current = false }
-  }, [appearance, code, language, streaming])
-  const tokens = !streaming
-    ? (cachedSync?.hit ? cachedSync.tokens : (highlight?.code === code && highlight.language === language && highlight.appearance === appearance ? highlight.tokens : undefined))
-    : undefined
   const copyLabel = copy.status === 'error' ? '重试复制代码' : '复制代码'
   const wrapLabel = wrapped ? '关闭自动换行' : '自动换行'
   return (
@@ -68,12 +57,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, strea
           </button>
         </span>
       </div>
-      <pre>{tokens ? <code data-chat-syntax-highlighted>{tokens.map((line, lineIndex) =>
-        <Fragment key={lineIndex}>
-          {line.map((token, tokenIndex) => <span key={tokenIndex} style={{ color: token.color }}>{token.content}</span>)}
-          {lineIndex < tokens.length - 1 ? '\n' : null}
-        </Fragment>,
-      )}</code> : children}</pre>
+      <pre><ChatCodeText code={code} language={language} streaming={streaming}>{children}</ChatCodeText></pre>
       <span role="status" className={copy.status === 'error' ? 'chat-markdown-codeblock-error' : 'conversation-sr-only'}>
         {copy.status === 'error' ? '复制失败，请重试或选择代码复制' : copy.status === 'copied' ? '代码已复制' : ''}
       </span>

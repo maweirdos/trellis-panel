@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../appearance'
+import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, sidebarWidthForDensity } from '../appearance'
 import { useMy } from '../store'
 import { clsx } from 'clsx'
 import { usePointerResize } from '../../utils/use-pointer-resize'
@@ -42,7 +42,7 @@ export function SidebarResizeHandle({ label = '调整左侧栏宽度' }: { label
     aria-valuetext={`${effectiveWidth} 像素`}
     tabIndex={0}
     data-resizing={resizing || undefined}
-    onDoubleClick={() => resize(DEFAULT_SIDEBAR_WIDTH)}
+    onDoubleClick={() => setWidth(sidebarWidthForDensity(useMy.getState().fontSize))}
     onKeyDown={(event) => {
       const step = event.shiftKey ? 40 : 10
       if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return

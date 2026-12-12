@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
 import { ModelSelection, OrchestrationV2DomainEventJson, RunId } from '../../../../shared/conversation/contracts'
+import { COMMAND_SUMMARY_LIMIT } from '../../../../shared/conversation/command-summary'
 import type {
   ConversationHandoff,
   ConversationLifecycleEvent,
@@ -500,7 +501,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       updatedAt: input.occurredAt,
     }
     if (input.item.kind === 'command-execution') {
-      const commandInput = clip(input.item.command, 240) || '运行命令'
+      const commandInput = clip(input.item.command, COMMAND_SUMMARY_LIMIT) || '运行命令'
       const previousOutput = input.previous?.type === 'command_execution' ? input.previous.output : undefined
       const output = clipCommandOutputTail(input.item.output ?? previousOutput)
       return {

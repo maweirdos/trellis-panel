@@ -365,7 +365,12 @@
 }
 .my-root .my-page-header { min-height: var(--my-workspace-header-height); }
 .my-root .my-context-button { font-size: var(--my-text-sm); line-height: var(--my-line-ui); }
-.my-root .my-sidebar-heading { font-size: var(--my-text-sm); }
+.my-root .my-sidebar-heading {
+  font-size: var(--my-text-md);
+  line-height: var(--my-line-ui);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
 
 /* Two page contracts. Only these containers own page width and outer spacing. */
 .my-root .my-page-layout {

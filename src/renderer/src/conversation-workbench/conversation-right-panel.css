@@ -27,27 +27,21 @@
 .conversation-right-region {
   --conversation-right-width: min(var(--my-inspector-width-wide), 42vw);
   position: relative;
-  display: grid;
   flex: none;
+  width: var(--conversation-right-width);
   min-width: 0;
   min-height: 0;
-  overflow: visible;
-  grid-template-columns: var(--conversation-right-width);
-  grid-template-rows: minmax(0, 1fr);
-  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-out);
+  z-index: 1;
 }
 .conversation-right-region[data-expanded='true'] {
   flex: 1 1 auto;
   width: 100%;
   --conversation-right-width: 100%;
-  grid-template-columns: minmax(0, 1fr);
-  transition: none;
 }
 .conversation-right-region.is-collapsed {
-  overflow: hidden;
-  grid-template-columns: 0px;
+  width: 0;
+  pointer-events: none;
 }
-.conversation-right-region.is-resizing,
 .conversation-right-region.is-resizing > .conversation-right-panel {
   transition: none;
 }
@@ -56,7 +50,9 @@
 }
 
 .conversation-right-panel {
-  position: relative;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
   display: flex;
   width: var(--conversation-right-width);
   min-width: 0;
@@ -66,9 +62,14 @@
   background: var(--my-bg-panel);
   opacity: 1;
   transition:
-    width var(--my-motion-normal) var(--my-ease-out),
-    opacity var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out);
+    transform var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+@starting-style {
+  .conversation-right-region:not(.is-collapsed) > .conversation-right-panel {
+    transform: translateX(var(--my-space-12));
+    opacity: 0;
+  }
 }
 .conversation-right-panel[data-expanded='true'] {
   width: 100%;
@@ -76,8 +77,8 @@
   transition: none;
 }
 .conversation-right-region.is-collapsed > .conversation-right-panel {
+  transform: translateX(var(--my-space-12));
   opacity: 0;
-  border-inline-start-color: transparent;
 }
 
 .conversation-right-resizer {
@@ -120,7 +121,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-right-region,
   .conversation-right-panel,
   .conversation-right-resizer::after,
   .conversation-fullscreen-floating-dock,

@@ -67,6 +67,9 @@ function writeCachedAggregatedThreads(items: readonly ConversationAggregatedThre
 }
 
 interface ConversationNavigationStore {
+  history: { scope: string; keys: readonly string[]; index: number }
+  visit: (scope: string, key: string) => void
+  revisit: (index: number) => void
   pendingOpen: PendingConversationOpenTarget | null
   /** 全局对话页当前聚焦查看的跨目录会话（切换目录看历史对话，不触发全局 switchProject）。 */
   activeCodeTarget: { cwd: string; source: 'work' | 'code'; threadId: string } | null
@@ -86,6 +89,18 @@ interface ConversationNavigationStore {
 const initialPrefs = readSidebarPrefs()
 
 export const useConversationNavigation = create<ConversationNavigationStore>()((set, get) => ({
+  history: { scope: '', keys: [], index: -1 },
+  visit: (scope, key) => {
+    const { history } = get()
+    if (history.scope === scope && history.keys[history.index] === key) return
+    const previous = history.scope === scope ? history.keys.slice(0, history.index + 1) : []
+    const keys = [...previous, key].slice(-50)
+    set({ history: { scope, keys, index: keys.length - 1 } })
+  },
+  revisit: index => {
+    const { history } = get()
+    if (history.keys[index]) set({ history: { ...history, index } })
+  },
   pendingOpen: null,
   activeCodeTarget: null,
   groupMode: initialPrefs.groupMode === 'agent' || initialPrefs.groupMode === 'time' ? initialPrefs.groupMode : 'auto',

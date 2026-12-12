@@ -80,6 +80,10 @@ export function SessionDeleteConfirmModal({
             </div>
           </div>
 
+          <p className="my-item-description">
+            {target.preflight.hasWorktree ? '删除会话及消息记录，同时清理关联工作树。' : '删除会话及消息记录。'}
+            {isDirty ? '未提交的改动将丢失。' : '此操作无法撤销。'}
+          </p>
           {(isRunning || isDirty) && (
             <div className="flex flex-wrap items-center gap-2">
               {isRunning && (

@@ -3,8 +3,7 @@ import type { ConversationTimelineRow } from './useConversationThread'
 /**
  * Conversation timeline minimap layout and visibility logic:
  * timelineMinimapItems.ts and the resolveTimelineMinimap* helpers in
- * MessagesTimeline.logic.ts. One strip per user turn; the final assistant text
- * of that turn is the hover preview.
+ * MessagesTimeline.logic.ts. Each user turn has a preview of its final assistant text.
  */
 export interface TimelineMinimapItem {
   readonly id: string
@@ -130,12 +129,15 @@ export function resolveTimelineMinimapCurrentIndex(input: {
   readonly rowIndices: readonly number[]
 }): number | null {
   if (input.visibleStart == null || input.visibleEnd == null) return null
-  let precedingIndex: number | null = null
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) return rowIndex <= input.visibleEnd ? index : precedingIndex
-    precedingIndex = index
+  let start = 0
+  let end = input.rowIndices.length
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2)
+    if (input.rowIndices[middle] < input.visibleStart) start = middle + 1
+    else end = middle
   }
-  return precedingIndex
+  if (start < input.rowIndices.length && input.rowIndices[start] <= input.visibleEnd) return start
+  return start > 0 ? start - 1 : null
 }
 
 function sideGutter(viewportWidth: number, contentWidth: number): number {

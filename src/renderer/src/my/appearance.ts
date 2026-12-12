@@ -4,14 +4,18 @@ import { normalizeThemePreference, type ThemePreference } from '@shared/theme'
 
 export const UI_PREFERENCES_KEY = 'crux.my.ui'
 
-export const DEFAULT_SIDEBAR_WIDTH = 240
+export const DEFAULT_SIDEBAR_WIDTH = 272
 export const MIN_SIDEBAR_WIDTH = 220
 export const MAX_SIDEBAR_WIDTH = 400
 
-export function normalizeSidebarWidth(value: unknown): number {
+export function sidebarWidthForDensity(density?: UiFontSize): number {
+  return UI_DENSITY_OPTIONS.find(option => option.value === density)?.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH
+}
+
+export function normalizeSidebarWidth(value: unknown, density?: UiFontSize): number {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, value)))
-    : DEFAULT_SIDEBAR_WIDTH
+    : sidebarWidthForDensity(density)
 }
 
 export type UiFontSize = 'small' | 'standard' | 'large'
@@ -57,9 +61,9 @@ export function normalizeCodeFontSize(value: unknown): CodeFontSize {
 }
 
 export const UI_DENSITY_OPTIONS: ReadonlyArray<{ value: UiFontSize; label: string; description: string; sidebarWidth: number }> = [
-  { value: 'small', label: '紧凑', description: '较小的字号、间距和控件', sidebarWidth: 224 },
+  { value: 'small', label: '紧凑', description: '较小的字号、间距和控件', sidebarWidth: 256 },
   { value: 'standard', label: '标准', description: '适中的字号、间距和控件', sidebarWidth: DEFAULT_SIDEBAR_WIDTH },
-  { value: 'large', label: '舒适', description: '比标准稍宽松的字号、间距和控件', sidebarWidth: 256 }
+  { value: 'large', label: '舒适', description: '比标准稍宽松的字号、间距和控件', sidebarWidth: 288 }
 ]
 
 export function normalizeUiFontSize(value: unknown): UiFontSize {

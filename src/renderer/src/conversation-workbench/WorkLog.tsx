@@ -1,10 +1,13 @@
-import { useId, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
+import { createContext, useContext, useId, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
 import {
   Brain,
+  Braces,
   Check,
   ChevronRight,
   CircleAlert,
   CircleMinus,
+  CircleHelp,
+  PauseCircle,
   Copy,
   FileText,
   Globe,
@@ -14,9 +17,18 @@ import {
   Search,
   Terminal,
   Wrench,
+  WrapText,
 } from 'lucide-react'
 import { clsx } from 'clsx'
-import type { ConversationTimelineWorkEntry } from './useConversationThread'
+import { readCommandFile, stripShellWrapper, tokenizeSimpleShell } from '@shared/conversation/command-summary'
+import { ChatCodeText } from '../components/ChatCodeBlock'
+import { useCopyFeedback } from '../utils/use-copy-feedback'
+import { Button, DisclosureGrid, Tooltip, useRetainedValue } from '../my/ui'
+import { AssistantTimelineRow, formatDuration } from './TimelineMessageRows'
+import { workOutputPresentation, type WorkOutputPresentation } from './workOutputLanguage'
+import type { ConversationTimelineRow, ConversationTimelineWorkEntry } from './useConversationThread'
+
+export const WorkSearchQuery = createContext<{ readonly query: string; readonly entryId?: string } | undefined>(undefined)
 
 type RowContent = {
   icon?: ReactNode
@@ -30,54 +42,6 @@ type RowContent = {
 type LineProps = Omit<ComponentProps<'div'>, 'className' | 'style' | 'children'>
 
 export type ToolCategory = 'artifact' | 'command' | 'search' | 'file' | 'edit' | 'tool'
-
-const SHELL_DETAIL_PREFIX = /^(?:["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?(?:pwsh|powershell)(?:\.exe)?["']?(?:\s+-(?:nologo|noprofile|noninteractive|sta|mta|executionpolicy\s+\S+))*\s+-(?:c|command)\s+|["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?cmd(?:\.exe)?["']?(?:\s+\/[a-z])*\s+\/c\s+|["']?(?:\/usr\/bin\/env\s+)?(?:\/[^\s"']*\/)?(?:bash|sh|zsh)["']?\s+-[a-z]*c\s+)/i
-
-function stripShellWrapper(raw?: string): string | undefined {
-  const trimmed = raw?.trim()
-  if (!trimmed) return undefined
-  if (!SHELL_DETAIL_PREFIX.test(trimmed)) return trimmed
-  const stripped = trimmed.replace(SHELL_DETAIL_PREFIX, '').trim()
-  if (stripped.length >= 2) {
-    const first = stripped[0]
-    const last = stripped[stripped.length - 1]
-    if ((first === '"' || first === "'") && last === first) {
-      return stripped.slice(1, -1).replace(/\\"/g, '"').trim() || trimmed
-    }
-  }
-  if ((stripped.startsWith('"') || stripped.startsWith("'")) && !stripped.slice(1).includes(stripped[0])) {
-    return stripped.slice(1).trim() || trimmed
-  }
-  return stripped || trimmed
-}
-
-function tokenizeSimpleShell(command: string): string[] {
-  const tokens: string[] = []
-  let current = ''
-  let quote: '"' | "'" | null = null
-  for (let i = 0; i < command.length; i += 1) {
-    const ch = command[i]!
-    if (quote) {
-      if (ch === quote) quote = null
-      else current += ch
-      continue
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch
-      continue
-    }
-    if (/\s/.test(ch)) {
-      if (current) {
-        tokens.push(current)
-        current = ''
-      }
-      continue
-    }
-    current += ch
-  }
-  if (current) tokens.push(current)
-  return tokens
-}
 
 interface PresentedWorkEntry {
   readonly category: ToolCategory
@@ -125,18 +89,6 @@ function extractSearchSummary(command: string): { pattern?: string; scope?: stri
   return { pattern, scope }
 }
 
-function extractFileSummary(command: string): string | undefined {
-  const tokens = tokenizeSimpleShell(command)
-  for (let i = 1; i < tokens.length; i += 1) {
-    const tok = tokens[i]!
-    if (tok === '|' || tok === '&&' || tok === ';') break
-    if (tok.startsWith('-')) continue
-    if (/^\d+(?:,\d+p)?$/.test(tok)) continue
-    return tok.replace(/^[./\\]+/, '').split(/[\\/]/).filter(Boolean).slice(-3).join('/')
-  }
-  return undefined
-}
-
 export function presentWorkEntry(entry: ConversationTimelineWorkEntry): PresentedWorkEntry {
   const baseCat = classifyWorkEntry(entry)
   const cleanDetail = baseCat === 'command' ? stripShellWrapper(entry.detail) : entry.detail?.trim()
@@ -144,7 +96,6 @@ export function presentWorkEntry(entry: ConversationTimelineWorkEntry): Presente
     const firstToken = cleanDetail.split(/\s+/)[0]?.toLowerCase() ?? ''
     if (/^(?:rg|ripgrep|grep|egrep|fgrep|git-grep|select-string)$/.test(firstToken)) {
       const { pattern, scope } = extractSearchSummary(cleanDetail)
-      const isNoMatch = entry.exitCode === 1 && !entry.output?.trim()
       const chip = pattern
         ? (scope ? `${pattern} · ${scope}` : pattern)
         : cleanDetail
@@ -154,16 +105,16 @@ export function presentWorkEntry(entry: ConversationTimelineWorkEntry): Presente
         chip,
         rawCommand: cleanDetail,
         isMono: true,
-        isSearchNoMatch: isNoMatch,
-        effectiveState: isNoMatch && entry.state === 'failed' ? 'done' : entry.state,
+        isSearchNoMatch: Boolean(entry.noMatch),
+        effectiveState: entry.state,
       }
     }
-    if (/^(?:cat|get-content|head|tail|sed|nl|bat)$/.test(firstToken) && !/[>|]/.test(cleanDetail)) {
-      const targetFile = extractFileSummary(cleanDetail)
+    const targetFile = readCommandFile(cleanDetail)
+    if (targetFile) {
       return {
         category: 'file',
         label: '读取文件',
-        chip: targetFile ?? cleanDetail,
+        chip: targetFile.split(/[\\/]/).filter(part => part && part !== '.' && part !== '..').slice(-3).join('/') || targetFile,
         rawCommand: cleanDetail,
         isMono: true,
         isSearchNoMatch: false,
@@ -210,6 +161,8 @@ export function workEntryIcon(
     return <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
   }
   if (effectiveState === 'failed') return <CircleAlert size={13} aria-hidden="true" />
+  if (effectiveState === 'unknown') return <CircleHelp size={13} aria-hidden="true" />
+  if (effectiveState === 'waiting' || effectiveState === 'stopping') return <PauseCircle size={13} aria-hidden="true" />
   if (effectiveState === 'cancelled') return <CircleMinus size={13} aria-hidden="true" />
   if (entry.toolName === 'web_search') return <Globe size={13} aria-hidden="true" />
   return categoryIcon(override?.category ?? classifyWorkEntry(entry))
@@ -289,6 +242,9 @@ const STATE_LABELS: Record<ConversationTimelineWorkEntry['state'], string> = {
   done: '已完成',
   failed: '未通过',
   cancelled: '已取消',
+  unknown: '结果未知',
+  waiting: '等待中',
+  stopping: '正在停止',
 }
 
 interface CompactWorkItem {
@@ -297,12 +253,13 @@ interface CompactWorkItem {
   readonly count: number
 }
 
-function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[]): readonly CompactWorkItem[] {
+function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[], highlightedId?: string): readonly CompactWorkItem[] {
   const result: CompactWorkItem[] = []
   for (const entry of entries) {
     const prev = result.at(-1)
     if (
       prev &&
+      entry.id !== highlightedId &&
       !entry.detail &&
       !prev.entry.detail &&
       !entry.output &&
@@ -353,166 +310,262 @@ export function WorkLogRow({ icon, label, chip, chipMono, meta, wrapLabel = fals
   )
 }
 
-const RG_OUTPUT_LINE = /^([^\r\n:]{2,260}):(\d+):(.*)$/
+const RG_OUTPUT_LINE = /^((?:[A-Za-z]:)?[^\r\n:]{1,260}):(\d+):(.*)$/
 
-function renderFormattedOutput(output: string, isSearchOutput: boolean): ReactNode {
-  if (!isSearchOutput) return output
-  const lines = output.split(/\r?\n/)
-  const hasMatches = lines.slice(0, 6).some((line) => RG_OUTPUT_LINE.test(line))
+function SearchOutput({ output }: { output: string }): ReactNode {
+  if (output.length > 32_000) return output
+  const lines = output.split(/(\r?\n)/)
+  const hasMatches = lines.slice(0, 12).some((line) => RG_OUTPUT_LINE.test(line))
   if (!hasMatches) return output
   return lines.map((line, idx) => {
     const match = RG_OUTPUT_LINE.exec(line)
-    if (!match) {
-      return (
-        <span key={idx} className="conversation-work-term-line">
-          {line}
-          {'\n'}
-        </span>
-      )
-    }
+    if (!match) return line
     const [, filePath, lineNo, code] = match
     return (
-      <span key={idx} className="conversation-work-term-line">
+      <span key={idx}>
         <span className="conversation-work-term-file">{filePath}</span>
-        <span className="conversation-work-term-lineno">:{lineNo}</span>
-        <span className="conversation-work-term-code">{code}</span>
-        {'\n'}
+        <span className="conversation-work-term-lineno">:{lineNo}:</span>
+        {code}
       </span>
     )
   })
+}
+
+function CommandDetails({ command, name, query }: { command: string; name: string; query?: string }): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const [dismissed, setDismissed] = useState<string>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const detailsId = useId()
+  const match = Boolean(query && command.toLowerCase().includes(query))
+  const open = match ? dismissed !== query : expanded
+  const toggle = (): void => {
+    if (match) setDismissed(open ? query : undefined)
+    else setExpanded(!open)
+  }
+  return (
+    <div className="conversation-work-command-details" onKeyDown={event => {
+      if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      toggle()
+      trigger.current?.focus({ preventScroll: true })
+    }}>
+      <div className="conversation-work-command-footer">
+        <button ref={trigger} type="button" className="my-control my-control-sm my-button-ghost conversation-work-command-toggle"
+          data-transcript-disclosure aria-expanded={open} aria-controls={open ? detailsId : undefined}
+          aria-label={`${open ? '收起命令' : '查看完整命令'} ${name}`} onClick={toggle}>
+          <Terminal size={13} aria-hidden="true" />
+          <span>{name}</span>
+          <ChevronRight size={12} className="conversation-work-cmd-chevron" data-open={open || undefined} aria-hidden="true" />
+        </button>
+        <CopyCommandText text={command} target="command" />
+      </div>
+      <DisclosureGrid open={open} animated={!query}>
+        <pre id={detailsId} className="conversation-work-terminal-cmd my-scrollbar" tabIndex={0}>{command}</pre>
+      </DisclosureGrid>
+    </div>
+  )
+}
+
+function OutputActions({ output, presentation, wrapped, onToggle, rawMatch }: {
+  output: string
+  presentation?: WorkOutputPresentation
+  wrapped: boolean
+  onToggle: () => void
+  rawMatch: boolean
+}): JSX.Element {
+  const formatted = presentation?.formatted
+  const wrapLabel = formatted ? (wrapped ? '显示原文' : '格式化 JSON') : (wrapped ? '关闭自动换行' : '自动换行')
+  const FormatIcon = formatted ? Braces : WrapText
+  const target = formatted ? 'json' : presentation ? 'code' : 'output'
+  return (
+    <div className="conversation-work-terminal-actions" role="group" aria-label="输出操作">
+      {presentation && !rawMatch && <Tooltip label={wrapLabel}>
+        <button type="button" className="my-icon-control" aria-label={wrapLabel} aria-pressed={wrapped} onClick={onToggle}>
+          <FormatIcon size={14} aria-hidden="true" />
+        </button>
+      </Tooltip>}
+      <CopyCommandText text={output} target={target} />
+    </div>
+  )
 }
 
 function WorkCommandTaskRow({
   entry,
   presented,
   chipText,
+  revealOutput,
 }: {
   readonly entry: ConversationTimelineWorkEntry
   readonly presented: PresentedWorkEntry
   readonly chipText?: string
+  readonly revealOutput: boolean
 }): JSX.Element {
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
-  const [copied, setCopied] = useState(false)
+  const search = useContext(WorkSearchQuery)
+  const query = !search?.entryId || search.entryId === entry.id ? search?.query : undefined
+  const [manual, setManual] = useState<{ query?: string; open: boolean }>()
+  const [wrapped, setWrapped] = useState(true)
+  const trigger = useRef<HTMLButtonElement>(null)
   const outputId = useId()
-  const trimmedOutput = entry.output?.trimEnd() ?? ''
+  const output = entry.output ?? ''
+  const trimmedOutput = output.trimEnd()
   const hasOutput = trimmedOutput.length > 0
-  const open = manualOpen ?? (presented.effectiveState === 'running' && hasOutput)
-  const lineCount = hasOutput ? trimmedOutput.split(/\r?\n/).length : 0
+  const open = manual && manual.query === query ? manual.open
+    : query ? trimmedOutput.toLowerCase().includes(query) || Boolean(entry.detail?.toLowerCase().includes(query))
+      : revealOutput && hasOutput
+  const presentation = useMemo(() => {
+    if (!open || entry.state !== 'done' || entry.outputOmitted || entry.exitCode || !hasOutput) return undefined
+    if (presented.category !== 'file' && presented.category !== 'command') return undefined
+    return workOutputPresentation(output, presented.category === 'file' ? chipText : undefined)
+  }, [open, entry.state, entry.outputOmitted, entry.exitCode, hasOutput, output, presented.category, chipText])
+  const lastPresentation = useRetainedValue(presentation)
+  const displayed = open ? presentation : lastPresentation
+  const formatted = displayed?.formatted
+  const rawMatch = Boolean(formatted && query && output.toLowerCase().includes(query) && !formatted.toLowerCase().includes(query))
+  const code = wrapped && formatted && !rawMatch ? formatted : output
 
   const badgeTone: 'neutral' | 'danger' | 'muted' = presented.isSearchNoMatch
     ? 'muted'
-    : (entry.exitCode !== undefined && entry.exitCode !== 0) || presented.effectiveState === 'failed'
+    : entry.state === 'failed'
       ? 'danger'
       : 'neutral'
 
   const statusBadge = presented.isSearchNoMatch
     ? '无匹配'
-    : entry.exitCode !== undefined && entry.exitCode !== 0
+    : entry.state === 'failed' && entry.exitCode !== undefined && entry.exitCode !== 0
       ? `退出码 ${entry.exitCode}`
-      : presented.effectiveState === 'failed'
-        ? '未通过'
-        : presented.effectiveState === 'cancelled'
-          ? '已取消'
-          : hasOutput
-            ? `${lineCount} 行`
-            : undefined
+      : entry.state !== 'done' ? STATE_LABELS[entry.state]
+        : entry.outputOmitted ? '输出已省略' : hasOutput ? `${trimmedOutput.split(/\r?\n/).length} 行` : undefined
 
-  const canExpand = hasOutput || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
-
-  const handleCopy = (event: React.MouseEvent): void => {
-    event.stopPropagation()
-    const payload = trimmedOutput || presented.rawCommand || ''
-    if (!payload) return
-    void navigator.clipboard?.writeText(payload).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
-    }).catch(() => undefined)
-  }
+  const command = entry.detail
+  const showCommand = presented.category === 'command' && Boolean(chipText)
+  const inlineCommand = Boolean(showCommand && command && command === chipText && command.length <= 80 && !command.includes('\n'))
+  const canExpand = hasOutput || Boolean(command || entry.outputOmitted)
+  const commandName = hasOutput && entry.state === 'done' && !entry.outputOmitted
+    && (presented.category === 'file' || presented.category === 'search')
+    ? presented.rawCommand?.split(/\s+/, 1)[0] : undefined
+  const fileName = open && presented.category === 'file' && !(query && chipText?.toLowerCase().includes(query))
+    ? chipText?.split('/').at(-1) : undefined
+  const extension = fileName?.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? ''
 
   return (
     <div
       className="conversation-work-cmd-card"
       data-state={presented.effectiveState}
       data-open={open ? 'true' : undefined}
+      data-find-entry={search?.entryId === entry.id || undefined}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        event.stopPropagation()
+        setManual({ query, open: false })
+        trigger.current?.focus({ preventScroll: true })
+      }}
     >
-      <button
-        type="button"
-        className="conversation-work-cmd-trigger"
-        aria-expanded={canExpand ? open : undefined}
-        aria-controls={canExpand ? outputId : undefined}
-        disabled={!canExpand}
-        onClick={() => {
-          if (canExpand) setManualOpen(!open)
-        }}
-      >
-        <span className="conversation-work-icon" data-state={presented.effectiveState}>
-          <span>{workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}</span>
-        </span>
-        <span className="conversation-work-text">{presented.label}</span>
-        {chipText && (
-          <span
-            className={clsx('conversation-work-arg-chip', presented.isMono && 'conversation-work-arg-chip-mono')}
-            title={presented.rawCommand ?? chipText}
-          >
-            {chipText}
-          </span>
-        )}
-        <span className="conversation-work-cmd-right">
-          {statusBadge && (
-            <span className="conversation-work-cmd-badge" data-tone={badgeTone}>
-              {statusBadge}
+      <div className="conversation-work-cmd-heading">
+        <button
+          ref={trigger}
+          type="button"
+          className="conversation-work-cmd-trigger"
+          data-transcript-disclosure
+          aria-expanded={canExpand ? open : undefined}
+          aria-controls={open ? outputId : undefined}
+          disabled={!canExpand}
+          onClick={() => setManual({ query, open: !open })}
+        >
+          <span className="conversation-work-cmd-summary">
+            <span className="conversation-work-icon" data-state={presented.effectiveState}>
+              <span>{workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}</span>
             </span>
-          )}
-          {canExpand && (
-            <ChevronRight
-              size={12}
-              className="conversation-work-cmd-chevron"
-              data-open={open ? 'true' : undefined}
-              aria-hidden="true"
-            />
-          )}
-        </span>
-      </button>
-
-      {canExpand && open && (
-        <div id={outputId} className="conversation-work-terminal">
-          {presented.rawCommand && (
-            <div className="conversation-work-terminal-bar">
-              <code className="conversation-work-terminal-cmd" title={presented.rawCommand}>
-                $ {presented.rawCommand}
-              </code>
-              <button
-                type="button"
-                className="conversation-work-terminal-copy"
-                aria-label="复制输出"
-                title={copied ? '已复制' : '复制输出'}
-                onClick={handleCopy}
-              >
-                {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
-                <span>{copied ? '已复制' : '复制'}</span>
-              </button>
-            </div>
-          )}
-          {hasOutput && (
-            <pre className="conversation-work-terminal-body my-scrollbar">
-              {renderFormattedOutput(trimmedOutput, presented.category === 'search')}
-            </pre>
-          )}
-        </div>
-      )}
+            <span className={showCommand || fileName ? 'sr-only' : 'conversation-work-text'}>{presented.label}</span>
+            {chipText && <span
+              className={showCommand ? 'conversation-work-cmd-name'
+                : clsx('conversation-work-arg-chip', presented.isMono && 'conversation-work-arg-chip-mono')}
+              data-full={inlineCommand && open ? 'true' : undefined}
+              title={presented.rawCommand ?? chipText}
+            >
+              {fileName ? <>
+                <span>{chipText.slice(0, -fileName.length)}</span>
+                <strong><span>{fileName.slice(0, fileName.length - extension.length)}</span>{extension}</strong>
+              </> : chipText}
+            </span>}
+            <span className="conversation-work-cmd-right">
+              {presentation && <span className="conversation-work-cmd-language">{presentation.name}</span>}
+              {statusBadge && !presentation?.formatted && <span className="conversation-work-cmd-badge" data-tone={badgeTone}
+                data-count={entry.state === 'done' && hasOutput && !entry.outputOmitted || undefined}>
+                {statusBadge}
+              </span>}
+            </span>
+          </span>
+          {canExpand && <ChevronRight size={12} className="conversation-work-cmd-chevron"
+            data-open={open ? 'true' : undefined} aria-hidden="true" />}
+        </button>
+        {open && (hasOutput || inlineCommand) && <div className="conversation-work-cmd-tools">
+          {inlineCommand && command && <CopyCommandText text={command} target="command" />}
+          {hasOutput && <OutputActions output={output} presentation={presentation} wrapped={wrapped}
+            onToggle={() => setWrapped(value => !value)} rawMatch={rawMatch} />}
+        </div>}
+      </div>
+      {canExpand && <DisclosureGrid open={open} animated={!search && trimmedOutput.length < 32000}>
+        <section id={outputId} className="conversation-work-terminal">
+          {command && !inlineCommand && !commandName && <div className="conversation-work-terminal-bar">
+            <pre className="conversation-work-terminal-cmd my-scrollbar" tabIndex={0}>{command}</pre>
+            <CopyCommandText text={command} target="command" />
+          </div>}
+          {hasOutput && <pre className="conversation-work-terminal-body my-scrollbar" tabIndex={0}
+            data-language={displayed?.id} data-wrap={wrapped}
+            aria-label={displayed ? `${displayed.name} 命令输出` : '命令输出'}>
+            {displayed ? <ChatCodeText code={code} language={displayed.id}>{code}</ChatCodeText>
+              : presented.category === 'search' && !query ? <SearchOutput output={output} /> : output}
+          </pre>}
+          {commandName && command && <CommandDetails command={command} name={commandName} query={query} />}
+          {!hasOutput && !entry.outputOmitted && inlineCommand && <p className="my-item-description px-3 py-2">
+            {entry.state === 'running' ? '等待输出…' : '无输出记录'}
+          </p>}
+          {entry.outputOmitted && <p className="my-item-description p-3">记录中已省略输出</p>}
+          {entry.exitCode !== undefined && entry.exitCode !== 0 && badgeTone !== 'danger' &&
+            <span className="conversation-work-terminal-exit">退出码 {entry.exitCode}</span>}
+        </section>
+      </DisclosureGrid>}
     </div>
   )
 }
 
-export function WorkTaskList({ entries }: { readonly entries: readonly ConversationTimelineWorkEntry[] }): JSX.Element {
-  const compacted = compactWorkEntries(entries)
+const COPY_LABELS = { command: '复制命令', code: '复制代码', json: '复制 JSON 原文', output: '复制输出' }
+
+function CopyCommandText({ text, target }: { text: string; target: keyof typeof COPY_LABELS }): JSX.Element {
+  const { status, copy } = useCopyFeedback(text)
+  const label = COPY_LABELS[target]
+  const feedback = status === 'copied' ? '已复制' : status === 'error' ? '复制失败，重试' : status === 'copying' ? '复制中' : label
+  const Icon = status === 'copied' ? Check : status === 'error' ? CircleAlert : Copy
+  if (target === 'command') return (
+    <Button variant="ghost" size="sm" className="conversation-work-command-copy" aria-label={label}
+      data-status={status} aria-disabled={status === 'copying'} onClick={() => void copy(text)}>
+      <span aria-live="polite">{status === 'error' ? '重试复制' : feedback}</span>
+    </Button>
+  )
+  return <Tooltip label={feedback}>
+    <button type="button" className="my-icon-control conversation-work-terminal-copy" aria-label={label}
+      data-status={status} aria-disabled={status === 'copying'} onClick={() => void copy(text)}>
+      <Icon size={14} aria-hidden="true" />
+      <span className="sr-only" aria-live="polite">{feedback}</span>
+    </button>
+  </Tooltip>
+}
+
+export function WorkTaskList({ entries, revealOutput = false }: {
+  readonly entries: readonly ConversationTimelineWorkEntry[]
+  readonly revealOutput?: boolean
+}): JSX.Element {
+  const search = useContext(WorkSearchQuery)
+  const compacted = compactWorkEntries(entries, search?.entryId)
   return (
     <div className="conversation-work-task-list">
       {compacted.map(({ id, entry, count }) => {
         const presented = presentWorkEntry(entry)
         const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
         const hasExpandableCommand =
-          Boolean(entry.output?.trim())
+          Boolean(entry.output?.trim()) || entry.toolName === 'command_execution'
           || (entry.exitCode !== undefined && entry.exitCode !== 0)
           || presented.category === 'command'
           || presented.isSearchNoMatch
@@ -525,6 +578,7 @@ export function WorkTaskList({ entries }: { readonly entries: readonly Conversat
               entry={entry}
               presented={presented}
               chipText={chipText}
+              revealOutput={revealOutput}
             />
           )
         }
@@ -532,12 +586,13 @@ export function WorkTaskList({ entries }: { readonly entries: readonly Conversat
           <WorkLogRow
             key={id}
             data-state={presented.effectiveState}
+            data-find-entry={search?.entryId === id || undefined}
             role="group"
             aria-label={`${presented.label}${chipText ? ` ${chipText}` : ''}，${STATE_LABELS[presented.effectiveState]}`}
             label={presented.label}
             chip={chipText}
             chipMono={presented.isMono}
-            meta={presented.effectiveState === 'failed' ? '未通过' : presented.effectiveState === 'cancelled' ? '已取消' : undefined}
+            meta={entry.state === 'done' || entry.state === 'running' ? undefined : STATE_LABELS[entry.state]}
             icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
           />
         )
@@ -549,23 +604,30 @@ export function WorkTaskList({ entries }: { readonly entries: readonly Conversat
 export function ReasoningDisclosureRow({
   text,
   streaming = false,
+  entryId,
 }: {
   readonly text: string
   readonly streaming?: boolean
+  readonly entryId?: string
 }): JSX.Element {
-  const [open, setOpen] = useState(false)
+  const search = useContext(WorkSearchQuery)
+  const query = search?.entryId === entryId ? search?.query : undefined
+  const [manual, setManual] = useState<{ query?: string; open: boolean }>()
+  const open = manual && manual.query === query ? manual.open : Boolean(query && text.toLowerCase().includes(query))
   const panelId = useId()
   const headline = extractReasoningHeadline(text)
   const hasMoreBody = text.trim() !== headline
   return (
-    <div className="conversation-reasoning-row" data-open={open ? 'true' : undefined}>
+    <div className="conversation-reasoning-row" data-open={open ? 'true' : undefined}
+      data-find-entry={query && entryId ? true : undefined}>
       <button
         type="button"
         className="conversation-work-summary-trigger"
+        data-transcript-disclosure={hasMoreBody || undefined}
         aria-expanded={open}
         aria-controls={panelId}
         disabled={!hasMoreBody && !streaming}
-        onClick={() => { if (hasMoreBody) setOpen(value => !value) }}
+        onClick={() => { if (hasMoreBody) setManual({ query, open: !open }) }}
       >
         <span className="conversation-work-summary-icon" aria-hidden="true">
           <Brain size={14} />
@@ -621,6 +683,7 @@ export function WorkLogGroup({
       <button
         type="button"
         className="conversation-work-summary-trigger"
+        data-transcript-disclosure
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => onOpenChange(!open)}
@@ -660,39 +723,118 @@ export function WorkLogGroup({
   )
 }
 
+type WorkFold = Extract<ConversationTimelineRow, { kind: 'work-fold' }>
+const outcomeStates = ['failed', 'unknown', 'cancelled'] as const
+type WorkOutcome = typeof outcomeStates[number]
+export type WorkLogView = 'all' | WorkOutcome
+
+function WorkFoldEntries({ entries, sourceThreadId }: { entries: WorkFold['entries']; sourceThreadId?: string }): JSX.Element {
+  const search = useContext(WorkSearchQuery)
+  const blocks: JSX.Element[] = []
+  let commands: ConversationTimelineWorkEntry[] = []
+  const flush = (): void => {
+    if (!commands.length) return
+    blocks.push(<WorkTaskList key={commands[0].id} entries={commands} />)
+    commands = []
+  }
+  for (const entry of entries) {
+    if (entry.kind === 'work') {
+      commands.push(entry)
+      continue
+    }
+    flush()
+    blocks.push(entry.kind === 'message'
+      ? <div key={entry.id} data-find-entry={search?.entryId === entry.id || undefined}>
+          <AssistantTimelineRow row={entry} sourceThreadId={sourceThreadId} />
+        </div>
+      : <ReasoningDisclosureRow key={entry.id} entryId={entry.id} text={entry.text} streaming={entry.streaming} />)
+  }
+  flush()
+  return <>{blocks}</>
+}
+
 export function WorkLogDisclosure({
-  label,
-  workEntries = [],
-  open,
-  onOpenChange,
-  children,
+  row,
+  sourceThreadId,
+  view,
+  onViewChange,
 }: {
-  readonly label: string
-  readonly workEntries?: readonly ConversationTimelineWorkEntry[]
-  readonly open: boolean
-  readonly onOpenChange: (open: boolean) => void
-  readonly children: ReactNode
+  readonly row: WorkFold
+  readonly sourceThreadId?: string
+  readonly view?: WorkLogView
+  readonly onViewChange: (view?: WorkLogView) => void
 }) {
   const entriesId = useId()
-  const fallbackSummary = workEntries.length > 0 ? summarizeWorkEntries(workEntries).summary : '查看执行过程'
-  const primaryLabel = label || fallbackSummary
+  const heading = useRef<HTMLDivElement>(null)
+  const query = useContext(WorkSearchQuery)
+  const primaryLabel = row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
+  const outcomes = useMemo(() => {
+    const groups: Record<WorkOutcome, ConversationTimelineWorkEntry[]> = { failed: [], unknown: [], cancelled: [] }
+    for (const entry of row.entries) {
+      if (entry.kind === 'work' && (entry.state === 'failed' || entry.state === 'unknown' || entry.state === 'cancelled')) {
+        groups[entry.state].push(entry)
+      }
+    }
+    return groups
+  }, [row.entries])
+  const activeView = view && view !== 'all' && !outcomes[view].length ? 'all' : view
+  const displayed = useRetainedValue(activeView)
+  const selected = displayed && displayed !== 'all' ? outcomes[displayed] : undefined
+  const toggle = (next: WorkLogView): void => onViewChange(activeView === next ? undefined : next)
   return (
-    <div className="conversation-work-fold" data-open={open ? 'true' : undefined}>
-      <button
-        type="button"
-        className="conversation-work-trigger"
-        aria-expanded={open}
-        aria-controls={entriesId}
-        onClick={() => onOpenChange(!open)}
-      >
-        <span className="conversation-work-trigger-label">{primaryLabel}</span>
-        <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />
-      </button>
-      <div id={entriesId} className="conversation-work-collapse" data-open={open ? 'true' : 'false'}>
-        <div className="conversation-work-collapse-inner">
-          {open && <div className="conversation-work-trace">{children}</div>}
-        </div>
+    <div
+      className="conversation-work-fold"
+      data-open={activeView ? 'true' : undefined}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !activeView || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        event.stopPropagation()
+        heading.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true })
+        onViewChange()
+      }}
+    >
+      <div className="conversation-work-heading" ref={heading}>
+        <button
+          type="button"
+          className="conversation-work-trigger"
+          data-transcript-disclosure
+          aria-label={`${primaryLabel}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
+          aria-expanded={activeView === 'all'}
+          aria-controls={activeView === 'all' ? entriesId : undefined}
+          onClick={() => toggle('all')}
+        >
+          <span className="conversation-work-trigger-label">{primaryLabel}</span>
+          <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />
+        </button>
+        {outcomeStates.map(state => {
+          const count = outcomes[state].length
+          if (!count) return null
+          const Icon = state === 'failed' ? CircleAlert : state === 'unknown' ? CircleHelp : CircleMinus
+          const expanded = activeView === state
+          const description = `${expanded ? '收起' : '查看'} ${count} 项${STATE_LABELS[state]}的操作`
+          return <Tooltip key={state} label={description}>
+            <button
+              type="button"
+              className="conversation-work-outcome"
+              data-state={state}
+              data-transcript-disclosure
+              aria-label={description}
+              aria-expanded={expanded}
+              aria-controls={expanded ? entriesId : undefined}
+              onClick={() => toggle(state)}
+            >
+              <Icon size={13} aria-hidden="true" />
+              {count}
+            </button>
+          </Tooltip>
+        })}
       </div>
+      <DisclosureGrid className="conversation-turn-details" open={Boolean(activeView)} animated={!query && (selected ?? row.entries).length <= 40}>
+        <div id={entriesId} className="conversation-work-trace">
+          {selected ? <WorkTaskList key={displayed} entries={selected} revealOutput={selected.length === 1} />
+            : <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} />}
+        </div>
+      </DisclosureGrid>
     </div>
   )
 }

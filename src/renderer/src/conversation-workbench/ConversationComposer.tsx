@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
-import { ArrowUp, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
 import { Button, Dropdown, DropdownHeader, DropdownItem } from '../my/ui'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
@@ -72,6 +72,7 @@ export interface ConversationComposerProps {
   readonly taskSection?: ComposerTaskSection
   readonly draftReferences?: ReactNode
   readonly artifactBanner?: ReactNode
+  readonly queueTray?: ReactNode
   readonly dockedNotice?: ComposerDockedNotice | null
   readonly collapsed?: boolean
   readonly quietDisabled?: boolean
@@ -104,7 +105,6 @@ export interface ConversationComposerProps {
 }
 
 const STOP_PENDING_MAX_MS = 10_000
-// 停止按钮切回继续图标后保留 500ms 防误触窗口，避免连点停止误触发继续。
 const STOP_LANDED_CLICK_GUARD_MS = 500
 
 type StopPhase = 'pending' | 'timedOut' | 'landed' | null
@@ -173,7 +173,7 @@ export function ConversationComposer({
   interactive, root, send, catalog, model, onModelChange, onCurrentModelSelected, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
   canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
-  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner,
+  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
@@ -337,28 +337,32 @@ export function ConversationComposer({
     interactive,
   })
   const stopPending = stopPhase === 'pending'
-  const showForceStop = Boolean(onForceStop && (canInterrupt || stopPhase === 'timedOut') && (stopPhase === 'timedOut' || stopUnconfirmed))
-  const showPrimaryStop = (canInterrupt || stopPhase === 'pending' || stopPhase === 'timedOut') && !send.hasSendableContent && !showForceStop
-  const showSecondaryStop = (canInterrupt || stopPhase === 'pending' || stopPhase === 'timedOut') && send.hasSendableContent && !showForceStop
-  const showResume = !showPrimaryStop && !showForceStop && !running && canResume && Boolean(onResume) && !send.hasSendableContent
+  const stopped = stopPhase === 'landed'
+  const showStop = canInterrupt || stopPhase !== null
+  const showForceStop = Boolean(onForceStop && canInterrupt && !stopPending && (stopPhase === 'timedOut' || stopUnconfirmed))
+  const showResume = !showStop && !running && canResume && Boolean(onResume) && !send.hasSendableContent
+  const showSend = !showResume && (!showStop || send.hasSendableContent)
+  const lastSubmit = useRef<{ key: string; time: number }>()
   const allowResume = Boolean(showResume && interactive && !disabledReason && !wrongLockedInstance && !attachmentPending && !findingReference && !resuming &&
     (state.phase === 'idle' || (state.phase === 'rejected' && state.restored)))
   const sendLabel = fanoutActive
     ? (multiModel?.sending ? '正在并行发送…' : `并行发给 ${multiModel?.selectedModels.length ?? 2} 个模型`)
     : running ? '发送并加入队列' : '发送'
-  const stopLabel = stopPending ? '正在停止…' : '停止当前回合'
+  const stopLabel = stopped ? '已停止' : stopPending ? '正在停止…' : '停止当前回合'
   const primaryResumeLabel = resuming ? '正在继续…' : resumeLabel
   const triggerStop = (): void => {
-    if (!interactive || stopPending) return
+    if (!interactive || !canInterrupt || stopPending || stopped) return
+    if (lastSubmit.current?.key === send.draftKey && performance.now() - lastSubmit.current.time < STOP_LANDED_CLICK_GUARD_MS) return
     markStopPending()
     onStop()
   }
   const triggerResume = (): void => {
-    if (stopPhase === 'landed' || !allowResume) return
+    if (!allowResume) return
+    lastSubmit.current = { key: send.draftKey, time: performance.now() }
     onResume?.()
   }
   const submit = (alternate = false): void => {
-    if (stopPhase === 'landed') return
+    if (stopped || stopPending) return
     if (fanoutActive && multiModel) {
       if (!allowSend) return
       setSubmitPromptNotice(null)
@@ -375,6 +379,7 @@ export function ConversationComposer({
       return
     }
     setSubmitPromptNotice(null)
+    if (!running) lastSubmit.current = { key: send.draftKey, time: performance.now() }
     void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
   }
   const activeSubmitNotice = submitPromptNotice && submitPromptNotice.key === send.draftKey
@@ -571,6 +576,7 @@ export function ConversationComposer({
     <VoiceInputSetupModal setup={speech.setup} />
     <ComposerSurface.Host
       dockedTray={<ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />}
+      queue={queueTray}
       quietDisabled={quietDisabled}
       onSubmit={event => { event.preventDefault(); submit() }}
       onDragOver={event => {
@@ -624,7 +630,7 @@ export function ConversationComposer({
       </p>}
       <ComposerPromptEditorTiptap editorRef={promptRef} anchorRef={menuAnchorRef} draftKey={send.draftKey}
         value={send.draft} skills={skills} allowSideChat={interactive && send.sideChatAvailable} disabled={!interactive}
-        placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : '说说你的想法…')}
+        placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : running ? '补充要求…' : '说说你的想法…')}
         placeholderSuffix={!placeholder && visibleSuggestion ? (
           <button
             type="button"
@@ -754,7 +760,7 @@ export function ConversationComposer({
           if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey) return
           if (!interactive || (event.altKey && (!running || !canSteerDraft))) return
           event.preventDefault()
-          submit(event.altKey)
+          if (!event.repeat) submit(event.altKey)
         }} />
       <ConversationComposerMenu
         open={menuOpen}
@@ -882,50 +888,50 @@ export function ConversationComposer({
             promptRef.current?.focus()
           }}
         />
-        <div className="spacer" />
-        <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
-          onChange={onModelChange} onCurrentModelSelected={onCurrentModelSelected} onOpenModelSettings={onOpenModelSettings}
-          disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
-        {contextControl}
-        {speech.available && <button type="button" className="my-icon-control shrink-0"
-          title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}
-          aria-label={recording ? '停止录音' : '语音输入'}
-          aria-pressed={recording} disabled={!interactive || speechBusy}
-          onClick={() => { if (recording) void speech.stop(); else void speech.start() }}>
-          {speechBusy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} aria-hidden="true" />
-            : recording ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
-        </button>}
-        {(speechBusy || recording) && <button type="button" className="my-icon-control shrink-0" aria-label="取消语音输入"
-          disabled={!interactive} onClick={() => void speech.cancel()}><X size={14} aria-hidden="true" /></button>}
-        {running && canSteerDraft && <button type="button" className="my-composer-control shrink-0 px-1.5 py-1 text-my-xs"
-          title="插话（Alt+Enter）" disabled={!allowSend} onClick={() => submit(true)}>插话</button>}
-        {showForceStop && <Button type="button" size="sm" variant="outline" className="shrink-0"
-          title="引擎未响应停止请求，点击强制终止当前回合"
-          disabled={!interactive || forceStopping} onClick={() => onForceStop?.()}>
-          {forceStopping ? '正在强停…' : '强制停止'}
-        </Button>}
-        {showSecondaryStop && <button type="button" className="my-icon-control conversation-composer-secondary-stop shrink-0"
-          title={stopLabel} aria-label={stopLabel} disabled={!interactive || stopPending} onClick={triggerStop}>
-          <Square size={12} aria-hidden="true" />
-        </button>}
-        {showPrimaryStop ? (
-          <button type="button" className="my-icon-control conversation-composer-primary-stop shrink-0"
-            title={stopLabel} aria-label={stopLabel} disabled={!interactive || stopPending} onClick={triggerStop}>
-            <Square size={12} aria-hidden="true" />
-          </button>
-        ) : showResume ? (
-          <button type="button" className="my-icon-control conversation-composer-primary-resume shrink-0"
-            title={primaryResumeLabel} aria-label={primaryResumeLabel} aria-busy={resuming || undefined}
-            disabled={!allowResume} onClick={triggerResume}>
-            {resuming
-              ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={14} aria-hidden="true" />
-              : <Play size={13} aria-hidden="true" />}
-          </button>
-        ) : showForceStop ? null : (
-          <button type="submit" className="my-icon-control shrink-0" title={sendLabel} aria-label={sendLabel} disabled={!canAttemptSend}>
+        <div className="conversation-composer-send-controls">
+          <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
+            onChange={onModelChange} onCurrentModelSelected={onCurrentModelSelected} onOpenModelSettings={onOpenModelSettings}
+            disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
+          {contextControl}
+          {speech.available && <button type="button" className="my-icon-control shrink-0"
+            title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}
+            aria-label={recording ? '停止录音' : '语音输入'}
+            aria-pressed={recording} disabled={!interactive || speechBusy}
+            onClick={() => { if (recording) void speech.stop(); else void speech.start() }}>
+            {speechBusy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} aria-hidden="true" />
+              : recording ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
+          </button>}
+          {(speechBusy || recording) && <button type="button" className="my-icon-control shrink-0" aria-label="取消语音输入"
+            disabled={!interactive} onClick={() => void speech.cancel()}><X size={14} aria-hidden="true" /></button>}
+          {running && canSteerDraft && send.hasSendableContent && <button type="button" className="my-composer-control shrink-0 px-1.5 py-1 text-my-xs"
+            title="插话（Alt+Enter）" disabled={!allowSend || stopPending} onClick={() => submit(true)}>插话</button>}
+          {showSend && <button type="submit" className="my-icon-control shrink-0" title={sendLabel} aria-label={sendLabel}
+            disabled={!canAttemptSend || stopPending || stopped}>
             <ArrowUp size={16} aria-hidden="true" />
-          </button>
-        )}
+          </button>}
+          {showForceStop && <Button type="button" size="sm" variant="outline" className="shrink-0"
+            title="引擎未响应停止请求，点击强制终止当前回合"
+            disabled={!interactive || forceStopping} onClick={() => onForceStop?.()}>
+            {forceStopping ? '正在强停…' : '强制停止'}
+          </Button>}
+          {showStop && !showForceStop && (
+            <button type="button" className="my-icon-control conversation-composer-primary-stop shrink-0"
+              title={stopLabel} aria-label={stopLabel} disabled={!interactive || stopPending || stopped} onClick={triggerStop}
+              aria-busy={stopPending || undefined}>
+              {stopPending ? <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                : stopped ? <Check size={15} aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
+            </button>
+          )}
+          {showResume && (
+            <button type="button" className="my-icon-control conversation-composer-primary-resume shrink-0"
+              title={primaryResumeLabel} aria-label={primaryResumeLabel} aria-busy={resuming || undefined}
+              disabled={!allowResume} onClick={triggerResume}>
+              {resuming
+                ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={14} aria-hidden="true" />
+                : <Play size={13} aria-hidden="true" />}
+            </button>
+          )}
+        </div>
       </div>
     </ComposerSurface.Host>
     <span className="sr-only" role="status">{state.phase === 'submitting' ? '正在提交消息' : findingReference ? '正在读取所选会话' :

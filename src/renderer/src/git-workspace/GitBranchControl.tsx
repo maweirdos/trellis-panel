@@ -332,7 +332,8 @@ function GitBranchSession(): JSX.Element {
   </>
 }
 
-export function GitBranchControl(): JSX.Element {
+export function GitBranchControl({ root }: { root?: string | null }): JSX.Element | null {
   const state = useGitWorkspace()
-  return <GitBranchSession key={state.generation} />
+  const scoped = !root || projectRootKey(state.root) === projectRootKey(root)
+  return scoped ? <GitBranchSession key={state.generation} /> : null
 }

@@ -1,6 +1,5 @@
-import { useMemo, useState, type JSX } from 'react'
-import { clsx } from 'clsx'
-import { ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
+import { useLayoutEffect, useMemo, useState, type JSX } from 'react'
+import { ArchiveRestore, ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
 import type { CruxAgentAvatarId } from '../../../shared/crux'
 import {
   displayConversationThreadTitle,
@@ -12,7 +11,7 @@ import {
   type ConversationThreadAgentBinding,
 } from '../../../shared/conversation/agent-binding'
 import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
-import { ConversationListRow } from '../acp/ConversationListRow'
+import { ArchiveArrowDown, ConversationListPreview, ConversationListRow, useConversationListPreview } from '../acp/ConversationListRow'
 import { AgentAvatar } from '../crux/AgentAvatar'
 import { projectRootKey } from '../my/navigation'
 import { Dropdown, DropdownItem, Tooltip } from '../my/ui'
@@ -41,6 +40,8 @@ interface ResolvedThreadEntry {
   readonly item: ConversationAggregatedThread
   readonly binding: ConversationThreadAgentBinding | null
   readonly displayTitle: string
+  readonly listTitle: string
+  readonly originLabel?: string
   readonly updatedAtMs: number
 }
 
@@ -116,44 +117,48 @@ export function ConversationSidebarList({
 }: ConversationSidebarListProps): JSX.Element {
   const [expandedLimits, setExpandedLimits] = useState<Record<string, boolean>>({})
   const currentRootNormalized = projectRootKey(currentRoot) ?? currentRoot
+  const preview = useConversationListPreview(JSON.stringify([currentRootNormalized, activeThreadId, scopeFilter, statusFilter, groupMode]), true)
+  const [retained, setRetained] = useState<string>()
+  const retainKey = activeThreadId && statusFilter !== 'all'
+    ? JSON.stringify([currentRootNormalized, currentSource, activeThreadId, scopeFilter, statusFilter]) : undefined
 
   const scopedItems = useMemo(() => {
-    let filtered = items
-    if (scopeFilter === 'current') {
-      filtered = filtered.filter(
-        (item) => item.source === currentSource && (projectRootKey(item.cwd) ?? item.cwd) === currentRootNormalized,
-      )
-    }
-    if (statusFilter === 'unread') {
-      filtered = filtered.filter((item) => isThreadUnread(item.thread))
-    } else if (statusFilter === 'running') {
-      filtered = filtered.filter(
-        (item) => item.thread.id === activeRunThreadId || Boolean(runningThreadIds?.has(item.thread.id)),
-      )
-    } else if (statusFilter === 'awaiting_approval') {
-      filtered = filtered.filter((item) => (pendingApprovalCounts?.get(item.thread.id) ?? 0) > 0)
-    }
-    return filtered
-  }, [activeRunThreadId, currentRootNormalized, currentSource, items, pendingApprovalCounts, runningThreadIds, scopeFilter, statusFilter])
+    return items.filter(item => {
+      const sameRoot = item.source === currentSource && (projectRootKey(item.cwd) ?? item.cwd) === currentRootNormalized
+      if (scopeFilter === 'current' && !sameRoot) return false
+      if (retainKey && retained === retainKey && sameRoot && item.thread.id === activeThreadId) return true
+      if (statusFilter === 'unread') return isThreadUnread(item.thread)
+      if (statusFilter === 'running') return item.thread.id === activeRunThreadId || runningThreadIds?.has(item.thread.id)
+      if (statusFilter === 'awaiting_approval') return (pendingApprovalCounts?.get(item.thread.id) ?? 0) > 0
+      return true
+    })
+  }, [activeRunThreadId, activeThreadId, currentRootNormalized, currentSource, items, pendingApprovalCounts, runningThreadIds, scopeFilter, statusFilter, retainKey, retained])
+  useLayoutEffect(() => {
+    setRetained(retainKey && scopedItems.some(item => item.thread.id === activeThreadId) ? retainKey : undefined)
+  }, [activeThreadId, retainKey, scopedItems])
 
   const hasMultipleWorkdirs = useMemo(() => {
     const keys = new Set(scopedItems.map((item) => `${item.source}:${projectRootKey(item.cwd) ?? item.cwd}`))
     return keys.size > 1
   }, [scopedItems])
 
-  const resolvedEntries = useMemo<readonly ResolvedThreadEntry[]>(
-    () =>
-      scopedItems.map((item) => {
-        const binding = resolveConversationThreadAgent(item.thread, knownAgents)
-        return {
-          item,
-          binding,
-          displayTitle: displayConversationThreadTitle(item.thread, binding),
-          updatedAtMs: threadTimestampMs(item.thread.updatedAt),
-        }
-      }),
-    [knownAgents, scopedItems],
-  )
+  const resolvedEntries = useMemo<readonly ResolvedThreadEntry[]>(() => {
+    const titleCounts = new Map<string, number>()
+    const entries = scopedItems.map(item => {
+      const binding = resolveConversationThreadAgent(item.thread, knownAgents)
+      const displayTitle = displayConversationThreadTitle(item.thread, binding)
+      const origin = resolveConversationThreadOrigin(item.thread)
+      const originLabel = origin && origin.kind !== 'direct' ? origin.id : undefined
+      const listTitle = originLabel && origin?.title && displayTitle === `${originLabel} · ${origin.title}`
+        ? origin.title : displayTitle
+      titleCounts.set(listTitle, (titleCounts.get(listTitle) ?? 0) + 1)
+      return { item, binding, displayTitle, listTitle, originLabel, updatedAtMs: threadTimestampMs(item.thread.updatedAt) }
+    })
+    for (const entry of entries) {
+      if (titleCounts.get(entry.listTitle) !== 1) entry.listTitle = entry.displayTitle
+    }
+    return entries
+  }, [knownAgents, scopedItems])
 
   const pinnedEntries = useMemo(() => resolvedEntries.filter((entry) => Boolean(entry.item.thread.pinnedAt)), [resolvedEntries])
   const regularEntries = useMemo(() => resolvedEntries.filter((entry) => !entry.item.thread.pinnedAt), [resolvedEntries])
@@ -200,12 +205,8 @@ export function ConversationSidebarList({
   }, [regularEntries, useAgentGroups])
 
   const renderEntryRow = (entry: ResolvedThreadEntry, options?: { showAgentAvatar?: boolean }): JSX.Element => {
-    const { item, binding, displayTitle, updatedAtMs } = entry
+    const { item, binding, displayTitle, listTitle, originLabel, updatedAtMs } = entry
     const showDirBadge = hasMultipleWorkdirs && item.source === 'code'
-    const origin = resolveConversationThreadOrigin(item.thread)
-    const originLabel = origin && (origin.kind === 'space-task' || origin.kind === 'external-work')
-      ? origin.id
-      : undefined
     const titleHasOrigin = Boolean(originLabel && displayTitle.toUpperCase().includes(originLabel.toUpperCase()))
     const rowBadge = [titleHasOrigin ? undefined : originLabel, showDirBadge ? item.projectName : undefined]
       .filter(Boolean)
@@ -221,7 +222,7 @@ export function ConversationSidebarList({
       <ConversationListRow
         key={item.thread.id}
         id={item.thread.id}
-        title={displayTitle}
+        title={listTitle}
         selected={item.thread.id === activeThreadId}
         pinned={Boolean(item.thread.pinnedAt)}
         archived={Boolean(item.thread.archivedAt)}
@@ -233,10 +234,20 @@ export function ConversationSidebarList({
         pendingApprovalCount={pendingCount}
         leading={leading}
         badge={rowBadge}
+        previewId={preview.preview?.id === item.thread.id ? preview.id : undefined}
+        onPreview={element => {
+          const label = element.querySelector('.acp-recent-title')
+          if (listTitle === displayTitle && !rowBadge && !userTags.length && !pendingCount && label && label.scrollWidth <= label.clientWidth) return
+          preview.schedule({
+            id: item.thread.id, title: displayTitle, time: updatedAtMs,
+            summary: [rowBadge, ...userTags, pendingCount ? `${pendingCount} 项待审批` : undefined].filter(Boolean).join(' · '),
+            metadata: binding?.name ?? 'CruxBot',
+          }, element)
+        }}
+        onDismissPreview={preview.dismiss}
         onSelect={() => onSelectItem(item)}
         onTogglePin={writable ? () => onTogglePin(item) : undefined}
         onToggleArchive={writable ? () => onToggleArchive(item) : undefined}
-        onQuickDelete={writable ? () => onDelete(item) : undefined}
         deleting={deletingThreadId === item.thread.id}
         actions={
           writable && (
@@ -255,6 +266,24 @@ export function ConversationSidebarList({
             >
               {(close) => (
                 <>
+                  <DropdownItem
+                    icon={item.thread.archivedAt ? <ArchiveRestore size={14} aria-hidden="true" /> : <ArchiveArrowDown size={14} strokeWidth={1.5} />}
+                    onClick={() => {
+                      close()
+                      onToggleArchive(item)
+                    }}
+                  >
+                    {item.thread.archivedAt ? '取消归档' : '归档'}
+                  </DropdownItem>
+                  <DropdownItem
+                    icon={item.thread.pinnedAt ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+                    onClick={() => {
+                      close()
+                      onTogglePin(item)
+                    }}
+                  >
+                    {item.thread.pinnedAt ? '取消置顶' : '置顶'}
+                  </DropdownItem>
                   <DropdownItem
                     icon={<Pencil size={14} aria-hidden="true" />}
                     onClick={() => {
@@ -343,6 +372,7 @@ export function ConversationSidebarList({
 
   return (
     <div className="conversation-sidebar-groups">
+      <ConversationListPreview id={preview.id} preview={preview.preview} />
       {scopeBanner}
       {pinnedEntries.length > 0 && (
         <section className="conversation-sidebar-section" aria-label="置顶对话">
@@ -361,7 +391,8 @@ export function ConversationSidebarList({
         agentGroups.map((group) => {
           const isCollapsed = Boolean(collapsedGroups[group.key])
           const isExpandedAll = Boolean(expandedLimits[group.key])
-          const visibleEntries = isExpandedAll ? group.entries : group.entries.slice(0, DEFAULT_GROUP_VISIBLE_LIMIT)
+          const limit = Math.max(DEFAULT_GROUP_VISIBLE_LIMIT, group.entries.findIndex(entry => entry.item.thread.id === activeThreadId) + 1)
+          const visibleEntries = isExpandedAll ? group.entries : group.entries.slice(0, limit)
           const hiddenCount = Math.max(0, group.entries.length - visibleEntries.length)
           const groupPendingCount = group.entries.reduce(
             (total, entry) => total + (pendingApprovalCounts?.get(entry.item.thread.id) ?? 0),
@@ -397,7 +428,7 @@ export function ConversationSidebarList({
                       <span>{groupPendingCount}</span>
                     </span>
                   )}
-                  <span className="conversation-group-count">{group.entries.length}</span>
+                  <span className="conversation-group-count" aria-label={`${group.entries.length} 条对话`}>{group.entries.length}</span>
                   <span className="conversation-agent-group-chevron" aria-hidden="true">
                     {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                   </span>
@@ -430,7 +461,7 @@ export function ConversationSidebarList({
                       展开更多 ({hiddenCount})
                     </button>
                   )}
-                  {isExpandedAll && group.entries.length > DEFAULT_GROUP_VISIBLE_LIMIT && (
+                  {isExpandedAll && group.entries.length > limit && (
                     <button
                       type="button"
                       className="conversation-group-more"

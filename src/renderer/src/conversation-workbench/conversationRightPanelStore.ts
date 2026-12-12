@@ -122,8 +122,8 @@ function read(ownerKey: string | null): ConversationRightPanelState {
       const parsed: { surfaces?: unknown; activeSurfaceId?: unknown; isOpen?: unknown } = JSON.parse(saved)
       const entries = Array.isArray(parsed?.surfaces) ? parsed.surfaces.slice(0, MAX_SURFACES).map(decodeSurface) : []
       const surfaces = Array.from(new Map(entries.flatMap(surface => surface ? [[surface.id, surface] as const] : [])).values())
-      const activeSurface = surfaces.find(surface => surface.id === parsed.activeSurfaceId) ?? surfaces[0]
-      result = { surfaces, activeSurfaceId: activeSurface?.id ?? null, isOpen: Boolean(activeSurface && parsed.isOpen === true) }
+      const activeSurface = surfaces.find(surface => surface.id === parsed.activeSurfaceId)
+      result = { surfaces, activeSurfaceId: activeSurface?.id ?? surfaces[0]?.id ?? null, isOpen: Boolean(activeSurface && parsed.isOpen === true) }
     }
   } catch {}
   panels.set(ownerKey, result)

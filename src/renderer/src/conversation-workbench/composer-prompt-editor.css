@@ -15,11 +15,11 @@
 
 .conversation-composer .composer-tiptap,
 .conversation-composer-placeholder {
-  padding: 0.875rem 1rem 0.5rem;
+  padding: var(--my-space-14) var(--my-space-18) var(--my-space-8);
 }
 
 .conversation-composer .composer-tiptap {
-  min-height: calc(2lh + 1.375rem);
+  min-height: calc(1lh + var(--my-space-36));
   max-height: 40vh;
   overflow-y: auto;
   overscroll-behavior: contain;

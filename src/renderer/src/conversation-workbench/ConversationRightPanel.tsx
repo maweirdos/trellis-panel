@@ -399,8 +399,8 @@ export function ConversationRightPanel({
   const id = useId()
   const regionRef = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLButtonElement>())
-  const focusTabs = useRef(true)
-  const previousActive = useRef<string>()
+  const focusTabs = useRef(!panel.active)
+  const previousActive = useRef(panel.active?.id)
   const movingTab = useRef<string>()
   const body = useRef<HTMLDivElement>(null)
   const positions = useRef(new Map<string, number>())
@@ -412,7 +412,7 @@ export function ConversationRightPanel({
 
   const { state, active } = panel
   const isOpen = Boolean(active)
-  const presence = usePresence(isOpen, 210)
+  const presence = usePresence(isOpen)
   const lastSnapshotRef = useRef<{ active: ConversationRightPanelSurface; surfaces: readonly ConversationRightPanelSurface[] } | null>(null)
   if (active) lastSnapshotRef.current = { active, surfaces: state.surfaces }
   const renderedActive = active ?? lastSnapshotRef.current?.active

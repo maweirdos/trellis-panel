@@ -25,9 +25,10 @@ import {
 } from 'lucide-react'
 import { Dropdown, DropdownDivider, DropdownItem } from '../my/ui'
 import type { OpenArtifactViewportInsets } from '../open-artifact/frame-types'
-import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow, formatDuration } from './TimelineMessageRows'
-import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, classifyWorkEntry, workEntryIcon } from './WorkLog'
-import type { ConversationTimelineRow, ConversationTimelineWorkEntry } from './useConversationThread'
+import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow } from './TimelineMessageRows'
+import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, type WorkLogView } from './WorkLog'
+import { ConversationPlanProgress } from './ConversationPlanProgress'
+import type { ConversationTimelineRow } from './useConversationThread'
 
 export type FloatingDockMode = 'compact' | 'expanded' | 'minimized'
 
@@ -60,38 +61,17 @@ export interface ConversationFullscreenFloatingDockProps {
 }
 
 function DrawerRow({ row }: { readonly row: ConversationTimelineRow }): JSX.Element | null {
-  const [open, setOpen] = useState(false)
+  const [view, setView] = useState<WorkLogView>()
   if (row.kind === 'message') {
     return row.message.role === 'user'
       ? <UserMessageRow row={row} />
       : <AssistantTimelineRow row={row} />
   }
   if (row.kind === 'work-group') {
-    return <WorkLogGroup entries={row.entries} open={open} onOpenChange={setOpen} />
+    return <WorkLogGroup entries={row.entries} open={Boolean(view)} onOpenChange={open => setView(open ? 'all' : undefined)} />
   }
   if (row.kind === 'work-fold') {
-    const workEntries = row.entries.filter((entry): entry is ConversationTimelineWorkEntry => entry.kind === 'work')
-    return (
-      <WorkLogDisclosure
-        label={row.durationMs > 0 ? `工作了 ${formatDuration(row.durationMs)}` : ''}
-        workEntries={workEntries}
-        open={open}
-        onOpenChange={setOpen}
-      >
-        <div className="conversation-work-task-list">
-          {workEntries.map((entry) => (
-            <WorkLogRow
-              key={entry.id}
-              data-state={entry.state}
-              label={entry.text}
-              chip={entry.detail}
-              chipMono={Boolean(entry.detail && (entry.mono || classifyWorkEntry(entry) === 'command'))}
-              icon={workEntryIcon(entry)}
-            />
-          ))}
-        </div>
-      </WorkLogDisclosure>
-    )
+    return <WorkLogDisclosure row={row} view={view} onViewChange={setView} />
   }
   if (row.kind === 'reasoning') {
     return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} />
@@ -108,17 +88,8 @@ function DrawerRow({ row }: { readonly row: ConversationTimelineRow }): JSX.Elem
       />
     )
   }
-  if (row.kind === 'work') {
-    return (
-      <WorkLogRow
-        data-state={row.state}
-        label={row.text}
-        chip={row.detail}
-        chipMono={Boolean(row.detail && (row.mono || classifyWorkEntry(row) === 'command'))}
-        icon={workEntryIcon(row)}
-      />
-    )
-  }
+  if (row.kind === 'work') return <WorkTaskList entries={[row]} />
+  if (row.kind === 'plan' && row.item.type === 'todo_list') return <ConversationPlanProgress item={row.item} run={row.run} />
   return null
 }
 

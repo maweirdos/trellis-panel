@@ -586,8 +586,8 @@ export function WorkspaceNavigation({
   const globalMoreExpanded = globalMoreOpen || foldedGlobalKeys.some((key) => globalNavEntries[key].selected)
 
   return <>
-    <div className="flex h-my-header shrink-0 items-center justify-between px-3">
-      <h1 className="text-my-md font-medium text-my-primary">首页</h1>
+    <div className="flex h-my-header shrink-0 items-center justify-between px-4">
+      <h1 className="my-sidebar-heading">首页</h1>
       <div className="flex items-center gap-0.5">
         <button
           type="button"

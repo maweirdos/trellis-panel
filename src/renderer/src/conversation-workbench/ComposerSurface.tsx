@@ -20,15 +20,18 @@ function Main(props: ComponentProps<'div'>) {
 
 function Host({
   dockedTray,
+  queue,
   quietDisabled = false,
   children,
   ...props
 }: ComponentProps<'form'> & {
   readonly dockedTray?: ReactNode
+  readonly queue?: ReactNode
   readonly quietDisabled?: boolean
 }) {
   return (
     <div className="conversation-composer-dock-stack">
+      {queue}
       {dockedTray}
       <form
         {...props}

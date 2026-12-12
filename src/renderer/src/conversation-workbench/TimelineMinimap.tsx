@@ -15,8 +15,7 @@ interface TimelineMinimapProps {
   readonly currentIndex: number | null
   readonly atEnd: boolean
   readonly items: readonly TimelineMinimapItem[]
-  /** Turn start indices whose strip should read as in view (the parent measures them). */
-  readonly inViewRowIndices: ReadonlySet<number>
+  readonly inViewIndices: ReadonlySet<number>
   readonly onWheel: (event: WheelEvent) => void
   readonly onSelect: (item: TimelineMinimapItem) => void
 }
@@ -43,24 +42,41 @@ function onMouseButtonsReleased(onRelease: () => void): () => void {
  * wheel scrolls the timeline from the minimap.
  */
 export function TimelineMinimap({
-  hasPersistentGutter, hitStripWidth, currentIndex, atEnd, items, inViewRowIndices, onWheel, onSelect,
+  hasPersistentGutter, hitStripWidth, currentIndex, atEnd, items, inViewIndices, onWheel, onSelect,
 }: TimelineMinimapProps): JSX.Element | null {
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [passThrough, setPassThrough] = useState(false)
   const pressedOnStrip = useRef(false)
   const stopWatchingPress = useRef<() => void>()
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const railRef = useRef<HTMLDivElement | null>(null)
+  const [railHeight, setRailHeight] = useState(0)
+  const visible = items.length >= TIMELINE_MINIMAP_MIN_ITEMS
   useEffect(() => () => stopWatchingPress.current?.(), [])
+  useEffect(() => {
+    const rail = railRef.current
+    if (!rail) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setRailHeight(Math.round(entry.contentRect.height))
+    })
+    observer.observe(rail)
+    return () => observer.disconnect()
+  }, [visible])
   useEffect(() => {
     const node = rootRef.current
     if (!node) return
     node.addEventListener('wheel', onWheel, { passive: false })
     return () => node.removeEventListener('wheel', onWheel)
-  }, [onWheel])
+  }, [onWheel, visible])
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) return null
+  if (!visible) return null
 
+  const stripCount = Math.min(items.length, Math.max(2, Math.floor(railHeight / 6) + 1))
+  const stripIndex = (index: number): number => Math.round(index * (stripCount - 1) / (items.length - 1))
+  const visibleStrips = new Set<number>()
+  for (const index of inViewIndices) visibleStrips.add(stripIndex(index))
   const resolvedActiveIndex = activeIndex !== null && activeIndex < items.length ? activeIndex : null
+  const activeStrip = resolvedActiveIndex === null ? null : stripIndex(resolvedActiveIndex)
   const activeItem = resolvedActiveIndex === null ? null : items[resolvedActiveIndex] ?? null
   const railInteractive = hitStripWidth > 0 && !passThrough
   const navigationInteractive = resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough
@@ -90,7 +106,7 @@ export function TimelineMinimap({
     <div ref={rootRef} className="conversation-minimap" data-testid="timeline-minimap"
       data-persistent-gutter={hasPersistentGutter ? 'true' : 'false'}>
       <div className="conversation-minimap-inner">
-        <div className="conversation-minimap-rail" data-interactive={railInteractive ? 'true' : 'false'}
+        <div ref={railRef} className="conversation-minimap-rail" data-interactive={railInteractive ? 'true' : 'false'}
           style={{ height: resolveTimelineMinimapHeightStyle(items.length), width: hitStripWidth }}
           onMouseDown={() => {
             if (pressedOnStrip.current) return
@@ -129,12 +145,12 @@ export function TimelineMinimap({
               if (index !== null) setActiveIndex(index)
             }}
             onMouseDown={event => event.preventDefault()}>
-            {items.map((item, index) => {
-              const distance = resolvedActiveIndex === null ? null : Math.abs(index - resolvedActiveIndex)
-              return <span key={item.id} aria-hidden="true" className="conversation-minimap-strip"
-                data-in-view={inViewRowIndices.has(item.rowIndex) ? 'true' : 'false'}
+            {Array.from({ length: stripCount }, (_, index) => {
+              const distance = activeStrip === null ? null : Math.abs(index - activeStrip)
+              return <span key={index} aria-hidden="true" className="conversation-minimap-strip"
+                data-in-view={visibleStrips.has(index) ? 'true' : 'false'}
                 data-active={distance === null ? 'none' : distance > 2 ? 'far' : String(distance)}
-                style={{ top: `${resolveTimelineMinimapTopPercent(index, items.length)}%` }} />
+                style={{ top: `${resolveTimelineMinimapTopPercent(index, stripCount)}%` }} />
             })}
             {activeItem && <span className="conversation-minimap-preview" style={{ top: `${activeTopPercent}%` }}>
               <strong>{activeItem.userText ?? '用户消息'}</strong>

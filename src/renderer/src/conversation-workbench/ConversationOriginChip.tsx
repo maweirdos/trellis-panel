@@ -11,6 +11,7 @@ import type { TaskExecutionSession } from '../../../shared/task-execution-sessio
 import { openExternalWorkItemInMyTasks } from '../external-work/store'
 import { useApp } from '../store'
 import { useCrux } from '../crux/store'
+import { Tooltip } from '../my/ui'
 
 export function resolveThreadOriginMeta(
   thread: Pick<OrchestrationV2AppThread, 'tags'> | null | undefined,
@@ -41,23 +42,6 @@ function resolveOriginFallback(
       providerId: 'crux',
       title: session.brief.taskTitle,
       scope: session.spaceId,
-    }
-  }
-  return null
-}
-
-function formatOriginLabel(origin: ConversationThreadOrigin): { short: string; tooltip: string } | null {
-  if (origin.kind === 'external-work') {
-    const providerLabel = origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase()
-    return {
-      short: `↳ ${providerLabel} · ${origin.id}`,
-      tooltip: `打开 ${providerLabel} 工单 ${origin.id}${origin.title ? `：${origin.title}` : ''}`,
-    }
-  }
-  if (origin.kind === 'space-task') {
-    return {
-      short: `↳ 任务 · ${origin.id}`,
-      tooltip: `打开空间任务 ${origin.id}${origin.title ? `：${origin.title}` : ''}`,
     }
   }
   return null
@@ -103,32 +87,20 @@ export function openWorkOrigin(
 export function ConversationOriginChip({
   thread,
   session,
-  compact = false,
 }: {
   thread?: Pick<OrchestrationV2AppThread, 'tags'> | null
   session?: TaskExecutionSession | null
-  compact?: boolean
 }): JSX.Element | null {
   const origin = resolveOriginFallback(thread, session)
-  if (!origin) return null
-  const label = formatOriginLabel(origin)
-  if (!label) return null
-
-  return (
-    <button
-      type="button"
-      onClick={() => openWorkOrigin(origin, session)}
-      title={label.tooltip}
-      className={
-        compact
-          ? 'inline-flex max-w-[180px] shrink-0 items-center gap-1 rounded-full border border-my-line bg-my-layer-1 px-2 py-0.5 text-my-2xs font-medium text-my-secondary transition-colors hover:border-my-line-strong hover:bg-my-hover hover:text-my-primary'
-          : 'inline-flex max-w-[220px] shrink-0 items-center gap-1 rounded-full border border-my-line bg-my-layer-1 px-2.5 py-0.5 text-my-2xs font-medium text-my-secondary transition-colors hover:border-my-line-strong hover:bg-my-hover hover:text-my-primary'
-      }
-    >
-      <span className="truncate font-mono">{label.short}</span>
-      <ArrowUpRight size={11} className="shrink-0 text-my-tertiary" aria-hidden="true" />
+  if (!origin || origin.kind === 'direct') return null
+  const provider = origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase()
+  const action = origin.kind === 'external-work' ? `打开 ${provider} 工单` : '打开空间任务'
+  const label = `${action} ${origin.id}${origin.title ? ` · ${origin.title}` : ''}`
+  return <Tooltip label={label} side="bottom" wrap>
+    <button type="button" className="my-icon-control" aria-label={label} onClick={() => openWorkOrigin(origin, session)}>
+      <ArrowUpRight size={15} aria-hidden="true" />
     </button>
-  )
+  </Tooltip>
 }
 
 export function ConversationBotOwnerChip({

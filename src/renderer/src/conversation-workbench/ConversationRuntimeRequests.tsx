@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { AlertTriangle, ArrowRight, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
 import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
@@ -396,7 +396,6 @@ function UserInputRequest({
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({})
   const [customByQuestion, setCustomByQuestion] = useState<Record<string, string>>({})
   const [position, setPosition] = useState(0)
-  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1)
   const [collapsed, setCollapsed] = useState(false)
   const formId = useId()
   const [filesByQuestion, setFilesByQuestion] = useState<ReadonlyMap<string, readonly StagedConversationAttachment[]>>(new Map())
@@ -404,16 +403,6 @@ function UserInputRequest({
   const [loadingFiles, setLoadingFiles] = useState(false)
   const editingFiles = useRef(false)
   const [busyFiles, setBusyFiles] = useState(false)
-  const advanceTimerRef = useRef<number | null>(null)
-
-  const clearAdvanceTimer = useCallback((): void => {
-    if (advanceTimerRef.current !== null) {
-      window.clearTimeout(advanceTimerRef.current)
-      advanceTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => clearAdvanceTimer, [clearAdvanceTimer])
 
   const targets = useMemo(() => payload.kind === 'user-input'
     ? new Map(payload.questions.flatMap((question, index) => question.acceptsTextAttachments && !question.choices?.length
@@ -442,15 +431,11 @@ function UserInputRequest({
   const attachmentQuestion = [...filesByQuestion].find(([, items]) => items.length > 0)
   const attachmentTarget = attachmentQuestion && targets.get(attachmentQuestion[0])
 
-  useEffect(() => {
-    setHighlightedIndex(-1)
-  }, [position])
-
-  const submitWith = useCallback((nextAnswers: Record<string, string | string[]>, nextCustom: Record<string, string>): void => {
+  const submitAnswer = (): void => {
     if (disabled || loadingFiles || editingFiles.current || !question) return
-    const merged: Record<string, string | string[]> = { ...nextAnswers }
+    const merged: Record<string, string | string[]> = { ...answers }
     for (const item of questions) {
-      const custom = nextCustom[item.id]?.trim()
+      const custom = customByQuestion[item.id]?.trim()
       if (custom) merged[item.id] = custom
     }
     const currentValue = merged[question.id]
@@ -467,60 +452,13 @@ function UserInputRequest({
         }),
       })
     }
-  }, [attachmentQuestion, attachmentTarget, canAdvance, disabled, loadingFiles, onRespond, question, questions, request])
+  }
 
   const selectChoice = useCallback((value: string): void => {
     if (disabled || !question) return
-    clearAdvanceTimer()
-    const nextCustom = { ...customByQuestion, [question.id]: '' }
-    const nextAnswers = { ...answers, [question.id]: value }
-    setCustomByQuestion(nextCustom)
-    setAnswers(nextAnswers)
-    advanceTimerRef.current = window.setTimeout(() => {
-      advanceTimerRef.current = null
-      submitWith(nextAnswers, nextCustom)
-    }, 150)
-  }, [answers, clearAdvanceTimer, customByQuestion, disabled, question, submitWith])
-
-  useEffect(() => {
-    if (disabled || collapsed || !question || !question.choices?.length) return
-    const choices = question.choices
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
-      const target = event.target
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-        return
-      }
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable || target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="combobox"]'))
-      ) {
-        return
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault()
-        setHighlightedIndex((current) => (current + 1) % choices.length)
-        return
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault()
-        setHighlightedIndex((current) => (current <= 0 ? choices.length - 1 : current - 1))
-        return
-      }
-      if (event.key === 'Enter' && highlightedIndex >= 0 && highlightedIndex < choices.length) {
-        event.preventDefault()
-        selectChoice(choices[highlightedIndex].value)
-        return
-      }
-      if (!/^[1-9]$/.test(event.key)) return
-      const choice = choices[Number(event.key) - 1]
-      if (!choice) return
-      event.preventDefault()
-      selectChoice(choice.value)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [collapsed, disabled, highlightedIndex, question, selectChoice])
+    setCustomByQuestion((current) => ({ ...current, [question.id]: '' }))
+    setAnswers((current) => ({ ...current, [question.id]: value }))
+  }, [disabled, question])
 
   async function editFiles(questionId: string, attachmentId?: string): Promise<void> {
     const target = targets.get(questionId)
@@ -561,7 +499,6 @@ function UserInputRequest({
     : '问题'
 
   const editCustom = (value: string): void => {
-    clearAdvanceTimer()
     setCustomByQuestion((current) => ({ ...current, [question.id]: value }))
     if (value.trim()) {
       setAnswers((current) => ({ ...current, [question.id]: value }))
@@ -577,12 +514,10 @@ function UserInputRequest({
   }
 
   const goBack = (): void => {
-    clearAdvanceTimer()
     setPosition((value) => Math.max(0, value - 1))
   }
 
   const dismissOrCollapse = (): void => {
-    clearAdvanceTimer()
     if (isDismissible) {
       void onRespond(request, { decision: 'cancel' })
     } else {
@@ -611,7 +546,6 @@ function UserInputRequest({
   }
 
   const hasChoices = Boolean(question.choices && question.choices.length > 0)
-  const showFooterRow = hasChoices && (Boolean(question.allowCustom) || isDismissible)
 
   return (
     <div className="conversation-request-card" role="group" aria-label={question.prompt}>
@@ -668,13 +602,10 @@ function UserInputRequest({
                   type="button"
                   className="conversation-request-choice"
                   aria-pressed={activeChoice}
-                  data-highlighted={highlightedIndex === index ? 'true' : undefined}
-                  onMouseEnter={() => setHighlightedIndex(index)}
-                  onMouseLeave={() => setHighlightedIndex((current) => (current === index ? -1 : current))}
                   onClick={() => selectChoice(choice.value)}
                 >
                   <span className="conversation-request-choice-num" aria-hidden="true">
-                    {index + 1}
+                    {activeChoice ? <Check size={14} /> : index + 1}
                   </span>
                   <span className="conversation-request-choice-copy">
                     <span className="conversation-request-choice-title-row">
@@ -687,7 +618,6 @@ function UserInputRequest({
                       <span className="conversation-request-choice-desc">{choice.description}</span>
                     )}
                   </span>
-                  <ArrowRight size={15} className="conversation-request-choice-arrow" aria-hidden="true" />
                 </button>
               )
             })}
@@ -704,7 +634,7 @@ function UserInputRequest({
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault()
-                  submitWith(answers, customByQuestion)
+                  submitAnswer()
                 }
               }}
             />
@@ -719,7 +649,7 @@ function UserInputRequest({
                 size="sm"
                 variant="primary"
                 disabled={disabled || !answered || loadingFiles || busyFiles}
-                onClick={() => submitWith(answers, customByQuestion)}
+                onClick={submitAnswer}
               >
                 {canAdvance ? '下一步' : '发送'}
               </Button>
@@ -728,7 +658,7 @@ function UserInputRequest({
         )}
       </fieldset>
 
-      {showFooterRow && (
+      {hasChoices && (
         <div className="conversation-request-compose">
           {question.allowCustom ? (
             <label className="conversation-request-compose-field">
@@ -744,7 +674,7 @@ function UserInputRequest({
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing && customDraft.trim()) {
                     event.preventDefault()
-                    submitWith(answers, customByQuestion)
+                    submitAnswer()
                   }
                 }}
               />
@@ -760,24 +690,16 @@ function UserInputRequest({
                 variant="outline"
                 disabled={disabled}
                 onClick={() => {
-                  clearAdvanceTimer()
                   void onRespond(request, { decision: 'cancel' })
                 }}
               >
                 跳过
               </Button>
             )}
-            {question.allowCustom && (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                disabled={disabled || !customDraft.trim() || loadingFiles || busyFiles}
-                onClick={() => submitWith(answers, customByQuestion)}
-              >
-                {canAdvance ? '下一步' : '发送'}
-              </Button>
-            )}
+            <Button type="button" size="sm" variant="primary"
+              disabled={disabled || !answered || loadingFiles || busyFiles} onClick={submitAnswer}>
+              {canAdvance ? '下一步' : '确认提交'}
+            </Button>
           </div>
         </div>
       )}

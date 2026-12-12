@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect'
 import type { OrchestrationV2ProviderTurn } from '../../../../../shared/conversation/contracts'
 import type { ConversationAttachmentContent } from '../../../../../shared/conversation/attachments'
 import type { ConversationRuntimeQuestion } from '../../../../../shared/conversation/command-runtime'
+import { COMMAND_SUMMARY_LIMIT, readCommandFile, stripShellWrapper } from '../../../../../shared/conversation/command-summary'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
 import type { ConversationNativeSubagentEvent } from '../../../../../shared/conversation/thread-relations'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
@@ -96,31 +97,11 @@ function toolLabel(name: string, fallback: string): string {
   return /^[a-z][\w.-]{0,79}$/i.test(trimmed) ? trimmed : fallback
 }
 
-const SHELL_WRAPPER_PREFIX = /^(?:["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?(?:pwsh|powershell)(?:\.exe)?["']?(?:\s+-(?:nologo|noprofile|noninteractive|sta|mta|executionpolicy\s+\S+))*\s+-(?:c|command)\s+|["']?(?:(?:[a-z]:[\\/]+|\/)?(?:[^\r\n"']*[\\/])?)?cmd(?:\.exe)?["']?(?:\s+\/[a-z])*\s+\/c\s+|["']?(?:\/usr\/bin\/env\s+)?(?:\/[^\s"']*\/)?(?:bash|sh|zsh)["']?\s+-[a-z]*c\s+)/i
-
-function unwrapQuotedShellArg(text: string): string {
-  const trimmed = text.trim()
-  if (trimmed.length >= 2) {
-    const first = trimmed[0]
-    const last = trimmed[trimmed.length - 1]
-    if ((first === '"' || first === "'") && last === first) {
-      return trimmed.slice(1, -1).replace(/\\"/g, '"').trim()
-    }
-  }
-  if ((trimmed.startsWith('"') || trimmed.startsWith("'")) && !trimmed.slice(1).includes(trimmed[0])) {
-    return trimmed.slice(1).trim()
-  }
-  return trimmed
-}
-
 function summarizeCommand(raw: string | null | undefined): string | undefined {
-  if (!raw) return undefined
-  const oneLine = raw.replace(/\s+/g, ' ').trim()
-  if (!oneLine) return undefined
-  const matched = SHELL_WRAPPER_PREFIX.test(oneLine)
-  const stripped = matched ? unwrapQuotedShellArg(oneLine.replace(SHELL_WRAPPER_PREFIX, '')) : oneLine
-  const summary = clipText(stripped || oneLine, 120)
-  return summary || undefined
+  const command = stripShellWrapper(raw)
+  if (!command) return undefined
+  if (readCommandFile(command)) return clipText(command, COMMAND_SUMMARY_LIMIT)
+  return clipText(command.replace(/\s+/g, ' '), 120) || undefined
 }
 
 const ARTIFACT_ACTION_LABELS: Record<string, string> = {

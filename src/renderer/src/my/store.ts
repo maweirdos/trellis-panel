@@ -8,7 +8,7 @@ import { useApp, type Page } from '../store'
 import { deriveDataset, issueToTaskPatch, todayIso, LOCAL_PROJECT_ID } from './adapter'
 import { getPageNavigation, projectRootKey, type WorkItemsView, type TeamView, type ToolView, type AgentView, type NavigationDomain, type KnowledgeView, type SettingsView } from './navigation'
 import { loadProjectPreferences, saveProjectPreferences, type SavedView } from './project-preferences'
-import { DEFAULT_SIDEBAR_WIDTH, normalizeCodeFontFamily, normalizeCodeFontSize, normalizeSidebarWidth, normalizeUiFontFamily, normalizeUiFontSize, syncNativeUiFontSize, UI_DENSITY_OPTIONS, UI_PREFERENCES_KEY, type CodeFontFamily, type CodeFontSize, type UiFontFamily, type UiFontSize } from './appearance'
+import { normalizeCodeFontFamily, normalizeCodeFontSize, normalizeSidebarWidth, normalizeUiFontFamily, normalizeUiFontSize, sidebarWidthForDensity, syncNativeUiFontSize, UI_PREFERENCES_KEY, type CodeFontFamily, type CodeFontSize, type UiFontFamily, type UiFontSize } from './appearance'
 import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, Priority, ThemeMode, WorkItemLayout } from './types'
 import type { TaskConversationTarget } from '../crux/task-conversation'
 
@@ -225,14 +225,14 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   },
   setFontSize: (value) => {
     const fontSize = normalizeUiFontSize(value)
-    const sidebarWidth = UI_DENSITY_OPTIONS.find((option) => option.value === fontSize)?.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH
+    const sidebarWidth = sidebarWidthForDensity(fontSize)
     set({ fontSize, sidebarWidth })
-    savePrefs({ fontSize, sidebarWidth })
+    savePrefs({ fontSize, sidebarWidth: undefined })
     syncNativeUiFontSize(api?.bootstrap, fontSize)
   },
   syncFontSizeFromStorage: () => {
     const stored = loadPrefs()
-    set({ fontSize: normalizeUiFontSize(stored.fontSize), fontFamily: normalizeUiFontFamily(stored.fontFamily), codeFontFamily: normalizeCodeFontFamily(stored.codeFontFamily), codeFontSize: normalizeCodeFontSize(stored.codeFontSize), sidebarWidth: normalizeSidebarWidth(stored.sidebarWidth), sidebarCollapsed: stored.sidebarCollapsed === true, chatWorkdirMode: stored.chatWorkdirMode === 'directory' ? 'directory' : 'default' })
+    set({ fontSize: normalizeUiFontSize(stored.fontSize), fontFamily: normalizeUiFontFamily(stored.fontFamily), codeFontFamily: normalizeCodeFontFamily(stored.codeFontFamily), codeFontSize: normalizeCodeFontSize(stored.codeFontSize), sidebarWidth: normalizeSidebarWidth(stored.sidebarWidth, stored.fontSize), sidebarCollapsed: stored.sidebarCollapsed === true, chatWorkdirMode: stored.chatWorkdirMode === 'directory' ? 'directory' : 'default' })
   },
 
   layout: prefs.layout ?? 'list',
@@ -265,15 +265,15 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   display: { showEmptyGroups: false, showSubIssues: true },
   setLayout: (l) => {
     set({ layout: l })
-    savePrefs({ fontSize: get().fontSize, layout: l, groupBy: get().groupBy, orderBy: get().orderBy, sidebarCollapsed: get().sidebarCollapsed, sidebarWidth: get().sidebarWidth })
+    savePrefs({ layout: l })
   },
   setGroupBy: (g) => {
     set({ groupBy: g, ...(get().workItemsView === 'items' ? { itemsGroupBy: g } : {}) })
-    savePrefs({ fontSize: get().fontSize, layout: get().layout, groupBy: g, orderBy: get().orderBy, sidebarCollapsed: get().sidebarCollapsed, sidebarWidth: get().sidebarWidth })
+    savePrefs({ groupBy: g })
   },
   setOrderBy: (o) => {
     set({ orderBy: o })
-    savePrefs({ fontSize: get().fontSize, layout: get().layout, groupBy: get().groupBy, orderBy: o, sidebarCollapsed: get().sidebarCollapsed, sidebarWidth: get().sidebarWidth })
+    savePrefs({ orderBy: o })
   },
   toggleFilter: (key, value) => {
     const cur = get().filters[key] as unknown[]
@@ -305,38 +305,20 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   setHelpOpen: (v) => set((s) => ({ helpOpen: typeof v === 'function' ? (v as (prev: boolean) => boolean)(s.helpOpen) : v })),
 
   sidebarCollapsed: prefs.sidebarCollapsed === true,
-  sidebarWidth: normalizeSidebarWidth(prefs.sidebarWidth),
+  sidebarWidth: normalizeSidebarWidth(prefs.sidebarWidth, prefs.fontSize),
   setSidebarWidth: (value) => {
-    const sidebarWidth = normalizeSidebarWidth(value)
+    const sidebarWidth = normalizeSidebarWidth(value, get().fontSize)
     if (get().sidebarWidth === sidebarWidth) return
     set({ sidebarWidth })
-    savePrefs({ fontSize: get().fontSize, layout: get().layout, groupBy: get().groupBy, orderBy: get().orderBy, sidebarCollapsed: get().sidebarCollapsed, sidebarWidth })
+    savePrefs({ sidebarWidth: sidebarWidth === sidebarWidthForDensity(get().fontSize) ? undefined : sidebarWidth })
   },
   setSidebarCollapsed: (collapsed, persist = true) => {
     if (get().sidebarCollapsed === collapsed && !persist) return
     set({ sidebarCollapsed: collapsed })
-    if (persist) {
-      savePrefs({
-        fontSize: get().fontSize,
-        layout: get().layout,
-        groupBy: get().groupBy,
-        orderBy: get().orderBy,
-        sidebarCollapsed: collapsed,
-        sidebarWidth: get().sidebarWidth
-      })
-    }
+    if (persist) savePrefs({ sidebarCollapsed: collapsed })
   },
   toggleSidebar: () => {
-    const collapsed = !get().sidebarCollapsed
-    set({ sidebarCollapsed: collapsed })
-    savePrefs({
-      fontSize: get().fontSize,
-      layout: get().layout,
-      groupBy: get().groupBy,
-      orderBy: get().orderBy,
-      sidebarCollapsed: collapsed,
-      sidebarWidth: get().sidebarWidth
-    })
+    get().setSidebarCollapsed(!get().sidebarCollapsed)
   },
   favorites: projectPrefs.favorites,
   toggleFavorite: (id) => {
