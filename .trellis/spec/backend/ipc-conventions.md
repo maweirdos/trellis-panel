@@ -132,7 +132,11 @@ Windows right-click opens one transparent `mode=tray` window on the icon’s dis
 
 ### Contracts
 
+After the main renderer attaches, prewarm one hidden window. `tray:request` with `prewarm` loads modules only. It must not start subscriptions, read workspace data or open a menu. Reuse the empty window across idle periods. Release it under memory pressure once closed, and on disposal.
+
 Each opening sends `tray:request` with a new positive ID. The main renderer answers `tray:publish` with that ID and a bounded summary of up to 50 spaces, 4 activities, 3 unread threads and 30 engines. Exclude transcript bodies, commands and credentials. Skip the tray in application broadcasts. Show the window only after `tray:painted` matches the opening.
+
+Wait at most 32 ms for the current summary before sending the menu with `workspace: null`. Never reuse a previous summary. Until the matching reply arrives, allow only `chat`, `settings`, `runtimes` and `exit` through the main renderer. Main-process actions retain their normal guards.
 
 Send `engines[].status` as a code from `trayWorkspaceSchema`. `detected` means an installed engine awaits verification. `configured` means a custom runtime has a command. Neither implies `ready`. The tray renderer owns labels and indicators.
 

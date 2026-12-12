@@ -232,40 +232,38 @@ function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
   }, [requestId])
 
   return <div className="tray-slot" ref={slot} onContextMenu={event => event.preventDefault()}>
-    <div className="my-menu my-pop tray-primary" ref={primary} role="group" aria-label="crux 托盘菜单">
+    <div className="my-menu tray-primary" ref={primary} role="group" aria-label="crux 托盘菜单">
       <div className="my-scrollbar">
         <button type="button" className="tray-open" aria-label="打开 crux 主窗口" onClick={() => act({ type: 'open' })}>
           <span className="tray-brand"><BrandMark size={19} /><BrandWordmark width={44} /></span>
           <span className="tray-link">打开主窗口<ArrowUpRight size={13} aria-hidden="true" /></span>
         </button>
-        {workspace && <>
-          <div className="tray-quick">
-            <Button variant="ghost" size="sm" onClick={() => act({ type: 'chat' })}><MessageSquarePlus size={14} />新建对话</Button>
-            {workspace.spaces.length > 0
-              ? <Button key="task" variant="ghost" size="sm" {...trigger('task')}><CirclePlus size={14} />新建任务<ChevronRight className="tray-next" size={12} aria-hidden="true" /></Button>
-              : <Button key="palette" variant="ghost" size="sm" onClick={() => act({ type: 'palette' })}><Search size={14} />命令面板</Button>}
-          </div>
-          <DropdownItem {...trigger('activity')} icon={<Activity />}
-            trailing={trailing(<ActivitySummary workspace={workspace} available={available} />)}>
-            <span className="my-item-title">工作活动</span>
+        <div className="tray-quick">
+          <Button variant="ghost" size="sm" onClick={() => act({ type: 'chat' })}><MessageSquarePlus size={14} />新建对话</Button>
+          {!workspace || workspace.spaces.length > 0
+            ? <Button key="task" variant="ghost" size="sm" disabled={!workspace} {...trigger('task')}><CirclePlus size={14} />新建任务<ChevronRight className="tray-next" size={12} aria-hidden="true" /></Button>
+            : <Button key="palette" variant="ghost" size="sm" onClick={() => act({ type: 'palette' })}><Search size={14} />命令面板</Button>}
+        </div>
+        <DropdownItem {...trigger('activity')} disabled={!workspace} icon={<Activity />}
+          trailing={trailing(workspace && <ActivitySummary workspace={workspace} available={available} />)}>
+          <span className="my-item-title">工作活动</span>
+        </DropdownItem>
+        {(!workspace || workspace.collaboration) && <>
+          <DropdownItem {...trigger('inbox')} disabled={!workspace} icon={<Inbox />}
+            trailing={trailing(workspace && workspace.unread > 0 ? `${workspace.unread} 条未读` : null)}>
+            <span className="my-item-title">收件箱</span>
           </DropdownItem>
-          {workspace.collaboration && <>
-            <DropdownItem {...trigger('inbox')} icon={<Inbox />}
-              trailing={trailing(workspace.unread > 0 ? `${workspace.unread} 条未读` : null)}>
-              <span className="my-item-title">收件箱</span>
-            </DropdownItem>
-            <DropdownItem icon={<ListChecks />} onClick={() => act({ type: 'my-tasks' })}>
-              <span className="my-item-title">我的任务</span>
-            </DropdownItem>
-          </>}
-          <DropdownDivider />
-          <DropdownItem {...trigger('runtime')} icon={<SquareTerminal />}
-            trailing={trailing(`${workspace.engines.length} 个引擎`)}>机器与 Runtime</DropdownItem>
+          <DropdownItem disabled={!workspace} icon={<ListChecks />} onClick={() => act({ type: 'my-tasks' })}>
+            <span className="my-item-title">我的任务</span>
+          </DropdownItem>
         </>}
+        <DropdownDivider />
+        <DropdownItem {...trigger('runtime')} icon={<SquareTerminal />}
+          trailing={trailing(workspace && `${workspace.engines.length} 个引擎`)}>机器与 Runtime</DropdownItem>
         <DropdownItem {...trigger('service')} icon={<Server />} trailing={trailing(<ServiceStatus service={service} />)}>后台服务</DropdownItem>
         <DropdownDivider />
         <div className="tray-utility">
-          {workspace && <DropdownItem icon={<Settings />} onClick={() => act({ type: 'settings' })}>设置</DropdownItem>}
+          <DropdownItem icon={<Settings />} onClick={() => act({ type: 'settings' })}>设置</DropdownItem>
           <DropdownItem className="tray-caution" icon={<Power />} onClick={() => act({ type: 'exit' })}>退出 crux</DropdownItem>
         </div>
       </div>
@@ -280,8 +278,9 @@ function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
         <DropdownDivider />
         <div className="my-scrollbar">
           {panel === 'service' ? <ServiceActions service={service} act={act} />
-            : workspace && <WorkspaceItems panel={panel} workspace={workspace} available={available} act={act}
-              showService={() => { enterByKey.current = true; setPanel('service') }} />}
+            : workspace ? <WorkspaceItems panel={panel} workspace={workspace} available={available} act={act}
+              showService={() => { enterByKey.current = true; setPanel('service') }} />
+            : <DropdownItem className="tray-more" icon={<Monitor />} onClick={() => act({ type: 'runtimes' })}>管理机器与 Runtime</DropdownItem>}
         </div>
       </div>
     </>}

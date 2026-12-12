@@ -30,7 +30,7 @@ function display(value: string, fallback = ''): string {
   return value.trim().slice(0, 256) || fallback
 }
 
-async function loadModels() {
+async function importModels() {
   const [inbox, runtime, { getToolBrand }] = await Promise.all([
     import('../crux/inbox-model'),
     import('../acp/runtime-status'),
@@ -39,7 +39,16 @@ async function loadModels() {
   return { inbox, runtime, getToolBrand }
 }
 
-type Models = Awaited<ReturnType<typeof loadModels>>
+type Models = Awaited<ReturnType<typeof importModels>>
+let modelsPromise: Promise<Models> | undefined
+
+function loadModels(): Promise<Models> {
+  if (!modelsPromise) {
+    modelsPromise = importModels()
+    void modelsPromise.catch(() => { modelsPromise = undefined })
+  }
+  return modelsPromise
+}
 
 function readScope() {
   const { snapshot, workspaceContext, loadError } = useCrux.getState()
@@ -152,25 +161,31 @@ async function requestQuit(): Promise<void> {
 
 type Published = { models: Models; source?: string; workspace: TrayWorkspace }
 
-function navigate(action: TrayNavigation, published: Published): void {
+function navigate(action: TrayNavigation, published: Published | undefined): void {
   if (action.type === 'exit') { void requestQuit(); return }
   const app = useApp.getState()
-  const crux = useCrux.getState()
   const ui = useMy.getState()
-  const unavailable = (): void => app.pushToast({ kind: 'warn', title: '该入口已不可用，请重新打开托盘菜单' })
   switch (action.type) {
     case 'chat':
       useConversationNavigation.setState({ activeCodeTarget: null, pendingOpen: null })
       if (ui.chatWorkdirMode === 'directory' && !app.snapshot) ui.setChatWorkdirMode('default')
       app.setPage('chat', { target: { kind: 'new-chat' } })
       return
-    case 'palette':
-      if (!app.snapshot && pageRequiresProject(app.page)) app.setPage('chat')
-      ui.setPaletteOpen(true)
-      return
     case 'settings':
       ui.setSettingsView('preferences')
       app.setPage('settings')
+      return
+    case 'runtimes':
+      app.setPage('machines')
+      return
+  }
+
+  if (!published) return
+  const unavailable = (): void => app.pushToast({ kind: 'warn', title: '该入口已不可用，请重新打开托盘菜单' })
+  switch (action.type) {
+    case 'palette':
+      if (!app.snapshot && pageRequiresProject(app.page)) app.setPage('chat')
+      ui.setPaletteOpen(true)
       return
     case 'activities':
       requestOpenActivityPopover()
@@ -180,11 +195,9 @@ function navigate(action: TrayNavigation, published: Published): void {
         || !readEngines(published.models).some(engine => engine.id === action.id)) return unavailable()
       app.setPage('machines', { target: { kind: 'engine', id: action.id } })
       return
-    case 'runtimes':
-      app.setPage('machines')
-      return
   }
 
+  const crux = useCrux.getState()
   const scope = readScope()
   if (!scope || published.source !== scope.source || crux.busy) return unavailable()
   switch (action.type) {
@@ -224,20 +237,24 @@ export function useTrayWorkspace(): void {
     let published: Published | undefined
     let stop: (() => void) | undefined
     const offAction = tray.onAction(action => {
-      if (published) navigate(action, published)
+      if (stop) navigate(action, published)
     })
     const offRequest = tray.onRequest(requestId => {
+      if (requestId === 'prewarm') {
+        void loadModels()
+        return
+      }
       stop?.()
-      if (!requestId) return
+      if (!Number.isSafeInteger(requestId) || requestId <= 0) return
       let active = true
       let timer: number | undefined
       const subscriptions: Array<() => void> = []
       stop = () => {
         active = false
+        stop = undefined
         published = undefined
         window.clearTimeout(timer)
         subscriptions.forEach(release => release())
-        stop = undefined
       }
       void loadModels().then(models => {
         if (!active) return
@@ -255,11 +272,12 @@ export function useTrayWorkspace(): void {
           tray.publish(requestId, workspace)
         }
         const schedule = (): void => {
-          if (timer === undefined) timer = window.setTimeout(publish, 200)
+          if (active && published && timer === undefined) timer = window.setTimeout(publish, 200)
         }
         subscriptions.push(
           observeCollaborationWorkspace(),
           useCrux.subscribe((next, prev) => {
+            if (!published) return
             if (Boolean(next.snapshot) !== Boolean(prev.snapshot) || next.loadError !== prev.loadError ||
               next.workspaceContext !== prev.workspaceContext) publish()
             else if (next.snapshot !== prev.snapshot || next.currentSpaceId !== prev.currentSpaceId) schedule()

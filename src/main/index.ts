@@ -29,7 +29,7 @@ import type { DaemonStatus } from '../shared/daemon'
 import { FLOATING_TASK_WINDOWS } from '../shared/floating-window'
 import type { CapsuleApi, WindowDeps } from './ipc/deps'
 import { readerWindowBounds } from './services/document-window-placement'
-import { attachWindowToResourceGovernor, startGuiResourceGovernor, stopGuiResourceGovernor } from './services/resource-governor'
+import { attachWindowToResourceGovernor, registerResourceParticipant, startGuiResourceGovernor, stopGuiResourceGovernor } from './services/resource-governor'
 
 type DesktopRuntimeDeps = typeof import('./desktop-runtime-deps')
 let desktopDeps: DesktopRuntimeDeps | null = null
@@ -57,6 +57,7 @@ const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
 let prewarmTimer: ReturnType<typeof setTimeout> | null = null
 let tray: Tray | null = null
 let trayMenu: ReturnType<DesktopRuntimeDeps['createTrayMenu']> | undefined
+let detachTrayResources: (() => void) | undefined
 let daemonTray: ReturnType<DesktopRuntimeDeps['createDaemonTray']> | undefined
 let daemonTrayTimer: ReturnType<typeof setInterval> | undefined
 let daemonTrayExitPending = false
@@ -401,6 +402,10 @@ function toggleQuickTodo(): void {
 
 /* ---------------- tray / shortcuts / autostart / updater ---------------- */
 
+function prewarmTrayMenu(): void {
+  if (!guiClosing && !daemonTrayExitPending && fullRendererAttached) trayMenu?.prewarm()
+}
+
 function createTray(): void {
   if (tray) return
   const deps = requireDesktop()
@@ -440,14 +445,23 @@ function createTray(): void {
         if (tray && !tray.isDestroyed() && !guiClosing && !daemonTrayExitPending) tray.popUpContextMenu(nativeTrayMenu())
       }
     })
+    detachTrayResources = registerResourceParticipant({
+      id: 'tray-menu',
+      onTier(next, previous) {
+        trayMenu?.setMemoryPressure(next === 'pressure')
+        if (previous === 'pressure' && next !== 'pressure') setImmediate(prewarmTrayMenu)
+      }
+    })
+    tray.on('mouse-enter', prewarmTrayMenu)
+    if (fullRendererAttached) setImmediate(prewarmTrayMenu)
   }
   // Register once per tray, never once per project/menu refresh.
   tray.on('double-click', () => showMain())
   const refresh = (): void => { void daemonTray?.refresh().then(() => trayMenu?.update()) }
   tray.on('right-click', (_event, bounds) => {
     if (guiClosing || daemonTrayExitPending) return
-    refresh()
     trayMenu?.open(bounds)
+    refresh()
   })
   daemonTrayTimer = setInterval(refresh, 15_000)
   daemonTrayTimer.unref()
@@ -462,6 +476,8 @@ function flushDaemonSettings(): void {
 }
 
 function disposeDaemonTray(): void {
+  detachTrayResources?.()
+  detachTrayResources = undefined
   trayMenu?.dispose()
   trayMenu = undefined
   if (daemonTrayTimer) clearInterval(daemonTrayTimer)
@@ -943,6 +959,7 @@ if (!gotLock) {
     if (guiClosing || !guiNativeStateReady) throw new DaemonError('E_UNAVAILABLE', 'GUI admission is closed; reload cannot restart partial initialization.')
     const deps = requireDesktop()
     fullRendererAttached = true; fullRendererEverAttached = true
+    if (trayMenu) setImmediate(prewarmTrayMenu)
     if (!desktopIngressStarted) {
       desktopIngressStarted = true
       daemonHealthCoordinator.start((snapshot) => deps.broadcastToWindows(ipcEvent.daemonHealthChanged, snapshot))

@@ -19,7 +19,7 @@ const clamp = (value: number, min: number, max: number): number => Math.max(min,
 export function syncTriggers(primary: HTMLElement, panel: Panel | null): HTMLButtonElement | undefined {
   let current: HTMLButtonElement | undefined
   for (const name of panels) {
-    const button = primary.querySelector<HTMLButtonElement>(`button.tray-view-${name}`)
+    const button = primary.querySelector<HTMLButtonElement>(`button.tray-view-${name}:enabled`)
     if (!button) continue
     button.dataset.flyout = name
     button.setAttribute('aria-expanded', String(name === panel))
@@ -50,7 +50,6 @@ export function placeMenu(slot: HTMLElement, anchor: Point, entry: HTMLElement |
   slot.style.left = `${left}px`
   slot.style.top = above ? 'auto' : `${anchorY + padding}px`
   slot.style.bottom = above ? `${window.innerHeight - anchorY + padding}px` : 'auto'
-  slot.dataset.placement = above ? 'top' : 'bottom'
   slot.dataset.direction = direction
   if (!entry || !detail || !bridge) return
 
@@ -90,6 +89,7 @@ function inside(point: Point, rect: DOMRect, extra = 0): boolean {
 }
 
 function panelOf(button: HTMLButtonElement | null): Panel | undefined {
+  if (button?.disabled) return
   return panels.find(name => name === button?.dataset.flyout)
 }
 

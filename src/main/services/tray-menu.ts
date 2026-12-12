@@ -16,6 +16,7 @@ type TrayPorts = {
 }
 
 const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(value, high))
+const WORKSPACE_GRACE_MS = 32
 
 export function trayPlacement(icon: Rectangle, area: Rectangle): { bounds: Rectangle; anchor: Point } {
   const centerX = Math.round(icon.x + icon.width / 2)
@@ -30,7 +31,8 @@ export function trayPlacement(icon: Rectangle, area: Rectangle): { bounds: Recta
   }
 }
 
-function available(action: TrayNavigation, workspace: TrayWorkspace): boolean {
+function available(action: TrayNavigation, workspace: TrayWorkspace | null): boolean {
+  if (!workspace) return action.type === 'chat' || action.type === 'settings' || action.type === 'runtimes' || action.type === 'exit'
   switch (action.type) {
     case 'task': return workspace.spaces.some(space => space.id === action.id)
     case 'activity': return workspace.activity.some(item => item.id === action.id)
@@ -45,13 +47,16 @@ function available(action: TrayNavigation, workspace: TrayWorkspace): boolean {
 export function createTrayMenu(ports: TrayPorts) {
   let popup: BrowserWindow | undefined
   let loaded = false
+  let disposed = false
+  let pressure = false
   let sequence = 0
   let current: { requestId: number; anchor: Point; workspace: TrayWorkspace | null } | undefined
+  let fontSize: TrayMenuState['fontSize'] = 'standard'
+  let fontFamily: TrayMenuState['fontFamily'] = 'default'
   let deadline: ReturnType<typeof setTimeout> | undefined
-  let idle: ReturnType<typeof setTimeout> | undefined
+  let workspaceWait: ReturnType<typeof setTimeout> | undefined
 
   function destroy(): void {
-    clearTimeout(idle)
     const window = popup
     popup = undefined
     loaded = false
@@ -60,13 +65,14 @@ export function createTrayMenu(ports: TrayPorts) {
 
   function close(): void {
     clearTimeout(deadline)
+    clearTimeout(workspaceWait)
+    workspaceWait = undefined
     if (!current) return
     current = undefined
     if (popup && !popup.isDestroyed()) {
       popup.hide()
       if (loaded && !popup.webContents.isDestroyed()) popup.webContents.send(ipcEvent.trayMenuState, null)
-      idle = setTimeout(destroy, 60_000)
-      idle.unref()
+      if (pressure) destroy()
     }
     ports.main()?.webContents.send(ipcEvent.trayRequest, 0)
   }
@@ -79,13 +85,11 @@ export function createTrayMenu(ports: TrayPorts) {
   }
 
   function update(): void {
-    if (!loaded || !popup || !current?.workspace || popup.isDestroyed()) return
-    const { workspace } = current
+    if (!loaded || !popup || !current || popup.isDestroyed() || workspaceWait) return
     const state: TrayMenuState = {
       ...current,
       theme: ports.theme(),
-      fontSize: workspace.fontSize ?? 'standard',
-      fontFamily: workspace.fontFamily ?? 'default',
+      fontSize, fontFamily,
       service: ports.daemon.snapshot()
     }
     popup.webContents.send(ipcEvent.trayMenuState, state)
@@ -103,7 +107,8 @@ export function createTrayMenu(ports: TrayPorts) {
         preload: join(__dirname, '../preload/index.js'),
         additionalArguments: ['--crux-tray-menu'],
         partition: 'crux-tray',
-        contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false
+        contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false,
+        backgroundThrottling: false
       }
     })
     popup = window
@@ -121,13 +126,28 @@ export function createTrayMenu(ports: TrayPorts) {
       if (mainFrame) failed()
     })
     window.webContents.on('did-start-navigation', navigation => {
-      if (navigation.isMainFrame && !navigation.isSameDocument) loaded = false
+      if (window === popup && navigation.isMainFrame && !navigation.isSameDocument) loaded = false
     })
     window.on('unresponsive', failed)
     ports.load(window)
   }
 
+  function prewarm(): void {
+    if (disposed || pressure || current || popup) return
+    const main = ports.main()
+    if (!main) return
+    try {
+      main.webContents.send(ipcEvent.trayRequest, 'prewarm')
+      const area = screen.getPrimaryDisplay().workArea
+      const corner = { x: area.x + area.width, y: area.y + area.height, width: 0, height: 0 }
+      create(trayPlacement(corner, area).bounds)
+    } catch {
+      destroy()
+    }
+  }
+
   function open(bounds: Rectangle): void {
+    if (disposed) return
     close()
     const main = ports.main()
     if (!main) return ports.fallback()
@@ -138,13 +158,16 @@ export function createTrayMenu(ports: TrayPorts) {
       x: Math.round(icon.x + icon.width / 2), y: Math.round(icon.y + icon.height / 2)
     })
     const placement = trayPlacement(icon, display.workArea)
-    clearTimeout(idle)
     current = { requestId: ++sequence, anchor: placement.anchor, workspace: null }
     deadline = setTimeout(unavailable, 2_500)
+    workspaceWait = setTimeout(() => {
+      workspaceWait = undefined
+      update()
+    }, WORKSPACE_GRACE_MS)
     try {
+      main.webContents.send(ipcEvent.trayRequest, current.requestId)
       if (!popup || popup.isDestroyed()) create(placement.bounds)
       else popup.setBounds(placement.bounds)
-      main.webContents.send(ipcEvent.trayRequest, current.requestId)
     } catch {
       unavailable()
     }
@@ -172,7 +195,7 @@ export function createTrayMenu(ports: TrayPorts) {
         return
       default: {
         const main = ports.main()
-        if (!main || !workspace || !available(action, workspace)) return
+        if (!main || !available(action, workspace)) return
         main.webContents.send(ipcEvent.trayWorkspaceAction, action)
         close()
         if (action.type !== 'exit') ports.showMain()
@@ -181,21 +204,34 @@ export function createTrayMenu(ports: TrayPorts) {
   }
 
   return {
-    open, close, update, act,
+    open, close, update, act, prewarm,
     window: () => popup,
-    ready(): void { loaded = true; update() },
+    setMemoryPressure(active: boolean): void {
+      pressure = active
+      if (active && !current) destroy()
+    },
+    ready(): void {
+      if (!popup || popup.isDestroyed()) return
+      loaded = true
+      popup.webContents.setBackgroundThrottling(true)
+      update()
+    },
     publish(requestId: number, workspace: TrayWorkspace): void {
       if (!current || current.requestId !== requestId) return
+      clearTimeout(workspaceWait)
+      workspaceWait = undefined
+      fontSize = workspace.fontSize ?? 'standard'
+      fontFamily = workspace.fontFamily ?? 'default'
       current.workspace = workspace
       update()
     },
     painted(requestId: number): void {
-      if (!current || current.requestId !== requestId || !current.workspace || !popup || popup.isVisible()) return
+      if (!current || current.requestId !== requestId || !loaded || workspaceWait || !popup || popup.isVisible()) return
       clearTimeout(deadline)
       popup.show()
       popup.focus()
     },
-    dispose(): void { close(); destroy() }
+    dispose(): void { disposed = true; close(); destroy() }
   }
 }
 

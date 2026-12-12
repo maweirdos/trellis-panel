@@ -11,7 +11,6 @@
 }
 .tray-slot > * { pointer-events: auto; }
 .tray-slot .tray-primary { max-height: var(--tray-room); }
-.tray-slot[data-placement='top'] .tray-primary { --my-pop-offset-y: var(--my-space-2); }
 .tray-slot .tray-detail {
   position: absolute;
   width: min(var(--tray-detail-width), 100%);
@@ -43,7 +42,8 @@
 .tray-slot .my-menu-item-multiline .tray-end { align-self: flex-start; line-height: var(--my-line-ui); padding-top: var(--my-space-1); }
 .tray-slot .lucide { flex-shrink: 0; stroke-width: 1.5; }
 .tray-slot .my-menu-item:is(:focus-visible, [aria-expanded='true']) .my-item-title,
-.tray-slot .my-menu:not([data-protect]) .my-menu-item:hover .my-item-title { color: var(--my-txt-primary); }
+.tray-slot .my-menu:not([data-protect]) .my-menu-item:enabled:hover .my-item-title { color: var(--my-txt-primary); }
+.tray-slot .my-menu :disabled :is(.my-menu-icon, .tray-next, .tray-trail) { color: inherit; }
 
 .tray-open, .tray-brand, .tray-link, .tray-utility, .tray-trail, .tray-signal, .tray-status, .tray-heading, .tray-preference {
   display: flex;

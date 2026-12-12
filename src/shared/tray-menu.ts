@@ -62,7 +62,7 @@ export type TrayMenuState = {
 }
 
 export type TrayWorkspaceApi = {
-  onRequest(listener: (requestId: number) => void): () => void
+  onRequest(listener: (requestId: number | 'prewarm') => void): () => void
   publish(requestId: number, workspace: TrayWorkspace): void
   onAction(listener: (action: TrayNavigation) => void): () => void
 }
