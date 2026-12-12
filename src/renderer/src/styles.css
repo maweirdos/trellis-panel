@@ -11,7 +11,10 @@ body,
 
 html.is-capsule,
 html.is-capsule body,
-html.is-capsule #root {
+html.is-capsule #root,
+html.is-tray-menu,
+html.is-tray-menu body,
+html.is-tray-menu #root {
   background: transparent !important;
 }
 

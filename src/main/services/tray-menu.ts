@@ -1,0 +1,202 @@
+import { BrowserWindow, screen, type Point, type Rectangle } from 'electron'
+import { join } from 'node:path'
+import { ipcEvent } from '../../shared/ipc-channels'
+import type { TrayAction, TrayMenuState, TrayNavigation, TrayWorkspace } from '../../shared/tray-menu'
+import type { createDaemonTray } from './daemon-tray'
+import { APPLICATION_ICON } from './notifications'
+
+type TrayPorts = {
+  load(window: BrowserWindow): void
+  main(): BrowserWindow | null
+  showMain(): void
+  settings(): void
+  fallback(): void
+  theme(): TrayMenuState['theme']
+  daemon: ReturnType<typeof createDaemonTray>
+}
+
+const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(value, high))
+
+export function trayPlacement(icon: Rectangle, area: Rectangle): { bounds: Rectangle; anchor: Point } {
+  const centerX = Math.round(icon.x + icon.width / 2)
+  const upward = icon.y + icon.height / 2 >= area.y + area.height / 2
+  const edge = clamp(upward ? icon.y : icon.y + icon.height, area.y, area.y + area.height)
+  const width = Math.min(808, area.width)
+  const height = Math.min(480, upward ? edge - area.y : area.y + area.height - edge)
+  const left = clamp(centerX - Math.floor(width / 2), area.x, area.x + area.width - width)
+  return {
+    bounds: { x: left, y: upward ? edge - height : edge, width, height },
+    anchor: { x: clamp(centerX - left, 0, width), y: upward ? height : 0 }
+  }
+}
+
+function available(action: TrayNavigation, workspace: TrayWorkspace): boolean {
+  switch (action.type) {
+    case 'task': return workspace.spaces.some(space => space.id === action.id)
+    case 'activity': return workspace.activity.some(item => item.id === action.id)
+    case 'notification': return workspace.inbox.some(item => item.id === action.id)
+    case 'engine': return workspace.engines.some(item => item.id === action.id)
+    case 'inbox':
+    case 'my-tasks': return workspace.collaboration
+    default: return true
+  }
+}
+
+export function createTrayMenu(ports: TrayPorts) {
+  let popup: BrowserWindow | undefined
+  let loaded = false
+  let sequence = 0
+  let current: { requestId: number; anchor: Point; workspace: TrayWorkspace | null } | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  let idle: ReturnType<typeof setTimeout> | undefined
+
+  function destroy(): void {
+    clearTimeout(idle)
+    const window = popup
+    popup = undefined
+    loaded = false
+    if (window && !window.isDestroyed()) window.destroy()
+  }
+
+  function close(): void {
+    clearTimeout(deadline)
+    if (!current) return
+    current = undefined
+    if (popup && !popup.isDestroyed()) {
+      popup.hide()
+      if (loaded && !popup.webContents.isDestroyed()) popup.webContents.send(ipcEvent.trayMenuState, null)
+      idle = setTimeout(destroy, 60_000)
+      idle.unref()
+    }
+    ports.main()?.webContents.send(ipcEvent.trayRequest, 0)
+  }
+
+  function unavailable(): void {
+    const fallback = Boolean(current)
+    close()
+    destroy()
+    if (fallback) ports.fallback()
+  }
+
+  function update(): void {
+    if (!loaded || !popup || !current?.workspace || popup.isDestroyed()) return
+    const { workspace } = current
+    const state: TrayMenuState = {
+      ...current,
+      theme: ports.theme(),
+      fontSize: workspace.fontSize ?? 'standard',
+      fontFamily: workspace.fontFamily ?? 'default',
+      service: ports.daemon.snapshot()
+    }
+    popup.webContents.send(ipcEvent.trayMenuState, state)
+  }
+
+  function create(bounds: Rectangle): void {
+    const window = new BrowserWindow({
+      ...bounds,
+      icon: APPLICATION_ICON,
+      title: 'Crux',
+      frame: false, transparent: true, hasShadow: false, backgroundColor: '#00000000',
+      show: false, skipTaskbar: true, alwaysOnTop: true, resizable: false,
+      minimizable: false, maximizable: false, fullscreenable: false, movable: false,
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        additionalArguments: ['--crux-tray-menu'],
+        partition: 'crux-tray',
+        contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false
+      }
+    })
+    popup = window
+    window.setAlwaysOnTop(true, 'pop-up-menu')
+    window.on('blur', () => { if (window === popup) close() })
+    window.on('closed', () => {
+      if (window !== popup) return
+      popup = undefined
+      loaded = false
+      close()
+    })
+    const failed = (): void => { if (window === popup) unavailable() }
+    window.webContents.on('render-process-gone', failed)
+    window.webContents.on('did-fail-load', (_event, _code, _description, _url, mainFrame) => {
+      if (mainFrame) failed()
+    })
+    window.webContents.on('did-start-navigation', navigation => {
+      if (navigation.isMainFrame && !navigation.isSameDocument) loaded = false
+    })
+    window.on('unresponsive', failed)
+    ports.load(window)
+  }
+
+  function open(bounds: Rectangle): void {
+    close()
+    const main = ports.main()
+    if (!main) return ports.fallback()
+    const icon = bounds?.width > 0 && bounds.height > 0
+      ? bounds
+      : { ...screen.getCursorScreenPoint(), width: 0, height: 0 }
+    const display = screen.getDisplayNearestPoint({
+      x: Math.round(icon.x + icon.width / 2), y: Math.round(icon.y + icon.height / 2)
+    })
+    const placement = trayPlacement(icon, display.workArea)
+    clearTimeout(idle)
+    current = { requestId: ++sequence, anchor: placement.anchor, workspace: null }
+    deadline = setTimeout(unavailable, 2_500)
+    try {
+      if (!popup || popup.isDestroyed()) create(placement.bounds)
+      else popup.setBounds(placement.bounds)
+      main.webContents.send(ipcEvent.trayRequest, current.requestId)
+    } catch {
+      unavailable()
+    }
+  }
+
+  function act(requestId: number, action: TrayAction): void {
+    if (!current || current.requestId !== requestId || !popup?.isVisible()) return
+    const { workspace } = current
+    const service = ports.daemon.snapshot()
+    switch (action.type) {
+      case 'dismiss': return close()
+      case 'open': close(); return ports.showMain()
+      case 'daemon-settings': close(); return ports.settings()
+      case 'refresh':
+        if (service.busy || service.refreshing) return
+        void ports.daemon.refresh().then(update)
+        update()
+        return
+      case 'start':
+      case 'stop':
+      case 'restart':
+        if (service.busy || service.refreshing || service.uncertain || service.state !== (action.type === 'start' ? 'stopped' : 'running')) return
+        close()
+        void ports.daemon.run(action.type)
+        return
+      default: {
+        const main = ports.main()
+        if (!main || !workspace || !available(action, workspace)) return
+        main.webContents.send(ipcEvent.trayWorkspaceAction, action)
+        close()
+        if (action.type !== 'exit') ports.showMain()
+      }
+    }
+  }
+
+  return {
+    open, close, update, act,
+    window: () => popup,
+    ready(): void { loaded = true; update() },
+    publish(requestId: number, workspace: TrayWorkspace): void {
+      if (!current || current.requestId !== requestId) return
+      current.workspace = workspace
+      update()
+    },
+    painted(requestId: number): void {
+      if (!current || current.requestId !== requestId || !current.workspace || !popup || popup.isVisible()) return
+      clearTimeout(deadline)
+      popup.show()
+      popup.focus()
+    },
+    dispose(): void { close(); destroy() }
+  }
+}
+
+export type TrayMenu = ReturnType<typeof createTrayMenu>

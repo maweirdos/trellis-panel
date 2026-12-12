@@ -3,6 +3,7 @@ import { WorkspaceHostContext } from '../../../packages/workspace-ui/src/workspa
 import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react'
 import { useApp } from './store'
 import { api, hasIpc } from './api'
+import { useTrayWorkspace } from './tray/useTrayWorkspace'
 import { useMy } from './my/store'
 import { ensureBrandCjkFontLoaded, readWindowTheme, UI_PREFERENCES_KEY } from './my/appearance'
 import { installDesktopIntentPrewarmHandlers } from './desktop-prewarm'
@@ -39,6 +40,7 @@ function PageLoading(): JSX.Element {
 }
 
 function MainApp(): JSX.Element {
+  useTrayWorkspace()
   const snapshot = useApp((s) => s.snapshot)
   const page = useApp((s) => s.page)
   const viewerTabs = useApp((s) => s.viewerTabs)

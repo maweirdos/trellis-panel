@@ -24,6 +24,12 @@ import { FEISHU_IPC } from './feishu-integration'
 
 /** 主进程提供的 invoke 通道（渲染层请求 → 响应） */
 export const ipcInvoke = {
+  tray: {
+    ready: 'tray:ready',
+    painted: 'tray:painted',
+    act: 'tray:act',
+    publish: 'tray:publish'
+  },
   speech: {
     status: 'speech:status',
     models: 'speech:models',
@@ -636,6 +642,9 @@ export const ipcInvoke = {
 
 /** 主进程 → 渲染层的事件通道（广播/推送） */
 export const ipcEvent = {
+  trayRequest: 'tray:request',
+  trayWorkspaceAction: 'tray:workspace-action',
+  trayMenuState: 'tray:menu-state',
   docxPreviewInput: 'docxPreview:input',
   speechDownloadProgress: 'speech:downloadProgress',
   speechSettingsChanged: 'speech:settingsChanged',

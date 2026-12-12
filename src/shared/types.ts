@@ -980,6 +980,7 @@ export interface SyncExtensionResult {
 
 /** APIs exposed to the renderer via contextBridge. */
 export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, DocumentWindowApi, TaskConversationsApi {
+  tray?: import('./tray-menu').TrayWorkspaceApi
   speech?: import('./speech').SpeechApi
   teamContent: import('./team-content-api').TeamContentApi
   cruxResources?: import('./crux-code-resources').CruxCodeResourceApi

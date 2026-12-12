@@ -1946,6 +1946,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     openDraft()
   }, [appRoot, cruxSnapshot, selectChatAgent, source])
 
+  const newChat = useApp(state => state.page === 'chat' && state.pageTarget?.kind === 'new-chat' ? state.pageTarget : null)
+  useEffect(() => {
+    if (newChat && aggregatedMode && writable && useApp.getState().consumePageTarget(newChat)) startNewConversation()
+  }, [newChat, aggregatedMode, writable, startNewConversation])
+
   const openLocalDirectoryForNewChat = useCallback((): void => {
     if (!canOpenLocalProject) return
     void useApp.getState().pickAndOpen({ keepPage: true }).then(() => {

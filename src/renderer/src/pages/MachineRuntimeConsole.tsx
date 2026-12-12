@@ -479,6 +479,7 @@ export function MachineRuntimeConsole({
   const [checkingConnId, setCheckingConnId] = useState<string | null>(null)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const engineTarget = useApp(state => state.page === 'machines' && state.pageTarget?.kind === 'engine' ? state.pageTarget : null)
   const [searchQuery, setSearchQuery] = useState('')
   const [railSearchOpen, setRailSearchOpen] = useState(false)
   const railSearchInputRef = useRef<HTMLInputElement | null>(null)
@@ -691,9 +692,26 @@ export function MachineRuntimeConsole({
 
   const waitingForInventory = inventory.reading && !agents.length && !daemonStopped
   useLayoutEffect(() => {
+    if (active && engineTarget) {
+      if (!unifiedRuntimes.some(item => item.id === engineTarget.id)) {
+        if (waitingForInventory) return
+        if (useApp.getState().consumePageTarget(engineTarget)) pushToast({ kind: 'warn', title: '该引擎已不可用' })
+      } else if (selectedId !== engineTarget.id || searchQuery || statusFilter !== 'all') {
+        setSearchQuery('')
+        setRailSearchOpen(false)
+        setStatusFilter('all')
+        setSelectedId(engineTarget.id)
+        return
+      } else {
+        if (useApp.getState().consumePageTarget(engineTarget)) {
+          cartButtonRefs.current.get(engineTarget.id)?.scrollIntoView({ block: 'nearest' })
+        }
+        return
+      }
+    }
     if (waitingForInventory || (selectedId && unifiedRuntimes.some((item) => item.id === selectedId))) return
     setSelectedId(defaultRuntimeId)
-  }, [defaultRuntimeId, selectedId, unifiedRuntimes, waitingForInventory])
+  }, [active, engineTarget, defaultRuntimeId, selectedId, unifiedRuntimes, pushToast, searchQuery, statusFilter, waitingForInventory])
 
   const filteredRuntimes = useMemo(() => {
     const tokens = searchQuery.normalize('NFKC').trim().toLowerCase().split(/\s+/)

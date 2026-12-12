@@ -20,6 +20,7 @@ const preloadApp = (): void => {
   void loadApp().catch(() => undefined)
 }
 const App = React.lazy(loadApp)
+const TrayMenu = React.lazy(() => import('./tray/TrayMenu'))
 const DaemonQuitDialog = React.lazy(() => import('./daemon/QuitDialog').then(m => ({ default: m.DaemonQuitDialog })))
 const DaemonLifecycleDialog = React.lazy(() => import('./daemon/LifecycleDialog').then(m => ({ default: m.DaemonLifecycleDialog })))
 const mode = new URLSearchParams(window.location.search).get('mode')
@@ -32,6 +33,9 @@ if (auxiliary) {
 }
 
 function WindowRoot(): JSX.Element {
+  if (mode === 'tray') {
+    return <React.Suspense fallback={null}><TrayMenu /></React.Suspense>
+  }
   if (mode === 'daemon-lifecycle' || mode === 'daemon-quit') {
     return <React.Suspense fallback={null}>
       {mode === 'daemon-lifecycle' ? <DaemonLifecycleDialog /> : <DaemonQuitDialog />}

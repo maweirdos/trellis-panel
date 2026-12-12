@@ -1,9 +1,10 @@
 import { dialog, type BrowserWindow, type MenuItemConstructorOptions, type MessageBoxOptions, type MessageBoxReturnValue } from 'electron'
 import type { DaemonFailure, DaemonStatus } from '../../shared/daemon'
+import type { TrayService } from '../../shared/tray-menu'
 import { daemonIsAbsent, daemonManager } from './daemon-client/manager'
 
 type Action = 'start' | 'stop' | 'restart'
-type State = 'running' | 'stopping' | 'stopped' | 'unavailable'
+type State = TrayService['state']
 interface Ports {
   getMain(): BrowserWindow | null
   changed(): void
@@ -22,6 +23,7 @@ export function showDaemonTrayMessage(getMain: Ports['getMain'], options: Messag
 /** Management-only projection. Refresh never starts a daemon or changes preferences. */
 export function createDaemonTray(ports: Ports): {
   menu(): MenuItemConstructorOptions[]
+  snapshot(): TrayService
   refresh(): Promise<void>
   run(action: Action): Promise<void>
   dispose(): void
@@ -47,6 +49,7 @@ export function createDaemonTray(ports: Ports): {
       } catch { /* An unverified owner is unavailable, never implicitly stopped. */ }
       if (disposed) return
       const unchanged = state === next
+        && status?.preferences.startup === actual?.preferences.startup
         && (status?.epoch ?? null) === (actual?.epoch ?? null)
         && (status?.owner?.pid ?? null) === (actual?.owner?.pid ?? null)
       state = next; status = actual
@@ -115,15 +118,19 @@ export function createDaemonTray(ports: Ports): {
   }
 
   return {
+    snapshot: () => ({
+      state, startup: status?.preferences.startup, busy: Boolean(pending) || ports.isClosing(),
+      uncertain: Boolean(uncertain), refreshing: Boolean(reading)
+    }),
     menu: () => [
       { label: `后台服务 · ${{ running: '运行中', stopping: '正在停止', stopped: '已停止', unavailable: '状态不可用' }[state]}`, enabled: false },
-      ...(pending ? [{ label: '后台操作确认 / 处理中…', enabled: false }] : []),
+      ...(pending ? [{ label: '后台操作确认 / 处理中', enabled: false }] : []),
       ...(uncertain ? [{ label: '原操作结果待核对', enabled: false }] : []),
       { label: '启动后台服务', enabled: !disabled() && state === 'stopped', click: () => { void run('start') } },
-      { label: '停止后台服务…', enabled: !disabled() && state === 'running', click: () => { void run('stop') } },
-      { label: '重启后台服务…', enabled: !disabled() && state === 'running', click: () => { void run('restart') } },
+      { label: '停止后台服务', enabled: !disabled() && state === 'running', click: () => { void run('stop') } },
+      { label: '重启后台服务', enabled: !disabled() && state === 'running', click: () => { void run('restart') } },
       { label: '刷新后台状态', enabled: !disposed && !ports.isClosing() && !pending, click: () => { void refresh() } },
-      { label: '打开后台设置…', enabled: !disposed && !ports.isClosing(), click: ports.openSettings }
+      { label: '打开后台设置', enabled: !disposed && !ports.isClosing(), click: ports.openSettings }
     ],
     refresh, run,
     dispose() { disposed = true }

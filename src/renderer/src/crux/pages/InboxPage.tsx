@@ -37,6 +37,7 @@ import {
   type CruxTaskStatus
 } from '@shared/crux'
 import { supportsCorrectionLessons } from '@shared/team-governance'
+import { taskSourceKey } from './task-detail/use-task-source'
 import { api } from '../../api'
 import { StateGroupIcon } from '../../my/icons'
 import {
@@ -1635,6 +1636,7 @@ function buildOverlayBanner({
 }
 
 export function InboxPage(): JSX.Element | null {
+  const notification = useApp(state => state.page === 'crux' && state.pageTarget?.kind === 'notification' ? state.pageTarget : null)
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
   const setCurrentSpace = useCrux((s) => s.setCurrentSpace)
@@ -1840,6 +1842,23 @@ export function InboxPage(): JSX.Element | null {
     },
     [onlyUnread, overlay, run, taskMap]
   )
+
+  useLayoutEffect(() => {
+    if (!notification || !snapshot || !buckets || !useApp.getState().consumePageTarget(notification)) return
+    const source = taskSourceKey(snapshot, workspaceContext) + ':' + workspaceContext.authorizationRevision
+    const thread = [...buckets.important, ...buckets.other].find(candidate =>
+      candidate.spaceId === notification.spaceId && candidate.allIds.includes(notification.id))
+    if (source !== notification.source || workspaceContext.state === 'access-revoked' ||
+        !visibleSpaces.some(space => space.id === notification.spaceId) || !thread || hiddenKeys.has(thread.key)) {
+      useApp.getState().pushToast({ kind: 'warn', title: '这条通知已不可用' })
+      return
+    }
+    setKeyword('')
+    setIntent('all')
+    setOnlyUnread(false)
+    selectTab(thread.bucket)
+    openThread(thread, thread.items.find(item => item.id === notification.id))
+  }, [notification, snapshot, buckets, workspaceContext, visibleSpaces, hiddenKeys, selectTab, openThread])
 
   const closeOverlay = useCallback((): void => {
     setOverlay(null)

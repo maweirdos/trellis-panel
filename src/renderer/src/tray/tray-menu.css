@@ -1,0 +1,175 @@
+.tray-slot {
+  -webkit-app-region: no-drag;
+  --tray-detail-width: calc(240px + 16 * var(--my-font-step));
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  width: min(calc(var(--tray-detail-width) + 12px), 100vw - 16px);
+  pointer-events: none;
+  user-select: none;
+  color: var(--my-txt-primary);
+}
+.tray-slot > * { pointer-events: auto; }
+.tray-slot .tray-primary { max-height: var(--tray-room); }
+.tray-slot[data-placement='top'] .tray-primary { --my-pop-offset-y: var(--my-space-2); }
+.tray-slot .tray-detail {
+  position: absolute;
+  width: min(var(--tray-detail-width), 100%);
+  animation: my-pop-in var(--my-dur-micro) var(--my-ease-out) backwards;
+}
+.tray-bridge {
+  position: absolute;
+  z-index: var(--my-z-menu);
+  background: color-mix(in srgb, var(--my-txt-primary) 0.5%, transparent);
+}
+.tray-slot .my-menu > .my-scrollbar {
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--my-scrollbar-thumb) transparent;
+}
+.tray-slot .tray-detail[data-short] { overflow-y: auto; overscroll-behavior: contain; }
+.tray-slot .tray-detail[data-short] > .my-scrollbar { display: contents; }
+.tray-slot .my-menu-item > .flex-1 { flex: 1 1 auto; }
+.tray-slot .tray-primary .my-menu-divider { margin-block: var(--my-space-5); }
+.tray-slot .my-menu .my-menu-item-multiline { padding-block: var(--my-space-6); }
+.tray-slot .my-menu .my-menu-item-multiline .my-item-description {
+  margin-top: var(--my-space-2);
+  font-size: var(--my-text-2xs);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tray-slot .my-menu-item-multiline .tray-end { align-self: flex-start; line-height: var(--my-line-ui); padding-top: var(--my-space-1); }
+.tray-slot .lucide { flex-shrink: 0; stroke-width: 1.5; }
+.tray-slot .my-menu-item:is(:focus-visible, [aria-expanded='true']) .my-item-title,
+.tray-slot .my-menu:not([data-protect]) .my-menu-item:hover .my-item-title { color: var(--my-txt-primary); }
+
+.tray-open, .tray-brand, .tray-link, .tray-utility, .tray-trail, .tray-signal, .tray-status, .tray-heading, .tray-preference {
+  display: flex;
+  align-items: center;
+}
+.tray-open, .tray-quick, .tray-utility, .tray-heading, .tray-preference { flex-shrink: 0; }
+.tray-open {
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  height: var(--my-control-height);
+  padding-inline: var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-primary);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.tray-open:is(:hover, :focus-visible) { background: var(--my-bg-layer-transparent-hover); }
+.tray-open:active { background: var(--my-bg-layer-transparent-active); }
+.tray-slot .my-menu button:focus-visible { outline-offset: calc(-1 * var(--my-focus-width)); }
+.tray-brand { gap: var(--my-space-5); margin-left: calc(-1 * var(--my-space-2)); }
+.tray-brand .my-brand-wordmark { opacity: 1; margin-top: var(--my-space-1); }
+.tray-link { gap: var(--my-space-4); font-size: var(--my-text-2xs); color: var(--my-txt-tertiary); white-space: nowrap; }
+.tray-open:is(:hover, :focus-visible) .tray-link { color: var(--my-txt-primary); }
+.tray-quick {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--my-space-2);
+  margin: var(--my-space-4) var(--my-space-4) var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 4%, transparent);
+}
+.tray-quick::after {
+  content: '';
+  position: absolute;
+  place-self: center;
+  width: 1px;
+  height: var(--my-space-12);
+  background: var(--my-border-subtle-1);
+  pointer-events: none;
+}
+.tray-quick .my-control {
+  min-width: 0;
+  padding-inline: var(--my-space-4);
+  gap: var(--my-space-6);
+  font-size: var(--my-text-xs);
+}
+.tray-quick .tray-next { margin-left: calc(-1 * var(--my-space-3)); }
+.tray-utility { justify-content: space-between; }
+.tray-slot .tray-utility .my-menu-item { width: auto; flex: 0 0 auto; gap: var(--my-space-6); }
+.tray-slot .tray-utility .my-menu-item, .tray-slot .my-menu-item.tray-more { font-size: var(--my-text-xs); }
+.tray-slot .tray-utility .my-menu-icon > svg { width: 13px; height: 13px; }
+.tray-slot .my-menu .tray-caution:is(:hover, :focus-visible):enabled,
+.tray-slot .my-menu .tray-caution:is(:hover, :focus-visible):enabled .my-menu-icon { color: var(--my-txt-danger-primary); }
+.tray-slot .my-menu .tray-caution:hover:enabled { background-color: color-mix(in oklab, var(--my-txt-danger-primary) 11%, transparent); }
+.tray-slot .my-menu .tray-caution:active:enabled { background-color: color-mix(in oklab, var(--my-txt-danger-primary) 16%, transparent); }
+
+.tray-trail, .tray-end, .tray-status, .tray-preference {
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tray-trail { gap: var(--my-space-8); flex: none; }
+.tray-end { max-width: 48%; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.tray-next { color: var(--my-txt-icon-tertiary); }
+.tray-signal { gap: var(--my-space-3); }
+.tray-signal span + span { color: var(--my-txt-tertiary); }
+.tray-signal span + span::before { content: '·'; margin-right: var(--my-space-3); }
+.tray-status { gap: var(--my-space-6); flex: none; }
+.tray-status::before {
+  content: '';
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-round);
+  background: color-mix(in oklab, currentColor 60%, transparent);
+}
+.tray-status[data-tone='positive']::before { background: var(--my-bg-success-primary); }
+.tray-status[data-tone='pending']::before { background: transparent; border: 1px solid var(--my-txt-icon-tertiary); }
+.tray-status[data-tone='warning']::before { background: var(--my-bg-warning-primary); }
+.tray-status[data-tone='error']::before { background: var(--my-txt-danger-primary); }
+.tray-slot [data-tone='approval'], .tray-slot .tray-approval .my-menu-icon { color: var(--my-txt-warning-primary); }
+.tray-slot [data-tone='failed'], .tray-slot .tray-failed .my-menu-icon { color: var(--my-txt-danger-primary); }
+.tray-heading { gap: var(--my-space-8); min-height: 28px; padding-inline: var(--my-space-8); }
+.tray-heading strong { flex: 1; font-weight: var(--my-weight-medium); font-size: var(--my-text-sm); text-align: left; white-space: nowrap; }
+.tray-preference { justify-content: space-between; gap: var(--my-space-8); margin: var(--my-space-6) var(--my-space-8); font-size: var(--my-text-xs); }
+.tray-preference span + span { color: var(--my-txt-secondary); }
+.tray-help { font-size: var(--my-text-xs); color: var(--my-txt-secondary); margin: var(--my-space-6) var(--my-space-8); }
+.tray-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--my-space-8);
+  min-height: 82px;
+  padding-inline: var(--my-space-12);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+.tray-slot[data-direction='left'] button:not([data-direction]) .tray-next,
+.tray-slot button[data-direction='left'] .tray-next { rotate: 180deg; }
+.tray-slot button[data-direction='above'] .tray-next { rotate: -90deg; }
+.tray-slot[data-direction='vertical'] button:not([data-direction]) .tray-next,
+.tray-slot button[data-direction='below'] .tray-next { rotate: 90deg; }
+.tray-slot .tray-primary [data-flyout][aria-expanded='true'] {
+  background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
+  color: var(--my-txt-primary);
+}
+.tray-primary [aria-expanded='true'] :is(.my-menu-icon, .tray-next) { color: var(--my-txt-icon-primary); }
+.tray-slot .tray-primary[data-protect] button:not([aria-expanded='true']):hover {
+  background: transparent;
+  color: var(--my-menu-option-color);
+  transition: none;
+}
+.tray-slot .tray-primary[data-protect] button:not([aria-expanded='true']):hover :is(.my-menu-icon, .lucide) {
+  color: var(--my-txt-icon-tertiary);
+  transition: none;
+}
+.tray-slot .tray-primary[data-protect] .tray-open:hover { color: var(--my-txt-primary); }
+.tray-primary[data-protect] .tray-open:hover .tray-link { color: var(--my-txt-tertiary); }
+.tray-primary[data-protect] button:not([aria-expanded='true']) svg { transform: none !important; scale: none !important; animation: none !important; }
+
+@media (max-width: 250px) {
+  .tray-quick { grid-template-columns: 1fr; }
+  .tray-quick::after, .tray-brand .my-brand-wordmark, .tray-signal span + span { display: none; }
+  .tray-utility { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-slot .my-menu { animation: none; }
+}

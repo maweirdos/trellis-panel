@@ -96,8 +96,15 @@ export interface TaskExpandOrigin {
   scrollTop: number
 }
 
+type PageTarget =
+  | { kind: 'new-chat' }
+  | { kind: 'engine'; id: string }
+  | { kind: 'notification'; id: string; source: string; spaceId: string }
+
 export interface UiSlice {
   navigationRevision: number
+  pageTarget: PageTarget | null
+  consumePageTarget: (target: PageTarget) => boolean
   page: Page
   privateCodeChat: boolean
   personalTaskSource: 'team' | 'local'
@@ -116,7 +123,7 @@ export interface UiSlice {
   consumeSpecDocumentTarget: () => { projectRoot: string; path: string } | null
   toggleSidebar: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
-  setPage: (p: Page, options?: { privateCodeChat?: boolean }) => void
+  setPage: (p: Page, options?: { privateCodeChat?: boolean; target?: PageTarget }) => void
   /** 预览 → 完整工作区（记录来源页面与滚动位置）。 */
   expandTaskWorkspace: (origin: TaskExpandOrigin, materialPath?: string) => void
   /** 工作区 → 返回来源页面的预览抽屉（恢复任务选中与滚动位置由调用方 rAF 处理）。 */

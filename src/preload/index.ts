@@ -35,6 +35,7 @@ import type { DaemonLifecycleDialogApi } from '../shared/daemon-lifecycle-dialog
 import type { BootstrapApi } from '../shared/bootstrap'
 import type { KnowledgeApi } from '../shared/knowledge-access'
 import type { DesktopApi } from '../shared/types'
+import type { TrayMenuApi } from '../shared/tray-menu'
 import type { TaskConversationsApi } from '../shared/task-conversations'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
 import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
@@ -72,6 +73,7 @@ import type {
 } from '../shared/types'
 
 const isLifecycleDialog = process.argv.includes('--daemon-lifecycle-dialog')
+const isTrayMenu = process.argv.includes('--crux-tray-menu')
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_e: Electron.IpcRendererEvent, payload: T): void => cb(payload)
@@ -126,7 +128,7 @@ function observeCruxContext(context: unknown): void {
     cruxScopeGeneration++
   }
 }
-if (!isLifecycleDialog) subscribe(ipcEvent.cruxWorkspaceChanged, observeCruxContext)
+if (!isLifecycleDialog && !isTrayMenu) subscribe(ipcEvent.cruxWorkspaceChanged, observeCruxContext)
 type CruxInvokeMethod = Exclude<keyof CruxApi, 'onWorkspaceChanged'>
 async function invokeCrux<K extends CruxInvokeMethod>(method: K, input?: unknown): Promise<Awaited<ReturnType<CruxApi[K]>>> {
   const generation = method === 'selectWorkspace' ? ++cruxScopeGeneration : cruxScopeGeneration
@@ -285,6 +287,11 @@ const api = {
     status: () => ipcRenderer.invoke(ipcInvoke.onboarding.status),
     complete: (outcome: import('../shared/onboarding').OnboardingOutcome) => ipcRenderer.invoke(ipcInvoke.onboarding.complete, outcome)
   },
+  tray: {
+    onRequest: listener => subscribe(ipcEvent.trayRequest, listener),
+    publish: (requestId, workspace) => ipcRenderer.send(ipcInvoke.tray.publish, requestId, workspace),
+    onAction: listener => subscribe(ipcEvent.trayWorkspaceAction, listener)
+  } satisfies NonNullable<DesktopApi['tray']>,
   bootstrap: {
     status: () => ipcRenderer.invoke(ipcInvoke.bootstrap.status),
     appearance: (input) => ipcRenderer.invoke(ipcInvoke.bootstrap.appearance, input),
@@ -1020,7 +1027,15 @@ const api = {
 
 export type Api = typeof api
 
-if (isLifecycleDialog) {
+if (isTrayMenu) {
+  const trayBridge: TrayMenuApi = {
+    onState: listener => subscribe(ipcEvent.trayMenuState, listener),
+    ready: () => ipcRenderer.send(ipcInvoke.tray.ready),
+    painted: requestId => ipcRenderer.send(ipcInvoke.tray.painted, requestId),
+    act: (requestId, action) => ipcRenderer.send(ipcInvoke.tray.act, requestId, action)
+  }
+  contextBridge.exposeInMainWorld('trayMenu', trayBridge)
+} else if (isLifecycleDialog) {
   const theme = process.argv.find(value => value.startsWith('--daemon-lifecycle-theme='))?.split('=')[1]
   const density = process.argv.find(value => value.startsWith('--daemon-lifecycle-density='))?.split('=')[1]
   const lifecycleBridge: DaemonLifecycleDialogApi = {

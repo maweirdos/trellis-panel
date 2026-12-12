@@ -24,7 +24,7 @@ import { createGuiBootstrap, desktopUiPreferences, takeoverDiagnostics, type Gui
 import { registerBootstrapIpc } from './ipc/bootstrap'
 import { createOnboarding } from './onboarding'
 import { ipcEvent } from '../shared/ipc-channels'
-import { normalizeThemePreference } from '../shared/theme'
+import { normalizeThemePreference, resolveThemePreference } from '../shared/theme'
 import type { DaemonStatus } from '../shared/daemon'
 import { FLOATING_TASK_WINDOWS } from '../shared/floating-window'
 import type { CapsuleApi, WindowDeps } from './ipc/deps'
@@ -56,6 +56,7 @@ let quickTodoIdleTimer: ReturnType<typeof setTimeout> | null = null
 const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
 let prewarmTimer: ReturnType<typeof setTimeout> | null = null
 let tray: Tray | null = null
+let trayMenu: ReturnType<DesktopRuntimeDeps['createTrayMenu']> | undefined
 let daemonTray: ReturnType<DesktopRuntimeDeps['createDaemonTray']> | undefined
 let daemonTrayTimer: ReturnType<typeof setInterval> | undefined
 let daemonTrayExitPending = false
@@ -184,7 +185,15 @@ function createWindow(): void {
   desktopDeps?.setMainWindow(win)
   const window = win
   fullRendererAttached = false
-  window.webContents.on('did-start-loading', () => { fullRendererAttached = false })
+  window.webContents.on('did-start-navigation', navigation => {
+    if (!navigation.isMainFrame || navigation.isSameDocument) return
+    fullRendererAttached = false
+    trayMenu?.close()
+  })
+  window.webContents.on('render-process-gone', () => {
+    fullRendererAttached = false
+    trayMenu?.close()
+  })
   window.on('close', event => {
     if (!guiNativeStateReady || !fullRendererEverAttached) { event.preventDefault(); requestBootstrapExit() }
   })
@@ -202,6 +211,7 @@ function createWindow(): void {
   attachWindowToResourceGovernor(win)
   win.on('closed', () => {
     fullRendererAttached = false
+    trayMenu?.close()
     win = null
     desktopDeps?.setMainWindow(null)
   })
@@ -407,20 +417,39 @@ function createTray(): void {
       })()
   tray = new Tray(icon)
   tray.setToolTip(brandIdentity.name)
+  const openSettings = (): void => {
+    pendingDaemonSettings = true
+    showMain()
+    flushDaemonSettings()
+  }
   daemonTray = deps.createDaemonTray({
     getMain: () => win && !win.isDestroyed() ? win : null,
     changed: rebuildTrayMenu,
     isClosing: () => guiClosing || daemonTrayExitPending,
-    openSettings: () => {
-      pendingDaemonSettings = true
-      showMain()
-      flushDaemonSettings()
-    }
+    openSettings
   })
+  if (process.platform === 'win32') {
+    trayMenu = deps.createTrayMenu({
+      load: window => loadAppWindow(window, { mode: 'tray' }),
+      main: () => fullRendererAttached && win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win : null,
+      showMain,
+      settings: openSettings,
+      daemon: daemonTray,
+      theme: () => resolveThemePreference(deps.getSettings().theme, nativeTheme.shouldUseDarkColors),
+      fallback: () => {
+        if (tray && !tray.isDestroyed() && !guiClosing && !daemonTrayExitPending) tray.popUpContextMenu(nativeTrayMenu())
+      }
+    })
+  }
   // Register once per tray, never once per project/menu refresh.
   tray.on('double-click', () => showMain())
-  tray.on('right-click', () => { void daemonTray?.refresh() })
-  daemonTrayTimer = setInterval(() => { void daemonTray?.refresh() }, 15_000)
+  const refresh = (): void => { void daemonTray?.refresh().then(() => trayMenu?.update()) }
+  tray.on('right-click', (_event, bounds) => {
+    if (guiClosing || daemonTrayExitPending) return
+    refresh()
+    trayMenu?.open(bounds)
+  })
+  daemonTrayTimer = setInterval(refresh, 15_000)
   daemonTrayTimer.unref()
   rebuildTrayMenu()
   void daemonTray.refresh()
@@ -433,6 +462,8 @@ function flushDaemonSettings(): void {
 }
 
 function disposeDaemonTray(): void {
+  trayMenu?.dispose()
+  trayMenu = undefined
   if (daemonTrayTimer) clearInterval(daemonTrayTimer)
   daemonTrayTimer = undefined
   daemonTray?.dispose()
@@ -441,9 +472,27 @@ function disposeDaemonTray(): void {
 
 function rebuildTrayMenu(): void {
   if (!tray || !desktopDeps) return
-  const deps = desktopDeps
+  if (trayMenu) {
+    if (daemonTrayExitPending || guiClosing) trayMenu.close()
+    else trayMenu.update()
+    return
+  }
+  tray.setContextMenu(nativeTrayMenu())
+}
+
+function nativeTrayMenu(): Menu {
+  if (process.platform === 'win32') {
+    return Menu.buildFromTemplate([
+      { label: '打开主窗口', click: showMain },
+      { type: 'separator' },
+      ...(daemonTray?.menu() ?? []),
+      { type: 'separator' },
+      { label: '退出 crux', click: () => app.quit() }
+    ])
+  }
+  const deps = requireDesktop()
   const snap = deps.getSnapshot()
-  const menu = Menu.buildFromTemplate([
+  return Menu.buildFromTemplate([
     { label: '打开面板', click: () => showMain() },
     {
       // T1：与全局热键同路径——回到上次阅读的任务与位置
@@ -483,7 +532,6 @@ function rebuildTrayMenu(): void {
     { type: 'separator' },
     { label: '退出', click: () => app.quit() }
   ])
-  tray.setContextMenu(menu)
 }
 
 function showMain(): void {
@@ -839,6 +887,7 @@ if (!gotLock) {
     deps.configureCruxConnectionService({ withService: deps.withDesktopTeamService, notify: (channel, payload) => deps.broadcastToWindows(channel, payload), ensureGitlab: deps.ensureTeamGitlabConnection })
     deps.registerIpc({
       getMain: () => (win && !win.isDestroyed() ? win : null),
+      getTrayMenu: () => trayMenu,
       getCapsule: () => (capsule && !capsule.isDestroyed() ? capsule : null),
       getQuickTodo: () => (quickTodo && !quickTodo.isDestroyed() ? quickTodo : null),
       showQuickTodo,
@@ -982,7 +1031,7 @@ if (!gotLock) {
       onboarding,
       exit: exitBootstrapGui,
       attached: attachFullRenderer,
-      detached: () => { fullRendererAttached = false },
+      detached: () => { fullRendererAttached = false; trayMenu?.close() },
       legacyInspect: async () => (await import('./services/daemon-client/legacy-upgrade')).inspectLegacyDaemon(),
       legacyStop: async input => (await import('./services/daemon-client/legacy-upgrade')).stopLegacyDaemon(input),
       legacyReconcile: async input => (await import('./services/daemon-client/legacy-upgrade')).reconcileLegacyDaemonStop(input),

@@ -9,9 +9,11 @@
       content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'self' http://127.0.0.1:* http://localhost:* http://*.localhost:*"
     />
     <script>
-      if (new URLSearchParams(window.location.search).get('mode') === 'capsule') {
+      const windowMode = new URLSearchParams(window.location.search).get('mode')
+      if (windowMode === 'capsule') {
         document.documentElement.classList.add('is-capsule')
       }
+      if (windowMode === 'tray') document.documentElement.classList.add('is-tray-menu')
     </script>
   </head>
   <body>

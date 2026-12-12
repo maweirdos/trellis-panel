@@ -251,6 +251,7 @@ const AUXILIARY_SKIP_CHANNELS = new Set([
 function shouldSkipWindowBroadcast(w: BrowserWindow, channel: string): boolean {
   const url = w.webContents.getURL()
   if (!url || url === 'about:blank' || url.startsWith('data:')) return true
+  if (url.includes('mode=tray')) return true
   if (!AUXILIARY_SKIP_CHANNELS.has(channel)) return false
   // 隐藏或非对话辅助窗（速记、文档小窗、生命周期弹窗）不需要接收高频流式与全量项目快照
   if (url.includes('mode=quicktodo') || url.includes('mode=daemon-')) return true

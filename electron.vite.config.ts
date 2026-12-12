@@ -711,6 +711,11 @@ export default defineConfig(({ command }) => ({
                 test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/
               },
               {
+                name: 'bootstrap-icons',
+                priority: 20,
+                test: /[\\/]lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/](?:chevron-right|circle-alert|copy|loader-circle|triangle-alert)\.js$/
+              },
+              {
                 name: 'vendor-tiptap',
                 priority: 20,
                 test: /[\\/]node_modules[\\/](?:@tiptap|prosemirror-|linkifyjs)/

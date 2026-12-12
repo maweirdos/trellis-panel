@@ -20,6 +20,7 @@ import { appRuntime, createTaskApplicationService } from '../services/app-runtim
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import { getGuiResourceTier } from '../services/resource-governor'
 import { registerWindowIpc } from './window'
+import { registerTrayIpc } from './tray'
 import { handle } from './registry'
 import {
   collectChannels,
@@ -46,6 +47,7 @@ export function registerIpc(deps: WindowDeps): void {
   registerDaemonIpc(deps)
   registerDaemonQuitIpc()
   registerWindowIpc(deps)
+  registerTrayIpc(deps)
   registerProjectIpc(deps)
 
   const loadCreationsService = () => {

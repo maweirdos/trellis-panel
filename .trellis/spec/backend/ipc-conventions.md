@@ -119,3 +119,41 @@ Run `npm run typecheck`, `npm run build` and `npm run check:ui`. Verify exact wi
 Wrong: a footer invokes the global shortcut toggle or navigates using a task title.
 Correct: invoke `showQuickTodo` or `openMainTask` with the current root and exact
 task directory, handling real failures without claiming success in another scope.
+
+## Windows tray menu
+
+### Scope
+
+Windows right-click opens one transparent `mode=tray` window on the icon’s display. Other platforms retain their native menu. The main window owns business data, navigation and exit authorization.
+
+### Signatures
+
+`src/shared/tray-menu.ts` defines `TrayWorkspaceApi` on `window.crux.tray` and `TrayMenuApi` on `window.trayMenu`. The tray preload exposes only `onState`, `ready`, `painted` and `act`.
+
+### Contracts
+
+Each opening sends `tray:request` with a new positive ID. The main renderer answers `tray:publish` with that ID and a bounded summary of up to 50 spaces, 4 activities, 3 unread threads and 30 engines. Exclude transcript bodies, commands and credentials. Skip the tray in application broadcasts. Show the window only after `tray:painted` matches the opening.
+
+Send `engines[].status` as a code from `trayWorkspaceSchema`. `detected` means an installed engine awaits verification. `configured` means a custom runtime has a command. Neither implies `ready`. The tray renderer owns labels and indicators.
+
+Send `tray:workspace-action` before `tray:request` with ID `0` releases subscriptions. Closing sends `null` on `tray:menu-state`. Revalidate the workspace, member and target before navigation. Route exit through the main window’s `appQuit()` and service operations through `createDaemonTray`.
+
+### Validation and errors
+
+| Condition | Behavior |
+| --- | --- |
+| Foreign document, child frame, malformed data, stale ID or hidden menu action | Drop the message without side effects |
+| Main renderer detached, load failure or no paint within 2.5 seconds | Open the native fallback |
+| Unverified service owner or pending action | Keep lifecycle controls disabled |
+
+### Cases
+
+An engine selection survives a cold page load. An empty workspace shows the command palette. An obsolete notification cannot mark another workspace’s thread as read.
+
+### Verification
+
+Run `npm run typecheck`, `npm run check:ui` and `npm run build`. Use an isolated Electron profile in OS TEMP to exercise both cascade directions, diagonal pointer travel, gap pauses, keyboard return, focus loss, stale IDs and fallback. Test the hidden-icons area and taskbar on Windows.
+
+### Navigation boundary
+
+`did-start-loading` also covers child frames. Invalidate the main renderer attachment only for a main-frame navigation that replaces the document, renderer loss, detach or window closure.

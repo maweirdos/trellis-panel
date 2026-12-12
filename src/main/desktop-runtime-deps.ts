@@ -28,6 +28,7 @@ export { applyChromiumProxy } from './services/proxy'
 export { appRuntime } from './services/app-runtime'
 export { createDaemonQuitGate } from './services/daemon-quit-gate'
 export { createDaemonTray } from './services/daemon-tray'
+export { createTrayMenu } from './services/tray-menu'
 export { ownedDirectory } from './services/private-conversations/files'
 export {
   setUiHooks,

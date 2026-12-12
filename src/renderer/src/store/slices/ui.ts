@@ -2,6 +2,12 @@ import type { AppSlice, UiSlice } from '../types'
 
 export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   navigationRevision: 0,
+  pageTarget: null,
+  consumePageTarget: (target) => {
+    if (get().pageTarget !== target) return false
+    set({ pageTarget: null })
+    return true
+  },
   page: 'chat',
   privateCodeChat: false,
   personalTaskSource: 'team',
@@ -62,6 +68,7 @@ export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   },
 
   setPage: (page, options) => set((state) => ({ page, privateCodeChat: page === 'chat' && options?.privateCodeChat === true, navigationRevision: state.navigationRevision + 1,
+    pageTarget: options?.target ?? null,
     modelSettingsReturn: page === 'models' && (state.page === 'chat' || state.page === 'models') ? state.modelSettingsReturn : null,
     modelSettingsResumeDraft: null,
     openTaskDir: null, openTaskArchived: false, taskExpandOrigin: null, taskMaterialTarget: null, specDocumentTarget: null })),

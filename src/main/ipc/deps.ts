@@ -1,5 +1,6 @@
 /** 域模块的窗口能力注入：窗口创建/托盘仍归 index.ts，域模块只经此接口触碰窗口 */
 import type { BrowserWindow } from 'electron'
+import type { TrayMenu } from '../services/tray-menu'
 
 export interface CapsuleApi {
   onTop(): boolean
@@ -11,6 +12,7 @@ export interface CapsuleApi {
 
 export interface WindowDeps {
   getMain(): BrowserWindow | null
+  getTrayMenu(): TrayMenu | undefined
   getCapsule(): BrowserWindow | null
   /** 全局热键呼出的速记窗（只隐藏不销毁，创建归 index.ts 的 toggleQuickTodo） */
   getQuickTodo(): BrowserWindow | null
