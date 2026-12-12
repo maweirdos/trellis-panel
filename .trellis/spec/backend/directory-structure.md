@@ -2,6 +2,9 @@
 
 | 代码放在哪里 | 负责什么 |
 | --- | --- |
+| [src/main/platform](../../../src/main/platform/) | 主进程和后台共享的文件、进程、环境、路径与错误处理。只引用本层、共享契约和平台依赖，不加载 Electron 或业务服务。 |
+| [src/shared/contracts](../../../src/shared/contracts/) | 跨宿主的工程活动、事件来源和会话头契约。保留历史读入规则。 |
+| [packages/workspace-ui/src](../../../packages/workspace-ui/src/) | 工作区宿主接口、键盘层、共享视图和样式入口。团队 Web 不直接引用桌面渲染实现。 |
 | [src/shared](../../../src/shared/) | 桌面两侧使用的通道、请求和返回值契约，以及桌面、团队服务和 Web 共用的领域类型。通道名集中在 [ipc-channels.ts](../../../src/shared/ipc-channels.ts)。 |
 | [src/preload](../../../src/preload/) 与 [src/main/ipc](../../../src/main/ipc/) | preload 暴露窗口可调用的方法。主进程在域 handler 中接收调用，再交给领域服务。注册方式见 [API 模块](./api-module.md)。 |
 | [src/main/services](../../../src/main/services/) | 按业务域组织桌面服务和供 daemon 使用的实现。已有域内沿用现有文件划分，例如观测域包含 `service.ts`、`observation-worker.ts` 和 `store-core.ts`。[观测域](../../../src/main/services/observability/) |

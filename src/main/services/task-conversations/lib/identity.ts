@@ -4,7 +4,7 @@ import { scanKnownTaskDirs, taskRefFor, type KnownTaskDir } from '../../task-ide
 import { inside, ordinaryPath } from './paths'
 import { TaskConversationError } from '../types'
 
-export type TaskOwner = { key: string; taskRef: string; trellisId: string | null; currentDir: string; priorDirs: string[] }
+export type TaskOwner = { key: string; taskRef: string; projectTaskId: string | null; currentDir: string; priorDirs: string[] }
 export function knownTasks(root: string): KnownTaskDir[] {
   return scanKnownTaskDirs(root).filter(task => {
     try { return inside(root, realpathSync(join(root, task.dir))) } catch { return false }
@@ -37,12 +37,12 @@ export function nativeTaskDir(root: string, value: string): string | null {
   return /^\.trellis\/tasks\/(?:[^/]+|archive\/\d{4}-\d{2}\/[^/]+)$/.test(normalized) && normalized !== '.trellis/tasks/archive' ? normalized : null
 }
 export function sameTask(owner: TaskOwner, task: KnownTaskDir): boolean {
-  return owner.currentDir === task.dir && owner.taskRef === taskRefFor(task.trellisTaskId, task.dir)
+  return owner.currentDir === task.dir && owner.taskRef === taskRefFor(task.projectTaskId, task.dir)
 }
 /** Match only a missing original and one unique ID target; duplicate copies never merge. */
 export function aliasTarget(owner: TaskOwner, owners: TaskOwner[], known: KnownTaskDir[]): KnownTaskDir | undefined {
-  if (known.some(task => task.dir === owner.currentDir) || owner.trellisId === null) return undefined
-  const matches = known.filter(task => task.trellisTaskId === owner.trellisId)
-  const historical = owners.filter(item => item.trellisId === owner.trellisId)
+  if (known.some(task => task.dir === owner.currentDir) || owner.projectTaskId === null) return undefined
+  const matches = known.filter(task => task.projectTaskId === owner.projectTaskId)
+  const historical = owners.filter(item => item.projectTaskId === owner.projectTaskId)
   return matches.length === 1 && historical.length === 1 ? matches[0] : undefined
 }

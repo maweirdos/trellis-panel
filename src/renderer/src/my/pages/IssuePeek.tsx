@@ -250,7 +250,7 @@ function PeekBody({ issue, ident, presenceState }: PeekBodyProps & { presenceSta
           {ident}-{issue.sequenceId}
         </span>
         <span onKeyDown={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
-          <span className="flex h-6 items-center gap-1.5 px-1.5 text-my-sm text-my-secondary" title="任务阶段由 Trellis 工作流维护，面板只读">
+          <span className="flex h-6 items-center gap-1.5 px-1.5 text-my-sm text-my-secondary" title="任务阶段由 项目工作流维护，面板只读">
             {state && <StateGroupIcon stateGroup={state.group} color={state.color} size={12} />}
             {state?.name ?? '未知阶段'}
           </span>

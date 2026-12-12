@@ -45,7 +45,7 @@ function collectRecords() {
   }
   records.sort((a, b) => (a.name + '@' + a.version).localeCompare(b.name + '@' + b.version))
   const summary = normalizeLf([
-    'Trellis team-service production dependency notices',
+    'crux team-service production dependency notices',
     'Installed versions from package-lock.json; native Node runtime has its own license.',
     '',
     ...records.flatMap((record) => [`=== ${record.name}@${record.version} (${record.license}) ===`, ...record.notices.map((notice) => notice.text), ''])

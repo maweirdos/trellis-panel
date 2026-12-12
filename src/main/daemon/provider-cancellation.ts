@@ -3,7 +3,7 @@ import {
   PROVIDER_READ_LIMITS, isProviderReadMethod, providerReadCancelSchema, providerReadControlSchema,
   providerReadTimeout, type ProviderReadCancelResult, type ProviderReadControl, type ProviderReadMethod
 } from '../../shared/provider-cancellation'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 
 type Entry = {
   owner: string; namespaceId: string; method: ProviderReadMethod

@@ -1930,7 +1930,7 @@ function AgentInspectorDrawer({
                 >
                   <div className="flex flex-col gap-3">
                     <div className="space-y-2.5">
-                      <div className="text-my-xs font-medium text-my-primary">Crux 内部</div>
+                      <div className="text-my-xs font-medium text-my-primary">crux 内部</div>
                       <TriggerRow
                         icon={<FileText size={13} />}
                         label="被指派任务"

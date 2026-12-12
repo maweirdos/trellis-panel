@@ -1,4 +1,4 @@
-/* 阶段 6C 与阶段 7 对话增强组件样式：全部复用 Crux 语义令牌，遵循浅色/深色与三档密度。 */
+/* 阶段 6C 与阶段 7 对话增强组件样式：全部复用 crux 语义令牌，遵循浅色/深色与三档密度。 */
 
 ::highlight(crux-thread-find) {
   background-color: var(--my-bg-warning-subtle);

@@ -1,4 +1,5 @@
 /** C1–C3：本机开发工具 IPC——只读 Git、工程脚本发现、有归属的运行管理。 */
+import { profileData, profileRoot } from '../platform/storage-paths'
 import { app, type IpcMainInvokeEvent } from 'electron'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'path'
@@ -43,7 +44,7 @@ function resolveGitRoot(deps: WindowDeps, event: IpcMainInvokeEvent, requested?:
       if (!statSync(resolved).isDirectory()) {
         return ipcFail(IpcErrorCode.InvalidArg, '所选路径不是有效目录')
       }
-      const privateWorkspace = join(app.getPath('userData'), 'conversation-v2-workspace')
+      const privateWorkspace = profileData(profileRoot(app)).workspace
       if (canonicalDirectory(resolved) === canonicalDirectory(privateWorkspace)) {
         return ipcFail(IpcErrorCode.Denied, '内部对话工作目录不支持作为 Git 仓库读取')
       }

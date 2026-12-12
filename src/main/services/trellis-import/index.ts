@@ -1,3 +1,3 @@
-export { TrellisImportDiscovery } from './procedures/discovery'
-export { TrellisImportError } from './types'
+export { ProjectImportDiscovery } from './procedures/discovery'
+export { ProjectImportError } from './types'
 export type { ImportDiscoveryOptions } from './types'

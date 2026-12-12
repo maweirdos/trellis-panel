@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import type { DesktopTeamGovernanceApi } from '../../shared/team-governance'
 import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
@@ -8,7 +9,7 @@ import { handle } from './registry'
 export type CruxGovernanceChannels = { [K in keyof DesktopTeamGovernanceApi]: Parameters<typeof handle>[0] }
 /** Root registry/preload owns the channel constants and passes its declared group. */
 export function registerCruxGovernanceIpc(channels: CruxGovernanceChannels, getMain: () => BrowserWindow | null): void {
-  const service = createCruxGovernanceService(app.getPath('userData'))
+  const service = createCruxGovernanceService(profileRoot(app))
   const trustedDocument = (event: IpcMainInvokeEvent) => {
     const window = getMain()
     const current = window && captureAppWindowDocument(window, event)

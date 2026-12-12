@@ -5,7 +5,7 @@ import type { WorkspaceGrant } from '../../shared/daemon'
 import { installIntegrationWorkspaceHost } from '../services/integrations/workspace-host'
 import { scanProject } from '../services/scan'
 import type { DaemonRepository } from './repository'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 
 /** Request-local identity; retained work supplies its original grant explicitly. */
 export class DaemonWorkspaceScope {

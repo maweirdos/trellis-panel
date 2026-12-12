@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { readBounded, writeExclusiveAtomic } from '../../daemon/files'
-import { DaemonError } from '../../daemon/errors'
+import { readBounded, writeExclusiveAtomic } from '../../platform/files'
+import { DaemonError } from '../../platform/errors'
 import { WINDOWS_WORKCOPY_COMMAND } from './windows-command'
 
 /** Shared fixed launcher for Git/CLI and native ACP transports. */

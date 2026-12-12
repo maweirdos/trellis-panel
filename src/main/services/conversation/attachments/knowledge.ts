@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import type { ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { prepareKnowledgeReferences } from '../../acp/knowledge-references'
 
 export function prepareConversationKnowledge(root: string, pageId: string | undefined, knowledge: ConversationKnowledgeAttachment) {

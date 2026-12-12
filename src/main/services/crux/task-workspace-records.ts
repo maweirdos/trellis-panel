@@ -1,3 +1,4 @@
+import { taskSourceMetadata, taskSourceFields } from '../local-task/project-metadata'
 import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -125,7 +126,7 @@ export function freshCruxWorkRecord(source: CruxWorkSource, projectRoot: string,
     projectRoot, commandId: operation, slug: `${slugFor(source.taskId, source.material.title).slice(0, 39)}-${operation.slice(-12)}`,
     identityVersion: 2, taskCreatedAt: source.taskCreatedAt, generation, createdAt: Date.now(),
     sourceRevision: source.revision, material: source.material, cliTitle: source.material.title,
-    cliDescription: `Crux task ${source.taskId}: planning`, assignee: source.actorName.slice(0, 200) || source.actorId,
+    cliDescription: `crux task ${source.taskId}: planning`, assignee: source.actorName.slice(0, 200) || source.actorId,
     priority: source.priority, stage: 'registered', relativeDir: null, localTaskId: null, baselinePrdRevision: null, generatedPrdRevision: null
   } }
 }
@@ -148,17 +149,17 @@ export function validateCruxProject(input: string, pinned = false): string {
       if (directory ? !info.isDirectory() : !info.isFile()) throw new Error('invalid project marker')
     }
     return root
-  } catch { throw new CruxWorkError('project_invalid', '请选择包含工作流、任务目录和 task.py 的真实 Trellis 项目；绑定路径不能被重定向。', IpcErrorCode.InvalidArg) }
+  } catch { throw new CruxWorkError('project_invalid', '请选择包含工作流、任务目录和 task.py 的真实本地项目；绑定路径不能被重定向。', IpcErrorCode.InvalidArg) }
 }
 
 export function cruxWorkMeta(record: CruxWorkRecord): Array<[string, string]> {
   const metadata: Array<[string, string]> = [
-    ['panel_operation_id', record.commandId], ['panel_trellis_flow_workspace_key', record.workspaceKey],
-    ['panel_trellis_flow_space_id', record.spaceId], ['panel_trellis_flow_task_id', record.sourceTaskId],
-    ['panel_trellis_flow_identity', record.ownerIdentity], ['panel_trellis_flow_source_revision', record.sourceRevision]
+    ['panel_operation_id', record.commandId], [taskSourceFields.workspaceKey, record.workspaceKey],
+    [taskSourceFields.spaceId, record.spaceId], [taskSourceFields.taskId, record.sourceTaskId],
+    [taskSourceFields.ownerIdentity, record.ownerIdentity], [taskSourceFields.sourceRevision, record.sourceRevision]
   ]
-  if (record.taskCreatedAt) metadata.push(['panel_trellis_flow_task_created_at', record.taskCreatedAt])
-  if (record.generation) metadata.push(['panel_trellis_flow_generation', String(record.generation)])
+  if (record.taskCreatedAt) metadata.push([taskSourceFields.taskCreatedAt, record.taskCreatedAt])
+  if (record.generation) metadata.push([taskSourceFields.generation, String(record.generation)])
   if (record.workspaceKey !== 'local') metadata.push(['panel_task_authority', 'team'])
   return metadata
 }
@@ -180,16 +181,17 @@ export function reconcileCruxWork(record: CruxWorkRecord): CruxWorkDiskTask | nu
       continue
     }
     const meta = task.meta
-    const sameSource = meta.panel_trellis_flow_workspace_key === record.workspaceKey && meta.panel_trellis_flow_space_id === record.spaceId && meta.panel_trellis_flow_task_id === record.sourceTaskId
+    const taskSource = taskSourceMetadata(meta)
+    const sameSource = taskSource.workspaceKey === record.workspaceKey && taskSource.spaceId === record.spaceId && taskSource.taskId === record.sourceTaskId
     if (meta.panel_operation_id !== record.commandId && !sameSource) continue
     if (meta.panel_operation_id !== record.commandId && sameSource) {
-      if (meta.panel_trellis_flow_identity !== record.ownerIdentity) continue
-      if (record.taskCreatedAt && typeof meta.panel_trellis_flow_task_created_at === 'string' && meta.panel_trellis_flow_task_created_at !== record.taskCreatedAt) continue
+      if (taskSource.ownerIdentity !== record.ownerIdentity) continue
+      if (record.taskCreatedAt && typeof taskSource.taskCreatedAt === 'string' && taskSource.taskCreatedAt !== record.taskCreatedAt) continue
       if (typeof meta.panel_operation_id === 'string' && record.previousOperations?.includes(meta.panel_operation_id)) continue
     }
-    if (!sameSource || meta.panel_trellis_flow_identity !== record.ownerIdentity || meta.panel_operation_id !== record.commandId || typeof meta.panel_trellis_flow_source_revision !== 'string' || !hash.safeParse(meta.panel_trellis_flow_source_revision).success) throw new CruxWorkError('task_conflict', '发现冲突的任务来源或命令标识，不能自动复用。')
+    if (!sameSource || taskSource.ownerIdentity !== record.ownerIdentity || meta.panel_operation_id !== record.commandId || typeof taskSource.sourceRevision !== 'string' || !hash.safeParse(taskSource.sourceRevision).success) throw new CruxWorkError('task_conflict', '发现冲突的任务来源或命令标识，不能自动复用。')
     if (record.localTaskId && task.id !== record.localTaskId) throw new CruxWorkError('task_conflict', '本机任务身份发生变化，不能按目录名替换绑定。')
-    matches.push({ sourceRevision: meta.panel_trellis_flow_source_revision, local: {
+    matches.push({ sourceRevision: taskSource.sourceRevision, local: {
       projectRoot: record.projectRoot, taskDir: basename(item.dir), taskId: task.id, relativeDir: item.dir,
       phase: inferPhase(task.status), archived: item.dir.startsWith('.trellis/tasks/archive/')
     } })

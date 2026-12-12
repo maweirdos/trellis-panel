@@ -14,11 +14,17 @@
 
 ## SQL 与事务
 
+项目控制库保留历史列名，读取层通过 SQL 别名映射到 `projectTaskId`。任务归档后只在原路径缺失并且候选身份唯一时自动续接。保留 Python hook 的事件字段及原文摘要。
+
+团队服务、独立 CLI 和本机启动器共用 [数据目录解析器](../../../packages/team-service/src/data-directory.mts)。禁止按工作目录拼接默认库。备份先只读核对已有普通文件和 `team_meta.instanceId`，再由存储线程用同一身份打开。缺库、实例不符或目录不合法时中止。恢复只允许写入新的专用目录。
+
 - 用 `db.prepare(sql)` 编译语句，用 `get(...values)` 读一行、`all(...values)` 读多行、`run(...values)` 执行写入。外部输入作为绑定值传入。固定 DDL、PRAGMA 和事务控制使用 `db.exec(...)`。[团队存储实现](../../../packages/team-service/src/store-core.ts)
 - 需要一起生效的写入共用一个连接和事务。复用所属模块的同步事务函数，`BEGIN IMMEDIATE` 后执行写入，成功才 `COMMIT`，失败时 `ROLLBACK` 并传出错误。回调中途返回会被事务函数当作成功。已有外层事务时由外层决定提交时机，例如 `ConversationEventStore.append` 通过 `database.isTransaction` 判断。[会话事件写入](../../../src/main/services/conversation/persistence/event-store.ts)
 - 时间字段遵守该库及调用方的序列化约定。例如观测事件的 `occurredAtMs` 为 Unix 毫秒整数，会话事件的 `occurred_at` 为文本，领域事件通过 `DateTime.formatIso` 写入。[观测事件](../../../src/shared/observability/schema.ts) · [会话事件](../../../src/main/services/conversation/persistence/event-store.ts)
 
 ## 观测事件的两个写入方
+
+桌面和 Python hook 依次从本机数据目录的 `crux`、历史大小写目录和旧安装目录选择已有 `installation.json`。缺失时只有桌面可独占创建。损坏时保留原件，禁止生成替代身份。工程私有目录逐级拒绝重定向。`binding.json` 无效时返回 `rebind_required`，只有明确重新绑定后才能覆盖普通文件。
 
 - Panel 与 hook 都在同一事务中判定配额、按 `eventId` 查重、写 `events` 行并更新 `store_usage` 的条数和字节数。`seq` 是库内单调游标，`injectionId` 关联一次注入的多条记录。两端按相同的稳定序列化规则计算 SHA-256 摘要。[Panel 写入](../../../src/main/services/observability/store-core.ts) · [hook 写入](../../../.codex/hooks/observability_emit.py)
 - 遇到已有 `eventId` 时保留首条，计数不变。Panel 比对 `payloadDigest`，相同返回 `duplicate`，不同返回 `conflict` 并记录 `event_id_conflict`。Python hook 对已有 ID 回滚并返回 `False`。

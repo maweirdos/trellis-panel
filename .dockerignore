@@ -11,6 +11,9 @@
 !packages/team-service/**
 !packages/team-web/
 !packages/team-web/**
+!packages/workspace-ui/
+!packages/workspace-ui/src/
+!packages/workspace-ui/src/**
 !src/
 !src/shared/
 !src/shared/**
@@ -35,6 +38,8 @@
 !resources/licenses/oil-git.txt
 
 **/node_modules
+**/team-data
+**/backups
 **/dist
 **/.env
 **/.env.*

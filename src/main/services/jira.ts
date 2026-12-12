@@ -66,7 +66,7 @@ function authHeader(cfg: JiraConfig): string {
   return 'Basic ' + Buffer.from(`${cfg.user}:${resolvePassword(cfg)}`).toString('base64')
 }
 
-/** Map a Jira issue to a trellis status: explicit map first, then statusCategory. */
+/** Map a Jira issue to a project status: explicit map first, then statusCategory. */
 export function mapJiraStatus(statusMap: Record<string, string>, statusName: string, statusCategory: string): string {
   const direct = statusMap[statusName]
   if (direct) return direct

@@ -7,12 +7,12 @@ const capabilitiesSchema = z.object({
   adapterVersion: z.literal(1), serviceOwnedState: z.literal(true), normalLocalHooks: z.literal(true),
   protectedMetadata: z.literal(true), rejectLocalArchive: z.literal(true), readOnlyProbe: z.literal(true)
 }).passthrough()
-export type TeamTrellisCapabilities = z.infer<typeof capabilitiesSchema>
-export type TeamTrellisCapabilitiesErrorCode = 'TEAM_TRELLIS_UPGRADE_REQUIRED' | 'TEAM_TRELLIS_PROBE_FAILED' | 'TEAM_TRELLIS_PATH_INVALID'
+export type TeamProjectCapabilities = z.infer<typeof capabilitiesSchema>
+export type TeamProjectCapabilitiesErrorCode = 'TEAM_PROJECT_UPGRADE_REQUIRED' | 'TEAM_PROJECT_PROBE_FAILED' | 'TEAM_PROJECT_PATH_INVALID'
 
 function upgradeCommand(root: string): string {
   const resources = 'resourcesPath' in process && typeof process.resourcesPath === 'string' ? process.resourcesPath : null
-  const packaged = resources ? join(resources, 'team-trellis', 'installer.mjs') : null
+  const packaged = resources ? join(resources, 'project-tools', 'installer.mjs') : null
   const candidates = [resolve(__dirname, '../../scripts/install-team-trellis.mjs'), resolve(__dirname, '../../../../scripts/install-team-trellis.mjs'), resolve('scripts/install-team-trellis.mjs')]
   const installer = packaged && existsSync(packaged) ? packaged : candidates.find(existsSync) ?? candidates[0]
   const managedNode = resources ? join(resources, 'node-runtime', 'win-x64', 'node.exe') : null
@@ -22,12 +22,12 @@ function upgradeCommand(root: string): string {
   return `${process.platform === 'win32' ? '& ' : ''}${quote(node)} ${quote(installer)} --root ${quote(root)} --apply`
 }
 
-export class TeamTrellisCapabilitiesError extends Error {
+export class TeamProjectCapabilitiesError extends Error {
   readonly upgradeCommand: string
-  constructor(readonly code: TeamTrellisCapabilitiesErrorCode, readonly root: string, detail: string) {
+  constructor(readonly code: TeamProjectCapabilitiesErrorCode, readonly root: string, detail: string) {
     const command = upgradeCommand(root)
     super(`${detail} 请先以 dry-run 核对团队适配器升级，再执行：${command}`)
-    this.name = 'TeamTrellisCapabilitiesError'
+    this.name = 'TeamProjectCapabilitiesError'
     this.upgradeCommand = command
   }
 }
@@ -88,18 +88,18 @@ function probe(root: string): Promise<Probe> {
 }
 
 /** Executes only the selected engineering CLI's read-only capability command. */
-export async function assertTeamTrellisCapabilities(root: string): Promise<TeamTrellisCapabilities> {
+export async function assertTeamProjectCapabilities(root: string): Promise<TeamProjectCapabilities> {
   let canonical: string
   try { canonical = checkedRoot(root) }
-  catch { throw new TeamTrellisCapabilitiesError('TEAM_TRELLIS_PATH_INVALID', root, '工程根目录或 task.py 路径无法安全核实。') }
+  catch { throw new TeamProjectCapabilitiesError('TEAM_PROJECT_PATH_INVALID', root, '工程根目录或 task.py 路径无法安全核实。') }
   let result: Probe
   try { result = await probe(canonical) }
-  catch { throw new TeamTrellisCapabilitiesError('TEAM_TRELLIS_PROBE_FAILED', canonical, '无法启动 Python 能力探测，请确认 Python 3.10 或更新版本可用。') }
-  if (result.failed || result.timedOut || result.overflow) throw new TeamTrellisCapabilitiesError('TEAM_TRELLIS_PROBE_FAILED', canonical, '工程 CLI 能力探测启动失败、超时或输出超限；未确认支持团队状态权威。')
+  catch { throw new TeamProjectCapabilitiesError('TEAM_PROJECT_PROBE_FAILED', canonical, '无法启动 Python 能力探测，请确认 Python 3.10 或更新版本可用。') }
+  if (result.failed || result.timedOut || result.overflow) throw new TeamProjectCapabilitiesError('TEAM_PROJECT_PROBE_FAILED', canonical, '工程 CLI 能力探测启动失败、超时或输出超限；未确认支持团队状态权威。')
   try {
     if (checkedRoot(canonical) !== canonical || result.code !== 0) throw new Error('unsupported')
     return capabilitiesSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(result.stdout)))
   } catch {
-    throw new TeamTrellisCapabilitiesError('TEAM_TRELLIS_UPGRADE_REQUIRED', canonical, '所选工程的实际 task.py 未声明完整团队适配器 v1 能力；仅有 marker 不能安全运行团队任务。')
+    throw new TeamProjectCapabilitiesError('TEAM_PROJECT_UPGRADE_REQUIRED', canonical, '所选工程的实际 task.py 未声明完整团队适配器 v1 能力；仅有 marker 不能安全运行团队任务。')
   }
 }

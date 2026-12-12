@@ -1,5 +1,5 @@
 /**
- * Crux Access Protocol (TPAP) v1 —— 本地控制面。
+ * crux Access Protocol (TPAP) v1 —— 本地控制面。
  *
  * 设计要点（详见 docs/access-protocol.md）：
  * 1. 仅环回：listen('127.0.0.1') 硬编码，不提供任何局域网开关。
@@ -20,7 +20,7 @@ import { getSnapshot } from '../../state'
 import { GatewayManager } from '../gateway/manager'
 import { accessEventLog, type Cursor } from './event-log'
 import { IdempotencyCache } from './idempotency'
-import { getAccessToken, rotateAccessToken, verifyToken } from './token'
+import { getAccessToken, issueClientToken, revokeClientToken, rotateAccessToken, verifyToken } from './token'
 import { writeAccessEndpoint } from './endpoint'
 import { ApplicationAccessRoutes } from './app-routes'
 import { EditorTaskMcpBridge } from './editor-task-mcp'
@@ -68,6 +68,12 @@ class AccessServer {
   }
 
   private start(port: number): void {
+    try { getAccessToken() }
+    catch {
+      this.lastError = '本地接入凭据不可用，请检查系统凭据保护和数据目录权限'
+      this.publishEndpoint()
+      return
+    }
     const server = createServer((req, res) => {
       void this.route(req, res)
     })
@@ -76,10 +82,8 @@ class AccessServer {
     this.lastError = undefined
     server.once('error', () => {
       if (this.server === server) {
-        this.server = null
-        this.port = null
         this.lastError = '本地接入服务启动失败，请检查端口和本地数据目录权限'
-        this.publishEndpoint()
+        this.stop()
       }
     })
     // 安全底线：无条件环回绑定
@@ -87,12 +91,18 @@ class AccessServer {
       if (this.server !== server) { server.close(); return }
       const address = server.address()
       this.port = typeof address === 'object' && address ? address.port : port
-      getAccessToken()
+      try { issueClientToken() }
+      catch {
+        this.lastError = '无法建立本地客户端凭据，请检查应用数据目录'
+        this.stop()
+        return
+      }
       this.publishEndpoint()
     })
   }
 
   stop(): void {
+    revokeClientToken()
     if (this.server) {
       this.server.close()
       this.server = null
@@ -113,7 +123,7 @@ class AccessServer {
   private async route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      if (!this.authorize(req)) {
+      if (!this.authorize(req, url.pathname)) {
         return this.json(res, 401, { ok: false, error: { code: 'E_UNAUTHORIZED', message: '缺少或无效的 Bearer token' } })
       }
       const segments = url.pathname.split('/').filter(Boolean)
@@ -170,7 +180,7 @@ class AccessServer {
         case 'POST /spec/read':
         case 'POST /task/read': {
           const body = await this.readBody(req)
-          const tool = op === 'spec/read' ? 'trellis_get_spec' : 'trellis_get_task'
+          const tool = op === 'spec/read' ? 'crux_get_spec' : 'crux_get_task'
           const args = op === 'spec/read' ? { name: body.name } : { taskDir: body.taskDir }
           const result = await GatewayManager.executeTool(tool, args, getSnapshot()?.meta.root ?? '')
           return this.json(res, result.ok ? 200 : 502, { ...result })
@@ -219,10 +229,10 @@ class AccessServer {
     }
   }
 
-  private authorize(req: IncomingMessage): boolean {
+  private authorize(req: IncomingMessage, pathname: string): boolean {
     const header = req.headers.authorization ?? ''
     const match = /^Bearer\s+(.+)$/i.exec(header)
-    return verifyToken(match?.[1]?.trim())
+    return verifyToken(match?.[1]?.trim(), pathname === '/tpap/v1/mcp' || pathname.startsWith('/tpap/v1/apps/'))
   }
 
   /** confirm 门槛：变更操作缺 confirm:true 时直接 422 拒绝（未执行任何变更） */

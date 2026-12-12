@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { installProjectCli, projectCli } from '@shared/contracts/project-tools'
 import { ArrowRight, ChevronRight, Clock, FolderOpen, Users } from 'lucide-react'
 import { useApp } from '../store'
 import { Button, DisclosureGrid } from '../my/ui'
@@ -17,7 +18,7 @@ export function Onboarding(): JSX.Element {
   return <PageLayout variant="centered"><PageBody><PageContent>
     <div className="my-start"><div className="my-start-grid">
       <section className="min-w-0">
-        <div className="mb-6 flex items-center gap-3 text-my-primary" role="img" aria-label="Crux"><BrandMark size={28} /><BrandWordmark width={68} /></div>
+        <div className="mb-6 flex items-center gap-3 text-my-primary" role="img" aria-label="crux"><BrandMark size={28} /><BrandWordmark width={68} /></div>
         <h1 className="text-my-display font-medium tracking-tight text-my-primary">工作台</h1>
         <div className="mt-6 flex flex-wrap gap-3">
           <Button variant="primary" size="lg" onClick={() => useApp.getState().setPage('crux')}><Users size={17} />进入团队空间<ArrowRight size={15} /></Button>
@@ -35,7 +36,7 @@ export function Onboarding(): JSX.Element {
           <button type="button" aria-expanded={prepOpen} onClick={() => setPrepOpen((v) => !v)} className="flex cursor-pointer items-center gap-2 text-left text-my-primary transition-colors hover:text-my-primary">
             <ChevronRight size={14} className={`shrink-0 transition-transform duration-150 ${prepOpen ? 'rotate-90' : ''}`} />本机项目准备
           </button>
-          <DisclosureGrid open={prepOpen}><p className="mt-3">安装 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">npm i -g @mindfoldhq/trellis</code>，在项目目录执行 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">trellis init</code>。</p></DisclosureGrid>
+          <DisclosureGrid open={prepOpen}><p className="mt-3">安装工程工具 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">{installProjectCli}</code>，在项目目录执行 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">{projectCli} init</code>。</p></DisclosureGrid>
         </div>
       </section>
     </div></div>

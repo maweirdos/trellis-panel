@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { checkedDirectory, directoryIdentity, pathKey } from './files'

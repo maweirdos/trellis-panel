@@ -205,7 +205,7 @@ export interface StoreQueryResult {
 
 export interface TaskAliasRecord {
   taskRef: string
-  trellisTaskId: string | null
+  projectTaskId: string | null
   currentDir: string
   priorDirs: string[]
   status: 'verified' | 'pending_confirmation' | 'missing'
@@ -218,7 +218,7 @@ export interface VerifyAliasesInput {
   /** 仓库内相对目录（正斜杠，如 .trellis/tasks/10-01-a 或 .trellis/tasks/archive/2026-10/10-01-a）。 */
   dir: string
   /** task.json.id；缺失/不可读为 null（此时只做存在性续接，不做同 ID 归并）。 */
-  trellisTaskId: string | null
+  projectTaskId: string | null
 }
 
 export interface VerifyAliasesResult {
@@ -1064,29 +1064,16 @@ export class ObservationStoreCore {
   /* ---------------- 控制库：task_aliases ---------------- */
 
   /** 记录/刷新已核实目录（调用方断言的明确移动关系：旧目录进 priorDirs）。 */
-  recordTaskAlias(taskRef: string, trellisTaskId: string | null, dir: string): TaskAliasRecord {
+  recordTaskAlias(taskRef: string, projectTaskId: string | null, dir: string): TaskAliasRecord {
     if (this.ctrl === null) throw new Error('control store unavailable')
-    const record = upsertTaskAliasRecord(this.ctrl, taskRef, trellisTaskId, dir)
+    const record = upsertTaskAliasRecord(this.ctrl, taskRef, projectTaskId, dir)
     if (record === null) throw new Error('control store unavailable')
     return record
   }
 
   getTaskAlias(taskRef: string): TaskAliasRecord | null {
     if (this.ctrl === null) return null
-    const row = this.ctrl.prepare('SELECT * FROM task_aliases WHERE taskRef=?').get(taskRef) as
-      | (Omit<TaskAliasRecord, 'priorDirs' | 'pendingCandidates'> & { priorDirsJson: string; pendingCandidatesJson: string | null })
-      | undefined
-    if (row === undefined) return null
-    return {
-      taskRef: row.taskRef,
-      trellisTaskId: row.trellisTaskId,
-      currentDir: row.currentDir,
-      priorDirs: JSON.parse(row.priorDirsJson) as string[],
-      status: row.status,
-      pendingCandidates: row.pendingCandidatesJson ? (JSON.parse(row.pendingCandidatesJson) as string[]) : [],
-      firstSeenMs: row.firstSeenMs,
-      updatedAtMs: row.updatedAtMs
-    }
+    return readTaskAliasRecord(this.ctrl, taskRef)
   }
 
   listTaskAliases(): TaskAliasRecord[] {
@@ -1107,9 +1094,9 @@ export class ObservationStoreCore {
     for (const alias of this.listTaskAliases()) {
       const stillThere = knownDirs.has(alias.currentDir)
       // 同 ID 候选：目录不同于当前、task.json.id 与别名一致（不凭目录名猜）
-      const candidates = alias.trellisTaskId === null
+      const candidates = alias.projectTaskId === null
         ? []
-        : known.filter((k) => k.trellisTaskId === alias.trellisTaskId && k.dir !== alias.currentDir).map((k) => k.dir)
+        : known.filter((k) => k.projectTaskId === alias.projectTaskId && k.dir !== alias.currentDir).map((k) => k.dir)
       if (stillThere && candidates.length === 0) {
         result.verified += 1
         continue
@@ -1148,13 +1135,13 @@ export class ObservationStoreCore {
  * 同一行→记录映射，别名口径单一来源。
  */
 export function readTaskAliasRecord(db: DatabaseSync, taskRef: string): TaskAliasRecord | null {
-  const row = db.prepare('SELECT * FROM task_aliases WHERE taskRef=?').get(taskRef) as
+  const row = db.prepare('SELECT *, trellisTaskId AS projectTaskId FROM task_aliases WHERE taskRef=?').get(taskRef) as
     | (Omit<TaskAliasRecord, 'priorDirs' | 'pendingCandidates'> & { priorDirsJson: string; pendingCandidatesJson: string | null })
     | undefined
   if (row === undefined) return null
   return {
     taskRef: row.taskRef,
-    trellisTaskId: row.trellisTaskId,
+    projectTaskId: row.projectTaskId,
     currentDir: row.currentDir,
     priorDirs: JSON.parse(row.priorDirsJson) as string[],
     status: row.status,
@@ -1171,26 +1158,24 @@ export function readTaskAliasRecord(db: DatabaseSync, taskRef: string): TaskAlia
 export function upsertTaskAliasRecord(
   db: DatabaseSync,
   taskRef: string,
-  trellisTaskId: string | null,
+  projectTaskId: string | null,
   dir: string
 ): TaskAliasRecord | null {
   const now = Date.now()
-  const existing = db.prepare('SELECT * FROM task_aliases WHERE taskRef=?').get(taskRef) as
-    | (Omit<TaskAliasRecord, 'priorDirs' | 'pendingCandidates'> & { priorDirsJson: string; pendingCandidatesJson: string | null })
-    | undefined
-  if (existing === undefined) {
+  const existing = readTaskAliasRecord(db, taskRef)
+  if (!existing) {
     db.prepare(
       'INSERT INTO task_aliases(taskRef, trellisTaskId, currentDir, priorDirsJson, status, pendingCandidatesJson, firstSeenMs, updatedAtMs) VALUES(?,?,?,?,?,?,?,?)'
-    ).run(taskRef, trellisTaskId, dir, '[]', 'verified', null, now, now)
+    ).run(taskRef, projectTaskId, dir, '[]', 'verified', null, now, now)
   } else if (existing.currentDir !== dir) {
-    const prior = JSON.parse(existing.priorDirsJson) as string[]
+    const prior = existing.priorDirs
     if (!prior.includes(existing.currentDir)) prior.push(existing.currentDir)
     db.prepare(
       'UPDATE task_aliases SET trellisTaskId=?, currentDir=?, priorDirsJson=?, status=?, pendingCandidatesJson=NULL, updatedAtMs=? WHERE taskRef=?'
-    ).run(trellisTaskId, dir, JSON.stringify(prior), 'verified', now, taskRef)
+    ).run(projectTaskId, dir, JSON.stringify(prior), 'verified', now, taskRef)
   } else {
     db.prepare('UPDATE task_aliases SET trellisTaskId=?, status=?, pendingCandidatesJson=NULL, updatedAtMs=? WHERE taskRef=?').run(
-      trellisTaskId,
+      projectTaskId,
       'verified',
       now,
       taskRef

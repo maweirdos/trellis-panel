@@ -17,7 +17,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { temporaryRoot } from '../../platform/temporary.mts'
+import { hostPaths } from '../../platform/host-env'
+import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type {
   TaskExecutionArtifact,
@@ -86,7 +88,6 @@ const WINDOWS_SAFE_ENV_KEYS = [
   'LC_CTYPE',
 ] as const
 
-const TASK_WORKTREES_DIRNAME = 'task-worktrees'
 const MAX_DIFF_FILES = 80
 const MAX_PATCH_BYTES_PER_FILE = 24 * 1024
 const MAX_PATCH_BYTES_TOTAL = 256 * 1024
@@ -117,8 +118,7 @@ const SKIP_SCAN_DIRS = new Set([
   '.venv',
   '__pycache__',
   '.worktrees',
-  '.cindy-worktrees',
-  '.orca-preparing',
+  ...foreignWorktreeDirectories,
   'coverage',
   '.idea',
   '.vscode',
@@ -363,9 +363,7 @@ async function execGitBuffer(
 }
 
 async function getWorktreesContainerPath(): Promise<string> {
-  const { app } = await import('electron')
-  const userDataDir = app.getPath('userData')
-  const containerDir = join(userDataDir, TASK_WORKTREES_DIRNAME)
+  const containerDir = hostPaths().worktrees
   mkdirSync(containerDir, { recursive: true })
   const stat = lstatSync(containerDir)
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
@@ -858,7 +856,7 @@ async function filterGitIgnoredPaths(
 }
 
 /**
- * 参考 Orca / Cindy：将 `.worktreeinclude` 指定的忽略配置与顶层小体积已忽略 `.env*` / `.mcp.json`
+ * 将 `.worktreeinclude` 指定的忽略配置与顶层小体积已忽略 `.env*` / `.mcp.json`
  * 安全复制到新建工作树（仅物化命中 `.gitignore` 规则的本地文件，杜绝虚假 Diff 与采纳冲突）。
  */
 async function materializeWorktreeIncludes(
@@ -1343,7 +1341,7 @@ export async function listDriftCommits(
 }
 
 async function createTempIndexDir(): Promise<string> {
-  return mkdtempSync(join(tmpdir(), 'crux-idx-'))
+  return mkdtempSync(join(temporaryRoot(), 'index-'))
 }
 
 /**
@@ -2512,9 +2510,9 @@ export async function snapshotWorktreeRecoveryRef(
     {
       cwd: worktreePath,
       envExtra: {
-        GIT_AUTHOR_NAME: 'Crux Recovery',
+        GIT_AUTHOR_NAME: 'crux Recovery',
         GIT_AUTHOR_EMAIL: 'recovery@crux.local',
-        GIT_COMMITTER_NAME: 'Crux Recovery',
+        GIT_COMMITTER_NAME: 'crux Recovery',
         GIT_COMMITTER_EMAIL: 'recovery@crux.local',
       },
     },

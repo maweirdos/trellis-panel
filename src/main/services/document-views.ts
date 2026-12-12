@@ -1,4 +1,5 @@
 /** Clean-room source/view ownership. Immutable bytes belong to WorkflowMaterialStore. */
+import { projectRuntimePath } from '../platform/storage-paths'
 import { createHash, randomUUID } from 'crypto'
 import { constants, realpathSync } from 'fs'
 import { promises as fs } from 'fs'
@@ -14,7 +15,7 @@ import { parseContextManifest, parseTaskJsonText } from './documents/parse'
 import { computeDocumentDiff as compareDocuments } from './documents/diff-service'
 import { realRootOf as canonicalRoot } from './documents/paths'
 import { readBinding, readInstallationIdentity, sameRoot } from './observability/identity'
-import { parseTrellisTaskPath, readTrellisTaskId, taskRefFor } from './task-identity'
+import { parseProjectTaskPath, readProjectTaskId, taskRefFor } from './task-identity'
 
 const MAX_VERSIONS = 500
 const MAX_RECORD_BYTES = 768 * 1024
@@ -48,12 +49,12 @@ export interface DocumentViewAdapters {
 /** Private reader identity is derived from actual root/source, never client cache names. */
 export function readerMaterialOwner(root: string, relativePath: string): MaterialOwner {
   const real = canonicalRoot(root)
-  const binding = readBinding(join(real, '.trellis', '.panel', 'runtime'))
+  const binding = readBinding(projectRuntimePath(real))
   const installation = readInstallationIdentity()
   const verified = binding && installation && binding.installationId === installation.installationId && sameRoot(binding.canonicalRoot, real) ? binding : null
   const local = hash(rootKey(real))
-  const parsed = parseTrellisTaskPath(real, resolve(real, relativePath))
-  const taskRef = parsed ? taskRefFor(readTrellisTaskId(real, parsed.repoRelativeDir), parsed.repoRelativeDir) : null
+  const parsed = parseProjectTaskPath(real, resolve(real, relativePath))
+  const taskRef = parsed ? taskRefFor(readProjectTaskId(real, parsed.repoRelativeDir), parsed.repoRelativeDir) : null
   return { projectId: `reader-local-${local}`, repositoryId: verified?.repositoryId ?? `reader-repo-${local}`, workspaceId: verified?.workspaceId ?? `reader-ws-${local}`, taskRef }
 }
 
@@ -90,7 +91,7 @@ export class DocumentViewService {
   private store(root: string): WorkflowMaterialStore {
     const key = rootKey(root)
     let store = this.stores.get(key)
-    if (!store) { store = this.adapters.storeForRoot?.(root) ?? new WorkflowMaterialStore({ directory: join(canonicalRoot(root), '.trellis', '.panel', 'runtime', 'workflow-materials') }); this.stores.set(key, store) }
+    if (!store) { store = this.adapters.storeForRoot?.(root) ?? new WorkflowMaterialStore({ directory: join(projectRuntimePath(canonicalRoot(root)), 'workflow-materials') }); this.stores.set(key, store) }
     return store
   }
   isActive(root: string, generation?: number): boolean {
@@ -184,8 +185,8 @@ export class DocumentViewService {
   ownedView(senderId: number): ViewRecord | null { return [...this.views.values()].find((view) => view.senderId === senderId) ?? null }
   createView(root: string, token: string, origin: ReaderOrigin | null): ViewRecord {
     if (this.views.size >= MAX_VIEWS) throw new Error('文档窗口已达到上限，请先关闭暂时不用的窗口')
-    const task = origin?.taskDir ? parseTrellisTaskPath(root, resolve(root, origin.taskDir, 'task.json')) : null
-    const originTaskRef = task ? taskRefFor(readTrellisTaskId(root, task.repoRelativeDir), task.repoRelativeDir) : null
+    const task = origin?.taskDir ? parseProjectTaskPath(root, resolve(root, origin.taskDir, 'task.json')) : null
+    const originTaskRef = task ? taskRefFor(readProjectTaskId(root, task.repoRelativeDir), task.repoRelativeDir) : null
     const view: ViewRecord = { id: randomUUID(), root: canonicalRoot(root), generation: this.authority().generation, token, origin, originTaskRef, senderId: null }
     this.views.set(view.id, view); return view
   }
@@ -238,7 +239,7 @@ export class DocumentViewService {
     const candidates: DocumentVersionCatalog['candidates'] = []
     if (anchorToken) {
       const record = await this.record(root, anchorToken)
-      const task = parseTrellisTaskPath(root, record.source.canonicalPath)
+      const task = parseProjectTaskPath(root, record.source.canonicalPath)
       if (task) for (const [file, title] of [['prd.md', '开发需求（PRD）'], ['design.md', '技术设计（design）'], ['implement.md', '实施计划']] as const) candidates.push({ relativePath: `${task.repoRelativeDir}/${file}`, title })
     }
     return { ok: true, versions: versions.sort((a, b) => b.capturedAt - a.capturedAt), candidates, hasMore: sorted.length > page.length, nextCursor: sorted.length > page.length ? page.at(-1)?.slice(0, -5) ?? null : null }

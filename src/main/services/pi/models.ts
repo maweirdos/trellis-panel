@@ -6,7 +6,7 @@ import { getSettings } from '../store'
 import { decryptKeyOf, resolveEndpoint } from '../ai'
 import { resolveAuthorizedDocumentPath } from '../documents/paths'
 import { piModelSchema, type PiModel } from './protocol'
-import { readBoundedBytes } from '../../daemon/files'
+import { readBoundedBytes } from '../../platform/files'
 import { defaultConfiguredModelId } from '../../../shared/model-selection'
 
 function contextWindow(model: ModelItem): number {
@@ -53,7 +53,7 @@ export function piProjectMcp(root: string, profile?: AcpAgentProfile): { servers
   const bytes = readBoundedBytes(path.canonicalPath, 256 * 1024)
   const parsed = configSchema.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '')))
   const servers = names.map(name => {
-    if (name.replaceAll('-', '_') === 'trellis_knowledge') throw new Error('trellis_knowledge 为内置项目知识工具保留名称，请为自定义 MCP 使用其他名称')
+    if (name.replaceAll('-', '_') === 'crux_knowledge') throw new Error('crux_knowledge 为内置项目知识工具保留名称，请为自定义 MCP 使用其他名称')
     const value = parsed.mcpServers[name]
     if (!value || value.enabled === false) throw new Error(`选定的 MCP 未启用或不存在：${name}`)
     if (Object.values({ ...value.env, ...value.headers }).some(text => text.startsWith('!'))) throw new Error('Pi 项目 MCP 不执行配置中的 !命令；请使用显式环境变量或头字段')

@@ -45,8 +45,8 @@ export function FeishuWorkspaceContent({ root }: ProviderWorkspaceProps): JSX.El
   const bridge = desktop?.feishuWorkspace
   if (hasFeishuApi(bridge)) return <FeishuWorkspace key={projectRootKey(root)} api={bridge} root={root} />
   return <FeishuError title="飞书接入暂不可用" message={hasIpc || navigator.userAgent.includes('Electron/')
-    ? '请从系统托盘退出并重新打开 Crux，以加载飞书集成。'
-    : '请在 Crux 桌面应用中打开此页面。'} />
+    ? '请从系统托盘退出并重新打开 crux，以加载飞书集成。'
+    : '请在 crux 桌面应用中打开此页面。'} />
 }
 
 function useFeishuSnapshot(api: FeishuApi, root: string | null, enabled = true, scopeKey = '') {
@@ -142,7 +142,7 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
   const unlink = async (): Promise<void> => {
     if (!available || !action.current()) return
     const confirmed = await confirmDialog({
-      title: '解除个人飞书账号绑定？', message: 'Crux 将移除此账号的个人授权。',
+      title: '解除个人飞书账号绑定？', message: 'crux 将移除此账号的个人授权。',
       confirmText: '解除绑定', danger: true
     }, signal)
     if (confirmed && action.current() && await action.run(() => api.unlinkAccount({ expectedRoot: null })) !== undefined) refresh()
@@ -178,7 +178,7 @@ function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
       ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}:${account ? 'reauth' : 'bind'}`} canStart={available && (!account || !account.docsReadGranted)}
       begin={() => api.beginAccount({ expectedRoot: null })} read={readAccount} cancel={cancelAccount}
       onClose={() => setDialog(null)} onConnected={refresh}>
-      <p className="my-item-description">使用组织应用授权你的个人飞书账号（若应用已开通 wiki/docx/drive 只读权限，将自动支持在 Crux 内直接预览飞书文档）。</p>
+      <p className="my-item-description">使用组织应用授权你的个人飞书账号（若应用已开通 wiki/docx/drive 只读权限，将自动支持在 crux 内直接预览飞书文档）。</p>
     </FeishuAuthorizationDialog>}</ModalPresence>
   </PreferenceSection>
 }
@@ -219,7 +219,7 @@ function SpaceConnections({ api, root, authorityKey, registration }: {
   const spaceIssue = context.state === 'offline' ? '团队工作区离线'
     : context.state === 'access-revoked' ? '团队空间访问权限已失效'
     : teamReading && !snapshot ? '正在读取团队空间…'
-    : context.state === 'local' ? '请先连接 Crux 团队工作区'
+    : context.state === 'local' ? '请先连接 crux 团队工作区'
     : !canRead ? '请重新核对团队工作区的配对'
     : loadError ? '暂时无法读取团队空间'
     : !snapshot ? '等待读取团队空间'
@@ -393,7 +393,7 @@ function RegisterTarget({ kind, api, root, scopeKey, authorityKey, space, agents
         : available && (runtimes ? <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="my-item-description">暂无可用的本机运行环境</p>
           <Button size="sm" onClick={openEngines}>配置执行引擎</Button>
-        </div> : <p className="my-item-description">请完整退出并重新打开 Crux，以加载飞书运行环境。</p>)}
+        </div> : <p className="my-item-description">请完整退出并重新打开 crux，以加载飞书运行环境。</p>)}
     </div>}
     {assistant && runtime && !defaultModel && <div className="flex flex-wrap items-center gap-2">
       <p className="my-item-description">授权后，配置模型即可处理消息。</p>
@@ -428,7 +428,7 @@ function ConnectionRow({ api, root, entry, label, available, refresh, configure 
     if (!available || !action.current()) return
     const confirmed = await confirmDialog({
       title: `断开「${label}」？`,
-      message: entry.kind === 'organization' ? 'Crux 将停止接收该应用的消息。' : '该机器人将不再响应飞书群中的消息。',
+      message: entry.kind === 'organization' ? 'crux 将停止接收该应用的消息。' : '该机器人将不再响应飞书群中的消息。',
       confirmText: '断开连接', danger: true
     }, signal)
     if (confirmed && action.current() && await action.run(() => api.disconnect(input)) !== undefined) refresh()
@@ -436,7 +436,7 @@ function ConnectionRow({ api, root, entry, label, available, refresh, configure 
   return <PreferenceRow label={label} hint={<span role="status">{entry.kind === 'organization' && `${entry.name} · `}{feishuConnectionStatus(entry)}</span>}
     detail={entry.detail || action.error || operation || remaining.length || memberSetupAvailable ? <div className="space-y-2">
       {memberSetupAvailable && <FeishuDisclosure label="成员如何使用">
-        <p className="my-item-description mt-2 break-words">在 Crux 网页版打开对应空间，从「飞书账号」生成绑定码。私聊此机器人，发送 <code>绑定 &lt;绑定码&gt;</code>，然后就能在允许的群里 @ 助手。</p>
+        <p className="my-item-description mt-2 break-words">在 crux 网页版打开对应空间，从「飞书账号」生成绑定码。私聊此机器人，发送 <code>绑定 &lt;绑定码&gt;</code>，然后就能在允许的群里 @ 助手。</p>
       </FeishuDisclosure>}
       {entry.detail && (connectionIssue ? <FeishuError title="请核对飞书连接" message={entry.detail} /> : <FeishuDisclosure label="连接详情" ariaLabel={`${label}的连接详情`}>
         <p className="my-item-description mt-2 break-words">{entry.detail}</p>

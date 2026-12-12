@@ -4,7 +4,7 @@ import {
   type LegacyIntegrationOperation, type LegacyIntegrationInput, type LegacyIntegrationData
 } from '../../../shared/integration-native'
 import type { IntegrationResult } from '../../../shared/integrations'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { nativeDomainCall } from './runtime'
 
 /** Called only by native feature IPC; the renderer cannot choose an RPC method,

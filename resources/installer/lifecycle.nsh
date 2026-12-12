@@ -12,7 +12,7 @@ Var cruxLifecycleArguments
       GetFullPathName $R7 "$INSTDIR"
       ${If} $R6 != $R7
         ${IfNot} ${Silent}
-          MessageBox MB_OK|MB_ICONEXCLAMATION "更新必须选择原 Crux 安装目录。未更改任何程序文件。"
+          MessageBox MB_OK|MB_ICONEXCLAMATION "更新必须选择原 crux 安装目录。未更改任何程序文件。"
         ${EndIf}
         SetErrorLevel 3
         Quit
@@ -58,7 +58,7 @@ Var cruxLifecycleArguments
         File /oname=$PLUGINSDIR\crux-maintenance.7z "${APP_64}"
         Nsis7z::Extract "$PLUGINSDIR\crux-maintenance.7z"
       !else
-        !error "Crux lifecycle maintenance requires the embedded Windows x64 package"
+        !error "crux lifecycle maintenance requires the embedded Windows x64 package"
       !endif
       StrCpy $R8 "$PLUGINSDIR\crux-maintenance\${APP_EXECUTABLE_FILENAME}"
       Delete "$PLUGINSDIR\crux-lifecycle-receipt.txt"
@@ -74,7 +74,7 @@ Var cruxLifecycleArguments
     ${If} $R9 != 0
       SetErrorLevel $R9
       ${IfNot} ${Silent}
-        MessageBox MB_OK|MB_ICONEXCLAMATION "Crux 未完成退出，安装已取消。原程序文件尚未替换。"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "crux 未完成退出，安装已取消。原程序文件尚未替换。"
       ${EndIf}
       Quit
     ${EndIf}

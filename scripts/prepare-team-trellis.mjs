@@ -30,7 +30,7 @@ function write(path, body) {
 /** Build the same validated six-file payload used by the source installer. */
 export function prepareTeamTrellisBundle() {
   const { manifest, sources } = readTeamTrellisPayload()
-  const output = join(root, 'out', 'team-trellis')
+  const output = join(root, 'out', 'project-tools')
   const files = manifest.files.map(entry => {
     const body = sources.get(entry.path)
     if (!body || !/^(?:task\.py|common\/(?:io|task_store|task_utils|task_authority)\.py|hooks\/linear_sync\.py)$/.test(entry.path)) throw new Error('Invalid team adapter payload entry')
@@ -44,5 +44,5 @@ export function prepareTeamTrellisBundle() {
 
 if (process.argv[1] && key(resolve(process.argv[1])) === key(fileURLToPath(import.meta.url))) {
   const result = prepareTeamTrellisBundle()
-  console.log(`Prepared Trellis team adapter v1 (${result.files} files): ${result.output}`)
+  console.log(`Prepared crux team adapter v1 (${result.files} files): ${result.output}`)
 }

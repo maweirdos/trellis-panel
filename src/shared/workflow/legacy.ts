@@ -7,13 +7,13 @@ import { definitionRefSchema, type DefinitionRef } from './identity'
 import { portableWorkflowDefinitionSchema, type PortableWorkflowDefinition } from './portable-definition'
 
 export const legacyTaskRecordSchema = z.object({ id: workflowIdSchema, status: z.string() }).catchall(workflowJsonSchema)
-export type LegacyTaskSnapshot = { localTask: LocalTaskRef; trellisTaskId: string; localStatus: string; original: WorkflowJson }
+export type LegacyTaskSnapshot = { localTask: LocalTaskRef; projectTaskId: string; localStatus: string; original: WorkflowJson }
 
 export function snapshotLegacyTask(raw: unknown, verifiedLocalTask: LocalTaskRef): LegacyTaskSnapshot {
   const record = legacyTaskRecordSchema.parse(raw)
   return {
     localTask: localTaskRefSchema.parse(verifiedLocalTask),
-    trellisTaskId: record.id,
+    projectTaskId: record.id,
     localStatus: record.status,
     original: workflowJsonSchema.parse(JSON.parse(JSON.stringify(record)))
   }

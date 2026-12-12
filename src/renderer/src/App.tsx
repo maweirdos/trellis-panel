@@ -1,5 +1,5 @@
 import '@shared/csp-validation'
-import { WorkspaceHostContext } from './crux/workspace-host'
+import { WorkspaceHostContext } from '../../../packages/workspace-ui/src/workspace-host'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react'
 import { useApp } from './store'
 import { api, hasIpc } from './api'
@@ -16,7 +16,7 @@ import { DialogHost } from './components/Dialogs'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { getReading } from './utils/reading'
 import { attachDocumentChangedSource } from './reader/document-session-hub'
-import { dispatchEscKey } from './utils/esc-layer'
+import { dispatchEscKey } from '../../../packages/workspace-ui/src/esc-layer'
 import { MyApp } from './my/layout/MyApp'
 import { BrandMotion } from './my/BrandMotion'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
@@ -229,8 +229,8 @@ function AppWindow(): JSX.Element {
 
   useEffect(() => {
     const open = (): void => setOnboardingOpen(true)
-    window.addEventListener('trellis-open-onboarding', open)
-    return () => window.removeEventListener('trellis-open-onboarding', open)
+    window.addEventListener('crux-open-onboarding', open)
+    return () => window.removeEventListener('crux-open-onboarding', open)
   }, [])
 
   const finishOnboarding = async (outcome: 'completed' | 'skipped'): Promise<void> => {

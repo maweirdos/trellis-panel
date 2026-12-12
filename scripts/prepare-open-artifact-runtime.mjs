@@ -1,6 +1,6 @@
 /**
  * Ship @open-artifact/cli (or a future custom Fork via CRUX_OPEN_ARTIFACT_SOURCE_DIR)
- * outside ASAR so Crux's managed Node 24 runtime executes it directly.
+ * outside ASAR so crux's managed Node 24 runtime executes it directly.
  *
  * Also handles localization negotiation:
  * - Plan B (current): injects lightweight non-invasive zh-CN UI overlay into bundled editors
@@ -141,7 +141,7 @@ function injectEditorLocalizationOverlay(root, outputDir, locale) {
     }
 
     const scriptContent = [
-      `/* Crux Open Artifact i18n overlay (${locale}/${editorType}) */`,
+      `/* crux Open Artifact i18n overlay (${locale}/${editorType}) */`,
       `globalThis.__CRUX_OA_I18N_PAYLOAD__ = ${JSON.stringify(payload)};`,
       catalog.runtimeCode
     ].join('\n')

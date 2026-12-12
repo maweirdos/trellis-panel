@@ -13,7 +13,7 @@ function loadMain(filename, source, cache) {
   main.id = '.'
   main.filename = filename
   main.paths = Module._nodeModulePaths(path.dirname(filename))
-  if (cache) Object.defineProperty(main, '__trellisManagedCache', { value: cache })
+  if (cache) Object.defineProperty(main, '__cruxManagedCache', { value: cache })
   require.main = main
   process.mainModule = main
   Module._cache[filename] = main
@@ -50,10 +50,11 @@ function launch(argv = process.argv.slice(2)) {
       bytes = fs.readFileSync(filename)
       compatibility = inspectCompatibility(bytes)
       if (compatibility.supported) {
-        if (process.env.TRELLIS_ZCODE_STARTUP_CACHE_DIR) {
+        const cacheDir = process.env.CRUX_ZCODE_STARTUP_CACHE_DIR ?? process.env.TRELLIS_ZCODE_STARTUP_CACHE_DIR
+        if (cacheDir) {
           try {
             const { createManagedPluginCache } = require('./managed-plugin-cache.cjs')
-            cache = createManagedPluginCache({ originalCli: filename, cliHash: compatibility.hash, cacheDir: process.env.TRELLIS_ZCODE_STARTUP_CACHE_DIR, eager: prepare })
+            cache = createManagedPluginCache({ originalCli: filename, cliHash: compatibility.hash, cacheDir, eager: prepare })
             if (cache.trustedAssetsAvailable) {
               transformed = transformVerifiedSource(bytes.toString('utf8'), prepare)
             } else cacheReason = 'trusted-assets-unavailable'

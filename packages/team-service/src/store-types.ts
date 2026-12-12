@@ -6,7 +6,7 @@ export type StorePrincipal = {
   person: TeamPerson; actor: StoreActor; deviceId: string | null; projectId: string | null;
   csrfToken: string | null
 }
-export type StoreOptions = { dataDir: string; issuer: string; bootstrapSubject: string; identityProvider?: 'oidc' | 'gitlab'; sessionTtlMs: number; pairingTtlMs: number; onlineTtlMs: number }
+export type StoreOptions = { dataDir: string; expectedInstanceId?: string; issuer: string; bootstrapSubject: string; identityProvider?: 'oidc' | 'gitlab'; sessionTtlMs: number; pairingTtlMs: number; onlineTtlMs: number }
 export type StoreOperation = 'health' | 'createLogin' | 'consumeLogin' | 'completeLogin' | 'authenticate' | 'logout'
   | 'people' | 'setPersonActive' | 'teams' | 'createTeam' | 'createOrganization' | 'teamMembers' | 'setTeamMember' | 'projects' | 'createProject' | 'projectMembers' | 'setProjectMember'
   | 'publish' | 'materials' | 'versions' | 'document' | 'recordFeedback' | 'feedback' | 'events' | 'command'

@@ -4,7 +4,7 @@ import { canonicalWorkflowJson } from '../../shared/workflow'
 import { nativeStateRequests, type NativeStateInput } from '../../shared/native-state'
 import { defaultSettings } from '../services/store'
 import type { DaemonContext } from './context'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { DaemonNativeState } from './native-state'
 import type { ProtectedSettingsOwner } from './settings-owner'
 

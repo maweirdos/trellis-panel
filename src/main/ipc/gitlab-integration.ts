@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { GITLAB_IPC, gitlabRequests, gitlabResults, type GitlabInput, type GitlabMethod, type GitlabOutput } from '../../shared/gitlab-integration'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import { IntegrationError } from '../services/integrations/types'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import type { GitlabWorkspaceActions } from '../services/integrations/gitlab-workspace'
 import { handle } from './registry'
 

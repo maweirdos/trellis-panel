@@ -2,7 +2,7 @@ import type { CruxApi, CruxFailure, CruxPendingCommand, CruxSnapshot } from '../
 import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot, type CruxWorkspaceContext } from '../../../src/shared/crux-remote'
 import { cruxMutationInputSchemas, type CruxMutationName } from '../../../src/shared/crux-domain/commands'
 import { triageQueue } from '../../../src/shared/crux-domain/planning'
-import type { TrellisApi } from '../../../src/shared/types'
+import type { DesktopApi } from '../../../src/shared/types'
 import type { TeamProject, TeamSession } from './contracts'
 import { ApiError, archiveCommand, authEvents, canRetry, isClientSession, pendingCommands, prepareCommand, reconcileCommand, request, sendCommand, type PendingCommand, type PreparedCommand } from './client'
 import { BrowserCreationApi } from './creation-browser-api'
@@ -330,13 +330,13 @@ export function bindBrowserCrux(workspace: BrowserCruxWorkspace): () => void {
   return () => { workspace.dispose(); if (active === workspace) active = null }
 }
 
-/** Shared renderer imports are redirected here by Vite; never install window.trellis. */
+/** Shared renderer imports are redirected here by Vite; never install window.crux. */
 const crux = new Proxy({} as CruxApi, { get: (_target, property) => {
   if (property === 'onWorkspaceChanged') return (callback: (context: CruxWorkspaceContext) => void) => active?.crux.onWorkspaceChanged(callback) ?? (() => {})
   return (...args: unknown[]) => {
     if (!active) return Promise.resolve({ ok: false, error: '浏览器工作区尚未连接', code: 'WORKSPACE_UNAVAILABLE' })
     const method = Reflect.get(active.crux, property)
-    if (typeof method !== 'function') return Promise.reject(new ApiError('UNSUPPORTED_WEB_ACTION', `浏览器不支持 Crux.${String(property)}`))
+    if (typeof method !== 'function') return Promise.reject(new ApiError('UNSUPPORTED_WEB_ACTION', `浏览器不支持 crux.${String(property)}`))
     return Reflect.apply(method, active.crux, args)
   }
 } })
@@ -353,7 +353,7 @@ function unsupportedNative(path: string): unknown {
     get: (_target, property) => property === 'then' ? undefined : unsupportedNative(`${path}.${String(property)}`)
   })
 }
-// TrellisApi is the shared renderer's type boundary. Support Crux, creations and the trusted
+// DesktopApi is the shared renderer's type boundary. Support crux, creations and the trusted
 // team-management route; every desktop action rejects explicitly.
 function progressUnavailable(message = '浏览器工作区不支持此进度操作。') {
   return Promise.resolve(ipcFail(IpcErrorCode.Unavailable, message))
@@ -395,6 +395,6 @@ export const api = new Proxy({
     if (target.origin !== location.origin || target.pathname !== '/' || target.search || target.hash !== '#people') throw new ApiError('UNSUPPORTED_WEB_ACTION', '网页版仅支持前往当前服务的团队与邀请页面')
     location.hash = '#people'
   }
-}, { get: (target, property) => property in target ? Reflect.get(target, property) : unsupportedNative(String(property)) }) as unknown as TrellisApi
-/** A compatible Crux bridge is present; this does not claim native IPC availability. */
+}, { get: (target, property) => property in target ? Reflect.get(target, property) : unsupportedNative(String(property)) }) as unknown as DesktopApi
+/** A compatible crux bridge is present; this does not claim native IPC availability. */
 export const hasIpc = true

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RUNTIME_BULK, type RuntimeBlob, type RuntimeWire } from '../../../shared/daemon/wire'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 
 type Entry = RuntimeBlob & { root: string; offset: number; sealed: boolean; expires: number }
 /** Bounded, opaque spool. No client paths, cross-workspace reads or unbounded socket queues. */

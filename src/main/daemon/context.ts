@@ -1,4 +1,5 @@
-import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from './host-env'
+import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from '../platform/host-env'
+import { profileDirectory, profilePaths } from '../platform/storage-paths'
 import { protectedStorage as safeStorage, installProtectedStorage } from './protected-storage'
 import { NativeProtection, decodeProtectedCiphertext } from './protection'
 import { createHash, randomBytes } from 'node:crypto'
@@ -6,8 +7,8 @@ import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { daemonIdentitySchema, type DaemonIdentity, type ProcessOwner } from '../../shared/daemon/identity'
 import { processIdentity, protectDirectory } from './native'
-import { readBounded, writeAtomic } from './files'
-import { DaemonError } from './errors'
+import { readBounded, writeAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 import { readLease, reconcileStaleLease, verifiedLease, type DaemonLease } from './lease'
 import { z } from 'zod'
 
@@ -38,10 +39,8 @@ async function createContextBase(purpose: 'ordinary' | 'historical-control'): Pr
   const canonical = realpathSync(userData)
   const mode = isPackagedApp() ? 'production' : 'development'
   const profileId = digest(`${owner.userId}\0${canonical.toLowerCase()}\0${mode}`)
-  const directory = join(canonical, 'daemon-v1', mode)
-  if (purpose === 'ordinary') mkdirSync(directory, { recursive: true })
-  else { assertExistingDirectory(join(canonical, 'daemon-v1')); assertExistingDirectory(directory) }
-  if (lstatSync(join(canonical, 'daemon-v1')).isSymbolicLink() || lstatSync(directory).isSymbolicLink()) throw new DaemonError('E_DENIED', 'The daemon state directory cannot be redirected.')
+  const directory = profilePaths(canonical, mode).runtime
+  profileDirectory(canonical, directory, purpose === 'ordinary')
   if (purpose === 'ordinary') {
     await protectDirectory(join(canonical, 'daemon-v1'))
     await protectDirectory(directory)

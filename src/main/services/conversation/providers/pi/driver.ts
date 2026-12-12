@@ -1,4 +1,4 @@
-import { isPackagedApp } from '../../../../daemon/host-env'
+import { isPackagedApp } from '../../../../platform/host-env'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -9,8 +9,8 @@ import { cleanModelDisplayName } from '../../../../../shared/model-selection'
 import type { AcpSessionRecord } from '../../../../../shared/types'
 import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
 import type { WorkcopyLease, WorkcopyOwner } from '../../../../../shared/workcopy-use'
-import { DaemonError } from '../../../../daemon/errors'
-import { readBounded, writeExclusiveAtomic } from '../../../../daemon/files'
+import { DaemonError } from '../../../../platform/errors'
+import { readBounded, writeExclusiveAtomic } from '../../../../platform/files'
 import { resolveNodeRuntime, validateNodeExecutable } from '../../../acp/managed-node'
 import { findExecutable } from '../../../acp/setup'
 import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '../../../knowledge-mcp'
@@ -197,7 +197,7 @@ class PiConversationDriver implements ConversationDriverSession {
     if (binding && binding.model !== model) throw new DaemonError('E_CONFLICT', '请使用原模型恢复 Pi SDK 会话')
     const sessionKey = binding?.sessionKey ?? randomUUID()
     const generation = randomUUID()
-    const owner: WorkcopyOwner = { kind: 'agent', id: sessionKey, generation, label: 'Crux Agent (Pi SDK)' }
+    const owner: WorkcopyOwner = { kind: 'agent', id: sessionKey, generation, label: 'crux Agent (Pi SDK)' }
     const meta: AcpSessionRecord = {
       engine: 'pi', sessionId: sessionKey, agentId: 'pi', agentName: owner.label,
       projectRoot: this.root, cwd: this.root, status: 'starting', startedAt: Date.now(), events: [],
@@ -212,7 +212,7 @@ class PiConversationDriver implements ConversationDriverSession {
       runtime = new PiConversationRuntime({
         meta, argv: [this.node, this.entry], dataDirectory: checkedDirectory(this.directory), nativeJobs: jobs,
         mcpServers: () => [
-          ...(knowledge?.servers().map(server => ({ name: 'trellis_knowledge', config: {
+          ...(knowledge?.servers().map(server => ({ name: 'crux_knowledge', config: {
             type: 'http', url: server.url, headers: Object.fromEntries(server.headers.map(header => [header.name, header.value])), exposure: 'direct',
           } })) ?? []),
           ...(artifactMcp ? [{ name: 'open-artifact', config: {
@@ -507,7 +507,7 @@ export function createPiDriverRegistration(): ConversationDriverRegistration {
       input.assertCanSpawn()
       const entry = piEngineEntry()
       if (!existsSync(entry) || !lstatSync(entry).isFile() || relative(entry, realpathSync.native(entry)) !== '') {
-        throw new DaemonError('E_UNAVAILABLE', 'Pi SDK worker 资源缺失，请重新安装 Crux')
+        throw new DaemonError('E_UNAVAILABLE', 'Pi SDK worker 资源缺失，请重新安装 crux')
       }
       const driver = new PiConversationDriver(input, await nodeExecutable(), entry)
       input.assertCanSpawn()

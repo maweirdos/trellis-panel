@@ -840,7 +840,7 @@ export function ExternalWorkWorkspace({
         </PageLayout>
       </div>
 
-      {/* 复用 Crux 统一右侧抽屉与伴随舞台（共享拖拽分屏、多标签、沉浸放大与分层 Esc） */}
+      {/* 复用 crux 统一右侧抽屉与伴随舞台（共享拖拽分屏、多标签、沉浸放大与分层 Esc） */}
       <WorkspaceCompanionShell
         open={Boolean(selectedItem)}
         ownerKey={selectedItem ? `${scopeKey}:${selectedItem.ref.remoteId}` : null}

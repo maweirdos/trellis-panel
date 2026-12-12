@@ -42,7 +42,7 @@ export function emitHostEventSink(channel: string, payload: unknown): void {
     state().hostEventSink?.(channel, payload)
   } catch {
     process.emitWarning('Host observation delivery failed; native execution remains owned.', {
-      code: 'TRELLIS_HOST_OBSERVER'
+      code: 'CRUX_HOST_OBSERVER'
     })
   }
 }

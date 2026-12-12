@@ -9,7 +9,7 @@ import { LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '../../
 import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
 import type { WorkspaceGrant } from '../../../shared/daemon'
 import type { NativeTaskPreparationAuthority } from './task-preparation'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 
 export interface RuntimeDispatchContext {
   workspace?: WorkspaceGrant

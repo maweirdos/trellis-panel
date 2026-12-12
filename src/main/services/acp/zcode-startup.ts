@@ -1,36 +1,23 @@
-import { getAppPath, getUserDataPath, isPackagedApp } from '../../daemon/host-env'
+import { getAppPath, hostPaths, isPackagedApp } from '../../platform/host-env'
+import { profileDirectory } from '../../platform/storage-paths'
 import { execFile } from 'node:child_process'
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { writeAtomic } from '../../daemon/files'
-import { acpDataPath } from './metadata'
+import { writeAtomic } from '../../platform/files'
 
 const preparations = new Map<string, Promise<void>>()
 const resultSchema = z.object({ version: z.literal(1), status: z.enum(['prepared', 'unsupported', 'degraded', 'fallback']) }).passthrough()
 
 export function zcodeStartupCacheDirectory(): string {
-  try { return join(realpathSync.native(getUserDataPath()), 'acp', 'runtime-cache', 'zcode') }
-  catch { return acpDataPath('runtime-cache', 'zcode') }
+  const paths = hostPaths()
+  return profileDirectory(paths.root, join(paths.cache, 'zcode'))
 }
 
 function loaderPath(): string {
   return isPackagedApp()
     ? join(process.resourcesPath, 'adapters', 'zcode-acp', 'src', 'managed-zcode-launch.cjs')
     : join(getAppPath(), 'adapters', 'zcode-acp', 'src', 'managed-zcode-launch.cjs')
-}
-function cacheDirectory(): string {
-  const root = getUserDataPath()
-  const directory = zcodeStartupCacheDirectory()
-  mkdirSync(directory, { recursive: true })
-  for (const item of [root, join(root, 'acp'), join(root, 'acp', 'runtime-cache'), directory]) {
-    const entry = lstatSync(item)
-    if (!entry.isDirectory() || entry.isSymbolicLink()) throw Error('Startup cache directory was redirected')
-  }
-  const expected = join(realpathSync.native(root), 'acp', 'runtime-cache', 'zcode')
-  const key = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
-  if (key(realpathSync.native(directory)) !== key(expected)) throw Error('Startup cache left its owned profile')
-  return directory
 }
 
 /** One automatic preparation after installation selection; never authenticates
@@ -48,8 +35,8 @@ export function prepareBundledZcodeStartup(nodePath: string, cliPath: string): P
     try {
       const loader = loaderPath(), entry = lstatSync(loader)
       if (!entry.isFile() || entry.isSymbolicLink()) return
-      directory = cacheDirectory()
-      const env: NodeJS.ProcessEnv = { ...process.env, TRELLIS_ZCODE_STARTUP_CACHE_DIR: directory }
+      directory = zcodeStartupCacheDirectory()
+      const env: NodeJS.ProcessEnv = { ...process.env, CRUX_ZCODE_STARTUP_CACHE_DIR: directory }
       delete env.ELECTRON_RUN_AS_NODE; delete env.ELECTRON_RENDERER_URL; delete env.CRUX_DEBUG_PORT
       const value: unknown = await new Promise((resolve, reject) => {
         execFile(nodePath, [loader, '--prepare', cliPath], { env, cwd: dirname(cliPath), windowsHide: true, timeout: 180_000, maxBuffer: 16 * 1024, encoding: 'utf8' }, (error, stdout) => {

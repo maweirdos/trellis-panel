@@ -1,3 +1,4 @@
+import { sessionKeys } from './session-keys'
 import { z } from 'zod'
 import {
   governanceCommandInputSchema, governanceCommandReplySchema, governanceCommandSchema, governanceListInputSchema, governanceListSchema,
@@ -19,7 +20,7 @@ export type BrowserGovernanceOptions = { projectId: string; session: TeamSession
 const referenceSchema = z.object({ scope: governanceRecoveryScopeSchema, origin: z.string().url(), projectId: teamIdSchema, accountId: teamIdSchema, instanceId: teamIdSchema, epoch: teamIdSchema, commandId: teamIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), action: z.string().max(50), state: z.enum(['pending', 'unknown', 'rejected', 'committed']), createdAt: z.number().int().nonnegative(), error: z.string().max(2000).nullable() }).strict()
 type Reference = z.infer<typeof referenceSchema>
 type Owner = { scope: GovernanceRecoveryScope; instanceId: string; epoch: string; accountId: string; generation: number }
-const STORAGE = 'trellis-team-governance-command-refs-v1'
+const STORAGE = sessionKeys.governance
 const scopeKey = (scope: GovernanceRecoveryScope): string => JSON.stringify(governanceRecoveryScopeSchema.parse(scope))
 const taskScope = (scope: Extract<GovernanceRecoveryScope, { lane: 'inputs' }>): TaskInputScope => ({ workspaceKey: scope.workspaceKey, spaceId: scope.spaceId, taskId: scope.taskId, taskCreatedAt: scope.taskCreatedAt })
 

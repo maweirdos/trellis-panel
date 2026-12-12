@@ -1,4 +1,4 @@
-# Trellis team service
+# crux team service
 
 An independent Node service for shared materials, project membership, collaboration
 records and outbound desktop identities. Coding repositories, native Agent loops,
@@ -83,7 +83,11 @@ the issuer origin. Register its native loopback callback separately from the Web
 callback. `/api/identity` exposes this public ID and the verified subject without
 sharing server OAuth tokens. Keep confidential client secrets in deployment secrets.
 
-`TEAM_DATA_DIR` defaults to `./team-data`. Use a filesystem that supports hard
+Local startup and the backup CLI use the same [per-user data directory](../../docs/team-collaboration.md#persistent-data)
+regardless of the working directory. Intranet deployments must set `TEAM_DATA_DIR`.
+Explicit paths must be absolute and outside Git worktrees. If startup reports
+an older database, stop its owner and select the original external directory
+explicitly. Preserve the database and blob directory together. Use a filesystem that supports hard
 links for publishing immutable bodies. Give this directory to one service
 instance and restrict OS access. A live owner lock prevents another writer. A dead
 process lock is retained as a stale evidence file before a new owner is admitted;
@@ -192,7 +196,9 @@ npm run backup -- create /new/backup-directory
 npm run backup -- restore /new/stopped-data-directory /existing/backup-directory
 ```
 
-Backup targets must be new directories outside the active store. Restore verifies
+The CLI checks the source database and instance ID before opening a writer.
+Backup and restore targets must be new absolute paths outside Git worktrees.
+Keep backups outside the active store. Restore verifies
 database/body digests, supported schema, SQLite integrity, blob references and
 instance/epoch before publishing a new directory. Existing stores/backups are
 never overwritten. Failed restore staging data is retained for inspection.

@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { externalDataDirectory, teamDataDirectory } from './data-directory.mts'
 
 const originSchema = z.string().url().transform((value) => new URL(value)).refine((value) => !value.username && !value.password && value.pathname === '/' && !value.search && !value.hash, 'Expected an origin without credentials or path')
 const loopback = (url: URL): boolean => ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
@@ -32,11 +33,11 @@ export type TeamServiceConfigInput = z.input<typeof teamServiceConfigSchema>
 export type TeamServiceConfig = z.infer<typeof teamServiceConfigSchema>
 export function parseTeamConfig(input: TeamServiceConfigInput): TeamServiceConfig {
   const value = teamServiceConfigSchema.parse(input)
-  return { ...value, allowSelfRegistration: value.allowSelfRegistration ?? (value.deploymentMode === 'local' && loopback(value.publicOrigin)), dataDir: resolve(value.dataDir), ...(value.webDir ? { webDir: resolve(value.webDir) } : {}) }
+  return { ...value, allowSelfRegistration: value.allowSelfRegistration ?? (value.deploymentMode === 'local' && loopback(value.publicOrigin)), dataDir: externalDataDirectory(value.dataDir), ...(value.webDir ? { webDir: resolve(value.webDir) } : {}) }
 }
 export function teamConfigFromEnvironment(env: NodeJS.ProcessEnv = process.env): TeamServiceConfigInput {
   return {
-    dataDir: env.TEAM_DATA_DIR ?? './team-data', publicOrigin: env.TEAM_PUBLIC_ORIGIN ?? 'http://127.0.0.1:5441',
+    dataDir: teamDataDirectory(env), publicOrigin: env.TEAM_PUBLIC_ORIGIN ?? 'http://127.0.0.1:5441',
     deploymentMode: env.TEAM_DEPLOYMENT_MODE === 'intranet' ? 'intranet' : 'local',
     ...(env.TEAM_ALLOW_SELF_REGISTRATION !== undefined ? { allowSelfRegistration: env.TEAM_ALLOW_SELF_REGISTRATION === '1' } : {}),
     ...(env.TEAM_OIDC_ISSUER || env.TEAM_OIDC_CLIENT_ID || env.TEAM_OIDC_CLIENT_SECRET ? { oidc: { issuer: env.TEAM_OIDC_ISSUER ?? '', clientId: env.TEAM_OIDC_CLIENT_ID ?? '', ...(env.TEAM_OIDC_CLIENT_SECRET ? { clientSecret: env.TEAM_OIDC_CLIENT_SECRET } : {}) } } : {}),

@@ -48,4 +48,4 @@ frames.forEach((frame, i) => {
   offset += frame.length
 })
 await writeFile(resolve(output, 'icon.ico'), Buffer.concat([header, ...frames]))
-console.log(`Generated same-source Crux vectors, ${BRAND_ICON_SIZES.length} PNG sizes, transparent tray marks and ${sizes.length}-frame ICO`)
+console.log(`Generated same-source crux vectors, ${BRAND_ICON_SIZES.length} PNG sizes, transparent tray marks and ${sizes.length}-frame ICO`)

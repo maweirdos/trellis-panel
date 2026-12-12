@@ -29,7 +29,7 @@ export function registerChannelsIpc(): void {
     return res
   })
 
-  /** 任务派发台：把一个 Trellis 任务 / 一句话需求派发给 AI worker（自动建频道 + 结构化指令） */
+  /** 任务派发台：把一个 项目任务 / 一句话需求派发给 AI worker（自动建频道 + 结构化指令） */
   handle(ipcInvoke.channel.dispatch, async (_e, input: { taskDir?: string; text?: string; channel?: string }) => {
     const root = getProjectRoot()
     if (!root) return noProject()

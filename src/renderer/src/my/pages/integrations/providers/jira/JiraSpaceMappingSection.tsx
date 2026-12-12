@@ -296,7 +296,7 @@ export function SpaceJiraMappingForm({
 }
 
 /**
- * 供「应用集成 → Jira」内部使用的双层配置块（致敬 HiFox 全局默认 + 各空间同源折叠配置）：
+ * 供「应用集成 → Jira」内部使用的双层配置块：
  * 上半区：全局 Jira 联动默认规则
  * 下半区：各空间 Jira 映射（折叠卡片，内容同空间设置页，实时同步）
  */

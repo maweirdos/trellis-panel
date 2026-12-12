@@ -98,7 +98,7 @@ function defaultDesktopDeviceName(): string {
     if (ua.includes('Macintosh')) return 'macOS 桌面端'
     if (ua.includes('Linux')) return 'Linux 桌面端'
   }
-  return 'Crux 桌面端'
+  return 'crux 桌面端'
 }
 
 async function collectPages<T>(load: (cursor?: string) => Promise<{ ok: true; value: TeamPage<T> } | { ok: false; code: string; error: string; outcomeUnknown: boolean }>): Promise<T[]> {

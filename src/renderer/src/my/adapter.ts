@@ -3,7 +3,7 @@ import type { ProjectSnapshot, TaskInfo } from '../../../shared/types'
 import { createDemoDataset } from './data'
 import type { Issue, IssueActivity, Member, MyDataset, Priority, WorkItemState } from './types'
 
-export const TRELLIS_PROJECT_ID = 'trellis'
+export const LOCAL_PROJECT_ID = 'project'
 
 export const MY_STATES: WorkItemState[] = [
   { id: 'st-backlog', name: '未规划', color: 'var(--my-txt-icon-states-backlog)', group: 'backlog', sequence: 15000 },
@@ -94,7 +94,7 @@ function buildTaskIssue(task: TaskInfo, byDir: Map<string, TaskInfo>): Issue {
   const subIssueIds = (record?.children ?? []).filter((dir) => byDir.has(dir))
   const issue: Issue = {
     id: task.dirName,
-    projectId: TRELLIS_PROJECT_ID,
+    projectId: LOCAL_PROJECT_ID,
     sequenceId: 0,
     name: title,
     description: record?.description ?? '',
@@ -148,15 +148,15 @@ export function deriveDataset(snapshot: ProjectSnapshot | null): MyDataset {
   const createdCount = issues.length
   return {
     workspace: {
-      name: snapshot.meta.name || 'Trellis 项目',
-      slug: 'trellis',
+      name: snapshot.meta.name || '本地项目',
+      slug: 'project',
       memberId: snapshot.meta.developer ?? members[0]?.id ?? '我'
     },
     members: members.length > 0 ? members : [{ id: '我', name: '我', avatarColor: 'var(--my-avatar-bg)', role: 'Admin' }],
     projects: [
       {
-        id: TRELLIS_PROJECT_ID,
-        name: snapshot.meta.name || 'Trellis 项目',
+        id: LOCAL_PROJECT_ID,
+        name: snapshot.meta.name || '本地项目',
         icon: (snapshot.meta.name || 'T').slice(0, 1),
         color: 'var(--my-avatar-bg)',
         description: `${createdCount} 个工作项 · ${snapshot.archived.length} 个已归档`,
@@ -188,7 +188,7 @@ export function issueToTaskPatch(issue: Issue): {
   description?: string
   cycle?: string | null
 } {
-  // status / completedAt 属任务生命周期字段，由 Trellis 工作流（task.py）管理；
+  // status / completedAt 属任务生命周期字段，由 项目工作流（task.py）管理；
   // 面板补丁只携带白名单内元数据，避免“看似已保存、落盘被忽略”的假成功。
   const patch: {
     priority?: string

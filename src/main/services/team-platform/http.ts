@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema } from '../../../shared/team-platform'
-import { TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES } from '../../../shared/team-auth'
+import { TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES } from '../../../shared/team-auth'
+import { sessionProofHeaders, sessionVerified } from '../../../shared/contracts/team-session'
 import { DesktopTeamError, type TeamTransportFailure } from './types'
 
 const commandDenials = new WeakSet<DesktopTeamError>()
@@ -163,7 +164,7 @@ export class TeamHttp {
     }
   }
   async authOptions<T extends z.ZodType>(origin: string, schema: T): Promise<TeamHttpReply<z.output<T>>> {
-    const exchange = await this.exchange(origin, '/api/auth/options', 'api', { [TEAM_AUTH_OPTIONS_CAPABILITY_HEADER]: TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES }, undefined, false, false)
+    const exchange = await this.exchange(origin, '/api/auth/options', 'api', { [TEAM_AUTH_OPTIONS_CAPABILITY_HEADER]: TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES, [LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER]: TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES }, undefined, false, false)
     return { value: this.value(schema, exchange, false, '/api/auth/options'), setCookies: this.setCookies(exchange.response) }
   }
   async localAuth<T extends z.ZodType>(origin: string, operation: 'login' | 'register', schema: T, challenge: TeamBrowserCredentials, body: unknown): Promise<TeamHttpReply<z.output<T>>> {
@@ -171,9 +172,9 @@ export class TeamHttp {
     return { value: this.value(schema, exchange, true, `/auth/local/${operation}`), setCookies: this.setCookies(exchange.response) }
   }
   async browserRequest<T extends z.ZodType>(origin: string, path: string, schema: T, credentials: TeamBrowserCredentials, body?: unknown, outcomeUnknown = body !== undefined): Promise<z.output<T>> {
-    const exchange = await this.exchange(origin, path, path === '/auth/logout' ? 'local-auth' : 'api', { Origin: origin, Cookie: credentials.cookie, 'X-CSRF-Token': credentials.csrfToken, 'X-Trellis-Session-Proof': credentials.csrfToken }, body, outcomeUnknown, false)
+    const exchange = await this.exchange(origin, path, path === '/auth/logout' ? 'local-auth' : 'api', { Origin: origin, Cookie: credentials.cookie, 'X-CSRF-Token': credentials.csrfToken, ...sessionProofHeaders(credentials.csrfToken) }, body, outcomeUnknown, false)
     const value = this.value(schema, exchange, outcomeUnknown, path)
-    if (exchange.response.headers.get('x-trellis-session-verified') !== '1') throw new DesktopTeamError('SESSION_UNVERIFIED', '团队服务未确认原桌面账号会话，请升级匹配的服务端', outcomeUnknown)
+    if (!sessionVerified(exchange.response.headers)) throw new DesktopTeamError('SESSION_UNVERIFIED', '团队服务未确认原桌面账号会话，请升级匹配的服务端', outcomeUnknown)
     return value
   }
 }

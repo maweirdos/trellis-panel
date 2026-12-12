@@ -1,7 +1,7 @@
 import type { ExternalConversation, TaskConversationSource, TaskConversationSourceStatus } from '../../../shared/task-conversations'
 
 /** Main-only evidence; never spread these fields into renderer responses. */
-export type NativeTaskEvidence = NativeIdentity & { taskDir: string; trellisId: string | null; occurredAt: number }
+export type NativeTaskEvidence = NativeIdentity & { taskDir: string; projectTaskId: string | null; occurredAt: number }
 export type NativeRuntimeAlias = NativeIdentity & { conversationId: string }
 export type NativeHistoryFile = {
   conversation: ExternalConversation; sourceRoot: string; file: string; providerId?: string

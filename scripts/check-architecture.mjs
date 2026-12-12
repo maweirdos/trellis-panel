@@ -15,6 +15,7 @@ const dot = process.argv.includes('--dot')
 const shared = 'src/shared'
 const renderer = 'src/renderer'
 const web = 'packages/team-web/src'
+const workspaceUi = 'packages/workspace-ui/src'
 // These implementations are provided by the desktop host. Shared UI may use their types.
 const desktopOnlyViews = new Set([
   'pages/Chat.tsx', 'conversation-workbench/ConversationWorkbench.tsx', 'components/ChatCodeBlock.tsx',
@@ -23,11 +24,12 @@ const desktopOnlyViews = new Set([
 const standalone = { node: true, imports: [] }
 const hosts = new Map([
   [shared, { imports: [] }],
-  [renderer, { imports: [shared] }],
+  [renderer, { imports: [shared, workspaceUi] }],
+  [workspaceUi, { imports: [renderer, shared] }],
   ['src/preload', { node: true, electron: true, imports: [shared] }],
   ['src/main', { node: true, electron: true, imports: [shared] }],
   ['packages/team-service/src', { node: true, imports: [shared] }],
-  [web, { imports: [renderer, shared] }],
+  [web, { imports: [workspaceUi, shared] }],
   ...globSync('adapters/*', { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => ['adapters/' + entry.name, standalone]),
   ['adapters', standalone],
@@ -120,8 +122,20 @@ function literalReferences(source) {
 const parse = (name, code) => ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false)
 const references = new Map()
 const typedEntries = []
+for (const file of globSync(web + '/**/*.css')) {
+  if (/@import\s+(?:url\(\s*)?['"][^'"]*src\/renderer\//.test(readFileSync(file, 'utf8'))) {
+    violations.add(file + ' must use the shared workspace stylesheet entry')
+  }
+}
 for (const file of files) {
   const content = readFileSync(file, 'utf8')
+  if (file.startsWith('src/main/') && !['src/main/bootstrap.ts', 'src/main/platform/storage-paths.ts'].includes(file) &&
+      /\bgetPath\s*\(\s*['"`]userData['"`]\s*\)/.test(content)) {
+    violations.add(file + ' must resolve application data through platform/storage-paths')
+  }
+  if ((file.startsWith('src/') || file.startsWith(web + '/')) && /\bwindow\.trellis\b|\bTrellisApi\b/.test(content)) {
+    violations.add(file + ' must use window.crux and DesktopApi')
+  }
   const refs = literalReferences(parse(file, content))
   references.set(file, refs)
   if (declaration.test(file)) {
@@ -159,6 +173,12 @@ if (typedEntries.length) {
 }
 
 function checkBoundary(file, layer, target) {
+  if (file.startsWith('src/main/platform/') && !target.startsWith('src/main/platform/') && !target.startsWith(shared + '/')) {
+    violations.add(file + ' imports application code from the platform layer: ' + target)
+  }
+  if (file.startsWith('src/shared/contracts/') && target === 'src/shared/types.ts') {
+    violations.add(file + ' imports the desktop API from a domain contract')
+  }
   const host = hosts.get(layer)
   if (host && layer !== layers.get(target) && !host.imports.includes(layers.get(target))) {
     violations.add(file + ' -> ' + target + ' crosses the ' + layer + ' boundary')
@@ -168,7 +188,7 @@ function checkBoundary(file, layer, target) {
 function resolveReference(file, { specifier, kind }) {
   const [id, query] = specifier.split('?', 2)
   const host = hosts.get(layers.get(file))
-  if (host && ((!host.node && isBuiltin(id)) || (!host.electron && /^electron(?:\/|$)/.test(id)))) {
+  if (host && ((!host.node && isBuiltin(id)) || ((!host.electron || file.startsWith('src/main/platform/')) && /^electron(?:\/|$)/.test(id)))) {
     violations.add(file + ' imports host module ' + id)
   }
   const target = localTarget(file, id, kind)

@@ -86,7 +86,7 @@ function scenarioIcon(id: ScenarioPreset['id']): JSX.Element {
 }
 
 /**
- * 轻量居中创建 Agent 弹窗（严格遵循 Crux 表单视觉标准）：
+ * 轻量居中创建 Agent 弹窗（严格遵循 crux 表单视觉标准）：
  * - 视觉层级：标题 15px 半粗主色 > 控件值 13px 主色 > 标签 12px 次级色（微缩进对齐） > 提示 11px 弱色
  * - 空间节奏：统一 24px 水平边距、14px 字段组间距、6px 标签与控件间距
  * - 默认收起指令时一屏完整呈现，零滚动条干扰
@@ -479,7 +479,7 @@ export function CreateAgentModal({
 }
 
 /**
- * 轻量居中创建小队弹窗（套用统一 Crux 表单标准）。
+ * 轻量居中创建小队弹窗（套用统一 crux 表单标准）。
  */
 export function CreateCrewModal({
   open,

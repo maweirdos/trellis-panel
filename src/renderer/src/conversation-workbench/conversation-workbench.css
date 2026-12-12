@@ -814,7 +814,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Floating choice & approval card aligned with Crux base surface and 10px radius tokens. */
+/* Floating choice & approval card aligned with crux base surface and 10px radius tokens. */
 .conversation-request {
   display: flex;
   flex-direction: column;
@@ -1743,7 +1743,7 @@
   flex-shrink: 0;
 }
 
-/* Quick search modal (Codex-inspired centered launcher using Crux tokens) */
+/* Quick search modal (Codex-inspired centered launcher using crux tokens) */
 .conversation-quick-search {
   display: flex;
   flex-direction: column;

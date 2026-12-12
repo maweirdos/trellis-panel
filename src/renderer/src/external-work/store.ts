@@ -15,7 +15,7 @@ export interface PendingExternalWorkTarget {
 let openTargetNonce = 0
 
 interface ExternalWorkNavState {
-  /** 在「我的任务」顶栏中当前选中的外部任务源连接 ID；null 表示展示 Crux 原生个人任务。 */
+  /** 在「我的任务」顶栏中当前选中的外部任务源连接 ID；null 表示展示 crux 原生个人任务。 */
   activeConnectionId: string | null
   /** 各连接最近一次拉取到的条目数缓存（用于顶栏标签轻量计数显示）。 */
   cachedCounts: Record<string, number>

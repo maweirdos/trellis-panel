@@ -239,7 +239,7 @@ export function segmentTranscriptEntries(entries: readonly TranscriptEntry[]): T
 function isArtifact(item: RenderItem): boolean {
   if (item.type === 'change-group') return true
   if (item.type === 'knowledge-operation') return item.operation.phase === 'completed' && ['save_document', 'publish_document', 'handoff'].includes(item.operation.kind)
-  if (item.type === 'trellis') return ['doc-created', 'spec-updated'].includes(item.ev.kind) && !hasIssue(item)
+  if (item.type === 'project') return ['doc-created', 'spec-updated'].includes(item.ev.kind) && !hasIssue(item)
   return item.type === 'agent' && !item.text.trim() && Boolean(item.storedImages?.length || item.webPreview)
 }
 

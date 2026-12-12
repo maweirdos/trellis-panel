@@ -36,7 +36,7 @@ export async function showDaemonQuitDialog(error: string | null = null): Promise
   const theme = resolveThemePreference(getSettings().theme, nativeTheme.shouldUseDarkColors)
   const backgroundColor = theme === 'light' ? '#ffffff' : theme === 'midnight' ? '#121317' : '#151515'
   window = new BrowserWindow({ icon: APPLICATION_ICON, width: 450, height: error ? 284 : 228, resizable: false, minimizable: false, maximizable: false, frame: false, show: false,
-    ...(main?.isVisible() ? { parent: main, modal: true } : { alwaysOnTop: true }), backgroundColor, title: '确定退出 Crux？',
+    ...(main?.isVisible() ? { parent: main, modal: true } : { alwaysOnTop: true }), backgroundColor, title: '确定退出 crux？',
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false } })
   const decision = new Promise<DaemonQuitDecision>(resolve => { pending = { state, resolve } })
   const created = window

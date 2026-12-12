@@ -1,3 +1,4 @@
+import { profileRoot } from '../../platform/storage-paths'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -24,11 +25,11 @@ const REQUEST_TIMEOUT_MS = 15_000
 let inFlight: Promise<AcpRegistryCatalogState> | undefined
 
 function cachePath(): string {
-  return join(app.getPath('userData'), 'acp', 'registry', 'catalog.json')
+  return join(profileRoot(app), 'acp', 'registry', 'catalog.json')
 }
 
 function ensureWithinUserData(path: string): string {
-  const root = resolve(app.getPath('userData'))
+  const root = resolve(profileRoot(app))
   const target = resolve(path)
   const contained = process.platform === 'win32'
     ? target === root || target.toLowerCase().startsWith(`${root.toLowerCase()}\\`)
@@ -127,7 +128,7 @@ export function registryAgent(runtimeId: string): AcpRegistryAgent | undefined {
 }
 
 export function providerCapabilityMatrix(runtimeId: string): { registry?: AcpRegistryAgent; local?: AcpLocalProviderRecord; matrix: AcpCapabilityMatrixItem[] } {
-  const local = readLocalProviderStore(app.getPath('userData')).providers.find(provider => provider.id === runtimeId)
+  const local = readLocalProviderStore(profileRoot(app)).providers.find(provider => provider.id === runtimeId)
   const registry = registryAgent(local ? local.agentId : runtimeId)
   const evidence = runtimeVerificationEvidence(runtimeId)
   const negotiatedCapabilities = evidence?.capabilitiesSummary ?? []

@@ -106,7 +106,7 @@ const GEN_SYSTEM = `你是工作流设计师。根据用户的自然语言需求
 
 设计原则：
 1. 面向不懂编程的用户：所有 name 用中文短句说清「这一步为用户做什么」；阶段讲一个完整故事（如「调研背景」「产出结论」）
-2. 子代理各司其职：一个步骤只做一件事；需要查证项目事实的 agent 配 tools（kb_search 查知识库、trellis_list_tasks 查任务）
+2. 子代理各司其职：一个步骤只做一件事；需要查证项目事实的 agent 配 tools（kb_search 查知识库、crux_list_tasks 查任务）
 3. 关键产出要设门禁（gate）：如报告类步骤检查 minLength 与 contains；失败 goto 带反馈重试一次
 4. 后一步用 {{vars.变量名}} 引用前一步产出，串成流水线
 5. inputs 只留真正会变的（如调研主题），能推导的给 default
@@ -208,8 +208,8 @@ export function builtinTemplates(): FlowDef[] {
           id: 'p1',
           name: '收集项目现状',
           steps: [
-            { kind: 'tool', id: 't1', name: '读取任务清单', tool: 'trellis_list_tasks', args: {}, saveOutputAs: 'tasks' },
-            { kind: 'tool', id: 't2', name: '读取规范清单', tool: 'trellis_list_specs', args: {}, saveOutputAs: 'specs' }
+            { kind: 'tool', id: 't1', name: '读取任务清单', tool: 'crux_list_tasks', args: {}, saveOutputAs: 'tasks' },
+            { kind: 'tool', id: 't2', name: '读取规范清单', tool: 'crux_list_specs', args: {}, saveOutputAs: 'specs' }
           ]
         },
         {

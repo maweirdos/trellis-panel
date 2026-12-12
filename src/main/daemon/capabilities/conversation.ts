@@ -1,3 +1,4 @@
+import { profileData } from '../../platform/storage-paths'
 import { createHash } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -14,7 +15,7 @@ import { createNativeConversationDriverRegistry } from '../../services/conversat
 import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '../../services/conversation/task-scope-daemon'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../services/private-conversations/files'
 import { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { RuntimeDispatchContext } from '../runtime/admission'
 import { ConversationRuntime, type PersonalConversationSend } from '../runtime/conversation'
 import { managedTaskConversationPort } from '../runtime/managed-task-conversation'
@@ -54,7 +55,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
   })
 
   const isPersonalWork = (authority: ConversationAuthority): boolean =>
-    authority.binding.kind === 'personal' && pathKey(authority.cwd) === pathKey(join(profile, 'conversation-v2-workspace'))
+    authority.binding.kind === 'personal' && pathKey(authority.cwd) === pathKey(profileData(profile).workspace)
 
   function assertWorkTaskSource(authority: ConversationAuthority, text: string, sourceText?: string): void {
     if (sourceText !== undefined && (!isPersonalWork(authority) || !text.includes(sourceText))) {
@@ -159,7 +160,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
       if (method === 'runtime.taskPlanningCatalog') {
         const { instanceId, purpose } = runtimeBodies[method].parse(raw)
         const { cwd, userId, guard } = planningWorkspace(context, method)
-        if (pathKey(cwd) !== pathKey(checkedDirectory(join(profile, 'conversation-v2-workspace')))) {
+        if (pathKey(cwd) !== pathKey(checkedDirectory(profileData(profile).workspace))) {
           throw new DaemonError('E_DENIED', '规划模型查询需要宿主管理的查询授权。')
         }
         const drivers = conversationDrivers.list().filter(driver => purpose === 'execution' ? driver.executionAccess : driver.planningAccess)
@@ -251,7 +252,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
           const authority = await scopedConversation()
           if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可发送消息。')
           assertWorkTaskSource(authority, input.text, input.workTaskSourceText)
-          if (role && (authority.binding.kind !== 'personal' || pathKey(authority.cwd) === pathKey(join(profile, 'conversation-v2-workspace')))) {
+          if (role && (authority.binding.kind !== 'personal' || pathKey(authority.cwd) === pathKey(profileData(profile).workspace))) {
             throw new DaemonError('E_DENIED', '项目角色只能从当前工程开始对话。')
           }
           return conversation.createThread({

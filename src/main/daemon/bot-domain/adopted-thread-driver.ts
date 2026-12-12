@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { BotAdoptedThreadView, BotTakeOverResult } from '../../../shared/bot-domain'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { BOT_HARD_MAX_AUTONOMOUS_TURNS, type BotStorage } from './storage'
 
 export const BOT_ADOPT_DEFAULT_DURATION_MS = 15 * 60_000

@@ -14,7 +14,7 @@ interface AssistantHealthStripProps {
 }
 
 /**
- * 静默健康态提示条（Cindy EnvironmentHealthStrip + Orca 白话错误防火墙）：
+ * 静默健康态提示条：
  * - 正常时占 0px（返回 null）；
  * - 异常时只出一条冷静的白话提示和唯一恢复按钮，绝不直出英文 CLI 参数或堆叠红框。
  */

@@ -1,7 +1,7 @@
 /**
  * 活动投影（S0 G3 第二片，design §5.3；纯函数，无 Electron/IO 依赖）：
  * 任务原始 status（原值）、文件变化（watcher 事件经 task-identity）、
- * ACP/时间线事件（emitTrellisTimeline 轨道）、归档位置**分列**显示。
+ * ACP/时间线事件（emitProjectTimeline 轨道）、归档位置**分列**显示。
  *
  * 语义红线（PRD FR3 / design §5.3）：
  * - 不把回执升级为阶段完成：本投影不消费观测回执，也不从 task.status 或 mtime

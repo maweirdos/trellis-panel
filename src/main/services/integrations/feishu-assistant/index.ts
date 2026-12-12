@@ -9,7 +9,7 @@ import type { CruxAgent, CruxPriority, CruxTask } from '../../../../shared/crux'
 import { getCruxTaskActions } from '../../../../shared/crux-domain/workflow'
 import type { FeishuInput } from '../../../../shared/feishu-integration'
 import type { AiConfig } from '../../../../shared/types'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { NativeTeamBusinessSender } from '../../crux/task-progress-sender'
 import { DesktopTeamError } from '../../team-platform/types'
 import type { TeamFetch } from '../../team-platform/http'
@@ -46,11 +46,11 @@ type Options = {
   unseal?: (body: string) => string
 }
 
-const denied: FeishuTaskAssistantReply = { outcome: 'denied', text: '这个飞书身份还没有获准在原 Crux 空间处理任务。' }
+const denied: FeishuTaskAssistantReply = { outcome: 'denied', text: '这个飞书身份还没有获准在原 crux 空间处理任务。' }
 const clarify: FeishuTaskAssistantReply = { outcome: 'clarify', text: '请说明你要建任务、查任务还是修改任务。建任务请引用相关消息或补充需求，查改任务请给出任务编号和具体操作。' }
-const conflict: FeishuTaskAssistantReply = { outcome: 'clarify', text: '任务或空间权限已变化。请打开 Crux 核对后重新提出请求。' }
-const unknown: FeishuTaskAssistantReply = { outcome: 'unknown', text: '未收到明确的任务回执。请先打开 Crux 核对原任务，避免重复提交。' }
-const connectionError: FeishuTaskAssistantReply = { outcome: 'denied', text: '暂时无法核对原 Crux 空间，请检查团队连接和空间权限。' }
+const conflict: FeishuTaskAssistantReply = { outcome: 'clarify', text: '任务或空间权限已变化。请打开 crux 核对后重新提出请求。' }
+const unknown: FeishuTaskAssistantReply = { outcome: 'unknown', text: '未收到明确的任务回执。请先打开 crux 核对原任务，避免重复提交。' }
+const connectionError: FeishuTaskAssistantReply = { outcome: 'denied', text: '暂时无法核对原 crux 空间，请检查团队连接和空间权限。' }
 const modelError: FeishuTaskAssistantReply = { outcome: 'clarify', text: '任务整理模型暂时不可用，请检查助手的模型配置。' }
 const credentialFile = /^([0-9a-f-]{36})\.business\.json$/i
 const priorityLabels: Record<CruxPriority, string> = { urgent: '紧急', high: '高', medium: '中', low: '低', none: '未设定' }
@@ -97,7 +97,7 @@ function failure(error: unknown): FeishuTaskAssistantReply {
   if (['FEISHU_MEMBER_NOT_AUTHORIZED', 'SPACE_ACCESS_DENIED', 'FORBIDDEN', 'UNAUTHORIZED'].includes(error.code)) return denied
   if (['BINDING_CHANGED', 'REVISION_CONFLICT', 'WORKSPACE_EPOCH_CHANGED'].includes(error.code)) return conflict
   if (error.code === 'INVALID_INPUT' || error.code.includes('TASK_INPUT') || error.code.includes('DELIVERY')) {
-    return { outcome: 'clarify', text: '当前任务状态或交接条件不允许这项操作。请打开 Crux 核对当前状态和必填信息。' }
+    return { outcome: 'clarify', text: '当前任务状态或交接条件不允许这项操作。请打开 crux 核对当前状态和必填信息。' }
   }
   return connectionError
 }
@@ -151,7 +151,7 @@ export function createFeishuTaskAssistant(options: Options) {
 
   return {
     async validateTarget(input: FeishuInput<'beginRegistration'>, workspace: WorkspaceGrant | null): Promise<string> {
-      if (!input.scopeKey) throw new DaemonError('E_DENIED', '请在 Crux 中选择已配对的团队空间。')
+      if (!input.scopeKey) throw new DaemonError('E_DENIED', '请在 crux 中选择已配对的团队空间。')
       try {
         if (workspace) options.assertWorkspace(workspace)
         const current = await sender(input.scopeKey).feishuOwnerSnapshot(input.scopeKey, input.spaceId)
@@ -173,7 +173,7 @@ export function createFeishuTaskAssistant(options: Options) {
         if (error instanceof DesktopTeamError && ['NOT_FOUND', 'INVALID_RESPONSE'].includes(error.code)) {
           throw new DaemonError('E_UNAVAILABLE', '无法核对团队服务的飞书接入能力，请确认已更新团队服务。')
         }
-        throw new DaemonError('E_DENIED', '无法核对原 Crux 空间，请检查团队配对和空间权限。')
+        throw new DaemonError('E_DENIED', '无法核对原 crux 空间，请检查团队配对和空间权限。')
       }
     },
     async authorize(input: Admission, signal?: AbortSignal): Promise<string | null> {
@@ -193,7 +193,7 @@ export function createFeishuTaskAssistant(options: Options) {
         const agent = activeAgent(current, input.spaceId, input.agentId)
         if (!agent) return { outcome: 'denied', text: '所选 Agent 已停用或不属于原空间。' }
         if (agent.runtimeKind === 'custom') return {
-          outcome: 'clarify', text: '所选 Agent 的自定义 Runtime 尚未关联具体执行引擎，请在 Crux 核对该 Agent 的运行时设置。'
+          outcome: 'clarify', text: '所选 Agent 的自定义 Runtime 尚未关联具体执行引擎，请在 crux 核对该 Agent 的运行时设置。'
         }
         const source = cruxFeishuSourceSchema.parse(input.source)
         const { current: trigger, earlier } = assistantPlanMessages(planInput(input, source))
@@ -213,7 +213,7 @@ export function createFeishuTaskAssistant(options: Options) {
         } catch (error) {
           signal?.throwIfAborted()
           const message = error instanceof ClaudeFeishuError || error instanceof CodexFeishuError
-            ? error.message.slice(0, 300) : 'Agent 的文字回复暂不可用，请在 Crux 检查运行时配置。'
+            ? error.message.slice(0, 300) : 'Agent 的文字回复暂不可用，请在 crux 检查运行时配置。'
           return { outcome: error instanceof ClaudeFeishuError && error.kind === 'unknown' ? 'unknown' : 'clarify', text: message }
         }
         assertCurrent(input, signal)
@@ -261,7 +261,7 @@ export function createFeishuTaskAssistant(options: Options) {
         if (plan.intent === 'clarify') return clarify
         const target = plan.intent === 'create' ? null : matchingTask(current, input.spaceId, plan.target)
         if (plan.intent !== 'create' && !target) return {
-          outcome: 'clarify', text: '在原空间找不到唯一匹配的任务。请发送完整的 Crux 任务编号。'
+          outcome: 'clarify', text: '在原空间找不到唯一匹配的任务。请发送完整的 crux 任务编号。'
         }
         const origin = team.scope().origin
         if (plan.intent === 'query' && target) {
@@ -289,7 +289,7 @@ export function createFeishuTaskAssistant(options: Options) {
         } else if (plan.intent === 'update' && target) {
           const { action, body, ...patch } = plan.patch
           if (action && !getCruxTaskActions(target).includes(action)) return {
-            outcome: 'clarify', text: '当前任务阶段无法执行这个流转。请打开 Crux 核对可用操作。'
+            outcome: 'clarify', text: '当前任务阶段无法执行这个流转。请打开 crux 核对可用操作。'
           }
           command = action ? { ...pin, operation: 'transitionTask', input: {
             taskId: target.id, action, body, expectedStage: target.workflow?.stage, expectedUpdatedAt: target.updatedAt

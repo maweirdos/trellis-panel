@@ -3,8 +3,8 @@ import { z } from 'zod'
 import { feishuConnectionSchema, feishuReceiptSchema } from '../../shared/feishu-integration'
 import { workspaceGrantSchema } from '../../shared/daemon/identity'
 import { protectSecret, revealSecret } from '../services/integrations/credentials'
-import { readBounded, writeAtomic } from './files'
-import { DaemonError } from './errors'
+import { readBounded, writeAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 
 const connectionSchema = z.object({
   view: feishuConnectionSchema.omit({ lastOperation: true, pendingOperations: true }),

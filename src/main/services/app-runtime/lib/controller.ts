@@ -19,7 +19,7 @@ import { applicationProcessContainer, prepareApplicationJob, recoverApplicationJ
 import type { ApplicationTaskServiceUse, ApplicationReferenceDetachResult } from '../../../../shared/app-runtime'
 import type { ApplicationLaunchInspection, ApplicationTaskLaunchGuard, ApplicationTaskReferenceOwner } from '../types'
 import type { ApplicationWorkcopyUse } from '../types'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { gitWorkspace } from '../../git-workspace'
 
 const ACTIVE_STATES = new Set(['starting', 'running', 'stopping', 'unknown', 'cleanup-required'])

@@ -94,7 +94,7 @@ function renderTextElements(elements: unknown): string {
   return out.join('')
 }
 
-/** 将飞书 Docx blocks 列表忠实转换为标准 GFM Markdown，供 Crux 原生 MarkdownView 渲染。 */
+/** 将飞书 Docx blocks 列表忠实转换为标准 GFM Markdown，供 crux 原生 MarkdownView 渲染。 */
 export function convertFeishuBlocksToMarkdown(rawItems: unknown[]): string {
   const items = rowsOf(rawItems)
   const lines: string[] = []
@@ -248,7 +248,7 @@ export async function resolveFeishuDocumentLink(
       status: 'needs_auth',
       siteName: '飞书知识库',
       title: fallbackTitle,
-      excerpt: '尚未在应用集成中配置飞书组织应用，连接并授权后可直接在 Crux 内预览文档全文与摘要。',
+      excerpt: '尚未在应用集成中配置飞书组织应用，连接并授权后可直接在 crux 内预览文档全文与摘要。',
       actionHint: '前往「应用集成 → 飞书」绑定组织应用并授权个人账号',
       needsIntegrationProvider: 'feishu'
     }
@@ -353,7 +353,7 @@ export async function resolveFeishuDocumentLink(
       siteName: '飞书知识库',
       title: fallbackTitle,
       excerpt: needsAuth
-        ? '当前飞书授权未覆盖该云文档（需在飞书开放平台开通 wiki/docx/drive 只读权限并在 Crux 重新授权个人账号）。'
+        ? '当前飞书授权未覆盖该云文档（需在飞书开放平台开通 wiki/docx/drive 只读权限并在 crux 重新授权个人账号）。'
         : `读取飞书文档失败：${resolved.message}`,
       actionHint: needsAuth ? '前往「应用集成 → 飞书」点击「授权云文档」后即可原位预览' : null,
       needsIntegrationProvider: needsAuth ? 'feishu' : null

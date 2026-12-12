@@ -25,7 +25,7 @@ function GitlabDisclosure({ label, className = '', children }: { label: string; 
 }
 
 function nativeApi(): GitlabWorkspaceApi | null {
-  const value = (window.trellis as unknown as { gitlabWorkspace?: unknown } | undefined)?.gitlabWorkspace
+  const value = (window.crux as unknown as { gitlabWorkspace?: unknown } | undefined)?.gitlabWorkspace
   return hasGitlabWorkspaceApi(value) ? value : null
 }
 class GitlabUiError extends Error { constructor(message: string, readonly code: string) { super(message) } }

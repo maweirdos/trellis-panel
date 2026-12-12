@@ -4,10 +4,10 @@ import { Tooltip } from '../../my/ui'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { openConversationInGlobalChat } from '../execution/navigation'
 import { useCrux } from '../store'
-import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../workspace-host'
+import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
 
 /**
- * Crux 协作空间内嵌对话页：
+ * crux 协作空间内嵌对话页：
  * - 若从首页「对话」聚焦区打开某个具体线程，直接以通用对话工作台聚焦渲染该线程（保留头部溯源、CruxBot 归属与前往全局对话入口）；
  * - 若从「CruxBot」或 Agent 卡片进入，则进入 CruxBot 常驻助手或对应 Agent 自由对话。
  */

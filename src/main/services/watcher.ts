@@ -1,7 +1,7 @@
 import { createNativeTreeWatcher, type NativeTreeFileEvent, type NativeTreeWatcher } from './native-tree-watcher'
 import { PANEL_RUNTIME_PATH_RE } from './documents/paths'
 
-export class TrellisWatcher {
+export class ProjectWatcher {
   private watcher: NativeTreeWatcher | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private onChange: (() => void) | null = null

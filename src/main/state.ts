@@ -10,13 +10,13 @@ import { join, resolve, relative, sep, extname } from 'path'
 import { readFileSync, writeFileSync, statSync, existsSync, mkdirSync, rmSync } from 'fs'
 import { BrowserWindow } from 'electron'
 import { scanProject, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
-import { TrellisWatcher } from './services/watcher'
+import { ProjectWatcher } from './services/watcher'
 import { clearDocumentCache } from './services/documents/controller'
 import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
 import { resolveAuthorizedDocumentPath } from './services/documents/paths'
 import { getSettings, pushRecentProject } from './services/store'
 import { clearGitCache } from './services/git'
-import { recordActivity } from './services/activity'
+import { recordActivity, resetActivity } from './services/activity'
 import { broadcastToWindows } from './services/bridge'
 import { deliverToast } from './services/notifications'
 import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
@@ -41,7 +41,7 @@ let projectGeneration = 0
 let latestSnapshot: ProjectSnapshot | null = null
 /** task dirs seen in the current project — drives the Inbox "new task" diff */
 let knownTaskDirs = new Set<string>()
-export const watcher = new TrellisWatcher()
+export const watcher = new ProjectWatcher()
 
 type ObservabilityModule = typeof import('./services/observability')
 let observabilityMod: ObservabilityModule | null = null
@@ -274,7 +274,7 @@ export function sendSnapshot(): void {
 
 /**
  * Diff scanned task dirs against the known set — any task that appeared since
- * the last scan (e.g. created by an AI tool via trellis CLI) is surfaced as a
+ * the last scan (e.g. created by an AI tool via the project CLI) is surfaced as a
  * system notification.
  */
 function detectNewTasks(snap: ProjectSnapshot): void {
@@ -331,8 +331,8 @@ export function flattenSpecNames(nodes: SpecNode[], depth = 0): string[] {
 export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapshot } | IpcFail {
   try {
     const snap = scanProject(root)
-    if (!snap.meta.trellisExists) {
-      return ipcFail(IpcErrorCode.InvalidArg, '该目录下没有 .trellis/ —— 请先在项目中运行 trellis init')
+    if (!snap.meta.hasProjectMetadata) {
+      return ipcFail(IpcErrorCode.InvalidArg, '该目录缺少工程元数据，请先初始化工程或选择已配置的项目目录')
     }
     const prevRoot = projectRoot
     projectRoot = snap.meta.root
@@ -363,6 +363,7 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
     clearGitCache()
     latestSnapshot = snap
     knownTaskDirs = new Set(snap.tasks.map((t) => t.dirName))
+    resetActivity()
     recordActivity(snap)
     // S0 G3：观测存储懒初始化（按需加载模块且已有绑定才拉起 worker；无绑定不创建任何文件）。
     // 异步进行且失败不阻塞项目打开——读取失败按未初始化口径呈现，不算打开失败。
@@ -384,6 +385,7 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
 }
 
 export function closeProjectAt(): void {
+  resetActivity()
   projectGeneration += 1
   clearPendingSnapshotTimer()
   watcher.stop()
@@ -533,7 +535,7 @@ export function slugifyTitle(title: string): string {
 }
 
 /* R0（09-30-r0-trusted-boundary）：Jira 后台自动回写 task.json.status 已停用。
- * 任务生命周期写入收归外部 Trellis 工作流；面板对 task.json 保持只读，
+ * 任务生命周期写入收归外部 项目工作流；面板对 task.json 保持只读，
  * 元数据编辑走 task.update 白名单（见 scan.ts EDITABLE）。 */
 
 /* ---------------- http api lifecycle ---------------- */

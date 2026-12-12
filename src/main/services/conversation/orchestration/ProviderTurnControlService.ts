@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { OrchestrationV2DomainEventJson } from '../../../../shared/conversation/contracts'
 import type { ConversationAuthority, ConversationCommandState } from '../../../../shared/conversation/desktop'
 import type { ConversationThreadCommand, ConversationThreadCommandState } from '../../../../shared/conversation/command-runtime'

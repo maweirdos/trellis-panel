@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { dingAppSchema, dingAccountSchema, dingAssistantSchema, dingInboxSchema, dingDeliverySchema, dingNotificationSchema, dingPreviewSchema, dingWorkspaceGrantSchema, dingPolicySchema } from '../../../../shared/dingtalk-integration'
-import { readBounded, writeAtomic } from '../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../platform/files'
 import { IntegrationError } from '../types'
 import type { DingTalkProtectionPort } from './ports'
 

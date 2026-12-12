@@ -4,7 +4,7 @@ import type { ProviderOptionSelections } from '../../../shared/conversation/mode
 import type { NativeTaskStart } from '../../../shared/native-task-execution'
 import type { ConversationThreadCommandState } from '../../../shared/conversation/command-runtime'
 import { teamRelativePathSchema } from '../../../shared/team-platform'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { directoryIdentity, pathKey } from '../../services/private-conversations/files'
 import type { ConversationDriverRegistry } from '../../services/conversation/providers/registry'
 import type { ConversationRuntime } from './conversation'

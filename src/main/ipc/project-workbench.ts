@@ -1,3 +1,4 @@
+import { profileData, profileRoot } from '../platform/storage-paths'
 import { app, dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { ipcInvoke } from '../../shared/ipc-channels'
@@ -32,7 +33,7 @@ export function registerProjectWorkbenchIpc(getMain: () => BrowserWindow | null,
       const isCurrent = () => Boolean(window && !window.isDestroyed() && scope.isCurrent())
       const canWrite = (): boolean => {
         if (!isCurrent() || scope.task || !selectedRoot || getProjectRoot() !== selectedRoot || getProjectGeneration() !== generation ||
-          pathKey(scope.root) === pathKey(join(app.getPath('userData'), 'conversation-v2-workspace'))) return false
+          pathKey(scope.root) === pathKey(profileData(profileRoot(app)).workspace)) return false
         try { return pathKey(checkedDirectory(selectedRoot)) === pathKey(scope.root) } catch { return false }
       }
       if (!scope.matchesRoot(input.cwd) || !isCurrent()) return ipcFail(IpcErrorCode.Conflict, '原项目页面已变化。')

@@ -5,7 +5,7 @@ import { governanceCommandSchema, governanceReceiptSchema, governanceRecoverySco
 import { taskInputCommandSchema, taskInputReceiptSchema, type TaskInputCommand, type TaskInputReceipt } from '../../../../shared/team-task-inputs'
 import { teamCommandIdSchema } from '../../../../shared/team-platform'
 import { lessonCommandSchema, lessonReceiptSchema, type LessonCommand, type LessonReceipt } from '../../../../shared/team-lessons'
-import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../daemon/files'
+import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../platform/files'
 import { resolveAuthorizedDocumentPath } from '../../documents/paths'
 import { DesktopTeamError } from '../../team-platform/types'
 import { governanceTextDigest, governanceTransportPinSchema, type GovernanceTransportPin } from '../../team-platform/governance-transport'

@@ -1,7 +1,7 @@
 /** Electron composition; shared service identities/outbox stay in DesktopTeamService. */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { getUserDataPath, hasFocusedHostWindow } from '../daemon/host-env'
+import { hostPaths, hasFocusedHostWindow } from '../platform/host-env'
 import type { DesktopTeamService } from './team-platform'
 import { broadcastHostEvent as broadcastToWindows } from './host-event-sink'
 import { ipcEvent } from '../../shared/ipc-channels'
@@ -25,7 +25,7 @@ let closing: Promise<void> | null = null
 let offset = 0
 const pending = new Set<Promise<unknown>>()
 const schedules = new Map<string, { heartbeatAt: number; syncAt: number; retryAt: number; failures: number; cursor?: string }>()
-const dataDirectory = (): string => join(getUserDataPath(), 'team-platform')
+const dataDirectory = (): string => hostPaths().team
 const changed = (connectionId: string | null, reason: TeamDesktopChange['reason'] = 'updated'): void => {
   broadcastToWindows(ipcEvent.teamDesktopChanged, { connectionId, reason, occurredAt: Date.now() } satisfies TeamDesktopChange)
 }

@@ -898,7 +898,7 @@ export function GitWorkbench({
         <EmptyState
           icon={<FolderGit2 size={22} />}
           title="请在桌面端使用本机 Git"
-          description="浏览器预览模式未连接本机 Git 进程，打开 Crux 桌面端即可查看仓库提交与工作区更改。"
+          description="浏览器预览模式未连接本机 Git 进程，打开 crux 桌面端即可查看仓库提交与工作区更改。"
         />
       </div>
     )

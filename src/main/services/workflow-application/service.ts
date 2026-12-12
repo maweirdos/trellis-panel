@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import {
   canonicalWorkflowJson, compileWorkflowDefinition, workflowDefinitionSchema, runManifestSchema, runRefSchema, workflowLayoutSchema, contextReceiptSchema,
   type WorkflowJson, type WorkflowScope, type RunRef, type ExecutionEvent, type WorkflowRun,
@@ -806,7 +806,7 @@ export class WorkflowApplicationService {
   async cancelRevision(raw: WorkflowRevisionStatusInput): Promise<WorkflowRevisionStatus> {
     const input = workflowRevisionStatusInputSchema.parse(raw)
     await this.serialize(async () => {
-      // Cancelling control intent is not a write to the archived Trellis task.
+      // Cancelling control intent is not a write to the archived crux task.
       const task = { scope: await this.revisionCommandScope(input.taskDir, input.commandId) }
       const record = await this.control.getCommand(task.scope, input.commandId)
       const payload = record ? this.revisionPayload(record.command.payload) : null

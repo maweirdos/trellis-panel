@@ -713,7 +713,7 @@ export function ExternalWorkDrawer({
 
   return (
     <div className="ew-drawer">
-      {/* 单层静谧顶栏：严格对齐 Crux 原生 collab-task-detail-header 与右侧伴随舞台顶栏 */}
+      {/* 单层静谧顶栏：严格对齐 crux 原生 collab-task-detail-header 与右侧伴随舞台顶栏 */}
       <header className="ew-drawer-header">
         <Tooltip label="关闭详情 (Esc)">
           <Button size="sm" variant="ghost" aria-label="关闭详情" onClick={onClose}>
@@ -833,7 +833,7 @@ export function ExternalWorkDrawer({
 
               {detail && (
                 <>
-                  {/* 1. 忠实正文内容：使用 Crux 原生 MarkdownView 还原作者原貌，不再硬猜固定模板盒子 */}
+                  {/* 1. 忠实正文内容：使用 crux 原生 MarkdownView 还原作者原貌，不再硬猜固定模板盒子 */}
                   <section aria-label="工单描述">
                     {descriptionMarkdown ? (
                       <div className="my-chat-prose ew-markdown-body">
@@ -1046,7 +1046,7 @@ export function ExternalWorkDrawer({
                   {/* 4. 厂商关联工单与子任务（无数据时完全隐藏，零杂音） */}
                   <DetailSlot detail={detail} compact />
 
-                  {/* 5. 评论讨论流（遵循 Crux 原生 task-discussion-thread 视觉语言） */}
+                  {/* 5. 评论讨论流（遵循 crux 原生 task-discussion-thread 视觉语言） */}
                   <section className="ew-doc-section" aria-label="评论">
                     <div className="ew-doc-section-head">
                       <h3 className="ew-doc-section-title">

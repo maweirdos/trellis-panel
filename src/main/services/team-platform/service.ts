@@ -1,5 +1,5 @@
 import { verifiedCutoverAdmission, originalExecutionCommand } from '../workflow-cutover/admission'
-import { openHostExternalUrl } from '../../daemon/host-env'
+import { openHostExternalUrl } from '../../platform/host-env'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot } from '../../../shared/crux-remote'

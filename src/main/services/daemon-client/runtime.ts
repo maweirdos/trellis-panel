@@ -6,7 +6,7 @@ import { CONVERSATION_METHOD_SET } from '../../../shared/daemon/method-manifest'
 import { RUNTIME_BULK, runtimeWireSchema, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '../../../shared/daemon/wire'
 import type { DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
 import { daemonClientContext } from './manager'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
@@ -140,7 +140,7 @@ async function upload(client: DaemonClient, workspace: WorkspaceGrant | undefine
     // known spool ID without reconnecting or resubmitting the feature command.
     if (client.connected) {
       const released = await client.request('runtime.blob.release', { id: opened.data.id }, { workspace })
-      if (!released.ok) process.emitWarning('Native incomplete upload cleanup was not confirmed.', { code: 'TRELLIS_RUNTIME_BLOB_RELEASE' })
+      if (!released.ok) process.emitWarning('Native incomplete upload cleanup was not confirmed.', { code: 'CRUX_RUNTIME_BLOB_RELEASE' })
     }
     throw error
   }
@@ -248,7 +248,7 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
       transient.signal.throwIfAborted()
       abort = () => {
         cancelPending ??= cancelProviderRead(epoch, workspace, transient).catch(() => {
-          process.emitWarning(`Transient provider cancellation was not confirmed; ${commandId ? `original command ${commandId}` : `original read ${transient.control.requestId}`}.`, { code: 'TRELLIS_PROVIDER_CANCEL' })
+          process.emitWarning(`Transient provider cancellation was not confirmed; ${commandId ? `original command ${commandId}` : `original read ${transient.control.requestId}`}.`, { code: 'CRUX_PROVIDER_CANCEL' })
         })
       }
       transient.signal.addEventListener('abort', abort, { once: true })
@@ -279,7 +279,7 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
     try {
       if (client && outputBlob) await client.request('runtime.blob.release', { id: outputBlob.id }, { workspace })
       if (client && inputBlob) await client.request('runtime.blob.release', { id: inputBlob.id }, { workspace })
-    } catch { process.emitWarning('Native transient blob cleanup was not confirmed.', { code: 'TRELLIS_RUNTIME_BLOB_RELEASE' }) }
+    } catch { process.emitWarning('Native transient blob cleanup was not confirmed.', { code: 'CRUX_RUNTIME_BLOB_RELEASE' }) }
     finally { if (dedicated) client?.close() }
   }
 }

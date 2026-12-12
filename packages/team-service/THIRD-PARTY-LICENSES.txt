@@ -1,4 +1,4 @@
-Trellis team-service production dependency notices
+crux team-service production dependency notices
 Installed versions from package-lock.json; native Node runtime has its own license.
 
 === @fastify/accept-negotiator@2.1.1 (MIT) ===

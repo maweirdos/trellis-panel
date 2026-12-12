@@ -93,7 +93,7 @@ export type ExecutionInputView = z.infer<typeof executionInputViewSchema>
 export type ExecutionInputResource = z.infer<typeof executionInputResourceSchema>
 export type ExecutionInputReceipt = z.infer<typeof executionInputReceiptSchema>
 export type ExecutionContextManifest = z.infer<typeof executionContextManifestSchema>
-/** Implemented by the authenticated source owner; no local Trellis locator is required. */
+/** Implemented by the authenticated source owner; no local crux locator is required. */
 export interface ExecutionInputSource {
   read(): Promise<ExecutionInputView>
   readResource(selectionId: string): Promise<z.infer<typeof executionInputResourceViewSchema>>

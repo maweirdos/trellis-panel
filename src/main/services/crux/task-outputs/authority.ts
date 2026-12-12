@@ -1,3 +1,4 @@
+import { taskSourceMetadata } from '../../local-task/project-metadata'
 import { z } from 'zod'
 import type { CruxDevelopmentRef, CruxWorkQuery } from '../../../../shared/crux-work'
 import type { TaskProgressPin } from '../../../../shared/crux-task-progress-native'
@@ -18,9 +19,10 @@ export function privateOutputRecord(userData: string, pin: TaskProgressPin, expe
   if (cruxWorkProjectIdentity(root) !== record.projectIdentity || !/^\.trellis\/tasks\/[^/\\:]+$/.test(record.relativeDir)) throw new TaskOutputError('OUTPUT_CONTEXT_CHANGED', '原任务物理目录或工作副本身份已变化')
   const task = z.object({ id: z.string(), status: z.string(), meta: z.record(z.string(), z.unknown()) }).passthrough().parse(JSON.parse(readOutputFile(root, `${record.relativeDir}/task.json`).text))
   const meta = task.meta
-  if (task.id !== record.localTaskId || ['completed', 'done', 'cancelled'].includes(task.status) || meta.panel_operation_id !== record.commandId || meta.panel_trellis_flow_workspace_key !== pin.workspaceKey
-    || meta.panel_trellis_flow_space_id !== pin.spaceId || meta.panel_trellis_flow_task_id !== pin.taskId || meta.panel_trellis_flow_identity !== identity || meta.panel_trellis_flow_task_created_at !== taskCreatedAt
-    || meta.panel_trellis_flow_source_revision !== record.sourceRevision || meta.panel_trellis_flow_generation !== String(expected.generation) || meta.panel_task_authority !== 'team') throw new TaskOutputError('OUTPUT_TASK_CHANGED', '本机任务的原来源或创建身份无法核对')
+  const taskSource = taskSourceMetadata(meta)
+  if (task.id !== record.localTaskId || ['completed', 'done', 'cancelled'].includes(task.status) || meta.panel_operation_id !== record.commandId || taskSource.workspaceKey !== pin.workspaceKey
+    || taskSource.spaceId !== pin.spaceId || taskSource.taskId !== pin.taskId || taskSource.ownerIdentity !== identity || taskSource.taskCreatedAt !== taskCreatedAt
+    || taskSource.sourceRevision !== record.sourceRevision || taskSource.generation !== String(expected.generation) || meta.panel_task_authority !== 'team') throw new TaskOutputError('OUTPUT_TASK_CHANGED', '本机任务的原来源或创建身份无法核对')
   if (readOutputFile(root, `${record.relativeDir}/references/source-materials.json`, 256 * 1024).digest !== record.sourceRevision
     || outputHash(JSON.stringify(record.material)) !== record.sourceRevision) throw new TaskOutputError('OUTPUT_INPUT_CHANGED', '原固定输入文件已变化，未把它作为产物回写')
   if (!record.referenceFiles?.some(file => file.relativePath === 'references/source-materials.json' && file.bodyDigest === record.sourceRevision)) throw new TaskOutputError('OUTPUT_INPUT_CHANGED', '原固定输入文件登记不完整，未推断可上传权限')

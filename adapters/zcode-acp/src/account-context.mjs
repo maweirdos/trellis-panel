@@ -276,7 +276,7 @@ export function createAccountContext({ dataBaseDir, builtinPath, builtinActivePa
         entitled: entitled && rule.providerId === PROVIDER,
         current: !!current && rule.providerId === PROVIDER
       }]))
-      const snapshot = { revision: `trellis-account:${hash(JSON.stringify([config.revision, providers, states, current?.fingerprint]))}`,
+      const snapshot = { revision: `crux-account:${hash(JSON.stringify([config.revision, providers, states, current?.fingerprint]))}`,
         basedOnZCodeBuiltinRevision: config.revision, providers, states }
       let acknowledgement
       try { acknowledgement = await backend.request('provider/updateAccountConfig', snapshot) }

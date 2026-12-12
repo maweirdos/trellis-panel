@@ -5,8 +5,8 @@ import { z } from 'zod'
 import type { DaemonContext } from './context'
 import { assertLease, readLease } from './lease-record'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-import { readBounded, writeExclusiveAtomic } from './files'
-import { DaemonError } from './errors'
+import { readBounded, writeExclusiveAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 
 const BUILD_BYTES = 128 * 1024 * 1024
 const STAMP_BYTES = 16 * 1024

@@ -159,7 +159,7 @@ async function resolveGitlabLink(
       status: 'needs_auth',
       siteName: `GitLab · ${parsed.projectPath}`,
       title: fallbackTitle,
-      excerpt: '连接该 GitLab 实例后，可直接在 Crux 右侧伴随舞台查看完整代码 Diff 与文件内容。',
+      excerpt: '连接该 GitLab 实例后，可直接在 crux 右侧伴随舞台查看完整代码 Diff 与文件内容。',
       actionHint: '前往「应用集成 → GitLab」连接对应实例',
       needsIntegrationProvider: 'gitlab'
     }

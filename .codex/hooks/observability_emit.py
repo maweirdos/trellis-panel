@@ -19,7 +19,7 @@ Observability receipt emitter（cockpit S0 · G1-A/C 本地实验片）。
 - TRELLIS_RECEIPTS=off 全局旁路；binding.json 不存在时一次 stat 即返回（零额外
   开销路径，不安装采集包装、不读任何其他文件）。
 - 身份规则与 src/main/services/observability/identity.ts 相同：读
-  %LOCALAPPDATA%/TrellisPanel/installation.json 与 <root>/.trellis/.panel/runtime/
+  %LOCALAPPDATA%/crux/installation.json 与 <root>/.trellis/.panel/runtime/
   binding.json；installationId/canonical root 不符或缺失 → 跳过（不采集）。
 
 仅本地实验：本文件随 .codex/hooks 生成副本一起修改，不构成团队分发（design §8）。
@@ -110,7 +110,12 @@ def stable_stringify(value: object) -> str:
 
 def _read_json_bounded(path: Path, limit: int = JSON_READ_LIMIT) -> object | None:
     try:
-        raw = path.read_bytes()[:limit]
+        if path.is_symlink() or not path.is_file():
+            return None
+        with path.open("rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return None
         return json.loads(raw.decode("utf-8"))
     except Exception:
         return None
@@ -120,9 +125,16 @@ def _installation_dir() -> Path:
     # 与 identity.ts installationDir() 相同的固定规则：Windows 首发 %LOCALAPPDATA%，
     # 其余平台回退 XDG 风格；不接受仓库内容提供任意路径。
     base = os.environ.get("LOCALAPPDATA")
-    if base:
-        return Path(base) / "TrellisPanel"
-    return Path.home() / ".local" / "share" / "TrellisPanel"
+    parent = Path(base) if base else Path.home() / ".local" / "share"
+    if not parent.is_absolute():
+        raise ValueError("Invalid local application data directory")
+    for name in ("crux", "Crux", "TrellisPanel"):
+        directory = parent / name
+        if directory.resolve() != parent.resolve() / name:
+            raise ValueError("Redirected installation directory")
+        if os.path.lexists(directory / "installation.json"):
+            return directory
+    return parent / "crux"
 
 
 def _canonical_root(root: str) -> str:
@@ -360,6 +372,8 @@ def _resolve_identity(repo_root: str) -> dict | None:
     if os.environ.get("TRELLIS_RECEIPTS") == "off":
         return None
     runtime_dir = Path(repo_root) / ".trellis" / ".panel" / "runtime"
+    if runtime_dir.resolve() != Path(repo_root).resolve() / ".trellis" / ".panel" / "runtime":
+        return None
     binding = _read_json_bounded(runtime_dir / "binding.json")
     if not _valid_binding(binding):
         return None
@@ -373,7 +387,7 @@ def _resolve_identity(repo_root: str) -> dict | None:
     if binding["collectionEnabled"] is not True:  # type: ignore[index]
         return None
     db_path = runtime_dir / "observations.sqlite"
-    if not db_path.is_file():
+    if db_path.is_symlink() or not db_path.is_file():
         # Panel 是唯一建库方；库不存在 = 观测未就绪，不采集（design §4.2）
         return None
     return {"binding": binding, "db_path": str(db_path)}

@@ -38,7 +38,7 @@ export type ObservationWorkerRequest =
   | { requestId: number; op: 'rebuild'; args: null }
   | { requestId: number; op: 'close'; args: null }
   | { requestId: number; op: 'reopen'; args: null }
-  | { requestId: number; op: 'recordAlias'; args: { taskRef: string; trellisTaskId: string | null; dir: string } }
+  | { requestId: number; op: 'recordAlias'; args: { taskRef: string; projectTaskId: string | null; dir: string } }
   | { requestId: number; op: 'verifyAliases'; args: { known: VerifyAliasesInput[] } }
   | { requestId: number; op: 'listAliases'; args: null }
   | { requestId: number; op: 'diagnostics'; args: null }
@@ -104,7 +104,7 @@ export function handleWorkerMessage(msg: ObservationWorkerRequest): unknown {
     }
     case 'recordAlias': {
       if (core === null) throw new Error('store not initialized')
-      return core.recordTaskAlias(msg.args.taskRef, msg.args.trellisTaskId, msg.args.dir)
+      return core.recordTaskAlias(msg.args.taskRef, msg.args.projectTaskId, msg.args.dir)
     }
     case 'verifyAliases': {
       if (core === null) throw new Error('store not initialized')

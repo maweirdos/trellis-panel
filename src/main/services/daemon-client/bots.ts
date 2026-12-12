@@ -9,7 +9,7 @@ import {
 } from '../../../shared/bot-domain'
 import { BOT_LIFECYCLE_CONTROLS } from '../../../shared/daemon/lifecycle'
 import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
 import { emitDaemonHealthSignal } from './health-signal'

@@ -1,5 +1,5 @@
 /**
- * Crux 模块内共享 UI 基件：沿用 my 设计令牌与组件，补充域内徽章/抽屉。
+ * crux 模块内共享 UI 基件：沿用 my 设计令牌与组件，补充域内徽章/抽屉。
  */
 import { cloneElement, isValidElement, useId, type ReactNode } from 'react'
 import { Info, X } from 'lucide-react'

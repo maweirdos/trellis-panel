@@ -51,7 +51,7 @@ function collectNotices() {
     }
     metadata.push({ name: pkg.name, version: pkg.version, license: pkg.license ?? item.license, integrity: item.integrity, notices: copied })
   }
-  const summary = Buffer.from('Crux team Web — installed runtime dependency notices\n\n' + notices.join('\n\n----------------------------------------\n\n'), 'utf8')
+  const summary = Buffer.from('crux team Web — installed runtime dependency notices\n\n' + notices.join('\n\n----------------------------------------\n\n'), 'utf8')
   const manifest = Buffer.from(JSON.stringify(metadata, null, 2) + '\n', 'utf8')
   return { metadata, files, summary, manifest }
 }

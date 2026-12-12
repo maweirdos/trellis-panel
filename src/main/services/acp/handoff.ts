@@ -315,7 +315,7 @@ export class AcpHandoffs {
     if (!record.nativeReady || meta.backendSessionId !== record.nativeReady.backendSessionId
       || (record.nativeReady.agentSessionId && meta.agentSessionId !== record.nativeReady.agentSessionId)) throw new Error('目标原生会话身份已改变，内容尚未发送')
     return { operationId: record.operation.id,
-      resource: { uri: `trellis://handoff/${record.operation.id}/${meta.handoff.contextRevision}`, mimeType: 'text/markdown', text: record.context },
+      resource: { uri: `crux://handoff/${record.operation.id}/${meta.handoff.contextRevision}`, mimeType: 'text/markdown', text: record.context },
       assertCurrent: () => {
         this.assertCurrent(root, record.rootIdentity, () => true)
         const current = this.store().operation(record.root, record.operation.id)

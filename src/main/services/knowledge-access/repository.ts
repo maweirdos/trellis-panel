@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'

@@ -1,3 +1,4 @@
+import { taskSourceMetadata } from '../local-task/project-metadata'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -118,20 +119,22 @@ export function assertNoUnownedTeamTaskRules(root: string, taskDir?: string): vo
   if (!path.ok) throw new Error('任务规则目录越界')
   if (!path.exists) return
   const task = taskRecord(root, taskDir)
-  if (task.meta.panel_task_authority === 'team' || typeof task.meta.panel_trellis_flow_workspace_key === 'string' && task.meta.panel_trellis_flow_workspace_key !== 'local') throw new Error('团队任务规则必须通过原任务的本机执行入口授权，不能仅凭任务目录新建会话')
+  const taskSource = taskSourceMetadata(task.meta)
+  if (task.meta.panel_task_authority === 'team' || typeof taskSource.workspaceKey === 'string' && taskSource.workspaceKey !== 'local') throw new Error('团队任务规则必须通过原任务的本机执行入口授权，不能仅凭任务目录新建会话')
 }
 
 function assertTaskIdentity(root: string, taskDir: string, record: CruxWorkRecord, teamTask: TeamTaskRulesContext): void {
   const task = taskRecord(root, taskDir), meta = task.meta
+  const taskSource = taskSourceMetadata(meta)
   if (record.identityVersion !== 2 || !record.taskCreatedAt || !record.localTaskId || record.stage !== 'ready'
     || nativeRootKey(record.projectRoot) !== nativeRootKey(root) || record.relativeDir !== `.trellis/tasks/${taskDir}`
     || record.sourceTaskId !== teamTask.taskId || record.spaceId !== teamTask.spaceId || record.sourceRevision !== teamTask.inputVersion
     || task.id !== record.localTaskId || ['completed', 'done', 'cancelled'].includes(task.status)
-    || meta.panel_operation_id !== record.commandId || meta.panel_trellis_flow_workspace_key !== record.workspaceKey
-    || meta.panel_trellis_flow_space_id !== record.spaceId || meta.panel_trellis_flow_task_id !== record.sourceTaskId
-    || meta.panel_trellis_flow_identity !== record.ownerIdentity || meta.panel_trellis_flow_task_created_at !== record.taskCreatedAt
-    || meta.panel_trellis_flow_source_revision !== teamTask.inputVersion
-    || record.generation !== undefined && meta.panel_trellis_flow_generation !== String(record.generation)) throw new Error('原任务的创建身份、固定输入或本机开发尝试已变化；请从团队任务核对并显式准备新会话')
+    || meta.panel_operation_id !== record.commandId || taskSource.workspaceKey !== record.workspaceKey
+    || taskSource.spaceId !== record.spaceId || taskSource.taskId !== record.sourceTaskId
+    || taskSource.ownerIdentity !== record.ownerIdentity || taskSource.taskCreatedAt !== record.taskCreatedAt
+    || taskSource.sourceRevision !== teamTask.inputVersion
+    || record.generation !== undefined && taskSource.generation !== String(record.generation)) throw new Error('原任务的创建身份、固定输入或本机开发尝试已变化；请从团队任务核对并显式准备新会话')
 }
 
 function assertGovernance(rules: GovernanceVersion[], template: GovernanceVersion | null): void {

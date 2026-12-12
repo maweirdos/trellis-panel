@@ -21,7 +21,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
 } from '../../../../shared/conversation/attachment-limits'
 import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { conversationKnowledgeAttachmentSchema, type ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
 import { CONVERSATION_ATTACHMENT_DDL } from './schema'
 import { compressBlobIfSmaller, decompressBlobIfNeeded } from '../../storage/zstd-codec'

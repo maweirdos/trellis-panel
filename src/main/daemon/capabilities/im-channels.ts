@@ -4,7 +4,7 @@ import { getSettings } from '../../services/store'
 import { installBotDomain, createCodexPreflightExecutor, createBotWatchProbes, type BotDomain } from '../bot-domain'
 import { installDingTalkDomain } from '../dingtalk-domain'
 import type { DingTalkRuntimePort } from '../dingtalk-execution'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { installFeishuDomain } from '../feishu-domain'
 import type { DaemonCapabilityKernelPorts, ImChannelsCapability } from './ports'
 

@@ -1,4 +1,4 @@
-Crux team Web — installed runtime dependency notices
+crux team Web — installed runtime dependency notices
 
 @antfu/install-pkg@2.1.0 · MIT
 Source: https://registry.npmjs.org/@antfu/install-pkg/-/install-pkg-2.1.0.tgz

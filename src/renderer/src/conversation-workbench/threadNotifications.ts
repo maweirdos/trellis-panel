@@ -178,7 +178,7 @@ export function notifyThreadEvent(input: {
           : '对话执行异常'
     try {
       const notice = new Notification(`${titlePrefix} · ${input.threadTitle}`, {
-        body: input.body ?? '点击回到 Crux 查看进展。',
+        body: input.body ?? '点击回到 crux 查看进展。',
         silent: settings.soundEnabled,
       })
       notice.onclick = () => {

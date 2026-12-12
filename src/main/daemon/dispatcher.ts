@@ -7,7 +7,7 @@ import type { DaemonContext } from './context'
 import type { DaemonLease } from './lease'
 import { assertLease } from './lease'
 import { processIdentity, sameOwner } from './native'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { DaemonRepository, activeJob } from './repository'
 import type { ProtectedSettingsOwner } from './settings-owner'
 import type { IntegrationScheduler } from './scheduler'
@@ -153,7 +153,7 @@ export class DaemonDispatcher {
       await this.scheduler.shutdown()
       const result = this.repository.stopping(request)
       try { this.log.append('DAEMON_STOPPING') }
-      catch { process.emitWarning('Daemon stop was accepted, but its diagnostic log could not be saved.', { code: 'TRELLIS_DAEMON_LOG_UNAVAILABLE' }) }
+      catch { process.emitWarning('Daemon stop was accepted, but its diagnostic log could not be saved.', { code: 'CRUX_DAEMON_LOG_UNAVAILABLE' }) }
       this.requestStop()
       return result
     }

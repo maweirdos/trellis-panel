@@ -252,7 +252,7 @@ export function ChannelsPage(): JSX.Element {
             <div className="grid place-items-center gap-2 py-14 text-center text-my-xs text-my-tertiary">
               <RadioTower size={22} className="text-my-placeholder" />
               <div>
-                <div className="font-mono text-my-xs text-my-tertiary">trellis channel create &lt;name&gt; --by main</div>
+                <div className="text-my-xs text-my-tertiary">暂无频道，派发任务后会在这里显示进度。</div>
               </div>
             </div>
           )}
@@ -526,7 +526,7 @@ export function ChannelsPage(): JSX.Element {
               />
             </div>
             <div className="rounded-my-base border border-my-line bg-my-layer-1 px-3.5 py-2.5 text-my-xs leading-5 text-my-tertiary">
-              派发后自动创建 dispatch-* 频道并以 panel-ui 身份发送指令；AI worker（trellis channel spawn 启动）的
+              派发后自动创建 dispatch-* 频道并以 panel-ui 身份发送指令；频道工作进程的
               progress / done 事件会实时出现在频道事件流里，可随时插话引导。
             </div>
           </div>

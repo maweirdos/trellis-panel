@@ -37,7 +37,7 @@ close()
 Actual DTOs are in shared/workflow-application.ts. ResolvedApplicationDefinition
 requires immutable definition/node policies, pre-admission `assertCurrent` and
 synchronous `assertExecutionCurrent():void`. Desktop API is the typed
-`window.trellis.managedWorkflow`; root arguments are expected-owner preconditions.
+`window.crux.managedWorkflow`; root arguments are expected-owner preconditions.
 
 ## 3. Contracts
 

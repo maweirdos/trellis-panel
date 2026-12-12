@@ -1,5 +1,5 @@
 /**
- * Crux 渲染层状态：单一快照 + 本地视图状态（当前空间/模块/打开的任务/筛选）。
+ * crux 渲染层状态：单一快照 + 本地视图状态（当前空间/模块/打开的任务/筛选）。
  * 所有写操作走 run()：调 api.crux.* → 成功回填快照，失败 toast。
  */
 import { create } from 'zustand'
@@ -120,7 +120,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
 
   bootstrap: async () => {
     if (!hasIpc || !api.crux) {
-      set({ loadError: 'Crux 协作模块需要在应用内运行（当前为浏览器预览环境）' })
+      set({ loadError: 'crux 协作模块需要在应用内运行（当前为浏览器预览环境）' })
       return
     }
     if (pendingWrites || switchingWorkspace) return

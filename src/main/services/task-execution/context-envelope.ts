@@ -279,7 +279,7 @@ export interface InitialWirePayload {
 }
 
 /**
- * 构建首轮双轨上下文信封（对标 Orca / Cindy / HiFox）：
+ * 构建首轮双轨上下文信封：
  * - Track 1 (`userPrompt` / `displayText`): 仅保留纯净人话，落库与聊天气泡零污染
  * - Track 2 (`standingInstructions`): 岗位指令 + 技能约束 + 执行模式纪律（走原生 developer/system 通道）
  * - Track 3 (`hiddenContext`): 以不可信数据围栏包裹的结构化任务证据与工作区约束（仅在发往模型前注入，绝不污染气泡）

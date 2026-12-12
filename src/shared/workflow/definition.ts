@@ -69,7 +69,7 @@ export const workflowDefinitionSchema = z.object({
     if (new Set(binding.requiredCapabilities).size !== binding.requiredCapabilities.length) context.addIssue({ code: 'custom', path: ['nodeBindings', index], message: 'Duplicate capability requirement' })
   })
   Object.keys(value.trellisPhases).forEach((id) => {
-    if (!phaseIds.has(id)) context.addIssue({ code: 'custom', path: ['trellisPhases', id], message: 'Unknown Trellis phase mapping' })
+    if (!phaseIds.has(id)) context.addIssue({ code: 'custom', path: ['trellisPhases', id], message: 'Unknown crux phase mapping' })
   })
   const inputs = new Set<string>()
   value.flow.inputs.forEach((input, index) => {

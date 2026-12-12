@@ -53,7 +53,7 @@ the exported Zod schemas, including `parseTeamDevicePairing` for its discriminan
 Desktop service/host/bridge contracts are `shared/team-desktop.ts`,
 `shared/team-desktop-bridge.ts`, `services/team-platform/` and
 `services/team-desktop.ts`. Its standalone built worker is team-desktop-worker.js.
-The renderer calls `window.trellis.teamDesktop` and receives structured
+The renderer calls `window.crux.teamDesktop` and receives structured
 `{ok,value}` / `{ok:false,code,error,outcomeUnknown}` replies, preserving uncertainty
 across Electron error serialization. Native credentials/adapters are never options.
 
@@ -80,7 +80,7 @@ GET /api/events
   One writer transaction creates the organization, its owner membership, its initial
   project and admin membership, a public `MAIN` space with the creator as a member,
   and the command receipt. The result identifies `{teamId,projectId,spaceId,name}`.
-  Validate `teamId` and `projectId` as UUIDs and `spaceId` as a Crux resource ID.
+  Validate `teamId` and `projectId` as UUIDs and `spaceId` as a crux resource ID.
   Resume navigation and desktop pairing against the returned project. The separate
   `POST /api/teams` operation creates an organization without provisioning a project.
 - Browser identity comes from the service's salted-scrypt local account login or
@@ -88,11 +88,11 @@ GET /api/events
   Local registration creates an ordinary person. The first visitor is never an admin.
   Browser writes use the existing HttpOnly session, exact Origin and CSRF token.
   Device bearer identity cannot be mixed with browser cookies/Origin.
-- Browser requests with `X-Trellis-Session-Proof` must match the authenticated
+- Browser requests with `X-Crux-Session-Proof` must match the authenticated
   session's CSRF value before the handler runs. Only a matched request receives
-  `X-Trellis-Session-Verified: 1`. Web scoped requests require that response and
-  fence late replies by their original session. Older clients may omit the proof;
-  deploy the matching service before the new Web client. Do not log the proof.
+  `X-Crux-Session-Verified: 1`. Use [the shared header contract](../../../src/shared/contracts/team-session.ts)
+  for older peers. Reject conflicting proofs with HTTP 409. Redact both headers.
+  Web scoped requests require verification and discard late replies after a session change.
 - Server UUIDs identify people, projects, materials and devices. Local task,
   repository or workspace IDs are source metadata, never authorization. Preserve
   pinned local identities; map path-shaped native IDs to durable privacy-safe
@@ -181,7 +181,7 @@ GET /api/events
 | Unknown POST outcome | Retain exact outbox identity and reconcile |
 | Structured command `TASK_INPUT_TEMPLATE_ROLE_REQUIRED` HTTP 403 | Reject the business operation; exempt device locking only after fresh original credential, device, account, project, instance, epoch and command-space proof |
 | Unknown, malformed or non-JSON command 403; device 401 | Keep authorization fence and POST uncertainty; remote error prose is not authority |
-| Persisted Crux double lock | Explicit original-command retry verifies original authority, atomically restores its connection, then queries its receipt; that invocation sends no business POST |
+| Persisted crux double lock | Explicit original-command retry verifies original authority, atomically restores its connection, then queries its receipt; that invocation sends no business POST |
 | Late proof after disconnect, revocation or credential/binding change | Original full-record CAS fails; retain lock, command and uncertainty |
 | Repeated identical lock while already locked | Increment internal `accessGeneration`; an older proof cannot clear the newer fence |
 | Original sourced CAS conflict plus complete terminal proof | Preserve the old command as `conflict` with `outcomeUnknown=false`; permit existing explicit discard, never auto-create a replacement |
@@ -212,7 +212,7 @@ retains its ID, and workspace revisions, inbox preferences and progress
 receipts survive. Verify foreign keys and a single revision increment when
 membership changes. Exercise conflicting table names and verify rollback.
 
-Crux command-lock recovery uses the main-only
+crux command-lock recovery uses the main-only
 `cruxRevalidate(connectionId, pin, command, assertCurrent)` service method. The
 pin fixes the original origin, pairing, device, owner, project, service instance,
 epoch and minimum authorization/workspace revisions. Read pairing status,

@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ipcInvoke } from '../../shared/ipc-channels'
@@ -13,12 +14,12 @@ export type CruxWorkIpcDependencies = Pick<CruxTaskWorkspaceDependencies, 'getPr
 
 /** Register only in the native host. Supplemental browser hosting has no local-work bridge. */
 export function registerCruxWorkIpc(deps: CruxWorkIpcDependencies): CruxTaskWorkspaceService {
-  const teamInputs = createTaskMaterialInputs(app.getPath('userData'))
+  const teamInputs = createTaskMaterialInputs(profileRoot(app))
   const invocations = new AsyncLocalStorage<{ current(): boolean }>()
   const service = new CruxTaskWorkspaceService({
-    ...deps, dataDir: app.getPath('userData'),
+    ...deps, dataDir: profileRoot(app),
     readExecutionSource: (query, expected) => readTaskExecutionSource(query, expected, (scope, actorId, sources) =>
-      readAgentAttachments(app.getPath('userData'), scope, actorId, sources, createCruxTaskMaterialsService(app.getPath('userData')).sourcePart,
+      readAgentAttachments(profileRoot(app), scope, actorId, sources, createCruxTaskMaterialsService(profileRoot(app)).sourcePart,
         () => { if (!invocations.getStore()?.current()) throw Error('原任务窗口已变化') })),
     teamInputs: (query) => teamInputs.inputs(query),
     teamMaterialFiles: (query, references) => teamInputs.files(query, references),

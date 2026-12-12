@@ -356,8 +356,8 @@ export function TaskConversationResults({ task, actorId, embedded = false, compa
     request.current++
     void reloadDesigns(false)
     const changed = (): void => { void reloadDesigns(false) }
-    window.addEventListener('trellis-design-changed', changed)
-    return () => { request.current++; window.removeEventListener('trellis-design-changed', changed) }
+    window.addEventListener('crux-design-changed', changed)
+    return () => { request.current++; window.removeEventListener('crux-design-changed', changed) }
   }, [cacheKey, reloadDesigns])
 
   if (!snapshot || !source.available) return null

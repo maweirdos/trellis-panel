@@ -92,7 +92,7 @@ async function acquireLock(path, timeoutMs) {
 export async function prepareNodeRuntime({ root = projectRoot, platform = process.platform, arch = process.arch, fetchImpl = globalThis.fetch, release = NODE_RELEASE, lockTimeoutMs = 300_000 } = {}) {
   if (platform !== 'win32' || arch !== 'x64' || release.platform !== 'win32' || release.arch !== 'x64') throw new Error('Bundled Node supports only Windows x64')
   if (!/^node-v\d+\.\d+\.\d+-win-x64$/.test(release.directory) || release.executable !== 'node.exe') throw new Error('Invalid managed Node asset path')
-  const cache = join(root, 'node_modules', '.cache', 'trellis-node')
+  const cache = join(root, 'node_modules', '.cache', 'crux', 'node-runtime')
   const parent = join(cache, 'dist')
   const directory = join(parent, release.directory)
   await mkdir(parent, { recursive: true })

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../../daemon/files'
+import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../../platform/files'
 import { resolveAuthorizedDocumentPath } from '../../../documents/paths'
 import { DesktopTeamError } from '../../../team-platform/types'
 import { taskMaterialTextDigest, validateTaskMaterialCommand, validateTaskMaterialReceipt } from '../../../team-platform/task-materials-transport'

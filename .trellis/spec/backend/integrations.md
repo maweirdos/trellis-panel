@@ -128,7 +128,7 @@ DingTalk and Feishu accept only their documented HTTPS group-bot hosts/paths. Op
 
 ## 5. Good / Base / Bad Cases
 
-- Desktop runtime skew is distinct from browser preview: a base `window.trellis` without complete `integrations` methods means the loaded preload is outdated. Missing `integration:*` handlers mean the loaded main process is outdated. Classify these separately and give a full application restart instruction; a renderer-only refresh cannot load new main handlers. Config forms remain inspectable, but saving still requires the real bridge. Never simulate persistence or store draft credentials in browser storage.
+- Desktop runtime skew is distinct from browser preview: a base `window.crux` without complete `integrations` methods means the loaded preload is outdated. Missing `integration:*` handlers mean the loaded main process is outdated. Classify these separately and give a full application restart instruction; a renderer-only refresh cannot load new main handlers. Config forms remain inspectable, but saving still requires the real bridge. Never simulate persistence or store draft credentials in browser storage.
 
 - Good: two Jira instances have `PROJ-1`; namespace matching and directory suffixes keep their imports separate.
 - Base: a global legacy Jira connection is shown explicitly when the project has never bound its own source.

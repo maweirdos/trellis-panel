@@ -17,7 +17,7 @@ than the deprecated compatibility registry.
 
 Product platform nodes follow [Product task execution](./product-task-execution.md).
 Use the original private native owner and T03 node-scoped context; do not assemble
-a second local Trellis baseline or load private material paths into the model.
+a second local project baseline or load private material paths into the model.
 The shared host's actual prompt-write receipt establishes delivery. Keep ordinary
 Pi role/skill behavior unchanged outside the platform-node path.
 
@@ -100,8 +100,8 @@ and both license digests.
 
 Keep `postinstall`, `predev` and `prebuild` acpx guards and prepare the tools in
 those same lifecycles. `prepare-pi-runtime.mjs` also prepares the external runtime
-closure. Cache verified assets under `node_modules/.cache/trellis-pi-tools` and
-copy them beside the engine into `out/pi-engine/node_modules/trellis-pi-tools`.
+closure. Cache verified assets under `node_modules/.cache/crux/pi-tools` and
+copy them beside the engine into `out/pi-engine/node_modules/crux-pi-tools`.
 Do not modify SDK source, install globally or inherit an unverified executable
 ahead of the managed copy. Preserve the original SDK glob/ignore/limit/abort
 behavior and host path/permission extension.
@@ -135,7 +135,7 @@ closure and runtime byte-integrity rejection.
 Incorrect: hide `find` failures or replace native glob behavior with a partial
 walk. Correct: ship its verified dependency and preserve the public SDK tool.
 
-Register the native knowledge bridge as `trellis_knowledge` within the SDK
+Register the native knowledge bridge as `crux_knowledge` within the SDK
 process, retaining its original scoped URL and bearer grant. The short alias
 avoids provider tool-name truncation. Only exact host knowledge read tool names
 receive read treatment; a project MCP tool with a similar suffix is not trusted.

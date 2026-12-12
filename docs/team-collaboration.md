@@ -37,7 +37,7 @@ The root desktop dependency installation is separate from these two packages.
 
 ## Accounts, invitations and desktop connection
 
-Start Crux with `npm run dev` in a second terminal. In the desktop app, choose the
+Start crux with `npm run dev` in a second terminal. In the desktop app, choose the
 bottom-left avatar → **登录 / 注册**. Existing users sign in with their username
 and password. New users choose **注册**, enter a username, display name and
 password, then select **注册并继续**. The [Web sign-in page](http://127.0.0.1:5441)
@@ -88,7 +88,7 @@ use a separately configured intranet service address for shared access.
 A collaboration space holds work such as product development, customer support,
 operations or HR. Opening the desktop **团队** module does not require a code
 directory. The selected team-service project is a shared authorization scope;
-the developer's local Trellis project is a separate machine binding.
+the developer's local project is a separate machine binding.
 
 Capture a requirement with its description and acceptance criteria. Without a
 version, it enters **分拣台**. Accept it now and schedule later, or use
@@ -102,11 +102,11 @@ The same task carries design, implementation, test and acceptance records.
 keeps the original task, version and development context. General work can submit
 an artifact directly for acceptance without a code project.
 
-For code work, **开始处理** prepares or resumes the corresponding local Trellis
+For code work, **开始处理** prepares or resumes the corresponding local
 planning task and opens the existing native reader. Select a machine project only
 when no binding exists. Requirements and design context are transferred without
 manual task linking. Preparation uses `--no-start`; it does not activate an agent
-or bypass Trellis planning and execution checks. Existing developer edits remain
+or bypass project planning and execution checks. Existing developer edits remain
 intact. Closing the native workspace returns to the original collaboration task.
 
 Task type, status and label maintenance each have a separate entry under **配置**.
@@ -127,16 +127,19 @@ records evidence; it does not execute Git merges or change external tracker data
 
 ## Persistent data
 
-The launcher chooses a user data directory outside the Git checkout:
+The launcher, standalone service and backup CLI share one default location.
+Set an absolute `TEAM_DATA_DIR` for intranet deployment or when an older database
+is detected. Stop the old instance and preserve both the database and blobs before
+selecting a different location. See [storage](storage.md).
 
 | Platform | Default directory |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\TrellisPanel\team-service` |
-| macOS | `~/Library/Application Support/TrellisPanel/team-service` |
-| Linux | `$XDG_DATA_HOME/TrellisPanel/team-service`, or `~/.local/share/TrellisPanel/team-service` |
+| Windows | `%LOCALAPPDATA%\crux\team-service` |
+| macOS | `~/Library/Application Support/crux/team-service` |
+| Linux | `$XDG_DATA_HOME/crux/team-service`, or `~/.local/share/crux/team-service` |
 
 On Windows without `LOCALAPPDATA`, the fallback is
-`~/AppData/Local/TrellisPanel/team-service`. `TEAM_DATA_DIR` overrides the default
+`~/AppData/Local/crux/team-service`. `TEAM_DATA_DIR` overrides the default
 and must be an absolute path outside a repository/worktree, including resolved
 junctions and symlinks. Reusing this directory preserves accounts, memberships,
 invitations, command receipts and shared workspaces across restarts and worktrees.

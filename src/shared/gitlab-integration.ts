@@ -94,7 +94,7 @@ export function hasGitlabWorkspaceApi(value: unknown): value is GitlabWorkspaceA
   const api = value as Record<string, unknown>
   return api.version === GITLAB_WORKSPACE_VERSION && Object.keys(GITLAB_IPC).every((method) => typeof api[method] === 'function')
 }
-/** Preload installs this as window.trellis.gitlabWorkspace. The returned object
+/** Preload installs this as window.crux.gitlabWorkspace. The returned object
  * exposes only these named methods, never the injected invoke function. */
 export function createGitlabWorkspaceBridge(invoke: (channel: string, input: unknown) => Promise<unknown>): GitlabWorkspaceApi {
   async function call<M extends GitlabMethod>(method: M, input: GitlabInput<M>): Promise<GitlabResult<GitlabOutput<M>>> {

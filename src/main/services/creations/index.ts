@@ -1,3 +1,4 @@
+import { profileRoot } from '../../platform/storage-paths'
 import { app } from 'electron'
 import { createHash } from 'node:crypto'
 import { CreationMainService } from './service'
@@ -22,7 +23,7 @@ let closing: Promise<void> | null = null
 let closed = false
 export function creationService(): CreationMainService {
   if (closed) throw Object.assign(new Error('创作服务正在退出'), { code: 'SERVICE_CLOSED' })
-  service ??= new CreationMainService({ dataDir: app.getPath('userData'), workspace: cruxWorkspaceSnapshot, status: cruxWorkspaceStatus,
+  service ??= new CreationMainService({ dataDir: profileRoot(app), workspace: cruxWorkspaceSnapshot, status: cruxWorkspaceStatus,
     remote: withDesktopTeamService, model: () => getSettings().ai, chat: aiChat,
     changed: (workspaceKey, creationId) => broadcastToWindows(ipcEvent.creationsChanged, { workspaceKey, creationId }) })
   return service
@@ -32,7 +33,7 @@ export function whiteboardV2Service(): Promise<WhiteboardV2Service> {
   if (closed) return Promise.reject(Object.assign(new Error('创作服务正在退出'), { code: 'SERVICE_CLOSED' }))
   if (whiteboard) return Promise.resolve(whiteboard)
   if (!openingWhiteboard) {
-    const opening = WhiteboardV2WorkerClient.open({ root: app.getPath('userData') }).then((store) => {
+    const opening = WhiteboardV2WorkerClient.open({ root: profileRoot(app) }).then((store) => {
       const value = new WhiteboardV2Service({ store, workspace: whiteboardV2Workspace, status: cruxWorkspaceStatus, generation: cruxStableWorkspaceGeneration })
       whiteboard = value
       return value

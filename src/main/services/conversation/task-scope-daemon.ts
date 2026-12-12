@@ -1,3 +1,4 @@
+import { profileData } from '../../platform/storage-paths'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { currentPostInput, fixedPostInput } from '../../../shared/crux'
@@ -5,8 +6,8 @@ import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
 import { conversationTaskScopeSchema, isOrdinaryConversationTask } from '../../../shared/conversation/task-scope'
 import { nativeConversationTaskSchema, type NativeConversationTask } from '../../../shared/conversation/task-native'
 import { clipUtf8 } from '../../../shared/material-budget'
-import { DaemonError } from '../../daemon/errors'
-import { writeExclusiveAtomic } from '../../daemon/files'
+import { DaemonError } from '../../platform/errors'
+import { writeExclusiveAtomic } from '../../platform/files'
 import { selectTaskCreationReferences } from '../creations/task-references'
 import { selectTaskMaterialInputs } from '../crux/task-material-inputs-select'
 import { NativeTaskProgressSender } from '../crux/task-progress-sender'
@@ -48,7 +49,7 @@ export async function resolveDaemonConversationTask(
     retainedRoot !== undefined && !locator.scopeKey) {
     throw new DaemonError('E_DENIED', '任务对话的原任务或作用域身份无效。')
   }
-  const sender = new NativeTaskProgressSender(join(profile, 'team-platform'), pin)
+  const sender = new NativeTaskProgressSender(profileData(profile).team, pin)
   const assertSelected = (): void => assertTaskSelection(profile, task, guard)
   async function read() {
     assertSelected()

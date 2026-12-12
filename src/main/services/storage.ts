@@ -2,6 +2,7 @@ import { app, session, shell } from 'electron'
 import { lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { lstat, opendir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { modelCatalogPath, profileRoot } from '../platform/storage-paths'
 import { z } from 'zod'
 import type { StorageCacheItem, StorageCleanItem, StorageCleanResult, StorageScanResult } from '../../shared/storage'
 
@@ -18,10 +19,11 @@ const pathKey = (path: string): string => process.platform === 'win32' ? path.to
 // Only this exact, application-owned file is eligible; never accept a path from IPC.
 // The root may itself be a configured symlink, but the cache file must not be one.
 function inspectModelCatalog(): { path: string; bytes: number; identity: string } | null {
-  const root = realpathSync.native(app.getPath('userData'))
-  const path = join(root, 'models-dev.json')
+  const root = realpathSync.native(profileRoot(app))
+  let path: string
   let stat: ReturnType<typeof lstatSync>
   try {
+    path = modelCatalogPath(root, app.isPackaged ? 'production' : 'development', false)
     stat = lstatSync(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -29,7 +31,7 @@ function inspectModelCatalog(): { path: string; bytes: number; identity: string 
   }
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('模型目录缓存不是安全的普通文件。')
   if (pathKey(realpathSync.native(path)) !== pathKey(path)) throw new Error('模型目录缓存路径已重定向。')
-  if (pathKey(realpathSync.native(app.getPath('userData'))) !== pathKey(root)) throw new Error('应用数据目录已变更。')
+  if (pathKey(realpathSync.native(profileRoot(app))) !== pathKey(root)) throw new Error('应用数据目录已变更。')
   return { path, bytes: stat.size, identity: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` }
 }
 
@@ -74,7 +76,7 @@ async function dataUsage(root: string): Promise<{ bytes: number | null; incomple
 }
 
 export async function scanStorage(): Promise<StorageScanResult> {
-  const userDataPath = app.getPath('userData')
+  const userDataPath = profileRoot(app)
   if (busy) return { busy: true, userDataPath, dataBytes: null, dataIncomplete: true, items: [] }
   busy = true
   try {
@@ -133,7 +135,7 @@ export async function cleanStorage(input: unknown): Promise<StorageCleanResult> 
 
 export async function openDataDirectory(): Promise<{ ok: boolean; error?: string }> {
   try {
-    const error = await shell.openPath(app.getPath('userData'))
+    const error = await shell.openPath(profileRoot(app))
     return error ? { ok: false, error } : { ok: true }
   } catch (error) {
     return { ok: false, error: reason(error) }

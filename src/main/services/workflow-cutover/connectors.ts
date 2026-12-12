@@ -42,7 +42,7 @@ export interface NativeWorkflowConnectorPlan {
   integrationRequirements: readonly string[]
   nativeCompatibility: 'unverified'
 }
-/** Exact reviewed repository baseline and @mindfoldhq/trellis 0.6.17 template bytes, LF/CRLF only.
+/** Exact reviewed repository baseline and version 0.6.17 template bytes, LF/CRLF only.
  * Recognition authorizes a reviewed retirement, not provider behavior equivalence. */
 const BASELINE_DIGESTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ".trellis/scripts/__init__.py": Object.freeze(["1242be5b972094c2e141aecbe81a4efd478f6534e3d5e28306374e6a18fcf46c","4371cb0cdd6d3efac5822d54a230f5d4fe7b6d45785aa3d73a9d0d4664f15c46"]),
@@ -86,7 +86,7 @@ const MANAGED_END = '<!-- TRELLIS:END -->'
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** Only the one verified managed span is replaced; bytes outside it retain their exact encoding/newlines. */
-export function replaceTrellisManagedBlock(original: Uint8Array, nativeBlock: string): Buffer {
+export function replaceProjectManagedBlock(original: Uint8Array, nativeBlock: string): Buffer {
   if (original.length > CUTOVER_FILE_LIMITS.fileBytes) throw new CutoverInstallerError('CUTOVER_LIMIT', 'Root instructions exceed the bounded conversion limit')
   const text = textDecoder.decode(original)
   if (text.split(MANAGED_START).length !== 2 || text.split(MANAGED_END).length !== 2 || nativeBlock.includes(MANAGED_START) || nativeBlock.includes(MANAGED_END)) throw new CutoverInstallerError('CUTOVER_INVALID_PLAN', 'Root instructions have missing, duplicate or ambiguous managed markers')
@@ -96,7 +96,7 @@ export function replaceTrellisManagedBlock(original: Uint8Array, nativeBlock: st
   return Buffer.from(text.slice(0, start) + MANAGED_START + newline + nativeBlock.replace(/\r?\n/g, newline) + newline + MANAGED_END + text.slice(end + MANAGED_END.length), 'utf8')
 }
 
-const NATIVE_INSTRUCTIONS = `# Crux native workflow connector v1
+const NATIVE_INSTRUCTIONS = `# crux native workflow connector v1
 
 Read .crux/workflow/v1/SKILL.md before working on an activated imported task.
 Use the current desktop profile's protected MCP connection and the fixed task identities in .crux/workflow/v1/connector.json.
@@ -106,7 +106,7 @@ Read team_task_context and team_task_execution_read using the fixed portable tas
 Report progress and confirmed artifacts through team_task_progress and team_task_save_artifact. Submit delivery and checkpoint with team_task_seal_delivery and team_task_checkpoint; finalize with team_task_complete. Business transitions use team_task_transition and its existing server rules.
 Source-required context injection, stop checks, tool interception and custom Hook, Skill, Agent or business behavior require supported native registration or an explicit equivalent platform owner. Unresolved required behavior blocks conversion. Do not invoke legacy task commands or infer task identity from a directory or display name.
 `
-const NATIVE_BASELINE_WORKFLOW = `# Crux native task workflow v1
+const NATIVE_BASELINE_WORKFLOW = `# crux native task workflow v1
 
 Read .crux/workflow/v1/SKILL.md and select the original portable task from .crux/workflow/v1/connector.json.
 The whole affected workcopy shares one installation and admission boundary across every mapped task.
@@ -127,7 +127,7 @@ export function isNativeBaselineFileChange(file: CutoverFileChange): boolean {
 
 const NATIVE_SKILL = `---
 name: crux-native-workflow-v1
-description: Work on a fixed activated Crux team task through the current protected desktop MCP profile.
+description: Work on a fixed activated crux team task through the current protected desktop MCP profile.
 ---
 
 ${NATIVE_INSTRUCTIONS}
@@ -224,7 +224,7 @@ if __name__ == "__main__":
         sys.exit(run())
     except Exception:
         # Never print response bodies, tokens, environment values or exception representations.
-        sys.stderr.write("Crux workflow admission blocked; inspect the original operation in the desktop.\\n")
+        sys.stderr.write("crux workflow admission blocked; inspect the original operation in the desktop.\\n")
         sys.exit(2)
 `
 
@@ -292,7 +292,7 @@ export function buildNativeWorkflowConnector(request: NativeWorkflowConnectorReq
     const original = originals.get(path.toLowerCase())
     if (!originals.has(path.toLowerCase())) { result.blockers.push({ sourceId: null, code: 'CUTOVER_ORIGINAL_REQUIRED', message: `Verified root instruction bytes required for ${path}` }); continue }
     try {
-      add(path, original === null ? Buffer.from(`${MANAGED_START}\n${NATIVE_INSTRUCTIONS}\n${MANAGED_END}\n`) : replaceTrellisManagedBlock(original ?? new Uint8Array(), NATIVE_INSTRUCTIONS))
+      add(path, original === null ? Buffer.from(`${MANAGED_START}\n${NATIVE_INSTRUCTIONS}\n${MANAGED_END}\n`) : replaceProjectManagedBlock(original ?? new Uint8Array(), NATIVE_INSTRUCTIONS))
       coveredPaths.add(path.toLowerCase())
     } catch { result.blockers.push({ sourceId: null, code: 'CUTOVER_MANAGED_SPAN_UNAVAILABLE', message: `Managed instruction markers are missing or ambiguous in ${path}` }) }
   }

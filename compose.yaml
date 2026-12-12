@@ -1,8 +1,8 @@
-name: trellis-team
+name: crux
 
 services:
   team:
-    image: ${TEAM_IMAGE:-trellis-team:local}
+    image: ${TEAM_IMAGE:-crux-team:local}
     build:
       context: .
       dockerfile: Dockerfile

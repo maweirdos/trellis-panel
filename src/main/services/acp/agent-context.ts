@@ -75,7 +75,7 @@ export function prepareAgentContext(root: string, sessionId: string, profile?: A
   ].join('\n\n')
   if (Buffer.byteLength(text, 'utf8') > MAX_CONTEXT_BYTES) throw new Error('角色指令与技能清单超过 128 KiB，请缩减后重试')
   const revision = hash(JSON.stringify({ text, skills }))
-  return { resource: { uri: `trellis://agent-context/${encodeURIComponent(sessionId)}/${revision}`, mimeType: 'text/markdown', text }, revision,
+  return { resource: { uri: `crux://agent-context/${encodeURIComponent(sessionId)}/${revision}`, mimeType: 'text/markdown', text }, revision,
     instructionsProvided: Boolean(instructions.trim()), skills,
     assertCurrent: () => {
       for (const source of sources) {

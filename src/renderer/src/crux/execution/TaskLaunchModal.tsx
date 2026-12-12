@@ -703,7 +703,7 @@ function TaskLaunchModalBody({
           </Dropdown>
         </div>
 
-        {/* 2. 代码仓库与基线分支（Orca 2 列并排） */}
+        {/* 2. 代码仓库与基线分支（2 列并排） */}
         <div className="te-modal-grid-repo">
           <div className="te-popover-field min-w-0">
             <span className="te-field-label">

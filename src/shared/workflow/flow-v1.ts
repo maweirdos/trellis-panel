@@ -22,7 +22,7 @@ export interface ToolStep {
   kind: 'tool'
   id: string
   name: string
-  /** 网关工具名（kb_search / trellis_list_tasks / weknora_search …） */
+  /** 网关工具名（kb_search / crux_list_tasks / weknora_search …） */
   tool: string
   args: Record<string, string>
   saveOutputAs?: string

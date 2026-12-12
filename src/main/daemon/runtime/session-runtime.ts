@@ -16,7 +16,7 @@ import { utf8 } from '../../services/private-conversations/requirement-files'
 import { requirementPredecessorSchema, requirementTaskOriginSchema } from '../../../shared/conversation-requirements'
 import { runRefSchema } from '../../../shared/workflow'
 import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { AdmissionService, RuntimeDispatchContext } from './admission'
 import type { RuntimeEvents } from './events'
 
@@ -159,7 +159,7 @@ export class RuntimeSessionService {
           payload: z.record(z.string(), z.unknown()).optional(),
           taskDir: z.string().max(200).optional(),
         }).strict().parse(runtimeBodies[method].parse(raw).input)
-        acp.emitTrellisTimeline(root, request.kind, request.text, request.payload, request.taskDir)
+        acp.emitProjectTimeline(root, request.kind, request.text, request.payload, request.taskDir)
         return null
       }
       case 'runtime.workflow.templates':

@@ -19,7 +19,7 @@ const runtimeConfig = z.object({
   model: z.string().nullish(), model_provider: z.string().nullish(), openai_base_url: z.string().nullish(),
   model_providers: z.record(z.string(), z.unknown()).optional()
 })
-const configurationError = '无法读取此 Agent 的 Codex 配置，请检查 Crux 执行引擎中的 Codex。'
+const configurationError = '无法读取此 Agent 的 Codex 配置，请检查 crux 执行引擎中的 Codex。'
 const providerError = '此 Codex 配置未提供可用于飞书文字回复的 Responses API。请检查 Codex 的模型、服务地址和 API 认证。'
 
 export class CodexFeishuError extends Error {}

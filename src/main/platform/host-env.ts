@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fastOpenExternalUrl } from './win32-fast'
+import { profilePaths, resolveProfileRoot } from './storage-paths'
 
 export interface HostEnvProvider {
   readonly runAsNode: boolean
@@ -211,7 +212,11 @@ export function getUserDataPath(): string {
   if (provider) return provider.getUserDataPath()
   const override = parseUserDataArg()
   if (override) return override
-  return join(resolveFallbackAppDataPath(), getAppName())
+  return resolveProfileRoot(join(resolveFallbackAppDataPath(), getAppName()), isPackagedApp() ? 'production' : 'development', getAppPath(), process.argv.includes('--trellis-role=gui-launcher'))
+}
+
+export function hostPaths() {
+  return profilePaths(getUserDataPath(), isPackagedApp() ? 'production' : 'development')
 }
 
 export function isHostReady(): boolean {

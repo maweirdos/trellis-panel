@@ -5,7 +5,7 @@ import type { DaemonRequest, ProcessOwner } from '../../shared/daemon'
 import { isProviderReadMethod, providerReadEnvelopeSchema } from '../../shared/provider-cancellation'
 import { ProviderCancellation } from './provider-cancellation'
 import { RuntimeCommands } from './runtime/commands'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 
 export interface ProviderWireCodec {
   unpack(root: string, wire: RuntimeWire): unknown

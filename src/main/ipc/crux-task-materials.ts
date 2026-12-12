@@ -1,10 +1,11 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { createCruxTaskMaterialsService } from '../services/crux/task-materials'
 import { handle } from './registry'
 
 export function registerCruxTaskMaterialsIpc(): void {
-  const service = createCruxTaskMaterialsService(app.getPath('userData'))
+  const service = createCruxTaskMaterialsService(profileRoot(app))
   handle(ipcInvoke.cruxMaterials.sourcePart, (_event, input) => service.sourcePart(input))
   handle(ipcInvoke.cruxMaterials.list, (_event, input) => service.list(input))
   handle(ipcInvoke.cruxMaterials.read, (_event, input) => service.read(input))

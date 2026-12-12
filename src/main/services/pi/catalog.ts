@@ -1,4 +1,4 @@
-import { getAppPath, isPackagedApp } from '../../daemon/host-env'
+import { getAppPath, isPackagedApp } from '../../platform/host-env'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { PI_VERSION } from './protocol'

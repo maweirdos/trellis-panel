@@ -100,23 +100,23 @@ function invokeWorker(node: string, body: string, env: Record<string, string>, s
 
 function claudeDefaults(): ReturnType<typeof resolveAcpLaunchOptions> {
   try { return resolveAcpLaunchOptions(getSettings().acp?.runtimeDefaults?.claude, undefined, process.platform) }
-  catch { throw new ClaudeFeishuError('unavailable', 'Claude 运行时配置无效，请在 Crux 检查执行引擎设置。') }
+  catch { throw new ClaudeFeishuError('unavailable', 'Claude 运行时配置无效，请在 crux 检查执行引擎设置。') }
 }
 
 async function claudeLaunch(): ReturnType<typeof resolveAcpRuntimeLaunch> {
   try { return await resolveAcpRuntimeLaunch('claude') }
-  catch { throw new ClaudeFeishuError('unavailable', '所选 Claude 执行引擎不可用，请在 Crux 检查其安装和配置。') }
+  catch { throw new ClaudeFeishuError('unavailable', '所选 Claude 执行引擎不可用，请在 crux 检查其安装和配置。') }
 }
 
 /** Use the CLI packaged with the selected managed Claude Runtime, never Pi or a PATH fallback. */
 export async function claudeFeishuReply(system: string, user: string, signal?: AbortSignal): Promise<string> {
-  const unavailable = '所选 Claude 执行引擎不可用，请在 Crux 检查其安装和配置。'
+  const unavailable = '所选 Claude 执行引擎不可用，请在 crux 检查其安装和配置。'
   const timeout = AbortSignal.timeout(65_000)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
   combined.throwIfAborted()
   const defaults = claudeDefaults()
   if (defaults.args?.length) {
-    throw new ClaudeFeishuError('unavailable', 'Claude 的额外启动参数无法用于飞书无工具模式，请在 Crux 检查执行引擎设置。')
+    throw new ClaudeFeishuError('unavailable', 'Claude 的额外启动参数无法用于飞书无工具模式，请在 crux 检查执行引擎设置。')
   }
   const selected = await claudeLaunch()
   combined.throwIfAborted()
@@ -124,7 +124,7 @@ export async function claudeFeishuReply(system: string, user: string, signal?: A
       selected.argv.length !== 2) throw new ClaudeFeishuError('unavailable', unavailable)
   const env = acpSpawnEnv(process.env, acpProcessEnv(defaults, process.platform), process.platform)
   if (env.NODE_OPTIONS) {
-    throw new ClaudeFeishuError('unavailable', 'Claude 的 Node 启动参数无法用于飞书无工具模式，请在 Crux 检查执行引擎设置。')
+    throw new ClaudeFeishuError('unavailable', 'Claude 的 Node 启动参数无法用于飞书无工具模式，请在 crux 检查执行引擎设置。')
   }
   let paths: { executable: string; sdk: string }, executableIdentity: string, sdkIdentity: string
   try {
@@ -149,10 +149,10 @@ export async function claudeFeishuReply(system: string, user: string, signal?: A
     }, combined)
   } catch {
     signal?.throwIfAborted()
-    throw new ClaudeFeishuError('unknown', 'Claude 没有返回可确认的答复，请在 Crux 检查运行时和模型状态。')
+    throw new ClaudeFeishuError('unknown', 'Claude 没有返回可确认的答复，请在 crux 检查运行时和模型状态。')
   }
   const parsed = workerResult.safeParse((() => { try { return JSON.parse(raw) as unknown } catch { return null } })())
-  if (!parsed.success) throw new ClaudeFeishuError('unknown', 'Claude 返回的答复无法核验，请在 Crux 检查运行时状态。')
+  if (!parsed.success) throw new ClaudeFeishuError('unknown', 'Claude 返回的答复无法核验，请在 crux 检查运行时状态。')
   if (!parsed.data.ok) throw new ClaudeFeishuError(parsed.data.kind, parsed.data.message)
   try {
     const after = await claudeLaunch()
@@ -160,6 +160,6 @@ export async function claudeFeishuReply(system: string, user: string, signal?: A
     if (!('argv' in after) || JSON.stringify({ config: after.config, argv: after.argv,
       defaults: claudeDefaults() }) !== original ||
       fileIdentity(paths.executable) !== executableIdentity || fileIdentity(paths.sdk) !== sdkIdentity) throw new Error('changed')
-  } catch { throw new ClaudeFeishuError('unknown', 'Claude 运行时配置在处理期间已变化，请在 Crux 核对后重试。') }
+  } catch { throw new ClaudeFeishuError('unknown', 'Claude 运行时配置在处理期间已变化，请在 crux 核对后重试。') }
   return parsed.data.text
 }

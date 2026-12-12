@@ -183,7 +183,7 @@ export function ConversationListRow({
         </span>
       </button>
 
-      {/* 悬浮/聚焦/菜单打开时的一体化快捷工具栏（支持 Cindy 风行内两步确认删除） */}
+      {/* 悬浮/聚焦/菜单打开时的一体化快捷工具栏（支持 行内两步确认删除） */}
       <div className="acp-recent-actions" onClick={(e) => e.stopPropagation()}>
         {confirmingDelete && onQuickDelete ? (
           <span className="acp-recent-confirm-group">

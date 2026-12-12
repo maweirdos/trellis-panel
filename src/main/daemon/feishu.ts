@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkspaceGrant } from '../../shared/daemon'
 import type { FeishuActions, FeishuAttempt, FeishuConnection, FeishuInput, FeishuOutput } from '../../shared/feishu-integration'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { FeishuStateOwner, type FeishuState, type StoredFeishuConnection } from './feishu-state'
 import type { FeishuMessage, createFeishuVendor } from '../services/integrations/feishu-workspace/vendor'
 import { hasFeishuDocReadScope } from '../services/integrations/feishu-workspace/vendor-auth'
@@ -202,7 +202,7 @@ export function installFeishu(options: FeishuOptions) {
         if (message.isGroup) { setReceipt(key, { phase: 'failed' }); return }
         const linked = await options.linkMember({ ...admission, code }, signal)
         setReceipt(key, { phase: linked ? 'completed' : 'failed' })
-        await reply(linked ? '飞书账号已绑定。现在可以使用这个助手。' : '绑定未确认。请在 Crux 核对当前空间的飞书账号状态。')
+        await reply(linked ? '飞书账号已绑定。现在可以使用这个助手。' : '绑定未确认。请在 crux 核对当前空间的飞书账号状态。')
         return
       }
       if (includesBindingCode(message.text)) { setReceipt(key, { phase: 'failed' }); return }
@@ -541,7 +541,7 @@ export function installFeishu(options: FeishuOptions) {
         if (marker?.id === attempt.view.id) forgetRegistration(attempt.target, attempt.view.id)
         attempt.view = {
           ...attempt.view, status, url: null,
-          detail: status === 'expired' ? '授权已过期，请重新开始。' : '已停止在 Crux 等待授权。'
+          detail: status === 'expired' ? '授权已过期，请重新开始。' : '已停止在 crux 等待授权。'
         }
       }
     } catch (error) {
@@ -719,7 +719,7 @@ export function installFeishu(options: FeishuOptions) {
         if (grant) options.assertGrant(grant)
         if (store.read().connections.some(row => row.view.appId === registered.appId)) {
           forgetRegistration(target, attempt.view.id)
-          attempt.view = { ...attempt.view, status: 'failed', url: null, detail: '该飞书应用已绑定其他 Crux 连接，请在飞书中选择其他应用。' }
+          attempt.view = { ...attempt.view, status: 'failed', url: null, detail: '该飞书应用已绑定其他 crux 连接，请在飞书中选择其他应用。' }
           return
         }
         store.update(state => {

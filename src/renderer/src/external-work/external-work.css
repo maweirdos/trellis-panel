@@ -1,6 +1,6 @@
 /* =========================================================================
    External Task Tracker Framework UI (DESIGN.md & my-tokens.css compliant)
-   完全对齐 Crux 原生表面层级（bg-shell -> bg-sidebar -> bg-canvas -> bg-panel）、
+   完全对齐 crux 原生表面层级（bg-shell -> bg-sidebar -> bg-canvas -> bg-panel）、
    零硬编码色值、统一 10px 圆角令牌、浅/深色与三档密度自适应
    ========================================================================= */
 
@@ -127,7 +127,7 @@
   font-weight: var(--my-weight-medium);
 }
 
-/* 共享看板（对齐原生 Crux 看板：轻中性列底 + 纯白浮卡） */
+/* 共享看板（对齐原生 crux 看板：轻中性列底 + 纯白浮卡） */
 .ew-board {
   display: flex;
   flex: 1;
@@ -313,7 +313,7 @@
 }
 
 /* =========================================================================
-   Crux 原生风格外部工单抽屉（对齐 collab-task-detail-* 与 Orca 极简规章）
+   crux 原生风格外部工单抽屉（对齐 collab-task-detail-*）
    ========================================================================= */
 
 .ew-drawer {
@@ -385,7 +385,7 @@
   gap: var(--my-space-20);
 }
 
-/* 忠实 Markdown 正文排印（复用 Crux 原生 my-chat-prose，收紧边距与标题层级） */
+/* 忠实 Markdown 正文排印（复用 crux 原生 my-chat-prose，收紧边距与标题层级） */
 .ew-markdown-body {
   font-size: var(--my-text-sm);
   line-height: var(--my-line-document);

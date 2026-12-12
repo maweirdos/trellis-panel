@@ -8,7 +8,7 @@ import { runtimeCall } from './runtime'
 import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
 import { pickAcpNode as pickLocalNode, pickAcpRuntimePath as pickLocalRuntimePath } from '../acp/setup'
 import { writeNativeSettings } from './native-state'
-export { routeWatcherEvent, routeNotifyRail, emitAcpMaterialChange, emitTrellisTimeline } from './acp-notifications'
+export { routeWatcherEvent, routeNotifyRail, emitAcpMaterialChange, emitProjectTimeline } from './acp-notifications'
 export const pickAcpNode = () => pickLocalNode(writeNativeSettings)
 export const pickAcpRuntimePath = (id: string) => pickLocalRuntimePath(id, writeNativeSettings)
 type Result<K extends keyof typeof Local> = (typeof Local)[K] extends (...args: never[]) => unknown ? Awaited<ReturnType<(typeof Local)[K]>> : never

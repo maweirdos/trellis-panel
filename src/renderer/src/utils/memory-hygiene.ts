@@ -1,13 +1,13 @@
 /**
  * 渲染层统一潮汐资源治理与内存卫生中心（零重型业务依赖，不向启动外壳引入业务分包）：
- * 1. Electron 环境优先订阅主进程 `ResourceGovernor` 经 `window.trellis.onResourceTier` 推送的四档潮汐信号
+ * 1. Electron 环境优先订阅主进程 `ResourceGovernor` 经 `window.crux.onResourceTier` 推送的四档潮汐信号
  *    （active / idle / background / pressure），仅在纯浏览器预览无 preload 桥时降级使用 `visibilitychange` 兜底，
  *    避免双监听重复触发；
  * 2. 统一接管所有注册的 `BoundedMap`、可重建缓存清理器与非活跃路由冷停放处理器：
  *    - `idle`：修剪各注册 `BoundedMap` 的过期 TTL 条目；
  *    - `background`：触发隐藏态缓存回收与非活跃路由冷停放（严守草稿/运行中任务阻塞锁）；
  *    - `pressure`：激进收缩各注册缓存（默认 `trimTo(0.25)`，严格保护活跃草稿/选中/运行中项）、
- *      驱逐非固定历史投影，并调用 `window.trellis.clearWebFrameCache()` 释放 Blink 图片/字形/脚本缓存；
+ *      驱逐非固定历史投影，并调用 `window.crux.clearWebFrameCache()` 释放 Blink 图片/字形/脚本缓存；
  * 3. 保留对话冷停放阻塞器注册表与 `ByteBoundedLruCache` 供既有消费者无缝复用。
  */
 import type { BoundedMap } from '@shared/collections/bounded-map'
@@ -92,7 +92,7 @@ function runVisibleCleaners(): void {
 
 function clearBlinkWebFrameCache(): void {
   if (typeof window === 'undefined') return
-  const clearCache = window.trellis?.clearWebFrameCache
+  const clearCache = window.crux?.clearWebFrameCache
   if (typeof clearCache !== 'function') return
   safeRun(() => clearCache())
 }
@@ -160,7 +160,7 @@ function handleVisibilityFallback(): void {
 
 function ensureTidalTransportInstalled(): void {
   if (transportMode !== 'none' || typeof window === 'undefined') return
-  const subscribeIpc = window.trellis?.onResourceTier
+  const subscribeIpc = window.crux?.onResourceTier
   if (typeof subscribeIpc === 'function') {
     transportMode = 'ipc'
     ipcUnsubscribe = subscribeIpc((event) => {

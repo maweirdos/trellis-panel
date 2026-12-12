@@ -1,7 +1,7 @@
 import { taskProgressPinSchema } from '../../../shared/crux-task-progress-native'
 import { conversationTaskLocatorSchema, isOrdinaryConversationTask } from '../../../shared/conversation/task-scope'
 import type { NativeConversationTask } from '../../../shared/conversation/task-native'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { conversationTaskDirectoryName, conversationTaskSelectionIdentity, resolveDaemonConversationTask } from './task-scope-daemon'
 
 export { conversationTaskDirectoryName, resolveDaemonConversationTask }

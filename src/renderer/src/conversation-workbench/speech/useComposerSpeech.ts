@@ -109,7 +109,7 @@ export function useComposerSpeech(input: Input) {
   const [level, setLevel] = useState(0)
   const [setup, setSetup] = useState<SpeechSetupState>(initialSetup)
   const { settings } = useSpeechSettings()
-  const bridge = window.trellis?.speech
+  const bridge = window.crux?.speech
   const available = Boolean(
     bridge &&
       typeof navigator.mediaDevices?.getUserMedia === 'function' &&

@@ -1,5 +1,5 @@
 /**
- * T3：任务交接包构建器（05 §5.2 / 06 v2 §2 支柱三）。
+ * 任务交接包构建器（05 §5.2 / 06 v2 §2 支柱三）。
  * 原则：确定性生成（不依赖 LLM）；只放索引与元信息，不复制整仓库、不含凭据；
  * 阅读清单按文件真实存在性拼装；已知读取问题如实申报。
  * 接续说明完整性（PF-08/PF-11，数据附录"最小接续说明"表）：在阅读清单之外
@@ -150,7 +150,7 @@ export async function buildHandoffPackage(
   }
   if (prdMissing) issues.push('未找到 prd.md（轻量任务可合法缺失，按项目流程判断）')
   if (!existsSync(join(root, '.trellis', 'workflow.md'))) {
-    issues.push('未找到 .trellis/workflow.md（该项目可能未完成 Trellis 初始化或工作流被定制）')
+    issues.push('未找到 .trellis/workflow.md（该项目可能未完成 工程初始化或工作流被定制）')
   }
 
   // 接续说明补充块（PF-08/PF-11）：全部只读事实，缺哪块如实说未发现
@@ -193,7 +193,7 @@ export async function buildHandoffPackage(
     `本次用户意图：${intent.trim() || DEFAULT_INTENT}`,
     `已知读取问题：${issues.length > 0 ? issues.join('；') : '无'}`,
     '',
-    '请通过当前平台的 Trellis 流程确认并绑定任务。',
+    '请通过当前平台的 crux 流程确认并绑定任务。',
     '不要因为复制了这份交接材料就创建重复任务、自动开始实施或归档。'
   ].join('\n')
 

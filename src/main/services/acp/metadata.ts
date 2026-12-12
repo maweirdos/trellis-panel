@@ -1,5 +1,5 @@
 import { BoundedMap } from '../../../shared/collections/bounded-map'
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { canonicalDirectory } from '../../daemon/path-utils'
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'fs'

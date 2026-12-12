@@ -5,6 +5,7 @@ import { BUILTINS, type BuiltinId } from './runtime-catalog'
 import { objectValue } from './types'
 
 export const MANAGED_RUNTIME_SETUP_TIMEOUT_MS = 600_000
+export const MANAGED_RUNTIME_RECEIPT = 'crux-runtime.json'
 
 export type ManagedRuntimeInspection =
   | { status: 'ready'; entry: string }
@@ -81,8 +82,9 @@ function checkClaudePlatformDependency(adapterEntry: string, platform: NodeJS.Pl
 
 function checkManagedReceipt(directory: string, id: BuiltinId): string | undefined {
   const spec = BUILTINS[id]
-  const receiptPath = join(directory, 'trellis-runtime.json')
-  if (!regularFile(receiptPath)) return '缺少安装完成标记 trellis-runtime.json'
+  const current = join(directory, MANAGED_RUNTIME_RECEIPT)
+  const receiptPath = existsSync(current) ? current : join(directory, 'trellis-runtime.json')
+  if (!regularFile(receiptPath)) return `缺少安装完成标记 ${MANAGED_RUNTIME_RECEIPT}`
   try {
     const receipt = objectValue(JSON.parse(readFileSync(receiptPath, 'utf8')))
     if (receipt.schemaVersion !== 1 || receipt.packageName !== spec.packageName || receipt.version !== spec.version) {

@@ -7,7 +7,7 @@ if (args[0] === 'daemon') args.shift()
 const command = args.shift()
 const supported = ['start', 'status', 'stop', 'restart', 'logs', 'preferences', 'set-preferences', 'reconcile-startup']
 if (!command || !supported.includes(command) || (['set-preferences', 'reconcile-startup'].includes(command) ? args.length !== 1 : args.length !== 0)) {
-  process.stdout.write(JSON.stringify({ ok: false, code: 'E_INVALID_ARG', error: 'Usage: trellis-daemon daemon start|status|stop|restart|logs|preferences, set-preferences <json>, or reconcile-startup <original-command-uuid>', outcome: 'not-admitted' }) + '\n')
+  process.stdout.write(JSON.stringify({ ok: false, code: 'E_INVALID_ARG', error: 'Usage: crux daemon start|status|stop|restart|logs|preferences, set-preferences <json>, or reconcile-startup <original-command-uuid>', outcome: 'not-admitted' }) + '\n')
   process.exitCode = 1
 } else {
   const development = process.env.TRELLIS_DAEMON_DEV_APP

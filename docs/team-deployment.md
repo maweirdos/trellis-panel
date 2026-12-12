@@ -1,4 +1,4 @@
-# Docker team service
+# crux team service on Docker
 
 ## Runtime and storage
 
@@ -24,6 +24,13 @@ provider or desktop execution.
 
 ## Build and start
 
+The default Compose project is `crux` and the local image is `crux-team:local`.
+For an existing deployment, check `docker compose ls` and retain the previous
+project name using `COMPOSE_PROJECT_NAME` in the original environment file.
+Keep the same environment file, volume and data subdirectory for every command.
+Stop the previous instance before changing project names. Never start two
+writers against the same data directory.
+
 Use Docker Engine with Linux containers and Docker Compose v2 or newer. Run
 commands from the repository root. The examples below use a POSIX shell. On
 Windows, create the configuration file with an editor and pass its absolute
@@ -32,19 +39,19 @@ path to the same `docker compose --env-file` commands.
 Create a private configuration file outside the checkout:
 
 ```sh
-mkdir -p "$HOME/.config/trellis-team"
-chmod 700 "$HOME/.config/trellis-team"
+mkdir -p "$HOME/.config/crux"
+chmod 700 "$HOME/.config/crux"
 umask 077
-cat > "$HOME/.config/trellis-team/config.env" <<'EOF'
+cat > "$HOME/.config/crux/config.env" <<'EOF'
 TEAM_PUBLIC_ORIGIN=http://127.0.0.1:5441
 TEAM_DEPLOYMENT_MODE=local
 TEAM_ALLOW_SELF_REGISTRATION=1
 EOF
 
-docker compose --env-file "$HOME/.config/trellis-team/config.env" config --quiet
-docker compose --env-file "$HOME/.config/trellis-team/config.env" build --pull
-docker compose --env-file "$HOME/.config/trellis-team/config.env" up -d --wait
-docker compose --env-file "$HOME/.config/trellis-team/config.env" ps
+docker compose --env-file "$HOME/.config/crux/config.env" config --quiet
+docker compose --env-file "$HOME/.config/crux/config.env" build --pull
+docker compose --env-file "$HOME/.config/crux/config.env" up -d --wait
+docker compose --env-file "$HOME/.config/crux/config.env" ps
 ```
 
 Open `http://127.0.0.1:5441`. No username, password, signing key or existing
@@ -57,8 +64,8 @@ one consistently.
 Read logs or stop the service without deleting its data:
 
 ```sh
-docker compose --env-file "$HOME/.config/trellis-team/config.env" logs --tail=100 team
-docker compose --env-file "$HOME/.config/trellis-team/config.env" stop team
+docker compose --env-file "$HOME/.config/crux/config.env" logs --tail=100 team
+docker compose --env-file "$HOME/.config/crux/config.env" stop team
 ```
 
 ## Accounts, teams and desktop pairing
@@ -111,7 +118,7 @@ TEAM_ALLOW_SELF_REGISTRATION=1
 ```
 
 Choose registration `0` or `1` according to your account policy. Recreate with
-`docker compose --env-file "$HOME/.config/trellis-team/config.env" up -d --wait`.
+`docker compose --env-file "$HOME/.config/crux/config.env" up -d --wait`.
 Keep the host publication on loopback when the reverse proxy runs on this host.
 For example, use this Nginx server configuration with your actual certificate
 files:
@@ -205,12 +212,12 @@ lock. Use a new directory name for every backup, outside the active data child.
 For example, after creating a private host backup directory:
 
 ```sh
-mkdir -p "$HOME/trellis-team-backups"
-chmod 700 "$HOME/trellis-team-backups"
-docker compose --env-file "$HOME/.config/trellis-team/config.env" stop team
-docker compose --env-file "$HOME/.config/trellis-team/config.env" run --rm --no-deps team node dist/backup.mjs create /var/lib/trellis-team/backup-20261028
-docker compose --env-file "$HOME/.config/trellis-team/config.env" cp team:/var/lib/trellis-team/backup-20261028 "$HOME/trellis-team-backups/"
-docker compose --env-file "$HOME/.config/trellis-team/config.env" up -d --wait
+mkdir -p "$HOME/crux-team-backups"
+chmod 700 "$HOME/crux-team-backups"
+docker compose --env-file "$HOME/.config/crux/config.env" stop team
+docker compose --env-file "$HOME/.config/crux/config.env" run --rm --no-deps team node dist/backup.mjs create /var/lib/trellis-team/backup-20261028
+docker compose --env-file "$HOME/.config/crux/config.env" cp team:/var/lib/trellis-team/backup-20261028 "$HOME/crux-team-backups/"
+docker compose --env-file "$HOME/.config/crux/config.env" up -d --wait
 ```
 
 Proceed to the copy only after the backup command succeeds. The stopped `team`
@@ -225,8 +232,8 @@ Restore with the service stopped, into a new directory whose parent exists. The
 CLI refuses to overwrite an existing directory. For a backup still in the volume:
 
 ```sh
-docker compose --env-file "$HOME/.config/trellis-team/config.env" stop team
-docker compose --env-file "$HOME/.config/trellis-team/config.env" run --rm --no-deps team node dist/backup.mjs restore /var/lib/trellis-team/restored-20261028 /var/lib/trellis-team/backup-20261028
+docker compose --env-file "$HOME/.config/crux/config.env" stop team
+docker compose --env-file "$HOME/.config/crux/config.env" run --rm --no-deps team node dist/backup.mjs restore /var/lib/trellis-team/restored-20261028 /var/lib/trellis-team/backup-20261028
 ```
 
 Only after success, set `TEAM_DATA_SUBDIR=restored-20261028` in the private
@@ -242,10 +249,10 @@ To recover from an off-host backup into a fresh installation, configure a new
 into that container:
 
 ```sh
-docker compose --env-file "$HOME/.config/trellis-team/config.env" build --pull
-docker compose --env-file "$HOME/.config/trellis-team/config.env" create team
-docker compose --env-file "$HOME/.config/trellis-team/config.env" cp "$HOME/trellis-team-backups/backup-20261028" team:/var/lib/trellis-team/
-docker compose --env-file "$HOME/.config/trellis-team/config.env" run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint chown team -R 1000:1000 /var/lib/trellis-team/backup-20261028
+docker compose --env-file "$HOME/.config/crux/config.env" build --pull
+docker compose --env-file "$HOME/.config/crux/config.env" create team
+docker compose --env-file "$HOME/.config/crux/config.env" cp "$HOME/crux-team-backups/backup-20261028" team:/var/lib/trellis-team/
+docker compose --env-file "$HOME/.config/crux/config.env" run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint chown team -R 1000:1000 /var/lib/trellis-team/backup-20261028
 ```
 
 The root maintenance command temporarily grants ownership-change and directory

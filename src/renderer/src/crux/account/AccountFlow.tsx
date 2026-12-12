@@ -1165,7 +1165,7 @@ export function AccountFlow({
       <div className={`account-shell ${shellIsWide ? 'is-wide' : ''}`}>
         <aside className="account-rail-top" aria-label="流程预览与导览">
           <div className="account-rail-header">
-            <div className="account-rail-brand" role="img" aria-label="Crux">
+            <div className="account-rail-brand" role="img" aria-label="crux">
               <BrandMark size={22} compact={false} />
               <BrandWordmark width={56} />
             </div>

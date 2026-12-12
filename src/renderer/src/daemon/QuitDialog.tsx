@@ -129,7 +129,7 @@ export function DaemonQuitDialog(): JSX.Element {
               <BrandMark className="daemon-quit-brand-svg" />
             </span>
             <h1 id="quit-title" className="daemon-quit-title">
-              确定退出 Crux？
+              确定退出 crux？
             </h1>
           </div>
           <button

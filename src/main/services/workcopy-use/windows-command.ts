@@ -13,7 +13,7 @@ using System.Threading;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-public static class TrellisWorkcopyCommand {
+public static class CruxWorkcopyCommand {
   [StructLayout(LayoutKind.Sequential)] struct STARTUPINFO { public uint cb; public IntPtr reserved,desktop,title; public uint x,y,xSize,ySize,xChars,yChars,fill,flags; public ushort show,reserved2; public IntPtr reservedBytes,input,output,error; }
   [StructLayout(LayoutKind.Sequential)] struct STARTUPINFOEX { public STARTUPINFO startup; public IntPtr attributes; }
   [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr process,thread; public uint processId,threadId; }
@@ -192,13 +192,13 @@ if($Mode -eq 'cleanup') {
       $proof=Get-Content -LiteralPath $spec.proofPath -Raw -Encoding UTF8 | ConvertFrom-Json
       if($proof.nonce -ne $spec.nonce -or $proof.launchId -ne $spec.launchId) { throw 'Original Job witness does not match' }
     }
-    $clean=[TrellisWorkcopyCommand]::Clean([string]$spec.jobName)
-    $nativeWrappers=[TrellisWorkcopyCommand]::FindWrappers($SpecPath,$PID)
+    $clean=[CruxWorkcopyCommand]::Clean([string]$spec.jobName)
+    $nativeWrappers=[CruxWorkcopyCommand]::FindWrappers($SpecPath,$PID)
     if($null -ne $nativeWrappers) {
       if($clean -and $proof) {
         foreach($wrapper in $nativeWrappers) {
           if($wrapper.ProcessId -eq $proof.helperPid -and ([long]$wrapper.CreatedTicks/10) -eq ([long]$proof.helperStartedAt/10)) {
-            [TrellisWorkcopyCommand]::StopWitness([int]$proof.helperPid,[long]$proof.helperStartedAt)
+            [CruxWorkcopyCommand]::StopWitness([int]$proof.helperPid,[long]$proof.helperStartedAt)
           }
         }
       }
@@ -208,7 +208,7 @@ if($Mode -eq 'cleanup') {
       if($clean -and $proof) {
         foreach($wrapper in $wrappers) {
           if($wrapper.ProcessId -eq $proof.helperPid -and ([long]$wrapper.CreationDate.ToUniversalTime().Ticks/10) -eq ([long]$proof.helperStartedAt/10)) {
-            [TrellisWorkcopyCommand]::StopWitness([int]$proof.helperPid,[long]$proof.helperStartedAt)
+            [CruxWorkcopyCommand]::StopWitness([int]$proof.helperPid,[long]$proof.helperStartedAt)
           }
         }
       }
@@ -224,11 +224,11 @@ try {
   if([IO.Path]::GetExtension($command.Source) -notin @('.exe','.com')) { throw 'A native executable is required' }
   $env:PSModulePath=$originalPSModulePath
   $entered=$true
-  [TrellisWorkcopyCommand]::Run($command.Source,[string[]]$spec.args,[string]$spec.root,[string]$spec.jobName,[string]$spec.resultPath,[int]$spec.timeoutMs,[int]$spec.hostPid,[long]$spec.hostStart,[bool]$spec.windowsVerbatimArguments,[string]$spec.nonce,[string]$spec.launchId,[string]$spec.proofPath)
+  [CruxWorkcopyCommand]::Run($command.Source,[string[]]$spec.args,[string]$spec.root,[string]$spec.jobName,[string]$spec.resultPath,[int]$spec.timeoutMs,[int]$spec.hostPid,[long]$spec.hostStart,[bool]$spec.windowsVerbatimArguments,[string]$spec.nonce,[string]$spec.launchId,[string]$spec.proofPath)
   if($Mode -eq 'transport') { $outcome=Get-Content -LiteralPath $spec.resultPath -Raw -Encoding UTF8 | ConvertFrom-Json; if($null -eq $outcome.code) { exit 71 }; exit ([int]$outcome.code) }
   exit 0
 } catch {
-  if(-not $entered) { [TrellisWorkcopyCommand]::Save([string]$spec.resultPath,'{"code":null,"aborted":false,"failedToStart":true,"cleanupConfirmed":true}') }
+  if(-not $entered) { [CruxWorkcopyCommand]::Save([string]$spec.resultPath,'{"code":null,"aborted":false,"failedToStart":true,"cleanupConfirmed":true}') }
   [Console]::Error.WriteLine('Original command or process cleanup is unconfirmed; inspect its retained receipt.'); exit 71
 }
 `

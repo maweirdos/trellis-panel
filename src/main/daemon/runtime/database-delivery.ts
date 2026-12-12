@@ -8,8 +8,8 @@ import { teamExecutionCommandSchema } from '../../../shared/team-task-execution'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import { captureDatabaseDeliveryEvidence } from '../../services/crux/task-outputs/database-delivery'
 import type { TaskExecutionTransport } from '../../services/team-platform/task-execution-transport'
-import { readBounded, writeExclusiveAtomic } from '../files'
-import { DaemonError } from '../errors'
+import { readBounded, writeExclusiveAtomic } from '../../platform/files'
+import { DaemonError } from '../../platform/errors'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const equal = (a: unknown, b: unknown): boolean => taskInputCanonical(a) === taskInputCanonical(b)

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { projectCli } from '@shared/contracts/project-tools'
 import {
   X,
   Wand2,
@@ -56,7 +57,7 @@ export interface PlanningSeed {
 
 /**
  * 规划工作台：需求/Jira issue → 知识库检索（spec/wiki/需求/归档）
- * → 应用内 AI 生成结构化计划 → 人工评审修订 → 一键落成 Trellis 任务
+ * → 应用内 AI 生成结构化计划 → 人工评审修订 → 一键落成 项目任务
  * （task.json + prd.md，产物清单如实展示）→ 确定性交接包（只核对与阅读）。
  */
 export function PlanningModal({ seed, onClose }: { seed: PlanningSeed; onClose: () => void }): JSX.Element {
@@ -360,8 +361,8 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary" aria-label="创建 Trellis 任务" aria-busy={creating} disabled={creating} onClick={() => void create()}>
-                  {creating ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} {creating ? '创建中…' : '创建 Trellis 任务'}
+                <Button variant="primary" aria-label="创建 项目任务" aria-busy={creating} disabled={creating} onClick={() => void create()}>
+                  {creating ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} {creating ? '创建中…' : '创建 项目任务'}
                 </Button>
                 <Button variant="ghost" size="sm" disabled={!aiEnabled || creating || phase === 'generating'} onClick={() => void generate()}>
                   <RefreshCw size={11} /> 重新生成
@@ -420,7 +421,7 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
                 <div className="min-w-0 flex-1 truncate text-my-xs text-my-secondary">
                   <code className="font-mono text-my-2xs">channel create {createdDir}-exec --task {createdDir}</code>
                 </div>
-                <Button variant="ghost" size="sm" disabled={copying} className="shrink-0" onClick={() => void copy(`trellis channel create ${createdDir}-exec --task ${createdDir} --by panel-ui`, '频道命令已复制')}>
+                <Button variant="ghost" size="sm" disabled={copying} className="shrink-0" onClick={() => void copy(`${projectCli} channel create ${createdDir}-exec --task ${createdDir} --by panel-ui`, '频道命令已复制')}>
                   <Copy size={11} /> 复制
                 </Button>
                 <Button variant="outline" size="sm" className="shrink-0" onClick={() => { useApp.getState().setPage('channels'); close() }}>

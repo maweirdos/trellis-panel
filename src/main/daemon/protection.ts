@@ -4,9 +4,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { nativeResource, powershellPath } from './native'
-import { fastDpapi } from './win32-fast'
-import { readBounded, writeExclusiveAtomic } from './files'
-import { DaemonError } from './errors'
+import { fastDpapi } from '../platform/win32-fast'
+import { readBounded, writeExclusiveAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 import type { ProtectedStoragePort } from './protected-storage'
 
 const MAX_WRAPPED_KEY_BYTES = 16384

@@ -7,10 +7,10 @@ import type { IpcFail } from '../../../shared/ipc-errors'
 import { canonicalWorkflowJson, runRefSchema, type RunRef } from '../../../shared/workflow'
 import { runtimeCall, readRuntimeCommandReceipt } from '../daemon-client/runtime'
 import { runTaskStartCli, recoverTaskCliOperation, taskCliReceiptExists, type TaskCliRunResult } from '../local-task/cli-runner'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { scanProject } from '../scan'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from './files'
-import { readOptional, RequirementError, trellisTarget, utf8, writeRevision } from './requirement-files'
+import { readOptional, RequirementError, projectTarget, utf8, writeRevision } from './requirement-files'
 import { readExecutionReview } from './requirement-execution-review'
 import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
 import { assertRequirementHandoffGrants } from './requirement-handoff-grants'
@@ -81,7 +81,7 @@ const defaults: Omit<RequirementExecutionPorts, 'metaDirectory'> = {
       const profiles = await runtimeCall<{ ok: true; profiles: Array<{ id: string; runtimeId: string; cwd?: string }> } | IpcFail>(root, 'runtime.profiles', {}, undefined, current)
       if (!profiles.ok) throw new RequirementError(profiles.error, 'E_DENIED')
       const selected = profiles.profiles.find(value => value.id === input.profileId && value.runtimeId === input.agentId)
-      if (!selected || selected.cwd && !sameRoot(trellisTarget(root).root, trellisTarget(selected.cwd).root)) throw new RequirementError('岗位或目录不属于原目标工程', 'E_DENIED')
+      if (!selected || selected.cwd && !sameRoot(projectTarget(root).root, projectTarget(selected.cwd).root)) throw new RequirementError('岗位或目录不属于原目标工程', 'E_DENIED')
       profile = selected
     }
     return hash(canonical({ agent: { id: agent.id, command: agent.command, adapterVersion: agent.adapterVersion ?? null }, profile }))
@@ -120,7 +120,7 @@ export class RequirementExecutionService {
   }
   private source(owner: RequirementExecutionOwner, launch = true): { task: RequirementTask; revision: string; identity: string; knowledge: unknown[]; references: z.infer<typeof manifestSchema>['references']; design: z.infer<typeof manifestSchema>['designEvidence'] } {
     this.guard(owner)
-    const root = launch ? trellisTarget(owner.task.root).root : checkedDirectory(owner.task.root), origin = executionOrigin.parse(owner.origin), prefix = `.trellis/tasks/${owner.task.taskDir}`
+    const root = launch ? projectTarget(owner.task.root).root : checkedDirectory(owner.task.root), origin = executionOrigin.parse(owner.origin), prefix = `.trellis/tasks/${owner.task.taskDir}`
     const task = z.object({ id: z.string(), title: z.string(), status: z.string(), meta: z.object({ conversationRequirement: requirementTaskOriginSchema }).passthrough() }).passthrough().parse(JSON.parse(utf8(readRegular(root, `${prefix}/task.json`, 512 * 1024).bytes)))
     if (task.id !== owner.task.taskId || canonical(task.meta.conversationRequirement) !== canonical(origin)) throw new RequirementError('任务不是原需求交接身份', 'E_DENIED')
     const read = (path: string, expected: string, limit: number): Buffer => {

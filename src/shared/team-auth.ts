@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { teamSessionSchema } from './team-platform'
 
 export const TEAM_LOCAL_ISSUER = 'urn:trellis:local'
-export const TEAM_AUTH_OPTIONS_CAPABILITY_HEADER = 'x-trellis-auth-options-capability'
+export const TEAM_AUTH_OPTIONS_CAPABILITY_HEADER = 'x-crux-auth-options-capability'
+export const LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER = 'x-trellis-auth-options-capability'
 export const TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES = 'initial-task-types'
 export const teamLocalUsernameSchema = z.string().trim().toLowerCase().min(3).max(64).regex(/^[a-z0-9][a-z0-9._-]*$/, 'Use 3–64 letters, digits, dots, underscores or hyphens')
 export const teamLocalPasswordSchema = z.string().min(1, 'Password is required').max(256)

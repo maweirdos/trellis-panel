@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { ConversationCompaction, ConversationGoal, ConversationThreadCommand, ConversationTurnUsage } from '../../../../shared/conversation/command-runtime'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { lifecycleEvent, type ThreadRunRow } from './ThreadCommands'
 
 type GoalCommand = Extract<ConversationThreadCommand, { type: `thread.goal.${string}` }>

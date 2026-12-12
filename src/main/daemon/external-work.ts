@@ -9,7 +9,7 @@ import type { FeishuDocumentReadContext } from '../services/integrations/externa
 import { resolveExternalLink } from '../services/integrations/external-work/link-resolver'
 import { resolveConnection } from '../services/integrations/service'
 import { IntegrationError, type ResolvedConnection } from '../services/integrations/types'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import type { ProviderDomain } from './provider-domain'
 
 function toDaemonError(error: unknown): DaemonError {

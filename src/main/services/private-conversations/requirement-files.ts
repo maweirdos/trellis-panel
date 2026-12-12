@@ -42,11 +42,11 @@ export function writeRevision(root: string, path: string, bytes: Buffer, expecte
     throw error
   }
 }
-export function trellisTarget(root: string): { root: string; identity: string } {
+export function projectTarget(root: string): { root: string; identity: string } {
   const canonical = checkedDirectory(root)
   for (const directory of ['.trellis', '.trellis/tasks', '.trellis/scripts']) {
     const value = checkedDirectory(join(canonical, directory))
-    if (pathKey(value) !== pathKey(join(canonical, directory))) throw new RequirementError('Trellis 目录包含重定向', 'E_DENIED')
+    if (pathKey(value) !== pathKey(join(canonical, directory))) throw new RequirementError('crux 目录包含重定向', 'E_DENIED')
   }
   readRegular(canonical, '.trellis/scripts/task.py', 1024 * 1024)
   readRegular(canonical, '.trellis/workflow.md', 1024 * 1024)

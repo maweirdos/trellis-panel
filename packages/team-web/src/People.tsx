@@ -8,7 +8,7 @@ import { Empty, ErrorLine, Modal, Notice, Pager, roleName, time } from './ui'
 import { Invitations } from './Invitations'
 import { useTeamManagement, WorkspaceSetup } from './WorkspaceSetup'
 import { createBrowserTeamContentAdmin } from './content-browser-api'
-import { TeamContentSettings } from '../../../src/renderer/src/components/team/TeamContentSettings'
+import { TeamContentSettings } from '../../workspace-ui/src/team-content'
 
 export function Pairing({ id, projects, session, onSwitchAccount, onClose }: { id: string; projects: TeamProject[]; session?: TeamSession; onSwitchAccount?: (pairingId: string) => void | Promise<void>; onClose: () => void }) {
   const [switching, setSwitching] = useState(false), [switchError, setSwitchError] = useState(''), [sessionVersion, setSessionVersion] = useState(0), [approving, setApproving] = useState(false)

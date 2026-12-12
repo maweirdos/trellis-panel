@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { BoundedMap } from '../../../../../shared/collections/bounded-map'
 import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
-import { readBounded, writeAtomic } from '../../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../../platform/files'
 import { pathKey } from '../../../task-conversations/lib/paths'
 import { driverActionEvidence, hostUnsupported } from './catalog'
 

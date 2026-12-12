@@ -97,7 +97,7 @@ export function GitlabPlanEditor({ initial, snapshot, projects, members, busy, q
     {showStatuses && <div className="space-y-5">
       <label className="my-item-title flex items-center gap-2"><Checkbox checked={selected.includes('state')} disabled={busy} onChange={(checked) => toggleField('state', checked)} />同步 Issue 状态</label>
       {selected.includes('state') ? <IntegrationMappingEditor label="状态映射" rows={statusRows} onChange={setStatusRows} sourceOptions={[{ value: 'opened', label: 'opened' }, { value: 'closed', label: 'closed' }]} targets={snapshot.localStatuses.map((s) => ({ value: s.id, label: s.name }))} disabled={busy} /> : <p className="my-item-description">保留 GitLab 原始状态，不应用状态映射。</p>}
-      <p className="my-item-description">状态映射不改变 Trellis 的完成或归档状态。</p>
+      <p className="my-item-description">状态映射不改变 crux 的完成或归档状态。</p>
     </div>}
     {showMembers && <div className="space-y-5">
       <label className="my-item-title flex items-center gap-2"><Checkbox checked={selected.includes('assignees')} disabled={busy} onChange={(checked) => toggleField('assignees', checked)} />映射 GitLab 负责人</label>

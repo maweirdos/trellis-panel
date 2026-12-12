@@ -1,4 +1,4 @@
-# Crux brand assets
+# crux brand assets
 
 `geometry.json` owns the 36 persistent pixels, the observer and C poses, and the
 four loading/waiting groups. Each group contains four visible child squares.
@@ -40,13 +40,13 @@ small sizes, both themes and the actual Windows taskbar/tray separately.
 
 ## Windows identity
 
-`identity.json` owns the Crux display name and its distinct development
-ProductName. The packaged AppUserModelID remains `com.mindfold.trellispanel`;
+`identity.json` owns the crux display name and its distinct development
+ProductName. The packaged AppUserModelID remains `com.crux.desktop`;
 development adds `.dev`. Existing userData, protocol and daemon identities are
 retained. Display-name changes must not change those storage or routing keys.
 
 `npm run dev` prepares a private Electron runtime under
-`node_modules/.cache/trellis-panel/electron-host/<fingerprint>`. Its version
+`node_modules/.cache/crux/electron-host/<fingerprint>`. Its version
 resources use the display name and development ProductName, and its executable
 embeds the canonical ICO. The cache key includes the source runtime, ICO,
 identity, application version and preparation script. Updates publish a new

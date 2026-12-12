@@ -10,7 +10,7 @@ import { readerSlice } from './slices/reader'
 import { observationSlice } from './slices/observation'
 
 type UseAppStore = UseBoundStore<StoreApi<AppState>>
-const HMR_STORE_KEY = '__trellis_useApp_hmr_store__'
+const HMR_STORE_KEY = '__crux_useApp_hmr_store__'
 
 const createAppStore = (): UseAppStore => create<AppState>()((set, get, store) => ({
   ...sessionSlice(set, get, store),

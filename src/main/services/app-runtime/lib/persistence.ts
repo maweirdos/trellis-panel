@@ -1,3 +1,4 @@
+import { profileRoot } from '../../../platform/storage-paths'
 import { app } from 'electron'
 import { protectedStorage as safeStorage } from '../../../daemon/protected-storage'
 import { createHash } from 'node:crypto'
@@ -10,7 +11,7 @@ import { IpcErrorCode } from '../../../../shared/ipc-errors'
 import { processIdentitySignature } from './process-tree'
 
 export { canonicalDirectory }
-export function runtimeDirectory(): string { return join(app.getPath('userData'), app.isPackaged ? 'app-runtimes' : 'app-runtimes-dev') }
+export function runtimeDirectory(): string { return join(profileRoot(app), app.isPackaged ? 'app-runtimes' : 'app-runtimes-dev') }
 export function projectFile(root: string): string { return join(runtimeDirectory(), `${createHash('sha256').update(canonicalDirectory(root)).digest('hex')}.json`) }
 export function readProject(root: string): ProjectStore {
   const canonical = canonicalDirectory(root)

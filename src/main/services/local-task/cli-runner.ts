@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { WorkcopyLease } from '../../../shared/workcopy-use'
 import { runNativeWorkcopyCommand, recoverNativeWorkcopyCommand } from '../workcopy-use/native-command'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { workcopyUseClientContext } from '../workcopy-use/client'
 import { checkedDirectory, directoryIdentity } from '../private-conversations/files'
 

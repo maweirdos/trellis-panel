@@ -1,6 +1,6 @@
 import { runtimeBodies, type RuntimeBodyMethod } from '../../../shared/daemon-runtime'
 import type * as acp from '../../services/acp'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { ConversationReadServiceMethods } from './admission'
 
 export interface ConversationReadPorts {

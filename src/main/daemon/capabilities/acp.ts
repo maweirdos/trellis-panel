@@ -10,7 +10,7 @@ import { privateNativeRead, privateNativeSend, privateNativeControl, privateNati
 import { configurePrivateNativeSession, recoverPrivateNativeModel } from '../../services/private-conversations/configuration'
 import { readRegular } from '../../services/private-conversations/files'
 import { utf8 } from '../../services/private-conversations/requirement-files'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { withPrivateAcpOwner } from '../private-acp-scope'
 import type { AcpCapability, DaemonCapabilityKernelPorts } from './ports'
 
@@ -275,7 +275,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<AcpCa
             payload: z.record(z.string(), z.unknown()).optional(),
             taskDir: z.string().max(200).optional()
           }).strict().parse(runtimeBodies[method].parse(raw).input)
-          acp.emitTrellisTimeline(root, request.kind, request.text, request.payload, request.taskDir)
+          acp.emitProjectTimeline(root, request.kind, request.text, request.payload, request.taskDir)
           return null
         }
         default:

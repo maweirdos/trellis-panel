@@ -1,6 +1,6 @@
 import { FEISHU_IPC, feishuRequests, type FeishuInput, type FeishuMethod, type FeishuOutput } from '../../shared/feishu-integration'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import { handle } from './registry'
 
 export function registerFeishuIntegrationIpc(

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { ModelSelection } from '../../../../shared/conversation/contracts'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type {

@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { copyFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteText } from '../local-task/prd'

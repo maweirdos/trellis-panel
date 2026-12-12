@@ -228,7 +228,7 @@ export function useComposerSend({
           withSubmission(key, checking, (current) => ({ ...current, state: { phase: 'accepted', submission, receipt } }))
           return
         }
-        reason = receipt.detail ?? 'Crux 已记录这条消息，送达仍待核对。'
+        reason = receipt.detail ?? 'crux 已记录这条消息，送达仍待核对。'
       } else {
         reason = result.ok ? '暂未查到匹配的受理回执。' : result.error
       }
@@ -303,7 +303,7 @@ export function useComposerSend({
           withSubmission(key, submitting, (latest) => ({ ...latest, state: { phase: 'accepted', submission, receipt: result } }))
           return
         }
-        reason = result.detail ?? 'Crux 已记录这条消息，送达仍待核对。'
+        reason = result.detail ?? 'crux 已记录这条消息，送达仍待核对。'
       } else if (!result.ok && wasNotAdmitted(result, submission.commandId)) {
         withSubmission(key, submitting, (latest) => {
           const restored = !hasComposerDraftContent(latest)

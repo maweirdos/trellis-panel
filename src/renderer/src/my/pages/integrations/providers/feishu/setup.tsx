@@ -173,7 +173,7 @@ export function ConnectionSetup({ api, root, connection, available, models, defa
       </p>
       <ChatPicker api={api} root={root} connection={connection} selected={groupIds} disabled={!available || action.busy || groupIds.length >= 50}
         onAdd={(id) => setGroups((current) => `${current.trim()}${current.trim() ? '\n' : ''}${id}`)} />
-      <p className="my-item-description">首次使用时，成员在 Crux 网页的「飞书账号」获取绑定码，按提示私聊此机器人。
+      <p className="my-item-description">首次使用时，成员在 crux 网页的「飞书账号」获取绑定码，按提示私聊此机器人。
         {assistant ? '绑定后可在选定的群里 @ 助手处理任务。' : '绑定后可私聊 Agent，也可在选定的群里 @ Agent。'}</p>
       <div className="flex items-center justify-between gap-3">
         <span className="my-item-title">启用消息接收</span>

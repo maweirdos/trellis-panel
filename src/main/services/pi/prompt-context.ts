@@ -1,4 +1,5 @@
 import { validateExecutionContextResource } from '../acp/execution-context'
+import { isExecutionInputUri } from '../execution-context-budget'
 
 type Resource = { uri: string; mimeType?: string; text: string }
 /** Used at the real Pi prompt boundary; embedded fixed bytes are preserved exactly. */
@@ -7,7 +8,7 @@ export function composePiPromptPacket(input: { text: string; context?: readonly 
 } {
   let fixedCount = 0
   const context = input.context?.map(resource => {
-    if (resource.uri.startsWith('trellis://execution-input/')) {
+    if (isExecutionInputUri(resource.uri)) {
       if (++fixedCount > 1) throw new Error('A Pi prompt accepts one fixed stage context baseline')
       validateExecutionContextResource(resource)
     }

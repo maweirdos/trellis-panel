@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Eye, EyeOff, Loader2, X, Zap } from 'lucide-react'
-import type { AiApiFormat, ModelItem, ModelProvider, TrellisApi } from '../../../../shared/types'
+import type { AiApiFormat, ModelItem, ModelProvider, DesktopApi } from '../../../../shared/types'
 import { errorMessage } from '../../../../shared/errors'
 import { api } from '../../api'
 import { Select } from '../../components/Select'
@@ -21,7 +21,7 @@ export function ModelProviderEditor({ provider, isNew, onClose, onSave, onTestCo
   isNew: boolean
   onClose(): void
   onSave(draft: ModelProvider, secretAction: ModelSecretAction): Promise<void>
-  onTestConnection?(baseUrl: string): ReturnType<TrellisApi['aiTestConnection']>
+  onTestConnection?(baseUrl: string): ReturnType<DesktopApi['aiTestConnection']>
 }): JSX.Element {
   const [draft, setDraft] = useState(provider)
   const [secret, setSecret] = useState(provider.apiKeyEncrypted ? '' : provider.apiKey)
@@ -30,7 +30,7 @@ export function ModelProviderEditor({ provider, isNew, onClose, onSave, onTestCo
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<Awaited<ReturnType<TrellisApi['aiTestConnection']>> | null>(null)
+  const [testResult, setTestResult] = useState<Awaited<ReturnType<DesktopApi['aiTestConnection']>> | null>(null)
   const testVersion = useRef(0)
   const mounted = useRef(true)
   useEffect(() => {

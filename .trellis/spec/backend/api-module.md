@@ -7,7 +7,7 @@
 | 位置 | 调用与职责 |
 | --- | --- |
 | [共享通道](../../../src/shared/ipc-channels.ts)和[请求契约](../../../src/shared/observability/store.ts) | `ipcInvoke.observation.query` 标识调用。请求携带工作区范围和分页参数，`limit` 为 1 到 100。 |
-| [preload](../../../src/preload/index.ts) | `window.trellis.observationQuery(scope, request)` 通过 `ipcRenderer.invoke` 调用共享通道，返回 `Promise<ObservationQuerySuccess \| IpcFail>`。 |
+| [preload](../../../src/preload/index.ts) | `window.crux.observationQuery(scope, request)` 通过 `ipcRenderer.invoke` 调用共享通道，返回 `Promise<ObservationQuerySuccess \| IpcFail>`。 |
 | [IPC 注册](../../../src/main/ipc/index.ts)和[观测 handler](../../../src/main/ipc/observability.ts) | `registerObservationIpc()` 通过 `handle(ipcInvoke.observation.query, ...)` 把原始参数交给 `queryObservations`。新通道沿用[IPC 注册和错误约定](./ipc-conventions.md)。 |
 | [业务服务](../../../src/main/services/observability/service.ts) | 校验 `scope`、`request` 和当前绑定的工作区。非法参数返回 `ipcFail(IpcErrorCode.InvalidArg, ...)`。参数有效但未初始化时返回空页及真实健康状态。有绑定时向 worker 发请求。 |
 | [观测 worker](../../../src/main/services/observability/observation-worker.ts)和[存储](../../../src/main/services/observability/store-core.ts) | worker 分派操作，存储模块持有连接、执行 SQL 并产生结果。窗口只收可序列化的结果。 |

@@ -390,7 +390,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       (scope === 'mine' || current.currentSpaceId === spaceId)
   }
 
-  // 兼容 Crux 主工作区与个人工作区「团队任务」页签的统一跨模块流转
+  // 兼容 crux 主工作区与个人工作区「团队任务」页签的统一跨模块流转
   const navigateToCruxModule = (target: CruxModule, targetSpaceId?: string): void => {
     if (!ownsSource()) return
     if (useApp.getState().page !== 'crux') useApp.getState().setPage('crux')

@@ -8,7 +8,7 @@ import { readLease, verifiedLease, type DaemonLease } from '../../daemon/lease'
 import { sameOwner } from '../../daemon/native'
 import { authenticationProof, equalProof, serverProof } from '../../daemon/auth'
 import { FrameDecoder, encodeFrame } from '../../daemon/framing'
-import { DaemonError, daemonFailure } from '../../daemon/errors'
+import { DaemonError, daemonFailure } from '../../platform/errors'
 import { loadNativeGuiGrant } from '../../daemon/native-gui-grant'
 
 export interface DaemonRequestOptions { workspace?: WorkspaceGrant; commandId?: string; timeoutMs?: number }
@@ -53,7 +53,7 @@ export class DaemonClient {
   }
   private notify(listener: () => void): void {
     try { listener() }
-    catch { process.emitWarning('Native daemon observer failed.', { code: 'TRELLIS_DAEMON_OBSERVER' }) }
+    catch { process.emitWarning('Native daemon observer failed.', { code: 'CRUX_DAEMON_OBSERVER' }) }
   }
   static connect(context: DaemonContext): Promise<DaemonClient> { return this.connectWithAuthority(context) }
   /** Fixed native GUI composition only; the read-only loader refuses ordinary Node/CLI callers. */

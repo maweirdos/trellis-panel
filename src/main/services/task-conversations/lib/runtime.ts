@@ -57,7 +57,7 @@ export function importRuntime(root: string, known: KnownTaskDir[], items: Extern
   for (const hint of hints) {
     let task: KnownTaskDir
     try { task = resolveTask(root, hint.taskDir, known) } catch { continue }
-    if (task.trellisTaskId && known.filter(item => item.trellisTaskId === task.trellisTaskId).length !== 1) continue
+    if (task.projectTaskId && known.filter(item => item.projectTaskId === task.projectTaskId).length !== 1) continue
     const candidates = items.filter(item => !isCodexSubagent(item)
       && (item.sessionId === hint.id && (!hint.source || item.source === hint.source)
         || aliases.some(alias => alias.conversationId === item.id && alias.sessionId === hint.id && (!hint.source || alias.source === hint.source)))
@@ -68,7 +68,7 @@ export function importRuntime(root: string, known: KnownTaskDir[], items: Extern
     const owner = owners.find(item => sameTask(item, task))
     // Reconciliation deliberately leaves ambiguous historical owners unresolved.
     // A fresh owner here would bypass their unlink tombstones and manual primary.
-    if (!owner && task.trellisTaskId && owners.some(item => item.trellisId === task.trellisTaskId)) continue
+    if (!owner && task.projectTaskId && owners.some(item => item.projectTaskId === task.projectTaskId)) continue
     store.bind(owner ?? store.owner(task), candidates[0], 'runtime', now)
   }
 }

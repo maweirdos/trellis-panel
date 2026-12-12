@@ -4,7 +4,7 @@ import type { ConversationThreadSnapshot } from '../../../shared/conversation/co
 import type { ProjectWorkbenchGit, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult } from '../../../shared/conversation/project-workbench'
 import type { GitWorkspaceMutationResult, GitWorkspaceReview } from '../../../shared/git-workspace'
 import { IpcErrorCode, ipcFail, type IpcFail } from '../../../shared/ipc-errors'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { appRuntime } from '../app-runtime'
 import { clearGitCache } from '../git'
 import { GitReadError } from '../git-readonly-reader'

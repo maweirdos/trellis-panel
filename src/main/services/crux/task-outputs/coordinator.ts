@@ -6,7 +6,7 @@ import { taskProgressPinSchema, type TaskProgressPin } from '../../../../shared/
 import { TEAM_MAX_REQUEST_BYTES } from '../../../../shared/team-platform'
 import { taskOutputOriginSchema } from '../../../../shared/task-output-origin'
 import type { TeamTaskMaterialReceipt } from '../../../../shared/team-task-materials'
-import { readBounded, writeAtomic } from '../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../platform/files'
 import type { NativeTaskProgressSender } from '../task-progress-sender'
 import { nativeRootKey } from '../task-workspace-records'
 import { cruxWorkProjectIdentity } from '../work-project'

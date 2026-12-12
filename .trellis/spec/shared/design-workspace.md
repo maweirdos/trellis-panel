@@ -19,7 +19,7 @@ design_open({ title, operation?: 'create' | 'edit', pages, documentId?, baseRevi
 // { version: 1, documentId, revisionId, manifestPath, title }
 ```
 
-`window.trellis.designWorkspace` exposes the following main-window operations.
+`window.crux.designWorkspace` exposes the following main-window operations.
 Responses are `DesignResult<T>`; no method accepts an actor, native root, team
 source or arbitrary filename as authority.
 

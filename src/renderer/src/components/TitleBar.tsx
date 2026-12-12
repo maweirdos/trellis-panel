@@ -38,9 +38,9 @@ export function TitleBar(): JSX.Element {
   return (
     <header className="my-window-header relative z-50 flex shrink-0 flex-col">
       <div className={clsx('my-global-header-row', hasIpc && 'drag-region')}>
-        <div className="my-module-brand flex h-full shrink-0 items-center justify-center" data-startup-brand-target title="Crux">
+        <div className="my-module-brand flex h-full shrink-0 items-center justify-center" data-startup-brand-target title="crux">
           <BrandMark size="var(--my-module-brand-glyph-size)" compact={false} className="text-my-primary" />
-          <span className="sr-only">Crux</span>
+          <span className="sr-only">crux</span>
         </div>
         <TeamContextSwitcher variant="global" selectOpensTasks={teamContext} onManageSpaces={() => useApp.getState().setPage('crux')} />
         <div

@@ -2,9 +2,9 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpat
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { teamRelativePathSchema } from '../../../../shared/team-platform'
 import { IMPORT_LIMITS } from '../../../../shared/team-import'
-import { TrellisImportError, type NativeImportIdentity } from '../types'
+import { ProjectImportError, type NativeImportIdentity } from '../types'
 
-function fail(message: string): never { throw new TrellisImportError('IMPORT_SOURCE_CHANGED', message) }
+function fail(message: string): never { throw new ProjectImportError('IMPORT_SOURCE_CHANGED', message) }
 export function sameFile(a: Stats, b: Stats): boolean { return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.nlink === b.nlink }
 export function captureRoot(selected: string): NativeImportIdentity {
   const root = realpathSync(resolve(selected)), stat = lstatSync(root)
@@ -42,7 +42,7 @@ export function assertComponents(identity: NativeImportIdentity, components: Arr
 export function readSource(identity: NativeImportIdentity, path: string): Buffer {
   const source = checkedPath(identity, path), before = source.components.at(-1)?.stat
   if (!before || !before.isFile() || before.nlink !== 1) fail('Source must be a regular file with no link aliases')
-  if (before.size > IMPORT_LIMITS.fileBytes) throw new TrellisImportError('IMPORT_FILE_LIMIT', 'Source exceeds the visible per-file byte limit')
+  if (before.size > IMPORT_LIMITS.fileBytes) throw new ProjectImportError('IMPORT_FILE_LIMIT', 'Source exceeds the visible per-file byte limit')
   const fd = openSync(source.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
   try {
     if (!sameFile(before, fstatSync(fd))) fail('Source was replaced before reading')

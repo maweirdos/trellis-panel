@@ -46,7 +46,7 @@ function optionDecision(opt: string): 'accept' | 'decline' | 'answer' {
 }
 
 /**
- * 主对话底部原位焦点拍板卡（Orca 审批 Dock + Cindy 可折叠拍板槽）：
+ * 主对话底部原位焦点拍板卡：
  * - 无待拍板/待采纳预演时占 0px；
  * - 同屏只展开最急的 1 项，保留清晰切换/查看入口；
  * - 支持最小化成单行条、点击期间手势冻结防列表重排误触。

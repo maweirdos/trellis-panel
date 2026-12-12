@@ -30,7 +30,7 @@ export function remoteScopeKey(binding: CruxRemoteBinding): string {
   return createHash('sha256').update(JSON.stringify([binding.origin, binding.ownerId, binding.deviceId, binding.projectId])).digest('hex')
 }
 
-/** Owns only the selected remote namespace. No local Crux store or credentials. */
+/** Owns only the selected remote namespace. No local crux store or credentials. */
 export class CruxRemotePersistence {
   readonly file: string
   constructor(dataDir: string, private readonly binding: CruxRemoteBinding) {

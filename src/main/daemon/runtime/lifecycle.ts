@@ -4,7 +4,7 @@ import type { RuntimeCommands } from './commands'
 import type { RuntimeEvents } from './events'
 import { projectDaemonActivity, sessionActivity } from './activity'
 import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { RuntimeAdmissionPort } from './admission'
 
 export interface RuntimeLifecyclePorts {

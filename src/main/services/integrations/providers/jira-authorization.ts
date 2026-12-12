@@ -1,6 +1,6 @@
 import { BoundedMap } from '../../../../shared/collections/bounded-map'
 import type { ResourceTier } from '../../../../shared/resource-tier'
-import { openHostExternalUrl } from '../../../daemon/host-env'
+import { openHostExternalUrl } from '../../../platform/host-env'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { z } from 'zod'
@@ -228,7 +228,7 @@ function receiveJiraCallback(expectedState: string, signal: AbortSignal, openBro
         || (error !== null && (!error || error.length > 2000 || /[\u0000-\u0020\u007f]/.test(error)))) {
         response.writeHead(400).end('Invalid authorization result'); return
       }
-      response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Crux</title><h1>已收到授权回调</h1><p>请返回 Crux 查看结果。可以关闭此页面。</p></html>')
+      response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>crux</title><h1>已收到授权回调</h1><p>请返回 crux 查看结果。可以关闭此页面。</p></html>')
       // Resolve immediately: a slow browser acknowledgement must not exhaust Jira's code lifetime.
       if (error !== null) finish(new IntegrationError('浏览器拒绝了 Jira 授权，请重新登录', 'denied'))
       else if (code) finish(undefined, code)

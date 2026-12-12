@@ -30,7 +30,7 @@ handler may provide the native human-confirm callback. `shutdown(): Promise<void
 throws on unresolved cleanup. `hasOwnedApplications()` initializes persisted
 project records before counting. `setAdmissionClosed(boolean)` controls new work.
 
-CLI: `tpanel app list|status|start|stop|restart|logs [appId] --project <absoluteRoot>`.
+CLI: `crux-cli app list|status|start|stop|restart|logs [appId] --project <absoluteRoot>`.
 See `docs/local-app-runtime.md` and `docs/access-protocol.md` for exact options and
 TPAP wire responses. CLI mutations accept known IDs, not commands/env or approval.
 

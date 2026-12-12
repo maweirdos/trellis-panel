@@ -6,7 +6,7 @@ import type { WorkspaceGrant } from '../../../../shared/daemon'
 import { createOrOpenTaskFromExternal } from '../../local-task'
 import { taskRefFor, scanKnownTaskDirs } from '../../task-identity'
 import { updateTaskRecordAt } from '../../scan'
-import { readBounded } from '../../../daemon/files'
+import { readBounded } from '../../../platform/files'
 import { IntegrationError } from '../types'
 import type { DingMessage } from './repository'
 
@@ -14,7 +14,7 @@ import type { DingMessage } from './repository'
 export function createDingTalkTasks(assertWorkspace: (workspace: WorkspaceGrant) => void) {
   function locate(workspace: WorkspaceGrant, taskRef: string) {
     assertWorkspace(workspace)
-    const found = scanKnownTaskDirs(workspace.root).filter(task => taskRefFor(task.trellisTaskId, task.dir) === taskRef)
+    const found = scanKnownTaskDirs(workspace.root).filter(task => taskRefFor(task.projectTaskId, task.dir) === taskRef)
     if (found.length !== 1 || !found[0]) throw new IntegrationError('任务身份缺失或存在多个候选，需在本机核实', 'conflict')
     const root = realpathSync(workspace.root), tasks = join(root, '.trellis', 'tasks'), dir = realpathSync(join(root, found[0].dir))
     const rel = relative(tasks, dir)
@@ -36,7 +36,7 @@ export function createDingTalkTasks(assertWorkspace: (workspace: WorkspaceGrant)
       if (!result.ok) throw new IntegrationError(`原任务创建操作未完成（${result.code}），请在本机核实原操作`, 'conflict')
       const found = scanKnownTaskDirs(workspace.root).filter(task => task.dir === `.trellis/tasks/${result.dirName}`)
       if (found.length !== 1 || !found[0]) throw new IntegrationError('创建后的任务身份需要核实', 'conflict')
-      const task = locate(workspace, taskRefFor(found[0].trellisTaskId, found[0].dir))
+      const task = locate(workspace, taskRefFor(found[0].projectTaskId, found[0].dir))
       return { ...task, operationId: result.operationId }
     },
     update(workspace: WorkspaceGrant, taskRef: string, expectedRevision: string, title: string, priority: 'P0' | 'P1' | 'P2' | 'P3') {

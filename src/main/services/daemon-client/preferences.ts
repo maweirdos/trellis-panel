@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { daemonPreferencesSchema, type DaemonPreferences } from '../../../shared/daemon/core'
-import { readBounded } from '../../daemon/files'
+import { readBounded } from '../../platform/files'
 import { daemonClientContext } from './manager'
 /** Read-only management preference projection; never writes the daemon ledger or application settings. */
 export async function readDaemonLaunchPreferences(): Promise<DaemonPreferences> {

@@ -11,7 +11,7 @@ import {
 import { formatBotErrorForUser } from '../../shared/bot-error-copy'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { IpcErrorCode } from '../../shared/ipc-errors'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import { callBotDaemon } from '../services/daemon-client/bots'
 import { deliverToast } from '../services/notifications'
 import type { WindowDeps } from './deps'

@@ -130,7 +130,7 @@ export type WorkflowControlOperation =
   | { op: 'sync-page'; scope: WorkflowScope; limit: number }
   | { op: 'sync-confirm'; scope: WorkflowScope; deliveryIds: string[] }
   | { op: 'alias-read'; taskRef: string }
-  | { op: 'alias-upsert'; taskRef: string; trellisTaskId: string | null; dir: string }
+  | { op: 'alias-upsert'; taskRef: string; projectTaskId: string | null; dir: string }
   | { op: 'health' }
   | { op: 'close' }
 

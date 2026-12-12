@@ -6,7 +6,7 @@ import type {
   BotNotificationEvent,
   BotSchedule,
 } from '../../../shared/bot-domain'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { ChannelGatewayPort } from './channel-gateway'
 import type { PreflightWorktreeCoordinator } from './preflight-worktree'
 import type { BotStorage } from './storage'

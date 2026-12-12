@@ -2,8 +2,8 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ConversationDriverAction, ConversationDriverDescriptor, ConversationDriverEvidence } from '../../../../../shared/conversation/driverCatalog'
-import { DaemonError } from '../../../../daemon/errors'
-import { readBounded, writeExclusiveAtomic } from '../../../../daemon/files'
+import { DaemonError } from '../../../../platform/errors'
+import { readBounded, writeExclusiveAtomic } from '../../../../platform/files'
 import { checkedDirectory } from '../../../private-conversations/files'
 
 const temporaryFingerprintKey = randomBytes(32)

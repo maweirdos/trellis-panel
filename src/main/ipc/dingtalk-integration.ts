@@ -2,7 +2,7 @@ import type { ProviderSchemaParsers } from '../../shared/daemon-domains'
 import { DINGTALK_IPC, dingtalkRequests, dingtalkResults, type DingInput, type DingMethod, type DingOutput } from '../../shared/dingtalk-integration'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import { IntegrationError } from '../services/integrations/types'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import type { DingTalkActions } from '../services/integrations/dingtalk-workspace'
 import { handle } from './registry'
 

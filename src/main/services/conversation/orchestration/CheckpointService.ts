@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { BoundedMap } from '../../../../shared/collections/bounded-map'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { temporaryRoot } from '../../../platform/temporary.mts'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type {
   ConversationCheckpointArtifactSummary,
@@ -15,7 +15,7 @@ import type {
   ConversationCheckpointDiffResult,
 } from '../../../../shared/conversation/desktop'
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from '../../../../shared/conversation/checkpointDiff'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationProjectionStore, StoredCheckpointArtifact } from '../persistence/ProjectionStore'
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent } from './ThreadCommands'
@@ -143,8 +143,8 @@ async function resolveGitRoot(cwd: string): Promise<string | null> {
 }
 
 function createTemporaryIndexPath(): { readonly dir: string; readonly indexFile: string } {
-  const dir = join(tmpdir(), `crux-ckpt-${randomUUID()}`)
-  mkdirSync(dir, { recursive: true })
+  const dir = join(temporaryRoot(), `checkpoint-${randomUUID()}`)
+  mkdirSync(dir, { mode: 0o700 })
   return { dir, indexFile: join(dir, 'index') }
 }
 
@@ -393,9 +393,9 @@ export class CheckpointService {
           repoRoot,
           {
             ...repoEnv,
-            GIT_AUTHOR_NAME: 'Crux Checkpoint',
+            GIT_AUTHOR_NAME: 'crux Checkpoint',
             GIT_AUTHOR_EMAIL: 'checkpoint@crux.local',
-            GIT_COMMITTER_NAME: 'Crux Checkpoint',
+            GIT_COMMITTER_NAME: 'crux Checkpoint',
             GIT_COMMITTER_EMAIL: 'checkpoint@crux.local',
           },
         )

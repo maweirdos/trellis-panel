@@ -8,7 +8,7 @@ export interface OpenArtifactMcpCallResult {
 }
 
 /**
- * Loopback JSON-RPC 2.0 client for calling Crux's allowlisted ArtifactMcpBridge
+ * Loopback JSON-RPC 2.0 client for calling crux's allowlisted ArtifactMcpBridge
  * from host-mediated dynamic tools (such as Codex dynamicTools under networkAccess=false).
  */
 export async function callArtifactMcpTool(

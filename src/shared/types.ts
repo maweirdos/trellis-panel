@@ -1,8 +1,4 @@
-/**
- * Shared IPC contract between the Electron main process and the renderer.
- * Mirrors the canonical Trellis task.json schema (24 fields, see
- * @mindfoldhq/trellis-core task/schema).
- */
+import type { AnalyticsResult, ReportResult } from './contracts/activity'
 import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
 import type { ThemePreference } from './theme'
 import type { FlowDef } from './workflow/flow-v1'
@@ -231,7 +227,7 @@ export interface PlatformChip {
 export interface ProjectMeta {
   root: string
   name: string
-  trellisExists: boolean
+  hasProjectMetadata: boolean
   version: string | null
   developer: string | null
   developerSince: string | null
@@ -280,35 +276,9 @@ export interface TaskGitInfo {
 
 /* ---------- Activity / analytics ---------- */
 
-export interface ActivityEntry {
-  ts: number
-  dir: string
-  title: string
-  from: string | null
-  to: string
-}
+export type { ActivityEntry, AnalyticsResult, ReportResult } from './contracts/activity'
 
-export interface AnalyticsResult {
-  totalTransitions: number
-  /** average days from creation to completion for tasks completed in window */
-  avgCycleDays: number | null
-  /** tasks in_progress/review with no activity for > 3 days */
-  aging: Array<{ dirName: string; title: string; status: string; days: number; assignee: string }>
-  /** transitions per day for the last 14 days */
-  daily: Array<{ date: string; count: number }>
-  /** per-member cycle time */
-  memberCycle: Array<{ name: string; avgDays: number | null; completed: number }>
-  recent: ActivityEntry[]
-}
-
-/* ---------- Reports ---------- */
-
-export interface ReportResult {
-  markdown: string
-  suggestedFileName: string
-}
-
-/* ---------- Channels (trellis multi-agent runtime) ---------- */
+/* ---------- Channels (project channels) ---------- */
 
 export interface ChannelEvent {
   kind: string
@@ -346,7 +316,7 @@ export interface JiraConfig {
   passwordEncrypted?: boolean
   /** extra JQL ANDed with the default assignee query; empty = default */
   jql: string
-  /** jira status name -> trellis status; fallback: statusCategory mapping */
+  /** jira status name -> project status; fallback: statusCategory mapping */
   statusMap: Record<string, string>
 }
 
@@ -693,7 +663,7 @@ export interface PlatformProfile {
   capabilities: StudioCapability[]
   /** 平台可能在项目根使用的目录（统计用） */
   dirs: string[]
-  /** slash 调用形式提示，如 /trellis:{name} */
+  /** slash 调用形式提示，按平台命令格式生成 */
   invocationHint: string
 }
 
@@ -1009,7 +979,7 @@ export interface SyncExtensionResult {
 }
 
 /** APIs exposed to the renderer via contextBridge. */
-export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, DocumentWindowApi, TaskConversationsApi {
+export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, DocumentWindowApi, TaskConversationsApi {
   speech?: import('./speech').SpeechApi
   teamContent: import('./team-content-api').TeamContentApi
   cruxResources?: import('./crux-code-resources').CruxCodeResourceApi
@@ -1021,7 +991,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   onboarding: import('./onboarding').OnboardingApi
   gitWorkspace: import('./git-workspace').GitWorkspaceApi
   knowledgeAccess: import('./knowledge-access').KnowledgeApi
-  /** Crux 协作域：空间/成员/任务/专项/迭代/视图/分拣台/自动化/收件箱/Agent/技能/小队 */
+  /** crux 协作域：空间/成员/任务/专项/迭代/视图/分拣台/自动化/收件箱/Agent/技能/小队 */
   crux: import('./crux').CruxApi
   conversations: import('./private-conversations').ConversationApi
   designWorkspace: import('./design-workspace').DesignWorkspaceApi
@@ -1865,7 +1835,7 @@ export interface AcpSessionMeta {
   agentId: string
   agentName: string
   projectRoot: string
-  /** 会话绑定的 Trellis 任务目录名（可选；绑定后 trellis 轨道卡片按任务归属） */
+  /** 会话绑定的 项目任务目录名（可选；绑定后 工程轨道卡片按任务归属） */
   taskDir?: string
   status: AcpSessionStatus
   startedAt: number
@@ -1948,8 +1918,8 @@ export interface AcpPermissionPayload {
 
 /**
  * 双轨统一时间线事件：acp 轨道来自 session/update（对话/思考/工具/回合结束），
- * trellis 轨道来自 Crux 自有信号（watcher / crux-cli / jira 第一方动作）。
- * sessionId 对 trellis 轨道事件可空——渲染层按 projectRoot 关联当前会话。
+ * 工程轨道来自 crux 自有信号（watcher / crux-cli / jira 第一方动作）。
+ * sessionId 对 工程轨道事件可空——渲染层按 projectRoot 关联当前会话。
  */
 export type TimelineEventKind =
   | 'message'
@@ -1971,7 +1941,7 @@ export type TimelineEventKind =
 export interface TimelineEvent {
   id: string
   ts: number
-  source: 'acp' | 'pi' | 'trellis'
+  source: 'acp' | 'pi' | import('./contracts/project-events').ProjectEventSource
   sessionId?: string
   projectRoot: string
   taskDir?: string

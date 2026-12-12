@@ -294,7 +294,7 @@ export interface ExternalImageLightboxProps {
   onAskAgent?: (attachment: ExternalWorkAttachment) => void
 }
 
-/** 全屏居中图片灯箱：默认复用 Crux 原生 Modal 传送门与 Esc 分层栈，看图丝滑不挤分屏。 */
+/** 全屏居中图片灯箱：默认复用 crux 原生 Modal 传送门与 Esc 分层栈，看图丝滑不挤分屏。 */
 export function ExternalImageLightbox({
   open,
   scope,

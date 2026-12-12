@@ -106,7 +106,7 @@ export function useDesignLibrary(enabled: boolean) {
         scheduleRefresh()
       }
     }
-    window.addEventListener('trellis-design-changed', scheduleRefresh)
+    window.addEventListener('crux-design-changed', scheduleRefresh)
     document.addEventListener('visibilitychange', onVisibility)
     const client = designClient()
     const unsubscribe = typeof client?.onEvent === 'function'
@@ -119,7 +119,7 @@ export function useDesignLibrary(enabled: boolean) {
       serial.current++
       if (debounceTimer) clearTimeout(debounceTimer)
       unsubscribe?.()
-      window.removeEventListener('trellis-design-changed', scheduleRefresh)
+      window.removeEventListener('crux-design-changed', scheduleRefresh)
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [refresh, enabled, active])
@@ -139,8 +139,8 @@ export function useDesignDocument(documentId: string) {
   useEffect(() => {
     alive.current = true; void refresh()
     const changed = (): void => { if (active && !window.document.hidden) void refresh() }
-    window.addEventListener('trellis-design-changed', changed)
-    return () => { alive.current = false; serial.current++; window.removeEventListener('trellis-design-changed', changed) }
+    window.addEventListener('crux-design-changed', changed)
+    return () => { alive.current = false; serial.current++; window.removeEventListener('crux-design-changed', changed) }
   }, [refresh, active])
   const accept = useCallback((next: DesignDocument): void => {
     if (!alive.current || next.id !== documentId) return
@@ -193,8 +193,8 @@ export function useConversationDesigns(current: WorkspaceEntry | undefined, enab
   }, [owner])
   useEffect(() => {
     const changed = (event: Event): void => { if ((event as CustomEvent<{ origin?: string }>).detail?.origin !== 'conversation-sync' && live.current.enabled && live.current.active) setRefreshCount(value => value + 1) }
-    window.addEventListener('trellis-design-changed', changed)
-    return () => window.removeEventListener('trellis-design-changed', changed)
+    window.addEventListener('crux-design-changed', changed)
+    return () => window.removeEventListener('crux-design-changed', changed)
   }, [])
   useEffect(() => {
     const conversationId = current?.conversation?.id, client = designClient()

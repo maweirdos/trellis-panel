@@ -34,7 +34,7 @@ import type { DaemonQuitApi } from '../shared/daemon-quit'
 import type { DaemonLifecycleDialogApi } from '../shared/daemon-lifecycle-dialog'
 import type { BootstrapApi } from '../shared/bootstrap'
 import type { KnowledgeApi } from '../shared/knowledge-access'
-import type { TrellisApi } from '../shared/types'
+import type { DesktopApi } from '../shared/types'
 import type { TaskConversationsApi } from '../shared/task-conversations'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
 import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
@@ -326,7 +326,7 @@ const api = {
     adoptPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.adoptPreflight, input),
     discardPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.discardPreflight, input),
     cancelPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.cancelPreflight, input),
-  } satisfies NonNullable<TrellisApi['bot']>,
+  } satisfies NonNullable<DesktopApi['bot']>,
   crux: {
     workspaceStatus: () => invokeCrux('workspaceStatus'),
     workspacePending: () => invokeCrux('workspacePending'),
@@ -649,41 +649,41 @@ const api = {
   onCliDone: (cb: (e: RunDoneEvent) => void) => subscribe(ipcEvent.cliDone, cb),
 
   conversationWorkRoot: () => ipcRenderer.invoke(ipcInvoke.conversation.workRoot),
-  conversationProjectWorkbench: (input: Parameters<TrellisApi['conversationProjectWorkbench']>[0]) =>
+  conversationProjectWorkbench: (input: Parameters<DesktopApi['conversationProjectWorkbench']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.projectWorkbench, input),
-  conversationWorkTaskAction: (input: Parameters<TrellisApi['conversationWorkTaskAction']>[0]) =>
+  conversationWorkTaskAction: (input: Parameters<DesktopApi['conversationWorkTaskAction']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.workTaskAction, input),
-  conversationPersonalPreferences: (input: Parameters<TrellisApi['conversationPersonalPreferences']>[0]) =>
+  conversationPersonalPreferences: (input: Parameters<DesktopApi['conversationPersonalPreferences']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.personalPreferences, input),
-  conversationCodeTaskAction: (input: Parameters<NonNullable<TrellisApi['conversationCodeTaskAction']>>[0]) =>
+  conversationCodeTaskAction: (input: Parameters<NonNullable<DesktopApi['conversationCodeTaskAction']>>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.codeTaskAction, input),
-  conversationTaskScope: (task: Parameters<TrellisApi['conversationTaskScope']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.taskScope, task),
-  conversationModels: (cwd: string, task?: Parameters<TrellisApi['conversationTaskScope']>[0]) =>
+  conversationTaskScope: (task: Parameters<DesktopApi['conversationTaskScope']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.taskScope, task),
+  conversationModels: (cwd: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.models, cwd, ...(task === undefined ? [] : [task])),
-  conversationCreate: (input: Parameters<TrellisApi['conversationCreate']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.create, input),
-  conversationList: (root: string, filter?: Parameters<TrellisApi['conversationList']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.list, root, filter),
-  conversationListAll: (filter?: Parameters<TrellisApi['conversationListAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.listAll, filter),
-  conversationSearch: (root: string, input: Parameters<TrellisApi['conversationSearch']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.search, root, input),
-  conversationSearchAll: (input: Parameters<TrellisApi['conversationSearchAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.searchAll, input),
-  conversationCheckpointDiff: (input: Parameters<TrellisApi['conversationCheckpointDiff']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.checkpointDiff, input),
-  conversationUsageLimits: (options?: Parameters<TrellisApi['conversationUsageLimits']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.usageLimits, options),
-  conversationRead: (threadId: string, root: string, task?: Parameters<TrellisApi['conversationTaskScope']>[0]) =>
+  conversationCreate: (input: Parameters<DesktopApi['conversationCreate']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.create, input),
+  conversationList: (root: string, filter?: Parameters<DesktopApi['conversationList']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.list, root, filter),
+  conversationListAll: (filter?: Parameters<DesktopApi['conversationListAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.listAll, filter),
+  conversationSearch: (root: string, input: Parameters<DesktopApi['conversationSearch']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.search, root, input),
+  conversationSearchAll: (input: Parameters<DesktopApi['conversationSearchAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.searchAll, input),
+  conversationCheckpointDiff: (input: Parameters<DesktopApi['conversationCheckpointDiff']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.checkpointDiff, input),
+  conversationUsageLimits: (options?: Parameters<DesktopApi['conversationUsageLimits']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.usageLimits, options),
+  conversationRead: (threadId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.read, threadId, root, ...(task === undefined ? [] : [task])),
-  conversationEvents: (input: Parameters<TrellisApi['conversationEvents']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.events, input),
-  conversationCommand: (commandId: string, root: string, task?: Parameters<TrellisApi['conversationTaskScope']>[0]) =>
+  conversationEvents: (input: Parameters<DesktopApi['conversationEvents']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.events, input),
+  conversationCommand: (commandId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.command, commandId, root, ...(task === undefined ? [] : [task])),
-  conversationApply: (input: Parameters<TrellisApi['conversationApply']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.apply, input),
-  conversationThreadCommand: (input: Parameters<TrellisApi['conversationThreadCommand']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.threadCommand, input),
-  conversationEventDelta: (input: Parameters<TrellisApi['conversationEventDelta']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.eventDelta, input),
-  conversationHistory: (input: Parameters<TrellisApi['conversationHistory']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.history, input),
-  conversationDrivers: (cwd: string, task?: Parameters<TrellisApi['conversationTaskScope']>[0]) =>
+  conversationApply: (input: Parameters<DesktopApi['conversationApply']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.apply, input),
+  conversationThreadCommand: (input: Parameters<DesktopApi['conversationThreadCommand']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.threadCommand, input),
+  conversationEventDelta: (input: Parameters<DesktopApi['conversationEventDelta']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.eventDelta, input),
+  conversationHistory: (input: Parameters<DesktopApi['conversationHistory']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.history, input),
+  conversationDrivers: (cwd: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.drivers, cwd, ...(task === undefined ? [] : [task])),
-  conversationDescribeDriver: (input: Parameters<TrellisApi['conversationDescribeDriver']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.describeDriver, input),
-  conversationAttachmentStage: (input: Parameters<TrellisApi['conversationAttachmentStage']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentStage, input),
-  conversationAttachmentPick: (input: Parameters<TrellisApi['conversationAttachmentPick']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentPick, input),
-  conversationAttachmentList: (input: Parameters<TrellisApi['conversationAttachmentList']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentList, input),
-  conversationAttachmentRelease: (input: Parameters<TrellisApi['conversationAttachmentRelease']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRelease, input),
-  conversationAttachmentRead: (input: Parameters<TrellisApi['conversationAttachmentRead']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRead, input),
+  conversationDescribeDriver: (input: Parameters<DesktopApi['conversationDescribeDriver']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.describeDriver, input),
+  conversationAttachmentStage: (input: Parameters<DesktopApi['conversationAttachmentStage']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentStage, input),
+  conversationAttachmentPick: (input: Parameters<DesktopApi['conversationAttachmentPick']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentPick, input),
+  conversationAttachmentList: (input: Parameters<DesktopApi['conversationAttachmentList']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentList, input),
+  conversationAttachmentRelease: (input: Parameters<DesktopApi['conversationAttachmentRelease']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRelease, input),
+  conversationAttachmentRead: (input: Parameters<DesktopApi['conversationAttachmentRead']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRead, input),
   acpAgents: () => ipcRenderer.invoke(ipcInvoke.acp.agents),
   acpPiWebPreviewOpen: (input: import('../shared/pi-web-preview').PiWebPreviewOpenInput) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewOpen, input),
   acpPiWebPreviewStatus: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewStatus, id),
@@ -699,9 +699,9 @@ const api = {
   acpRuntimeTestConnection: (runtimeId: string) => ipcRenderer.invoke(ipcInvoke.acp.runtimeTest, runtimeId),
   acpRuntimePathPick: (runtimeId: string) => ipcRenderer.invoke(ipcInvoke.acp.runtimePathPick, runtimeId),
   acpRegistryList: (refresh?: boolean) => ipcRenderer.invoke(ipcInvoke.acp.registryList, refresh),
-  acpRegistrySearch: (input?: Parameters<TrellisApi['acpRegistrySearch']>[0]) => ipcRenderer.invoke(ipcInvoke.acp.registrySearch, input),
+  acpRegistrySearch: (input?: Parameters<DesktopApi['acpRegistrySearch']>[0]) => ipcRenderer.invoke(ipcInvoke.acp.registrySearch, input),
   acpLocalProviderList: () => ipcRenderer.invoke(ipcInvoke.acp.localProviderList),
-  acpLocalProviderSave: (input: Parameters<TrellisApi['acpLocalProviderSave']>[0]) => ipcRenderer.invoke(ipcInvoke.acp.localProviderSave, input),
+  acpLocalProviderSave: (input: Parameters<DesktopApi['acpLocalProviderSave']>[0]) => ipcRenderer.invoke(ipcInvoke.acp.localProviderSave, input),
   acpLocalProviderDelete: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.localProviderDelete, id),
   acpProviderCapabilities: (runtimeId: string) => ipcRenderer.invoke(ipcInvoke.acp.providerCapabilities, runtimeId),
   onAcpState: (cb: (e: import('../shared/types').AcpStateEvent) => void) => subscribe(ipcEvent.acpState, cb),
@@ -1033,5 +1033,5 @@ if (isLifecycleDialog) {
   }
   contextBridge.exposeInMainWorld('daemonLifecycleDialog', lifecycleBridge)
 } else {
-  contextBridge.exposeInMainWorld('trellis', api)
+  contextBridge.exposeInMainWorld('crux', api)
 }

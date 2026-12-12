@@ -5,7 +5,7 @@ import { legacyIntegrationRequestSchema, legacyIntegrationResultSchema, LEGACY_I
 import { integrationRegistry } from '../../services/integrations/providers'
 import { pruneJiraFieldNameCache } from '../../services/integrations/external-work/providers/jira/plugin'
 import { pruneJiraVerifiedAccounts } from '../../services/integrations/providers/jira-authorization'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { installExternalWorkDomain } from '../external-work'
 import { installGitlabDomain } from '../gitlab'
 import { createLegacyIntegrationActions } from '../integration-legacy'

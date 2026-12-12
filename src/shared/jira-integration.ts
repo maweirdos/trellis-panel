@@ -234,7 +234,7 @@ export function hasJiraIntegrationApi(value: unknown): value is JiraIntegrationA
   const api = value as Record<string, unknown>
   return api.version === JIRA_WORKSPACE_VERSION && Object.keys(JIRA_INTEGRATION_CHANNELS).every((method) => typeof api[method] === 'function')
 }
-/** Preload exposes only these methods at window.trellis.jiraIntegration; invoke stays private. */
+/** Preload exposes only these methods at window.crux.jiraIntegration; invoke stays private. */
 export function createJiraWorkspaceBridge(invoke: (channel: string, input: unknown) => Promise<unknown>): JiraIntegrationApi {
   async function call<M extends JiraMethod>(method: M, input: JiraRequest<M>): Promise<JiraResult<JiraData<M>>> {
     const request = jiraRequests[method].safeParse(input)

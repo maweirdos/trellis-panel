@@ -1,3 +1,4 @@
+import { projectRuntimePath } from '../../../../platform/storage-paths'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -7,7 +8,7 @@ import { jiraFieldsSchema, type JiraFields, type JiraIssueRecord, type JiraMappi
 import { jiraSourceMatch } from '../../../../../shared/jira-source'
 import { createOrOpenTaskFromJira, scanDiskForReconciliation, LocalControlStore, localRuntimeDirOf, workspaceIdForRoot } from '../../../local-task'
 import { scanKnownTaskDirs, taskRefFor } from '../../../task-identity'
-import { readBounded, writeAtomic } from '../../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../../platform/files'
 import { recordOf, textOf } from '../../transport'
 import { JiraWorkspaceError, localSnapshotSchema, type JiraLocalSnapshot, type JiraWorkspaceAuthority } from '../types'
 import { digest } from '../repository'
@@ -78,7 +79,7 @@ function assertOriginalLinks(grant: WorkspaceGrant, task: JiraLocalSnapshot): vo
 export function createJiraTaskPort(authority: JiraWorkspaceAuthority, assertRemovable?: (grant: WorkspaceGrant, task: JiraLocalSnapshot) => void): JiraTaskPort {
   function read(grant: WorkspaceGrant, taskRef: string): JiraLocalSnapshot {
     authority.assertGrant(grant)
-    const matches = scanKnownTaskDirs(grant.root).filter((item) => taskRefFor(item.trellisTaskId, item.dir) === taskRef)
+    const matches = scanKnownTaskDirs(grant.root).filter((item) => taskRefFor(item.projectTaskId, item.dir) === taskRef)
     if (matches.length !== 1) throw new JiraWorkspaceError('E_CONFLICT', 'Retained local task identity is missing or ambiguous.')
     return snapshot(grant.root, matches[0].dir)
   }
@@ -126,7 +127,7 @@ export function createJiraTaskPort(authority: JiraWorkspaceAuthority, assertRemo
       task.meta = { ...meta, jiraWorkspace: next }
       authority.assertGrant(grant)
       if (createHash('sha256').update(readBounded(file, 256 * 1024)).digest('hex') !== before.hash) throw new JiraWorkspaceError('E_CONFLICT', 'Local task changed before atomic publication.')
-      // PRD and Trellis lifecycle fields are intentionally outside this patch strategy.
+      // PRD and crux lifecycle fields are intentionally outside this patch strategy.
       const serialized = JSON.stringify(task, null, 2) + '\n'
       if (Buffer.byteLength(serialized) > 256 * 1024) throw new JiraWorkspaceError('E_CONFLICT', 'Mapped task metadata exceeds the local task reader limit. Source/history evidence was preserved; the task was not overwritten.')
       writeAtomic(file, serialized)
@@ -148,7 +149,7 @@ export function createJiraTaskPort(authority: JiraWorkspaceAuthority, assertRemo
       assertOriginalLinks(grant, current)
       assertRemovable(grant, current)
       const source = safePath(grant.root, current.dir)
-      const quarantineRoot = join(grant.root, '.trellis', '.panel', 'runtime', 'jira-rollback', jobId)
+      const quarantineRoot = join(projectRuntimePath(grant.root), 'jira-rollback', jobId)
       mkdirSync(quarantineRoot, { recursive: true }); contained(grant.root, quarantineRoot)
       const destination = join(quarantineRoot, receiptId)
       if (existsSync(destination)) throw new JiraWorkspaceError('E_CONFLICT', 'Rollback destination already contains retained evidence.')

@@ -60,7 +60,7 @@ function svg(body, size, color, title) {
 
 /** Compact optical sizes retain square modules on a destination half-pixel grid. */
 export function brandMarkSvg(geometry, { size = 112, optical = false, color = '#242725' } = {}) {
-  return svg(`<g fill="currentColor">${rectangles(geometry, size, optical)}</g>`, size, color, 'Crux')
+  return svg(`<g fill="currentColor">${rectangles(geometry, size, optical)}</g>`, size, color, 'crux')
 }
 
 export function brandTileSvg(geometry, size = 112) {
@@ -68,5 +68,5 @@ export function brandTileSvg(geometry, size = 112) {
   const rects = size <= 24
     ? rectangles(geometry, size, false, { boxSize: 8.5, radiusSize: 1.2 })
     : rectangles(geometry, size, size === 32)
-  return svg(`${background}<g fill="currentColor">${rects}</g>`, size, '#ffffff', 'Crux')
+  return svg(`${background}<g fill="currentColor">${rects}</g>`, size, '#ffffff', 'crux')
 }

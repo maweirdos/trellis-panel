@@ -11,7 +11,7 @@ import { materialRead, materialWrite } from '../knowledge-access/materials'
 import { resolveAuthorizedDocumentPath } from '../documents/paths'
 import { IntegrationError } from '../integrations/types'
 import { runTaskCreateCli, recoverTaskCliOperation } from '../local-task/cli-runner'
-import { assertTeamTrellisCapabilities, TeamTrellisCapabilitiesError } from '../local-task/team-capabilities'
+import { assertTeamProjectCapabilities, TeamProjectCapabilitiesError } from '../local-task/team-capabilities'
 import { sha256Hex, todayPrefix } from '../local-task/operations'
 import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } from './connection-service'
 import { CruxWorkError, readCruxWorkSource, type CruxWorkSource, type CruxWorkSourceDependencies } from './task-workspace-source'
@@ -29,10 +29,10 @@ import { taskDevelopmentKey } from './task-development-identity'
 import { withNativeWorkcopyPreparation } from '../workcopy-use/preparation'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use'
 import type { WorkcopyLease } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 
 export type CruxTaskWorkspaceDependencies = {
-  /** Main-owned app.getPath('userData'); never a renderer argument. */
+  /** Main-owned profile root; never a renderer argument. */
   dataDir: string
   getProjectRoot(): string | null
   getProjectGeneration(): number
@@ -83,7 +83,7 @@ function referenceFilePath(record: CruxWorkRecord, relativeDir: string, relative
   return path
 }
 
-/** Prepares materials only. It neither changes the business task nor starts Trellis/ACP execution. */
+/** Prepares materials only. It neither changes the business task nor starts crux/ACP execution. */
 export class CruxTaskWorkspaceService {
   private readonly bindings: CruxWorkBindings
   private readonly sourceDeps: CruxWorkSourceDependencies
@@ -233,10 +233,10 @@ export class CruxTaskWorkspaceService {
 
   private async teamAdapter(root: string, source: CruxWorkSource): Promise<void> {
     if (source.workspaceKey === 'local') return
-    try { await assertTeamTrellisCapabilities(root) }
+    try { await assertTeamProjectCapabilities(root) }
     catch (error) {
-      if (error instanceof TeamTrellisCapabilitiesError) throw new CruxWorkError('project_invalid', error.message, IpcErrorCode.InvalidArg)
-      throw new CruxWorkError('project_invalid', '工程的 Trellis 团队适配能力尚未确认；未准备或打开本机团队任务。', IpcErrorCode.InvalidArg)
+      if (error instanceof TeamProjectCapabilitiesError) throw new CruxWorkError('project_invalid', error.message, IpcErrorCode.InvalidArg)
+      throw new CruxWorkError('project_invalid', '工程的 crux 团队适配能力尚未确认；未准备或打开本机团队任务。', IpcErrorCode.InvalidArg)
     }
   }
 
@@ -358,7 +358,7 @@ export class CruxTaskWorkspaceService {
     const chosen = candidate?.projectRoot ?? await this.deps.chooseProjectRoot({ taskId: source.taskId, taskTitle: source.material.title })
     await this.source(input, source)
     assertCurrent()
-    if (!chosen) throw new CruxWorkError('cancelled', '已取消选择本机 Trellis 项目。', IpcErrorCode.Denied)
+    if (!chosen) throw new CruxWorkError('cancelled', '已取消选择本机 本地项目。', IpcErrorCode.Denied)
     const root = validateCruxProject(chosen)
     if (candidate && cruxWorkProjectIdentity(root) !== candidate.projectIdentity) throw new CruxWorkError('project_changed', '此副本目录已被移动或替换，请重新绑定，不能复用同名路径。')
     this.expectedRoot(input.projectRoot, root)

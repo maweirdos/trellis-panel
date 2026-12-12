@@ -38,7 +38,7 @@ The choice is a presentation preference. It does not transfer tasks, change
 permissions, stop a running process or select a different conversation.
 
 Space navigation remains in the team workspace. Local Git, run configurations,
-Trellis hooks and the `.trellis/spec` directory remain attached to the actual
+Project hooks and the `.trellis/spec` directory remain attached to the actual
 engineering base. An Agent session retains its admitted directory even when the
 user navigates to another space or engineering directory.
 
@@ -61,13 +61,13 @@ identity. Taking over a binding requires confirming the observed binding and
 generation. A takeover invalidates previous reporting authority; it cannot prove
 that a process on another machine has stopped.
 
-## Formal state and local Trellis
+## Team state and local projects
 
 Use task workflow actions to submit testing, request acceptance or accept a
 delivery. A model reply, completed tool call, idle Agent or finished conversation
 does not complete the business task.
 
-Preparing a shared task marks its local Trellis task as team-managed. Local
+Preparing a shared task marks its local task as team-managed. Local
 `task.py start` selects the task context and records the actual branch without
 advancing the central stage. `finish` clears the local active-task pointer.
 Local archive is unavailable for team-managed tasks. Local hooks still execute;
@@ -85,12 +85,12 @@ Run these commands from the platform source checkout. The engineering root below
 is an example; use the actual whole-base directory:
 
 ```powershell
-node scripts/install-team-trellis.mjs --root 'D:/work/trellis-panel'
-node scripts/install-team-trellis.mjs --root 'D:/work/trellis-panel' --apply
-python -B 'D:/work/trellis-panel/.trellis/scripts/task.py' team-capabilities --json
+node scripts/install-team-trellis.mjs --root 'D:/work/example'
+node scripts/install-team-trellis.mjs --root 'D:/work/example' --apply
+python -B 'D:/work/example/.trellis/scripts/task.py' team-capabilities --json
 ```
 
-The first command is a dry run. Stop concurrent Trellis CLI commands before
+The first command is a dry run. Stop concurrent project CLI commands before
 applying. The installer updates six adapter files, verifies the supported script
 and dependency hashes, and backs up original bytes under
 `.trellis/.team-trellis-backups`. Task data, specs, project configuration and hook
@@ -102,12 +102,12 @@ the files changed by that operation.
 The installation result contains a backup ID. Preview and apply rollback with:
 
 ```powershell
-node scripts/install-team-trellis.mjs --root 'D:/work/trellis-panel' --rollback '<backup-id>'
-node scripts/install-team-trellis.mjs --root 'D:/work/trellis-panel' --rollback '<backup-id>' --apply
+node scripts/install-team-trellis.mjs --root 'D:/work/example' --rollback '<backup-id>'
+node scripts/install-team-trellis.mjs --root 'D:/work/example' --rollback '<backup-id>' --apply
 ```
 
 An installed desktop includes the same hashed payload and standalone installer
-under `resources/team-trellis`. Its compatibility error supplies an exact command
+under `resources/project-tools`. Its compatibility error supplies an exact command
 using the bundled Node runtime and original engineering directory. It does not
 silently replace scripts when selecting a directory. After rollback to a legacy
 CLI, shared work remains blocked until compatible guards are restored.

@@ -1,4 +1,4 @@
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { classifyConversationFailure } from '../../../../shared/conversation/failure-taxonomy'
 import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
 import type { RuntimeMode } from '../../../../shared/conversation/providerPolicy'

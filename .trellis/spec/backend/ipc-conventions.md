@@ -73,7 +73,7 @@ showQuickTodo(): Promise<void>
 ```
 
 The invoke channels are `win:openTask` and `quicktodo:show`. They are registered
-through the common IPC registry and exposed by preload's `window.trellis` API.
+through the common IPC registry and exposed by preload's `window.crux` API.
 
 ### 3. Contracts
 

@@ -8,7 +8,7 @@ import { createOrOpenTaskFromExternal, externalSourceLinkKey } from '../../local
 import { LocalControlStore, localRuntimeDirOf } from '../../local-task/control-store'
 import { scanKnownTaskDirs, taskRefFor } from '../../task-identity'
 import { updateTaskRecordAt } from '../../scan'
-import { readBounded } from '../../../daemon/files'
+import { readBounded } from '../../../platform/files'
 import { IntegrationError } from '../types'
 import { recordOf, textOf } from '../transport'
 
@@ -22,11 +22,11 @@ export interface GitlabTaskPort {
   choices(workspace: WorkspaceGrant): { members: { id: string; name: string }[]; statuses: { id: string; name: string }[] }
 }
 /** Uses existing identity, task creation and metadata editor; never edits an authored PRD.
- * Source status is separate metadata. Trellis lifecycle stays owned by its workflow. */
+ * Source status is separate metadata. crux lifecycle stays owned by its workflow. */
 export function createGitlabTaskAdapter(assertWorkspace: (workspace: WorkspaceGrant) => void, choices: GitlabTaskPort['choices']): GitlabTaskPort {
   function locate(workspace: WorkspaceGrant, ref: string) {
     assertWorkspace(workspace)
-    const candidates = scanKnownTaskDirs(workspace.root).filter((entry) => taskRefFor(entry.trellisTaskId, entry.dir) === ref)
+    const candidates = scanKnownTaskDirs(workspace.root).filter((entry) => taskRefFor(entry.projectTaskId, entry.dir) === ref)
     if (candidates.length !== 1) throw new IntegrationError('本地任务身份缺失或存在多个候选，请先修复关联', 'conflict')
     const entry = candidates[0]
     if (!entry) throw new IntegrationError('任务不存在', 'conflict')
@@ -47,7 +47,7 @@ export function createGitlabTaskAdapter(assertWorkspace: (workspace: WorkspaceGr
       assertWorkspace(workspace)
       const entries = scanKnownTaskDirs(workspace.root).filter((v) => !v.dir.startsWith('.trellis/tasks/archive/')).sort((a, b) => a.dir.localeCompare(b.dir))
       const offset = (page - 1) * 30
-      return { items: entries.slice(offset, offset + 30).map((v) => { const task = adapter.read(workspace, taskRefFor(v.trellisTaskId, v.dir)); return { taskRef: task.taskRef, title: task.fields.title, revision: task.revision, hasSource: Boolean(task.source) } }), hasMore: entries.length > offset + 30 }
+      return { items: entries.slice(offset, offset + 30).map((v) => { const task = adapter.read(workspace, taskRefFor(v.projectTaskId, v.dir)); return { taskRef: task.taskRef, title: task.fields.title, revision: task.revision, hasSource: Boolean(task.source) } }), hasMore: entries.length > offset + 30 }
     },
     attachSource(workspace, task, issue) {
       const current = locate(workspace, task.taskRef)
@@ -73,7 +73,7 @@ export function createGitlabTaskAdapter(assertWorkspace: (workspace: WorkspaceGr
           linked = links.some((link) => link.sourceKey === sourceKey)
         } finally { evidence.close() }
         assertWorkspace(workspace)
-        if (!store.upsertAlias(task.taskRef, current.entry.trellisTaskId, current.entry.dir)) throw new IntegrationError('任务别名无法确认', 'conflict')
+        if (!store.upsertAlias(task.taskRef, current.entry.projectTaskId, current.entry.dir)) throw new IntegrationError('任务别名无法确认', 'conflict')
         if (locate(workspace, task.taskRef).revision !== current.revision) throw new IntegrationError('发布来源前本地任务已变更', 'conflict')
         // Metadata first. If publication of the link fails, a retry of the
         // confirmed remote receipt repairs it even when metadata already matches.
@@ -103,7 +103,7 @@ export function createGitlabTaskAdapter(assertWorkspace: (workspace: WorkspaceGr
       if (!result.ok) throw new IntegrationError(`GitLab 本地导入未完成（${result.code}），请恢复原任务操作`, 'conflict')
       const candidates = scanKnownTaskDirs(workspace.root).filter((task) => task.dir.endsWith(`/${result.dirName}`))
       if (candidates.length !== 1 || !candidates[0]) throw new IntegrationError('导入后任务身份不唯一', 'conflict')
-      return { ...adapter.read(workspace, taskRefFor(candidates[0].trellisTaskId, candidates[0].dir)), created: result.created }
+      return { ...adapter.read(workspace, taskRefFor(candidates[0].projectTaskId, candidates[0].dir)), created: result.created }
     },
     apply(workspace, task, patch, mapping) {
       const current = locate(workspace, task.taskRef)

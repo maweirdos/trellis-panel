@@ -9,7 +9,7 @@ export type WorkflowWorkspaceRecoveryInput = z.infer<typeof workflowWorkspaceRec
 export type WorkflowRecoveryArtifactInput = z.infer<typeof workflowRecoveryArtifactInputSchema>
 export type WorkflowRecoverySource = {
   state: 'unknown' | 'available' | 'missing' | 'ambiguous' | 'unavailable';
-  alias: { currentDir: string; trellisTaskId: string | null; status: 'verified' | 'pending_confirmation' | 'missing' } | null;
+  alias: { currentDir: string; projectTaskId: string | null; status: 'verified' | 'pending_confirmation' | 'missing' } | null;
   /** Exact taskRef matches for display only, never permission to mutate a path. */
   candidates: string[]; reason: string | null
 }

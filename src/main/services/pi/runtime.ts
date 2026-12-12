@@ -453,7 +453,7 @@ export class PiConversationRuntime implements ConversationRuntime {
     run.input.assertActive?.()
     this.assertConfiguration()
     const read = (request.name === 'report_progress' && Boolean(this.options.meta.taskProgress)) || ['preview_web', 'read', 'grep', 'find', 'ls', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(request.name)
-      || ['knowledge_search', 'knowledge_read', 'knowledge_context', 'knowledge_document_read', 'knowledge_task_read'].some(name => request.name === `mcp__trellis_knowledge__${name}`)
+      || ['knowledge_search', 'knowledge_read', 'knowledge_context', 'knowledge_document_read', 'knowledge_task_read'].some(name => request.name === `mcp__crux_knowledge__${name}`)
     const pathTool = ['preview_web', 'design_open', 'read', 'write', 'edit', 'grep', 'find', 'ls'].includes(request.name)
     const assertPath = (): string[] => {
       if (!pathTool) return []

@@ -53,10 +53,15 @@ export async function preparePiTools({ root = projectRoot, platform = process.pl
   if (platform !== 'win32') return
   if (arch !== PI_FIND_RELEASE.arch) throw new Error('The bundled Pi find runtime requires Windows x64')
   root = await realpath(root)
-  const cache = join(root, 'node_modules', '.cache', 'trellis-pi-tools', PI_FIND_RELEASE.directory)
-  const output = join(root, 'out', 'pi-engine', 'node_modules', 'trellis-pi-tools')
+  const cache = join(root, 'node_modules', '.cache', 'crux', 'pi-tools', PI_FIND_RELEASE.directory)
+  const output = join(root, 'out', 'pi-engine', 'node_modules', 'crux-pi-tools')
+  const previous = join(root, 'node_modules', '.cache', 'trellis-pi-tools', PI_FIND_RELEASE.directory)
+  if (!await valid(cache) && await valid(previous)) {
+    await checkedDirectory(root, cache)
+    for (const name of Object.keys(PI_FIND_RELEASE.files)) await copyFile(join(previous, name), join(cache, name))
+  }
   if (!await valid(cache)) {
-    const staging = await realpath(await mkdtemp(join(tmpdir(), 'trellis-pi-fd-')))
+    const staging = await realpath(await mkdtemp(join(tmpdir(), 'crux-pi-fd-')))
     try {
       const response = await fetchImpl(PI_FIND_RELEASE.url, { signal: AbortSignal.timeout(60_000) })
       if (!response.ok || !response.body) throw new Error(`Official fd download failed (HTTP ${response.status})`)

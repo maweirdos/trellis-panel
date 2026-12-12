@@ -2,7 +2,7 @@ import { taskProgressNativeSchema } from '../../../shared/crux-task-progress-nat
 import { CruxTaskProgressRuntime } from '../../services/crux/task-progress-runtime'
 import { NativeTaskProgressSender } from '../../services/crux/task-progress-sender'
 import { DesktopTeamError, teamTransportFailureSchema } from '../../services/team-platform/types'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { DaemonCapabilityKernelPorts, TeamCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<TeamCapability> {

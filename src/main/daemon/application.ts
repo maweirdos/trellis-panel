@@ -31,7 +31,7 @@ import type { DaemonCapabilityKernelPorts, DaemonCapabilityMap } from './capabil
 import type { DaemonContext } from './context'
 import { nativeReleaseDrain } from './cutover'
 import type { DaemonDomainPort } from './domain-port'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { assertNativeGuiGrant, type NativeGuiAuthority } from './native-gui-grant'
 import { DaemonNativeState } from './native-state'
 import { createNativeStateActions } from './native-state-actions'
@@ -849,7 +849,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       const cleanup: Array<Promise<unknown>> = [
         shutdownRuntimeKernel(),
         polling?.catch(() => {
-          process.emitWarning('An optional provider poll failed while shutdown was waiting.', { code: 'TRELLIS_PROVIDER_POLL_FAILED' })
+          process.emitWarning('An optional provider poll failed while shutdown was waiting.', { code: 'CRUX_PROVIDER_POLL_FAILED' })
         }) ?? Promise.resolve()
       ]
       cleanup.push(Promise.resolve().then(() => {

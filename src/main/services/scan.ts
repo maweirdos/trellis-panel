@@ -251,7 +251,7 @@ function scanTasks(tasksRoot: string, archived = false): TaskInfo[] {
 }
 
 /**
- * Collect archived task dirs. Trellis has used two layouts over time:
+ * Collect archived task dirs. crux has used two layouts over time:
  *   new:  .trellis/archive/<task-dir>/
  *   old:  .trellis/tasks/archive/<YYYY-MM>/<task-dir>/
  * Walk each archive root to a bounded depth and treat any directory that
@@ -451,33 +451,33 @@ function parseConfig(configPath: string): { packages: string[] } {
 }
 
 export function scanProject(root: string): ProjectSnapshot {
-  const trellisDir = join(root, '.trellis')
-  const trellisExists = isDir(trellisDir)
+  const metadataDir = join(root, '.trellis')
+  const hasProjectMetadata = isDir(metadataDir)
 
   let version: string | null = null
   try {
-    version = readFileSync(join(trellisDir, '.version'), 'utf-8').trim() || null
+    version = readFileSync(join(metadataDir, '.version'), 'utf-8').trim() || null
   } catch {
     // no version file
   }
-  const { developer, since } = readDeveloper(join(trellisDir, '.developer'))
+  const { developer, since } = readDeveloper(join(metadataDir, '.developer'))
 
-  // R0：旧全局指针 .current-task 已废弃（Trellis 0.5+ 按会话记录绑定）。
+  // R0：旧全局指针 .current-task 已废弃（crux 0.5+ 按会话记录绑定）。
   // 会话焦点 = 最近活跃会话（.runtime/sessions/ 按 last_seen_at 排序的第一条）绑定的任务；
   // currentTaskAt 记录该会话的最后时间，UI 必须以“最后记录”呈现，不得当作在线心跳。
-  const sessionsRoot = join(trellisDir, '.runtime', 'sessions')
-  const sessions = trellisExists ? scanSessions(sessionsRoot) : []
+  const sessionsRoot = join(metadataDir, '.runtime', 'sessions')
+  const sessions = hasProjectMetadata ? scanSessions(sessionsRoot) : []
   const freshest = sessions.find((s) => s.currentTask) ?? null
   const currentTask = freshest?.currentTask ?? null
   const currentTaskAt = freshest?.lastSeen ?? null
 
-  const hasWorkflow = existsSync(join(trellisDir, 'workflow.md'))
-  const { packages } = parseConfig(join(trellisDir, 'config.yaml'))
+  const hasWorkflow = existsSync(join(metadataDir, 'workflow.md'))
+  const { packages } = parseConfig(join(metadataDir, 'config.yaml'))
 
   const meta: ProjectMeta = {
     root: resolve(root),
     name: basename(resolve(root)),
-    trellisExists,
+    hasProjectMetadata,
     version,
     developer,
     developerSince: since,
@@ -487,10 +487,10 @@ export function scanProject(root: string): ProjectSnapshot {
     workflowTemplate: null,
     packages,
     platforms: detectPlatforms(root),
-    configExists: existsSync(join(trellisDir, 'config.yaml'))
+    configExists: existsSync(join(metadataDir, 'config.yaml'))
   }
 
-  if (!trellisExists) {
+  if (!hasProjectMetadata) {
     return {
       meta,
       tasks: [],
@@ -503,12 +503,12 @@ export function scanProject(root: string): ProjectSnapshot {
     }
   }
 
-  const ws = scanWorkspace(join(trellisDir, 'workspace'))
+  const ws = scanWorkspace(join(metadataDir, 'workspace'))
   return {
     meta,
-    tasks: scanTasks(join(trellisDir, 'tasks')),
-    archived: scanArchiveRoots([join(trellisDir, 'archive'), join(trellisDir, 'tasks', 'archive')]),
-    spec: walkSpec(join(trellisDir, 'spec'), trellisDir),
+    tasks: scanTasks(join(metadataDir, 'tasks')),
+    archived: scanArchiveRoots([join(metadataDir, 'archive'), join(metadataDir, 'tasks', 'archive')]),
+    spec: walkSpec(join(metadataDir, 'spec'), metadataDir),
     developers: ws.developers,
     sharedWorkspaceFiles: ws.shared,
     sessions,
@@ -524,9 +524,9 @@ export function updateTaskRecordAt(
   expectedMtime?: number
 ): { conflict: boolean; ignored: string[] } {
   const dir = resolve(taskDir)
-  const trellisRoot = resolve(root, '.trellis') + sep
+  const metadataRoot = resolve(root, '.trellis') + sep
   // containment: the task dir must live inside <project>/.trellis
-  if (!dir.startsWith(trellisRoot)) throw new Error('非法任务目录')
+  if (!dir.startsWith(metadataRoot)) throw new Error('非法任务目录')
   const jsonPath = join(dir, 'task.json')
   const { record } = parseTaskRecord(jsonPath)
   if (!record) throw new Error('task.json 不存在或无法解析')
@@ -548,7 +548,7 @@ export function updateTaskRecordAt(
     }
   }
 
-  // R0：status / completedAt 属任务生命周期字段，收归外部 Trellis 工作流，
+  // R0：status / completedAt 属任务生命周期字段，收归外部 项目工作流，
   // 面板编辑白名单只保留元数据（title/description/priority/assignee/notes/branch/pr_url/subtasks/meta）。
   // 白名单外的字段不是静默丢弃：原样列入 ignored 返回，让调用方如实反馈。
   const EDITABLE = new Set([
@@ -630,8 +630,8 @@ export function writeSpecFile(
  *   消除 O(|S| × Σ|H|) 与多分支正则回溯。
  */
 export function computeSpecBacklinks(root: string): Record<string, number> {
-  const trellisDir = join(root, '.trellis')
-  const specDir = join(trellisDir, 'spec')
+  const metadataDir = join(root, '.trellis')
+  const specDir = join(metadataDir, 'spec')
   if (!isDir(specDir)) return {}
 
   const specFiles: string[] = []
@@ -760,7 +760,7 @@ export function computeSpecBacklinks(root: string): Record<string, number> {
 
   for (const p of specFiles) scanFile(p)
   for (const bucket of ['tasks', 'archive', 'workspace']) {
-    const dir = join(trellisDir, bucket)
+    const dir = join(metadataDir, bucket)
     if (!isDir(dir)) continue
     const walk = (d: string, depth: number): void => {
       if (depth > 4) return
@@ -778,7 +778,7 @@ export function computeSpecBacklinks(root: string): Record<string, number> {
     }
     walk(dir, 0)
   }
-  const wf = join(trellisDir, 'workflow.md')
+  const wf = join(metadataDir, 'workflow.md')
   if (existsSync(wf)) scanFile(wf)
 
   return counts
@@ -868,15 +868,15 @@ export function searchDocs(
   query: string,
   group: 'all' | 'spec' | 'workspace'
 ): { ok: boolean; error?: string; hits: DocSearchHit[] } {
-  const trellisDir = join(root, '.trellis')
-  if (!isDir(trellisDir)) return { ok: false, error: '未打开项目', hits: [] }
+  const metadataDir = join(root, '.trellis')
+  if (!isDir(metadataDir)) return { ok: false, error: '未打开项目', hits: [] }
   const q = query.trim().toLowerCase()
   const buckets: Array<{ dir: string; group: DocSearchHit['group']; maxDepth: number }> = []
-  if (group !== 'workspace') buckets.push({ dir: join(trellisDir, 'spec'), group: 'spec', maxDepth: 4 })
+  if (group !== 'workspace') buckets.push({ dir: join(metadataDir, 'spec'), group: 'spec', maxDepth: 4 })
   if (group !== 'spec') {
-    buckets.push({ dir: join(trellisDir, 'workspace'), group: 'workspace', maxDepth: 4 })
+    buckets.push({ dir: join(metadataDir, 'workspace'), group: 'workspace', maxDepth: 4 })
     // 顶层共享索引只扫描 .trellis 根下散文件（maxDepth: 0），避免递归误读整个 tasks/archive/spec 树后再丢弃
-    buckets.push({ dir: trellisDir, group: 'shared', maxDepth: 0 })
+    buckets.push({ dir: metadataDir, group: 'shared', maxDepth: 0 })
   }
   const pool: Array<Omit<DocSearchHit, 'snippet'> & { content: string; lower: string }> = []
   for (const b of buckets) walkDocs(b.dir, b.group, pool, 0, b.maxDepth)

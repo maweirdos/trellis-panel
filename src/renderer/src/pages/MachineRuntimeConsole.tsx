@@ -3524,7 +3524,7 @@ export function MachineRuntimeConsole({
                                     </div>
                                   </div>
 
-                                  {/* 渐进展开：仅当前选中模型就地展开 v9 Crux 雕塑动能推子（零 27 行推子墙噪声，保留全部交互炫技） */}
+                                  {/* 渐进展开：仅当前选中模型就地展开 v9 crux 雕塑动能推子（零 27 行推子墙噪声，保留全部交互炫技） */}
                                   {isDeckOpen && (
                                     <div className="mc-effort-deck">
                                       <div className="mc-effort-deck-head">

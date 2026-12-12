@@ -1,4 +1,5 @@
 /** Main-process admission arbitration; actual execution/leases remain in ACP/control. */
+import { projectRuntimePath } from '../platform/storage-paths'
 import { realpathSync, existsSync, statSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promises as fs } from 'node:fs'
@@ -158,7 +159,7 @@ export async function waitForWorkspaceAdmissions(): Promise<void> { await Promis
 function discoveryDirectory(workspace: string): string {
   const root = canonicalWorkspaceRoot(workspace)
   const marker = join(root, '.git')
-  const directory = existsSync(marker) ? gitDirectory(marker, root) : join(root, '.trellis', '.panel', 'runtime')
+  const directory = existsSync(marker) ? gitDirectory(marker, root) : projectRuntimePath(root)
   return join(directory, 'crux', 'workspace-discovery')
 }
 async function readDiscovery(workspace: string, allowMissing = false): Promise<string[]> {
@@ -186,7 +187,7 @@ async function readDiscovery(workspace: string, allowMissing = false): Promise<s
 export function workspaceProjects(workspace: string): Promise<string[]> { return readDiscovery(workspace) }
 export async function registerWorkspaceProject(workspace: string, projectRoot: string): Promise<void> {
   const root = canonicalWorkspaceRoot(projectRoot)
-  if (keyFor(executionWorkspaceRoot(root)) !== keyFor(workspace) || !statSync(join(root, '.trellis', 'tasks')).isDirectory()) throw new WorkflowAdmissionError('项目未核实为此工作区的 Trellis 项目')
+  if (keyFor(executionWorkspaceRoot(root)) !== keyFor(workspace) || !statSync(join(root, '.trellis', 'tasks')).isDirectory()) throw new WorkflowAdmissionError('项目未核实为此工作区的 本地项目')
   const directory = discoveryDirectory(workspace)
   await fs.mkdir(dirname(directory), { recursive: true })
   let created = false

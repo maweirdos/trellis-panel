@@ -5,7 +5,7 @@ import type { ConversationAttachmentStore } from '../attachments'
 import { prepareConversationAttachmentClaim } from '../attachments/claims'
 import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '../providers/core/attachment-input'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type {
   ConversationCompaction, ConversationLifecycleEvent, ConversationRuntimeRequest, ConversationThreadCommand, ConversationThreadCommandState,

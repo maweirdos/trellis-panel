@@ -1,6 +1,6 @@
 # Conversation workflow surface
 
-The desktop conversation embeds a collapsible Trellis panel immediately above
+The desktop conversation embeds a collapsible workflow panel immediately above
 the retained composer. Optional corner docking changes the same component's
 placement. It does not create a second workflow tab or transcript store.
 
@@ -21,7 +21,7 @@ placement. It does not create a second workflow tab or transcript store.
 
 ## Interaction and source contracts
 
-All commands use `window.trellis.managedWorkflow` with the expected project root.
+All commands use `window.crux.managedWorkflow` with the expected project root.
 The root is an anti-retargeting precondition; it is never an authorization grant.
 The main process resolves real task/engine/control ownership. The panel renders
 actual backend snapshots and receipts. A definition edge remains a planned
@@ -58,8 +58,7 @@ the UI says so and never sends an apparent feedback message as a competing
 ordinary native turn. Existing ordinary conversation behavior remains available
 outside managed ownership. Main-process guards remain authoritative on races.
 
-View preferences are bounded to forty root/task keys under
-`tpanel.workflow.views`. Collapsing, docking, selecting another task or opening
+View preferences are scoped to the project and task. Collapsing, docking, selecting another task or opening
 history preserves the relevant viewport/selection. Only explicit Locate Current
 or zoom/pan actions move the graph. Passive snapshots cannot focus the composer,
 clear a draft or reset a reading position. Interaction lifetimes reject async

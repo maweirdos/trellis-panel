@@ -1,6 +1,6 @@
 import { DatabaseSync, backup as sqliteBackup, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
-import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import {
@@ -288,14 +288,22 @@ export class TeamStoreCore {
     after: (...args) => this.listAfter(...args), page: (...args) => this.page(...args)
   })
   constructor(private readonly options: StoreOptions) {
-    mkdirSync(options.dataDir, { recursive: true, mode: 0o700 })
+    if (!options.expectedInstanceId) mkdirSync(options.dataDir, { recursive: true, mode: 0o700 })
     this.directory = realpathSync(resolve(options.dataDir))
     this.lockPath = join(this.directory, 'service.lock')
     this.acquireLock()
     let database: DatabaseSync | undefined
     try {
-      database = new DatabaseSync(join(this.directory, 'team.sqlite'))
+      const file = join(this.directory, 'team.sqlite')
+      const stat = lstatSync(file, { throwIfNoEntry: false })
+      if ((options.expectedInstanceId && !stat) || (stat && (!stat.isFile() || stat.nlink !== 1))) {
+        throw new TeamServiceError('FOREIGN_STORE', 'The team database file is unavailable or redirected', 503)
+      }
+      database = new DatabaseSync(file)
       this.db = database
+      if (options.expectedInstanceId && this.meta('instanceId') !== options.expectedInstanceId) {
+        throw new TeamServiceError('FOREIGN_STORE', 'Team database identity changed before backup', 503)
+      }
       this.db.exec('PRAGMA busy_timeout=1000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;')
       const version = this.get('PRAGMA user_version')
       const current = version ? integer(version, 'user_version') : 0

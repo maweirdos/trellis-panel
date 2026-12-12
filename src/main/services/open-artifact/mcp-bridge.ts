@@ -137,7 +137,7 @@ function formatToolResult(result: ToolCallResult): { content: Array<{ type: 'tex
 /**
  * Loopback-only allowlisted MCP bridge modeled after KnowledgeMcpBridge.
  * Exposes ONLY Open Artifact's three protocol tools (`Artifact`, `ArtifactData`, `ArtifactComments`)
- * bound to a verified Crux conversation session and workspace directory.
+ * bound to a verified crux conversation session and workspace directory.
  */
 export class ArtifactMcpBridge {
   private server?: Server

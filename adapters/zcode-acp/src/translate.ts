@@ -189,10 +189,10 @@ export function promptToZcodeContent(prompt: unknown): string {
       uri = new URL(resource.uri)
       if (/[\u0000-\u001f\u007f-\u009f]/u.test(decodeURI(resource.uri))) throw new Error('Control character in text context URI')
     } catch { throw new Error('Invalid text context resource URI') }
-    if (!['file:', 'trellis:'].includes(uri.protocol) || uri.username || uri.password
+    if (!['file:', 'crux:', 'trellis:'].includes(uri.protocol) || uri.username || uri.password
       || /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i.test(resource.uri)
       || (uri.protocol === 'file:' && (!/^file:\//i.test(resource.uri) || !uri.pathname.startsWith('/')))
-      || (uri.protocol === 'trellis:' && resource.uri.slice(resource.uri.indexOf(':') + 1).length === 0)
+      || (uri.protocol !== 'file:' && resource.uri.slice(resource.uri.indexOf(':') + 1).length === 0)
       || (resource.mimeType !== undefined && resource.mimeType !== 'text/plain' && resource.mimeType !== 'text/markdown')) throw new Error('Unsupported text context resource')
     const bytes = Buffer.byteLength(resource.text, 'utf8')
     resourceCount += 1

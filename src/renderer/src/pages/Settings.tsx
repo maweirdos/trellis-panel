@@ -187,7 +187,7 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
             onChange={(autoUpdate) => void perform('desktop-updates', () => saveSettings({ desktop: { ...settings.desktop, autoUpdate } }))} />
         </PreferenceRow>
         <PreferenceRow label="资源管理器右键菜单" hint="仅打包版 Windows 支持。">
-          <Switch label="资源管理器右键：用 Crux 阅读" checked={settings.desktop.explorerContextMenu ?? false}
+          <Switch label="资源管理器右键：用 crux 阅读" checked={settings.desktop.explorerContextMenu ?? false}
             disabled={pending['desktop-explorer']} onChange={(enabled) => void perform('desktop-explorer', async () => {
               const result = await api.desktopSetExplorerMenu(enabled)
               if (result.ok) await saveSettings({ desktop: { ...settings.desktop, explorerContextMenu: enabled } })
@@ -261,7 +261,7 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
           </Button>
           <Button size="sm" variant="ghost" aria-label="刷新 TPAP 状态" disabled={pending['access-status']} onClick={() => void perform('access-status', async () => setAccessInfo(await api.accessStatus()))}>刷新状态</Button>
         </PreferenceRow>
-        <PreferenceRow label="crux-cli 命令" hint="供 Agent 管理已批准的本地应用，并向 Crux 发送任务事件。">
+        <PreferenceRow label="crux-cli 命令" hint="供 Agent 管理已批准的本地应用，并向 crux 发送任务事件。">
           <Button size="sm" variant="outline" disabled={pending['install-crux-cli'] || !hasIpc}
             onClick={() => void perform('install-crux-cli', async () => {
               const result = await api.installCruxCli()
@@ -310,7 +310,7 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
         </PreferenceSection>)}
 
       {view === 'about' && <PreferenceSection id="preferences-about" title="关于">
-        <PreferenceRow label="Crux"><span className="text-my-secondary">v{appVersion}</span></PreferenceRow>
+        <PreferenceRow label="crux"><span className="text-my-secondary">v{appVersion}</span></PreferenceRow>
         <PreferenceRow label="项目仓库"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux')}>maweirdos/crux ↗</Button></PreferenceRow>
         <PreferenceRow label="问题反馈"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux/issues')}>GitHub Issues ↗</Button></PreferenceRow>
         <PreferenceRow label="开源许可"><span className="text-my-secondary">{appLicense}</span></PreferenceRow>

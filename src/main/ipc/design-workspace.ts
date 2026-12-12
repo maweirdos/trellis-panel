@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
@@ -12,7 +13,7 @@ import { handle } from './registry'
 
 export function registerDesignWorkspaceIpc(deps: WindowDeps, conversations: PrivateConversations): DesignWorkspace {
   const service = new DesignWorkspace({
-    directory: () => app.getPath('userData'), conversations,
+    directory: () => profileRoot(app), conversations,
     chooseSave: async input => {
       const main = deps.getMain()
       if (!main || main.isDestroyed()) throw new DesignWorkspaceError('主窗口不可用', IpcErrorCode.Unavailable)

@@ -33,7 +33,7 @@ export function nativeProviderSettings(relativePath: string, bytes: Uint8Array):
   } catch { /* Unknown configuration remains a conversion blocker. */ }
   return null
 }
-/** Exact reviewed Trellis 0.6.17 hook sources, including LF/CRLF. No source execution. */
+/** Exact reviewed crux 0.6.17 hook sources, including LF/CRLF. No source execution. */
 export function isNativeProviderHookSource(relativePath: string, bytes: Uint8Array): boolean {
   const match = /^\.(claude|codex)\/hooks\/(session-start\.py|inject-subagent-context\.py|inject-workflow-state\.py)$/.exec(relativePath)
   if (!match || bytes.length > 1024 * 1024 || match[1] === 'codex' && match[2] === 'session-start.py') return false
@@ -214,7 +214,7 @@ def run():
     except HookError as error:
         if str(error) == "SESSION_UNBOUND" and event in ("SessionStart", "UserPromptSubmit"):
             # No task/resource fallback. The model can now explicitly claim/capture/bind.
-            context = "Crux session is unbound. Native provider/session: " + json.dumps({"provider": provider, "nativeSessionId": session}, ensure_ascii=False) + ". Select the explicit team connection and complete task identity through MCP, claim and capture the reviewed execution input, then call team_editor_session_bind with those exact pins and expectedRevision=0. No task resources have been admitted. Do not infer a task from cwd or a current-task file."
+            context = "crux session is unbound. Native provider/session: " + json.dumps({"provider": provider, "nativeSessionId": session}, ensure_ascii=False) + ". Select the explicit team connection and complete task identity through MCP, claim and capture the reviewed execution input, then call team_editor_session_bind with those exact pins and expectedRevision=0. No task resources have been admitted. Do not infer a task from cwd or a current-task file."
             emit(event, context)
             return 0
         raise
@@ -229,7 +229,7 @@ except Exception as error:
     code = str(error) if isinstance(error, HookError) else "LOCAL_HOOK_UNAVAILABLE"
     # Native Codex requires an explicit pre-tool denial; exit 2 alone may
     # still admit spawn_agent. Successful hooks never grant permission.
-    reason = "Crux workflow context unavailable: " + code + ". Rebind the explicit session after checking current task authority."
+    reason = "crux workflow context unavailable: " + code + ". Rebind the explicit session after checking current task authority."
     if sys.argv[1:2] == ["codex"] and current_event == "PreToolUse":
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}, ensure_ascii=False))
         sys.exit(0)

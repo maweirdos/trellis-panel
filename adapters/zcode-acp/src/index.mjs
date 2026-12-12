@@ -25,7 +25,6 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { ZcodeBackend, clearLastErrorLog, writeLastErrorLog } from './zcode-backend.mjs'
 import { createAccountContext } from './account-context.mjs'
 import { createConnectionTimings } from './connection-timings.mjs'
@@ -77,9 +76,8 @@ function findOnPath(command) {
   return undefined
 }
 
-/** 标准安装位置表（复刻 Crux 发现顺序）；显式 env（TRELLIS_ZCODE_BIN / ZCODE_BIN）优先。 */
 export function resolveZcodeBin() {
-  const explicit = process.env.TRELLIS_ZCODE_BIN ?? process.env.ZCODE_BIN
+  const explicit = process.env.CRUX_ZCODE_BIN ?? process.env.TRELLIS_ZCODE_BIN ?? process.env.ZCODE_BIN
   if (regularFile(explicit)) return explicit
   const onPath = findOnPath('zcode')
   if (onPath) return onPath
@@ -121,10 +119,10 @@ async function serve(options) {
   const translate = await loadTranslate()
   options.zcodeBin ??= resolveZcodeBin()
   if (!regularFile(options.zcodeBin)) {
-    console.error('[zcode-acp] 未找到 ZCode CLI（--zcode-bin / TRELLIS_ZCODE_BIN / ZCODE_BIN / PATH / 标准安装位置均未命中）')
+    console.error('[zcode-acp] 未找到 ZCode CLI，请检查 --zcode-bin、CRUX_ZCODE_BIN 或 PATH')
     process.exit(1)
   }
-  const debug = (text) => { if (process.env.TRELLIS_ZCODE_ACP_DEBUG) console.error(`[zcode-acp] ${text}`) }
+  const debug = (text) => { if (process.env.CRUX_ZCODE_ACP_DEBUG ?? process.env.TRELLIS_ZCODE_ACP_DEBUG) console.error(`[zcode-acp] ${text}`) }
 
   let initialized = false
   let backend = undefined
@@ -147,16 +145,16 @@ async function serve(options) {
   // （覆盖写）：隔离模式=隔离目录，默认模式=系统临时目录（原 dataDir 随默认隔离取消而不存在）。
   // 同一事故只写一次：崩溃现场先落盘后，shutdown 不再覆盖，避免丢帧信息。
   let forensicsLogged = false
-  const forensicsDir = options.isolatedDir ?? (isAbsolute(process.env.TRELLIS_ZCODE_DIAGNOSTICS_DIR ?? '') ? process.env.TRELLIS_ZCODE_DIAGNOSTICS_DIR : tmpdir())
-  const timingsDir = options.isolatedDir ?? (isAbsolute(process.env.TRELLIS_ZCODE_DIAGNOSTICS_DIR ?? '') ? process.env.TRELLIS_ZCODE_DIAGNOSTICS_DIR : undefined)
-  const lastErrorPathHint = () => join(forensicsDir, 'zcode-adapter-last-error.log')
+  const diagnostics = process.env.CRUX_ZCODE_DIAGNOSTICS_DIR ?? process.env.TRELLIS_ZCODE_DIAGNOSTICS_DIR
+  const forensicsDir = options.isolatedDir ?? (diagnostics && isAbsolute(diagnostics) ? diagnostics : undefined)
   const logForensics = (reason, extraLines = []) => {
     forensicsLogged = true
+    if (!forensicsDir) { console.error('[zcode-acp] 未配置诊断目录，跳过现场日志'); return }
     if (!writeLastErrorLog(forensicsDir, [
       `时间: ${new Date().toISOString()}`,
       `原因: ${reason}`,
       ...extraLines
-    ])) console.error(`[zcode-acp] 取证日志写入失败：${lastErrorPathHint()}`)
+    ])) console.error(`[zcode-acp] 诊断日志写入失败 ${join(forensicsDir, 'zcode-adapter-last-error.log')}`)
   }
 
   const shutdown = (exitCode, reason, timingReason = 'request_failed') => {
@@ -600,7 +598,7 @@ async function serve(options) {
     // acknowledgement and replay window, including changes queued meanwhile.
     await timings.measure('subscribe', async () => emitSubscribedEvents(await subscribeSession(sessionId, 0, false)))
     forensicsLogged = false
-    clearLastErrorLog(forensicsDir)
+    if (forensicsDir) clearLastErrorLog(forensicsDir)
     return sessionId
   }
 
@@ -755,11 +753,11 @@ async function serve(options) {
     try {
       if (method === 'session/new' || method === 'session/load') {
         if (activeConnection) throw new AcpFault(-32010, 'ZCode connection is already in progress')
-        timings = createConnectionTimings(method === 'session/new' ? 'new' : 'load', !!(backend?.child && backend.startupState.ready), timingsDir)
+        timings = createConnectionTimings(method === 'session/new' ? 'new' : 'load', !!(backend?.child && backend.startupState.ready), forensicsDir)
         activeConnection = timings
       }
       result = await handler(message.params ?? {}, message.id, timings)
-      if (timings) result = { ...result, _meta: { trellisZcode: { connectionTimings: timings.finish('completed') } } }
+      if (timings) result = { ...result, _meta: { cruxZcode: { connectionTimings: timings.finish('completed') } } }
       if (method === 'initialize') initialized = true
     } catch (error) {
       const connectionTimings = timings?.finish('failed', error?.connectionTimingReason ?? 'request_failed')
@@ -767,7 +765,7 @@ async function serve(options) {
         console.error(`[zcode-acp] ${method} 处理失败：${error instanceof Error ? error.message : String(error)}`)
         return
       }
-      const data = connectionTimings ? { ...translate.asRecord(error?.data), _meta: { trellisZcode: { connectionTimings } } } : error?.data
+      const data = connectionTimings ? { ...translate.asRecord(error?.data), _meta: { cruxZcode: { connectionTimings } } } : error?.data
       if (error instanceof AcpFault) acpError(message.id, error.code, error.message, data)
       else {
         const code = typeof (error ?? {}).code === 'number' ? error.code : -32000

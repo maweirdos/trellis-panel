@@ -174,7 +174,7 @@ export const eventAttributionSchema = z.discriminatedUnion('kind', [
 export const executionEventSchema = z.object({
   contractVersion: z.literal(WORKFLOW_CONTRACT_VERSION),
   eventId: workflowIdSchema,
-  source: z.enum(['platform', 'trellis', 'filesystem', 'engine', 'jira', 'human']),
+  source: z.enum(['platform', 'project', 'trellis', 'filesystem', 'engine', 'jira', 'human']),
   type: workflowIdSchema,
   attribution: eventAttributionSchema,
   occurredAt: workflowTimestampSchema,

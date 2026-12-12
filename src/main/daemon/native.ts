@@ -4,10 +4,10 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { nativeDiagnosticSchema } from './native-diagnostic'
 import { resolveRustGuardianExecutable, resolveRustPipeExecutable } from './native-rust-bin'
-import { fastIsDirectoryProtected, fastProcessIdentity, fastProtectDirectory } from './win32-fast'
+import { fastIsDirectoryProtected, fastProcessIdentity, fastProtectDirectory } from '../platform/win32-fast'
 
 export function nativeResource(name: string): string {
   const installed = process.resourcesPath && join(process.resourcesPath, 'daemon', name)

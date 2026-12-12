@@ -26,7 +26,7 @@ export async function inspectRecoverySource(root: string, scope: WorkflowScope, 
   }
   try {
     const stored = await control.getAlias(scope.taskRef)
-    result.alias = stored ? { currentDir: stored.currentDir, trellisTaskId: stored.trellisTaskId, status: stored.status } : null
+    result.alias = stored ? { currentDir: stored.currentDir, projectTaskId: stored.projectTaskId, status: stored.status } : null
     await scan('.trellis/tasks')
     await scan('.trellis/tasks/archive', true)
     for (const dir of directories) {

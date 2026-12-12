@@ -1,10 +1,11 @@
+import { profileData } from '../platform/storage-paths'
 import { join } from 'node:path'
 import { FEISHU_DAEMON, feishuRequests, feishuResults, type FeishuInput, type FeishuMethod, type FeishuOutput } from '../../shared/feishu-integration'
 import type { ProviderSchemaParsers } from '../../shared/daemon-domains'
 import type { WorkspaceGrant } from '../../shared/daemon'
 import { createFeishuVendor } from '../services/integrations/feishu-workspace/vendor'
 import { IntegrationError } from '../services/integrations/types'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { createFeishuTaskAssistant } from '../services/integrations/feishu-assistant'
 import { feishuRuntimes } from '../services/integrations/feishu-assistant/runtime'
 import { installFeishu } from './feishu'
@@ -25,7 +26,7 @@ export function installFeishuDomain(input: {
     input.scope.assert(grant)
     input.assertWorkspaceAdmission(grant)
   }
-  const assistant = createFeishuTaskAssistant({ dataDir: join(input.context.userData, 'team-platform'), assertWorkspace })
+  const assistant = createFeishuTaskAssistant({ dataDir: profileData(input.context.userData).team, assertWorkspace })
   const service = installFeishu({
     directory: input.context.directory,
     assertOwner: input.assertOwner,

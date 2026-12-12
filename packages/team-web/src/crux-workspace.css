@@ -1,6 +1,4 @@
-@import '../../../src/renderer/src/my/my-components.css';
-@import '../../../src/renderer/src/my/my-feedback.css';
-@import '../../../src/renderer/src/my/my-shell.css';
+@import '../../workspace-ui/src/workspace.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { prepareDevHost } from './prepare-dev-host.mjs'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const require = createRequire(import.meta.url)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -18,6 +19,7 @@ if (process.platform === 'win32' && process.env.CRUX_DEV_ABSOLUTE_ENTRY !== '1')
   process.exit(child.status ?? 1)
 }
 delete process.env.CRUX_DEV_ABSOLUTE_ENTRY
+useBuild(root)
 const forwardedIndex = args.indexOf('--')
 const forwarded = forwardedIndex < 0 ? JSON.parse(process.env.ELECTRON_CLI_ARGS || '[]') : args.slice(forwardedIndex + 1)
 if (!Array.isArray(forwarded) || forwarded.some(value => typeof value !== 'string')) throw new Error('Electron arguments must be a string array')

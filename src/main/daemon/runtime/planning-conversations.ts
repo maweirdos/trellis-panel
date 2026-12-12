@@ -1,5 +1,5 @@
 import type { TaskPlanningRuntimeObservation } from '../../../shared/conversation/task-planning-runtime'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { ConversationRuntime } from './conversation'
 import type { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
 

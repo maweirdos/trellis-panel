@@ -1,3 +1,4 @@
+import { profileData, profileRoot } from '../../platform/storage-paths'
 import { app } from 'electron'
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -24,13 +25,13 @@ const VALID_DOWNLOAD_SOURCES = new Set<SpeechDownloadSource>(['huggingface', 'hf
 let cachedSettings: SpeechSettings | null = null
 
 function speechSettingsPath(): string {
-  return join(app.getPath('userData'), 'speech', 'settings.json')
+  return join(profileData(profileRoot(app)).speech, 'settings.json')
 }
 
 function legacyTinyInstalled(): boolean {
   const legacy = getSpeechCatalogModel(LEGACY_SPEECH_MODEL_ID)
   if (!legacy) return false
-  const file = join(app.getPath('userData'), 'speech', 'models', legacy.filename)
+  const file = join(profileData(profileRoot(app)).speech, 'models', legacy.filename)
   const entry = statSync(file, { throwIfNoEntry: false })
   return entry?.isFile() === true && entry.size === legacy.size
 }

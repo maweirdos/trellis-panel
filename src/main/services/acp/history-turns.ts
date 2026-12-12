@@ -1,4 +1,5 @@
 import type { TimelineEvent } from '../../../shared/types'
+import { isProjectEventSource } from '../../../shared/contracts/project-events'
 
 const PAGE_BYTES = 2 * 1024 * 1024
 
@@ -48,7 +49,7 @@ function* turns(rows: Iterable<HistoryEventMetadata>, root: string, sessionId: s
     // Uncorrelated rail/connection observations within a turn are transparent.
     // In particular restore verification can occur between preparation and user.
     const observation = !conversation && (!row.turnId || connection) && current?.scope === scope &&
-      (current.generation === row.connectionGeneration || (row.source === 'trellis' && row.connectionGeneration === null))
+      (current.generation === row.connectionGeneration || (isProjectEventSource(row.source) && row.connectionGeneration === null))
     if (current && ((!observation && current.identity !== identity) || (user && (current.hasUser || (!row.turnId && current.hasConversation))))) {
       yield current
       current = undefined

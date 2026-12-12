@@ -1,3 +1,4 @@
+import { profileData } from '../../platform/storage-paths'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { taskProgressPinSchema } from '../../../shared/crux-task-progress-native'
@@ -5,7 +6,7 @@ import type { TaskPlanningRuntimeIdentity } from '../../../shared/conversation/t
 import { taskPlanningRuntimeSelection } from '../../../shared/conversation/task-planning-runtime'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema } from '../../../shared/team-task-materials'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { NativeTaskProgressSender } from '../crux/task-progress-sender'
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../crux/work-project'
 import { checkedDirectory, hash, pathKey, readRegular } from '../private-conversations/files'
@@ -67,7 +68,7 @@ export function taskPlanningLaunchText(record: PlanningIntent): string {
 
 function planningSender(profile: string, source: PlanningIntent['source']): NativeTaskProgressSender {
   const { pin, task } = source
-  return new NativeTaskProgressSender(join(profile, 'team-platform'), taskProgressPinSchema.parse({
+  return new NativeTaskProgressSender(profileData(profile).team, taskProgressPinSchema.parse({
     workspaceKey: pin.workspaceKey, taskId: task.taskId, spaceId: task.spaceId, handlerId: pin.actorId,
     connectionId: pin.connectionId, origin: pin.origin, pairingId: pin.pairingId, ownerId: pin.actorId,
     deviceId: pin.deviceId, projectId: pin.projectId, epoch: pin.epoch, instanceId: pin.instanceId,

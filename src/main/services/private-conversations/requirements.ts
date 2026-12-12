@@ -13,7 +13,7 @@ import * as dto from '../../../shared/conversation-requirements'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { createTaskRecordAt } from '../task-record'
 import { checkedDirectory, directoryIdentity, hash, ownedDirectory, pathKey, readRegular } from './files'
-import { RequirementError, readOptional, trellisTarget, utf8, writeRevision } from './requirement-files'
+import { RequirementError, readOptional, projectTarget, utf8, writeRevision } from './requirement-files'
 import { actionDisplay, actionPrompt, actionSourceDocument, confirmedRequirement, currentPlan, quoteContext, readActionCandidate, readActionSource, requirementActionSourceSchema, requirementSourceDigest, REQUIREMENT_SOURCE_BYTES } from './requirement-actions'
 import { hasRequirementQuote } from './requirement-quote'
 import { validateRequirementKnowledgeSourceSnapshot } from './requirement-knowledge'
@@ -422,7 +422,7 @@ export class ConversationRequirements {
     const record = loaded.record, intent = record.intent
     if (!intent || intent.commandId !== expectedHandoffCommandId || record.draft.handoff?.state !== 'created' || !intent.confirmed || !intent.plan || !record.targetIdentity) throw new RequirementError('原需求交接尚未完成或命令不匹配，不能创建后继草稿')
     const task = this.task(record)
-    if (!task || trellisTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原任务或工程身份不可核对，不能创建替代任务', 'E_DENIED')
+    if (!task || projectTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原任务或工程身份不可核对，不能创建替代任务', 'E_DENIED')
     this.verifyHandoffFiles(owner, record)
     const prefix = `.trellis/tasks/${task.taskDir}/`
     if (hash(readRegular(task.root, `${prefix}references/requirement.md`, dto.REQUIREMENT_BODY_BYTES).bytes) !== intent.confirmed.bodyRevision || hash(readRegular(task.root, `${prefix}references/plan.md`, dto.REQUIREMENT_BODY_BYTES).bytes) !== intent.plan.bodyRevision || hash(readRegular(task.root, `${prefix}references/requirement-confirmation.json`, REQUIREMENT_SOURCE_BYTES).bytes) !== intent.confirmed.snapshotRevision) throw new RequirementError('原任务固定需求、计划或确认快照已变化，不能创建后继草稿', 'E_DENIED')
@@ -1089,10 +1089,10 @@ export class ConversationRequirements {
       const input = dto.requirementTargetInputSchema.parse(raw), owner = await this.owner(conversationId, true), original = this.load(owner, draftId)
       this.cas(original.record, input.expectedRevision)
       if (original.record.intent) throw new RequirementError('原交接目标已固定，请在原任务中继续后续变更')
-      if (input.selection.kind === 'code' && owner.conversation.kind !== 'code') throw new RequirementError('Work 需求必须显式选择真实 Trellis 工程', 'E_INVALID_ARG')
+      if (input.selection.kind === 'code' && owner.conversation.kind !== 'code') throw new RequirementError('Work 需求必须显式选择真实 crux 工程', 'E_INVALID_ARG')
       owner.assertCurrent()
       const chosen = await this.ports.resolveTarget(owner.conversation, input.selection, directoryOwner, owner.assertCurrent)
-      const current = await this.fresh(owner, true), loaded = this.load(current, draftId), target = trellisTarget(chosen)
+      const current = await this.fresh(owner, true), loaded = this.load(current, draftId), target = projectTarget(chosen)
       this.cas(loaded.record, input.expectedRevision)
       if (loaded.record.intent) throw new RequirementError('交接目标已固定')
       if (loaded.record.draft.predecessor && (!sameRoot(target.root, loaded.record.draft.predecessor.task.root) || target.identity !== loaded.record.targetIdentity)) throw new RequirementError('后继草稿只能关联原任务所在的已核对工程', 'E_DENIED')
@@ -1148,11 +1148,11 @@ export class ConversationRequirements {
       if (intent.started) return this.saveReceipt(owner, loaded, this.receipt(record, 'uncertain', this.task(record), '原交接已越过创建边界但缺少完整上下文预算证明；保留原身份，未继续写入或重新创建'))
       return this.rejectUnstarted(owner, loaded, '未能核实完整上下文预算，任务创建尚未开始；请核对工作流后使用新命令', 'preflight-unavailable')
     }
-    const actual = trellisTarget(target.root)
-    if (actual.identity !== record.targetIdentity) throw new RequirementError('原 Trellis 工程身份已变化')
+    const actual = projectTarget(target.root)
+    if (actual.identity !== record.targetIdentity) throw new RequirementError('原 crux 工程身份已变化')
     const assertTarget = (): void => {
       owner.assertCurrent()
-      if (directoryIdentity(target.root) !== record.targetIdentity) throw new RequirementError('原 Trellis 工程物理身份已变化', 'E_DENIED')
+      if (directoryIdentity(target.root) !== record.targetIdentity) throw new RequirementError('原 crux 工程物理身份已变化', 'E_DENIED')
     }
     assertTarget()
     if (record.draft.handoff?.state === 'created') {
@@ -1191,7 +1191,7 @@ export class ConversationRequirements {
           if (rulesRevision() !== rulesBefore) throw new RequirementError('工程规则在预算复核后发生变化')
           this.saved(fresh, record); this.confirmationCurrent(record)
           this.predecessorCurrent(fresh, record)
-          if (this.view(fresh, record).planFileState !== 'saved' || trellisTarget(target.root).identity !== record.targetIdentity || intent.taskDir !== `${dayPrefix()}-${intent.taskId}`) throw new RequirementError('计划、工程或任务日期已变化')
+          if (this.view(fresh, record).planFileState !== 'saved' || projectTarget(target.root).identity !== record.targetIdentity || intent.taskDir !== `${dayPrefix()}-${intent.taskId}`) throw new RequirementError('计划、工程或任务日期已变化')
         }
         try {
           verifyBoundary()
@@ -1257,7 +1257,7 @@ export class ConversationRequirements {
   }
   private verifyHandoffFiles(owner: Owner, record: Record): void {
     const intent = record.intent, task = this.task(record)
-    if (!intent || !task || trellisTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原交接任务或工程身份已变化', 'E_DENIED')
+    if (!intent || !task || projectTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原交接任务或工程身份已变化', 'E_DENIED')
     owner.assertCurrent()
     if (hash(readRegular(task.root, `.trellis/tasks/${task.taskDir}/${manifestPath}`, 64 * 1024).bytes) !== hash(intent.manifest)) throw new RequirementError('原交接清单已变化', 'E_DENIED')
     for (const [index, reference] of intent.references.entries()) {
@@ -1294,7 +1294,7 @@ export class ConversationRequirements {
         if (rejected.intent.draftRevision !== input.expectedRevision || rejected.intent.targetId !== input.targetId || rejected.intent.plan?.revision !== input.expectedPlanRevision || rejected.inputDigest && rejected.inputDigest !== hash(JSON.stringify(input))) throw new RequirementError('原交接命令不能用于不同输入')
         return rejected.receipt
       }
-      if (!target || target.id !== input.targetId) throw new RequirementError('请选择已核对的原 Trellis 目标')
+      if (!target || target.id !== input.targetId) throw new RequirementError('请选择已核对的原 crux 目标')
       if (record.intent) {
         if (record.intent.commandId !== input.commandId || record.intent.inputDigest && record.intent.inputDigest !== hash(JSON.stringify(input)) || record.intent.draftRevision !== input.expectedRevision || record.intent.targetId !== input.targetId || record.intent.plan && record.intent.plan.revision !== input.expectedPlanRevision) throw new RequirementError('需求已经绑定原交接命令和计划版本，请打开原任务；不会重新创建')
         await this.authorizeFrozenHandoff(owner, record)
@@ -1313,7 +1313,7 @@ export class ConversationRequirements {
       await this.authorizeDesignSources(owner, record)
       if (!dto.hasRequirementContent(record.draft.body) || !plan.body.trim() || this.view(owner, record).planFileState !== 'saved') throw new RequirementError('请先保存完整的实际需求与独立计划')
       if (plan.revision !== input.expectedPlanRevision) throw new RequirementError('计划版本已经变化，未交接不同计划')
-      if (trellisTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('原目标工程已变化')
+      if (projectTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('原目标工程已变化')
       for (const reference of record.draft.references) if (hash(readRegular(record.conversationRoot, reference.snapshotPath, dto.REQUIREMENT_FILE_BYTES).bytes) !== reference.revision) throw new RequirementError('所选资料快照已变化')
       const taskId = `requirement-${draftId}`
       if (input.knowledgeOperationIds?.length) throw new RequirementError('请逐条明确选择要交接的知识摘录，而不是按历史操作全选', 'E_INVALID_ARG')
@@ -1367,7 +1367,7 @@ export class ConversationRequirements {
         const sealed = this.sealedKnowledge(fresh, latest.record, operation)
         for (const ref of chosen.filter(value => value.operationId === operation.id)) if (!sealed.some(value => value.sourceId === ref.sourceId && value.returnedRevision === ref.returnedRevision && JSON.stringify(value) === JSON.stringify(knowledgeByVersion.get(JSON.stringify([value.selection.connectionId, value.sourceId, value.returnedRevision]))))) throw new RequirementError('知识摘录在授权期间发生变化')
       }
-      if (this.view(fresh, latest.record).planFileState !== 'saved' || trellisTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('计划或目标在授权期间发生变化')
+      if (this.view(fresh, latest.record).planFileState !== 'saved' || projectTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('计划或目标在授权期间发生变化')
       const manifest = JSON.stringify({ version: 2, conversationId, creatorId: record.draft.creatorId, draftId, draftRevision: record.draft.revision, bodyRevision: record.draft.bodyRevision, sourcePath: record.draft.relativePath, predecessor: record.draft.predecessor,
         confirmed, plan: { revision: plan.revision, bodyRevision: plan.bodyRevision, sourceRevision: plan.sourceRevision, sourceDigest: plan.sourceDigest, path: 'plan.md' },
         knowledgeEvidence: [...knowledgeByVersion.values()], knowledgeGrant: dto.requirementKnowledgeGrantSchema.parse({ version: 2, sources: chosen, ...(input.directKnowledge ? { direct: input.directKnowledge } : {}) }),
@@ -1390,7 +1390,7 @@ export class ConversationRequirements {
       const verified = await this.fresh(owner, true), checked = this.load(verified, draftId)
       if (checked.digest !== loaded.digest) throw new RequirementError('预算预检期间需求发生变化，未创建任务')
       this.saved(verified, checked.record); this.confirmationCurrent(checked.record)
-      if (this.view(verified, checked.record).planFileState !== 'saved' || trellisTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('预算预检期间计划或工程发生变化，未创建任务')
+      if (this.view(verified, checked.record).planFileState !== 'saved' || projectTarget(target.root).identity !== record.targetIdentity) throw new RequirementError('预算预检期间计划或工程发生变化，未创建任务')
       record.intent = { ...intent, manifest, preflight }
       record.draft.handoff = this.receipt(record, 'uncertain', undefined, '交接命令已保存，尚未确认实际任务文件')
       loaded = this.persist(owner, record, loaded.digest)
@@ -1401,7 +1401,7 @@ export class ConversationRequirements {
     return this.result(async () => {
       const owner = await this.owner(conversationId), record = this.load(owner, draftId).record, task = this.task(record)
       if (!task) throw new RequirementError('原任务尚无可验证的创建结果，或已移动/归档；请到原工程任务归档核对', 'E_NOT_FOUND')
-      if (trellisTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原目标工程已变化')
+      if (projectTarget(task.root).identity !== record.targetIdentity) throw new RequirementError('原目标工程已变化')
       owner.assertCurrent()
       const opened = await this.ports.openTask(task.root, task.taskDir, owner.assertCurrent)
       owner.assertCurrent()

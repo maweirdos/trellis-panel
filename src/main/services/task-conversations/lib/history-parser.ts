@@ -66,7 +66,7 @@ export class HistoryParser {
       for (const evidence of commandEvidence(this.root, slot, text, source => this.acceptsSource(source))) {
         if (this.found.size >= MAX_EVIDENCE) { this.limited = true; return }
         const item = { source: this.descriptor.conversation.source, sessionId: this.descriptor.conversation.sessionId, ...evidence, occurredAt: timestamp(at) }
-        this.found.set(JSON.stringify([item.taskDir, item.trellisId, item.occurredAt]), item)
+        this.found.set(JSON.stringify([item.taskDir, item.projectTaskId, item.occurredAt]), item)
       }
     }
   }

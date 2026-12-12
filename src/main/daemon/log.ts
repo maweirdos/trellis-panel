@@ -1,14 +1,15 @@
 import { existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readBounded, writeAtomic } from './files'
+import { readBounded, writeAtomic } from '../platform/files'
 
 /** Codes only. Never accepts arbitrary error text, URLs, message bodies or credentials. */
 export class DaemonLog {
   private sequence = 0
   private entries: { sequence: number; at: number; code: string }[] = []
-  constructor(private readonly directory: string) {
-    const file = join(directory, 'daemon.log.json')
+  constructor(private readonly directory: string, legacyDirectory = directory) {
+    const target = join(directory, 'daemon.log.json')
+    const file = existsSync(target) ? target : join(legacyDirectory, 'daemon.log.json')
     if (existsSync(file)) {
       this.entries = z.array(z.object({ sequence: z.number().int().positive().safe(), at: z.number().int().nonnegative().safe(), code: z.string().regex(/^[A-Z_]{1,80}$/) }).strict()).max(500).parse(JSON.parse(readBounded(file, 128 * 1024)))
       this.sequence = this.entries.at(-1)?.sequence ?? 0

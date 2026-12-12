@@ -9,7 +9,7 @@ import type { ChatAttachment } from '../../../../shared/conversation/chatAttachm
 import type { ConversationRuntimeQuestion } from '../../../../shared/conversation/command-runtime'
 import type { ConversationDelegationCall, ConversationDelegationReply, ConversationNativeSubagentEvent } from '../../../../shared/conversation/thread-relations'
 import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationDriverDescriptor, ConversationDriverModel } from '../../../../shared/conversation/driverCatalog'
 import type { ProviderAdapterV2, ProviderAdapterV2Event } from './core/ProviderAdapter'
 import { RASTER_ATTACHMENTS, type ConversationPromptAttachmentSupport } from './core/attachment-input'

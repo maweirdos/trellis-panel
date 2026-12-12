@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { externalDataDirectory as resolveExternal, teamDataDirectory } from '../packages/team-service/src/data-directory.mts'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { provisionLocalContentKey } from './team-local-content-key.mjs'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 export const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageDirectories = ['team-service', 'team-web'].map((name) => join(repositoryRoot, 'packages', name))
@@ -52,28 +53,11 @@ export async function buildTeamPackages({ reuse = false } = {}) {
   }
 }
 
-// Resolve existing junctions/symlinks even when the final directory has not been created.
-function canonicalPath(input) {
-  let current = resolve(input)
-  const suffix = []
-  while (!existsSync(current)) {
-    const parent = dirname(current)
-    if (parent === current) throw Error('The data directory has no existing filesystem root.')
-    suffix.unshift(basename(current)); current = parent
-  }
-  return join(realpathSync(current), ...suffix)
-}
-
 export function externalDataDirectory(input) {
-  const target = canonicalPath(input)
-  const root = canonicalPath(repositoryRoot)
-  const fromRoot = relative(root, target)
+  const target = resolveExternal(input)
+  const fromRoot = relative(repositoryRoot, target)
   if (!fromRoot || !isAbsolute(fromRoot) && fromRoot !== '..' && !fromRoot.startsWith('..' + sep)) {
     throw Error('TEAM_DATA_DIR must be outside the repository/worktree. Use the default user data directory or another absolute directory.')
-  }
-  for (let parent = target;; parent = dirname(parent)) {
-    if (existsSync(join(parent, '.git'))) throw Error('TEAM_DATA_DIR resolves inside a Git repository/worktree. Choose an external data directory.')
-    if (dirname(parent) === parent) break
   }
   return target
 }
@@ -92,10 +76,7 @@ export function localTeamEnvironment(env = process.env, platform = process.platf
   const origin = env.TEAM_PUBLIC_ORIGIN ?? `http://${bindHost}:${port}`
   const parsed = new URL(origin)
   if (mode === 'local' && !['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname)) throw Error('A non-loopback TEAM_PUBLIC_ORIGIN requires TEAM_DEPLOYMENT_MODE=intranet.')
-  const home = homedir()
-  const base = platform === 'win32' ? env.LOCALAPPDATA ?? join(home, 'AppData', 'Local') : platform === 'darwin' ? join(home, 'Library', 'Application Support') : env.XDG_DATA_HOME ?? join(home, '.local', 'share')
-  if (env.TEAM_DATA_DIR !== undefined && !isAbsolute(env.TEAM_DATA_DIR)) throw Error('TEAM_DATA_DIR must be absolute so different working directories use the same database.')
-  const dataDir = externalDataDirectory(env.TEAM_DATA_DIR ?? join(base, 'Crux', 'team-service'))
+  const dataDir = externalDataDirectory(teamDataDirectory(env, platform))
   return { ...env, TEAM_HOST: host, TEAM_PORT: String(port), TEAM_PUBLIC_ORIGIN: origin, TEAM_DEPLOYMENT_MODE: mode, TEAM_DATA_DIR: dataDir, TEAM_WEB_DIR: resolve(env.TEAM_WEB_DIR ?? join(repositoryRoot, 'packages/team-web/dist')) }
 }
 
@@ -115,6 +96,7 @@ async function main() {
   }
   if (args.some((arg) => !['--no-build', '--build-only'].includes(arg)) || args.includes('--no-build') && args.includes('--build-only')) throw Error('Use --no-build or --build-only. See --help.')
   requireNode()
+  useBuild(repositoryRoot)
   if (args.includes('--build-only')) { await buildTeamPackages(); return }
   const env = localTeamEnvironment()
   await assertAvailablePort(env.TEAM_HOST, Number(env.TEAM_PORT))
@@ -128,8 +110,8 @@ async function main() {
   console.log(`[team] Data: ${env.TEAM_DATA_DIR}`)
   console.log(`[team] Web: ${env.TEAM_WEB_DIR}`)
   console.log(config.allowSelfRegistration
-    ? '[team] 在 Crux 桌面端点左下角头像 → 登录 / 注册。也可以使用网页版。'
-    : '[team] 此服务未开放注册。已有账号可在 Crux 桌面端或网页版登录。')
+    ? '[team] 在 crux 桌面端点左下角头像 → 登录 / 注册。也可以使用网页版。'
+    : '[team] 此服务未开放注册。已有账号可在 crux 桌面端或网页版登录。')
   console.log('[team] Press Ctrl+C to stop.')
   // The actual Node CLI owns its SQLite lock and SIGINT/SIGTERM shutdown in this process.
   // Importing avoids an orphaned child service when a Windows terminal is interrupted.

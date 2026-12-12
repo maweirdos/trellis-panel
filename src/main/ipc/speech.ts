@@ -41,7 +41,7 @@ type Recording = {
   transcribing: boolean
 }
 
-const denied = () => ipcFail(IpcErrorCode.Denied, '语音操作仅限当前 Crux 主窗口。')
+const denied = () => ipcFail(IpcErrorCode.Denied, '语音操作仅限当前 crux 主窗口。')
 const unavailable = () => ipcFail(IpcErrorCode.Unavailable, '本机语音运行资源不可用。')
 const busy = (msg = '有一项语音操作正在进行。') => ipcFail(IpcErrorCode.Busy, msg)
 const missingModel = () => ipcFail(IpcErrorCode.NotFound, '尚未安装当前所选语音模型。')

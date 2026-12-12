@@ -10,7 +10,7 @@ import { handle } from './registry'
 import { legacyIntegrationCall } from '../services/daemon-client/integration-legacy'
 import { broadcastToWindows } from '../services/bridge'
 import { getMainWindow, getProjectRoot, getProjectGeneration } from '../state'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import { authorizationRequestSchema, classifyJiraOAuthRedirectUri } from '../../shared/integrations'
 import type { JiraOAuthRelay } from '../../shared/jira-auth'
 import { withDesktopTeamService } from '../services/team-desktop'
@@ -36,7 +36,7 @@ export function registerIntegrationsIpc(): void {
   }
   function cancelDestroyed(ownerId: string, operation: 'cancelRead' | 'cancelAuthorization', requestId: string): void {
     const unavailable = (): void => {
-      process.emitWarning('Integration cancellation could not reach the native owner; inspect the original request before retrying.', { code: 'TRELLIS_INTEGRATION_CANCEL_UNAVAILABLE' })
+      process.emitWarning('Integration cancellation could not reach the native owner; inspect the original request before retrying.', { code: 'CRUX_INTEGRATION_CANCEL_UNAVAILABLE' })
     }
     void legacyIntegrationCall('', operation, { requestId }, ownerId).then(result => { if (!result.ok) unavailable() }, unavailable)
   }

@@ -36,7 +36,7 @@ export const PHASE_LABEL: Record<TaskPhase, string> = {
   unknown: '未知阶段'
 }
 
-/** Jira statusCategory.key → trellis status. Locale-independent. */
+/** Jira statusCategory.key → project status. Locale-independent. */
 export const JIRA_CATEGORY_STATUS: Record<string, string> = {
   new: 'planning',
   indeterminate: 'in_progress',

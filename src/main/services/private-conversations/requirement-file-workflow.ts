@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { z } from 'zod'
 import { checkedDirectory, hash, pathKey } from './files'
 import { PrivateConversations } from './service'

@@ -42,7 +42,7 @@ async function execute(message: WorkflowControlOperation): Promise<unknown> {
     case 'sync-page': return store.syncPage(message.scope, message.limit)
     case 'sync-confirm': return store.confirmSync(message.scope, message.deliveryIds)
     case 'alias-read': return store.getAlias(message.taskRef)
-    case 'alias-upsert': return store.upsertAlias(message.taskRef, message.trellisTaskId, message.dir)
+    case 'alias-upsert': return store.upsertAlias(message.taskRef, message.projectTaskId, message.dir)
     case 'health': return store.health()
     case 'close': store.close(); core = undefined; return null
   }

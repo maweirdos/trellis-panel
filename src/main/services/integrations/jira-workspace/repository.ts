@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { canonicalWorkflowJson } from '../../../../shared/workflow'
 import { JIRA_LIMITS } from '../../../../shared/jira-integration'
-import { readBounded, writeAtomic } from '../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../platform/files'
 import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
 import { previewMaterialSchema, repositoryStateSchema, JiraWorkspaceError, type JiraRepositoryState, type JiraPreviewMaterial } from './types'
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { ConversationAttachmentDraftTarget, ConversationAttachmentReferences } from '../../../../shared/conversation/attachments'
 import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationAttachmentStore, ConversationAttachmentDraftScope } from '.'
 
 export function conversationAttachmentDraftScope(authority: ConversationAuthority, target: ConversationAttachmentDraftTarget): ConversationAttachmentDraftScope {

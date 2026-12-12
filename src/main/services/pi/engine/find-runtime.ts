@@ -8,7 +8,7 @@ import release from './find-runtime-release.json'
 export function configurePiFindRuntime(engineUrl: string): void {
   if (process.platform !== 'win32') return
   if (process.arch !== release.arch) throw new Error('The bundled Pi find runtime requires Windows x64')
-  const directory = join(dirname(fileURLToPath(engineUrl)), 'node_modules', 'trellis-pi-tools')
+  const directory = join(dirname(fileURLToPath(engineUrl)), 'node_modules', 'crux-pi-tools')
   try {
     const physical = realpathSync(directory)
     if (physical !== directory) throw new Error('Redirected Pi tools directory')

@@ -70,9 +70,11 @@ CSRF token. Browser POSTs require exact `Origin` and `X-CSRF-Token`. POST
 `/auth/logout` deletes the current session. A new completed login rotates and
 invalidates the browser's previous local session. No demo-principal endpoint.
 
-Browser clients may send `X-Trellis-Session-Proof` with the current session's
+Older session and capability header names remain accepted. If both session proofs arrive, they must match. A mismatch returns HTTP 409.
+
+Browser clients may send `X-Crux-Session-Proof` with the current session's
 CSRF value on authenticated requests. The service compares it to the authenticated
-browser session and returns `X-Trellis-Session-Verified: 1` only on a match; a
+browser session and returns `X-Crux-Session-Verified: 1` only on a match; a
 mismatch returns `SESSION_CHANGED` (409) before the handler. Older clients may
 omit the header. The current Web client requires the verification header for
 scoped requests, so deploy the matching service before updating the Web client.
@@ -87,7 +89,7 @@ underscores/hyphens. Passwords accept any combination of characters and must be
 1–256 UTF-16 code units long for both registration and login. Registration
 creates an ordinary person and session, never a platform administrator. Replies
 are `{session:TeamSession,returnTo}`; person.provider identifies local/oidc/gitlab.
-Clients that send `X-Trellis-Auth-Options-Capability: initial-task-types` receive
+Clients that send `X-Crux-Auth-Options-Capability: initial-task-types` receive
 `supportsInitialTaskTypes: true` when the service supports atomic `createSpace`
 initial task type selection. An absent flag means unsupported. Requests without
 the header retain the legacy response shape for strict older clients.
@@ -123,7 +125,7 @@ an excluded item. HTTP/RPC request envelope is2MiB; JSON reply bound is3MiB.
 - GET/POST `/api/teams`; create body `{commandId,name}`.
 - POST `/api/organizations`: browser session/CSRF only; body `{commandId,name}`.
   One command atomically creates an existing-contract team with owner membership,
-  an internal project with admin membership, and a creator-readable public Crux
+  an internal project with admin membership, and a creator-readable public crux
   space named `默认空间` with key `MAIN`. The stable reply is
   `{teamId,projectId,spaceId,name}`; an identical retry returns `duplicate` with
   the same result, while a changed body for the same command ID conflicts. Legacy
@@ -346,7 +348,7 @@ Each bot request checks the original device, current project and space
 membership of both accounts, and the original binding ID when supplied.
 The snapshot returns the member's identity and the selected space's task
 metadata, or the selected same-space Agent's instructions. Task writes run as
-the bound member through Crux. Commands use the original UUID and workspace
+the bound member through crux. Commands use the original UUID and workspace
 and authorization revisions. A receipt is readable through the original
 binding while the member retains access to that space.
 
@@ -458,7 +460,7 @@ active owner/epoch/generation and required-version availability. Withdrawal can
 block use while history remains readable; current ACL loss grants neither lane.
 The original execution input and task's current adopted bundle are distinct.
 
-The native source port reads these versions without local Trellis paths.
+The native source port reads these versions without local project paths.
 Pi/ACP composers retain per-node source order/reasons and exact digest/byte
 receipts. They enforce the actual 8192-byte implicit resource envelope, including
 JSON escaping. Full/partial/index-only/omitted/unavailable remain distinct;
@@ -515,7 +517,7 @@ available-not-applied from applied. No workspace upload, checkout, push or merge
 is performed. Exact native contracts/bounds are in
 `.trellis/spec/backend/team-execution-artifacts.md`.
 
-## Read-only Trellis source import
+## Read-only project source import
 
 Contract version 1 uses validators/types from `shared/team-import.ts`, exported
 by this package. Native discovery/capture reads the selected root locally;

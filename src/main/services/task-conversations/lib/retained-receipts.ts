@@ -106,8 +106,8 @@ export function readRetainedReceiptEvidence(root: string): NativeTaskEvidence[] 
         if (!taskDir) continue
         injections.add(event.injectionId)
         const hint: NativeTaskEvidence = { source: 'codex', sessionId: event.session.parentId,
-          taskDir, trellisId: event.scope.trellisTaskId, occurredAt: event.occurredAtMs }
-        evidence.set(JSON.stringify([hint.sessionId, hint.taskDir, hint.trellisId]), hint)
+          taskDir, projectTaskId: event.scope.trellisTaskId, occurredAt: event.occurredAtMs }
+        evidence.set(JSON.stringify([hint.sessionId, hint.taskDir, hint.projectTaskId]), hint)
       } catch { /* A malformed payload never disables the other retained/native sources. */ }
     }
     return [...evidence.values()]

@@ -11,4 +11,4 @@ export function requireDesignClient(): DesignWorkspaceApi {
   return client
 }
 
-export function notifyDesignChanged(origin = 'workspace'): void { window.dispatchEvent(new CustomEvent('trellis-design-changed', { detail: { origin } })) }
+export function notifyDesignChanged(origin = 'workspace'): void { window.dispatchEvent(new CustomEvent('crux-design-changed', { detail: { origin } })) }

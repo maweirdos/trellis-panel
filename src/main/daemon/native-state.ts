@@ -11,10 +11,10 @@ import { assertLegacyAcpAgentsUnchanged, defaultSettings, mergeSettings } from '
 import { installSettingsPersistence } from '../services/store-port'
 import { installIntegrationStatePort } from '../services/integrations/state-port'
 import { integrationStateSchema, type IntegrationState } from '../services/integrations/stored-schema'
-import { readBounded, writeAtomic } from './files'
+import { readBounded, writeAtomic } from '../platform/files'
 import { ProtectedSettingsOwner, readProtectedSettingsProjection } from './settings-owner'
 import type { DaemonContext } from './context'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { decodeProtectedCiphertext } from './protection'
 
 const UI_KEYS = ['recentProjects', 'theme', 'desktop'] as const

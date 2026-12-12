@@ -10,7 +10,7 @@ import type { ProviderDaemonMethod, ProviderSchemaParser, ProviderSchemaParsers 
 import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
 import type { GitlabWorkspaceActions } from '../integrations/gitlab-workspace'
 import type { DingTalkActions } from '../integrations/dingtalk-workspace'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { isProviderReadMethod } from '../../../shared/provider-cancellation'
 import { nativeDomainCall, nativeProviderReadCall } from './runtime'
 import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
@@ -147,7 +147,7 @@ export function createJiraWorkspaceClient(selection: ProviderWorkspaceSelection,
       // Cleanup keeps the admitted owner even if the GUI has since switched roots.
       if (!root) return
       void nativeDomainCall(root, JIRA_DAEMON.cancelRead, { expectedRoot: root, workspaceId: retained.workspaceId, requestId: retained.nativeId }).catch(() => {
-        process.emitWarning('The original Jira transient read cancellation was not confirmed.', { code: 'TRELLIS_JIRA_CANCEL' })
+        process.emitWarning('The original Jira transient read cancellation was not confirmed.', { code: 'CRUX_JIRA_CANCEL' })
       })
     }
     clientSignal.addEventListener('abort', cancel, { once: true })

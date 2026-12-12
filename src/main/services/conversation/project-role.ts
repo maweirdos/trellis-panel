@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { conversationRoleRevisionText, type ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { readProfiles } from '../acp/metadata'
 
 export function readProjectRoleInstructions(root: string, selection: ConversationProjectRoleSelection): string {

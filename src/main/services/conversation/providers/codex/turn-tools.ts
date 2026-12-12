@@ -10,7 +10,7 @@ import type {
 import type { ConversationDelegationCall } from '../../../../../shared/conversation/thread-relations'
 import type { ConversationRuntimeQuestion } from '../../../../../shared/conversation/command-runtime'
 import type { ConversationDriverEventListener, ConversationRespondToRuntimeRequestInput, ConversationStartTurnContext } from '../registry'
-import { DaemonError } from '../../../../daemon/errors'
+import { DaemonError } from '../../../../platform/errors'
 import { callArtifactMcpTool, type OpenArtifactMcpToolName } from '../../../open-artifact/mcp-client'
 
 const taskId = { type: 'string', minLength: 1, maxLength: 200 } as const

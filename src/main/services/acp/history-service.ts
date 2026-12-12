@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import type { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
 import { createBoundedWorker } from '../worker-limits'

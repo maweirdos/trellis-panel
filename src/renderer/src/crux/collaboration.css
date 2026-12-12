@@ -503,7 +503,7 @@
   background: var(--my-bg-layer-3);
   color: var(--my-txt-primary);
 }
-/* Crux 原创收件箱：全出血外壳 + 居中聚焦列 + 决策重力分组 + 原地叠层单顶栏 */
+/* crux 原创收件箱：全出血外壳 + 居中聚焦列 + 决策重力分组 + 原地叠层单顶栏 */
 .collab-inbox-shell {
   container: collab-inbox-shell / inline-size;
   display: flex;
@@ -941,7 +941,7 @@
   background: var(--my-scrollbar-thumb-hover);
 }
 
-/* Crux 表单统一排印与缩进标准（主次分明：标题 15px > 正文 13px > 标签 12px 次色 > 说明 11px 弱色） */
+/* crux 表单统一排印与缩进标准（主次分明：标题 15px > 正文 13px > 标签 12px 次色 > 说明 11px 弱色） */
 .collab-form {
   display: flex;
   flex-direction: column;
@@ -1398,7 +1398,7 @@ button.collab-agent-meta-item:active {
   }
 }
 
-/* HiFox × Cindy 无框点击行与悬停原位换槽（零高度/宽度抖动） */
+/* 无框点击行与悬停原位换槽（零高度/宽度抖动） */
 .collab-history-row {
   position: relative;
   padding: var(--my-space-10) var(--my-space-8);

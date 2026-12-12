@@ -412,7 +412,7 @@ export function buildArchiveDoc(input: ArchiveDocInput): { title: string; conten
   const head = [
     `# ${input.title}`,
     '',
-    `> 项目：${input.projectName} · Trellis 任务 \`${input.dirName}\` · 完成于 ${doneAt}`
+    `> 项目：${input.projectName} · 项目任务 \`${input.dirName}\` · 完成于 ${doneAt}`
   ]
   if (input.jiraKey) head.push('', `> 关联 Jira：${input.jiraKey}${input.jiraUrl ? `（${input.jiraUrl}）` : ''}`)
 

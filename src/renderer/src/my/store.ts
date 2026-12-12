@@ -5,7 +5,7 @@ import { nextQuickToggleTheme, normalizeResolvedThemeMode } from '@shared/theme'
 import { api } from '../api'
 import { rememberVisit } from './personal-history'
 import { useApp, type Page } from '../store'
-import { deriveDataset, issueToTaskPatch, todayIso, TRELLIS_PROJECT_ID } from './adapter'
+import { deriveDataset, issueToTaskPatch, todayIso, LOCAL_PROJECT_ID } from './adapter'
 import { getPageNavigation, projectRootKey, type WorkItemsView, type TeamView, type ToolView, type AgentView, type NavigationDomain, type KnowledgeView, type SettingsView } from './navigation'
 import { loadProjectPreferences, saveProjectPreferences, type SavedView } from './project-preferences'
 import { DEFAULT_SIDEBAR_WIDTH, normalizeCodeFontFamily, normalizeCodeFontSize, normalizeSidebarWidth, normalizeUiFontFamily, normalizeUiFontSize, syncNativeUiFontSize, UI_DENSITY_OPTIONS, UI_PREFERENCES_KEY, type CodeFontFamily, type CodeFontSize, type UiFontFamily, type UiFontSize } from './appearance'
@@ -146,7 +146,7 @@ function currentDataset(): ReturnType<typeof deriveDataset> {
 }
 
 type UseMyStore = UseBoundStore<StoreApi<MyStore>>
-const HMR_MY_STORE_KEY = '__trellis_useMy_hmr_store__'
+const HMR_MY_STORE_KEY = '__crux_useMy_hmr_store__'
 
 const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   taskConversationTarget: null,
@@ -384,7 +384,7 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
           useApp.getState().pushToast({
             kind: 'warn',
             title: '部分字段未保存',
-            body: `${issue.name}：${result.ignored.join('、')} 由 Trellis 工作流管理，面板不直接修改`
+            body: `${issue.name}：${result.ignored.join('、')} 由 项目工作流管理，面板不直接修改`
           })
         }
         await useApp.getState().refresh()
@@ -453,4 +453,4 @@ export function filterIssues(issues: Issue[], filters: IssueFilters): Issue[] {
   })
 }
 
-export { todayIso, TRELLIS_PROJECT_ID }
+export { todayIso, LOCAL_PROJECT_ID }

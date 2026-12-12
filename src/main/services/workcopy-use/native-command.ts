@@ -8,8 +8,8 @@ import {
   workcopyIdentitySchema, workcopyLeaseSchema, workcopyObservationSchema, workcopyOwnerSchema,
   type WorkcopyLease, type WorkcopyObservation, type WorkcopyRelease,
 } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../daemon/errors'
-import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../daemon/files'
+import { DaemonError } from '../../platform/errors'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
 import { powershellPath, processIdentity, sameOwner } from '../../daemon/native'
 import { resolveWorkcopy } from './identity'
 import { workcopyJobLauncher } from './job-launcher'
@@ -275,7 +275,7 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
   const errorCap = z.number().int().min(1).max(4 * 1024 * 1024).parse(input.maxErrorBytes ?? 64 * 1024)
   const timeoutMs = z.number().int().min(1).max(10 * 60_000).parse(input.timeoutMs ?? 30_000)
   if (input.lease && !['writer', 'tree-change', 'git-mutation'].includes(input.lease.kind)) throw new DaemonError('E_DENIED', '原生命令需要写入登记。')
-  const owner = { kind: 'git' as const, id: input.operationId, generation: randomUUID(), label: admission ? '委派工作树准备' : 'Trellis 任务命令' }
+  const owner = { kind: 'git' as const, id: input.operationId, generation: randomUUID(), label: admission ? '委派工作树准备' : '项目任务命令' }
   const commandRoot = dirname(directory)
   const admissionPath = join(directory, 'admission.json')
   let commandIdentity: string | undefined, admissionText: string | undefined
@@ -316,7 +316,7 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
     const launchPath = join(directory, 'launch.json')
     const spec = JSON.stringify({
       executable: input.executable, args: input.args, root: realpathSync.native(root),
-      jobName: `Local\\TrellisWorkcopy-${randomUUID()}`, resultPath: join(directory, 'result.json'),
+      jobName: `Local\\CruxWorkcopy-${randomUUID()}`, resultPath: join(directory, 'result.json'),
       timeoutMs, hostPid: host.pid, hostStart: host.startedAt
     })
     if (admissionText !== undefined) {
@@ -394,7 +394,7 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
     })
     assertCommandFiles()
     saveReceipt(file, { ...record, state: result.cleanupConfirmed ? 'completed' : 'unknown', result })
-    if (record.ownsLease) await release(result.cleanupConfirmed ? 'cleanup-confirmed' : 'unknown', '原 Trellis 命令子进程清理待核对。')
+    if (record.ownsLease) await release(result.cleanupConfirmed ? 'cleanup-confirmed' : 'unknown', '原 crux 命令子进程清理待核对。')
     return result
   } catch (error) {
     if (record.ownsLease) {

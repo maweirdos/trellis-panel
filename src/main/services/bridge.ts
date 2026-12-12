@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, BrowserWindow } from 'electron'
 import { errorText } from '../../shared/errors'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, watch, type FSWatcher } from 'fs'
@@ -9,12 +10,12 @@ import { broadcastHostEvent, installHostEventSink, installWindowBroadcaster } fr
 export { installHostEventSink }
 
 /**
- * AI-tool bridge: lets codex / zcode / trellis hooks talk to the panel.
+ * AI-tool bridge: lets editor hooks talk to the panel.
  *
  * Three channels:
  *  1. Deep link  crux://open-task?dir=... | notify?text=... | task-event?path=...
  *  2. crux-cli.cmd shim on PATH (writes deep links / spawns them)
- *  3. Trellis config.yaml hooks calling `crux-cli task-event`
+ *  3. crux config.yaml hooks calling `crux-cli task-event`
  * A bridge inbox folder also accepts JSON events for tools that prefer files.
  */
 
@@ -30,7 +31,7 @@ const INBOX_SETTLE_MS = 250
 const MAX_PENDING_INBOX_FILES = 256
 
 export function bridgeDir(): string {
-  return join(app.getPath('userData'), 'bridge')
+  return join(profileRoot(app), 'bridge')
 }
 
 export function inboxDir(): string {
@@ -187,13 +188,13 @@ export function installCruxCli(token: string): { ok: boolean; error?: string; pa
     const urls = {
       notify: `crux://notify?text=%MSG%&t=${token}`,
       open: `crux://open-task?dir=%DIR%&t=${token}`,
-      openEmpty: `crux://open-task&t=${token}`,
+      openEmpty: `crux://open-task?t=${token}`,
       taskEvent: `crux://task-event?path=%P%&t=${token}`
     }
     // NOTE: no parenthesized blocks — %VAR% set inside a block would expand
     // at parse time (classic batch pitfall). goto-flow keeps expansion correct.
     const cmd = `@echo off
-rem Crux bridge CLI (trellis hooks -> Crux)
+rem crux bridge CLI (project hooks -> crux)
 rem NOTE: keep this file ASCII-only; cmd.exe parses it in the OEM codepage.
 :try_app
 if /i not "%~1"=="app" goto :try_notify

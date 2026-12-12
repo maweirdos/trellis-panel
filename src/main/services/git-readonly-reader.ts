@@ -2,11 +2,11 @@
 import { spawn } from 'child_process'
 import { StringDecoder } from 'string_decoder'
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { temporaryRoot } from '../platform/temporary.mts'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { IpcErrorCode } from '../../shared/ipc-errors'
 import type { ProjectWorkbenchFileStat } from '../../shared/conversation/project-workbench'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 
 export const GIT_METADATA_CAP = 2 * 1024 * 1024
 export const GIT_DIFF_CAP = 128 * 1024
@@ -118,7 +118,7 @@ export async function readGitWorkingTreeContent(root: string, entries: string, h
   const records = entries.split('\0').filter(Boolean)
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || records.length > 2048 || Buffer.byteLength(entries) > GIT_METADATA_CAP
     || records.some(entry => !/^(?:100644|100755) (?:[a-f0-9]{40}|[a-f0-9]{64}) 0\t[^\0]+$/.test(entry))) throw new GitReadError(IpcErrorCode.InvalidArg, 'Git 内容核验需要有界的普通文件 stage-0 索引')
-  const tempRoot = await realpath(tmpdir()), directory = await mkdtemp(join(tempRoot, 'trellis-git-content-'))
+  const tempRoot = temporaryRoot(), directory = await mkdtemp(join(tempRoot, 'git-content-'))
   const initial = await lstat(directory), scratch = { directory, index: join(directory, 'index') }
   const run = async (args: string[], options: ReadOptions = {}): Promise<ReadResult> => {
     const result = await readGitWithIndex(root, args, options, scratch)

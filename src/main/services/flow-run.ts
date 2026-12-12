@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'fs'
 import { join } from 'path'
@@ -33,7 +34,7 @@ interface ActiveRun {
 const activeRuns = new Map<string, ActiveRun>()
 
 function runsDir(): string {
-  const dir = join(app.getPath('userData'), 'flow-runs')
+  const dir = join(profileRoot(app), 'flow-runs')
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
   return dir
 }

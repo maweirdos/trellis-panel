@@ -42,7 +42,7 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
 );
 
 /**
- * Crux note: `session/prompt` insertion and
+ * crux note: `session/prompt` insertion and
  * turn completion are distinct facts. `onInsertion` runs once the agent has
  * acknowledged the prompt write; the returned Effect still settles only when
  * the session reaches idle or the prompt fails.

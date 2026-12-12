@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { daemonManager } from '../services/daemon-client/manager'
-import { DaemonError, daemonFailure } from './errors'
+import { DaemonError, daemonFailure } from '../platform/errors'
 import { daemonPreferencesSchema } from '../../shared/daemon/core'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'

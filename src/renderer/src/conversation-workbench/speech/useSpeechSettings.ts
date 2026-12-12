@@ -22,7 +22,7 @@ export function isSpeechSettingsHydrated(): boolean {
 export async function updateSpeechSettingsRemote(
   patch: Partial<SpeechSettings>,
 ): Promise<SpeechSettings | null> {
-  const bridge = window.trellis?.speech
+  const bridge = window.crux?.speech
   if (!bridge) return null
   const result = await bridge.updateSettings(patch)
   if (result.ok) {
@@ -46,7 +46,7 @@ export function useSpeechSettings(): {
       setReady(true)
     }
     listeners.add(onUpdate)
-    const bridge = window.trellis?.speech
+    const bridge = window.crux?.speech
     let unsubscribe: (() => void) | undefined
     if (bridge) {
       unsubscribe = bridge.onSettingsChanged((next) => publish(next))

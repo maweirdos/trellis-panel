@@ -11,6 +11,11 @@ examples/demo-project
 /docs/proposals
 .tmp-*
 /tmp/
+/team-data/
+/backups/
+/.env
+/.env.*
+!/.env.example
 /scripts/smoke/
 /.omo/
 

@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync, realpathSync, opendirSync, openSync, readSync, closeSync } from 'fs'
 import { join, basename, extname, relative, sep, resolve, dirname, isAbsolute } from 'path'
 import type { KbDoc, KbHit, KbLibrary, KbQaEntry, KbSearchResult, KbBrowseInput, KbBrowseSuccess, KbSearchScope } from '../../shared/types'
@@ -674,7 +675,7 @@ const MAX_QA_HISTORY = 100
 let qaHistoryFile: string | null = null
 
 function qaFilePath(app: { getPath: (name: 'userData') => string }): string {
-  if (!qaHistoryFile) qaHistoryFile = join(app.getPath('userData'), 'kb-qa-history.json')
+  if (!qaHistoryFile) qaHistoryFile = join(profileRoot(app), 'kb-qa-history.json')
   return qaHistoryFile
 }
 

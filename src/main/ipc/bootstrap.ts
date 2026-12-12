@@ -5,7 +5,7 @@ import { ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import { saveDesktopAppearance, type GuiBootstrap } from '../services/bootstrap'
 import type { createOnboarding } from '../onboarding'
-import { DaemonError, daemonFailure } from '../daemon/errors'
+import { DaemonError, daemonFailure } from '../platform/errors'
 import { handle } from './registry'
 
 /** Available before native preparation. Every route is bound to the ordinary

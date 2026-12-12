@@ -18,7 +18,7 @@ export type ActionMenuEntry =
   | { readonly kind: 'header'; readonly id: string; readonly label: string }
 
 /**
- * Crux 公共规范动作菜单组件：
+ * crux 公共规范动作菜单组件：
  * 直接复用设计系统唯一的 DropdownItem / DropdownHeader / DropdownDivider（.my-menu-*），
  * 确保全站所有下拉菜单在行高、字号、内边距、圆角、分割线与悬停反馈上 100% 统一。
  */

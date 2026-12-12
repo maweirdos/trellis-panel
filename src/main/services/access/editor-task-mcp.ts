@@ -122,7 +122,7 @@ export class EditorTaskMcpBridge {
   }
 
   private server(McpServer: EditorTaskMcpSdk['McpServer'], sessionKey: string, credentialKey: string): McpServerInstance {
-    const server = new McpServer({ name: 'trellis-editor-tasks', version: '1.0.0' }, { maxToolInputElements: 128 })
+    const server = new McpServer({ name: 'crux-editor-tasks', version: '1.0.0' }, { maxToolInputElements: 128 })
     const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     const mutation = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     server.registerTool('team_editor_session_bind', { description: '将显式原生 provider/session 绑定到原团队连接、完整任务身份、已捕获 execution/input 与 root/role 节点。只建立本机只读选择，首次 expectedRevision=0，重绑须当前修订；不领取、不捕获、不授权目录。', inputSchema: editorWorkflowSessionBindSchema, annotations: mutation }, async input => this.workflowCall(() => this.workflowSessions.bind(credentialKey, input)))

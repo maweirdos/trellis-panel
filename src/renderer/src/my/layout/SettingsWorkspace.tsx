@@ -62,7 +62,7 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
                       className="settings-page-action"
                       variant="outline"
                       disabled={!hasIpc || !api.onboarding}
-                      onClick={() => window.dispatchEvent(new Event('trellis-open-onboarding'))}
+                      onClick={() => window.dispatchEvent(new Event('crux-open-onboarding'))}
                     >
                       打开设置向导
                     </Button>

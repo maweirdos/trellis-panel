@@ -44,8 +44,8 @@ function transformVerifiedSource(source, prepare = false, { cache = true } = {})
 // without replacing their command, environment, port, or an explicit shell.
 function transformWindowsHookShellSource(source) {
   if (!hasUniqueAnchor(source, HOOK_COMMAND)) return undefined
-  const resolver = String.raw`function __trellisWindowsHookShell(t,n){if(process.platform==="win32"&&n.shell===void 0&&(t===Tl.SessionStart&&/^bash\s+(["'])\$HOME\/\.zcode\/hooks\/codegraph-(sync|context)\.sh\1$(?![\s\S])/.test(n.command)||t===Tl.UserPromptSubmit&&/^bash\s+(["'])\$HOME\/\.zcode\/hooks\/codegraph-nudge\.sh\1$(?![\s\S])/.test(n.command)))try{let e=hoe({env:process.env,platform:process.platform}).provider;if(e?.dialect==="git-bash"&&typeof e.file==="string"&&e.file.length>0)return e.file}catch{}return n.shell}`
-  return source.replace(HOOK_COMMAND, resolver + HOOK_COMMAND.replace('shell:n.shell}', 'shell:__trellisWindowsHookShell(t,n)}'))
+  const resolver = String.raw`function __cruxWindowsHookShell(t,n){if(process.platform==="win32"&&n.shell===void 0&&(t===Tl.SessionStart&&/^bash\s+(["'])\$HOME\/\.zcode\/hooks\/codegraph-(sync|context)\.sh\1$(?![\s\S])/.test(n.command)||t===Tl.UserPromptSubmit&&/^bash\s+(["'])\$HOME\/\.zcode\/hooks\/codegraph-nudge\.sh\1$(?![\s\S])/.test(n.command)))try{let e=hoe({env:process.env,platform:process.platform}).provider;if(e?.dialect==="git-bash"&&typeof e.file==="string"&&e.file.length>0)return e.file}catch{}return n.shell}`
+  return source.replace(HOOK_COMMAND, resolver + HOOK_COMMAND.replace('shell:n.shell}', 'shell:__cruxWindowsHookShell(t,n)}'))
 }
 
 // Called only after the closed artifact check in production. Kept separate so
@@ -63,11 +63,11 @@ function transformAnchoredSource(source, prepare = false) {
   if (![MOC, DFN, ENTRY].every(anchor => hasUniqueAnchor(source, anchor))) return undefined
   // Inventory calls native traversal, filtering, mode normalization and sorting.
   // Coc and its per-copy SHA, locking and atomic replacement are untouched.
-  const wrapper = 'var __trellisCache=module.__trellisManagedCache;function Moc(e,t){return __trellisCache.catalogue(e,t,()=>__trellisNativeMoc(e,t),()=>{let o=new Set([...Ioc,...t.runtimeTopLevelPaths??[]]),n=[];for(let i of aoi(e,o)){let a=uoi(i.slice(e.length+1));if(Woc(a,o))n.push({mode:yFn(a,(0,D0.statSync)(i).mode),path:a,sourcePath:i})}return n.sort((i,a)=>i.path.localeCompare(a.path))})}'
-  let transformed = source.replace(MOC, wrapper + MOC.replace('function Moc(', 'function __trellisNativeMoc('))
-    .replace(DFN, 'function dFn(e,t,n){return __trellisCache.readAsset(e,t,n)??__trellisNativeDFn(e,t,n)}' + DFN.replace('function dFn(', 'function __trellisNativeDFn('))
+  const wrapper = 'var __cruxCache=module.__cruxManagedCache;function Moc(e,t){return __cruxCache.catalogue(e,t,()=>__cruxNativeMoc(e,t),()=>{let o=new Set([...Ioc,...t.runtimeTopLevelPaths??[]]),n=[];for(let i of aoi(e,o)){let a=uoi(i.slice(e.length+1));if(Woc(a,o))n.push({mode:yFn(a,(0,D0.statSync)(i).mode),path:a,sourcePath:i})}return n.sort((i,a)=>i.path.localeCompare(a.path))})}'
+  let transformed = source.replace(MOC, wrapper + MOC.replace('function Moc(', 'function __cruxNativeMoc('))
+    .replace(DFN, 'function dFn(e,t,n){return __cruxCache.readAsset(e,t,n)??__cruxNativeDFn(e,t,n)}' + DFN.replace('function dFn(', 'function __cruxNativeDFn('))
   if (prepare) {
-    transformed = transformed.replace(ENTRY, 'bQe();hEt();{let s=module.__trellisManagedCache.prepareReport(Roc());process.stdout.write(JSON.stringify(s)+"\\n");process.exitCode=s.status==="prepared"?0:1}async function mSc')
+    transformed = transformed.replace(ENTRY, 'bQe();hEt();{let s=module.__cruxManagedCache.prepareReport(Roc());process.stdout.write(JSON.stringify(s)+"\\n");process.exitCode=s.status==="prepared"?0:1}async function mSc')
   }
   return transformed
 }

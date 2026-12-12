@@ -4,7 +4,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { TeamSession } from '../../../src/shared/team-platform'
 import { teamIdentitySchema, type TeamIdentity } from '../../../src/shared/team-identity'
-import { TEAM_LOCAL_ISSUER, TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES, teamLocalLoginSchema, teamLocalRegisterSchema } from '../../../src/shared/team-auth'
+import { TEAM_LOCAL_ISSUER, TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES, teamLocalLoginSchema, teamLocalRegisterSchema } from '../../../src/shared/team-auth'
+import { legacySessionProofHeader, legacySessionVerifiedHeader, sessionProofHeader, sessionVerifiedHeader } from '../../../src/shared/contracts/team-session'
 import type { TeamServiceConfig } from './config'
 import { TeamServiceError } from './errors'
 import type { TeamStore } from './store-client'
@@ -106,7 +107,8 @@ export class TeamAuthentication {
     app.get('/api/auth/options', async (request, reply) => {
       const csrfToken = randomBytes(32).toString('base64url')
       reply.setCookie(AUTH_COOKIE, csrfToken, { ...this.cookieOptions(), sameSite: 'strict', maxAge: 600 })
-      return { ok: true, value: { localLogin: true, selfRegistration: Boolean(this.config.allowSelfRegistration), oidcLogin: Boolean(this.config.oidc), oidcLabel: this.config.gitlabBaseUrl || this.config.gitlabIntegration ? '使用 GitLab 登录' : '使用身份提供方登录', csrfToken, ...(request.headers[TEAM_AUTH_OPTIONS_CAPABILITY_HEADER] === TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES ? { supportsInitialTaskTypes: true } : {}) } }
+      const capability = request.headers[TEAM_AUTH_OPTIONS_CAPABILITY_HEADER] ?? request.headers[LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER]
+      return { ok: true, value: { localLogin: true, selfRegistration: Boolean(this.config.allowSelfRegistration), oidcLogin: Boolean(this.config.oidc), oidcLabel: this.config.gitlabBaseUrl || this.config.gitlabIntegration ? '使用 GitLab 登录' : '使用身份提供方登录', csrfToken, ...(capability === TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES ? { supportsInitialTaskTypes: true } : {}) } }
     })
     for (const operation of ['login', 'register'] as const) app.post(`/auth/local/${operation}`, { config: { rateLimit: { max: operation === 'login' ? 20 : 10, timeWindow: '1 minute' } } }, async (request, reply) => {
       this.loginOrigin(request)
@@ -191,10 +193,12 @@ export class TeamAuthentication {
       // New Web clients pin each request to their original browser session.
       // Older clients remain compatible, while a changed shared cookie cannot
       // silently return another account's data to a still-open tab.
-      const expectedSession = request.headers['x-trellis-session-proof']
+      const previousProof = request.headers[legacySessionProofHeader]
+      const expectedSession = request.headers[sessionProofHeader] ?? previousProof
       if (expectedSession !== undefined) {
-        if (typeof expectedSession !== 'string' || !principal.csrfToken || !equal(expectedSession, principal.csrfToken)) throw new TeamServiceError('SESSION_CHANGED', 'The browser account changed; reload the original identity', 409)
-        reply.header('X-Trellis-Session-Verified', '1')
+        if (typeof expectedSession !== 'string' || !principal.csrfToken || !equal(expectedSession, principal.csrfToken) || (previousProof !== undefined && previousProof !== expectedSession)) throw new TeamServiceError('SESSION_CHANGED', 'The browser account changed; reload the original identity', 409)
+        reply.header(sessionVerifiedHeader, '1')
+        if (previousProof !== undefined) reply.header(legacySessionVerifiedHeader, '1')
       }
       if (!['GET', 'HEAD'].includes(request.method)) {
         const supplied = request.headers['x-csrf-token']

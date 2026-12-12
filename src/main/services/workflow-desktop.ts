@@ -1,4 +1,5 @@
 /** Desktop composition only; durable decisions and execution belong to the application. */
+import { projectRuntimePath } from '../platform/storage-paths'
 import { createHash } from 'node:crypto'
 import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
 import { realpath, lstat } from 'node:fs/promises'
@@ -33,12 +34,12 @@ const asset = (assetId: string, value: unknown): VersionedAssetRef => {
 }
 import { isWorkflowAdmissionClosed, setWorkflowAdmissionClosed } from './workflow-admission-flag'
 const services = new Map<string, Promise<WorkflowApplicationService>>()
-export const TRELLIS_MANAGED_FLOW = 'trellis-managed-v1'
+export const MANAGED_PROJECT_FLOW = 'trellis-managed-v1'
 
 const stages = [
-  { id: 'prd', label: '需求梳理', phase: 'plan', file: 'prd.md', kind: 'trellis-prd', instruction: '依据已确认的产品需求和当前任务材料，使用项目 Trellis 规范审查并完善本任务 prd.md。区分已确认要求与待澄清问题；不得编造产品确认。' },
+  { id: 'prd', label: '需求梳理', phase: 'plan', file: 'prd.md', kind: 'trellis-prd', instruction: '依据已确认的产品需求和当前任务材料，使用项目规范审查并完善本任务 prd.md。区分已确认要求与待澄清问题；不得编造产品确认。' },
   { id: 'design', label: '技术设计', phase: 'plan', file: 'design.md', kind: 'design', instruction: '依据当前已固定的 PRD 和工程规范，编写本任务 design.md，明确接口、数据流、兼容与验证策略。保留真正未决事项及其影响，不得视超时为同意。' },
-  { id: 'implement', label: '开发实现', phase: 'implement', file: 'implementation.md', kind: 'other', instruction: '仅在本任务已按项目 Trellis 规则获准实施时，依据 PRD、design 和适用规范进行实际代码开发，并写 implementation.md 记录实际修改路径、行为及未完成事项。若没有实施授权，停止开发并明确记录待确认原因；不得用实施报告代替代码。' },
+  { id: 'implement', label: '开发实现', phase: 'implement', file: 'implementation.md', kind: 'other', instruction: '仅在本任务已按项目规则获准实施时，依据 PRD、design 和适用规范进行实际代码开发，并写 implementation.md 记录实际修改路径、行为及未完成事项。若没有实施授权，停止开发并明确记录待确认原因；不得用实施报告代替代码。' },
   { id: 'check', label: '开发自检', phase: 'check', file: 'test-report.md', kind: 'other', instruction: '对本任务实际变更执行适用的检查，修复发现的问题，写 test-report.md 记录实际命令、结果与未运行项。不要伪造测试、产品确认或 QA 通过，不要自动归档或更改 Jira 状态。' }
 ] as const
 
@@ -82,7 +83,7 @@ async function verifiedExecutor(root: string, origin: WorkflowOrigin): Promise<{
 function builtIn(rootTask: string, executor: VerifiedApplicationExecutor, reviewedRequirement = false): { definition: WorkflowDefinition; nodes: Record<string, ApplicationNodePolicy> } {
   const selectedStages = reviewedRequirement ? stages.filter((stage) => stage.id === 'implement' || stage.id === 'check') : stages
   const flow: FlowDef = {
-    version: 1, id: TRELLIS_MANAGED_FLOW, name: 'Trellis 任务开发', description: '需求、设计、开发与自检；产物核验不代替产品或测试验收。', inputs: [],
+    version: 1, id: MANAGED_PROJECT_FLOW, name: '项目任务开发', description: '需求、设计、开发与自检；产物核验不代替产品或测试验收。', inputs: [],
     phases: selectedStages.map((stage) => ({ id: stage.id, name: stage.label, steps: [{ id: stage.id, name: stage.label, kind: 'agent', instruction: reviewedRequirement && (stage.id === 'implement' || stage.id === 'check') ? requirementStageInstruction(rootTask, stage.id) : `${stage.instruction}\n\n任务目录：.trellis/tasks/${rootTask}\n产物写入该任务目录的 ${stage.file}。遵循项目原有任务权限与工作流；不要修改其他任务。` }] }))
   }
   const nodes: Record<string, ApplicationNodePolicy> = {}
@@ -90,13 +91,13 @@ function builtIn(rootTask: string, executor: VerifiedApplicationExecutor, review
     const file = { relativePath: `.trellis/tasks/${rootTask}/${stage.file}`, kind: stage.kind, required: true }
     nodes[stage.id] = { agentId: executor.agentId, profileId: executor.profileId, output: { contract: asset(`trellis-artifact:${stage.id}`, { files: [file], verification: reviewedRequirement && stage.id === 'implement' ? 'nonempty-and-bounded-report' : 'nonempty-artifact-only' }), files: [file], maxRepairTurns: 1, validateMaterial: (material) => ({ ok: material.text.trim().length > 0 && (!reviewedRequirement || stage.id !== 'implement' || Buffer.byteLength(JSON.stringify(material.text), 'utf8') <= REQUIREMENT_REPORT_JSON_BYTES), reason: '阶段产物为空或实施报告超过上下文预算' }) }, ...(['codex', 'claude'].includes(executor.agentId) ? { nativeTask: { platform: executor.agentId as 'codex' | 'claude', allowBinding: true } } : {}) }
   }
-  return { definition: workflowDefinitionSchema.parse({ contractVersion: 1, ref: { definitionId: `${TRELLIS_MANAGED_FLOW}:${hash(flow)}`, revision: 1 }, flow, defaultExecutor: executor.binding, nodeBindings: [], trellisPhases: Object.fromEntries(selectedStages.map((stage) => [stage.id, stage.phase])) }), nodes }
+  return { definition: workflowDefinitionSchema.parse({ contractVersion: 1, ref: { definitionId: `${MANAGED_PROJECT_FLOW}:${hash(flow)}`, revision: 1 }, flow, defaultExecutor: executor.binding, nodeBindings: [], trellisPhases: Object.fromEntries(selectedStages.map((stage) => [stage.id, stage.phase])) }), nodes }
 }
 
 const localOutputSchema = z.object({ files: z.array(z.object({ path: z.string().min(1).max(2048), kind: z.enum(['product-requirement', 'trellis-prd', 'design', 'spec', 'code', 'feedback', 'other']), required: z.boolean().default(true) }).strict()).min(1).max(16), maxRepairTurns: z.number().int().min(0).max(3).default(1) }).strict()
 
 export function workflowDesktopTemplates(root: string): Array<{ id: string; name: string; description: string }> {
-  return [{ id: TRELLIS_MANAGED_FLOW, name: 'Trellis 任务开发', description: 'PRD → 设计 → 开发 → 自检（产物核验）' }, ...listFlows(root).filter((item) => item.id !== TRELLIS_MANAGED_FLOW).map(({ id, name, description }) => ({ id, name, description }))]
+  return [{ id: MANAGED_PROJECT_FLOW, name: '项目任务开发', description: 'PRD → 设计 → 开发 → 自检（产物核验）' }, ...listFlows(root).filter((item) => item.id !== MANAGED_PROJECT_FLOW).map(({ id, name, description }) => ({ id, name, description }))]
 }
 
 export async function getWorkflowApplication(root: string): Promise<WorkflowApplicationService> {
@@ -111,9 +112,9 @@ export async function getWorkflowApplication(root: string): Promise<WorkflowAppl
     checkRequirementPredecessor: async (predecessor, run) => { await checkRequirementPredecessor(canonical, predecessor, run) },
     resolveDefinition: async ({ flowId, origin, taskDir }) => {
       const { executor, assertCurrent, assertExecutionCurrent } = await verifiedExecutor(canonical, origin)
-      if (flowId === TRELLIS_MANAGED_FLOW) {
+      if (flowId === MANAGED_PROJECT_FLOW) {
         const task = await readDocument(canonical, { workspaceId: canonical, taskRef: taskDir }, { relativePath: `.trellis/tasks/${taskDir}/task.json`, requestId: 'workflow-task-authorization' })
-        if (!task.ok || !task.rawText || JSON.parse(task.rawText).status !== 'in_progress') throw new WorkflowApplicationError('CAPABILITY_UNAVAILABLE', '此模板包含实际代码开发；请先按项目规则确认并激活该 Trellis 任务')
+        if (!task.ok || !task.rawText || JSON.parse(task.rawText).status !== 'in_progress') throw new WorkflowApplicationError('CAPABILITY_UNAVAILABLE', '此模板包含实际代码开发；请先按项目规则确认并激活该 项目任务')
         const data = JSON.parse(task.rawText)
         return { ...builtIn(taskDir, executor, Boolean(data.meta?.conversationRequirement)), assertCurrent, assertExecutionCurrent }
       }
@@ -127,7 +128,7 @@ export async function getWorkflowApplication(root: string): Promise<WorkflowAppl
         const output = localOutputSchema.safeParse((step as unknown as Record<string, unknown>).workflowOutput)
         if (!output.success) throw new WorkflowApplicationError('CAPABILITY_UNAVAILABLE', `步骤 ${step.name} 未配置可核验的 workflowOutput 产物契约`)
         const files = output.data.files.map(({ path, kind, required }) => ({ relativePath: path.replaceAll('{{taskDir}}', taskDir), kind, required }))
-        if (files.some((file) => file.relativePath.replaceAll('\\', '/').startsWith('.trellis/tasks/') && !file.relativePath.replaceAll('\\', '/').startsWith(`.trellis/tasks/${taskDir}/`))) throw new WorkflowApplicationError('SCOPE_CHANGED', '阶段产物不能写入其他 Trellis 任务的目录')
+        if (files.some((file) => file.relativePath.replaceAll('\\', '/').startsWith('.trellis/tasks/') && !file.relativePath.replaceAll('\\', '/').startsWith(`.trellis/tasks/${taskDir}/`))) throw new WorkflowApplicationError('SCOPE_CHANGED', '阶段产物不能写入其他 项目任务的目录')
         nodes[step.id] = { output: { contract: asset(`local-flow-output:${flowId}:${step.id}`, { files, maxRepairTurns: output.data.maxRepairTurns }), files, maxRepairTurns: output.data.maxRepairTurns } }
       }
       const resolved = await readLocalApplicationDefinition({ projectRoot: canonical, flowId, executor, nodes, assertExecutor: assertExecutionCurrent })
@@ -153,7 +154,7 @@ async function existingApplication(root: string): Promise<WorkflowApplicationSer
   const key = process.platform === 'win32' ? canonical.toLowerCase() : canonical
   const existing = services.get(key)
   if (existing) return existing
-  try { await lstat(join(canonical, '.trellis', '.panel', 'runtime', 'workflow-local-identity.json')) }
+  try { await lstat(join(projectRuntimePath(canonical), 'workflow-local-identity.json')) }
   catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return null; throw error }
   return getWorkflowApplication(canonical)
 }
@@ -417,7 +418,7 @@ export async function withManagedWorkflowAdmission<T>(root: string, action: () =
     // Bind the verified project identity before publishing a discovery ref.
     // A later missing marker is therefore uncertainty, never proof of no owner.
     const project = canonicalWorkspaceRoot(root)
-    if (!statSync(join(project, '.trellis', 'tasks')).isDirectory()) throw new WorkflowAdmissionError('未核实 Trellis 任务目录，不能接纳工作流')
+    if (!statSync(join(project, '.trellis', 'tasks')).isDirectory()) throw new WorkflowAdmissionError('未核实项目任务目录，不能接纳工作流')
     await getWorkflowApplication(project)
     await registerWorkspaceProject(workspace, root)
     await assertNoManagedOwner(root, workspace, duplicate)
@@ -460,7 +461,7 @@ export async function isManagedWorkflowOrigin(root: string, sessionId: string, g
   if (!existing) {
     // Reopen existing workflow authority before permitting an ordinary turn;
     // a fresh project without a workflow marker still creates no control DB.
-    try { await lstat(join(canonical, '.trellis', '.panel', 'runtime', 'workflow-local-identity.json')) }
+    try { await lstat(join(projectRuntimePath(canonical), 'workflow-local-identity.json')) }
     catch (error) { if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return false; throw error }
     existing = getWorkflowApplication(canonical)
   }

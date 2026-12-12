@@ -1,7 +1,8 @@
+import { profileRoot } from '../platform/storage-paths'
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readBounded } from '../daemon/files'
+import { readBounded } from '../platform/files'
 import type { ChatSessionMeta, ChatSessionView } from '../../shared/types'
 
 /** Read historical files in full or fail; never truncate or rewrite an archive. */
@@ -40,7 +41,7 @@ export type ChatNode = z.infer<typeof nodeSchema>
 export type ChatSessionTree = z.infer<typeof treeSchema>
 
 function sessionsDir(app: AppPathProvider): string {
-  return join(app.getPath('userData'), 'chat-sessions')
+  return join(profileRoot(app), 'chat-sessions')
 }
 
 function parseSession(text: string, expectedId: string): ChatSessionTree {

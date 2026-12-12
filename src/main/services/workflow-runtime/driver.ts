@@ -13,7 +13,7 @@ import type { WorkflowControlService } from '../workflow-control/service'
 import { WorkflowMaterialStore } from './materials'
 import { WORKFLOW_REFERENCE_PREFIX, type PreparedWorkflowContext } from './context'
 import { WorkflowRuntimeError, type WorkflowAcpPort, type WorkflowAcpTurnIdentity, type StoredWorkflowMaterial } from './types'
-import { bindNativeTrellisTask, type NativeTaskBindingInput } from './native-task'
+import { bindNativeProjectTask, type NativeTaskBindingInput } from './native-task'
 
 type ControlPort = Pick<WorkflowControlService, 'getOperation' | 'claimOperation' | 'settleOperation' | 'reconcileOperation' | 'append' | 'recordStep' | 'renewWorkspace'>
 export type WorkflowStagePlan = {
@@ -206,7 +206,7 @@ export class AcpxWorkflowDriver implements WorkflowDriverPort {
         engineExecutableVersion: 'unobserved'
       })
       if (plan.nativeTask) {
-        const binding = await bindNativeTrellisTask({ projectRoot: plan.projectRoot, taskDir: plan.taskDir, nativeSessionId: session.session.agentSessionId, ...plan.nativeTask })
+        const binding = await bindNativeProjectTask({ projectRoot: plan.projectRoot, taskDir: plan.taskDir, nativeSessionId: session.session.agentSessionId, ...plan.nativeTask })
         await this.report(stage, 'workflow.native-task-context', plain(binding))
         if (binding.status === 'conflict') throw new WorkflowRuntimeError('SCOPE_CHANGED', binding.reason)
       }
@@ -296,7 +296,7 @@ export class AcpxWorkflowDriver implements WorkflowDriverPort {
     if (plan.output.files.length > 16) throw new WorkflowRuntimeError('INVALID_INPUT', 'Too many output paths in one stage')
     for (const output of plan.output.files) {
       const principal = output.kind === 'trellis-prd' ? 'prd.md' : output.kind === 'design' ? 'design.md' : null
-      if (principal && output.relativePath.replace(/\\/g, '/') !== `.trellis/tasks/${plan.taskDir}/${principal}`) throw new WorkflowRuntimeError('SCOPE_CHANGED', 'Principal PRD/design output is not under the selected Trellis task')
+      if (principal && output.relativePath.replace(/\\/g, '/') !== `.trellis/tasks/${plan.taskDir}/${principal}`) throw new WorkflowRuntimeError('SCOPE_CHANGED', 'Principal PRD/design output is not under the selected crux task')
     }
   }
   private async readySession(plan: WorkflowStagePlan, stage: LiveStage): Promise<Awaited<ReturnType<WorkflowAcpPort['get']>>> {

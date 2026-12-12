@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isAbsolute, relative, sep } from 'node:path'
@@ -35,7 +36,7 @@ export function registerTaskPlanningIpc(_conversations: PrivateConversations, ge
   }
   const identity = (value: Awaited<ReturnType<typeof cruxWorkspaceStatus>>): string =>
     JSON.stringify([value.key, value.state, value.connectionId, value.instanceId, value.epoch, value.actorId, value.projectId, value.origin, value.authorizationRevision])
-  const dataDir = app.getPath('userData')
+  const dataDir = profileRoot(app)
   const assertOriginalAccount = async (record: PlanningIntent): Promise<void> => {
     assertCurrent()
     const current = await cruxWorkspaceStatus(), pin = record.source.pin
@@ -70,7 +71,7 @@ export function registerTaskPlanningIpc(_conversations: PrivateConversations, ge
     const main = getMain()
     const document = main && captureAppWindowDocument(main, event)
     if (!main || !document) return ipcFail(IpcErrorCode.Denied, '任务关联仅允许原生主窗口操作。')
-    const guard = () => getMain() === main && document() && app.getPath('userData') === dataDir
+    const guard = () => getMain() === main && document() && profileRoot(app) === dataDir
     try {
       const value = await workTask.execute(input, guard)
       if (!guard()) return ipcFail(IpcErrorCode.Conflict, '原 Work 页面已变化，请回原对话核对。')
@@ -171,7 +172,7 @@ export function registerTaskPlanningIpc(_conversations: PrivateConversations, ge
       if (!main || !document) return ipcFail(IpcErrorCode.Denied, '任务规划仅允许原生主窗口操作。')
       const workspaceGeneration = cruxStableWorkspaceGeneration()
       const current = (): void => {
-        if (getMain() !== main || !document() || app.getPath('userData') !== dataDir || workspaceGeneration !== cruxStableWorkspaceGeneration()) {
+        if (getMain() !== main || !document() || profileRoot(app) !== dataDir || workspaceGeneration !== cruxStableWorkspaceGeneration()) {
           throw Error('原窗口或团队账号已变化，请回原任务核对。')
         }
       }

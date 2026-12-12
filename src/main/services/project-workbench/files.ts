@@ -2,7 +2,7 @@ import { opendirSync } from 'node:fs'
 import { join, win32 } from 'node:path'
 import { TextDecoder } from 'node:util'
 import type { ProjectWorkbenchFileEntry } from '../../../shared/conversation/project-workbench'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { checkedDirectory, hash, readRegular } from '../private-conversations/files'
 
 const denied = new Set(['.git', 'node_modules', 'auth.json', 'credentials.json', 'secrets.json', '.ssh', '.aws', '.gnupg'])

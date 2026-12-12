@@ -41,7 +41,7 @@ export function SpaceGitPage({ host = 'desktop' }: { host?: 'desktop' | 'web' })
         <EmptyState
           icon={<FolderGit2 size={22} />}
           title="请在桌面端查看本机 Git 仓库"
-          description="Web 端无法直接访问本机代码仓库，打开 Crux 桌面端即可在此空间内查看提交历史与工作区更改。"
+          description="Web 端无法直接访问本机代码仓库，打开 crux 桌面端即可在此空间内查看提交历史与工作区更改。"
         />
       </div>
     )

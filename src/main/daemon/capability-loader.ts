@@ -1,6 +1,6 @@
 import type { DaemonCapabilityId } from '../../shared/daemon/method-manifest'
 import type { ResourceTier } from '../../shared/resource-tier'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import type { DaemonCapabilityKernelPorts, DaemonCapabilityMap } from './capabilities/ports'
 
 type CapabilityInstaller<K extends DaemonCapabilityId> = (ports: DaemonCapabilityKernelPorts) => Promise<DaemonCapabilityMap[K]>

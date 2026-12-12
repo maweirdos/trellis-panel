@@ -2,7 +2,7 @@ import { knowledgeRuntimeInputs, knowledgeRuntimeBody } from '../../../shared/da
 import { knowledgeAccess } from '../../services/knowledge-access/service'
 import { withKnowledgeOwner } from '../../services/knowledge-access/workspace-host'
 import { canonicalDirectory } from '../path-utils'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { KnowledgeOwner } from '../../services/knowledge-access/types'
 import type { OwnedAcpSessionFacts } from '../../services/acp'
 

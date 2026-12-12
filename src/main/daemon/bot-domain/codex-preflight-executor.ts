@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import * as Effect from 'effect/Effect'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { CodexDriver } from '../../services/conversation/providers/codex/driver'
 import type {
   ConversationDriverEventListener,

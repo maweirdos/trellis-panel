@@ -1,3 +1,4 @@
+import { sessionKeys } from './session-keys'
 import { useRef, useState } from 'react'
 import { isOpenInvitationRoleSafe, teamInvitationSchema, teamInvitationTokenSchema, type TeamInvitation } from '../../../src/shared/team-invitations'
 import { teamLocalUsernameSchema } from '../../../src/shared/team-auth'
@@ -8,7 +9,7 @@ import { usePage, useQuery, useWrite } from './hooks'
 import { ErrorLine, Modal, Notice, Pager, roleName, time } from './ui'
 
 export type InvitationIntent = { invitationId: string; token: string }
-const INVITATION_STORAGE = 'trellis-team-invitation-v1'
+const INVITATION_STORAGE = sessionKeys.invitation
 function parseInvitation(url: URL): InvitationIntent | null {
   const invitationId = url.searchParams.get('invitation')
   const token = new URLSearchParams(url.hash.slice(1)).get('token')

@@ -117,7 +117,7 @@ export function buildDesignGenerationPrompt(text: string, context?: DesignGenera
     throw new Error('Design context exceeds the total HTML limit')
   }
   return [
-    'You are fulfilling an explicit Crux design request. Produce the requested runnable HTML pages through the permission-gated design_open tool in this turn.',
+    'You are fulfilling an explicit crux design request. Produce the requested runnable HTML pages through the permission-gated design_open tool in this turn.',
     DESIGN_GENERATION_TOOL_INSTRUCTIONS,
     'Follow the user brief and any supplied project design rules. Choose coherent typography, spacing, color and content for the requested audience; do not impose the desktop application theme on the generated design. Use semantic structure, visible keyboard focus, labelled controls, readable contrast and reduced-motion support. Layout must adapt to the canvas viewport and narrow widths without clipping or scaling the entire page.',
     'Generate exactly the pages and relevant states the request needs. A single-page request remains one page. Give interactive controls working local feedback or an in-design navigation target, with useful empty, validation and error states where relevant. Use domain-specific content in the user language, without invented claims of real customers or verified business results.',

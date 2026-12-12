@@ -36,7 +36,7 @@ export function OnboardingShell({
     <div className="onboarding-shell">
       <div className="onboarding-shell__card">
         <aside className="onboarding-shell__sidebar">
-          <div className="onboarding-shell__brand" role="img" aria-label="Crux">
+          <div className="onboarding-shell__brand" role="img" aria-label="crux">
             <BrandMark size={28} />
             <BrandWordmark width={68} />
           </div>

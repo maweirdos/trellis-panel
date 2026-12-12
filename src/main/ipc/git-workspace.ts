@@ -1,3 +1,4 @@
+import { profileData, profileRoot } from '../platform/storage-paths'
 import { app, dialog, type IpcMainInvokeEvent } from 'electron'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -65,7 +66,7 @@ function capturedRoot(
     if (!statSync(resolved).isDirectory()) {
       return ipcFail(IpcErrorCode.InvalidArg, '所选路径不是有效目录')
     }
-    const privateWorkspace = join(app.getPath('userData'), 'conversation-v2-workspace')
+    const privateWorkspace = profileData(profileRoot(app)).workspace
     if (canonicalDirectory(resolved) === canonicalDirectory(privateWorkspace)) {
       return ipcFail(IpcErrorCode.Denied, '内部对话工作目录不支持 Git 工作区操作')
     }

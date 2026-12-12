@@ -5,7 +5,7 @@ import { applicationConfigSchema, applicationPortSchema, applicationReadinessSch
 import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
 import { workcopyLeaseSchema, workcopyOwnerSchema } from '../../../shared/workcopy-use'
 import type { AcpJobOwner } from '../workcopy-use/acp-jobs'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 
 export const processIdentitySchema = z.object({ pid: z.number().int().positive(), parentPid: z.number().int().nonnegative(), createdAt: z.string(), executable: z.string().nullable(), commandHash: z.string() })
 export type ProcessIdentity = z.infer<typeof processIdentitySchema>

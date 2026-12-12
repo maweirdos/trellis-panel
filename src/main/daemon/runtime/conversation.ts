@@ -73,7 +73,7 @@ import {
   type ConversationDriverSession, type ConversationDriverTurnEvent, type ConversationRuntimeResponse,
 } from '../../services/conversation/providers/registry'
 import type { ResourceTier } from '../../../shared/resource-tier'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
 import { resolveWorkcopy } from '../../services/workcopy-use/identity'
 import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '../../services/conversation/orchestration/DelegatedWorktree'
@@ -1441,7 +1441,7 @@ export class ConversationRuntime {
       const initialHiddenContext = compaction || completion ? undefined : this.intake.readInitialHiddenContext(threadId)?.trim()
       const developerInstructions = [
         ...(standingInstructions?.trim() ? [standingInstructions.trim()] : []),
-        ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（Crux）\n${roleInstructions.trim()}`] : []),
+        ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（crux）\n${roleInstructions.trim()}`] : []),
         ...(initialHiddenContext ? [initialHiddenContext] : []),
       ].join('\n\n') || undefined
       const opened = await this.sessions.driverFence.run(fence, () => this.turnStart.openOrForkNativeThread({
@@ -1512,10 +1512,10 @@ export class ConversationRuntime {
       const prompt = [
         ...(run.ordinal === 1 && ordinaryTask && authority.taskContext ? [`以下是原团队任务的固定材料摘要。\n\n${authority.taskContext}`] : []),
         ...(!driver.supportsDeveloperInstructions && standingInstructions?.trim() ? [standingInstructions.trim()] : []),
-        ...(!driver.supportsDeveloperInstructions && roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（Crux）\n${roleInstructions}`] : []),
+        ...(!driver.supportsDeveloperInstructions && roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（crux）\n${roleInstructions}`] : []),
         ...(turnHiddenContext ? [turnHiddenContext] : []),
-        ...(artifactMcp ? ['当前会话已启用 Crux /artifacts（Open Artifact）交互产物工具。请先调用 Artifact(action="quickstart", intent=...) 匹配最佳产物类型（docs/slides/whiteboard/design 等）并检查可复用旧产物，再通过 Artifact(action="publish", ...) / ArtifactData / ArtifactComments 创建或更新产物，以便在右侧实时渲染。若遇到需要用户决定的关键业务场景、受众或设计方向分歧，且当前工具环境提供交互式提问工具（如 request_user_input），请优先调用该工具向用户发起结构化选择并等待回答，切勿只在正文中列举选项后自行假设并继续执行。'] : []),
-        ...(goal?.status === 'active' ? [`当前会话的用户目标（Crux）\n${goal.objective}`] : []),
+        ...(artifactMcp ? ['当前会话已启用 crux /artifacts（Open Artifact）交互产物工具。请先调用 Artifact(action="quickstart", intent=...) 匹配最佳产物类型（docs/slides/whiteboard/design 等）并检查可复用旧产物，再通过 Artifact(action="publish", ...) / ArtifactData / ArtifactComments 创建或更新产物，以便在右侧实时渲染。若遇到需要用户决定的关键业务场景、受众或设计方向分歧，且当前工具环境提供交互式提问工具（如 request_user_input），请优先调用该工具向用户发起结构化选择并等待回答，切勿只在正文中列举选项后自行假设并继续执行。'] : []),
+        ...(goal?.status === 'active' ? [`当前会话的用户目标（crux）\n${goal.objective}`] : []),
         ...(pendingMergeBacks.length > 0 ? [`以下内容来自已回并到当前会话的子会话结论，请作为本轮参考：\n\n${pendingMergeBacks.map(item => item.summaryText).join('\n\n')}`] : []),
         ...(injected?.text ? [injected.text] : []),
         `${contextText}${managedExecution ? message.text : expandAssistantCitationsForProvider(message.text)}`,

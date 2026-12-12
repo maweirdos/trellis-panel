@@ -10,7 +10,7 @@ import {
 } from '../../../shared/bot-domain'
 import type { DaemonRequest, ProcessOwner } from '../../../shared/daemon'
 import { BOT_LIFECYCLE_CONTROLS, type DaemonActivity } from '../../../shared/daemon/lifecycle'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { DaemonBotRelayServer } from './loopback-relay'
 import { BotStorage } from './storage'
 import { TwoStageBotScheduler, type ScheduleProbeFn } from './two-stage-scheduler'
@@ -159,7 +159,7 @@ export function installBotDomain(input: InstallBotDomainInput): BotDomain {
   channelGateway.setPreflightStarter(async (dm) => {
     const repoRoot = input.defaultRepoRoot?.()
     if (!repoRoot) {
-      throw new DaemonError('E_CONFLICT', '桌面端尚未选中目标 Git 工程目录，请先在 Crux Code 中打开仓库后再从手机发起预做。')
+      throw new DaemonError('E_CONFLICT', '桌面端尚未选中目标 Git 工程目录，请先在 crux Code 中打开仓库后再从手机发起预做。')
     }
     return preflight.startPreflight({
       actorId: input.ownerActorId?.() ?? dm.actorId,

@@ -10,7 +10,7 @@ import { useApp } from '../store'
 import { useTaskWorkThread } from '../conversation-workbench/task-work-navigation'
 import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
 import { ThreadRouteView } from '../conversation-workbench/ThreadRouteView'
-import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
+import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
 
 const WORK_ROOT_STORAGE_KEY = 'crux.conversation.workRoot.v1'
 let retainedWorkRoot: string | undefined = (() => {
@@ -62,7 +62,7 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
   }, [active, retry])
 
   if (root) return <><ThreadRouteView root={root} source="work" target={taskThread} embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
-  if (!hasIpc) return <><EmptyState title="请在 Crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
+  if (!hasIpc) return <><EmptyState title="请在 crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
   if (issue) return <><section className="flex h-full min-h-0 flex-col items-center justify-center p-6">
     <div className="w-full max-w-2xl">
       <FeedbackNotice variant="bar" title="无法打开 Work 对话" description={issue}

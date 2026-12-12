@@ -1,5 +1,5 @@
 import * as nodeModule from 'node:module'
-import { exitHost, onHostBeforeQuit, onHostWindowAllClosed, whenHostReady } from './host-env'
+import { exitHost, onHostBeforeQuit, onHostWindowAllClosed, whenHostReady } from '../platform/host-env'
 import { createDaemonContext, ensureDaemonCredential } from './context'
 import { acquireLease, assertLease, releaseLease } from './lease'
 import { DaemonRepository } from './repository'
@@ -7,6 +7,7 @@ import { ProtectedSettingsOwner } from './settings-owner'
 import type { IntegrationRegistry } from '../services/integrations/registry'
 import { IntegrationScheduler } from './scheduler'
 import { DaemonLog } from './log'
+import { profileDirectory, profilePaths } from '../platform/storage-paths'
 import { DaemonDispatcher } from './dispatcher'
 import { startDaemonServer } from './server'
 import type { NativeServer } from './transport'
@@ -48,7 +49,8 @@ export async function runDaemonHost(ports: DaemonHostPorts = {}): Promise<void> 
   const integrations = ports.integrations?.(settings)
   const scheduler = new IntegrationScheduler(repository, integrations?.registry ?? application.registry, integrations?.admission ?? application.admission)
   const appStartPromise = application.start(scheduler)
-  const log = new DaemonLog(context.directory)
+  const paths = profilePaths(context.userData, context.identity.mode)
+  const log = new DaemonLog(profileDirectory(paths.root, paths.logs), context.directory)
   let server: NativeServer | undefined
   let stopping = false
   const stop = async (): Promise<void> => {
@@ -94,7 +96,7 @@ export async function runDaemonHost(ports: DaemonHostPorts = {}): Promise<void> 
       void application.domains.shutdown().then(() => scheduler.shutdown()).then(() => exitHost(1)).catch(() => {
         // Runtime ownership is independent of scheduler work. Keep the original
         // owner alive if exact native cleanup cannot be proved after pipe failure.
-        process.emitWarning('Daemon transport failed and native release remains unconfirmed.', { code: 'TRELLIS_DAEMON_RELEASE_UNKNOWN' })
+        process.emitWarning('Daemon transport failed and native release remains unconfirmed.', { code: 'CRUX_DAEMON_RELEASE_UNKNOWN' })
       })
     }, appStartPromise),
     appStartPromise

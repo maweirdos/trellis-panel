@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
@@ -13,7 +14,7 @@ import { ConversationAttachmentBytesInputSchema } from '../../shared/conversatio
 import { conversationKnowledgeReferenceSchema } from '../../shared/conversation/knowledge-reference'
 import { conversationTaskLocatorSchema, sameConversationTaskLocator, type ConversationTaskLocator } from '../../shared/conversation/task-scope'
 import type { NativeConversationTask } from '../../shared/conversation/task-native'
-import { DaemonError } from '../daemon/errors'
+import { DaemonError } from '../platform/errors'
 import { getProjectGeneration, getProjectRoot } from '../state'
 import { getSettings } from '../services/store'
 import {
@@ -115,7 +116,7 @@ const attachmentRead = runtimeBodies['runtime.conversationAttachmentRead'].exten
 const workDirectoryName = 'conversation-v2-workspace'
 /** Only plain Work conversations may attach this trusted per-send identity. */
 async function personalPreferenceOwner(scope: ConversationScope, cwd: string): Promise<PersonalPreferenceSend | undefined> {
-  const profile = app.getPath('userData')
+  const profile = profileRoot(app)
   if (scope.isProject || scope.task || pathKey(cwd) !== pathKey(join(profile, workDirectoryName))) return
   try {
     const generation = cruxStableWorkspaceGeneration()
@@ -177,7 +178,7 @@ function captureScope(
 ): ConversationScope | IpcFail {
   const isDocumentCurrent = window && captureAppWindowDocument(window, event)
   if (!isDocumentCurrent) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。', { outcome: 'not-admitted' })
-  const userData = app.getPath('userData')
+  const userData = profileRoot(app)
   const managed = join(userData, workDirectoryName)
   const requested = rootSchema.safeParse(requestedRoot)
   const task = conversationTaskLocatorSchema.optional().safeParse(requestedTask)
@@ -190,7 +191,7 @@ function captureScope(
     const field = `task${issue?.path?.length ? `.${issue.path.join('.')}` : ''}`
     return ipcFail(IpcErrorCode.InvalidArg, `会话请求参数无效（${field}: ${issue?.message ?? '格式错误'}）。`, { outcome: 'not-admitted' })
   }
-  const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
+  const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && profileRoot(app) === userData
   const isWork = pathKey(requested.data) === pathKey(managed)
   const generation = getProjectGeneration()
   const activeProjectRoot = getProjectRoot()
@@ -264,7 +265,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!window || !captureAppWindowDocument(window, event)) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。')
     if (args.length) return ipcFail(IpcErrorCode.InvalidArg, '会话请求参数无效。')
     try {
-      return { ok: true as const, root: rootSchema.parse(ownedDirectory(app.getPath('userData'), workDirectoryName)) }
+      return { ok: true as const, root: rootSchema.parse(ownedDirectory(profileRoot(app), workDirectoryName)) }
     } catch {
       return ipcFail(IpcErrorCode.Io, '无法打开 Work 会话目录。')
     }
@@ -275,8 +276,8 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!window || !current) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问任务会话。')
     const task = conversationTaskLocatorSchema.safeParse(raw)
     if (!task.success || extra.length) return ipcFail(IpcErrorCode.InvalidArg, '任务会话请求参数无效。')
-    const userData = app.getPath('userData')
-    const isCurrent = (): boolean => getMain() === window && current() && app.getPath('userData') === userData
+    const userData = profileRoot(app)
+    const isCurrent = (): boolean => getMain() === window && current() && profileRoot(app) === userData
     try {
       const captured = await captureDesktopConversationTask(userData, task.data, isCurrent)
       const result = await readConversationTaskScope(captured.task, isCurrent)
@@ -383,8 +384,8 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!window || !isDocumentCurrent) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。', { outcome: 'not-admitted' })
     const parsed = listAllSchema.safeParse(rawFilter ?? {})
     if (extra.length || !parsed.success) return invalid()
-    const userData = app.getPath('userData')
-    const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
+    const userData = profileRoot(app)
+    const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && profileRoot(app) === userData
 
     const targets = collectAggregateTargets(userData)
     if (targets.length === 0) return { ok: true as const, items: [] }
@@ -450,8 +451,8 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!window || !isDocumentCurrent) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。', { outcome: 'not-admitted' })
     const parsed = searchAllSchema.safeParse(rawInput ?? {})
     if (extra.length || !parsed.success) return invalid()
-    const userData = app.getPath('userData')
-    const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && app.getPath('userData') === userData
+    const userData = profileRoot(app)
+    const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && profileRoot(app) === userData
 
     const targets = collectAggregateTargets(userData)
     if (targets.length === 0) return { ok: true as const, matches: [] }

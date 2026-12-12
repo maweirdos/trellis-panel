@@ -7,6 +7,7 @@
  * - 其余低频、重型、纯 handle 业务域统一经 lazy-ipc 按需动态 import() 注册，
  *   由 Rollup 自动拆出独立动态 chunk，压降首屏加载体积与 V8 初始堆。
  */
+import { profileRoot } from '../platform/storage-paths'
 import { app, session } from 'electron'
 import { registerProjectIpc } from './project'
 import { registerDaemonIpc } from './daemon'
@@ -65,7 +66,7 @@ export function registerIpc(deps: WindowDeps): void {
   )
   const ensureCodeResources = async (): Promise<CruxCodeResourceService> => {
     await cruxCodeResourcesLazy.ensureLoaded()
-    if (!codeResources) throw new Error('Crux code resources service failed to initialize')
+    if (!codeResources) throw new Error('crux code resources service failed to initialize')
     return codeResources
   }
 
@@ -87,7 +88,7 @@ export function registerIpc(deps: WindowDeps): void {
   )
   const ensureTaskWorkspace = async (): Promise<CruxTaskWorkspaceService> => {
     await cruxWorkLazy.ensureLoaded()
-    if (!taskWorkspace) throw new Error('Crux task workspace service failed to initialize')
+    if (!taskWorkspace) throw new Error('crux task workspace service failed to initialize')
     return taskWorkspace
   }
 
@@ -100,7 +101,7 @@ export function registerIpc(deps: WindowDeps): void {
   )
   const ensureTaskProgress = async (): Promise<CruxTaskProgressService> => {
     await cruxProgressLazy.ensureLoaded()
-    if (!taskProgress) throw new Error('Crux task progress service failed to initialize')
+    if (!taskProgress) throw new Error('crux task progress service failed to initialize')
     return taskProgress
   }
 
@@ -195,7 +196,7 @@ export function registerIpc(deps: WindowDeps): void {
           import('../services/private-conversations/files'),
           import('../services/daemon-client/manager')
         ])
-        const targetRoot = getProjectRoot() || ownedDirectory(app.getPath('userData'), 'conversation-v2-workspace')
+        const targetRoot = getProjectRoot() || ownedDirectory(profileRoot(app), 'conversation-v2-workspace')
         void prewarmConversationWorkspace(targetRoot)
         void prewarmDaemonIntent('conversation.compose')
         return { ok: true }

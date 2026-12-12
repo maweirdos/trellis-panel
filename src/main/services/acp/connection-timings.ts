@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { readBounded } from '../../daemon/files'
+import { readBounded } from '../../platform/files'
 import { acpConnectionTimingsSchema, type AcpConnectionTimings } from '../../../shared/acp-connection'
 import { resolveAuthorizedDocumentPath } from '../documents/paths'
 

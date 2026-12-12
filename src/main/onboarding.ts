@@ -2,12 +2,12 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { OnboardingOutcome, OnboardingStatus } from '../shared/onboarding'
-import { readBounded, writeAtomic, writeExclusiveAtomic } from './daemon/files'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from './platform/files'
 
 const stateSchema = z.object({ version: z.literal(1), state: z.enum(['pending', 'completed', 'skipped']) }).strict()
 type StoredState = z.infer<typeof stateSchema>
 type EarlyState = { profile: 'new' | 'existing' | 'unknown'; stored?: StoredState }
-const earlyKey = Symbol.for('trellis.gui.onboarding.early')
+const earlyKey = Symbol.for('crux.gui.onboarding.early')
 const stateFile = (userData: string): string => join(userData, 'onboarding-v1.json')
 
 function missing(error: unknown): boolean {

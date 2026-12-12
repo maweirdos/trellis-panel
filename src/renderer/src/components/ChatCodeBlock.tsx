@@ -11,7 +11,7 @@ let loadedHighlightModule: typeof HighlightModule | null = null
 /**
  * Markdown code block renderer for conversation messages:
  * a bordered secondary frame whose header carries the language and icon-only
- * wrap/copy actions. Copy keeps Crux's guarded clipboard feedback.
+ * wrap/copy actions. Copy keeps crux's guarded clipboard feedback.
  */
 export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, streaming, children }: ChatCodeBlockProps): JSX.Element {
   const copy = useCopyFeedback(code)

@@ -1,13 +1,14 @@
+import { profilePaths } from '../platform/storage-paths'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { getAppPath, getAppVersion, isPackagedApp } from './host-env'
+import { getAppPath, getAppVersion, isPackagedApp } from '../platform/host-env'
 import { cachedGuardianExecutable, nativeResource, powershellPath, processIdentity, protectDirectory } from './native'
-import { DaemonError } from './errors'
-import { readBounded, writeExclusiveAtomic } from './files'
-import { fastDetachProcess } from './win32-fast'
+import { DaemonError } from '../platform/errors'
+import { readBounded, writeExclusiveAtomic } from '../platform/files'
+import { fastDetachProcess } from '../platform/win32-fast'
 
 const sameBirth = (a: string, b: string): boolean => {
   try { return BigInt(a) / 10n === BigInt(b) / 10n } catch { return false }
@@ -23,8 +24,8 @@ export async function launchDaemonProcess(args: string[], env: NodeJS.ProcessEnv
   const owner = await processIdentity(process.pid)
   if (!owner) throw new DaemonError('E_UNAVAILABLE', 'Daemon launch requires the current native user identity.')
   const hash = (text: string): string => createHash('sha256').update(text).digest('hex')
-  const nonce = randomUUID(), directory = join(userData, 'daemon-v1', mode, 'daemon-jobs', nonce)
-  const cacheDir = join(userData, 'daemon-v1', mode, 'native-cache')
+  const nonce = randomUUID(), directory = join(profilePaths(userData, mode).runtime, 'daemon-jobs', nonce)
+  const cacheDir = join(profilePaths(userData, mode).runtime, 'native-cache')
   mkdirSync(directory, { recursive: true }); await protectDirectory(directory)
   const specPath = join(directory, 'launch.json')
   writeExclusiveAtomic(specPath, JSON.stringify({

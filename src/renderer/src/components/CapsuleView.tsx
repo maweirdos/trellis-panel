@@ -11,7 +11,7 @@ import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatin
 
 type Shape = 'pill' | 'card'
 interface SelectionOwner { root: string | null; taskPath: string | null }
-const SHAPE_KEY = 'trellis:capsuleShape'
+const SHAPE_KEY = 'crux:capsuleShape'
 const DONE_SUBTASK = /\[[xX]\]/
 
 function initialShape(): Shape {

@@ -6,7 +6,7 @@ import { OrchestrationV2DomainEventJson, type ModelSelection, type ProviderDrive
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type { ConversationDelegationReply, ConversationThreadRelation } from '../../../../shared/conversation/thread-relations'
 import { workcopyIdentitySchema, type WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { commandPayloadDigest } from '../persistence/event-store'
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent, type ThreadCommands } from './ThreadCommands'

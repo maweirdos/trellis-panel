@@ -1,4 +1,4 @@
-import { getHostNetFetch } from '../../../daemon/host-env'
+import { getHostNetFetch } from '../../../platform/host-env'
 import { proxiedFetch } from '../../proxy'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'

@@ -1,14 +1,12 @@
+import { installationRoot, profileDirectory, projectRuntimePath } from '../../platform/storage-paths'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
 import { spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'fs'
-import { homedir } from 'os'
-import { dirname, join, resolve } from 'path'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'fs'
+import { join, resolve } from 'path'
 
 /**
- * 绑定身份层（design §3.1/§4.1，S0 G3 第一片）：
- * - installationId 持久化在仓库外（Windows 首发 %LOCALAPPDATA%/Crux/），
- *   普通升级保持不变；Hook 按相同固定规则读取（本模块的读取函数即该规则；
- *   Hook 侧接入属 G1-C，不在本片改造）。
+ * installationId 由桌面独占创建，工程钩子只读同一身份文件。
  * - binding.json 原子替换写入 root 的私有 runtime 目录；installationId 不符或
  *   canonical root 不符 → 停止采集并要求重新绑定，不删除数据。
  * - repositoryId 是本机绑定组 ID：只有已验证的 Git common dir 关系才归为同组
@@ -18,7 +16,6 @@ import { dirname, join, resolve } from 'path'
  * 不进入观测事件或共享面。
  */
 
-export const INSTALLATION_DIR_NAME = 'Crux'
 export const INSTALLATION_FILE_NAME = 'installation.json'
 export const REPOSITORY_REGISTRY_FILE_NAME = 'repository-registry.json'
 export const BINDING_FILE_NAME = 'binding.json'
@@ -29,10 +26,7 @@ export interface InstallationIdentity {
 }
 
 /** 安装目录（Windows 首发 %LOCALAPPDATA%；其余平台回退 XDG 风格，仅本机使用）。 */
-export function installationDir(): string {
-  const base = process.env.LOCALAPPDATA ?? join(homedir(), '.local', 'share')
-  return join(base, INSTALLATION_DIR_NAME)
-}
+export const installationDir = installationRoot
 
 /**
  * Hook 同款固定规则读取：只读该文件，缺失/结构非法返回 null；
@@ -40,7 +34,7 @@ export function installationDir(): string {
  */
 export function readInstallationIdentity(dir = installationDir()): InstallationIdentity | null {
   try {
-    const raw = JSON.parse(readFileSync(join(dir, INSTALLATION_FILE_NAME), 'utf-8'))
+    const raw = JSON.parse(readBounded(join(dir, INSTALLATION_FILE_NAME), 64 * 1024))
     if (
       typeof raw === 'object' &&
       raw !== null &&
@@ -61,23 +55,21 @@ export function ensureInstallationIdentity(dir = installationDir()): Installatio
   const existing = readInstallationIdentity(dir)
   if (existing !== null) return existing
   const fresh: InstallationIdentity = { installationId: randomUUID(), createdAtMs: Date.now() }
-  mkdirSync(dir, { recursive: true })
-  atomicWriteJson(join(dir, INSTALLATION_FILE_NAME), fresh)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  try { writeExclusiveAtomic(join(dir, INSTALLATION_FILE_NAME), JSON.stringify(fresh)) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    const winner = readInstallationIdentity(dir)
+    if (!winner) throw new Error('安装身份文件无效，已保留原件')
+    return winner
+  }
   return fresh
 }
 
 /* ---------------- 原子写（同目录临时文件 + rename） ---------------- */
 
 export function atomicWriteJson(filePath: string, value: unknown): void {
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tmp = join(dirname(filePath), `.${basenameOf(filePath)}.${process.pid}.${Date.now().toString(36)}.tmp`)
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', 'utf-8')
-  renameSync(tmp, filePath)
-}
-
-function basenameOf(p: string): string {
-  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
-  return i === -1 ? p : p.slice(i + 1)
+  writeAtomic(filePath, JSON.stringify(value, null, 2) + '\n')
 }
 
 /* ---------------- repositoryId（本机绑定组） ---------------- */
@@ -163,13 +155,13 @@ export function bindingFilePath(runtimeDir: string): string {
 /** Hook/主进程共用的固定规则读取：缺失/非法 → null（不创建、不修复）。 */
 export function readBinding(runtimeDir: string): PanelBinding | null {
   try {
-    const raw = JSON.parse(readFileSync(bindingFilePath(runtimeDir), 'utf-8'))
+    const raw = JSON.parse(readBounded(bindingFilePath(runtimeDir), 64 * 1024))
     if (
       typeof raw === 'object' &&
       raw !== null &&
       typeof raw.installationId === 'string' &&
-      typeof raw.repositoryId === 'string' &&
-      typeof raw.workspaceId === 'string' &&
+      typeof raw.repositoryId === 'string' && raw.repositoryId.length > 0 &&
+      typeof raw.workspaceId === 'string' && raw.workspaceId.length > 0 &&
       typeof raw.canonicalRoot === 'string' &&
       raw.canonicalRoot.length > 0 &&
       Number.isFinite(raw.boundAtMs) &&
@@ -262,9 +254,14 @@ export function createOrVerifyBinding(options: {
     return { status: 'rebind_required', reason, detail }
   }
 
-  // 绑定文件缺失但内容损坏残留（parse 失败 readBinding 返回 null）也允许直接新建
+  const file = bindingFilePath(runtimeDir)
+  const previous = lstatSync(file, { throwIfNoEntry: false })
+  if (previous && (!options.rebind || !previous.isFile() || previous.nlink !== 1)) {
+    return { status: 'rebind_required', reason: 'malformed', detail: '工程绑定文件无效，已保留原件，请核实后重新绑定' }
+  }
   const fresh = buildFreshBinding(installDir, canonicalRoot, installation, options.gitFacts)
-  atomicWriteJson(bindingFilePath(runtimeDir), fresh)
+  if (previous) atomicWriteJson(file, fresh)
+  else writeExclusiveAtomic(file, JSON.stringify(fresh))
   return { status: 'bound', binding: fresh, created: true }
 }
 
@@ -313,7 +310,6 @@ export function statFixedFileBytes(paths: string[]): number {
 
 /** runtime 目录（<root>/.trellis/.panel/runtime；不存在则创建）。 */
 export function ensureRuntimeDir(root: string): string {
-  const dir = join(canonicalRootOf(root), '.trellis', '.panel', 'runtime')
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
-  return dir
+  const canonical = canonicalRootOf(root)
+  return profileDirectory(canonical, projectRuntimePath(canonical))
 }

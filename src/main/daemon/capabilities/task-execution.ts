@@ -1,3 +1,4 @@
+import { profileData } from '../../platform/storage-paths'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,8 +22,8 @@ import {
   withOrdinaryWorkflowAdmission,
   workflowDesktopTemplates
 } from '../../services/workflow-desktop'
-import { DaemonError } from '../errors'
-import { writeExclusiveAtomic } from '../files'
+import { DaemonError } from '../../platform/errors'
+import { writeExclusiveAtomic } from '../../platform/files'
 import { processIdentity } from '../native'
 import { NativeTaskExecutions } from '../runtime/task-execution'
 import { NativeTaskPreparation } from '../runtime/task-preparation'
@@ -30,10 +31,10 @@ import type { DaemonCapabilityKernelPorts, TaskExecutionCapability } from './por
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskExecutionCapability> {
   const taskReads = new AsyncLocalStorage<TaskReadRecovery>()
-  const teamDataDirectory = join(ports.context.userData ?? ports.context.directory, 'team-platform')
+  const teamDataDirectory = profileData(ports.context.userData ?? ports.context.directory).team
 
   const processRecoveryReady = prepareAcpRecovery(ports.context.directory, ports.workcopies).catch(() => {
-    process.emitWarning('旧执行的 kernel 隔离见证暂不可用；原占用保留，未追认清理。', { code: 'TRELLIS_ACP_LEGACY_QUARANTINE' })
+    process.emitWarning('旧执行的 kernel 隔离见证暂不可用；原占用保留，未追认清理。', { code: 'CRUX_ACP_LEGACY_QUARANTINE' })
   })
 
   const convCap = await ports.ensureCapability('conversation')
@@ -72,7 +73,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskE
 
   const workflowCutover = new WorkflowCutoverCoordinator({
     dataDir: teamDataDirectory,
-    accessDescriptorPath: join(ports.context.userData ?? ports.context.directory, 'access-endpoint.json'),
+    accessDescriptorPath: profileData(ports.context.userData ?? ports.context.directory).endpoint,
     workcopies: ports.workcopies,
     processIdentity,
     assertCurrent(authority) {
@@ -248,7 +249,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskE
           transport: extracted.transport
         }))
       } catch {
-        process.emitWarning('Task transport diagnostics could not be retained.', { code: 'TRELLIS_TASK_DIAGNOSTIC_UNAVAILABLE' })
+        process.emitWarning('Task transport diagnostics could not be retained.', { code: 'CRUX_TASK_DIAGNOSTIC_UNAVAILABLE' })
       }
     },
     runWithTaskReads(method, action) {

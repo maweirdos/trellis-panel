@@ -614,7 +614,7 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
     if (r?.status !== 'planning') return
     const confirmed = await confirmDialog({
       title: `确定删除待办“${r?.title ?? task.dirName}”吗？`,
-      message: '只会删除本地 Trellis 待办，不会删除 Jira 问题。',
+      message: '只会删除本地 待办，不会删除 Jira 问题。',
       danger: true
     })
     if (!confirmed) return

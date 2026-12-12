@@ -83,7 +83,7 @@ class GatewayManagerClass {
     return {
       name: 'tool_search',
       description:
-        '按名称或能力关键词检索网关可用工具（如 db、sql、weknora、知识、trellis、spec）。返回匹配工具的定义；随后可直接调用对应工具名。',
+        '按名称或能力关键词检索网关可用工具（如 db、sql、weknora、知识、crux、spec）。返回匹配工具的定义；随后可直接调用对应工具名。',
       upstreamId: 'meta',
       parameters: {
         query: { type: 'string', description: '名称或能力关键词，例如 sql / 知识 / spec', required: true }
@@ -183,36 +183,36 @@ class GatewayManagerClass {
         securityRule: '2.0s 熔断保护'
       },
 
-      // --- Trellis Project Context Tools ---
+      // --- crux Project Context Tools ---
       {
-        name: 'trellis_get_spec',
+        name: 'crux_get_spec',
         description: '获取项目本地 .trellis/spec/ 下的架构或业务规范文档。保证代码实现符合既有规范。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {
           name: { type: 'string', description: '规范文档相对路径或名称，例如 workflow.md 或 conventions/api.md', required: true }
         },
         isReadOnly: true
       },
       {
-        name: 'trellis_get_task',
+        name: 'crux_get_task',
         description: '获取指定任务目录的 PRD、设计文档与任务状态上下文。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {
           taskDir: { type: 'string', description: '任务目录名称，例如 001-init', required: true }
         },
         isReadOnly: true
       },
       {
-        name: 'trellis_list_specs',
+        name: 'crux_list_specs',
         description: '列出当前仓库所有生效的架构规范、设计准则与开发约定清单。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {},
         isReadOnly: true
       },
       {
-        name: 'trellis_list_tasks',
+        name: 'crux_list_tasks',
         description: '列出当前项目的全部任务（标题、状态、负责人、更新时间），了解项目进展时使用。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {},
         isReadOnly: true
       }
@@ -223,10 +223,11 @@ class GatewayManagerClass {
    * 执行工具调用（可供在线调试器直接调用，也是 stdio/SSE 调用的核心逻辑）
    */
   async executeTool(
-    toolName: string,
+    requestedName: string,
     args: Record<string, unknown>,
     root: string
   ): Promise<GatewayTestToolResult> {
+    const toolName = requestedName.replace(/^trellis_(?=get_(?:task|spec)$|list_(?:tasks|specs)$)/, 'crux_')
     const start = Date.now()
     this.queryCount += 1
     const tools = this.getStandardTools()
@@ -385,8 +386,8 @@ class GatewayManagerClass {
         return knowledgeAccess.read(owner, knowledgeAccess.capture(owner), { requestId: randomUUID(), sourceHandle: knowledgeId }, signal)
       }
 
-      // --- Trellis Tools ---
-      case 'trellis_get_spec': {
+      // --- crux Tools ---
+      case 'crux_get_spec': {
         if (!root) throw new Error('未打开项目')
         const name = String(args.name || '').trim()
         // 路径围栏（TPD-010）：name 可能携带 ../ 穿越项目根
@@ -402,7 +403,7 @@ class GatewayManagerClass {
         return { path: specPath, content }
       }
 
-      case 'trellis_get_task': {
+      case 'crux_get_task': {
         if (!root) throw new Error('未打开项目')
         const taskDir = String(args.taskDir || '').trim()
         const taskBase = insideRoot(root, join('.trellis', 'tasks', taskDir))
@@ -423,7 +424,7 @@ class GatewayManagerClass {
         return result
       }
 
-      case 'trellis_list_specs': {
+      case 'crux_list_specs': {
         if (!root) return { specs: [] }
         const specDir = join(root, '.trellis', 'spec')
         if (!existsSync(specDir)) return { specs: [] }
@@ -439,7 +440,7 @@ class GatewayManagerClass {
         }
       }
 
-      case 'trellis_list_tasks': {
+      case 'crux_list_tasks': {
         const snap = getSnapshot()
         if (!snap) return { ok: false, error: '未打开项目', tasks: [] }
         return {
@@ -498,10 +499,10 @@ class GatewayManagerClass {
         }
       },
 
-      // 3. Trellis 项目内核
+      // 3. 本地项目内核
       {
-        id: 'trellis',
-        name: 'Trellis 项目内核',
+        id: 'project',
+        name: '本地项目内核',
         category: 'project',
         description: '注入本地工程规范文档与开发任务上下文，确保 AI 遵循项目架构红线',
         status: root && existsSync(join(root, '.trellis')) ? 'connected' : 'disabled',
@@ -509,7 +510,7 @@ class GatewayManagerClass {
         isRemote: false,
         enabled: !!root,
         lastChecked: Date.now(),
-        tools: tools.filter((t) => t.upstreamId === 'trellis')
+        tools: tools.filter((t) => t.upstreamId === 'project')
       },
 
       // 4. 自定义扩展槽位
@@ -605,7 +606,7 @@ class GatewayManagerClass {
       try { const context = await knowledgeAccess.context({ expectedRoot: root }); if (context.scope.status !== 'ok') return { ok: false, error: context.scope.detail }; await knowledgeAccess.collections({ expectedRoot: root }); return { ok: true } }
       catch { return { ok: false, error: '项目知识连接读取失败' } }
     }
-    if (providerId === 'trellis') {
+    if (providerId === 'project') {
       if (!root || !existsSync(join(root, '.trellis'))) {
         return { ok: false, error: '未找到有效 .trellis 目录' }
       }

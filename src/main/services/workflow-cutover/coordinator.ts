@@ -16,7 +16,7 @@ import { sameOwner } from '../../daemon/native'
 import { claimWorkspaceAdmission } from '../workflow-admission'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
 import type { WorkcopyUseRegistry } from '../workcopy-use/registry'
-import { TrellisImportDiscovery } from '../trellis-import'
+import { ProjectImportDiscovery } from '../trellis-import'
 import { WorkflowCutoverInstaller } from './installer'
 import { buildNativeWorkflowConnector, NATIVE_WORKFLOW_CONNECTOR_PATHS, getNativeBaselineConversion, type CutoverDispatchSurface } from './connectors'
 import { assertDirectories, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, boundedEntries, publishPrivate, readPrivate, readRegular, targetPath } from './files'
@@ -190,7 +190,7 @@ export class WorkflowCutoverCoordinator {
     if (pin.actorId !== command.expectedActorId || pin.deviceId !== command.expectedDeviceId || pin.epoch !== command.expectedEpoch || pin.instanceId !== command.instanceId || pin.projectId !== command.projectId) cutoverFailure('CUTOVER_SCOPE_CONFLICT', 'Original native pin differs from the immutable stage command')
   }
   private async inventory(root: string, guard: () => void): Promise<ImportPreview> {
-    guard(); const discovery = await TrellisImportDiscovery.open(root); guard()
+    guard(); const discovery = await ProjectImportDiscovery.open(root); guard()
     const preview = await discovery.preview(); guard(); return preview
   }
   private async review(root: string, request: ReviewRequest, transport: CutoverTransport, guard: () => void): Promise<{ inventory: ImportPreview; blockers: string[]; plan: ReturnType<typeof buildNativeWorkflowConnector>; actualFiles: { targetPath: string; beforeDigest: string | null; afterDigest: string | null }[]; connectorDigest: string }> {

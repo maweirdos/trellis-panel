@@ -36,7 +36,7 @@ export const PAGE_NAVIGATION = {
   },
   crux: {
     title: '团队协作', domain: 'team', scope: 'local', icon: 'modules',
-    keywords: 'Crux 团队协作 空间 同事 成员 任务 看板 专项 版本 迭代 分拣台 收件箱 自动化 Agent 技能 小队'
+    keywords: 'crux 团队协作 空间 同事 成员 任务 看板 专项 版本 迭代 分拣台 收件箱 自动化 Agent 技能 小队'
   },
   acp: { title: '工程对话', domain: 'agents', scope: 'project', icon: 'inbox', keywords: 'Agent 对话 ACP 项目 角色 正式任务' },
   channels: { title: '频道', domain: 'agents', scope: 'project', icon: 'inbox', keywords: 'AI 协作频道' },

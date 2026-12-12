@@ -99,7 +99,7 @@ export async function readCruxWorkSource(deps: CruxWorkSourceDependencies, query
 export function renderCruxWorkPrd(source: Pick<CruxWorkSource, 'workspaceKey' | 'spaceId' | 'taskId' | 'material' | 'revision'>): string {
   const material = source.material
   const lines = [
-    `# ${material.title}`, '', `> Crux task: ${source.taskId}`,
+    `# ${material.title}`, '', `> crux task: ${source.taskId}`,
     `> Workspace: ${source.workspaceKey}`, `> Space: ${source.spaceId}`, `> Source revision (sha256): ${source.revision}`,
     '', '## Requirements', '', material.description || '（任务尚未填写需求描述。）'
   ]

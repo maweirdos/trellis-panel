@@ -8,11 +8,11 @@ import { randomUUID } from 'node:crypto'
 
 /**
  * 任务规划管线：Jira issue / 需求描述 → 知识库检索（spec/wiki/需求/归档）
- * → 应用内 AI 生成结构化 Trellis 任务计划（可直接落成 task.json）。
+ * → 应用内 AI 生成结构化 项目任务计划（可直接落成 task.json）。
  * 检索走面板内置倒排索引（毫秒级），AI 只负责组织与规划。
  */
 
-const PLAN_SYSTEM = `你是 Trellis 工作流的首席规划者。基于给定素材（需求原文 + 知识库检索到的 spec/wiki/历史 PRD 摘录）产出一个可直接落成 Trellis 任务的计划。
+const PLAN_SYSTEM = `你是 项目工作流的首席规划者。基于给定素材（需求原文 + 知识库检索到的 spec/wiki/历史 PRD 摘录）产出一个可直接落成 项目任务的计划。
 严格只输出一个 JSON 对象（不要 markdown 代码围栏、不要解释），结构：
 {
   "title": "中文任务标题（<=40字，动词开头，概括交付物）",
@@ -185,7 +185,7 @@ export interface EpicChildPlan {
   subtasks: string[]
 }
 
-const SPLIT_SYSTEM = `你是 Trellis 任务拆分专家。把父任务拆分为 2-6 个可独立交付的子任务（每个子任务一个目录、一个分支）。
+const SPLIT_SYSTEM = `你是 项目任务拆分专家。把父任务拆分为 2-6 个可独立交付的子任务（每个子任务一个目录、一个分支）。
 严格只输出 JSON：{"children":[{"title":"中文标题（<=30字）","description":"一段话范围说明（含输入输出与边界）","subtasks":["- [ ] 步骤"]}]}
 拆分原则：按业务能力或数据流切分，不按技术分层；每个子任务可独立验收；依赖关系写进 description 开头（"依赖 XX 先完成"）。`
 

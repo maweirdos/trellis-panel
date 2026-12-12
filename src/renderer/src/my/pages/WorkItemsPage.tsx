@@ -484,7 +484,7 @@ const BOX_TRIGGER: SelectStyle = {
     'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 text-my-sm text-my-secondary transition-colors duration-100 hover:bg-my-layer-1-hover'
 }
 
-/** 状态字段 → Trellis 工作流入口。生命周期状态由 task.py 管理，面板不直接写
+/** 状态字段 → 项目工作流入口。生命周期状态由 task.py 管理，面板不直接写
  *  task.json；可迁移的状态复制对应受控命令，无可命令的状态如实说明。 */
 function stateWorkflow(dirName: string, stateId: string): { command?: string; hint: string } {
   switch (stateId) {
@@ -498,7 +498,7 @@ function stateWorkflow(dirName: string, stateId: string): { command?: string; hi
     case 'st-review':
       return { hint: '由项目流程推进，无受控命令' }
     default:
-      return { hint: '由 Trellis 工作流管理' }
+      return { hint: '由 项目工作流管理' }
   }
 }
 
@@ -542,7 +542,7 @@ function StateSelect({
       trigger={({ toggle }) => (
         <button
           type="button"
-          title="状态由 Trellis 工作流管理，点开查看流程入口"
+          title="状态由 项目工作流管理，点开查看流程入口"
           onClick={(e) => {
             e.stopPropagation()
             toggle()
@@ -557,7 +557,7 @@ function StateSelect({
     >
       {(close) => (
         <>
-          <DropdownHeader>状态由 Trellis 工作流管理</DropdownHeader>
+          <DropdownHeader>状态由 项目工作流管理</DropdownHeader>
           {states.map((st) => {
             const flow = stateWorkflow(dirName, st.id)
             const isCurrent = st.id === value
@@ -1566,7 +1566,7 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
       {selected.length > 0 && (
         <div className="fixed bottom-8 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-2 shadow-[var(--my-shadow-overlay-200)]">
           <span className="text-my-sm text-my-secondary">已选 {selected.length} 项</span>
-          {/* 批量状态不提供：生命周期状态由 Trellis 工作流逐任务管理（F01 同源），批量写入本就是缓议的受控命令 */}
+          {/* 批量状态不提供：生命周期状态由 项目工作流逐任务管理（F01 同源），批量写入本就是缓议的受控命令 */}
           <Dropdown
             width={170}
             align="right"
@@ -2496,7 +2496,7 @@ function WorkItemsPageInner(): JSX.Element {
         .then(() => useApp.getState().pushToast({ kind: 'success', title: `已复制「${target}」的工作流命令`, body: flow.command }))
         .catch(() => undefined)
     } else {
-      useApp.getState().pushToast({ kind: 'info', title: `「${target}」无受控命令`, body: `${flow.hint}；状态由 Trellis 工作流管理` })
+      useApp.getState().pushToast({ kind: 'info', title: `「${target}」无受控命令`, body: `${flow.hint}；状态由 项目工作流管理` })
     }
   }
 

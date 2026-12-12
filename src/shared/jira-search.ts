@@ -21,7 +21,7 @@ export interface JiraFixVersionRef {
 /**
  * G4 扩充字段的 Jira issue（design §7.1）：issueId/issueTypeId/fixVersionId/
  * description/updatedAtMs。由分页查询（jiraSearchPaged）产出，经
- * TrellisApi.jiraSearchPaged 供 Jira 页创建链消费。
+ * DesktopApi.jiraSearchPaged 供 Jira 页创建链消费。
  */
 export interface JiraIssueDetail extends JiraIssue {
   /** Jira 数字稳定 issue id；服务端未返回时为 null */

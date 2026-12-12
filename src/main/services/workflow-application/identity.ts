@@ -1,4 +1,5 @@
 /** Local identities are private mappings, not team identity or observation grants. */
+import { projectRuntimePath } from '../../platform/storage-paths'
 import { promises as fs } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join, resolve, relative, sep, isAbsolute } from 'node:path'
@@ -21,7 +22,7 @@ const rootKey = (s: string): string => process.platform === 'win32' ? s.toLowerC
 
 export async function resolveApplicationRoot(projectRoot: string): Promise<{ root: string; runtimeDir: string }> {
   const root = await fs.realpath(resolve(projectRoot))
-  const dir = join(root, '.trellis', '.panel', 'runtime')
+  const dir = projectRuntimePath(root)
   if (!resolveAuthorizedDocumentPath(root, '.trellis/.panel/runtime').ok) throw new WorkflowApplicationError('SCOPE_CHANGED', 'Workflow runtime ancestor escapes the trusted project')
   await fs.mkdir(dir, { recursive: true })
   const runtimeDir = await fs.realpath(dir)
@@ -113,7 +114,7 @@ export async function resolveApplicationTask(root: string, identity: Application
       if (dir === relativeDir) continue
       let other: string | null = null
       try { other = await readId(dir) } catch { /* Other invalid tasks cannot claim this ID. */ }
-      if (other === taskId) throw new WorkflowApplicationError('REVISION_CONFLICT', 'The same Trellis task ID exists in multiple directories; explicit alias resolution is required')
+      if (other === taskId) throw new WorkflowApplicationError('REVISION_CONFLICT', 'The same crux task ID exists in multiple directories; explicit alias resolution is required')
     }
   }
   const taskRef = taskRefFor(taskId, relativeDir)
@@ -121,7 +122,7 @@ export async function resolveApplicationTask(root: string, identity: Application
   if (alias && alias.currentDir !== relativeDir) {
     let originalExists = true
     try { await fs.stat(join(root, alias.currentDir)) } catch (e) { if (e && typeof e === 'object' && 'code' in e && e.code === 'ENOENT') originalExists = false; else throw e }
-    if (originalExists || !taskId || alias.trellisTaskId !== taskId) throw new WorkflowApplicationError('REVISION_CONFLICT', 'Existing task alias requires explicit verification before retargeting')
+    if (originalExists || !taskId || alias.projectTaskId !== taskId) throw new WorkflowApplicationError('REVISION_CONFLICT', 'Existing task alias requires explicit verification before retargeting')
   }
   if (alias && alias.status !== 'verified') throw new WorkflowApplicationError('REVISION_CONFLICT', 'Task alias is not verified')
   await control.upsertAlias(taskRef, taskId, relativeDir)

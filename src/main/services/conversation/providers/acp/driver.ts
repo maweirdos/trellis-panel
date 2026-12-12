@@ -7,7 +7,7 @@ import type { ChatAttachment } from '../../../../../shared/conversation/chatAtta
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
 import type { ConversationDriverDescriptor, ConversationDriverOption } from '../../../../../shared/conversation/driverCatalog'
 import type { ProviderApprovalDecision } from '../../../../../shared/conversation/providerPolicy'
-import { DaemonError } from '../../../../daemon/errors'
+import { DaemonError } from '../../../../platform/errors'
 import { listLocalProviders, resolveAdmittedLocalProvider } from '../../../acp/local-providers'
 import { AcpProtocolError, AcpV2Client, ACP_V2_METHODS, normalizeSessionConfigOption } from '../../../acp/v2'
 import type { AcpClientNotification, AcpClientRequest, AcpVersionedInitialize } from '../../../acp/v2'
@@ -181,7 +181,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
       options, selectedModel: model.currentValue,
       actions: driverActionEvidence({
         chat: { state: 'verified', source: 'native-session', detail: 'ACP v2 握手及原生模型目录已经确认。' },
-        planning: hostUnsupported('ACP 扩展未提供 Crux 可强制执行的只读边界。'),
+        planning: hostUnsupported('ACP 扩展未提供 crux 可强制执行的只读边界。'),
         execution: hostUnsupported('ACP 扩展的工具权限无法按团队执行授权逐项确认。'),
         toolApproval: hostUnsupported('当前会话自动拒绝客户端权限请求。'),
         ...this.observedAction,

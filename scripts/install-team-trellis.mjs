@@ -223,7 +223,7 @@ function readBackup(root, id) {
   return { directory, record, revision: data.hash }
 }
 
-/** Fixed six-file Trellis adapter installer; never mutates tasks, config or specs. */
+/** Fixed six-file crux adapter installer; never mutates tasks, config or specs. */
 export async function installTeamTrellis({ root: input, apply = false, rollback = null }) {
   const root = rootPath(input)
   if (rollback !== null) {
@@ -290,5 +290,5 @@ async function main() {
   if (!result.ok) process.exitCode = 1
 }
 if (process.argv[1] && key(resolve(process.argv[1])) === key(fileURLToPath(import.meta.url))) {
-  main().catch(error => { process.stderr.write(`Team Trellis installation refused: ${error.message}\n`); process.exitCode = 1 })
+  main().catch(error => { process.stderr.write(`Team crux installation refused: ${error.message}\n`); process.exitCode = 1 })
 }

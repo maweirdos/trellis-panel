@@ -3,6 +3,9 @@ import type { AiApiFormat, AiChatResult, AiConfig, AiConnectionTestResult, ChatI
 import { errorMessage, isAbortError } from '../../shared/errors'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'
 import { proxiedFetch } from './proxy'
+import { writeAtomic } from '../platform/files'
+import { isPackagedApp } from '../platform/host-env'
+import { modelCatalogPath, profileRoot } from '../platform/storage-paths'
 
 /**
  * 应用内 AI 客户端 —— OpenAI 兼容 /chat/completions。
@@ -1418,9 +1421,10 @@ interface ModelsDevEntry {
 }
 
 async function loadModelsDevCatalog(app: { getPath: (name: 'userData' | 'home' | 'appData' | 'temp') => string }): Promise<Record<string, ModelsDevModel> | null> {
-  const { readFileSync, writeFileSync, existsSync, mkdirSync, statSync } = await import('fs')
-  const { join, dirname } = await import('path')
-  const cachePath = join(app.getPath('userData'), 'models-dev.json')
+  const { readFileSync, existsSync, statSync } = await import('fs')
+  let cachePath: string | undefined
+  try { cachePath = modelCatalogPath(profileRoot(app), isPackagedApp() ? 'production' : 'development', true) }
+  catch { process.emitWarning('本地模型目录缓存不可用', { code: 'MODEL_CACHE_UNAVAILABLE' }) }
   const fresh = (p: string): boolean => {
     try {
       return existsSync(p) && Date.now() - statSync(p).mtimeMs < MODELS_DEV_TTL
@@ -1445,9 +1449,11 @@ async function loadModelsDevCatalog(app: { getPath: (name: 'userData' | 'home' |
       return null
     }
   }
-  if (fresh(cachePath)) {
-    const parsed = parse(readFileSync(cachePath, 'utf-8'))
-    if (parsed) return parsed
+  if (cachePath && fresh(cachePath)) {
+    try {
+      const parsed = parse(readFileSync(cachePath, 'utf-8'))
+      if (parsed) return parsed
+    } catch { cachePath = undefined }
   }
   try {
     const controller = new AbortController()
@@ -1457,15 +1463,17 @@ async function loadModelsDevCatalog(app: { getPath: (name: 'userData' | 'home' |
     const raw = await res.text()
     const parsed = parse(raw)
     if (parsed) {
-      mkdirSync(dirname(cachePath), { recursive: true })
-      writeFileSync(cachePath, raw, 'utf-8')
+      if (cachePath) {
+        try { writeAtomic(cachePath, raw) }
+        catch { process.emitWarning('模型目录缓存写入失败', { code: 'MODEL_CACHE_WRITE_FAILED' }) }
+      }
       return parsed
     }
   } catch {
     // 离线/超时：回退到过期缓存（如果有）
   }
   try {
-    if (existsSync(cachePath)) return parse(readFileSync(cachePath, 'utf-8'))
+    if (cachePath && existsSync(cachePath)) return parse(readFileSync(cachePath, 'utf-8'))
   } catch {
     // ignore
   }

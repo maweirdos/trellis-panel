@@ -1,11 +1,13 @@
+import { accountChangeChannel, sessionKeys } from './session-keys'
 import { z } from 'zod'
+import { sessionProofHeaders, sessionVerified } from '../../../src/shared/contracts/team-session'
 import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema, teamCommandReplySchema, teamIdSchema, type TeamCommandReply, type TeamSession } from './contracts'
 
 export class ApiError extends Error {
   constructor(readonly code: string, message: string, readonly status = 0, readonly uncertain = false) { super(message) }
 }
 export const authEvents = new EventTarget()
-const sessionSignalKey = 'trellis-team-session-signal-v1'
+const sessionSignalKey = accountChangeChannel
 const sessionSignalOwner = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
 /** Broadcast only a change signal, never account details or credentials. */
 export function publishSessionChange(): void {
@@ -37,9 +39,9 @@ export async function request<T>(path: string, schema: z.ZodType<T>, options: Re
   try {
     dispatched = true
     const response = await fetch(path, { method: encoded === undefined ? 'GET' : 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal,
-      headers: { ...(encoded === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': options.csrfToken ?? currentSession?.csrfToken ?? '' }), ...(originalSession?.csrfToken ? { 'X-Trellis-Session-Proof': originalSession.csrfToken } : {}) }, body: encoded })
+      headers: { ...(encoded === undefined ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': options.csrfToken ?? currentSession?.csrfToken ?? '' }), ...(originalSession?.csrfToken ? sessionProofHeaders(originalSession.csrfToken) : {}) }, body: encoded })
     if (!stillOwned()) { await response.body?.cancel().catch(() => {}); throw new ApiError('OWNER_CHANGED', '来源已改变，原操作结果仍需由原账号核对', 0, encoded !== undefined) }
-    if (scoped && response.ok && response.headers.get('X-Trellis-Session-Verified') !== '1') { await response.body?.cancel().catch(() => {}); throw new ApiError('SESSION_PROOF_UNAVAILABLE', '团队服务尚未支持账号隔离核对，请升级服务后重试', response.status, encoded !== undefined) }
+    if (scoped && response.ok && !sessionVerified(response.headers)) { await response.body?.cancel().catch(() => {}); throw new ApiError('SESSION_PROOF_UNAVAILABLE', '团队服务尚未支持账号隔离核对，请升级服务后重试', response.status, encoded !== undefined) }
     const length = Number(response.headers.get('Content-Length'))
     if (Number.isFinite(length) && length > TEAM_MAX_RESPONSE_BYTES) { await response.body?.cancel().catch(() => {}); throw new ApiError('INVALID_RESPONSE', '团队响应超过读取限额', response.status, encoded !== undefined) }
     if (!response.body) throw new ApiError('INVALID_RESPONSE', '团队响应没有正文', response.status, encoded !== undefined)
@@ -91,7 +93,7 @@ const journalEntrySchema = z.object({ commandId: teamIdSchema, accountId: teamId
 const journalSchema = z.array(journalEntrySchema).max(50)
 export type PendingCommand = z.infer<typeof journalSchema>[number]
 export type WorkspaceCommandReference = z.infer<typeof workspaceReferenceSchema>
-const STORAGE = 'trellis-team-command-refs-v1'
+const STORAGE = sessionKeys.commands
 export const commandEvents = new EventTarget()
 function readJournal(): PendingCommand[] {
   const raw = sessionStorage.getItem(STORAGE)
@@ -191,7 +193,7 @@ export async function reconcileCommand(entry: PendingCommand, options: Omit<Comm
 /** Explicitly archive references, preserving uncertainty and a bounded metadata-only history. */
 export function archiveCommand(entry: PendingCommand, outcomeUnknown: boolean): void {
   if (currentSession?.person.userId !== entry.accountId) throw new ApiError('OWNER_CHANGED', '请使用原操作账号归档引用')
-  const historyKey = 'trellis-team-command-history-v1'
+  const historyKey = sessionKeys.history
   const historySchema = z.array(journalEntrySchema.extend({ archivedAt: z.number().int(), outcomeUnknown: z.boolean() }).strict()).max(100)
   try {
     const raw = sessionStorage.getItem(historyKey), history = raw ? historySchema.parse(JSON.parse(raw)) : []

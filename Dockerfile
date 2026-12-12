@@ -15,6 +15,7 @@ WORKDIR /build/packages/team-web
 COPY packages/team-web/package.json packages/team-web/package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
 COPY packages/team-web/ ./
+COPY packages/workspace-ui/src/ /build/packages/workspace-ui/src/
 COPY src/shared/ /build/src/shared/
 COPY src/renderer/src/ /build/src/renderer/src/
 COPY resources/brand/ /build/resources/brand/

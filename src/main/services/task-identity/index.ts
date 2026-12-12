@@ -1,16 +1,17 @@
+import { projectRuntimePath } from '../../platform/storage-paths'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join, resolve, sep } from 'path'
 
 /**
  * 任务身份纯函数层（design §2/§3.1，S0 G3 第一片）：
- * 路径 → Trellis 任务定位、task.json.id 读取与 taskRef 派生、归档续接扫描输入。
+ * 路径 → 项目任务定位、task.json.id 读取与 taskRef 派生、归档续接扫描输入。
  *
  * 语义红线（design §3.1）：
  * - taskRef 是绑定内稳定本机 ID，映射 task.json.id 与原始相对目录；
  *   无 task.json.id 时按目录派生，不按文件名相似度或当前 UI 选中任务猜归属。
  * - 归档续接只认「原路径消失且唯一同 ID 目标」（判定在控制库 verifyTaskAliases）；
  *   多候选/复制目录/重复 ID → 待确认，不自动合并。
- * - 本模块不落库、不产生 IO 副作用（readTrellisTaskId/scanKnownTaskDirs 为只读探测）；
+ * - 本模块不落库、不产生 IO 副作用（readProjectTaskId/scanKnownTaskDirs 为只读探测）；
  *   写入控制库的编排（worker 调用）在 observability/service.ts，避免循环依赖。
  */
 
@@ -22,7 +23,7 @@ export function toRepoRelativeDir(root: string, taskDirPath: string): string {
   return rel
 }
 
-export interface ParsedTrellisTaskPath {
+export interface ParsedProjectTaskPath {
   /** 任务目录（不含 .trellis/tasks/ 前缀；归档任务为其末段目录名）。 */
   taskDir: string
   /** 任务目录内相对文件（如 `prd.md`、`research/x.md`）。 */
@@ -37,7 +38,7 @@ export interface ParsedTrellisTaskPath {
  * 解析一个绝对路径是否落在 .trellis/tasks 结构内（吸收 acp.ts 原正则；
  * archive/ 单独识别——旧逻辑把 `archive` 当 taskDir，此处显式区分）。
  */
-export function parseTrellisTaskPath(root: string, rawPath: string): ParsedTrellisTaskPath | null {
+export function parseProjectTaskPath(root: string, rawPath: string): ParsedProjectTaskPath | null {
   const p = rawPath.replace(/\\/g, '/')
   const m = p.match(/^(?:.*\/)?\.trellis\/tasks\/(.+)$/)
   if (m === null) return null
@@ -65,7 +66,7 @@ export function parseTrellisTaskPath(root: string, rawPath: string): ParsedTrell
 const TASK_JSON_READ_LIMIT_BYTES = 256 * 1024
 
 /** 读取任务目录的 task.json.id；缺失/超限/坏 JSON → null（不猜、不抛出）。 */
-export function readTrellisTaskId(root: string, repoRelativeDir: string): string | null {
+export function readProjectTaskId(root: string, repoRelativeDir: string): string | null {
   const file = join(resolve(root), ...repoRelativeDir.split('/'), 'task.json')
   try {
     const st = statSync(file)
@@ -85,8 +86,8 @@ export function readTrellisTaskId(root: string, repoRelativeDir: string): string
  * - 无 id（task.json 未写/损坏）→ `dir:<repoRelativeDir>`（目录移动即断链，显示待确认）。
  * 前缀隔离两种来源，避免 id 恰与目录名同形时串线。
  */
-export function taskRefFor(trellisTaskId: string | null, repoRelativeDir: string): string {
-  return trellisTaskId !== null ? `task:${trellisTaskId}` : `dir:${repoRelativeDir}`
+export function taskRefFor(projectTaskId: string | null, repoRelativeDir: string): string {
+  return projectTaskId !== null ? `task:${projectTaskId}` : `dir:${repoRelativeDir}`
 }
 
 /** scanKnownTaskDirs 输出项（verifyTaskAliases 的 known 输入口径）。 */
@@ -94,7 +95,7 @@ export interface KnownTaskDir {
   /** 仓库相对目录（正斜杠）。 */
   dir: string
   /** task.json.id；缺失/不可读为 null（此时只做存在性续接，不做同 ID 归并）。 */
-  trellisTaskId: string | null
+  projectTaskId: string | null
 }
 
 function listTaskDirsUnder(dir: string): string[] {
@@ -116,7 +117,7 @@ export function scanKnownTaskDirs(root: string): KnownTaskDir[] {
   const tasksRoot = join(resolve(root), '.trellis', 'tasks')
   const out: KnownTaskDir[] = []
   const push = (repoRelativeDir: string): void => {
-    out.push({ dir: repoRelativeDir, trellisTaskId: readTrellisTaskId(root, repoRelativeDir) })
+    out.push({ dir: repoRelativeDir, projectTaskId: readProjectTaskId(root, repoRelativeDir) })
   }
   for (const name of listTaskDirsUnder(tasksRoot)) {
     if (name === 'archive') continue
@@ -135,7 +136,7 @@ export function scanKnownTaskDirs(root: string): KnownTaskDir[] {
 
 /** runtime 目录路径（不创建；创建走 identity.ensureRuntimeDir）。 */
 export function runtimeDirOf(root: string): string {
-  return join(resolve(root), '.trellis', '.panel', 'runtime')
+  return projectRuntimePath(resolve(root))
 }
 
 /** 绑定/库文件是否已存在（决定是否值得拉起观测 worker）。 */

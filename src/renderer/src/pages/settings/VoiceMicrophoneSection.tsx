@@ -176,7 +176,7 @@ export function VoiceMicrophoneSection({
     if (active.recorder && active.recorder.state !== 'inactive') active.recorder.stop()
     active.stream?.getTracks().forEach((track) => track.stop())
     void active.context?.close().catch(() => {})
-    void window.trellis?.speech?.cancel(active.id).catch(() => {})
+    void window.crux?.speech?.cancel(active.id).catch(() => {})
   }, [])
 
   const discardRecording = useCallback(() => {
@@ -196,7 +196,7 @@ export function VoiceMicrophoneSection({
   const devicesKnown = devices.some((d) => Boolean(d.deviceId))
 
   const startTest = async (): Promise<void> => {
-    const bridge = window.trellis?.speech
+    const bridge = window.crux?.speech
     releaseCapture()
     discardRecording()
     setTestError(null)

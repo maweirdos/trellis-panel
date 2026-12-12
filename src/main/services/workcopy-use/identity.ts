@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { WorkcopyIdentity, WorkcopyObservation } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function physical(path: string): { path: string; id: string } {

@@ -5,9 +5,9 @@ import { z } from 'zod'
 import { processOwnerSchema } from '../../../shared/daemon/identity'
 import { teamTaskRulesContextSchema } from '../../../shared/agent-rules'
 import { cruxProgressSessionSchema, type CruxProgressSession } from '../../../shared/crux-task-progress'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { processIdentity } from '../../daemon/native'
-import { readBounded, writeAtomic } from '../../daemon/files'
+import { readBounded, writeAtomic } from '../../platform/files'
 import { resolveWorkcopy } from './identity'
 
 export const taskSessionExpectedSchema = z.object({ engine: z.enum(['pi', 'acp']), taskDir: z.string().min(1).max(200).optional(), task: teamTaskRulesContextSchema.optional() }).strict()

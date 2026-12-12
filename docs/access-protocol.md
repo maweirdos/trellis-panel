@@ -1,26 +1,15 @@
-# Trellis Panel Access Protocol (TPAP) v1
-
-> 状态：v1 已实现（`src/main/services/access/`）
-> 传输：HTTP/JSON over TCP，仅本机环回
-
-## Clean-room 声明
-
-本协议为 trellis-panel 项目的**独立设计**。设计过程中仅吸收了业界对"本地服务控制面"的通用
-思想分类（资源模型、游标重连、幂等变更、鉴权门槛等软件工程通用概念），**未复制任何第三方
-项目的源代码、文档原文或 patch**。本项目为 MIT 许可，与任何 LGPL/GPL 项目不发生代码级接触。
+# crux 本机接入协议（TPAP）v1
 
 ## 1. 定位与边界
 
-TPAP 是 trellis-panel 的**本地控制面**，让外部 AI 工具（编辑器插件、CLI 脚本、其他 agent）
-在不打开面板的情况下：
+crux 启用本地接入后，编辑器插件、CLI 和其他客户端可以通过 HTTP/JSON 执行以下操作。
 
 - 感知面板当前打开的项目与任务状态（读）；
 - 检索项目 spec / 任务上下文 / 网关知识（读）；
 - 经 MCP 知识网关调用工具（受控写）；
 - 订阅状态变更事件（游标增量拉取）。
 
-它**不是**：远程桌面、任意 shell 服务、模型供应商代理、或公网网关。所有监听恒定绑定
-`127.0.0.1`，没有任何局域网或外网暴露面（与只读 Web 看板的 `lanAccess` 开关完全独立）。
+服务仅监听 `127.0.0.1`。只读 Web 看板的 `lanAccess` 开关不影响此服务。
 
 ## 2. 资源模型
 
@@ -72,8 +61,7 @@ TPAP 是 trellis-panel 的**本地控制面**，让外部 AI 工具（编辑器�
 ## 5. 安全门槛（缺一不可）
 
 1. **仅环回**：`server.listen(port, '127.0.0.1')` 硬编码，代码层不存在改绑 0.0.0.0 的配置项。
-2. **Bearer token**：64 位 hex（32 字节随机），落盘于 `<userData>/access-token`，重启不变；
-   比较采用常量时间算法。所有请求先过鉴权，失败一律 401，不区分"缺 header"与"错 token"。
+2. **Bearer token** 使用 32 个随机字节编码的 64 位十六进制值。所有请求先校验凭据和作用域。缺少凭据、凭据无效或越权时返回 401。
 3. **confirm 门槛**：变更类操作（`tools/call`、`token/rotate`）请求体必须显式
    `"confirm": true`，否则 422 `E_DENIED` 且**不产生任何副作用**。这是防"客户端误重试/
    半实现客户端"误触发变更的最后一道闸。
@@ -85,9 +73,9 @@ TPAP 是 trellis-panel 的**本地控制面**，让外部 AI 工具（编辑器�
 
 ## 6. token 生命周期
 
-- 首次使用时懒生成并落盘（外部工具拿到一次即可长期配置）；
-- 设置页可一键复制"端点 + token"、可重置；
-- 重置即时生效：旧 token 立即 401，新 token 落盘生效（无需重启服务）。
+- 从设置页复制长期令牌。它由系统加密后保存到 `<userData>/access-token.protected`。首次读取旧明文时先加密、回读并验证，再移除原件。加密不可用或解密失败时保留已有凭据并拒绝启动服务。
+- 监听成功后创建独立的 `<userData>/access-token`，仅用于 `/tpap/v1/apps/` 下的操作和 `/tpap/v1/mcp`。客户端每次从端点描述文件旁重新读取。服务停止时撤销授权并尝试移除文件。异常退出残留的值在重启后失效。
+- 重置会轮换长期令牌和当前客户端令牌。旧令牌失效。客户端不得把运行期令牌保存为长期配置。
 
 ## 7. 版本化
 
@@ -108,8 +96,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   http://127.0.0.1:39580/tpap/v1/tools/call
 ```
 
-回归验证：`node scripts/smoke/tpap.mjs`（401 / 422 / 幂等重放 / 游标增量 / token 轮换全链路断言）。
-
 ## 9. Local application resources
 
 These routes use the same application runtime as the header panel and Run tool page.
@@ -129,4 +115,4 @@ App mutations require a 1-64 character `requestId` containing letters, digits, `
 
 Application lifecycle events use `application.state`, `application.attention` and `application.done` with root/app/run identity, process state, readiness state and approval status only. Event history contains neither console output nor environment values. Read bounded output explicitly through `/apps/logs`, observing its run ID, cursor and truncation flag.
 
-The installed `tpanel app` client reads a non-secret `<userData>/access-endpoint.json` descriptor and the sibling token file. The descriptor advertises only the active loopback endpoint; disabling/stopping the service clears the running endpoint. Clients reread the credential after token rotation and reject non-loopback descriptors. Installation never enables the access setting. See [local application runtime](local-app-runtime.md) for startup examples, environment syntax, CLI usage and lifecycle limitations.
+`crux-cli app` 从 `<userData>/access-endpoint.json` 读取当前环回端点。描述文件不含令牌。安装命令不会自动开启服务。命令和运行条件见[本机应用运行](local-app-runtime.md)。

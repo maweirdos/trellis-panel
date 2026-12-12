@@ -1,16 +1,17 @@
-import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from './host-env'
+import { profilePaths } from '../platform/storage-paths'
+import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from '../platform/host-env'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { cachedGuardianExecutable, nativeResource, powershellPath, processIdentity, protectDirectory } from './native'
-import { readBounded, writeExclusiveAtomic } from './files'
+import { readBounded, writeExclusiveAtomic } from '../platform/files'
 import { nativeJobProofSchema } from './job-proof'
 import { processOwnerSchema } from '../../shared/daemon/identity'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 import { verifyGuiJobRoot } from './lifecycle-native'
-import { fastDetachProcess, fastWaitGuiJobExit } from './win32-fast'
+import { fastDetachProcess, fastWaitGuiJobExit } from '../platform/win32-fast'
 
 const markerPrefix = '--trellis-gui-contained='
 const sameBirth = (a: string, b: string): boolean => BigInt(a) / 10n === BigInt(b) / 10n
@@ -32,7 +33,7 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
   const identity = { userId: owner.userId, mode, appVersion: getAppVersion(),
     profileId: digest(`${owner.userId}\0${userData.toLowerCase()}\0${mode}`),
     installationId: digest(realpathSync(getAppPath()).toLowerCase()) }
-  const base = join(userData, 'daemon-v1', mode, 'gui-jobs')
+  const base = join(profilePaths(userData, mode).runtime, 'gui-jobs')
   mkdirSync(base, { recursive: true })
   if (lstatSync(base).isSymbolicLink()) throw new DaemonError('E_DENIED', '桌面进程范围目录不能重定向。')
   const markers = argumentsAtLaunch.filter(value => value.startsWith(markerPrefix))
@@ -53,10 +54,10 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
       realpathSync.native(proof.root.executable).toLowerCase() !== realpathSync.native(owner.executable).toLowerCase()) {
       throw new DaemonError('E_DENIED', '桌面进程范围见证不属于当前原生代次。')
     }
-    await verifyGuiJobRoot(join(userData, 'daemon-v1', mode), proof)
+    await verifyGuiJobRoot(profilePaths(userData, mode).runtime, proof)
     return true
   }
-  const cacheDir = join(userData, 'daemon-v1', mode, 'native-cache')
+  const cacheDir = join(profilePaths(userData, mode).runtime, 'native-cache')
   mkdirSync(directory); await protectDirectory(directory)
   const childArgs = argumentsAtLaunch.filter(value => !value.startsWith('--trellis-role='))
   childArgs.push('--trellis-role=gui', markerPrefix + nonce)

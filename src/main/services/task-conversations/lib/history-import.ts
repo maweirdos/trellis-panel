@@ -26,21 +26,21 @@ export function importHistory(root: string, known: KnownTaskDir[], items: Extern
     const owners = store.owners()
     const exact = known.find(task => task.dir === hint.taskDir)
     let task: KnownTaskDir | undefined
-    if (hint.trellisId) {
+    if (hint.projectTaskId) {
       // A reused original is never redirected to some other task with the historical ID.
-      if (exact && exact.trellisTaskId !== hint.trellisId) continue
-      const matches = known.filter(item => item.trellisTaskId === hint.trellisId)
+      if (exact && exact.projectTaskId !== hint.projectTaskId) continue
+      const matches = known.filter(item => item.projectTaskId === hint.projectTaskId)
       if (matches.length !== 1) continue
       task = matches[0]
     } else {
       // Paths cannot establish an archived/renamed task's stable identity.
       if (!exact || exact.dir.startsWith('.trellis/tasks/archive/') || !existedAt(root, exact, hint.occurredAt)) continue
-      if (owners.some(owner => (owner.currentDir === exact.dir || owner.priorDirs.includes(exact.dir)) && owner.trellisId !== exact.trellisTaskId)) continue
+      if (owners.some(owner => (owner.currentDir === exact.dir || owner.priorDirs.includes(exact.dir)) && owner.projectTaskId !== exact.projectTaskId)) continue
       task = exact
     }
-    if (task.trellisTaskId && known.filter(item => item.trellisTaskId === task.trellisTaskId).length !== 1) continue
+    if (task.projectTaskId && known.filter(item => item.projectTaskId === task.projectTaskId).length !== 1) continue
     const owner = owners.find(item => sameTask(item, task))
-    if (!owner && task.trellisTaskId && owners.some(item => item.trellisId === task.trellisTaskId)) continue
+    if (!owner && task.projectTaskId && owners.some(item => item.projectTaskId === task.projectTaskId)) continue
     store.bind(owner ?? store.owner(task), conversation, 'runtime', now)
   }
 }

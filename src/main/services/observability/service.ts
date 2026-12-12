@@ -30,7 +30,7 @@ import { redactText, type StoreBindingContext, type StoreLimits, type VerifyAlia
 import { createBoundedWorker } from '../worker-limits'
 import { neighborWorkerFile } from '../worker-path'
 import type { ObservationWorkerRequest, ObservationWorkerResponse } from './observation-worker'
-import { readTrellisTaskId, scanKnownTaskDirs, taskRefFor, observationRuntimeExists } from '../task-identity'
+import { readProjectTaskId, scanKnownTaskDirs, taskRefFor, observationRuntimeExists } from '../task-identity'
 
 /**
  * 观测存储主进程服务（S0 G3 第一片，design §4/§5.1/§5.2）：
@@ -533,10 +533,10 @@ export function unsubscribeObservations(subscriptionId: string): void {
 export function noteTaskDir(root: string, taskDir: string): void {
   if (worker === null || workerRoot !== root || workerBinding === null) return
   const repoRelativeDir = `.trellis/tasks/${taskDir}`
-  const trellisTaskId = readTrellisTaskId(root, repoRelativeDir)
+  const projectTaskId = readProjectTaskId(root, repoRelativeDir)
   void workerRequest({
     op: 'recordAlias',
-    args: { taskRef: taskRefFor(trellisTaskId, repoRelativeDir), trellisTaskId, dir: repoRelativeDir }
+    args: { taskRef: taskRefFor(projectTaskId, repoRelativeDir), projectTaskId, dir: repoRelativeDir }
   }).catch(() => {
     /* 登记失败不阻塞 watcher 事件流 */
   })

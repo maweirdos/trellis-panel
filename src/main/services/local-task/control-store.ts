@@ -1,3 +1,4 @@
+import { projectRuntimePath } from '../../platform/storage-paths'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
@@ -238,7 +239,7 @@ export class LocalControlStore {
   /** Association, alias and linked checkpoint share one bounded control transaction. */
   commitSourceLink(input: {
     operationId: string; workspaceId: string; sourceKind: string; sourceKey: string
-    taskRef: string; trellisTaskId: string | null; dir: string; payload: Record<string, unknown>
+    taskRef: string; projectTaskId: string | null; dir: string; payload: Record<string, unknown>
   }): void {
     const db = this.requireDb()
     db.exec('BEGIN IMMEDIATE')
@@ -248,7 +249,7 @@ export class LocalControlStore {
       const existing = db.prepare('SELECT id FROM source_links WHERE workspaceId=? AND sourceKind=? AND sourceKey=? AND taskRef=? LIMIT 1')
         .get(input.workspaceId, input.sourceKind, input.sourceKey, input.taskRef)
       if (!existing) this.insertSourceLink(input)
-      const alias = upsertTaskAliasRecord(db, input.taskRef, input.trellisTaskId, input.dir)
+      const alias = upsertTaskAliasRecord(db, input.taskRef, input.projectTaskId, input.dir)
       if (!alias) throw new Error('来源关联的任务别名无法确认')
       const next: LocalOperationPayload = { ...operation.payload, finalDir: input.dir }
       db.prepare('UPDATE local_operations SET stage=?, payloadJson=?, updatedAtMs=? WHERE operationId=?')
@@ -288,9 +289,9 @@ export class LocalControlStore {
     this.requireDb().prepare("DELETE FROM source_links WHERE id=? AND workspaceId=? AND taskRef=? AND sourceKind='integration.pull_request'").run(id, workspaceId, taskRef)
   }
 
-  upsertAlias(taskRef: string, trellisTaskId: string | null, dir: string): TaskAliasRecord | null {
+  upsertAlias(taskRef: string, projectTaskId: string | null, dir: string): TaskAliasRecord | null {
     const db = this.requireDb()
-    return upsertTaskAliasRecord(db, taskRef, trellisTaskId, dir)
+    return upsertTaskAliasRecord(db, taskRef, projectTaskId, dir)
   }
 
   getAlias(taskRef: string): TaskAliasRecord | null {
@@ -301,7 +302,7 @@ export class LocalControlStore {
 
 /** 项目 runtime 目录（<root>/.trellis/.panel/runtime；与 observability/identity.ensureRuntimeDir 同规则）。 */
 export function localRuntimeDirOf(root: string): string {
-  return join(root, '.trellis', '.panel', 'runtime')
+  return projectRuntimePath(root)
 }
 
 /** 控制库文件是否已存在（不创建）。 */

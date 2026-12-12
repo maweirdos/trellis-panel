@@ -1,3 +1,4 @@
+import { profileRoot } from '../../platform/storage-paths'
 import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -88,7 +89,7 @@ export function resolveOpenArtifactCliPaths(): OpenArtifactCliPaths | null {
 }
 
 /**
- * Keep `<homeDir>/runtime/<version>` in sync when Crux updates the i18n overlay or switches
+ * Keep `<homeDir>/runtime/<version>` in sync when crux updates the i18n overlay or switches
  * to a custom Fork carrying the same semver version. Only removes a stale cached copy
  * strictly inside `<homeDir>/runtime/`.
  */
@@ -121,7 +122,7 @@ export function syncSharedOpenArtifactRuntimeCache(homeDir: string, cli: OpenArt
 }
 
 export function resolveOpenArtifactHomeDir(): string {
-  const dir = join(app.getPath('userData'), 'open-artifact')
+  const dir = join(profileRoot(app), 'open-artifact')
   mkdirSync(dir, { recursive: true })
   return dir
 }
@@ -183,7 +184,7 @@ function trimOversizedLog(logFile: string): void {
 }
 
 /**
- * Spawn Open Artifact daemon using Crux's verified standalone Node runtime.
+ * Spawn Open Artifact daemon using crux's verified standalone Node runtime.
  * Never sets ELECTRON_RUN_AS_NODE and hides console windows on Windows.
  */
 export function spawnManagedOpenArtifactDaemon(input: SpawnManagedDaemonInput): ChildProcess {

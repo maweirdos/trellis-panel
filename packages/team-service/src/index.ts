@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { WORKFLOW_ID_MAX_LENGTH } from '../../../src/shared/workflow/identity'
+import { legacySessionProofHeader, sessionProofHeader } from '../../../src/shared/contracts/team-session'
 export { portableWorkflowDefinitionSchema, portableWorkflowNodeSchema, portableOutputSchema, executionStageSchema } from '../../../src/shared/workflow/portable-definition'
 import { TeamAuthentication } from './auth'
 import { parseTeamConfig, type TeamServiceConfigInput, type TeamServiceConfig } from './config'
@@ -19,7 +20,8 @@ export type TeamService = { app: FastifyInstance; config: TeamServiceConfig; sto
 export async function createTeamService(input: TeamServiceConfigInput): Promise<TeamService> {
   const config = parseTeamConfig(input)
   const store = await TeamStore.open({ dataDir: config.dataDir, issuer: config.oidc?.issuer ?? '', bootstrapSubject: config.bootstrapSubject, identityProvider: config.gitlabBaseUrl || config.gitlabIntegration ? 'gitlab' : 'oidc', sessionTtlMs: config.sessionTtlMs, pairingTtlMs: config.pairingTtlMs, onlineTtlMs: config.onlineTtlMs })
-  const app = Fastify({ routerOptions: { maxParamLength: WORKFLOW_ID_MAX_LENGTH }, bodyLimit: 2 * 1024 * 1024, requestTimeout: 15_000, connectionTimeout: 10_000, keepAliveTimeout: 5000, logController: new LogController({ disableRequestLogging: true }), logger: config.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-csrf-token"]', 'req.headers["x-trellis-session-proof"]', 'res.headers["set-cookie"]'], level: 'info' } : false })
+  const redact = ['req.headers.authorization', 'req.headers.cookie', 'req.headers["x-csrf-token"]', `req.headers["${sessionProofHeader}"]`, `req.headers["${legacySessionProofHeader}"]`, 'res.headers["set-cookie"]']
+  const app = Fastify({ routerOptions: { maxParamLength: WORKFLOW_ID_MAX_LENGTH }, bodyLimit: 2 * 1024 * 1024, requestTimeout: 15_000, connectionTimeout: 10_000, keepAliveTimeout: 5000, logController: new LogController({ disableRequestLogging: true }), logger: config.logger ? { redact, level: 'info' } : false })
   app.decorateRequest('teamPrincipal', null)
   app.setErrorHandler((error, _request, reply) => {
     const http = error instanceof Error ? error as Error & { statusCode?: number; code?: string } : null
@@ -54,8 +56,8 @@ export async function createTeamService(input: TeamServiceConfigInput): Promise<
     const auth = new TeamAuthentication(config, store)
     auth.registerRoutes(app)
     registerJiraOAuthRelayRoutes(app, store, auth, config)
-    app.get('/health', async () => ({ ok: true, value: { service: 'trellis-team', contractVersion: 1 } }))
-    app.get('/ready', async () => { await store.call('health', {}); return { ok: true, value: { service: 'trellis-team', storage: 'ready', contractVersion: 1 } } })
+    app.get('/health', async () => ({ ok: true, value: { service: 'crux', contractVersion: 1 } }))
+    app.get('/ready', async () => { await store.call('health', {}); return { ok: true, value: { service: 'crux', storage: 'ready', contractVersion: 1 } } })
     await registerTeamRoutes(app, store, auth, config)
     let ticking = false
     const tickTimer = setInterval(() => {
@@ -74,7 +76,7 @@ export async function createTeamService(input: TeamServiceConfigInput): Promise<
       }
       for (const name of webFiles) app.get('/' + name, async (_request, reply) => reply.sendFile(name, webDir))
       app.get('/', async (_request, reply) => reply.type('text/html').sendFile('index.html', config.webDir))
-    } else app.get('/', async () => ({ ok: true, value: { service: 'trellis-team', web: 'not-configured' } }))
+    } else app.get('/', async () => ({ ok: true, value: { service: 'crux', web: 'not-configured' } }))
     app.addHook('onClose', async () => { await store.close() })
     await app.ready()
     return { app, config, store, close: () => app.close() }

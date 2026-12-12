@@ -1,4 +1,4 @@
-import { openHostExternalUrl } from '../../../daemon/host-env'
+import { openHostExternalUrl } from '../../../platform/host-env'
 import { createServer } from 'node:http'
 import { z } from 'zod'
 import { GITLAB_OAUTH_REDIRECT_URI, GITLAB_OAUTH_SCOPES } from '../../../../shared/integrations'
@@ -109,7 +109,7 @@ function browserCallback(authorizationUrl: URL, expectedState: string, signal: A
       }
       if (settled || received) { response.writeHead(409).end('Authorization already received'); return }
       received = true
-      response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Crux</title><h1>已收到授权回调</h1><p>请返回 Crux 查看登录结果。可以关闭此页面。</p></html>', () => finish(undefined, callback))
+      response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>crux</title><h1>已收到授权回调</h1><p>请返回 crux 查看登录结果。可以关闭此页面。</p></html>', () => finish(undefined, callback))
     })
     server.headersTimeout = 10000
     server.requestTimeout = 10000

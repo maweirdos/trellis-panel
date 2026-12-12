@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { aiChat } from '../services/ai'
 import { conversationTaskDescriptionSuggestions } from '../services/private-conversations/task-description-suggestions'
 import { getSettings } from '../services/store'
@@ -39,7 +40,7 @@ export function registerPrivateConversationsIpc(deps: WindowDeps): PrivateConver
   const knowledge = new RequirementKnowledgeService()
   let requirements: ConversationRequirements
   const privateConversationNative = <T, M extends RuntimeBodyMethod>(method: M, body: RuntimeBody<M>, commandId?: string, current?: () => boolean): Promise<T> => runtimeCall<T, M>('', method, body, commandId, current)
-  const service = new PrivateConversations({ directory: () => app.getPath('userData'), native: privateConversationNative,
+  const service = new PrivateConversations({ directory: () => profileRoot(app), native: privateConversationNative,
     workspaceHasRequirements: id => requirements.hasDrafts(id),
     publish: (channel, payload) => { if (Object.values(ipcEvent).includes(channel as typeof ipcEvent.acpOutput)) broadcastToWindows(channel, payload) },
     active: () => { const main = deps.getMain(); return Boolean(main && !main.isDestroyed() && main.isVisible() && !main.isMinimized()) } })
@@ -83,7 +84,7 @@ export function registerPrivateConversationsIpc(deps: WindowDeps): PrivateConver
     resolveTarget: (conversation, selection, directoryOwner, current) => {
       current?.()
       if (selection.kind === 'directory') return service.consumeWorkspaceGrant(selection.grantId, directoryOwner).root
-      if (conversation.kind !== 'code' || conversation.workspace.kind !== 'directory') throw new ConversationError('请明确选择 Trellis 工程', IpcErrorCode.InvalidArg)
+      if (conversation.kind !== 'code' || conversation.workspace.kind !== 'directory') throw new ConversationError('请明确选择 crux 工程', IpcErrorCode.InvalidArg)
       return conversation.workspace.root
     },
     openTask: async (root, taskDir, current) => {
@@ -225,7 +226,7 @@ export function registerPrivateConversationsIpc(deps: WindowDeps): PrivateConver
     const input = z.object({ purpose: z.enum(['code', 'trellis-requirement']) }).strict().optional().parse(args[0])
     const main = deps.getMain()
     if (!main) throw new ConversationError('主窗口不可用')
-    const choice = await dialog.showOpenDialog(main, { title: input?.purpose === 'trellis-requirement' ? '选择 Trellis 工程' : '选择 Code 工作目录', properties: ['openDirectory'] })
+    const choice = await dialog.showOpenDialog(main, { title: input?.purpose === 'trellis-requirement' ? '选择 crux 工程' : '选择 Code 工作目录', properties: ['openDirectory'] })
     current()
     if (choice.canceled || !choice.filePaths[0]) return null
     return service.grantDirectory(choice.filePaths[0], documentOwner(event))

@@ -10,7 +10,7 @@ import type { DaemonRepository } from './repository'
 import type { IntegrationScheduler } from './scheduler'
 import type { DaemonWorkspaceScope } from './workspace-scope'
 import type { ProviderDomain } from './provider-domain'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 
 export function installJiraDomain(input: { context: DaemonContext; repository: DaemonRepository; scheduler: IntegrationScheduler; scope: DaemonWorkspaceScope; domain: ProviderDomain; assertOwner(): void; assertTaskRemovable(grant: Parameters<DaemonWorkspaceScope['assert']>[0], task: JiraLocalSnapshot): void; callbacks?: import('../services/integrations/jira-workspace').JiraCallbackPort }) {
   const { context, repository, scheduler, scope, domain, assertOwner } = input

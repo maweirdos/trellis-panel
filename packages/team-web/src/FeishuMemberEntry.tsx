@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Copy, Link2, X } from 'lucide-react'
 import { z } from 'zod'
-import { Button, Modal } from '../../../src/renderer/src/my/ui'
-import { useCopyFeedback } from '../../../src/renderer/src/utils/use-copy-feedback'
+import { Button, Modal, useCopyFeedback } from '../../workspace-ui/src/controls'
 import {
   feishuMemberBase, feishuMemberBindingsSchema, feishuMemberCodeReplySchema
 } from '../../../src/shared/feishu-member'

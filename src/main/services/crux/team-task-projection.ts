@@ -1,3 +1,4 @@
+import { taskSourceMetadata } from '../local-task/project-metadata'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import { cruxSnapshotSchema } from '../../../shared/crux-schema'
@@ -107,7 +108,7 @@ export function projectTeamTaskToLocal(input: TeamTaskProjectionInput): TeamTask
     const dir = record.relativeDir
     if (!dir || !record.localTaskId || !/^\.trellis\/tasks\/(?!archive(?:\/|$))[^/\\:]+$/.test(dir)) fail('task_conflict', '缺少原活动任务的已知相对目录或本机身份，未同步本机状态。')
     const known = scanKnownTaskDirs(root)
-    const matches = known.filter((item) => item.trellisTaskId === record.localTaskId)
+    const matches = known.filter((item) => item.projectTaskId === record.localTaskId)
     if (known.length > 5000 || matches.length !== 1 || matches[0].dir !== dir) fail('task_conflict', '原本机任务目录缺失、身份重复或发生移动，未同步本机状态。')
     assertLocalPath(root, dir)
     const path = `${dir}/task.json`
@@ -115,10 +116,11 @@ export function projectTeamTaskToLocal(input: TeamTaskProjectionInput): TeamTask
     const previous = materialRead(root, path)
     const local = z.object({ id, status: z.string(), meta: z.record(z.string(), z.unknown()) }).passthrough().parse(JSON.parse(previous.body))
     const meta = local.meta
+    const taskSource = taskSourceMetadata(meta)
     if (local.id !== record.localTaskId || meta.panel_operation_id !== record.commandId
-      || meta.panel_trellis_flow_workspace_key !== record.workspaceKey || meta.panel_trellis_flow_space_id !== record.spaceId
-      || meta.panel_trellis_flow_task_id !== record.sourceTaskId || meta.panel_trellis_flow_identity !== record.ownerIdentity) fail('task_conflict', '原本机任务来源身份不匹配，未同步本机状态。')
-    if (meta.panel_trellis_flow_source_revision !== record.sourceRevision) fail('source_changed', '原本机任务的需求材料版本不匹配，保留 PRD 和全部原文件。')
+      || taskSource.workspaceKey !== record.workspaceKey || taskSource.spaceId !== record.spaceId
+      || taskSource.taskId !== record.sourceTaskId || taskSource.ownerIdentity !== record.ownerIdentity) fail('task_conflict', '原本机任务来源身份不匹配，未同步本机状态。')
+    if (taskSource.sourceRevision !== record.sourceRevision) fail('source_changed', '原本机任务的需求材料版本不匹配，保留 PRD 和全部原文件。')
     if (meta.panel_task_authority !== 'team' && !enableTeamAuthority) fail('not_managed', '此任务尚未明确启用团队模式，保留原本机任务语义。')
     if (meta.panel_task_authority !== undefined && meta.panel_task_authority !== 'team') fail('task_conflict', '此任务已声明其它状态权威，不能自动替换。')
     if (meta.panel_team_projection !== undefined) {

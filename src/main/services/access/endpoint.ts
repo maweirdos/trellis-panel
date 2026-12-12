@@ -1,11 +1,8 @@
-import { getUserDataPath } from '../../daemon/host-env'
-import { join } from 'path'
+import { hostPaths } from '../../platform/host-env'
 import { atomicWriteText } from '../local-task/prd'
 
-export const ACCESS_ENDPOINT_FILE = 'access-endpoint.json'
-
 export function accessEndpointPath(): string {
-  return join(getUserDataPath(), ACCESS_ENDPOINT_FILE)
+  return hostPaths().endpoint
 }
 
 /** Discovery contains no credentials; the installed client reads the sibling token file. */

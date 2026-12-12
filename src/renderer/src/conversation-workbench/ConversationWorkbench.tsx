@@ -1,4 +1,4 @@
-import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
+import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
 import type { PersonalAssistantIntent } from '../../../shared/bot-intent'
@@ -1118,7 +1118,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             adopted: false,
           }
 
-      // Orca × Cindy 策略：运行中或工作树存在未提交改动时弹出明确预检确认窗；干净会话零弹窗直接删除
+      // 运行中或工作树存在未提交改动时弹出明确预检确认窗；干净会话零弹窗直接删除
       if (localRunning || preflight.isRunning || preflight.worktreeDirty) {
         setDeleteConfirmError('')
         setDeleteConfirmTarget({
@@ -2419,7 +2419,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         id: 'chassis:no-ipc',
         priority: 'chassis',
         tone: 'error',
-        title: '请在 Crux 桌面端使用原生对话',
+        title: '请在 crux 桌面端使用原生对话',
       }
     }
     if (read?.error && !shouldSuppressDaemonCascadeError(daemonHealth, read.error)) {
@@ -2681,7 +2681,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             size="sm"
             variant="primary"
             disabled={!writable || !selectedModel || Boolean(read?.error)}
-            title="直接将这批画布批注发送给 Crux 处理"
+            title="直接将这批画布批注发送给 crux 处理"
             onClick={handleSendArtifactCommentsDirectly}
           >
             直接发送
@@ -2705,7 +2705,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     ? (artifactInsetsBySurface[panel.active.id] ?? { left: 0, right: 0 })
     : { left: 0, right: 0 }
   const isTimelineWorking = Boolean(submitting || loadingThread || (runPending && !read?.error))
-  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
+  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 crux…'
     : hasPendingRuntimeRequest ? '等待你确认后继续'
       : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
         : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
@@ -3824,7 +3824,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? stableRetryFailedMessage : undefined}
           working={submitting || loadingThread || runPending && !read?.error}
           workingWaitingForUser={hasPendingRuntimeRequest}
-          workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 Crux…'
+          workingLabel={loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送给 crux…'
             : hasPendingRuntimeRequest ? '等待你确认后继续'
               : run?.status === 'queued' || run?.status === 'preparing' ? '已受理，等待模型…'
                 : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
@@ -3886,7 +3886,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 setQueueEdit({ threadId: visibleThreadId, runId: queuedRun.id, text })
               }} />
           </>}
-          {taskScope?.canSend === false && !hasIpc && <ConversationIssue title="请在 Crux 桌面端使用原生对话" />}
+          {taskScope?.canSend === false && !hasIpc && <ConversationIssue title="请在 crux 桌面端使用原生对话" />}
           {taskScope?.canSend === false && read?.error && !shouldSuppressDaemonCascadeError(daemonHealth, read.error) && <ConversationIssue title="无法读取会话" reason={read.error}
             actions={<>
               {isDaemonOutdatedError(read.error) && <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('machines')}>运行状态</Button>}

@@ -10,7 +10,7 @@ import {
 } from '../../../../shared/team-import'
 import { taskRefFor } from '../../task-identity'
 import { assertComponents, assertRoot, captureRoot, checkedPath, readSource } from '../lib/files'
-import { TrellisImportError, type ImportDiscoveryOptions, type NativeImportIdentity } from '../types'
+import { ProjectImportError, type ImportDiscoveryOptions, type NativeImportIdentity } from '../types'
 
 const hash = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex')
 const privateRoot = /^(?:\.trellis\/(?:workspace|\.runtime|\.panel)|\.(?:codex|claude)\/(?:sessions|archived_sessions|projects|transcripts|history(?:\.jsonl)?|logs?|auth\.json|credentials(?:\.json)?))(?:\/|$)/i
@@ -21,19 +21,19 @@ const taskDocs = /^(?:prd|design|implement|check|research|plan|delivery-note|imp
 const kinds = (kind: ImportAsset['kind'], purpose: ImportAsset['purpose'], scope: ImportAsset['scope'] = 'asset', sharing: ImportAsset['sharing'] = 'review-required'): Pick<ImportAsset, 'kind' | 'purpose' | 'scope' | 'sharing'> => ({ kind, purpose, scope, sharing })
 function utf8(bytes: Buffer): string {
   const text = bytes.toString('utf8')
-  if (!Buffer.from(text, 'utf8').equals(bytes) || text.includes('\u0000')) throw new TrellisImportError('IMPORT_TEXT_UNAVAILABLE', 'Only original UTF-8 text is eligible for sharing')
+  if (!Buffer.from(text, 'utf8').equals(bytes) || text.includes('\u0000')) throw new ProjectImportError('IMPORT_TEXT_UNAVAILABLE', 'Only original UTF-8 text is eligible for sharing')
   return text
 }
 function optionalText(raw: unknown, max: number): string | null { return typeof raw === 'string' && raw.trim().length > 0 && raw.length <= max ? raw : null }
 
 /** Main-only facade: opens no database, runs no command and writes no source files. */
-export class TrellisImportDiscovery {
+export class ProjectImportDiscovery {
   private current: ImportPreview | null = null
   private constructor(private readonly identity: NativeImportIdentity, private readonly options: ImportDiscoveryOptions) {}
-  static async open(root: string, options: ImportDiscoveryOptions = {}): Promise<TrellisImportDiscovery> {
-    const identity = captureRoot(root), trellis = checkedPath(identity, '.trellis')
-    if (!lstatSync(trellis.path).isDirectory()) throw new TrellisImportError('IMPORT_NOT_TRELLIS', 'Selected root has no real Trellis directory')
-    return new TrellisImportDiscovery(identity, options)
+  static async open(root: string, options: ImportDiscoveryOptions = {}): Promise<ProjectImportDiscovery> {
+    const identity = captureRoot(root), metadata = checkedPath(identity, '.trellis')
+    if (!lstatSync(metadata.path).isDirectory()) throw new ProjectImportError('IMPORT_NOT_PROJECT', 'Selected root lacks a real project metadata directory')
+    return new ProjectImportDiscovery(identity, options)
   }
 
   async preview(): Promise<ImportPreview> {
@@ -60,7 +60,7 @@ export class TrellisImportDiscovery {
         if (['hook', 'script', 'root-instruction', 'agent', 'skill', 'command', 'workflow', 'configuration'].includes(classification.kind)) blocker('BEHAVIOR_CONVERSION_REQUIRED', path, 'Retained source is not an executable platform conversion or current instruction grant', classification.scope)
       } catch (error) {
         const absent = error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
-        if (!absent) { if (error instanceof TrellisImportError && error.code === 'IMPORT_FILE_LIMIT') result.truncated = true; blocker(error instanceof TrellisImportError ? error.code : 'SOURCE_UNREADABLE', path, 'Source unavailable, linked, changed, or beyond a visible limit') }
+        if (!absent) { if (error instanceof ProjectImportError && error.code === 'IMPORT_FILE_LIMIT') result.truncated = true; blocker(error instanceof ProjectImportError ? error.code : 'SOURCE_UNREADABLE', path, 'Source unavailable, linked, changed, or beyond a visible limit') }
       }
     }
     const list = async (path: string, visit: (name: string, directory: boolean) => void | Promise<void>, mode: 'assets' | 'retained-sessions' = 'assets'): Promise<void> => {
@@ -175,7 +175,7 @@ export class TrellisImportDiscovery {
         const stat = checkedPath(this.identity, path).components.at(-1)?.stat
         if (result.scanned.files >= IMPORT_LIMITS.files || (stat && result.scanned.bytes + stat.size > IMPORT_LIMITS.totalBytes)) {
           limit(path, 'Retained owner metadata exceeds the remaining inventory budget')
-          throw new TrellisImportError('IMPORT_INVENTORY_LIMIT', 'Owner metadata was not read beyond the inventory budget')
+          throw new ProjectImportError('IMPORT_INVENTORY_LIMIT', 'Owner metadata was not read beyond the inventory budget')
         }
         const bytes = readSource(this.identity, path)
         result.scanned.files++; result.scanned.bytes += bytes.length
@@ -217,27 +217,27 @@ export class TrellisImportDiscovery {
 
   async capture(previewId: string, rawSelections: ImportSelection[], authors: ImportManifest['authors']): Promise<ImportCapture> {
     const preview = this.current
-    if (!preview || preview.previewId !== previewId) throw new TrellisImportError('IMPORT_PREVIEW_EXPIRED', 'Read the original source preview again before selecting bytes')
+    if (!preview || preview.previewId !== previewId) throw new ProjectImportError('IMPORT_PREVIEW_EXPIRED', 'Read the original source preview again before selecting bytes')
     const selections = z.array(importSelectionSchema).max(IMPORT_LIMITS.selections).parse(rawSelections)
-    if (new Set(selections.map(s => s.itemKey)).size !== selections.length) throw new TrellisImportError('IMPORT_SELECTION_CONFLICT', 'Duplicate selections are not permitted')
+    if (new Set(selections.map(s => s.itemKey)).size !== selections.length) throw new ProjectImportError('IMPORT_SELECTION_CONFLICT', 'Duplicate selections are not permitted')
     const selectedTasks = new Set<string>(), bodies: ImportCapture['bodies'] = [], assets: ImportManifest['assets'] = []
     let total = 0
     for (const selection of selections) {
       await yieldIO()
       const asset = preview.assets.find(a => a.itemKey === selection.itemKey)
-      if (!asset || asset.sourceDigest !== selection.expectedSourceDigest || asset.sharing === 'metadata-only') throw new TrellisImportError('IMPORT_SELECTION_CONFLICT', 'Selection does not identify an eligible original preview asset')
+      if (!asset || asset.sourceDigest !== selection.expectedSourceDigest || asset.sharing === 'metadata-only') throw new ProjectImportError('IMPORT_SELECTION_CONFLICT', 'Selection does not identify an eligible original preview asset')
       const bytes = readSource(this.identity, asset.relativePath)
-      if (hash(bytes) !== asset.sourceDigest || bytes.length !== asset.byteLength) throw new TrellisImportError('IMPORT_SOURCE_CHANGED', 'Selected source bytes changed; compare a fresh preview')
+      if (hash(bytes) !== asset.sourceDigest || bytes.length !== asset.byteLength) throw new ProjectImportError('IMPORT_SOURCE_CHANGED', 'Selected source bytes changed; compare a fresh preview')
       let text = utf8(bytes), representation = asset.representation
-      if (asset.kind === 'context' && (preview.context.some(ref => ref.assetKey === asset.itemKey && ['external', 'invalid'].includes(ref.availability)) || preview.blockers.some(blocker => blocker.code === 'CONTEXT_INVALID' && blocker.relativePath === asset.relativePath))) throw new TrellisImportError('IMPORT_CONTEXT_RESOLUTION_REQUIRED', 'Resolve invalid or external/private context paths into portable selected resources before sharing the source JSONL')
+      if (asset.kind === 'context' && (preview.context.some(ref => ref.assetKey === asset.itemKey && ['external', 'invalid'].includes(ref.availability)) || preview.blockers.some(blocker => blocker.code === 'CONTEXT_INVALID' && blocker.relativePath === asset.relativePath))) throw new ProjectImportError('IMPORT_CONTEXT_RESOLUTION_REQUIRED', 'Resolve invalid or external/private context paths into portable selected resources before sharing the source JSONL')
       if (asset.kind === 'task' && !selection.includeOpaqueTaskFields) {
         const source = preview.tasks.find(t => t.sourceTaskKey === asset.sourceTaskKey && `${t.location}/task.json` === asset.relativePath)
-        if (!source) throw new TrellisImportError('IMPORT_TASK_IDENTITY_CONFLICT', 'Original task metadata cannot be selected')
+        if (!source) throw new ProjectImportError('IMPORT_TASK_IDENTITY_CONFLICT', 'Original task metadata cannot be selected')
         text = importTaskSummary(source); representation = 'task-summary'
       } else representation = 'source'
       assertImportShareableText(text)
       const bodyBytes = Buffer.byteLength(text)
-      if ((total += bodyBytes) > IMPORT_LIMITS.totalBytes) throw new TrellisImportError('IMPORT_CAPTURE_LIMIT', 'Selected snapshot total exceeds its byte budget')
+      if ((total += bodyBytes) > IMPORT_LIMITS.totalBytes) throw new ProjectImportError('IMPORT_CAPTURE_LIMIT', 'Selected snapshot total exceeds its byte budget')
       const { sharing: _sharing, templateDigest: _template, ...selected } = asset
       assets.push({ ...selected, representation, purpose: selection.purpose, reviewedForSharing: true, includeOpaqueTaskFields: selection.includeOpaqueTaskFields, bodyDigest: hash(text), bodyByteLength: bodyBytes })
       bodies.push({ itemKey: asset.itemKey, text })
@@ -248,7 +248,7 @@ export class TrellisImportDiscovery {
     for (const task of tasks) {
       await yieldIO()
       const metadata = preview.assets.find(a => a.relativePath === `${task.location}/task.json`)
-      if (!metadata || hash(readSource(this.identity, metadata.relativePath)) !== metadata.sourceDigest) throw new TrellisImportError('IMPORT_SOURCE_CHANGED', 'Owning task metadata changed after preview')
+      if (!metadata || hash(readSource(this.identity, metadata.relativePath)) !== metadata.sourceDigest) throw new ProjectImportError('IMPORT_SOURCE_CHANGED', 'Owning task metadata changed after preview')
     }
     assertRoot(this.identity)
     const paths = new Set(assets.map(asset => asset.relativePath))

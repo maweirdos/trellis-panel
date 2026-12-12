@@ -1,7 +1,7 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
-import '../../../src/renderer/src/my/my-tokens.css'
+import '../../workspace-ui/src/theme.css'
 import './style.css'
 
 const root = document.getElementById('root')

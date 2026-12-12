@@ -2,6 +2,7 @@
  * 应用壳（薄编排层，决策 TPD-004）：窗口、托盘、全局快捷键、更新器、生命周期、深链。
  * IPC 注册全部在 src/main/ipc/；项目状态与跨域助手在 src/main/state.ts。
  */
+import { profileRoot, profilePaths } from './platform/storage-paths'
 import { app, BrowserWindow, Menu, Tray, globalShortcut, nativeImage, nativeTheme, screen, dialog } from 'electron'
 import { join, resolve, basename, dirname, sep } from 'path'
 import { pathToFileURL } from 'url'
@@ -18,7 +19,7 @@ import { applyMainWindowAppearance, mainWindowAppearance } from './services/wind
 import { installWindowNavigation, openExternalHttpUrl } from './services/window-navigation'
 import { TASKBAR_APPLICATION_ID, applyWindowsTaskbarBranding, prepareWindowsTaskbarShortcut } from './services/window-branding'
 import { APPLICATION_ICON } from './services/notifications'
-import { DaemonError } from './daemon/errors'
+import { DaemonError } from './platform/errors'
 import { createGuiBootstrap, desktopUiPreferences, takeoverDiagnostics, type GuiBootstrap } from './services/bootstrap'
 import { registerBootstrapIpc } from './ipc/bootstrap'
 import { createOnboarding } from './onboarding'
@@ -334,7 +335,7 @@ function ensureQuickTodo(): BrowserWindow {
     alwaysOnTop: true,
     skipTaskbar: true,
     backgroundColor: '#00000000',
-    title: 'Trellis 速记',
+    title: 'crux 速记',
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -652,13 +653,13 @@ if (!gotLock) {
   if (process.env.CRUX_DEV_LAUNCH_ID && !developmentFailure) {
     developmentFailure = new DaemonError('E_UNAVAILABLE', '原桌面尚未释放单实例锁；未启动新桌面。旧启动参数可能缺少可核验的安装路径，请从原桌面退出后重试。')
   }
-  console.info('[Crux] 已有桌面实例正在运行，启动请求已转交该实例；本次新进程正常退出。')
+  console.info('[crux] 已有桌面实例正在运行，启动请求已转交该实例；本次新进程正常退出。')
   if (developmentFailure && !lifecycleDialogWasClosed(developmentFailure) && !(developmentFailure instanceof Error && developmentFailure.message.startsWith('已取消重启'))) {
     dialog.showErrorBox('桌面重启未完成', developmentFailure instanceof Error ? developmentFailure.message : '无法核验原桌面退出；未启动第二个桌面。')
   }
   app.exit(0)
 } else {
-  const onboarding = createOnboarding(app.getPath('userData'))
+  const onboarding = createOnboarding(profileRoot(app))
   let guiCleanupWork: Promise<void> | undefined
   let guiExitWork: Promise<void> | undefined
   let disposeGuiLifecycle: (() => Promise<void>) | undefined
@@ -918,7 +919,7 @@ if (!gotLock) {
         prewarmTimer = null
         if (guiClosing || !win || win.isDestroyed() || !win.isVisible()) return
         try {
-          const workRoot = deps.ownedDirectory(app.getPath('userData'), 'conversation-v2-workspace')
+          const workRoot = deps.ownedDirectory(profileRoot(app), 'conversation-v2-workspace')
           void deps.prewarmConversationWorkspace(workRoot)
         } catch { /* ignore */ }
       }, 1_500)
@@ -1005,7 +1006,7 @@ if (!gotLock) {
       setImmediate(() => {
         if (guiClosing) return
         try {
-          const ledgerPath = join(app.getPath('userData'), 'daemon-v1', app.isPackaged ? 'production' : 'development', 'integration-ledger.json')
+          const ledgerPath = join(profilePaths(profileRoot(app), app.isPackaged ? 'production' : 'development').runtime, 'integration-ledger.json')
           if (existsSync(ledgerPath)) {
             const raw = JSON.parse(readFileSync(ledgerPath, 'utf8')) as { preferences?: { startup?: string } }
             if (raw?.preferences?.startup === 'manual') return
@@ -1021,8 +1022,8 @@ if (!gotLock) {
     guiNativeStateReady = false
     try {
       if (bootstrap && win && !win.isDestroyed()) bootstrap.fail(error)
-      else dialog.showErrorBox('Crux 桌面窗口未能打开', '请退出并重新打开桌面。原有后台与本机配置已保留。')
-    } catch { console.error('Crux could not display its desktop startup failure.') }
+      else dialog.showErrorBox('crux 桌面窗口未能打开', '请退出并重新打开桌面。原有后台与本机配置已保留。')
+    } catch { console.error('crux could not display its desktop startup failure.') }
   })
 
   app.on('window-all-closed', () => {
@@ -1046,6 +1047,6 @@ if (!gotLock) {
 }
 }
 void bootGui().catch(error => {
-  dialog.showErrorBox('Crux 启动未完成', error instanceof Error ? error.message : '请重新打开应用。')
+  dialog.showErrorBox('crux 启动未完成', error instanceof Error ? error.message : '请重新打开应用。')
   app.exit(1)
 })

@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { checkedDirectory } from '../private-conversations/files'
 
 function existingExecutable(paths: readonly string[]): string | undefined {

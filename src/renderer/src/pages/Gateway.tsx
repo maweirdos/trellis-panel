@@ -177,9 +177,9 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
     } else if (tool.name === 'weknora_search') {
       defaults.query = '退货审核流程规范'
       defaults.limit = '5'
-    } else if (tool.name === 'trellis_get_spec') {
+    } else if (tool.name === 'crux_get_spec') {
       defaults.name = 'workflow.md'
-    } else if (tool.name === 'trellis_get_task') {
+    } else if (tool.name === 'crux_get_task') {
       defaults.taskDir = snapshot?.tasks?.[0]?.dirName || '001-task'
     }
     setToolArgs(defaults)
@@ -272,7 +272,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
   const filteredTools = tools.filter((t) => {
     if (categoryFilter === 'all') return true
     if (categoryFilter === 'knowledge') return t.upstreamId === 'local-kb' || t.upstreamId === 'weknora'
-    if (categoryFilter === 'project') return t.upstreamId === 'trellis'
+    if (categoryFilter === 'project') return t.upstreamId === 'project'
     return true
   })
 
@@ -341,7 +341,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
           {[
             { id: 'local-kb', label: '本地知识库', hint: root ? `${root}/.trellis` : '未打开项目' },
             { id: 'weknora', label: 'WeKnora 知识库', hint: knowledge.context ? `${knowledge.context.scope.connectionName || '未绑定'} · ${knowledge.context.scope.collectionIds.length} 个知识库` : knowledge.loading ? '正在读取项目绑定' : knowledge.error ? '项目绑定读取失败' : root ? '绑定状态未知' : '未打开项目' },
-            { id: 'trellis', label: 'Trellis 项目', hint: `${snapshot?.spec?.length || 0} 份规范 · ${snapshot?.tasks?.length || 0} 个活跃任务` }
+            { id: 'project', label: '本地项目', hint: `${snapshot?.spec?.length || 0} 份规范 · ${snapshot?.tasks?.length || 0} 个活跃任务` }
           ].map((service) => {
             const upstream = upstreams.find((item) => item.id === service.id)
             const connected = upstream?.status === 'connected'
@@ -380,7 +380,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               {([
                 ['all', `全部 (${tools.length})`],
                 ['knowledge', `知识库 (${tools.filter((tool) => tool.upstreamId === 'local-kb' || tool.upstreamId === 'weknora').length})`],
-                ['project', `项目 (${tools.filter((tool) => tool.upstreamId === 'trellis').length})`]
+                ['project', `项目 (${tools.filter((tool) => tool.upstreamId === 'project').length})`]
               ] as const).map(([category, label]) => <button key={category} type="button" aria-pressed={categoryFilter === category} onClick={() => setCategoryFilter(category)} className="my-segment">{label}</button>)}
             </div>
           </PreferenceRow>
@@ -675,7 +675,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                         JSON.stringify(
                           {
                             mcpServers: {
-                              'trellis-gateway': {
+                              'crux-gateway': {
                                 command: 'node',
                                 args: [mountResult.scriptPath, '--root', snapshot?.meta.root || '.']
                               }
@@ -694,7 +694,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                 <pre className="mt-2 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-2 font-mono text-my-xs text-my-secondary">
 {`{
   "mcpServers": {
-    "trellis-gateway": {
+    "crux-gateway": {
       "command": "node",
       "args": ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]
     }
@@ -714,7 +714,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                     onClick={() =>
                       copySnippet(
                         'codex',
-                        `[mcp_servers.trellis-gateway]\ncommand = "node"\nargs = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
+                        `[mcp_servers.crux-gateway]\ncommand = "node"\nargs = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
                       )
                     }
                   >
@@ -723,7 +723,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                   </Button>
                 </div>
                 <pre className="mt-2 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-2 font-mono text-my-xs text-my-secondary">
-{`[mcp_servers.trellis-gateway]
+{`[mcp_servers.crux-gateway]
 command = "node"
 args = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`}
                 </pre>

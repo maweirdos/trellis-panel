@@ -109,7 +109,7 @@ export const EFFORT_STYLE_CATALOG: ReadonlyArray<EffortStyleOption> = [
   { id: 'classic', name: '经典极简', desc: '凹槽刻度等宽滑块（默认）', category: 'classic', tag: '默认' },
   { id: 'crux', name: '南十字晶', desc: '双层镶嵌钻石星', category: 'classic', tag: '星盘' },
   { id: 'eclipse', name: '日食光圈', desc: '真 6 叶片机械虹膜', category: 'classic', tag: '星盘' },
-  { id: 'logo', name: 'Crux 徽标', desc: '表盘倒角瓷釉章', category: 'classic', tag: '品牌' },
+  { id: 'logo', name: 'crux 徽标', desc: '表盘倒角瓷釉章', category: 'classic', tag: '品牌' },
   { id: 'moon', name: '月相盈亏', desc: '腕表月相球面', category: 'classic', tag: '星盘' },
   { id: 'sun', name: '日轮太阳', desc: '精雕双环日晷', category: 'classic', tag: '星盘' },
   { id: 'star', name: '极简星辰', desc: '珠宝十切面星', category: 'classic', tag: '星盘' },

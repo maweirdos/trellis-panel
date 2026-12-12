@@ -3,8 +3,8 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { z } from 'zod'
 import type { LifecycleAttempt } from '../services/daemon-client/lifecycle'
-import { DaemonError } from './errors'
-import { writeExclusiveAtomic } from './files'
+import { DaemonError } from '../platform/errors'
+import { writeExclusiveAtomic } from '../platform/files'
 
 /** The original uninstaller receives both identities: stop IDs remain stable
  * across retries, so an older target's receipt must not reconcile a new target. */

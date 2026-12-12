@@ -1,6 +1,6 @@
 /**
  * 渲染层意图触发预热器（Intent-Based Prewarm，零业务分包依赖）：
- * 借鉴 t3code `preloadChunk` + orca 100ms 悬停防抖架构，在用户显露出明确意图时
+ * 悬停 100ms 后预热页面模块，在用户显露出明确意图时
  * 悄无声息预取对应懒加载 chunk 并通知主进程按需唤醒后台能力，消除冷启动预热风暴后的交互首帧卡顿。
  *
  * 严格约束：
@@ -146,7 +146,7 @@ function executeIntentPrewarm(intent: PrewarmIntent): void {
     }
   }
 
-  const ipcPrewarm = typeof window !== 'undefined' ? window.trellis?.prewarmIntent : undefined
+  const ipcPrewarm = typeof window !== 'undefined' ? window.crux?.prewarmIntent : undefined
   if (typeof ipcPrewarm === 'function') {
     tasks.push(
       Promise.resolve()

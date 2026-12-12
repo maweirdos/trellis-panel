@@ -11,7 +11,7 @@ export function FloatingIconButton({ label, className, ...props }: ButtonHTMLAtt
 }
 
 export function readFloatingPreference(key: string): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
+  try { return localStorage.getItem(key) ?? localStorage.getItem(key.replace(/^crux:/, 'trellis:')) } catch { return null }
 }
 
 export function writeFloatingPreference(key: string, value: string): void {

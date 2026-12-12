@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationThreadCommand, ConversationThreadCommandState } from '../../../../shared/conversation/command-runtime'
 import { OrchestrationV2DomainEventJson } from '../../../../shared/conversation/contracts'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'

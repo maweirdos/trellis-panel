@@ -1,4 +1,4 @@
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import * as Effect from 'effect/Effect'
 import type { AcpAgentConfig, AcpSessionStatus } from '../../../shared/types'
 import { resolveAdmittedLocalProvider } from './local-providers'

@@ -1,6 +1,6 @@
 import type { ProcessOwner } from '../../../shared/daemon/identity'
 import { workcopyCleanupRequestSchema, workcopyUseRequestSchema, workcopyUseResultSchema, type WorkcopyUseResult } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { resolveWorkcopy } from './identity'
 import type { WorkcopyUseRegistry } from './registry'
 import { installWorkcopyUseClientPort, type WorkcopyUseClientContext, type WorkcopyUseClientPort } from './client'

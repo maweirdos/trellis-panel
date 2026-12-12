@@ -5,7 +5,7 @@ import type { IntegrationRegistry } from '../services/integrations/registry'
 import type { IntegrationAdmissionPort, IntegrationWorkPort } from '../services/integrations/work-ports'
 import type { ResolvedConnection } from '../services/integrations/types'
 import { DaemonRepository } from './repository'
-import { DaemonError } from './errors'
+import { DaemonError } from '../platform/errors'
 
 export interface LazyIntegrationRegistryPort {
   resolveRegistry(): Promise<IntegrationRegistry>

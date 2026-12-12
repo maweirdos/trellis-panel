@@ -1,3 +1,4 @@
+import { sessionKeys } from './session-keys'
 import { z } from 'zod'
 import { cruxMaterialScopeSchema, cruxMaterialPendingSchema } from '../../../src/shared/crux-task-materials'
 import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from '../../../src/shared/team-platform'
@@ -17,7 +18,7 @@ const recordSchema = z.object({
 }).strict()
 export type MaterialCommandReference = z.infer<typeof recordSchema>
 const MAX_REFERENCES = 100
-const STORAGE = 'trellis-task-material-command-refs-v1'
+const STORAGE = sessionKeys.materials
 const recordsSchema = z.array(recordSchema).max(MAX_REFERENCES)
 
 /** Identifiers, digests and counters only. Original text and credentials never enter storage. */

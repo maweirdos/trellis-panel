@@ -1,3 +1,4 @@
+import { profileData, profileRoot } from '../../platform/storage-paths'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -27,7 +28,7 @@ const PARTIAL_FILENAME = /\.gguf\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 const corruptFiles = new Map<string, string>()
 
 export function speechModelsDirectory(): string {
-  return join(app.getPath('userData'), 'speech', 'models')
+  return join(profileData(profileRoot(app)).speech, 'models')
 }
 
 export function speechModelFilePath(model: Pick<SpeechBinaryAsset, 'filename'>): string {

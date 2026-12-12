@@ -14,7 +14,7 @@ import {
   type BotPreflightView,
   type PreflightPermissionContext,
 } from '../../../shared/bot-domain'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { resolveWorkcopy } from '../../services/workcopy-use/identity'
 import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
 import type { BotStorage } from './storage'

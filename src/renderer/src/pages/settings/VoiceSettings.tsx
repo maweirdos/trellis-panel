@@ -169,7 +169,7 @@ function DictionaryEditor({
 }
 
 export function VoiceSettings(): JSX.Element {
-  const bridge = window.trellis?.speech
+  const bridge = window.crux?.speech
   const appSettings = useApp((s) => s.settings)
   const setPage = useApp((s) => s.setPage)
   const pushToast = useApp((s) => s.pushToast)

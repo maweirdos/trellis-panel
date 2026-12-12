@@ -28,7 +28,7 @@ import {
 } from '../../../shared/bot-domain'
 import { ThreadContinuation } from '../../services/conversation/orchestration/ThreadContinuation'
 import { pathKey } from '../../services/task-conversations/lib/paths'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { compressTextIfSmaller, decompressTextIfNeeded } from '../../services/storage/zstd-codec'
 
 export const BOT_MAX_AUDIT_RECEIPTS = 4000

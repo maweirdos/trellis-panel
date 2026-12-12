@@ -206,7 +206,7 @@ export function matchSpacesForExternalItem(
   }
 }
 
-/** 将 Jira 状态名称按 3 里程碑规则映射到 Crux 状态类别。 */
+/** 将 Jira 状态名称按 3 里程碑规则映射到 crux 状态类别。 */
 export function mapExternalStatusToCruxCategory(
   statusName: string,
   fallbackCategory: ExternalWorkStatusCategory,

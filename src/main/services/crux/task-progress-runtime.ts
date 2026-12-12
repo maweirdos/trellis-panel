@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { profileData } from '../../platform/storage-paths'
 import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -6,7 +7,7 @@ import type { CruxProgressQuery, CruxProgressSession, CruxProgressValue } from '
 import { cruxProgressSessionSchema } from '../../../shared/crux-task-progress'
 import { taskProgressNativeSchema, taskProgressPinSchema, taskProgressPlanSchema, taskProgressSummarySchema, type TaskProgressNativeInput } from '../../../shared/crux-task-progress-native'
 import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '../../../shared/team-task-progress'
-import { readBounded, writeAtomic } from '../../daemon/files'
+import { readBounded, writeAtomic } from '../../platform/files'
 import { installTaskProgressEvents } from './task-progress-events'
 import type { AcpSessionRecord, AcpSessionStatus } from '../../../shared/types'
 import { CruxWorkBindings, reconcileCruxWork } from './task-workspace-records'
@@ -20,7 +21,7 @@ import { legacyTaskDevelopmentKey, taskDevelopmentKey } from './task-development
 import { installTaskInputRulesAuthority, type TaskInputRulesInput, type TaskInputRulesAuthority } from './task-input-rules'
 import type { CruxWorkSource } from './task-workspace-source'
 import { TaskOutputCoordinator } from './task-outputs'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { resolveWorkcopy, workcopyUseDirectory, workcopyUseRegistry } from '../workcopy-use'
 import { readTaskSessionIntent, type TaskSessionExpected } from '../workcopy-use/task-session-intent'
 
@@ -87,7 +88,7 @@ export class CruxTaskProgressRuntime {
   }
   private async sender(pin: Row['pin']): Promise<NativeTaskProgressSender> {
     this.assertSending()
-    return new NativeTaskProgressSender(join(this.userData, 'team-platform'), pin)
+    return new NativeTaskProgressSender(profileData(this.userData).team, pin)
 
   }
   private async pinnedSource(row: Row, sender: NativeTaskProgressSender, expected?: CruxWorkSource): Promise<CruxWorkSource> {

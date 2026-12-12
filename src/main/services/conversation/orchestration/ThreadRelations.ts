@@ -5,7 +5,7 @@ import { OrchestrationV2DomainEventJson } from '../../../../shared/conversation/
 import type { ConversationThreadCommand } from '../../../../shared/conversation/command-runtime'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type { ConversationNativeSubagentEvent, ConversationThreadRelation, ConversationThreadRelations } from '../../../../shared/conversation/thread-relations'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { lifecycleEvent, type ThreadCommands } from './ThreadCommands'
 import type { ContextHandoff, PortableHistory } from './ContextHandoff'
 import type { ConversationEventSink } from './EventSink'

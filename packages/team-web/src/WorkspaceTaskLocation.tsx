@@ -1,8 +1,7 @@
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
 import { teamIdSchema, teamOpaqueIdSchema } from './contracts'
-import { useCrux } from '../../../src/renderer/src/crux/store'
-import { canReadTaskSpace } from '../../../src/renderer/src/crux/pages/task-detail/use-task-source'
+import { useCrux, canReadTaskSpace } from '../../workspace-ui/src/state'
 import type { BrowserCruxWorkspace } from './crux-browser-api'
 
 const targetSchema = z.object({ projectId: teamIdSchema, taskId: teamOpaqueIdSchema, taskCreatedAt: z.iso.datetime({ offset: true }).max(64) })

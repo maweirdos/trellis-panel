@@ -20,7 +20,6 @@ import type {
 /**
  * Studio（定制中心）服务 —— 读取/写回 .trellis 与各 AI 平台目录中的
  * workflow、slash 命令、子代理、技能、钩子与 config.yaml。
- * 布局遵循 Trellis 官方文档（docs.trytrellis.app → advanced/*）。
  */
 
 export { PLATFORMS }
@@ -125,7 +124,7 @@ const SKILL_DIRS: Array<{ platform: string | 'shared'; dir: string }> = [
 ]
 
 function invocationFor(style: string, rel: string): string {
-  // rel: 相对命令目录的路径，如 trellis/deploy-check.md 或 trellis-deploy-check.md
+  // rel: 相对命令目录的路径
   const noExt = rel.replace(/\.(md|toml|prompt\.md)$/i, '')
   if (style === 'nested') {
     const parts = noExt.split('/')
@@ -166,7 +165,7 @@ function scanCommandDirs(root: string, out: ExtEntry[], counts: Map<string, Plat
         const c = counts.get(spec.platform)
         if (c) c.commands += 1
       }
-      // 子目录（claude/opencode 的 trellis/ 分组）
+      // 子目录（按宿主分组）
       for (const name of readdirSync(dir).sort()) {
         const child = join(dir, name)
         if (isDir(child) && !name.startsWith('.')) walk(child, rel ? `${rel}/${name}` : name)
@@ -358,7 +357,7 @@ export function parseWorkflowStructure(raw: string): WorkflowStructure {
       const step = /^####\s+(\d+\.\d+\.?.*)$/.exec(line)
       if (step) curPhase.steps.push(step[1].trim())
     }
-    // 仅整行独立的标签才算结构（说明文字/表格里的内联提及不算，与 trellis 解析器一致）
+    // 仅整行独立的标签才算结构（说明文字/表格里的内联提及不算，与命令解析器一致）
     const stateTag = /^\s*\[workflow-state:([\w-]+)\]\s*$/.exec(line)
     if (stateTag && !structure.states.includes(stateTag[1])) structure.states.push(stateTag[1])
     const tag = /^\[([A-Za-z0-9_,\s*\-]+)\]\s*$/.exec(line.trim())
@@ -395,11 +394,11 @@ export function validateWorkflow(raw: string): string[] {
 
 function scanWorkflows(root: string): WorkflowInfo[] {
   const out: WorkflowInfo[] = []
-  const trellis = join(root, '.trellis')
+  const metadata = join(root, '.trellis')
 
   // task.json 中的 workflow pin 计数
   const pins = new Map<string, Array<{ dirName: string; title: string }>>()
-  const tasksRoot = join(trellis, 'tasks')
+  const tasksRoot = join(metadata, 'tasks')
   if (isDir(tasksRoot)) {
     for (const name of readdirSync(tasksRoot).sort()) {
       const dir = join(tasksRoot, name)
@@ -442,9 +441,9 @@ function scanWorkflows(root: string): WorkflowInfo[] {
     })
   }
 
-  const globalFile = join(trellis, 'workflow.md')
+  const globalFile = join(metadata, 'workflow.md')
   if (existsSync(globalFile)) push(globalFile, 'global')
-  const savedDir = join(trellis, 'workflows')
+  const savedDir = join(metadata, 'workflows')
   if (isDir(savedDir)) {
     for (const e of listFiles(savedDir, ['.md'])) push(e.path, 'saved')
   }
@@ -632,7 +631,7 @@ export function studioWriteText(
     try {
       const st = statSync(p)
       if (Math.abs(st.mtimeMs - expectedMtime) > 50) {
-        return { ok: false, conflict: true, error: '文件已被外部修改（可能是 trellis update 或 AI 工具），请刷新后重试' }
+        return { ok: false, conflict: true, error: '文件已被外部修改（请检查工程工具的更新），请刷新后重试' }
       }
     } catch {
       // 新文件——允许
@@ -673,7 +672,7 @@ export interface SyncResult {
 
 /**
  * 把一个命令/子代理/技能同步到缺失的平台（内容原样复制，路径按各平台布局适配）。
- * 命令：nested 风格（claude 系 trellis/{name}.md）↔ hyphen 风格（trellis-{name}.md）互转；
+ * 命令：nested 风格（按命令分组存放）↔ hyphen 风格（以连字符分隔）互转；
  *       gemini 目标转成 TOML prompt。子代理仅在格式相同（md/toml/json）时同步。
  */
 export function syncExtensionToPlatforms(
@@ -749,7 +748,7 @@ export function syncExtensionToPlatforms(
 
 const WORKFLOW_TEMPLATE = (id: string): string => `# ${id}
 
-由 Crux 创建的 workflow 变体。请保留解析器契约：
+由 crux 创建的 workflow 变体。请保留解析器契约：
 "## Phase Index"、"## Phase N: …"、"#### X.Y" 步骤、[workflow-state:*] 配对标签。
 
 ## Phase Index

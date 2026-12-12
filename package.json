@@ -1,7 +1,7 @@
 {
   "name": "crux",
   "version": "0.1.0",
-  "description": "Crux — Windows 桌面客户端",
+  "description": "crux — Windows 桌面客户端",
   "main": "out/main/index.js",
   "author": "crux",
   "license": "MIT",

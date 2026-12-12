@@ -12,7 +12,7 @@ import { getAcpHistorySession, listAcpSessions } from '../services/daemon-client
 import { readDocument, computeDocumentDiff, watchReaderDocument, unwatchReaderDocument, clearReaderDocumentOwner } from '../services/documents'
 import { configureDocumentViews } from '../services/document-views'
 import { sameRoot } from '../services/observability/identity'
-import { parseTrellisTaskPath, readTrellisTaskId, taskRefFor } from '../services/task-identity'
+import { parseProjectTaskPath, readProjectTaskId, taskRefFor } from '../services/task-identity'
 import { resolveAuthorizedDocumentPath } from '../services/documents/paths'
 import { handle } from './registry'
 import type { WindowDeps } from './deps'
@@ -44,8 +44,8 @@ export function registerDocumentViewIpc(deps: WindowDeps): void {
         const authorized = resolveAuthorizedDocumentPath(root, resolve(path, 'task.json'))
         if (!authorized.ok || !authorized.exists) return null
         try { if (!statSync(authorized.canonicalPath).isFile()) return null } catch { return null }
-        const parsed = parseTrellisTaskPath(root, authorized.absPath)
-        return parsed ? taskRefFor(readTrellisTaskId(root, parsed.repoRelativeDir), parsed.repoRelativeDir) : null
+        const parsed = parseProjectTaskPath(root, authorized.absPath)
+        return parsed ? taskRefFor(readProjectTaskId(root, parsed.repoRelativeDir), parsed.repoRelativeDir) : null
       }
       const exact = candidates.filter((item) => (item.dirName === value.taskDir || sameRoot(item.path, resolve(root, value.taskDir ?? ''))) && (expectedTaskRef ? identity(item.path) === expectedTaskRef : identity(item.path) !== null))
       const matching = exact.length ? exact : expectedTaskRef ? candidates.filter((item) => identity(item.path) === expectedTaskRef) : []
@@ -60,7 +60,7 @@ export function registerDocumentViewIpc(deps: WindowDeps): void {
     if (!root) return noProject()
     const generation = getProjectGeneration()
     const fixed = await service.readFixed(root, fixedDocumentTokenSchema.parse(token), { workspaceId: root })
-    const taskSource = parseTrellisTaskPath(root, fixed.source.canonicalPath)
+    const taskSource = parseProjectTaskPath(root, fixed.source.canonicalPath)
     const sourceOrigin = origin ?? (taskSource ? { taskDir: resolve(root, taskSource.repoRelativeDir) } : undefined)
     const expectedTaskRef = !origin && taskSource ? await service.taskRefForVersion(root, token) : undefined
     const checkedOrigin = await validateOrigin(root, sourceOrigin, expectedTaskRef)

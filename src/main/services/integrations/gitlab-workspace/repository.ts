@@ -1,6 +1,6 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import { readBounded, writeAtomic } from '../../../daemon/files'
+import { readBounded, writeAtomic } from '../../../platform/files'
 import { IntegrationError } from '../types'
 import { gitlabStateSchema, type GitlabState } from './types'
 

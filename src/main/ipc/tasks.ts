@@ -28,7 +28,7 @@ import {
 import { handle } from './registry'
 
 /* R0（09-30-r0-trusted-boundary）：task:archive 直写归档（renameSync + 补写 completedAt）
- * 已停用。归档收归外部 Trellis 工作流（task.py archive，含记账提交与 after_archive hook）；
+ * 已停用。归档收归外部 项目工作流（task.py archive，含记账提交与 after_archive hook）；
  * 面板侧的归档能力将随 T4 派单扩展另行设计。WeKnora 归档沉淀一并停用，待归档能力
  * 重设计时接在官方归档路径之后。 */
 
@@ -191,7 +191,7 @@ export function registerTasksIpc(): void {
     return { ok: true as const, url: `crux://open-task?dir=${encodeURIComponent(t.path)}&t=${token}` }
   })
 
-  /** T3：构建任务交接包（确定性文本；意图由渲染层选择，默认只核对与阅读） */
+  /** 构建任务交接包（确定性文本；意图由渲染层选择，默认只核对与阅读） */
   handle(ipcInvoke.task.handoffBuild, async (_e, dirName: string, intent: string, includePrd: boolean) => {
     const root = getProjectRoot()
     if (!root) return noProject()

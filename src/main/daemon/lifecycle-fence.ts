@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { DaemonContext } from './context'
-import { readBounded } from './files'
-import { DaemonError } from './errors'
+import { readBounded } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 import { currentDaemonBuild } from './build-identity'
 
 /** Shared by GUI start, role startup and stale-lease recovery. A dead root alone

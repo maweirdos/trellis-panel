@@ -1,4 +1,27 @@
-# Crux 工程架构
+# crux 工程架构
+
+## 目录与依赖
+
+| 目录 | 责任 |
+| --- | --- |
+| `src/main/platform/` | 解析宿主环境、目录、临时文件归属和系统进程能力。仅依赖平台库、本层及共享契约 |
+| `src/main/daemon/` | 管理后台进程、原生租约和运行时装配。能力模块不加载桌面客户端 |
+| `src/main/services/` | 按业务域组织。`task-execution/projection.ts` 负责步骤和审批投影，执行协调器负责调度和持久化 |
+| `src/shared/contracts/` | 共享工程活动、事件来源和会话验证头。持久化字段的历史名称在存储边界转换 |
+| `packages/workspace-ui/src/` | 提供工作区宿主、Esc 层级、共享控件、视图和样式入口。部分视图仍由桌面渲染目录实现 |
+| `packages/team-web/src/` | 浏览器登录、团队 API 和工作区适配器。通过共享入口访问工作区，不直接引用桌面渲染目录 |
+| `packages/team-service/src/` | 服务认证、路由、串行写入和备份。`data-directory.mts` 统一服务和启动器的目录选择 |
+
+启动时先选定桌面配置，再装配宿主和业务服务。后台、桌面和工作线程共用同一配置根。工作副本、数据库、日志、缓存与系统临时目录的边界见[数据与清理](storage.md)。
+
+### 设计依据
+
+| 依据 | 在 crux 中的应用 |
+| --- | --- |
+| Microsoft VS Code 的 Source Code Organization | 平台能力与工作台业务分层。`check:architecture` 检查平台反向依赖、后台能力越界、启动依赖和静态循环 |
+| Electron 的 `app.getPath`、`app.setPath` 和 `app.setAppLogsPath` | 在进程就绪前确定 `userData`、`sessionData` 和日志目录。进程会话可独立回收，业务数据单独保留 |
+| XDG Base Directory Specification | 按数据、恢复状态、缓存和运行时文件的生命周期分类。Linux 团队服务读取 `XDG_DATA_HOME`，Windows 桌面采用本机应用数据目录 |
+| Electron 的 `safeStorage` | 长期接入令牌由系统加密。控制权受当前操作系统用户权限约束，同一用户下仍须限制令牌读取和授权范围 |
 
 ## 从操作找到模块
 
@@ -6,15 +29,15 @@
 | --- | --- | --- |
 | 桌面窗口、工程切换与原生操作 | `src/main/bootstrap.ts` 选择进程角色，`src/main/index.ts` 组装 GUI，`src/main/state.ts` 持有当前工程和监听器 | `src/preload/index.ts` 提供桥接，`src/main/ipc/registry.ts` 对照 `src/shared/ipc-channels.ts` 注册通道 |
 | 个人与工程目录对话、工具调用与恢复 | `src/main/daemon/runtime/conversation.ts` 接入请求，`src/main/services/conversation/orchestration/` 执行命令，`providers/` 注册驱动 | `src/shared/conversation/` 定义会话、绑定、事件和恢复协议（底层兼容历史 `'work' \| 'code'` 来源标识，UI 不设模式切换）。Pi、ACP、Codex、Claude 和 OpenCode 驱动各自对接会话协议 |
-| 本地 Trellis 工程与材料 | `src/main/services/scan.ts`、`watcher.ts`、`documents/` 读取工程；`scan.ts` 还按白名单更新任务元数据，并按预期的文件修改时间写回规范；`local-task/`、`trellis-import/` 处理本地生命周期与显式迁入 | `services/trellis-platforms.ts` 管理平台目录、展示顺序和旧标记。更新 task.json 时保留未识别字段。跨设备材料由确定版本的引用交接。[工程归属](workspace-ownership.md) |
+| 本地工程与材料 | `src/main/services/scan.ts`、`watcher.ts`、`documents/` 读取工程；`scan.ts` 还按白名单更新任务元数据，并按预期的文件修改时间写回规范；`local-task/`、`trellis-import/` 处理本地生命周期与显式迁入 | `services/trellis-platforms.ts` 管理平台目录、展示顺序和旧标记。更新 task.json 时保留未识别字段。跨设备材料由确定版本的引用交接。[工程归属](workspace-ownership.md) |
 | 任务、分拣与阶段交接 | `src/shared/crux-domain/commands.ts` 解析命令并绑定操作人，`core.ts`、`planning.ts`、`agents.ts` 执行领域变更 | `workflow.ts` 从已知状态计算可用动作，`transition-task.ts` 在事务中重新检查身份、阶段和版本 |
 | 执行输入、成果与归档 | `src/shared/team-task-inputs.ts` 定义已采用材料；`team-execution-input.ts` 定义执行时固定的输入；`team-task-execution.ts` 定义执行身份 | Flow v1 的数据定义在 `src/shared/workflow/flow-v1.ts`，Jira 搜索 DTO 在 `src/shared/jira-search.ts`。团队服务直接读取相应领域契约。材料修订、执行代次与工作副本分别有自己的恢复条件。[团队执行](team-task-execution.md) |
 | 团队账号、材料、任务与同步 | `packages/team-service/src/index.ts` 组装 Fastify、认证和路由；`store-client.ts` 调用串行写入线程；`store-core.ts` 组合领域存储 | `src/shared/team-*.ts` 公开 DTO、Zod 校验与回执。`packages/team-service/src/index.ts` 提供包级导出。[HTTP API](../packages/team-service/API.md) |
-| 工作台界面与团队 Web | 桌面从 `src/renderer/src/main.tsx` 启动，`my/` 管理外壳控件，`crux/` 管理协作界面；Web 通过 `packages/team-web/vite.config.ts` 将共享界面的 API 替换为浏览器适配器 | `src/renderer/src/api.ts` 使用 preload 的 `TrellisApi`；浏览器从 `packages/team-web/src/crux-browser-api.ts` 获取已授权能力。[设计系统](../DESIGN.md) |
+| 工作台界面与团队 Web | 桌面从 `src/renderer/src/main.tsx` 启动，`my/` 管理外壳控件，`crux/` 管理协作界面；Web 通过 `packages/team-web/vite.config.ts` 将共享界面的 API 替换为浏览器适配器 | `src/renderer/src/api.ts` 使用 `window.crux` 提供的 `DesktopApi`；浏览器从 `packages/team-web/src/crux-browser-api.ts` 获取已授权能力。[设计系统](../DESIGN.md) |
 | 工作流执行与本机引擎 | `services/workflow-application/service.ts` 协调执行、材料与上下文，`services/workflow-desktop.ts` 连接本机 ACP、工程与会话 | 执行协调器可独立加载。删除或接续会话前，桌面宿主重新核对工作流归属。[运行时交接](integration-daemon-runtime.md) |
 | Jira、GitLab、飞书、知识服务与工具接入 | `src/main/services/integrations/registry.ts` 选择适配器；daemon 验证作用域并调度工作；`services/access/` 提供本机接入协议 | 厂商凭据、分页和重试策略由适配器处理。外部写操作沿原命令和回执恢复。[集成契约](integration-connectors.md) |
 | 作品、文档与设计 | `src/main/services/{creations,documents,design-workspace,open-artifact}/` 管理本机内容；团队作品由 `packages/team-service/src/creations.ts` 管理 | 私人草稿、已固定的作品版本与发布后的共享材料有各自的所有者。[作品与共享](artifacts-space-design.md) |
-| 构建与交付 | `electron.vite.config.ts` 划分桌面入口、daemon 角色和 worker；`packages/*/package.json` 各自锁定依赖与构建；`scripts/team-local.mjs` 编排两项团队构建 | `electron-builder.yml` 定义桌面分发，`Dockerfile` 与 `compose.yaml` 定义团队部署。团队 Trellis 安装载荷由 `scripts/install-team-trellis.mjs` 读取、打包前准备 |
+| 构建与交付 | `electron.vite.config.ts` 划分桌面入口、daemon 角色和 worker；`packages/*/package.json` 各自锁定依赖与构建；`scripts/team-local.mjs` 编排两项团队构建 | `electron-builder.yml` 定义桌面分发，`Dockerfile` 与 `compose.yaml` 定义团队部署。团队工程安装载荷由 `scripts/install-team-trellis.mjs` 读取、打包前准备 |
 
 ### 随应用交付的程序与项目工具
 
@@ -22,7 +45,7 @@
 
 `adapters/acp-v1-bridge/` 和 `adapters/zcode-acp/` 是独立适配器入口。语音 worker 来自 `resources/speech/`，飞书 worker 来自 `resources/daemon/`，打包位置以 [electron-builder.yml](../electron-builder.yml) 为准。扩展品牌图形和主题图标分别由 `resources/brand/`、`resources/collaboration/` 与各自生成脚本管理。
 
-Trellis 任务、工程规范与会话记录属于使用该工作台的工程。`.trellis/scripts/` 提供本项目使用的 Python 工具；团队安装只携带 [基线清单](../resources/team-trellis/baseline.json) 选定的脚本。`.codex/hooks/`、`.zcode/hooks/` 是各宿主调用入口。`.codex/hooks/observability_emit.py` 会在当前工程已有绑定和观测数据库时写入同一 SQLite 库。[数据库读写方](../.trellis/spec/backend/database.md)
+任务、工程规范与会话记录属于使用该工作台的工程。`.trellis/scripts/` 提供本项目使用的 Python 工具；团队安装只携带 [基线清单](../resources/team-trellis/baseline.json) 选定的脚本。`.codex/hooks/`、`.zcode/hooks/` 是各宿主调用入口。`.codex/hooks/observability_emit.py` 会在当前工程已有绑定和观测数据库时写入同一 SQLite 库。[数据库读写方](../.trellis/spec/backend/database.md)
 
 ## 依赖图
 

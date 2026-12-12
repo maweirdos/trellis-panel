@@ -1,7 +1,7 @@
 import { createContext, Suspense, useContext, type ComponentType, type ReactNode } from 'react'
-import type { OpenArtifactFrameProps } from '../open-artifact/frame-types'
-import { EmptyState } from '../my/ui'
-import { PageLoading } from '../my/layout/PageLoading'
+import type { OpenArtifactFrameProps } from '../../../src/renderer/src/open-artifact/frame-types'
+import { EmptyState } from '../../../src/renderer/src/my/ui'
+import { PageLoading } from '../../../src/renderer/src/my/layout/PageLoading'
 
 export interface EmbeddedCruxChatConfig {
   onClose: () => void
@@ -37,6 +37,6 @@ export const WorkspaceHostContext = createContext<WorkspaceHost>({})
 
 export function EmbeddedChat(props: EmbeddedChatProps): JSX.Element {
   const { Chat } = useContext(WorkspaceHostContext)
-  if (!Chat) return <EmptyState title="请在 Crux 桌面端打开对话" />
+  if (!Chat) return <EmptyState title="请在 crux 桌面端打开对话" />
   return <Suspense fallback={props.active ? <PageLoading /> : null}><Chat {...props} /></Suspense>
 }

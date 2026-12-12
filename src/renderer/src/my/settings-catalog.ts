@@ -124,7 +124,7 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     page: 'settings',
     view: 'about',
     group: '应用管理',
-    keywords: ['版本', '更新', '许可证', '开源', 'Trellis', 'about', 'version', 'license']
+    keywords: ['版本', '更新', '许可证', '开源', 'crux', 'about', 'version', 'license']
   }
 ]
 

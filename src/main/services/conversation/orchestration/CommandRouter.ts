@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { ModelSelection } from '../../../../shared/conversation/contracts'
 import {
   conversationThreadCommandSchema,

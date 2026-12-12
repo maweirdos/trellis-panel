@@ -23,7 +23,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS task_conversation_primary ON task_conversation
 CREATE TABLE IF NOT EXISTS task_conversation_ignored(ownerKey TEXT NOT NULL, source TEXT NOT NULL,
   sessionId TEXT NOT NULL, PRIMARY KEY(ownerKey,source,sessionId));`
 type Link = { id: string; ownerKey: string; source: string; sessionId: string; conversationJson: string; primaryFlag: number; linkedAt: number; origin: 'manual' | 'runtime' }
-type OwnerRow = { ownerKey: string; taskRef: string; trellisId: string | null; currentDir: string; priorDirsJson: string }
+type OwnerRow = { ownerKey: string; taskRef: string; projectTaskId: string | null; currentDir: string; priorDirsJson: string }
 export type StoredBinding = { owner: TaskOwner; binding: Omit<TaskConversationBinding, 'taskDir' | 'taskRef' | 'currentTaskRef'> }
 
 export class ConversationStore {
@@ -73,8 +73,8 @@ export class ConversationStore {
     catch (error) { this.db.exec('ROLLBACK'); throw error }
   }
   owners(): TaskOwner[] {
-    return (this.db.prepare('SELECT * FROM task_conversation_owners').all() as OwnerRow[]).map(row => ({
-      key: row.ownerKey, taskRef: row.taskRef, trellisId: row.trellisId,
+    return (this.db.prepare('SELECT *, trellisId AS projectTaskId FROM task_conversation_owners').all() as OwnerRow[]).map(row => ({
+      key: row.ownerKey, taskRef: row.taskRef, projectTaskId: row.projectTaskId,
       currentDir: row.currentDir, priorDirs: JSON.parse(row.priorDirsJson) as string[]
     }))
   }
@@ -92,9 +92,9 @@ export class ConversationStore {
   owner(task: KnownTaskDir): TaskOwner {
     const existing = this.owners().find(owner => sameTask(owner, task))
     if (existing) return existing
-    const owner: TaskOwner = { key: randomUUID(), taskRef: taskRefFor(task.trellisTaskId, task.dir), trellisId: task.trellisTaskId, currentDir: task.dir, priorDirs: [] }
+    const owner: TaskOwner = { key: randomUUID(), taskRef: taskRefFor(task.projectTaskId, task.dir), projectTaskId: task.projectTaskId, currentDir: task.dir, priorDirs: [] }
     this.db.prepare('INSERT INTO task_conversation_owners(ownerKey,taskRef,trellisId,currentDir,priorDirsJson) VALUES(?,?,?,?,?)')
-      .run(owner.key, owner.taskRef, owner.trellisId, owner.currentDir, '[]')
+      .run(owner.key, owner.taskRef, owner.projectTaskId, owner.currentDir, '[]')
     return owner
   }
   bindings(): StoredBinding[] {

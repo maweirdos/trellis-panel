@@ -1,3 +1,4 @@
+import { profileData } from '../../platform/storage-paths'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
@@ -9,7 +10,7 @@ import type { WorkspaceGrant } from '../../../shared/daemon'
 import * as acp from '../../services/acp'
 import { installHostEventSink } from '../../services/host-event-sink'
 import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import { RuntimeBlobs } from './blobs'
 import { RuntimeEvents, type RuntimeObservation } from './events'
 import { RuntimeCommands } from './commands'
@@ -34,7 +35,7 @@ import { BUILTINS } from '../../services/acp/runtime-definitions'
 import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
 import { NativeTaskProgressSender, type TaskReadRecovery } from '../../services/crux/task-progress-sender'
 import { DesktopTeamError, teamTransportFailureSchema } from '../../services/team-platform/types'
-import { writeExclusiveAtomic } from '../files'
+import { writeExclusiveAtomic } from '../../platform/files'
 import type { BotConversationPort } from '../bot-domain/adopted-thread-driver'
 import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
 import { assertNativePreparationAvailable, countOwnedWorkflowApplications, hasWorkflowApplications, setWorkflowAdmissionClosed, shutdownWorkflowApplications } from '../../services/workflow-desktop'
@@ -118,15 +119,15 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       writeExclusiveAtomic(file, JSON.stringify({ version: 1, epoch: ports.epoch, commandId, method, at: Date.now(),
         phase: error instanceof DesktopTeamError ? error.preparationPhase ?? 'task-read' : 'operation-guard',
         code: /^[A-Z0-9_:-]{1,100}$/.test(code) ? code : 'RUNTIME_FAILURE', transport: transport.data }))
-    } catch { process.emitWarning('Task transport diagnostics could not be retained.', { code: 'TRELLIS_TASK_DIAGNOSTIC_UNAVAILABLE' }) }
+    } catch { process.emitWarning('Task transport diagnostics could not be retained.', { code: 'CRUX_TASK_DIAGNOSTIC_UNAVAILABLE' }) }
   }
   const workcopies = installWorkcopyUse(ports.directory, ports.assertOwner)
   const processRecoveryReady = prepareAcpRecovery(ports.directory, workcopies).catch(() => {
-    process.emitWarning('旧执行的 kernel 隔离见证暂不可用；原占用保留，未追认清理。', { code: 'TRELLIS_ACP_LEGACY_QUARANTINE' })
+    process.emitWarning('旧执行的 kernel 隔离见证暂不可用；原占用保留，未追认清理。', { code: 'CRUX_ACP_LEGACY_QUARANTINE' })
   })
   const blobs = new RuntimeBlobs(join(ports.directory, 'runtime-blobs'))
   const commands = new RuntimeCommands(join(ports.directory, 'runtime-commands'), ports.epoch, ports.assertOwner)
-  const taskPreparation = new NativeTaskPreparation({ directory: ports.directory, teamDataDirectory: join(ports.userData ?? ports.directory, 'team-platform'), workcopies,
+  const taskPreparation = new NativeTaskPreparation({ directory: ports.directory, teamDataDirectory: profileData(ports.userData ?? ports.directory).team, workcopies,
     assertOwner() { ports.assertOwner(); ports.assertAuthority(); ports.assertAdmission?.() },
     assertCurrent(grant) {
       if (!ports.assertWorkspaceGrant) throw new DaemonError('E_UNAVAILABLE', 'Native task preparation needs the retained workspace grant owner.')
@@ -135,14 +136,14 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       if (closed || released) throw new DaemonError('E_UNAVAILABLE', 'Native task preparation admission is closed.')
     },
     withTransport: async (pin, assertCurrent, action, task) => {
-      const sender = new NativeTaskProgressSender(join(ports.userData ?? ports.directory, 'team-platform'), { workspaceKey: pin.workspaceKey,
+      const sender = new NativeTaskProgressSender(profileData(ports.userData ?? ports.directory).team, { workspaceKey: pin.workspaceKey,
         taskId: task.taskId, spaceId: task.spaceId, connectionId: pin.connectionId, origin: pin.origin, pairingId: pin.pairingId,
         ownerId: pin.actorId, deviceId: pin.deviceId, projectId: pin.projectId, epoch: pin.epoch, instanceId: pin.instanceId, handlerId: pin.actorId })
       return action(sender.executionRequest(task, assertCurrent, taskReads.getStore()))
     },
     assertLegacyAvailable: assertNativePreparationAvailable
   })
-  const workflowCutover = new WorkflowCutoverCoordinator({ dataDir: join(ports.userData ?? ports.directory, 'team-platform'), accessDescriptorPath: join(ports.userData ?? ports.directory, 'access-endpoint.json'), workcopies, processIdentity,
+  const workflowCutover = new WorkflowCutoverCoordinator({ dataDir: profileData(ports.userData ?? ports.directory).team, accessDescriptorPath: profileData(ports.userData ?? ports.directory).endpoint, workcopies, processIdentity,
     assertCurrent(authority) {
       ports.assertOwner(); ports.assertAuthority(); ports.assertWorkspaceGrant?.(authority.grant); authority.assertProduct()
       ports.assertWorkspaceAdmission?.(authority.grant.root, 'runtime.workflowCutover')
@@ -150,7 +151,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     },
     assertLegacyAvailable: assertNativePreparationAvailable,
     withTransport: async (pin, assertCurrent, task, action) => {
-      const sender = new NativeTaskProgressSender(join(ports.userData ?? ports.directory, 'team-platform'), { workspaceKey: pin.workspaceKey,
+      const sender = new NativeTaskProgressSender(profileData(ports.userData ?? ports.directory).team, { workspaceKey: pin.workspaceKey,
         taskId: task.taskId, spaceId: task.spaceId, connectionId: pin.connectionId, origin: pin.origin, pairingId: pin.pairingId,
         ownerId: pin.actorId, deviceId: pin.deviceId, projectId: pin.projectId, epoch: pin.epoch, instanceId: pin.instanceId, handlerId: pin.actorId })
       return action(sender.cutoverRequest(assertCurrent))
@@ -234,7 +235,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     assertSpawnCurrent(): void
   }
   const isPersonalWork = (authority: ConversationAuthority): boolean =>
-    authority.binding.kind === 'personal' && pathKey(authority.cwd) === pathKey(join(ports.userData ?? ports.directory, 'conversation-v2-workspace'))
+    authority.binding.kind === 'personal' && pathKey(authority.cwd) === pathKey(profileData(ports.userData ?? ports.directory).workspace)
   function assertWorkTaskSource(authority: ConversationAuthority, text: string, sourceText?: string): void {
     if (sourceText !== undefined && (!isPersonalWork(authority) || !text.includes(sourceText))) {
       throw new DaemonError('E_DENIED', '任务草稿文字必须来自原 Work 消息。')
@@ -459,7 +460,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       const { instanceId, purpose } = runtimeBodies[method].parse(raw)
       const { cwd, userId, guard } = planningWorkspace(context, method)
       const profile = ports.userData ?? ports.directory
-      if (pathKey(cwd) !== pathKey(checkedDirectory(join(profile, 'conversation-v2-workspace')))) {
+      if (pathKey(cwd) !== pathKey(checkedDirectory(profileData(profile).workspace))) {
         throw new DaemonError('E_DENIED', '规划模型查询需要宿主管理的查询授权。')
       }
       const drivers = conversationDrivers.list().filter(driver => purpose === 'execution' ? driver.executionAccess : driver.planningAccess)
@@ -545,7 +546,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可发送消息。')
       assertWorkTaskSource(authority, input.text, input.workTaskSourceText)
       if (role && (authority.binding.kind !== 'personal' ||
-          pathKey(authority.cwd) === pathKey(join(ports.userData ?? ports.directory, 'conversation-v2-workspace')))) {
+          pathKey(authority.cwd) === pathKey(profileData(ports.userData ?? ports.directory).workspace))) {
         throw new DaemonError('E_DENIED', '项目角色只能从当前工程开始对话。')
       }
       return conversation.createThread({ ...input, ...authority, knowledgePageId: input.knowledgePageId,

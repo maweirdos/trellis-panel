@@ -383,7 +383,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
     if (!res) { setEffectState({ kind: 'unknown', label: `${issue.key} 流转结果待核实`, detail: '请先在 Jira 中确认当前状态，再决定是否重试' }); pushToast({ kind: 'warn', title: 'Jira 流转结果未知，请先在 Jira 核实' }); return }
     if (res.ok) {
       setEffectState({ kind: 'success', label: `${issue.key} 状态已回写`, detail: `目标状态：${target.toStatusName}` })
-      pushToast({ kind: 'success', title: `${issue.key} → ${target.name}`, body: '已推送 Trellis 状态到 Jira' })
+      pushToast({ kind: 'success', title: `${issue.key} → ${target.name}`, body: '已推送 本地状态到 Jira' })
       void search(jql)
     } else {
       setEffectState({ kind: 'error', label: `${issue.key} 流转失败`, detail: res.error })
@@ -398,7 +398,7 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
     if (!linked?.record) return
     setBusyKey(issue.key)
     setEffectState({ kind: 'pending', label: `正在提交 ${issue.key} 的进度评论` })
-    const body = `[Crux] 任务进度同步\n- Trellis 状态：${statusLabel(linked.record.status)}\n- 目录：${linked.dirName}\n- 分支：${linked.record.branch ?? '—'}\n- 更新时间：${new Date().toLocaleString('zh-CN')}`
+    const body = `[crux] 任务进度同步\n- 本地状态：${statusLabel(linked.record.status)}\n- 目录：${linked.dirName}\n- 分支：${linked.record.branch ?? '—'}\n- 更新时间：${new Date().toLocaleString('zh-CN')}`
     const res = await api.integrations.jiraComment({ ...context, key: issue.key, body }).catch(() => null)
     if (!alive.current || owner.current !== capturedOwner) return
     setBusyKey(null)
@@ -515,8 +515,8 @@ function JiraPageBody({ settings, snapshot }: { settings: Settings; snapshot: Pr
               </>
             ) : (
               <>
-                {/* R0：Jira→Trellis 状态直写（同步按钮）已停用——任务阶段收归外部工作流，页面对账化 */}
-                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void pushStatusToJira(issue)} title="Trellis 状态 → Jira 流转">
+                {/* R0：Jira→本地状态直写（同步按钮）已停用——任务阶段收归外部工作流，页面对账化 */}
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void pushStatusToJira(issue)} title="本地状态 → Jira 流转">
                   <ArrowRightCircle size={10} /> 推送
                 </Button>
                 <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void addProgressComment(issue)} title="把任务进度以评论回写到 Jira">

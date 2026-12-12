@@ -385,7 +385,7 @@ export function TaskExternalSourcePanel({
         </div>
       </DisclosureGrid>
 
-      {/* 原地提测 / 回写 Jira 模态窗（直接复用 ExternalDeliveryPanel，回写后自动同步 Crux 任务状态） */}
+      {/* 原地提测 / 回写 Jira 模态窗（直接复用 ExternalDeliveryPanel，回写后自动同步 crux 任务状态） */}
       <Modal
         open={deliveryOpen && Boolean(scope && detail && plugin)}
         onClose={() => setDeliveryOpen(false)}

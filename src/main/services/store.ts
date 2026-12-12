@@ -1,4 +1,5 @@
-import { getUserDataPath } from '../daemon/host-env'
+import { getUserDataPath } from '../platform/host-env'
+import { projectCli } from '../../shared/contracts/project-tools'
 import { readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join, dirname } from 'path'
 import { randomBytes } from 'crypto'
@@ -11,7 +12,7 @@ import { settingsPersistence } from './store-port'
 const DEFAULTS: Settings = {
   recentProjects: [],
   theme: 'dark',
-  cliCommand: 'trellis',
+  cliCommand: projectCli,
   jira: {
     enabled: false,
     baseUrl: '',

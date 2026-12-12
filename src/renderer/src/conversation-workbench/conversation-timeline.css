@@ -6,7 +6,7 @@
  *
  * Geometry, type scale, spacing and reveal behaviour keep the upstream values so the
  * thread reads as a focused conversation rather than a long-form document reader. Colours resolve through
- * Crux semantic tokens so light/dark and the three densities still follow the host theme.
+ * crux semantic tokens so light/dark and the three densities still follow the host theme.
  */
 
 .conversation-timeline-viewport {

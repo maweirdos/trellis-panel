@@ -16,7 +16,7 @@ export async function teamGitlabCall(
   const cancel = (): void => {
     cancellation ??= legacyIntegrationCall('', 'cancelAuthorization', { requestId }, ownerId).then((result) => {
       if (!result.ok) throw new IntegrationError('团队 GitLab 授权取消未确认，请检查原连接', 'uncertain')
-    }).catch(() => { process.emitWarning('Team GitLab cancellation was not confirmed; inspect the original connection before retrying.', { code: 'TRELLIS_TEAM_GITLAB_CANCEL' }) })
+    }).catch(() => { process.emitWarning('Team GitLab cancellation was not confirmed; inspect the original connection before retrying.', { code: 'CRUX_TEAM_GITLAB_CANCEL' }) })
   }
   await assertCurrent()
   if (signal.aborted) throw new IntegrationError('团队 GitLab 授权已取消', 'denied')

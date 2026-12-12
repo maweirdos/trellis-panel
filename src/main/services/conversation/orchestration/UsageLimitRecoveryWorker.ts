@@ -1,4 +1,4 @@
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationUsageLimitRecovery } from '../../../../shared/conversation/command-runtime'
 import type { ConversationFailureClass } from '../../../../shared/conversation/failure-taxonomy'
 import type { ConversationProjectionStore } from '../persistence/ProjectionStore'

@@ -473,11 +473,11 @@ export class WorkflowControlCore implements WorkflowJournalPort, WorkflowReportS
   getAlias(taskRef: string): TaskAliasRecord | null {
     return readTaskAliasRecord(this.requireDb(), z.string().min(1).max(512).parse(taskRef))
   }
-  upsertAlias(taskRef: string, trellisTaskId: string | null, dir: string): TaskAliasRecord | null {
+  upsertAlias(taskRef: string, projectTaskId: string | null, dir: string): TaskAliasRecord | null {
     z.string().min(1).max(512).parse(taskRef)
-    z.string().min(1).max(256).nullable().parse(trellisTaskId)
-    if (!/^\.trellis\/tasks\/(?:archive\/[0-9]{4}-[0-9]{2}\/)?[^/\\]+$/.test(dir) || dir.split('/').includes('..')) throw new WorkflowControlError('INVALID_ALIAS', 'Verified alias must be a repository-relative Trellis task directory')
-    if (taskRefFor(trellisTaskId, dir) !== taskRef) throw new WorkflowControlError('IDENTITY_CONFLICT', 'Alias reference differs from the existing task identity authority')
-    return this.transaction(() => upsertTaskAliasRecord(this.requireDb(), taskRef, trellisTaskId, dir))
+    z.string().min(1).max(256).nullable().parse(projectTaskId)
+    if (!/^\.trellis\/tasks\/(?:archive\/[0-9]{4}-[0-9]{2}\/)?[^/\\]+$/.test(dir) || dir.split('/').includes('..')) throw new WorkflowControlError('INVALID_ALIAS', 'Verified alias must be a repository-relative crux task directory')
+    if (taskRefFor(projectTaskId, dir) !== taskRef) throw new WorkflowControlError('IDENTITY_CONFLICT', 'Alias reference differs from the existing task identity authority')
+    return this.transaction(() => upsertTaskAliasRecord(this.requireDb(), taskRef, projectTaskId, dir))
   }
 }

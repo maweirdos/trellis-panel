@@ -5,10 +5,11 @@ import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { processOwnerSchema, type ProcessOwner } from '../../../shared/daemon/identity'
 import { workcopyOwnerSchema, type WorkcopyOwner } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../daemon/errors'
-import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../daemon/files'
+import { DaemonError } from '../../platform/errors'
+import { isOwnedJobName } from '../../platform/legacy-layout'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
 import { powershellPath, processIdentity, sameOwner } from '../../daemon/native'
-import { fastCleanAcpJob } from '../../daemon/win32-fast'
+import { fastCleanAcpJob } from '../../platform/win32-fast'
 import { workcopyOwnerKey } from './owner-journal'
 import { kernelLifetime, kernelLifetimeSchema, kernelReplaced } from './kernel-lifetime'
 import { workcopyJobLauncher } from './job-launcher'
@@ -108,12 +109,12 @@ function registerLaunch(base: string, owner: OwnerState, record: LaunchState): v
   }
   owner.launches.push(record.launchId)
 }
-function checkedSpec(base: string, state: OwnerState, record: LaunchState): string {
+function checkedSpec(base: string, state: OwnerState, record: LaunchState): { file: string; jobName: string } {
   const directory = join(base, record.launchId), file = join(directory, 'launch.json')
   const spec = z.object({ executable: z.string(), args: z.array(z.string()), root: z.string(), jobName: z.string(),
     resultPath: z.string(), proofPath: z.string(), nonce: uuid, launchId: uuid, timeoutMs: z.literal(0), hostPid: z.number(), hostStart: ticks, windowsVerbatimArguments: z.boolean() }).strict()
     .parse(JSON.parse(readBounded(file, 256 * 1024)))
-  if (spec.nonce !== record.nonce || spec.launchId !== record.launchId || spec.jobName !== `Global\\TrellisAcp-${record.nonce}`
+  if (spec.nonce !== record.nonce || spec.launchId !== record.launchId || !isOwnedJobName(spec.jobName, record.nonce)
     || spec.proofPath !== join(directory, 'proof.json') || spec.resultPath !== join(directory, 'result.json')
     || spec.hostPid !== state.host.pid || spec.hostStart !== state.host.startedAt || digest([spec.executable, spec.args, spec.root, spec.windowsVerbatimArguments]) !== record.commandHash) {
     throw new DaemonError('E_DENIED', '原进程 Job/nonce/命令见证不匹配，未触碰任何进程。')
@@ -123,7 +124,7 @@ function checkedSpec(base: string, state: OwnerState, record: LaunchState): stri
     const value = proofSchema.parse(JSON.parse(readBounded(proof, 4096)))
     if (value.nonce !== record.nonce || value.launchId !== record.launchId) throw new DaemonError('E_DENIED', '原进程 kernel 见证不属于此 Job。')
   }
-  return file
+  return { file, jobName: spec.jobName }
 }
 async function cleanLaunch(directory: string, state: OwnerState, launchId: string): Promise<void> {
   const base = ownerDirectory(directory, state.owner), record = readLaunch(base, launchId)
@@ -134,7 +135,7 @@ async function cleanLaunch(directory: string, state: OwnerState, launchId: strin
     try {
       const proof = proofSchema.parse(JSON.parse(readBounded(proofFile, 4096)))
       if (proof.nonce === record.nonce && proof.launchId === record.launchId) {
-        const cleanedFast = await fastCleanAcpJob(`Global\\TrellisAcp-${record.nonce}`, {
+        const cleanedFast = await fastCleanAcpJob(spec.jobName, {
           helperPid: proof.helperPid,
           helperStartedAt: proof.helperStartedAt
         })
@@ -146,7 +147,7 @@ async function cleanLaunch(directory: string, state: OwnerState, launchId: strin
     } catch { /* 快速清理异常时无缝回退至 PowerShell 完整清理 */ }
   }
   const launcher = workcopyJobLauncher(directory)
-  const result = await new Promise<boolean>((accept) => execFile(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Mode', 'cleanup', '-SpecPath', spec], {
+  const result = await new Promise<boolean>((accept) => execFile(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', launcher, '-Mode', 'cleanup', '-SpecPath', spec.file], {
     windowsHide: true, timeout: 15_000, maxBuffer: 8192, encoding: 'utf8'
   }, (error, stdout) => {
     if (error) { accept(false); return }
@@ -189,7 +190,7 @@ export async function createAcpJobOwner(directory: string, root: string, owner: 
       uuid.parse(launch.launchId)
       const target = join(base, launch.launchId), nonce = randomUUID(), purpose = launch.purpose
       mkdirSync(target)
-      const spec = { executable: launch.command, args: [...launch.args], root: launch.cwd, jobName: `Global\\TrellisAcp-${nonce}`,
+      const spec = { executable: launch.command, args: [...launch.args], root: launch.cwd, jobName: `Global\\CruxAcp-${nonce}`,
         resultPath: join(target, 'result.json'), proofPath: join(target, 'proof.json'), nonce, launchId: launch.launchId,
         timeoutMs: 0 as const, hostPid: host.pid, hostStart: host.startedAt, windowsVerbatimArguments: Boolean(options.windowsVerbatimArguments) }
       const record: LaunchState = { version: 1, launchId: launch.launchId, nonce, purpose,

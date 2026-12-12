@@ -1,7 +1,7 @@
 import { nativeDiagnosticSchema } from './native-diagnostic'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readBounded, writeAtomic } from './files'
+import { readBounded, writeAtomic } from '../platform/files'
 
 const startupFailureSchema = z.object({ version: z.literal(1), pid: z.number().int().positive().safe(), at: z.number().int().nonnegative().safe(), diagnostic: z.string().max(1024) }).strict()
 

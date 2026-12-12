@@ -191,7 +191,7 @@ ${goal}
 `
 }
 
-/** 读取 task.json.id（readTrellisTaskId 同款上限/容错；本地版避免依赖 electron 边界模块）。 */
+/** 读取 task.json.id（readProjectTaskId 同款上限/容错；本地版避免依赖 electron 边界模块）。 */
 export function readTaskJsonId(root: string, repoRelativeDir: string): string | null {
   const meta = readTaskMeta(root, repoRelativeDir)
   return meta === null ? null : meta.taskJsonId

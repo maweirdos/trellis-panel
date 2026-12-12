@@ -8,8 +8,8 @@ import { errorMessage } from '../../../shared/errors'
 import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatingPreference } from './FloatingWindow'
 import type { JSX } from 'react'
 
-const DRAFT_KEY = 'trellis:quickTodoDraft'
-const LIST_OPEN_KEY = 'trellis:quickTodoListOpen'
+const DRAFT_KEY = 'crux:quickTodoDraft'
+const LIST_OPEN_KEY = 'crux:quickTodoListOpen'
 
 /** 标题取首个非空行，剥掉 markdown 前缀（#/列表符/序号），截断 60 字 */
 function deriveTitle(text: string): string {

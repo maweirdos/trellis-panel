@@ -11,7 +11,7 @@ This is the independent host/control foundation and its current lifecycle/provid
 - Control: `daemon-control.js`, another rendererless Electron process for native management and credential access.
 - Console: `daemon-cli.js`, running in the shipped Electron's Node mode. It spawns the real control role and forwards bounded JSON/exit codes. No global Node installation or exported credential is required.
 
-Installed Windows entry: `<installation>/resources/daemon/trellis-daemon.cmd daemon start|status|stop|restart|logs|preferences`. `set-preferences` takes one JSON argument `{revision,keepRunning,startup}`. The wrapper uses the current builder `productName` executable, `Trellis Panel.exe`, and unpacked `out/main/daemon-cli.js`. Keep those packaging paths synchronized if the product executable is renamed. The command is bundled; this change does not register it globally on PATH.
+Run `<installation>/resources/daemon/trellis-daemon.cmd daemon start|status|stop|restart|logs|preferences` on Windows. `set-preferences` takes one JSON argument `{revision,keepRunning,startup}`. The wrapper uses `crux.exe` and the unpacked `out/main/daemon-cli.js`. Use its installed path because it has no global PATH registration.
 
 For development, the emitted CLI accepts `TRELLIS_DAEMON_DEV_APP` and `TRELLIS_DAEMON_EXECUTABLE` to select the same development app/runtime. These are executable/app paths, not credentials. Installed packaging behavior remains a separate acceptance gate.
 
@@ -23,7 +23,7 @@ Windows is the implemented native adapter. Missing Windows PowerShell, unsupport
 
 Shared import: `src/shared/daemon/index.ts`. Additive integration DTO import: `src/shared/integration-work.ts`. Existing `src/shared/integrations.ts` and provider-specific business contracts remain unchanged.
 
-`DaemonApi` is exposed as `window.trellis.daemon` by preload. It has `protocolVersion: 1`, `status()`, `start()`, `stop()`, `restart()`, `preferences()`, `setPreferences(input)`, `logs({after?,limit?})`. Use `hasDaemonApi` as a feature guard. Until the separate shared-types owner adds the optional declaration, a renderer consumer can intersect `TrellisApi & {daemon?: DaemonApi}`. Missing preload/main support is an application-version problem, never a browser persistence fallback.
+Preload exposes `DesktopApi.daemon` as `window.crux.daemon`. `DaemonApi` provides `protocolVersion: 1`, `status()`, `start()`, `stop()`, `restart()`, `preferences()`, `setPreferences(input)` and `logs({after?,limit?})`. Check the optional capability before use. When the host lacks support, report the version mismatch and keep browser persistence disabled.
 
 Management IPC is registered through `ipcInvoke.daemon` and the normal IPC registry. Only the actual native main window's main frame may call it. No credential, generic method invocation, workspace grant or arbitrary path endpoint is exposed to the renderer.
 

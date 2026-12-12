@@ -1,10 +1,10 @@
 /**
- * Crux 本地协作快照：写事务复制后原子替换 JSON 文件，读取不暴露缓存引用。
+ * crux 本地协作快照：写事务复制后原子替换 JSON 文件，读取不暴露缓存引用。
  * 损坏文件报错保留；CRUX_STORE_DIR 用于隔离服务回归的存储目录。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
-import { getUserDataPath } from '../../daemon/host-env'
+import { getUserDataPath } from '../../platform/host-env'
 import { cruxSnapshotSchema as snapshotSchema } from '../../../shared/crux-schema'
 import { configureCruxDomainStore } from '../../../shared/crux-domain/store'
 import type { CruxSnapshot } from '../../../shared/crux'
@@ -57,7 +57,7 @@ export function peekSnapshot(): Readonly<CruxSnapshot> {
       snapshot = raw as CruxSnapshot
     } catch (error) {
       const detail = error instanceof Error ? error.message : '读取失败'
-      throw new Error(`Crux 数据读取失败，原文件已保留：${detail}`)
+      throw new Error(`crux 数据读取失败，原文件已保留：${detail}`)
     }
   } else {
     snapshot = buildInitialSnapshot()
@@ -73,7 +73,7 @@ export function loadSnapshot(): CruxSnapshot {
 }
 
 export function resetDemoSnapshot(): CruxSnapshot {
-  if (writing) throw new Error('Crux 写事务中不能重置数据')
+  if (writing) throw new Error('crux 写事务中不能重置数据')
   const snapshot = buildSeedSnapshot()
   persist(snapshot)
   cache = snapshot
@@ -93,17 +93,17 @@ function persist(snapshot: CruxSnapshot): void {
 
 /** Copy on write: validation and disk failures cannot change the committed cache. */
 export function mutate<T>(fn: (draft: CruxSnapshot) => T): { result: T; snapshot: CruxSnapshot } {
-  if (writing) throw new Error('Crux 不支持嵌套写事务')
+  if (writing) throw new Error('crux 不支持嵌套写事务')
   const draft = loadSnapshot()
   const previousAuthority = authorityFingerprint(draft)
   writing = true
   try {
     const result = fn(draft)
-    if (result instanceof Promise) throw new Error('Crux 写事务必须同步完成')
+    if (result instanceof Promise) throw new Error('crux 写事务必须同步完成')
     const validation = snapshotSchema.safeParse(draft)
     if (!validation.success) {
       const issue = validation.error.issues[0]
-      throw new Error(`Crux 数据校验失败：${issue?.path.join('.') ?? 'snapshot'} ${issue?.message ?? ''}`)
+      throw new Error(`crux 数据校验失败：${issue?.path.join('.') ?? 'snapshot'} ${issue?.message ?? ''}`)
     }
     // Cache owns a separate copy, including from references retained by fn.
     const committed = structuredClone(draft)

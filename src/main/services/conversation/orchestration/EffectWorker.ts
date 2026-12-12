@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Effect from 'effect/Effect'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import type { ConversationRunEvidence } from '../../../../shared/conversation/desktop'
 import type {
   ConversationLifecycleEvent,
@@ -162,9 +162,9 @@ export class ConversationEffectWorker {
     const continueAfterRestart = options.continueAfterRestart ?? true
     const occurredAt = new Date().toISOString()
     const detail = trigger === 'startup'
-      ? 'Crux 在此回合完成前已重启，已保留当前进度。'
-      : 'Crux 在此回合完成前已退出，已保留当前进度。'
-    const noticeTitle = trigger === 'startup' ? 'Crux 已重启' : 'Crux 已退出'
+      ? 'crux 在此回合完成前已重启，已保留当前进度。'
+      : 'crux 在此回合完成前已退出，已保留当前进度。'
+    const noticeTitle = trigger === 'startup' ? 'crux 已重启' : 'crux 已退出'
 
     const unsettled = this.database.prepare(`SELECT effect.*, attempt.attempt_id, attempt.phase, attempt.provider_thread_id,
       attempt.native_turn_id, attempt.stop_requested, terminal.status AS terminal_status

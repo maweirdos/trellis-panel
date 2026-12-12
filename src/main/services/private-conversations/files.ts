@@ -51,7 +51,7 @@ export function saveSelectedFile(file: string, bytes: Buffer, current: () => voi
     closeSync(descriptor)
     if (!published) {
       try { const retained = lstatSync(temporary); if (retained.isFile() && !retained.isSymbolicLink() && retained.dev === opened.dev && retained.ino === opened.ino && directoryIdentity(directory) === identity) unlinkSync(temporary) }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') process.emitWarning('会话导出临时文件清理未确认', { code: 'TRELLIS_CONVERSATION_EXPORT_CLEANUP' }) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') process.emitWarning('会话导出临时文件清理未确认', { code: 'CRUX_CONVERSATION_EXPORT_CLEANUP' }) }
     }
   }
 }

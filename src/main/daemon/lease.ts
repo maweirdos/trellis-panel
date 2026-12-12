@@ -5,8 +5,8 @@ import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
 import { assertLease, readLease } from './lease-record'
 import type { DaemonContext } from './context'
 import { processIdentity, sameOwner } from './native'
-import { writeAtomic } from './files'
-import { DaemonError } from './errors'
+import { writeAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 import { assertLifecycleReleased } from './lifecycle-fence'
 
 export { assertLease, readLease, daemonLeaseSchema, type DaemonLease }

@@ -231,9 +231,9 @@ const currentSchema = z.object({
   current_task: z.object({ dir: z.string().min(1).max(4096), id: z.string().min(1).max(256) }),
   source: z.string(), stale: z.literal(false), error: z.unknown().optional()
 })
-export function commandEvidence(root: string, commands: TaskCommand[], output: string, acceptsSource: (source: string) => boolean): { taskDir: string; trellisId: string | null }[] {
+export function commandEvidence(root: string, commands: TaskCommand[], output: string, acceptsSource: (source: string) => boolean): { taskDir: string; projectTaskId: string | null }[] {
   const text = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r\n/g, '\n')
-  const result: { taskDir: string; trellisId: string | null }[] = []
+  const result: { taskDir: string; projectTaskId: string | null }[] = []
   if (commands.some(command => command.action === 'current')) {
     // current --json is one explicit structured result, not JSON embedded in prose or file dumps.
     for (const line of text.split('\n')) {
@@ -242,14 +242,14 @@ export function commandEvidence(root: string, commands: TaskCommand[], output: s
       const parsed = currentSchema.safeParse(raw)
       if (!parsed.success || parsed.data.error !== undefined || !acceptsSource(parsed.data.source)) continue
       const taskDir = nativeTaskDir(root, parsed.data.current_task.dir)
-      if (taskDir) result.push({ taskDir, trellisId: parsed.data.current_task.id })
+      if (taskDir) result.push({ taskDir, projectTaskId: parsed.data.current_task.id })
     }
   }
   const activation = /^(Activated task for this session:|✓ Current task set to:) ([^\n]+)\nSource: (session:[^\n]+)\s*$/gm
   for (const match of text.matchAll(activation)) {
     const taskDir = nativeTaskDir(root, match[2])
     if (!taskDir || !acceptsSource(match[3].trim())) continue
-    if (commands.some(command => match[1].startsWith('Activated') ? command.action === 'create' : command.action === 'start' && command.target === taskDir)) result.push({ taskDir, trellisId: null })
+    if (commands.some(command => match[1].startsWith('Activated') ? command.action === 'create' : command.action === 'start' && command.target === taskDir)) result.push({ taskDir, projectTaskId: null })
   }
   return result
 }

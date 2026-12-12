@@ -10,7 +10,7 @@ export function registerProjectIpc(deps: WindowDeps): void {
     const win = deps.getMain()
     if (!win) return null
     const res = await dialog.showOpenDialog(win, {
-      title: '选择 Trellis 项目文件夹',
+      title: '选择 本地项目文件夹',
       properties: ['openDirectory']
     })
     if (res.canceled || res.filePaths.length === 0) return null

@@ -28,7 +28,7 @@ import { designClient } from '../designs/client'
 import { DesignTurnDialog, type DesignMedium } from '../designs/DesignTurnDialog'
 import { OpenArtifactCard } from '../open-artifact/OpenArtifactCard'
 import { OpenArtifactCreateModal } from '../open-artifact/OpenArtifactCreateModal'
-import { WorkspaceHostContext } from '../crux/workspace-host'
+import { WorkspaceHostContext } from '../../../../packages/workspace-ui/src/workspace-host'
 import { OpenArtifactDeleteModal, OpenArtifactRenameModal } from '../open-artifact/OpenArtifactManageModals'
 import { useOpenArtifacts } from '../open-artifact/useOpenArtifacts'
 

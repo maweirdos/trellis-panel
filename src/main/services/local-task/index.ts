@@ -1,3 +1,4 @@
+import { projectRuntimePath } from '../../platform/storage-paths'
 import { join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { taskSourceAdapter } from './source-adapter'
@@ -79,7 +80,7 @@ export type { TaskCliRunResult } from './cli-runner'
 
 /** workspaceId：观测绑定存在时沿用其 workspaceId；未绑定项目用 canonical root 派生（本机稳定）。 */
 export function workspaceIdForRoot(root: string): string {
-  const runtimeDir = join(resolve(root), '.trellis', '.panel', 'runtime')
+  const runtimeDir = projectRuntimePath(resolve(root))
   try {
     const raw = JSON.parse(readFileSync(join(runtimeDir, 'binding.json'), 'utf-8')) as { workspaceId?: unknown }
     if (typeof raw.workspaceId === 'string' && raw.workspaceId.length > 0) return raw.workspaceId
@@ -467,11 +468,11 @@ async function runCreateOrOpen(
     }
 
     // ⑧ 关联登记 + 别名（source_links / task_aliases；清理观测不得触碰）
-    const trellisTaskId = readTaskJsonId(root, finalDir)
-    const taskRef = trellisTaskId !== null ? `task:${trellisTaskId}` : `dir:${finalDir}`
+    const projectTaskId = readTaskJsonId(root, finalDir)
+    const taskRef = projectTaskId !== null ? `task:${projectTaskId}` : `dir:${finalDir}`
     store.commitSourceLink({
       operationId,
-      trellisTaskId,
+      projectTaskId,
       dir: finalDir,
       workspaceId: ids.workspaceId,
       sourceKind: source.kind,
@@ -510,7 +511,7 @@ function cliDescriptionOf(payload: LocalOperationPayload): string {
 }
 
 function openStore(root: string): LocalControlStore {
-  const store = new LocalControlStore(join(resolve(root), '.trellis', '.panel', 'runtime'))
+  const store = new LocalControlStore(projectRuntimePath(resolve(root)))
   store.open()
   return store
 }
@@ -585,13 +586,13 @@ export async function archiveLocalTask(
     return { ok: false, notes, error: 'archive 返回成功但未在归档区找到任务目录（不宣称成功，请检查）' }
   }
   // 别名更新（归档续接语义：旧目录进 priorDirs；失败不影响归档结果）
-  const trellisTaskId = readTaskJsonId(root, archivedRepoDir)
-  const taskRef = trellisTaskId !== null ? `task:${trellisTaskId}` : `dir:${active}`
+  const projectTaskId = readTaskJsonId(root, archivedRepoDir)
+  const taskRef = projectTaskId !== null ? `task:${projectTaskId}` : `dir:${active}`
   let store: LocalControlStore | null = null
   const ownStore = hooks.controlStore === undefined
   try {
     store = hooks.controlStore ?? openStore(root)
-    store.upsertAlias(taskRef, trellisTaskId, archivedRepoDir)
+    store.upsertAlias(taskRef, projectTaskId, archivedRepoDir)
   } catch (e) {
     notes.push(`别名登记失败（归档已完成，不影响结果）：${stripAbsPaths(e instanceof Error ? e.message : String(e))}`)
   } finally {

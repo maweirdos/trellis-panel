@@ -1,7 +1,7 @@
 import { DAEMON_LIMITS } from '../../../shared/daemon/core'
 import type { DaemonNotification, DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
 import type { DaemonContext } from '../../daemon/context'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import { readLease } from '../../daemon/lease'
 import { DaemonClient } from './client'
 import { emitDaemonHealthSignal } from './health-signal'
@@ -88,7 +88,7 @@ export class DaemonConnectionPool {
           if (subscription?.client !== client) return
           for (const listener of [...subscription.listeners]) {
             try { listener(hint) }
-            catch { process.emitWarning('Native workspace observer failed.', { code: 'TRELLIS_DAEMON_OBSERVER' }) }
+            catch { process.emitWarning('Native workspace observer failed.', { code: 'CRUX_DAEMON_OBSERVER' }) }
           }
         })
         return client
@@ -195,7 +195,7 @@ export class DaemonConnectionPool {
     this.disposed = true; this.generation++
     for (const listener of [...this.disposeListeners]) {
       try { listener() }
-      catch { process.emitWarning('Native daemon observation disposal failed.', { code: 'TRELLIS_DAEMON_OBSERVER' }) }
+      catch { process.emitWarning('Native daemon observation disposal failed.', { code: 'CRUX_DAEMON_OBSERVER' }) }
     }
     this.disposeListeners.clear()
     for (const subscription of this.subscriptions.values()) if (subscription.retry) clearTimeout(subscription.retry)
@@ -298,7 +298,7 @@ export function observePooledWorkspace(
         // Keep the original grant/cursor/subscription and one wake bit. Only
         // read/subscription work is retried; commands never enter this scheduler.
         dirty = true
-        if (!pressureReported) process.emitWarning('Native event replay deferred: ordinary daemon admission is busy.', { code: 'TRELLIS_DAEMON_REPLAY_BUSY' })
+        if (!pressureReported) process.emitWarning('Native event replay deferred: ordinary daemon admission is busy.', { code: 'CRUX_DAEMON_REPLAY_BUSY' })
         pressureReported = true
         // An attachment rejected before its grant was installed must run that
         // original attachment again, rather than treating it as ready.
@@ -313,7 +313,7 @@ export function observePooledWorkspace(
           })
         }
         try { unavailable(error) }
-        catch { process.emitWarning('Native daemon outage observer failed.', { code: 'TRELLIS_DAEMON_OBSERVER' }) }
+        catch { process.emitWarning('Native daemon outage observer failed.', { code: 'CRUX_DAEMON_OBSERVER' }) }
       }
     } finally {
       running = false

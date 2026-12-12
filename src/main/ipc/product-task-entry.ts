@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
@@ -19,7 +20,7 @@ import { runtimeCall, readRuntimeCommandReceipt } from '../services/daemon-clien
 import { hasTaskPlanningOwner, readTaskPlanningDirectoryChoice } from '../services/task-planning/service'
 import { ownedDirectory } from '../services/private-conversations/files'
 import { handle } from './registry'
-import { writeExclusiveAtomic } from '../daemon/files'
+import { writeExclusiveAtomic } from '../platform/files'
 
 const START_DIAGNOSTIC_RECORDS = 256
 const START_DIAGNOSTIC_BYTES = 4096
@@ -31,9 +32,9 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
   const rowKey = (s: ProductTaskSource): string => createHash('sha256')
     .update(JSON.stringify([s.pin.origin, s.pin.actorId, s.pin.deviceId ?? null, s.pin.projectId])).digest('hex')
   const service = new ProductTaskEntryService(ports ?? {
-    sourcePart: createCruxTaskMaterialsService(app.getPath('userData')).sourcePart,
-    directory: app.getPath('userData'),
-    planningActive: query => hasTaskPlanningOwner(app.getPath('userData'), query),
+    sourcePart: createCruxTaskMaterialsService(profileRoot(app)).sourcePart,
+    directory: profileRoot(app),
+    planningActive: query => hasTaskPlanningOwner(profileRoot(app), query),
     readScope: async query => {
       const generation = cruxWorkspaceGeneration(), view = await cruxWorkspaceSnapshot(), c = view.context
       const task = view.snapshot.tasks.find(task => task.id === query.taskId && task.spaceId === query.spaceId && task.createdAt === query.taskCreatedAt)
@@ -108,7 +109,7 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       let rememberedIdentity: string | undefined
       let inspected: Awaited<ReturnType<typeof inspectCruxWorkExecutionProject>> | undefined
       if (retainedRoot === undefined) {
-        const choice = readTaskPlanningDirectoryChoice(app.getPath('userData'), {
+        const choice = readTaskPlanningDirectoryChoice(profileRoot(app), {
           pin: s.pin, task: { instanceId: s.pin.instanceId, projectId: s.pin.projectId, spaceId: s.context.inputs.spaceId,
             taskId: s.context.inputs.taskId, taskCreatedAt: s.context.inputs.taskCreatedAt }, codeResource: s.context.codeResource
         })
@@ -145,7 +146,7 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       const selection = engine.conversation
       if (selection) {
         const catalog = await runtimeCall<TaskPlanningRuntimeCatalog, 'runtime.taskPlanningCatalog'>(
-          ownedDirectory(app.getPath('userData'), 'conversation-v2-workspace'), 'runtime.taskPlanningCatalog',
+          ownedDirectory(profileRoot(app), 'conversation-v2-workspace'), 'runtime.taskPlanningCatalog',
           { purpose: 'execution', instanceId: selection.instanceId }, undefined, current)
         const descriptor = catalog.descriptor
         if (catalog.purpose !== 'execution' || !descriptor || descriptor.actions.chat.state === 'unsupported'
@@ -171,7 +172,7 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
           const diagnostic = JSON.stringify({ at: new Date().toISOString(), entryId, ok: reply.ok,
             ...(!reply.ok ? { code: reply.code, error: reply.error?.replace(/[\r\n]+/g, ' ').slice(0, 400) } : {}) })
           try {
-            const directory = join(realpathSync.native(app.getPath('userData')), 'product-task-start-diagnostics')
+            const directory = join(realpathSync.native(profileRoot(app)), 'product-task-start-diagnostics')
             if (!existsSync(directory)) mkdirSync(directory)
             if (!lstatSync(directory).isDirectory() || lstatSync(directory).isSymbolicLink() || realpathSync.native(directory) !== directory) throw Error('Redirected diagnostics directory')
             const entries = readdirSync(directory)

@@ -1,5 +1,5 @@
 /** Explicit, pinned adapter provisioning. Discovery and Start never install. */
-import { getAppPath, getUserDataPath, isPackagedApp, showHostOpenDialog } from '../../daemon/host-env'
+import { getAppPath, getUserDataPath, isPackagedApp, showHostOpenDialog } from '../../platform/host-env'
 import { execFile, spawn, type ChildProcess } from 'child_process'
 import { realpathSync, statSync } from 'fs'
 import { delimiter, dirname, isAbsolute, join, normalize } from 'path'
@@ -18,7 +18,7 @@ import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, resolveAcpLaunchOpti
 import type { AcpRuntimeDefaults } from '../../../shared/types'
 import { compareReleaseVersions, openCodeRelease, OPENCODE_MIGRATION_GUIDE, OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION, parseReleaseVersion } from './native-releases'
 import { BUILTINS, BUNDLED, NATIVES, isManaged, isNative, isBundled, isSupportedRuntimeSnapshot as supportsRuntimeSnapshot, type BuiltinId, type NativeId, type BundledId } from './runtime-definitions'
-import { inspectManagedRuntime, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
+import { inspectManagedRuntime, MANAGED_RUNTIME_RECEIPT, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
 import { listLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
 
 export { BUILTINS }
@@ -267,7 +267,7 @@ export function resolveAcpV1BridgeEntry(): string | undefined {
   return regularFile(entry) ? entry : undefined
 }
 
-/** bundled 条目的内部 CLI 检测：nativePaths 手动指定 > 环境变量 ZCODE_BIN > PATH > 标准安装位置表（复刻 Crux 发现顺序）。 */
+/** 内置适配器依次检查手动路径、环境变量、PATH 和标准安装位置。 */
 export function resolveZcodeExecutable(): { path: string; manual: boolean } | undefined {
   return resolveZcodeExecutableFor(getSettings().acp)
 }
@@ -276,8 +276,7 @@ function resolveZcodeExecutableFor(settings: Settings['acp']): { path: string; m
   const manual = settings?.nativePaths?.zcode
   const manualPath = manual ? resolveZcodeOverride(manual) : undefined
   if (manualPath) return { path: manualPath, manual: true }
-  // 环境变量与适配器同款语义（TRELLIS_ZCODE_BIN / ZCODE_BIN）：值指向 zcode.cjs/js 或可执行文件。
-  const envBin = process.env.TRELLIS_ZCODE_BIN ?? process.env.ZCODE_BIN
+  const envBin = process.env.CRUX_ZCODE_BIN ?? process.env.TRELLIS_ZCODE_BIN ?? process.env.ZCODE_BIN
   const envPath = envBin ? resolveZcodeOverride(envBin) : undefined
   if (envPath) return { path: envPath, manual: true }
   const onPath = findExecutable(BUNDLED.zcode.commandName)
@@ -829,7 +828,7 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
       tracker.setPhase('installing', `正在下载并安装 v${spec.version}`, `执行 ${commandSummary}`)
       tracker.appendLog(`> ${commandSummary}`)
       try {
-        writeJson(join(stagingDirectory, 'package.json'), { name: `trellis-acp-${id}`, private: true, version: '1.0.0' })
+        writeJson(join(stagingDirectory, 'package.json'), { name: `crux-acp-${id}`, private: true, version: '1.0.0' })
         await runStreamed(
           node.path,
           [npmCli, 'install', '--prefix', stagingDirectory, '--no-audit', '--no-fund', '--save-exact', '--loglevel=http', `${spec.packageName}@${spec.version}`],
@@ -846,7 +845,7 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
           const detail = stagedInspection.status === 'incomplete' ? `（${stagedInspection.issue}）` : ''
           throw new Error(`安装结果缺少预期版本、入口或平台组件${detail}，未标记为可用`)
         }
-        writeJson(join(stagingDirectory, 'trellis-runtime.json'), { schemaVersion: 1, packageName: spec.packageName, version: spec.version, nodePath: node.path, installedAt: Date.now() })
+        writeJson(join(stagingDirectory, MANAGED_RUNTIME_RECEIPT), { schemaVersion: 1, packageName: spec.packageName, version: spec.version, nodePath: node.path, installedAt: Date.now() })
         promoteStagedDirectory(stagingDirectory, directory)
         const finalInspection = inspectInstalledManaged(id as BuiltinId)
         if (finalInspection.status !== 'ready') {

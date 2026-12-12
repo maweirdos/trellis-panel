@@ -125,12 +125,12 @@ export function originalExecutionCommand(incoming: TeamExecutionCommand, stored:
   return stored
 }
 
-/** Shared evidence check for retained Trellis/native entrypoint references. */
+/** Shared evidence check for retained crux/native entrypoint references. */
 export function hasRetainedDispatchText(text: string): boolean {
   const retained = /(?:\.trellis(?:[\/\\]|\b)|\.crux[\/\\]workflow|TRELLIS:(?:START|END)|CRUX:.*(?:START|END)|crux-native-workflow|trellis[:/]|team_cutover_check)/i
   return retained.test(text)
 }
-/** Ordinary T05 roots may have their own instructions, but no retained Trellis/native dispatch. */
+/** Ordinary T05 roots may have their own instructions, but no retained crux/native dispatch. */
 export function hasRetainedDispatch(root: string): boolean {
   const directories = captureDirectoryTree(root)
   let entries = 0, bytesRead = 0

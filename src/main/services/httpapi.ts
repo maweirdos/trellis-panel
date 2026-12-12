@@ -56,7 +56,7 @@ function renderBoard(snap: ProjectSnapshot): string {
 
   const platforms = snap.meta.platforms.filter((p) => p.detected).map((p) => p.name).join(' · ')
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="refresh" content="30">
-<title>Crux — ${esc(snap.meta.name)}（只读看板）</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>crux — ${esc(snap.meta.name)}（只读看板）</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   body{margin:0;background:#0f1115;color:#e6eaf2;font-family:${boardFontFamily};font-size:13px}
   header{display:flex;align-items:center;gap:10px;padding:12px 20px;border-bottom:1px solid #202633;background:#12151c}
@@ -77,8 +77,8 @@ function renderBoard(snap: ProjectSnapshot): string {
   .assignee{margin-right:auto}
   .branch{font-family:Consolas,monospace}
 </style></head><body>
-<header><h1><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark" role="img" aria-label="Crux"></span> — ${esc(snap.meta.name)} <span class="meta">只读看板 · 每 30 秒刷新</span></h1>
-<span class="meta">Trellis ${esc(snap.meta.version ?? '')} · 开发者 ${esc(snap.meta.developer ?? '—')}${platforms ? ` · ${esc(platforms)}` : ''}</span></header>
+<header><h1><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark" role="img" aria-label="crux"></span> — ${esc(snap.meta.name)} <span class="meta">只读看板 · 每 30 秒刷新</span></h1>
+<span class="meta">工作流 ${esc(snap.meta.version ?? '')} · 开发者 ${esc(snap.meta.developer ?? '—')}${platforms ? ` · ${esc(platforms)}` : ''}</span></header>
 <div class="board">${colsHtml}</div></body></html>`
 }
 

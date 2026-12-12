@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import * as nodeModule from 'node:module'
@@ -14,11 +14,14 @@ import {
   installHostUiCapabilities,
   isPackagedApp,
   parseUserDataArg
-} from './daemon/host-env'
+} from './platform/host-env'
 import { installFallbackProtectedStorage } from './daemon/protected-storage'
 import { daemonStartupFailure, recordDaemonStartupFailure } from './daemon/startup-failure'
-import { fastAcquireNamedMutex } from './daemon/win32-fast'
+import { fastAcquireNamedMutex } from './platform/win32-fast'
 import { captureOnboarding } from './onboarding'
+import { profileDirectory, profilePaths, resolveProfileRoot } from './platform/storage-paths'
+import { collectRoleSessions, createRoleSession } from './platform/role-storage'
+import { useBuild } from './platform/build-use.mts'
 
 // 判断是否处于 ELECTRON_RUN_AS_NODE=1 纯 Node 宿主模式；必须在任何子模块加载或子进程派生前立即清理环境变量，
 // 防止 codex.exe / claude.exe / open-artifact / node 等子进程继承污染。
@@ -40,9 +43,8 @@ if (runAsNode) {
 // Role artifacts are generated beside the emitted CommonJS bootstrap. Keep
 // loading native and branch-local so bundlers cannot eagerly import GUI code.
 const loadRole = createRequire(__filename)
+if (!isPackagedApp()) useBuild(getAppPath())
 
-const EPHEMERAL_ROLE_DIR_RE = /^(?:gui-launcher|control|maintenance)-[0-9a-f-]{16,}$/i
-const EPHEMERAL_ROLE_TTL_MS = 10 * 60 * 1000
 const V8_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
 const V8_CACHE_MAX_BYTES = 64 * 1024 * 1024
 const DISABLED_CHROMIUM_FEATURES = [
@@ -92,28 +94,15 @@ function isStrictlyInside(parentDir: string, candidatePath: string): boolean {
 }
 
 /** 延迟清理历史遗留的临时角色 sessionData 目录与过期 V8 编译缓存，阻断每次启动带来的 GB 级孤儿磁盘泄漏。 */
-function scheduleEphemeralStorageCleanup(envRoot: string, currentRoleDir: string, compileCacheDir: string): void {
+function scheduleEphemeralStorageCleanup(envRoot: string, compileCacheDir: string): void {
   const timer = setTimeout(() => {
     const now = Date.now()
-    const currentResolved = resolve(currentRoleDir)
-    try {
-      for (const entry of readdirSync(envRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory() || !EPHEMERAL_ROLE_DIR_RE.test(entry.name)) continue
-        const target = resolve(envRoot, entry.name)
-        if (target === currentResolved || !isStrictlyInside(envRoot, target)) continue
-        try {
-          const st = lstatSync(target)
-          if (st.isSymbolicLink() || !st.isDirectory()) continue
-          if (now - st.mtimeMs < EPHEMERAL_ROLE_TTL_MS) continue
-          rmSync(target, { recursive: true, force: true })
-        } catch { /* 进程仍在占用时跳过 */ }
-      }
-    } catch { /* ignore */ }
+    try { collectRoleSessions(envRoot) } catch { process.emitWarning('无法读取进程会话目录') }
 
     try {
       const files: Array<{ path: string; size: number; mtimeMs: number }> = []
       const walk = (dir: string, depth: number): void => {
-        if (depth > 3) return
+        if (depth > 3 || lstatSync(dir).isSymbolicLink()) return
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
           const full = resolve(dir, entry.name)
           if (!isStrictlyInside(compileCacheDir, full)) continue
@@ -146,14 +135,6 @@ function scheduleEphemeralStorageCleanup(envRoot: string, currentRoleDir: string
     } catch { /* ignore */ }
   }, 4_000)
   timer.unref()
-}
-
-function tryRemoveEphemeralDir(envRoot: string, targetDir: string): void {
-  if (!isStrictlyInside(envRoot, targetDir)) return
-  try {
-    const st = statSync(targetDir)
-    if (st.isDirectory()) rmSync(targetDir, { recursive: true, force: true })
-  } catch { /* ignore */ }
 }
 
 function enableCompileCache(compileCacheDir: string): void {
@@ -208,7 +189,7 @@ function startBackgroundRole(
 const roles = process.argv.filter((argument) => argument.startsWith('--trellis-role='))
 const role = roles.length ? roles[0].slice('--trellis-role='.length) : 'gui'
 if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenance'].includes(role)) {
-  process.stderr.write('Invalid Trellis bootstrap role.\n')
+  process.stderr.write('Invalid crux bootstrap role.\n')
   if (runAsNode) process.exit(1)
   else (loadRole('electron') as typeof import('electron')).app.exit(1)
 } else if (runAsNode && role === 'gui-launcher' && !isPackagedApp()) {
@@ -244,13 +225,14 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
     whenReady: () => Promise.resolve(),
     exit: (code = 0) => process.exit(code)
   })
-  const compileCacheDir = join(userData, 'v8-compile-cache')
+  const paths = profilePaths(userData, packaged ? 'production' : 'development')
+  const compileCacheDir = profileDirectory(userData, paths.compileCache)
   enableCompileCache(compileCacheDir)
   enableLinearRegexpFallback()
-  const envRoot = join(userData, 'daemon-v1', packaged ? 'production' : 'development')
+  const envRoot = profileDirectory(userData, paths.runtime)
   const roleDirectory = join(envRoot, 'daemon')
-  mkdirSync(roleDirectory, { recursive: true })
-  scheduleEphemeralStorageCleanup(envRoot, roleDirectory, compileCacheDir)
+  profileDirectory(envRoot, roleDirectory)
+  scheduleEphemeralStorageCleanup(envRoot, compileCacheDir)
   const mutex = fastAcquireNamedMutex(daemonMutexName(roleDirectory))
   if (mutex === null) {
     process.exit(0)
@@ -263,7 +245,12 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
   const electron = loadRole('electron') as typeof import('electron')
   const { app, BrowserWindow, dialog, net, safeStorage, session, shell } = electron
   const userDataOverride = parseUserDataArg()
-  if (userDataOverride) app.setPath('userData', userDataOverride)
+  const mode = app.isPackaged ? 'production' : 'development'
+  const explicitRoot = app.commandLine.getSwitchValue('user-data-dir')
+  const selectedRoot = userDataOverride ?? (explicitRoot ? app.getPath('userData') :
+    resolveProfileRoot(app.getPath('userData'), mode, app.getAppPath(), role === 'gui' || role === 'gui-launcher'))
+  mkdirSync(selectedRoot, { recursive: true })
+  app.setPath('userData', selectedRoot)
   installHostEnv({
     runAsNode: false,
     isPackaged: app.isPackaged,
@@ -301,20 +288,22 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
     encrypt: (value) => safeStorage.encryptString(value),
     decrypt: (value) => safeStorage.decryptString(value)
   })
-  // Preserve the existing canonical userData, name and dev/prod behavior. Role paths are additive.
   const userData = app.getPath('userData')
-  const compileCacheDir = join(userData, 'v8-compile-cache')
+  const paths = profilePaths(userData, mode)
+  const compileCacheDir = profileDirectory(userData, paths.compileCache)
   enableCompileCache(compileCacheDir)
   const containedGui = role === 'gui' && process.argv.some(value => value.startsWith('--trellis-gui-contained='))
   if (containedGui) captureOnboarding(userData)
   const guiRole = role === 'gui' || role === 'gui-launcher'
-  const envRoot = join(userData, 'daemon-v1', app.isPackaged ? 'production' : 'development')
+  const envRoot = profileDirectory(userData, paths.runtime)
   const isEphemeralRoleDir = (guiRole && !containedGui) || ['control', 'maintenance'].includes(role)
-  const roleDirectory = join(envRoot, guiRole && !containedGui ? `gui-launcher-${randomUUID()}` : ['control', 'maintenance'].includes(role) ? `${role}-${randomUUID()}` : role)
-  mkdirSync(roleDirectory, { recursive: true })
+  const roleDirectory = isEphemeralRoleDir
+    ? createRoleSession(envRoot, guiRole ? 'gui-launcher' : role)
+    : profileDirectory(envRoot, join(envRoot, role))
+  app.setAppLogsPath(profileDirectory(userData, paths.logs))
   app.setPath('sessionData', roleDirectory)
   if (role === 'daemon' || containedGui) {
-    scheduleEphemeralStorageCleanup(envRoot, roleDirectory, compileCacheDir)
+    scheduleEphemeralStorageCleanup(envRoot, compileCacheDir)
   }
   appendDisabledChromiumFeatures(app)
   enableLinearRegexpFallback(app)
@@ -332,13 +321,9 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
     const entry: { runGuiProcessBootstrap(args: string[]): Promise<boolean> } = loadRole('./gui-scope.js')
     void entry.runGuiProcessBootstrap(originalArguments).then(contained => {
       if (contained) loadRole('./gui.js')
-      else {
-        if (isEphemeralRoleDir) tryRemoveEphemeralDir(envRoot, roleDirectory)
-        app.exit(0)
-      }
+      else app.exit(0)
     }).catch((error: unknown) => {
       dialog.showErrorBox('桌面进程范围未就绪', error instanceof Error ? error.message : '请核验原启动范围后重试。')
-      if (isEphemeralRoleDir) tryRemoveEphemeralDir(envRoot, roleDirectory)
       app.exit(1)
     })
   } else {

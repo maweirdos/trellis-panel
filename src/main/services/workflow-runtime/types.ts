@@ -7,7 +7,7 @@ import type { AcpHistoryPersistence } from '../../../shared/acp-history'
 import type { AcpHistoryEventPage } from '../../../shared/acp-history'
 import type { PreparedMaterials } from '../acp/materials'
 
-/** Project reading is valid before a local Trellis task or managed run exists. */
+/** Project reading is valid before a local crux task or managed run exists. */
 export const materialOwnerSchema = z.object({
   projectId: workflowIdSchema,
   repositoryId: workflowIdSchema,

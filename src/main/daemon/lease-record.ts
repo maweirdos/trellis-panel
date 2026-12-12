@@ -1,8 +1,8 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DaemonContext } from './context'
-import { DaemonError } from './errors'
-import { readBounded } from './files'
+import { DaemonError } from '../platform/errors'
+import { readBounded } from '../platform/files'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
 import { sameOwner } from './native'
 

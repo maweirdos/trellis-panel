@@ -1,6 +1,6 @@
 import { lazy } from 'react'
 import { projectRootKey } from '../my/navigation'
-import type { EmbeddedCruxChatConfig } from '../crux/workspace-host'
+import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
 
 const Workbench = lazy(() => import('./ConversationWorkbench').then(({ ConversationWorkbench }) => ({ default: ConversationWorkbench })))
 

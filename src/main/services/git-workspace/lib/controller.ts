@@ -5,7 +5,7 @@ import { gitWorkspaceCreateBranchSchema } from '../../../../shared/git-workspace
 import type { WorkcopyUseKind } from '../../../../shared/workcopy-use'
 import { acquireWorkcopyUse, releaseWorkcopyUse } from '../../workcopy-use/client'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../../workcopy-use'
-import { DaemonError } from '../../../daemon/errors'
+import { DaemonError } from '../../../platform/errors'
 import { withWorkcopyCommandScope } from '../../workcopy-use/command-scope'
 import { cleanupNativeWorkcopyCommands } from '../../workcopy-use/native-command'
 import type { GitWorkspaceMutationResult, GitWorkspaceStatusResult } from '../../../../shared/git-workspace'

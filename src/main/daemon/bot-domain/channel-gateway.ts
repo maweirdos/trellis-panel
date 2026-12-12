@@ -10,7 +10,7 @@ import {
   type BotMirroredDmEntry,
   type BotPreflightView,
 } from '../../../shared/bot-domain'
-import { DaemonError } from '../errors'
+import { DaemonError } from '../../platform/errors'
 import type { BotStorage } from './storage'
 
 export type BotChannelKind = z.infer<typeof botChannelKindSchema>
@@ -614,7 +614,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
   } {
     const redactedQuestion = detectSensitivePii(input.queryText).maskedSummary.slice(0, 1000) || '(空消息)'
     if (!input.isVerifiedOwnerBinding) {
-      const replyText = '当前外部账号尚未完成「个人绑定核验」，为保安全不能从私聊读取工作进度。请先打开 Crux 桌面端完成绑定配对。'
+      const replyText = '当前外部账号尚未完成「个人绑定核验」，为保安全不能从私聊读取工作进度。请先打开 crux 桌面端完成绑定配对。'
       this.recordMirroredEntryIfEnabled({
         channel: input.channel,
         senderLabel: input.senderLabel ?? '未验证账号',
@@ -692,7 +692,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
     const instruction = match[1]!.trim()
     const redactedQuestion = detectSensitivePii(input.queryText).maskedSummary.slice(0, 1000) || '(预做指令)'
     if (!this.onStartPreflight) {
-      const replyText = '当前守护进程尚未接入隔离副本预做协调器，请回到 Crux 桌面端查看工作区状态。'
+      const replyText = '当前守护进程尚未接入隔离副本预做协调器，请回到 crux 桌面端查看工作区状态。'
       this.recordMirroredEntryIfEnabled({
         channel: input.channel,
         senderLabel: input.senderLabel ?? '我（已绑定）',
@@ -719,7 +719,7 @@ export class BotChannelGateway implements ChannelGatewayPort {
         header,
         view.summary ?? '已完成隔离副本运行。',
         `四层边界：副本 ${view.networkBoundary.workcopyIsolation} ｜ 沙箱 ${view.networkBoundary.engineSandbox} ｜ 校验 ${view.networkBoundary.hostVerification} ｜ 模型 ${view.networkBoundary.remoteModelAccess}`,
-        `预做编号：${view.preflightId.slice(0, 8)}。请回到 Crux 桌面端【CruxBot / 收件箱】核对 Diff 后决定「确认采纳」或「丢弃副本」。`,
+        `预做编号：${view.preflightId.slice(0, 8)}。请回到 crux 桌面端【CruxBot / 收件箱】核对 Diff 后决定「确认采纳」或「丢弃副本」。`,
       ]
       const replyText = lines.join('\n').slice(0, 2000)
       this.recordMirroredEntryIfEnabled({

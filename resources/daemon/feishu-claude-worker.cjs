@@ -51,12 +51,12 @@ async function run(request) {
         ['ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_SESSION_ACCESS_TOKEN',
           'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']
           .some(name => environment[name] && environment[name] !== '0' && environment[name] !== 'false')) {
-      return unavailable('当前 Claude 认证方式不支持飞书的无工具模式，请在 Crux 检查 Claude 的认证配置。')
+      return unavailable('当前 Claude 认证方式不支持飞书的无工具模式，请在 crux 检查 Claude 的认证配置。')
     }
   } catch { return unavailable('无法核对 Claude 的安全配置，飞书文字接入暂不可用。') }
   let version
   try { version = await execute(request.executable, ['--version'], '', 10000) }
-  catch { return unavailable('无法启动所选 Claude 执行引擎，请在 Crux 检查引擎状态。') }
+  catch { return unavailable('无法启动所选 Claude 执行引擎，请在 crux 检查引擎状态。') }
   const parsed = /^(\d+)\.(\d+)\.(\d+)\b/.exec(version.trim())
   if (!parsed || Number(parsed[1]) !== 2 ||
       Number(parsed[2]) < 1 || Number(parsed[2]) === 1 && Number(parsed[3]) < 286) {
@@ -73,15 +73,15 @@ async function run(request) {
   ]
   let output
   try { output = await execute(request.executable, args, request.user, 45000) }
-  catch { return unknown('Claude 没有返回可确认的答复，请在 Crux 检查运行时和模型状态。') }
+  catch { return unknown('Claude 没有返回可确认的答复，请在 crux 检查运行时和模型状态。') }
   try {
     const result = JSON.parse(output)
     if (result?.type !== 'result' || result.subtype !== 'success' || result.is_error !== false ||
         typeof result.result !== 'string' || !result.result.trim() || result.result.length > 48000) {
-      return unknown('Claude 没有返回可确认的答复，请在 Crux 检查运行时和模型状态。')
+      return unknown('Claude 没有返回可确认的答复，请在 crux 检查运行时和模型状态。')
     }
     return { ok: true, text: result.result.trim() }
-  } catch { return unknown('Claude 返回的答复无法核验，请在 Crux 检查运行时状态。') }
+  } catch { return unknown('Claude 返回的答复无法核验，请在 crux 检查运行时状态。') }
 }
 
 async function main() {

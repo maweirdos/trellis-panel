@@ -47,7 +47,7 @@ export function OAuthSetup({ provider, method, baseUrl, redirectUri, onUseLocalC
   }
   return <IntegrationDisclosure label={jira ? '应用登记' : 'OAuth 应用设置'} className="text-my-xs text-my-secondary"><div className="mt-3 space-y-3">
     {jira ? <p>在 Jira 创建传入链接，选择 OAuth 2.0 保密客户端。登记 Client ID、Client Secret 与权限：{oauth.scopes.join('、')}。</p> : <>
-      <p>在 {provider.name} 注册 Crux，填写 Application ID。</p>
+      <p>在 {provider.name} 注册 crux，填写 Application ID。</p>
       <p>取消勾选 Confidential（保密），只勾选权限：{oauth.scopes.join('、')}。</p>
     </>}
     <div className="space-y-2"><label htmlFor={id + '-callback'} className="my-item-title block">回调地址</label><div className="flex items-center gap-2"><input id={id + '-callback'} className="my-input min-w-0 flex-1" readOnly value={callback} spellCheck={false} /><Button variant="ghost" size="sm" aria-label="复制回调地址" disabled={!hasIpc} onClick={() => void copy()}><Copy size={14} aria-hidden="true" /></Button></div><p>需与 {provider.name} 应用登记值完全一致。</p></div>

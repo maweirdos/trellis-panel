@@ -40,10 +40,12 @@ create/load response and a validated subscription watermark.
 
 ## Asset cache
 
-The host supplies `TRELLIS_ZCODE_STARTUP_CACHE_DIR` under canonical userData at
-`acp/runtime-cache/zcode`. Windows callers use `realpathSync.native`; ordinary
-realpath can preserve an 8.3 alias. Isolated runs discard inherited cache paths
-and use only their explicitly owned temporary cache.
+The host supplies `CRUX_ZCODE_STARTUP_CACHE_DIR` under canonical userData at
+`cache/<mode>/zcode` and `CRUX_ZCODE_DIAGNOSTICS_DIR` at
+`logs/<mode>/zcode/<connection digest>`. The adapter accepts the old environment
+keys when new values are absent. Without a diagnostic directory, skip file output.
+Windows callers use `realpathSync.native` to resolve 8.3 aliases.
+Isolated runs discard inherited cache paths and use their own temporary cache.
 
 Cache only known official plugin roots inside the selected installation's
 resources. User/project plugins and Skills use the native path. Never cache

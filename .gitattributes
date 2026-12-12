@@ -21,3 +21,7 @@ packages/team-web/THIRD-PARTY-LICENSES.txt -text -whitespace
 packages/team-web/dependency-notices.json text eol=lf
 packages/team-service/dependency-notices.json text eol=lf
 packages/team-service/THIRD-PARTY-LICENSES.txt text eol=lf
+docs/proposals export-ignore
+docs/prd-crux export-ignore
+docs/reviews export-ignore
+.trellis/workspace export-ignore

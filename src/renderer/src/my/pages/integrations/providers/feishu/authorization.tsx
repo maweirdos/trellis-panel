@@ -149,7 +149,7 @@ export function FeishuRegistrationDialog({ title, subtitle, controller, target, 
     </div>}
     {url && attempt?.expiresAt && <p className="my-item-description text-center">有效期至 {new Date(attempt.expiresAt).toLocaleTimeString()}</p>}
     {attempt?.detail && !pending && <p className="my-item-description break-words">{attempt.detail}</p>}
-    {unresolved && !state.unknownStart && <p className="my-item-description">请核对飞书后台和 Crux 的连接记录后，再发起新的授权。</p>}
+    {unresolved && !state.unknownStart && <p className="my-item-description">请核对飞书后台和 crux 的连接记录后，再发起新的授权。</p>}
     <FeishuError title={openIssue ? '打开授权链接失败' : state.cancelling ? '取消授权失败' : '无法确认授权状态'}
       message={openIssue || (ownsState ? state.issue : '')} />
   </FeishuDialog>
@@ -336,7 +336,7 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
     </div>}
     {qr && url && attempt?.expiresAt && <p className="my-item-description text-center">有效期至 {new Date(attempt.expiresAt).toLocaleTimeString()}</p>}
     {attempt?.detail && !pending && <p className="my-item-description break-words">{attempt.detail}</p>}
-    {unresolved && <p className="my-item-description">请核对飞书后台和 Crux 的连接记录后，再发起新的授权。</p>}
+    {unresolved && <p className="my-item-description">请核对飞书后台和 crux 的连接记录后，再发起新的授权。</p>}
     <FeishuError title={openIssue ? '打开授权链接失败' : cancelling ? '取消授权失败' : '无法确认授权状态'} message={openIssue || issue} />
   </FeishuDialog>
 }

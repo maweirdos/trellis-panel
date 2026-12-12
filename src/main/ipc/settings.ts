@@ -101,7 +101,7 @@ export function registerSettingsIpc(): void {
     return next
   })
 
-  /** T1：资源管理器右键"用 Crux 阅读"（仅打包态 Windows；写 HKCU，幂等可撤销） */
+  /** T1：资源管理器右键"用 crux 阅读"（仅打包态 Windows；写 HKCU，幂等可撤销） */
   handle(ipcInvoke.desktop.setExplorerMenu, async (_e, on: boolean) => {
     if (!explorerMenuSupported()) {
       return { ok: false as const, supported: false, reason: '仅打包版 Windows 支持资源管理器右键集成' }

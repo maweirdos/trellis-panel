@@ -1,4 +1,6 @@
-import { getAppDataPath, getAppName, getAppPath, isPackagedApp } from './host-env'
+import { getAppDataPath, getAppName, getAppPath, isPackagedApp } from '../platform/host-env'
+import { resolveProfileRoot } from '../platform/storage-paths'
+import { isOwnedJobName, isWorkcopyJobName } from '../platform/legacy-layout'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs'
@@ -7,11 +9,11 @@ import { z } from 'zod'
 import { daemonIdentitySchema, processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
 import type { DaemonContext } from './context'
 import { type DaemonLease, daemonLeaseSchema, readLease } from './lease'
-import { DaemonError } from './errors'
-import { readBounded, writeAtomic } from './files'
+import { DaemonError } from '../platform/errors'
+import { readBounded, writeAtomic } from '../platform/files'
 import { nativeResource, powershellPath, sameOwner } from './native'
 import { resolveRustPipeExecutable } from './native-rust-bin'
-import { fastContainedController, fastDiscoverGui, fastInspectProcess, fastVerifyCurrentGuiJob } from './win32-fast'
+import { fastContainedController, fastDiscoverGui, fastInspectProcess, fastVerifyCurrentGuiJob } from '../platform/win32-fast'
 import { WINDOWS_WORKCOPY_COMMAND } from '../services/workcopy-use/windows-command'
 import { nativeJobProofSchema } from './job-proof'
 
@@ -264,7 +266,7 @@ function legacyJobs(context: DaemonContext, owner: ProcessOwner): Pick<Scope, 'j
       const directory = join(base, launchId), original = launchRecord.parse(record(join(directory, 'owner.json')))
       const spec = launchSpec.parse(record(join(directory, 'launch.json')))
       const digest = createHash('sha256').update(JSON.stringify([spec.executable, spec.args, spec.root, spec.windowsVerbatimArguments])).digest('hex')
-      if (original.launchId !== launchId || spec.launchId !== launchId || spec.nonce !== original.nonce || spec.jobName !== `Global\\TrellisAcp-${original.nonce}`
+      if (original.launchId !== launchId || spec.launchId !== launchId || spec.nonce !== original.nonce || !isOwnedJobName(spec.jobName, original.nonce)
         || spec.hostPid !== owner.pid || BigInt(spec.hostStart) / 10n !== BigInt(owner.startedAt) / 10n || digest !== original.commandHash) {
         throw new DaemonError('E_DENIED', 'Legacy Job launch evidence does not match its original host.')
       }
@@ -284,7 +286,7 @@ function legacyJobs(context: DaemonContext, owner: ProcessOwner): Pick<Scope, 'j
     if (!sameGeneration(original.host, owner)) continue
     inventory.push(`${file}|`)
     const spec = launchSpec.parse(record(join(base, 'launch.json')))
-    if (spec.hostPid !== owner.pid || BigInt(spec.hostStart) / 10n !== BigInt(owner.startedAt) / 10n || !/^Local\\TrellisWorkcopy-[a-f0-9-]{36}$/.test(spec.jobName)) throw new DaemonError('E_DENIED', 'Legacy command scope changed.')
+    if (spec.hostPid !== owner.pid || BigInt(spec.hostStart) / 10n !== BigInt(owner.startedAt) / 10n || !isWorkcopyJobName(spec.jobName)) throw new DaemonError('E_DENIED', 'Legacy command scope changed.')
     jobs.push({ name: spec.jobName, processes: [] })
     transports.push(join(base, 'launch.json'))
   }
@@ -422,7 +424,7 @@ export async function prepareGuiTermination(context: DaemonContext, options?: { 
   const target = context.lifecycleInstallation
   const appPath = target?.appPath ?? realpathSync(getAppPath())
   const executable = target?.executable ?? realpathSync(process.execPath)
-  const defaultProfile = join(getAppDataPath(), getAppName())
+  const defaultProfile = resolveProfileRoot(join(getAppDataPath(), getAppName()), context.identity.mode, appPath)
   const ownerFile = join(context.directory, 'gui-lifecycle-owner.json')
   let guiOwner: ProcessOwner | undefined
   if (existsSync(ownerFile)) {

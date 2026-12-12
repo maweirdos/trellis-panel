@@ -1,3 +1,4 @@
+import { sessionKeys } from './session-keys'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { BookOpen, Users, Monitor, LogOut, Sun, Moon, Sparkles, RefreshCw, LayoutDashboard, Plus, Link as LinkIcon } from 'lucide-react'
@@ -15,7 +16,7 @@ import { CruxWorkspace } from './CruxWorkspace'
 import { workspaceProjectFromLocation } from './WorkspaceTaskLocation'
 import './shell.css'
 import { Empty, ErrorLine, Modal, Notice, Pager, time } from './ui'
-import { dispatchEscKey } from '../../../src/renderer/src/utils/esc-layer'
+import { dispatchEscKey } from '../../workspace-ui/src/esc-layer'
 
 export function App() {
   useEffect(() => {
@@ -43,7 +44,7 @@ export function App() {
     const load = async (): Promise<void> => {
       if (active) { again = true; return }; active = true
       const ticket = identityEpoch.current
-      try { const next = await request('/api/session', teamSessionSchema, { notifyDenied: false }); if (next.authentication !== 'browser') throw Error('网页版需要浏览器登录'); if (live && ticket === identityEpoch.current) { hadSession.current = true; setClientSession(next); setSession((old) => old?.person.userId === next.person.userId && old.person.revision === next.person.revision && old.csrfToken === next.csrfToken ? old : next); setError(''); try { const key = 'trellis-team-last-account-v1'; if (sessionStorage.getItem(key) !== next.person.userId) { sessionStorage.setItem(key, next.person.userId); publishSessionChange() } } catch { /* Session proof still guards each scoped request. */ } } }
+      try { const next = await request('/api/session', teamSessionSchema, { notifyDenied: false }); if (next.authentication !== 'browser') throw Error('网页版需要浏览器登录'); if (live && ticket === identityEpoch.current) { hadSession.current = true; setClientSession(next); setSession((old) => old?.person.userId === next.person.userId && old.person.revision === next.person.revision && old.csrfToken === next.csrfToken ? old : next); setError(''); try { const key = sessionKeys.account; if (sessionStorage.getItem(key) !== next.person.userId) { sessionStorage.setItem(key, next.person.userId); publishSessionChange() } } catch { /* Session proof still guards each scoped request. */ } } }
       catch (reason) {
         if (live && ticket === identityEpoch.current) {
           const unauthenticated = reason instanceof ApiError && reason.status === 401
@@ -79,13 +80,13 @@ export function App() {
     try {
       await request('/auth/logout', z.object({ loggedOut: z.literal(true) }).strict(), { body: {} })
       identityEpoch.current++; hadSession.current = false; setClientSession(null); setSession(null); setError(''); setEpoch((old) => old + 1)
-      try { sessionStorage.removeItem('trellis-team-last-account-v1') } catch { /* No credential is stored here. */ }
+      try { sessionStorage.removeItem(sessionKeys.account) } catch { /* No credential is stored here. */ }
       publishSessionChange()
     } catch (reason) { setError(reason instanceof Error ? reason.message : '退出失败'); throw reason }
     finally { logoutLock.current = false; setLoggingOut(false) }
   }
   return <div className="team-app" data-my-theme={theme}>
-    {loading ? <Empty title="正在核对登录状态…" /> : !session ? <main className="login"><div className="team-login-brand" role="img" aria-label="Crux 团队协作"><span className="team-brand-mark" aria-hidden="true" /><span className="team-brand-wordmark" aria-hidden="true" /></div><div className="login-body"><span className="eyebrow">共同推进每一份需求</span><h1>一起规划工作区，<br />协作推进任务。</h1><p>使用个人账号加入组织；也可使用服务已配置的 GitLab 登录。</p>{teamIdSchema.safeParse(new URLSearchParams(location.search).get('pairing')).success && <Notice>已保留电脑连接请求。请登录要授权这台电脑的个人账号。</Notice>}{invitation ? <Notice>已保留团队邀请，登录或注册后即可核对并加入。<button type="button" onClick={closeInvitation}>取消邀请</button></Notice> : <details className="team-login-invitation"><summary>已有邀请链接</summary><InvitationLinkForm onOpen={openInvitation} /></details>}<SignIn onOidcLogin={login} onSignedIn={(next, returnTo) => { identityEpoch.current++; hadSession.current = true; setClientSession(next); setSession(next); setError(''); setEpoch((old) => old + 1); history.replaceState(null, '', returnTo); try { sessionStorage.setItem('trellis-team-last-account-v1', next.person.userId) } catch { /* Session proof remains authoritative. */ }; publishSessionChange() }} /><ErrorLine>{error}</ErrorLine></div><button type="button" className="theme-button" onClick={() => setTheme(nextQuickToggleTheme(theme))}>{theme === 'light' ? <Moon size={17} /> : theme === 'dark' ? <Sparkles size={17} /> : <Sun size={17} />}切换主题（{themeLabel(nextQuickToggleTheme(theme))}）</button></main> : <SignedIn key={session.person.userId} session={session} theme={theme} epoch={epoch} invitation={invitation} onInvitation={openInvitation} onCloseInvitation={closeInvitation} refreshIdentity={() => { setEpoch((old) => old + 1); void reload.current() }} onLogout={() => { void logout().catch(() => {}) }} onSwitchAccount={logout} loggingOut={loggingOut} onTheme={() => setTheme(nextQuickToggleTheme(theme))} error={error} />}
+    {loading ? <Empty title="正在核对登录状态…" /> : !session ? <main className="login"><div className="team-login-brand" role="img" aria-label="crux 团队协作"><span className="team-brand-mark" aria-hidden="true" /><span className="team-brand-wordmark" aria-hidden="true" /></div><div className="login-body"><span className="eyebrow">共同推进每一份需求</span><h1>一起规划工作区，<br />协作推进任务。</h1><p>使用个人账号加入组织；也可使用服务已配置的 GitLab 登录。</p>{teamIdSchema.safeParse(new URLSearchParams(location.search).get('pairing')).success && <Notice>已保留电脑连接请求。请登录要授权这台电脑的个人账号。</Notice>}{invitation ? <Notice>已保留团队邀请，登录或注册后即可核对并加入。<button type="button" onClick={closeInvitation}>取消邀请</button></Notice> : <details className="team-login-invitation"><summary>已有邀请链接</summary><InvitationLinkForm onOpen={openInvitation} /></details>}<SignIn onOidcLogin={login} onSignedIn={(next, returnTo) => { identityEpoch.current++; hadSession.current = true; setClientSession(next); setSession(next); setError(''); setEpoch((old) => old + 1); history.replaceState(null, '', returnTo); try { sessionStorage.setItem(sessionKeys.account, next.person.userId) } catch { /* Session proof remains authoritative. */ }; publishSessionChange() }} /><ErrorLine>{error}</ErrorLine></div><button type="button" className="theme-button" onClick={() => setTheme(nextQuickToggleTheme(theme))}>{theme === 'light' ? <Moon size={17} /> : theme === 'dark' ? <Sparkles size={17} /> : <Sun size={17} />}切换主题（{themeLabel(nextQuickToggleTheme(theme))}）</button></main> : <SignedIn key={session.person.userId} session={session} theme={theme} epoch={epoch} invitation={invitation} onInvitation={openInvitation} onCloseInvitation={closeInvitation} refreshIdentity={() => { setEpoch((old) => old + 1); void reload.current() }} onLogout={() => { void logout().catch(() => {}) }} onSwitchAccount={logout} loggingOut={loggingOut} onTheme={() => setTheme(nextQuickToggleTheme(theme))} error={error} />}
   </div>
 }
 type WebTab = 'collaboration' | 'documents' | 'people' | 'devices'
@@ -131,7 +132,7 @@ function SignedIn({ session, theme, epoch, invitation, onInvitation, onCloseInvi
   else content = <WorkspaceOnboarding onCreate={() => setCreatingOrganization(true)} onInvitation={onInvitation} />
   return <><div className="team-shell">
     <aside className="team-module-rail" aria-label="模块栏">
-      <div className="team-rail-brand" role="img" aria-label="Crux 团队协作"><span className="team-brand-mark" aria-hidden="true" /></div>
+      <div className="team-rail-brand" role="img" aria-label="crux 团队协作"><span className="team-brand-mark" aria-hidden="true" /></div>
       <nav className="team-module-navigation" aria-label="团队导航">
         {WEB_MODULES.map(({ id, label, Icon }) => <button type="button" className="team-module-button" aria-label={label} title={label} aria-current={tab === id ? 'page' : undefined} key={id} onClick={() => navigate(id)}><Icon aria-hidden="true" /><span>{label}</span></button>)}
       </nav>

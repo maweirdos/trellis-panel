@@ -200,7 +200,7 @@ export function useCodeTaskActions({
     ]
     return {
       label: '当前会话',
-      description: '关联本机受信工程的 Trellis 任务。',
+      description: '关联本机受信工程的 项目任务。',
       disabledReason: undefined,
       actions,
     }

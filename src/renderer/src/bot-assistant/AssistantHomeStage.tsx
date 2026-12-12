@@ -76,7 +76,7 @@ function SuggestionIcon({ category }: { readonly category: AssistantStarterSugge
 }
 
 /**
- * Cindy 风格轻量建议行：
+ * 轻量建议行：
  * - 无外框、无大卡片网格，3 行克制悬浮亮起浅灰底；
  * - 悬停时向主输入框传入预览文案（不覆盖已输入），点击即写入草稿待确认；
  * - 「换一批」按钮平时隐去，悬停或键盘聚焦建议区才轻柔浮现。

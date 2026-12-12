@@ -119,7 +119,7 @@ export class TaskConversationsService {
       if (this.closed) throw new TaskConversationError('E_UNAVAILABLE', '会话服务已关闭')
       const currentKnown = knownTasks(context.root)
       const currentTask = resolveTask(context.root, taskDir, currentKnown)
-      if (currentTask.trellisTaskId !== task.trellisTaskId) throw new TaskConversationError('E_CONFLICT', '任务身份已改变')
+      if (currentTask.projectTaskId !== task.projectTaskId) throw new TaskConversationError('E_CONFLICT', '任务身份已改变')
       context.store.bind(context.store.owner(task), conversation, 'manual', this.now())
       return this.snapshot({ ...context, known: currentKnown })
     })

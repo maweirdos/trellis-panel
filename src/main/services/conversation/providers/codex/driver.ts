@@ -25,7 +25,7 @@ import type {
   ConversationStartTurnContext, ConversationSteerTurnInput,
 } from '../registry'
 import type { ConversationDriverDescriptor, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSkillSource } from '../../../../../shared/conversation/driverCatalog'
-import { DaemonError } from '../../../../daemon/errors'
+import { DaemonError } from '../../../../platform/errors'
 import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '../core/catalog'
 import { createCodexProvenanceResolver } from '../core/model-provenance'
 
@@ -156,7 +156,7 @@ export class CodexDriver implements ConversationDriverSession {
       yield* client.handleServerRequest('item/tool/requestUserInput', driver.tools.ask)
       yield* client.handleServerRequest('item/commandExecution/requestApproval', driver.tools.approveCommand)
       yield* client.handleServerRequest('item/fileChange/requestApproval', driver.tools.approveFileChange)
-      yield* driver.guard(client.request('initialize', { clientInfo: { name: CODEX_CLIENT_NAME, title: 'Crux', version: '0.1.0' }, capabilities: { experimentalApi: true } })).pipe(Effect.timeout(REQUEST_TIMEOUT))
+      yield* driver.guard(client.request('initialize', { clientInfo: { name: CODEX_CLIENT_NAME, title: 'crux', version: '0.1.0' }, capabilities: { experimentalApi: true } })).pipe(Effect.timeout(REQUEST_TIMEOUT))
       yield* driver.guard(client.notify('initialized', undefined))
       return driver
     }).pipe(

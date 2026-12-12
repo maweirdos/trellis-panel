@@ -211,7 +211,7 @@ export class WorkflowControlService implements WorkflowJournalPort, WorkflowRepo
   syncPage(scope: WorkflowScope, limit = 100): Promise<Array<{ deliveryId: string; eventId: string; cursor: { epoch: string; sequence: number } }>> { return this.call({ op: 'sync-page', scope, limit }) }
   confirmSync(scope: WorkflowScope, deliveryIds: string[]): Promise<void> { return this.call({ op: 'sync-confirm', scope, deliveryIds }) }
   getAlias(taskRef: string): Promise<TaskAliasRecord | null> { return this.call({ op: 'alias-read', taskRef }) }
-  upsertAlias(taskRef: string, trellisTaskId: string | null, dir: string): Promise<TaskAliasRecord | null> { return this.call({ op: 'alias-upsert', taskRef, trellisTaskId, dir }) }
+  upsertAlias(taskRef: string, projectTaskId: string | null, dir: string): Promise<TaskAliasRecord | null> { return this.call({ op: 'alias-upsert', taskRef, projectTaskId, dir }) }
   async close(): Promise<void> {
     this.closed = true
     this.clearIdleTimer()

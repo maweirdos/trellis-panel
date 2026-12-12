@@ -8,8 +8,8 @@ import { kernelCommandReceiptSchema as commandReceiptSchema, kernelDaemonEventSc
 import type { DaemonEvent, DaemonRequest, EventCursor } from '../../shared/daemon'
 import { integrationJobCountsSchema, integrationJobSchema, type IntegrationJob, type IntegrationJobState } from '../../shared/integration-work'
 import { canonicalWorkflowJson } from '../../shared/workflow'
-import { readBounded, writeAtomic } from './files'
-import { DaemonError } from './errors'
+import { readBounded, writeAtomic } from '../platform/files'
+import { DaemonError } from '../platform/errors'
 
 const receiptSchema = commandReceiptSchema.extend({ digest: z.string().length(64), workspaceId: z.string().nullable(), result: z.unknown() }).strict()
 const startupRegistrationSchema = z.object({ executable: z.string().min(1).max(4096), args: z.array(z.string().max(8192)).max(8), name: z.string().min(1).max(128), installationId: z.string().length(64) }).strict()

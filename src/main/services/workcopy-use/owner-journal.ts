@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { workcopyLeaseSchema, type WorkcopyOwner } from '../../../shared/workcopy-use'
 import { processOwnerSchema } from '../../../shared/daemon/identity'
-import { readBounded, writeAtomic } from '../../daemon/files'
+import { readBounded, writeAtomic } from '../../platform/files'
 
 export const retainedWorkcopyUseSchema = z.object({
   version: z.literal(1), root: z.string().min(1).max(4096), lease: workcopyLeaseSchema,

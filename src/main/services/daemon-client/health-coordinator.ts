@@ -10,7 +10,7 @@ import {
 import type { DaemonResult, DaemonStatus } from '../../../shared/daemon'
 import { currentDaemonBuild, daemonBuildFreshness, daemonBundleFilePath } from '../../daemon/build-identity'
 import { createLifecycleControlContext } from '../../daemon/context'
-import { DaemonError, daemonFailure } from '../../daemon/errors'
+import { DaemonError, daemonFailure } from '../../platform/errors'
 import { readLease } from '../../daemon/lease'
 import { processIdentity, sameOwner } from '../../daemon/native'
 import { subscribeDaemonHealthSignal } from './health-signal'

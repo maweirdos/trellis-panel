@@ -164,7 +164,7 @@ export function OpenArtifactFrame({
     }
     const view = embedArtifact(iframe, {
       url: safeIframeSrc,
-      agentName: 'Crux',
+      agentName: 'crux',
       harness: 'crux',
       toolbar: true,
       switcher: true,

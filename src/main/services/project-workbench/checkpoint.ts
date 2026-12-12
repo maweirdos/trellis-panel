@@ -1,5 +1,5 @@
 import { isAbsolute, relative, sep } from 'node:path'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 import type { ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
 import type { WorkcopyIdentity } from '../../../shared/workcopy-use'
 import { checkedDirectory, pathKey } from '../private-conversations/files'

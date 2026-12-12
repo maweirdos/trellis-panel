@@ -1,5 +1,5 @@
 /**
- * Crux Open Artifact 轻量级中文 UI 覆盖层（方案 B）
+ * crux Open Artifact 中文界面
  *
  * 设计原则：
  * 1. 非侵入：不修改上游编辑器压缩 JS，仅对编辑器 Chrome 控件的文本与提示属性做精确映射；
@@ -194,7 +194,7 @@
 
   /**
    * 处理 React 动态插值拆出的多个相邻纯文本子节点（如 `<button>Ask {agentName}</button>`）。
-   * 按节点分别记录源片段与已写译文：当 React 局部更新某一子节点（如 Agent -> Crux）时，
+   * 按节点分别记录源片段与已写译文：当 React 局部更新某一子节点（如 Agent -> crux）时，
    * 自动还原未变动子节点的源片段重新拼接再翻译，绝不增删 DOM 节点，保持 React Fiber 引用完好。
    */
   function processMergedTextElement(el) {
@@ -378,11 +378,11 @@
   }
 
   /**
-   * Crux 宿主桥接层（仅在嵌入 Crux iframe 时激活）：
+   * crux 宿主桥接层（仅在嵌入 crux iframe 时激活）：
    * 1. 设计产物首次打开自动切入可编辑画布模式，演示模式左上角按钮显式标为「返回编辑」，且单画板点击预览直达演示；
-   * 2. 将编辑器内建的「Ask Crux」底部输入框收敛到 Crux 单一主输入框；
-   * 3. 复用 Open Artifact 原生批注引擎（无外挂冲突层），把原生批注按钮直接融入画布编辑栏并同步待处理批注到 Crux 主输入框；
-   * 4. 实时上报编辑器左右抽屉面板宽度，让 Crux 全屏悬浮输入框精准居中在画布展示区中央。
+   * 2. 将编辑器内建的「Ask crux」底部输入框收敛到 crux 单一主输入框；
+   * 3. 复用 Open Artifact 原生批注引擎（无外挂冲突层），把原生批注按钮直接融入画布编辑栏并同步待处理批注到 crux 主输入框；
+   * 4. 实时上报编辑器左右抽屉面板宽度，让 crux 全屏悬浮输入框精准居中在画布展示区中央。
    */
   function installCruxHostBridge() {
     let isEmbedded = false
@@ -883,7 +883,7 @@
         return
       }
 
-      // 2. Host commands forwarded from Crux top frame
+      // 2. Host commands forwarded from crux top frame
       if (data.cruxHostCommand !== true) return
       if (data.kind === 'set_comment_mode') {
         setNativeCommentMode(Boolean(data.active))
@@ -935,7 +935,7 @@
         }
       }
 
-      // 2. Intercept embedded Ask Agent composer and forward selection context to Crux unified composer
+      // 2. Intercept embedded Ask Agent composer and forward selection context to crux unified composer
       const textarea = document.querySelector(
         'textarea[placeholder*="Describe the change"], textarea[placeholder*="No agent is connected"], textarea[placeholder*="当前未连接智能体"]'
       )

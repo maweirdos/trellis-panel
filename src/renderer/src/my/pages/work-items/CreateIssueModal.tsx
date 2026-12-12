@@ -1,5 +1,5 @@
 // 新建工作项弹窗：项目下拉 + 名称（回车提交）+ 优先级 + 描述；创建后关闭并打开 peek。
-// 创建合同：普通创建固定生成 planning 状态的 task.json（Trellis 生命周期收归工作流），
+// 创建合同：普通创建固定生成 planning 状态的 task.json（任务生命周期收归工作流），
 // 不提供状态选择，避免“创建即改状态”的假通道。
 import { useRef, useState, type JSX } from 'react'
 import { useShallow } from 'zustand/react/shallow'

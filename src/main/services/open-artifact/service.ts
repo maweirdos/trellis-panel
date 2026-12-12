@@ -53,7 +53,7 @@ function resolveEmbedOrigins(): string[] {
 }
 
 const ARTIFACT_TOOL_INSTRUCTIONS = [
-  'Crux /artifacts tools are enabled for this session (powered by Open Artifact).',
+  'crux /artifacts tools are enabled for this session (powered by Open Artifact).',
   'Use Artifact(action="quickstart", intent=...) to pick the best artifact type (docs, slides, whiteboard, design, design-system, sheets, data, motion, page) and check reusable existing artifacts.',
   'Create or update artifacts with Artifact(action="publish", ...), structured stores with ArtifactData, and review threads with ArtifactComments.',
   'For design artifacts, set project/canvas.json "launch" to {"view":"canvas"} by default so users open directly into the editable canvas rather than read-only focused presentation mode unless they explicitly request presentation-only launch.',
@@ -442,7 +442,7 @@ export class OpenArtifactService {
 
       const harness = await kit.createHarness({
         harness: 'crux',
-        agentName: 'Crux',
+        agentName: 'crux',
         commands: ['artifacts'],
         home: homeDir,
         autoStart: true,

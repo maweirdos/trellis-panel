@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, Bot, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
-import { EmbeddedChat } from '../workspace-host'
+import { EmbeddedChat } from '../../../../../packages/workspace-ui/src/workspace-host'
 import { TaskExecutionStage } from '../execution/TaskExecutionStage'
 import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
 import { useMy } from '../../my/store'

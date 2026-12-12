@@ -16,7 +16,7 @@ async function launch() {
   if (!('argv' in selected) || selected.config.launchKind !== 'sdk') throw new Error('当前设备未启用 Pi 运行环境。')
   const [node, engine] = selected.argv
   const entry = join(dirname(engine), 'text-completion.mjs')
-  if (!existsSync(entry)) throw new Error('缺少 Pi 文字处理组件，请更新 Crux。')
+  if (!existsSync(entry)) throw new Error('缺少 Pi 文字处理组件，请更新 crux。')
   return { node, entry, name: selected.config.name }
 }
 

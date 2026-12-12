@@ -1,3 +1,4 @@
+import { profileRoot, profilePaths } from '../platform/storage-paths'
 import { app, nativeTheme } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -5,15 +6,15 @@ import { performance } from 'node:perf_hooks'
 import { z } from 'zod'
 import { desktopAppearanceSchema, type BootstrapMigration, type BootstrapSnapshot, type DesktopAppearance } from '../../shared/bootstrap'
 import { resolveThemePreference, THEME_PREFERENCES } from '../../shared/theme'
-import { daemonFailure } from '../daemon/errors'
-import { readBounded, writeAtomic } from '../daemon/files'
+import { daemonFailure } from '../platform/errors'
+import { readBounded, writeAtomic } from '../platform/files'
 
 const preferencesSchema = z.object({
   version: z.literal(1), revision: z.number().int().positive().safe(),
   theme: z.enum(THEME_PREFERENCES).optional()
 })
 const appearanceSnapshotSchema = desktopAppearanceSchema.extend({ version: z.literal(1) }).strict()
-const appearanceFile = (): string => join(app.getPath('userData'), 'daemon-v1', app.isPackaged ? 'production' : 'development', 'desktop-appearance.json')
+const appearanceFile = (): string => join(profilePaths(profileRoot(app), app.isPackaged ? 'production' : 'development').runtime, 'desktop-appearance.json')
 
 /** Written only by the guarded ordinary-main-frame appearance IPC. This derived
  * snapshot lets separate maintenance/control sessions avoid reading GUI storage. */
@@ -35,7 +36,7 @@ function readDesktopAppearance(): Pick<BootstrapSnapshot['ui'], 'fontSize' | 'wa
 /** Read only the separate non-secret desktop file. Never initialize native
  * protection, merge legacy settings or write defaults to obtain a window theme. */
 export function desktopUiPreferences(): BootstrapSnapshot['ui'] {
-  const file = join(app.getPath('userData'), 'daemon-v1', app.isPackaged ? 'production' : 'development', 'desktop-preferences.json')
+  const file = join(profilePaths(profileRoot(app), app.isPackaged ? 'production' : 'development').runtime, 'desktop-preferences.json')
   const appearance = readDesktopAppearance()
   try {
     if (!existsSync(file)) return { theme: 'dark', ...appearance }

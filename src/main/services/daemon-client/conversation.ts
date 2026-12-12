@@ -1,5 +1,5 @@
 /** GUI native facade for the new conversation kernel. */
-import type { TrellisApi } from '../../../shared/types'
+import type { DesktopApi } from '../../../shared/types'
 import type { ConversationCheckpointDiffResult, ConversationCommandState, ConversationEventPage, ConversationSearchMatch } from '../../../shared/conversation/desktop'
 import type { ConversationThreadCommandState, ConversationThreadEventPage, ConversationThreadHistoryPage, ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
 import type { ConversationDriverDescriptor } from '../../../shared/conversation/driverCatalog'
@@ -22,28 +22,28 @@ const failure = (error: unknown): IpcFail => {
 }
 
 type CreateInput = RuntimeBody<'runtime.conversationCreate'>
-export async function readConversationTaskScope(task: NativeConversationTask, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationTaskScope']>>> {
+export async function readConversationTaskScope(task: NativeConversationTask, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationTaskScope']>>> {
   try {
     const result = await runtimeCall<{ scope: unknown }, 'runtime.conversationTaskScope'>('', 'runtime.conversationTaskScope', task, undefined, isCurrent)
     return { ok: true, scope: conversationTaskScopeSchema.parse(result.scope) }
   } catch (error) { return failure(error) }
 }
 
-export const listConversationModels = async (root: string, isCurrent?: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<TrellisApi['conversationModels']>>> => {
+export const listConversationModels = async (root: string, isCurrent?: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<DesktopApi['conversationModels']>>> => {
   try {
     const models = await runtimeCall<unknown, 'runtime.conversationModels'>(root, 'runtime.conversationModels', task ? { task } : {}, undefined, isCurrent)
     return { ok: true, models: models as Array<{ id: string; displayName: string; isDefault: boolean }> }
   } catch (error) { return failure(error) }
 }
 
-export const createConversationThread = async (root: string, input: CreateInput, isCurrent?: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationCreate']>>> => {
+export const createConversationThread = async (root: string, input: CreateInput, isCurrent?: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationCreate']>>> => {
   try {
     const result = await runtimeCall<ConversationCommandState, 'runtime.conversationCreate'>(root, 'runtime.conversationCreate', input, input.commandId, isCurrent)
     return { ok: true, ...result }
   } catch (error) { return failure(error) }
 }
 
-export const listConversationThreads = async (root: string, isCurrent?: () => boolean, filter: RuntimeBody<'runtime.conversationList'> = {}): Promise<Awaited<ReturnType<TrellisApi['conversationList']>>> => {
+export const listConversationThreads = async (root: string, isCurrent?: () => boolean, filter: RuntimeBody<'runtime.conversationList'> = {}): Promise<Awaited<ReturnType<DesktopApi['conversationList']>>> => {
   try {
     const threads = await runtimeCall<readonly ConversationThreadSummary[], 'runtime.conversationList'>(root, 'runtime.conversationList', filter, undefined, isCurrent)
     return { ok: true, threads }
@@ -54,7 +54,7 @@ export const searchConversationThreads = async (
   root: string,
   input: RuntimeBody<'runtime.conversationSearch'>,
   isCurrent?: () => boolean,
-): Promise<Awaited<ReturnType<TrellisApi['conversationSearch']>>> => {
+): Promise<Awaited<ReturnType<DesktopApi['conversationSearch']>>> => {
   try {
     const matches = await runtimeCall<readonly ConversationSearchMatch[], 'runtime.conversationSearch'>(
       root,
@@ -71,7 +71,7 @@ export const readConversationCheckpointDiff = async (
   root: string,
   input: RuntimeBody<'runtime.conversationCheckpointDiff'>,
   isCurrent?: () => boolean,
-): Promise<Awaited<ReturnType<TrellisApi['conversationCheckpointDiff']>>> => {
+): Promise<Awaited<ReturnType<DesktopApi['conversationCheckpointDiff']>>> => {
   try {
     const result = await runtimeCall<ConversationCheckpointDiffResult, 'runtime.conversationCheckpointDiff'>(
       root,
@@ -90,7 +90,7 @@ export const readConversationThread = async (
   isCurrent?: () => boolean,
   task?: NativeConversationTask,
   artifactMcp?: OpenArtifactMcpGrant,
-): Promise<Awaited<ReturnType<TrellisApi['conversationRead']>>> => {
+): Promise<Awaited<ReturnType<DesktopApi['conversationRead']>>> => {
   try {
     const snapshot = await runtimeCall<ConversationThreadSnapshot | null, 'runtime.conversationRead'>(
       root,
@@ -106,7 +106,7 @@ export const readConversationThread = async (
   } catch (error) { return failure(error) }
 }
 
-export const readConversationEvents = async (root: string, input: RuntimeBody<'runtime.conversationEvents'>, isCurrent?: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationEvents']>>> => {
+export const readConversationEvents = async (root: string, input: RuntimeBody<'runtime.conversationEvents'>, isCurrent?: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationEvents']>>> => {
   try {
     const page = await runtimeCall<ConversationEventPage | null, 'runtime.conversationEvents'>(root, 'runtime.conversationEvents', input, undefined, isCurrent)
     if (page === null) return ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程')
@@ -114,14 +114,14 @@ export const readConversationEvents = async (root: string, input: RuntimeBody<'r
   } catch (error) { return failure(error) }
 }
 
-export const readConversationCommand = async (root: string, commandId: string, isCurrent?: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<TrellisApi['conversationCommand']>>> => {
+export const readConversationCommand = async (root: string, commandId: string, isCurrent?: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<DesktopApi['conversationCommand']>>> => {
   try {
     const receipt = await runtimeCall<ConversationCommandState | null, 'runtime.conversationCommand'>(root, 'runtime.conversationCommand', { commandId, ...(task && { task }) }, undefined, isCurrent)
     return { ok: true, receipt }
   } catch (error) { return failure(error) }
 }
 
-export const applyConversationCommand = async (root: string, input: RuntimeBody<'runtime.conversationApply'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationApply']>>> => {
+export const applyConversationCommand = async (root: string, input: RuntimeBody<'runtime.conversationApply'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationApply']>>> => {
   const { commandId } = input.command
   try {
     const receipt = await runtimeCall<ConversationThreadCommandState, 'runtime.conversationApply'>(root, 'runtime.conversationApply', input, commandId, isCurrent)
@@ -132,36 +132,36 @@ export const applyConversationCommand = async (root: string, input: RuntimeBody<
   }
 }
 
-export const readConversationThreadCommand = async (root: string, input: RuntimeBody<'runtime.conversationThreadCommand'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationThreadCommand']>>> => {
+export const readConversationThreadCommand = async (root: string, input: RuntimeBody<'runtime.conversationThreadCommand'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationThreadCommand']>>> => {
   try {
     const receipt = await runtimeCall<ConversationThreadCommandState | null, 'runtime.conversationThreadCommand'>(root, 'runtime.conversationThreadCommand', input, undefined, isCurrent)
     return { ok: true, receipt }
   } catch (error) { return failure(error) }
 }
 
-export const readConversationEventDelta = async (root: string, input: RuntimeBody<'runtime.conversationEventDelta'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationEventDelta']>>> => {
+export const readConversationEventDelta = async (root: string, input: RuntimeBody<'runtime.conversationEventDelta'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationEventDelta']>>> => {
   try {
     const page = await runtimeCall<ConversationThreadEventPage | null, 'runtime.conversationEventDelta'>(root, 'runtime.conversationEventDelta', input, undefined, isCurrent)
     return page === null ? ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程') : { ok: true, page }
   } catch (error) { return failure(error) }
 }
 
-export const readConversationHistory = async (root: string, input: RuntimeBody<'runtime.conversationHistory'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationHistory']>>> => {
+export const readConversationHistory = async (root: string, input: RuntimeBody<'runtime.conversationHistory'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationHistory']>>> => {
   try {
     const page = await runtimeCall<ConversationThreadHistoryPage | null, 'runtime.conversationHistory'>(root, 'runtime.conversationHistory', input, undefined, isCurrent)
     return page === null ? ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程') : { ok: true, page }
   } catch (error) { return failure(error) }
 }
 
-type DriverList = Extract<Awaited<ReturnType<TrellisApi['conversationDrivers']>>, { ok: true }>['drivers']
-export const listConversationDrivers = async (root: string, isCurrent: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<TrellisApi['conversationDrivers']>>> => {
+type DriverList = Extract<Awaited<ReturnType<DesktopApi['conversationDrivers']>>, { ok: true }>['drivers']
+export const listConversationDrivers = async (root: string, isCurrent: () => boolean, task?: NativeConversationTask): Promise<Awaited<ReturnType<DesktopApi['conversationDrivers']>>> => {
   try {
     const drivers = await runtimeCall<DriverList, 'runtime.conversationDrivers'>(root, 'runtime.conversationDrivers', task ? { task } : {}, undefined, isCurrent)
     return { ok: true, drivers }
   } catch (error) { return failure(error) }
 }
 
-export const describeConversationDriver = async (root: string, input: RuntimeBody<'runtime.conversationDescribeDriver'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationDescribeDriver']>>> => {
+export const describeConversationDriver = async (root: string, input: RuntimeBody<'runtime.conversationDescribeDriver'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationDescribeDriver']>>> => {
   try {
     const descriptor = await runtimeCall<ConversationDriverDescriptor, 'runtime.conversationDescribeDriver'>(root, 'runtime.conversationDescribeDriver', input, undefined, isCurrent)
     return { ok: true, descriptor }
@@ -172,7 +172,7 @@ export async function stageConversationAttachment(
   root: string,
   input: RuntimeBody<'runtime.conversationAttachmentList'> & (ConversationAttachmentBytesInput | { knowledge: ConversationKnowledgeAttachment }),
   isCurrent: () => boolean,
-): Promise<Awaited<ReturnType<TrellisApi['conversationAttachmentStage']>>> {
+): Promise<Awaited<ReturnType<DesktopApi['conversationAttachmentStage']>>> {
   try {
     let wire: RuntimeBody<'runtime.conversationAttachmentStage'>
     if ('knowledge' in input) wire = input
@@ -187,21 +187,21 @@ export async function stageConversationAttachment(
   } catch (error) { return failure(error) }
 }
 
-export async function listConversationAttachments(root: string, input: RuntimeBody<'runtime.conversationAttachmentList'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationAttachmentList']>>> {
+export async function listConversationAttachments(root: string, input: RuntimeBody<'runtime.conversationAttachmentList'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationAttachmentList']>>> {
   try {
     const attachments = await runtimeCall<readonly StagedConversationAttachment[], 'runtime.conversationAttachmentList'>(root, 'runtime.conversationAttachmentList', input, undefined, isCurrent)
     return { ok: true, attachments }
   } catch (error) { return failure(error) }
 }
 
-export async function releaseConversationAttachment(root: string, input: RuntimeBody<'runtime.conversationAttachmentRelease'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationAttachmentRelease']>>> {
+export async function releaseConversationAttachment(root: string, input: RuntimeBody<'runtime.conversationAttachmentRelease'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationAttachmentRelease']>>> {
   try {
     const released = await runtimeCall<boolean, 'runtime.conversationAttachmentRelease'>(root, 'runtime.conversationAttachmentRelease', input, undefined, isCurrent)
     return { ok: true, released }
   } catch (error) { return failure(error) }
 }
 
-export async function readConversationAttachment(root: string, input: RuntimeBody<'runtime.conversationAttachmentRead'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<TrellisApi['conversationAttachmentRead']>>> {
+export async function readConversationAttachment(root: string, input: RuntimeBody<'runtime.conversationAttachmentRead'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationAttachmentRead']>>> {
   try {
     const result = await runtimeCall<(Omit<ConversationAttachmentContent, 'bytes'> & { data: string }) | null, 'runtime.conversationAttachmentRead'>(root, 'runtime.conversationAttachmentRead', input, undefined, isCurrent)
     if (!result) return ipcFail(IpcErrorCode.NotFound, '附件不存在或不属于当前会话。')

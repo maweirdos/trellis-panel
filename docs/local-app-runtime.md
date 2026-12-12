@@ -59,24 +59,24 @@ Completely exiting the platform prompts when owned applications remain and waits
 
 ## Use from an Agent editor
 
-In Settings → Network services, install or update the `tpanel` command beside the local access protocol, then enable the local access service. Access remains opt-in and bound to `127.0.0.1`. The shim uses the platform's bundled Electron executable in Node mode; a global Node installation is not required.
+In Settings → Network services, install or update the `crux-cli` command beside the local access protocol, then enable the local access service. Access remains opt-in and bound to `127.0.0.1`. The shim uses the platform's bundled Electron executable in Node mode; a global Node installation is not required.
 
 Declare the application and approve its first execution through the panel. The CLI cannot create arbitrary launch commands or approve a changed command. An unapproved start returns `E_DENIED` with `APPROVAL_REQUIRED`, and the application panel shows the request.
 
 ```powershell
-tpanel app list --project "D:\projects\demo"
-tpanel app status backend --project "D:\projects\demo"
-tpanel app start backend --project "D:\projects\demo" --request-id start-backend-1
-tpanel app logs backend --project "D:\projects\demo"
-tpanel app restart backend --project "D:\projects\demo" --request-id restart-backend-1
-tpanel app stop backend --project "D:\projects\demo" --request-id stop-backend-1
+crux-cli app list --project "D:\projects\demo"
+crux-cli app status backend --project "D:\projects\demo"
+crux-cli app start backend --project "D:\projects\demo" --request-id start-backend-1
+crux-cli app logs backend --project "D:\projects\demo"
+crux-cli app restart backend --project "D:\projects\demo" --request-id restart-backend-1
+crux-cli app stop backend --project "D:\projects\demo" --request-id stop-backend-1
 ```
 
 Commands return one JSON result and a nonzero process exit code on failure. `--project` must be an absolute path to a known project; a delayed request never follows a project switch. `--timeout` accepts 100 through 60000 milliseconds (default 15000). `logs --cursor <offset>` requests output after a previous cursor; honor the returned run identity and truncation flag.
 
 For a mutation retry after a lost response, reuse the same `--request-id`. Concurrent retries share the original operation; reusing that ID for a different action/project/application returns `E_CONFLICT`. If no ID is supplied, the CLI generates one for that invocation. On a timeout, first inspect status; a disconnected client does not establish that the server operation was cancelled.
 
-The installed client discovers a local descriptor under the same userData as its installation and reads the sibling access token for each request. Tokens do not appear in command arguments, deep links, descriptor contents or CLI output. Token rotation takes effect on the next invocation. Disabled/unavailable access returns a setup-needed failure without enabling or launching the platform automatically. Existing `tpanel notify`, `open` and `task-event` commands remain available.
+The installed client discovers a local descriptor under the same userData as its installation and reads the sibling access token for each request. Tokens do not appear in command arguments, deep links, descriptor contents or CLI output. Token rotation takes effect on the next invocation. Disabled/unavailable access returns a setup-needed failure without enabling or launching the platform automatically. Existing `crux-cli notify`, `open` and `task-event` commands remain available.
 
 See [TPAP application endpoints](access-protocol.md#9-local-application-resources) for request details.
 

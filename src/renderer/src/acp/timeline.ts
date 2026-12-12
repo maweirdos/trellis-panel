@@ -1,4 +1,5 @@
 import { isConversationRuntimeEvent } from './runtime-events'
+import { isProjectEventSource } from '../../../shared/contracts/project-events'
 import type { AcpSessionStatus, TimelineEvent } from '../../../shared/types'
 import { readAcpImages, readAcpStoredImages, type AcpImageAttachment, type AcpStoredImage } from '../../../shared/acp-images'
 import { readPiWebPreviewArtifact, type PiWebPreviewArtifact } from '../../../shared/pi-web-preview'
@@ -25,7 +26,7 @@ export type RenderItem =
   | { type: 'knowledge-operation'; key: string; ev: TimelineEvent; operation: ConversationKnowledgeOperation }
   | { type: 'change-group'; key: string; events: TimelineEvent[]; files: FileChangeItem[] }
   | { type: 'activity'; key: string; events: TimelineEvent[]; scope?: 'connection'; turnId?: string; connectionGeneration?: string; sessionId?: string; projectRoot?: string; startedAt?: number; endedAt?: number; outcome?: 'completed' | 'cancelled' | 'failed'; active?: boolean }
-  | { type: 'perm' | 'trellis' | 'detail'; key: string; ev: TimelineEvent }
+  | { type: 'perm' | 'project' | 'detail'; key: string; ev: TimelineEvent }
   | { type: 'turn'; key: string; text: string }
 
 /** Projection only: protocol ownership and partial-update validation live in the runtime. */
@@ -102,8 +103,8 @@ export function compileItems(events: TimelineEvent[]): RenderItem[] {
     changeGroup = undefined
     changeScope = undefined
     if (isConnectionTimelineEvent(ev)) continue
-    if (ev.source === 'trellis') {
-      items.push({ type: 'trellis', key, ev })
+    if (isProjectEventSource(ev.source)) {
+      items.push({ type: 'project', key, ev })
       continue
     }
     if (isRoutineRuntimeEvent(ev)) {
@@ -244,7 +245,7 @@ function readPromptDelivery(event: TimelineEvent): 'sent' | 'not_sent' | undefin
 
 /** Only structured file facts establish identity; prose never supplies a path or scope. */
 export function readFileChange(event: TimelineEvent): { path: string; scope: string } | undefined {
-  if (event.source !== 'trellis' || !['spec-updated', 'doc-created', 'material-change'].includes(event.kind) || !event.id?.trim() || !event.projectRoot?.trim()) return undefined
+  if (!isProjectEventSource(event.source) || !['spec-updated', 'doc-created', 'material-change'].includes(event.kind) || !event.id?.trim() || !event.projectRoot?.trim()) return undefined
   const payload = event.payload
   const material = asObject(payload?.materialChange)
   const problem = (value: unknown): boolean => typeof value === 'string' && ['failed', 'failure', 'error', 'warn', 'warning'].includes(value.trim().toLowerCase())

@@ -1,3 +1,4 @@
+import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync, statSync } from 'fs'
@@ -15,7 +16,7 @@ export function kbMcpScript(): string {
 }
 
 export function kbMcpScriptPath(): string {
-  return join(app.getPath('userData'), 'crux-kb-mcp.cjs')
+  return join(profileRoot(app), 'crux-kb-mcp.cjs')
 }
 
 /* ---------------- 安装与注册 ---------------- */
@@ -141,7 +142,7 @@ export function kbMcpStatus(root: string | null): KbMcpStatus {
 }
 
 const KB_MCP_SCRIPT = `#!/usr/bin/env node
-/* crux-kb-mcp —— Crux 知识库 MCP stdio 服务器（零依赖，Node >= 16）
+/* crux-kb-mcp —— crux 知识库 MCP stdio 服务器（零依赖，Node >= 16）
  * 用法: node crux-kb-mcp.cjs --root <项目根目录>
  * 工具: kb_search / kb_read / kb_context / kb_overview
  */
@@ -454,7 +455,7 @@ function safeReadFile(relOrAbs, maxChars) {
 var TOOLS = [
   {
     name: 'kb_search',
-    description: 'Search the Trellis knowledge base (requirements PRDs / team spec / project wiki / archived tasks / personal notes). Local inverted index, millisecond latency. Use before implementing anything to find related specs, past PRDs and conventions. CJK + English mixed queries supported.',
+    description: 'Search the crux knowledge base (requirements PRDs / team spec / project wiki / archived tasks / personal notes). Local inverted index, millisecond latency. Use before implementing anything to find related specs, past PRDs and conventions. CJK + English mixed queries supported.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -520,7 +521,7 @@ function toolKbRead(args) {
 
 function toolKbOverview() {
   var libs = ['requirements', 'spec', 'wiki', 'archive', 'notes']
-  var lines = ['Trellis knowledge base overview (' + ROOT + ')']
+  var lines = ['crux knowledge base overview (' + ROOT + ')']
   var specTree = {}
   for (var i = 0; i < libs.length; i++) {
     var docs = indexLib(libs[i])

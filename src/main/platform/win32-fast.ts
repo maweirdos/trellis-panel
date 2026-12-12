@@ -744,7 +744,7 @@ export function fastDetachProcess(
 }
 
 /**
- * 进程内直接清理受管 ACP Windows Job 并核验 helper 退出（等价于 TrellisWorkcopyCommand.Clean + StopWitness）。
+ * 进程内直接清理受管 ACP Windows Job 并核验 helper 退出（等价于 CruxWorkcopyCommand.Clean + StopWitness）。
  * 返回 true 表示内核已证实 Job 清空且原 helper 进程退出；返回 undefined 时由调用方回退到 PowerShell 完整清理。
  */
 export async function fastCleanAcpJob(

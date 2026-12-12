@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { z } from 'zod'
 import { powershellPath } from '../../daemon/native'
-import { DaemonError } from '../../daemon/errors'
+import { DaemonError } from '../../platform/errors'
 
 export const kernelLifetimeSchema = z.object({
   systemStartedAt: z.string().regex(/^\d+$/), recordId: z.string().regex(/^\d+$/), startTime: z.string().min(1).max(100)

@@ -2,7 +2,7 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, extname, isAbsolute, join } from 'node:path'
-import { DaemonError } from '../../../../daemon/errors'
+import { DaemonError } from '../../../../platform/errors'
 import { driverConfigurationKey } from '../core/catalog'
 import { claudeProvenanceStatPaths, readClaudeBindingMetadata } from '../core/model-provenance'
 

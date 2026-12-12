@@ -1,3 +1,4 @@
+import { profileData, profileRoot } from '../../platform/storage-paths'
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -74,7 +75,7 @@ async function createSpeechJobContext(workRoot: string): Promise<{
   sessionKey: string
   cleanup: () => Promise<void>
 }> {
-  const speechDir = join(app.getPath('userData'), 'speech')
+  const speechDir = profileData(profileRoot(app)).speech
   await mkdir(speechDir, { recursive: true })
   const parent = await realpath(speechDir)
   const directory = await mkdtemp(join(parent, 'job-'))
@@ -99,7 +100,7 @@ async function createSpeechJobContext(workRoot: string): Promise<{
       kind: 'agent',
       id: sessionKey,
       generation: randomUUID(),
-      label: 'Crux 本地语音',
+      label: 'crux 本地语音',
     })
   } catch (error) {
     await removeJournal()
