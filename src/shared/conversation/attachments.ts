@@ -5,8 +5,8 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type ChatAttachment,
-} from './chatAttachment'
+} from './attachment-limits'
+import type { ChatAttachment } from './chatAttachment'
 
 export const CONVERSATION_ATTACHMENT_CONTENT_MAX_BYTES = 128 * 1024 * 1024
 export const ConversationAttachmentIdSchema = z.string().regex(/^[a-z0-9_-]{1,128}$/i)

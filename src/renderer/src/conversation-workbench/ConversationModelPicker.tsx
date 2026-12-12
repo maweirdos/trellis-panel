@@ -431,7 +431,13 @@ export function ConversationModelPicker({
         setOpen(nextOpen)
         if (nextOpen && catalog.status !== 'loading') void refresh()
       }}
-      onActiveTabChange={setActiveTab}
+      onActiveTabChange={(tab) => {
+        setActiveTab(tab)
+        const item = instances.find(candidate => candidate.instanceId === tab)
+        if (item && (!item.read || item.read.status === 'ready' && item.read.descriptor.provisional)) {
+          void ensure(item.instanceId, true)
+        }
+      }}
       onQueryChange={setQuery}
       onSelect={(option, close) => {
         const picked = visibleModels.find((item) => item.instanceId === option.runtimeId && item.id === option.modelId)

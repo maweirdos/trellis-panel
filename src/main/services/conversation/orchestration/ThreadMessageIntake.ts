@@ -19,6 +19,7 @@ import { ConversationEventSink } from './EventSink'
 import { ThreadCommands } from './ThreadCommands'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type { ConversationThreadSnapshot } from '../../../../shared/conversation/command-runtime'
+import type { ConversationThreadSummary } from '../../../../shared/conversation/agent-binding'
 import type { ConversationAttachmentReferences } from '../../../../shared/conversation/attachments'
 import type { ConversationProjectRoleSelection } from '../../../../shared/conversation/project-role'
 import type { ConversationAttachmentStore } from '../attachments'
@@ -238,9 +239,16 @@ export class ThreadMessageIntake {
   }
 
   /** A thread list is scoped to its owner, space and project; titles can quote user input. */
-  listThreads(ownerId: string, spaceId: string, projectId: string, filter?: { archived?: boolean; query?: string }): OrchestrationV2AppThread[] {
+  listThreads(ownerId: string, spaceId: string, projectId: string, filter?: { archived?: boolean; query?: string }): ConversationThreadSummary[] {
     const query = filter?.query ?? ''
-    const rows = this.database.prepare(`SELECT thread.payload_json FROM conversation_v2_projection_threads thread
+    const rows = this.database.prepare(`SELECT thread.payload_json, (
+        SELECT count(*) FROM conversation_v2_projection_runtime_requests request
+        WHERE request.thread_id = thread.thread_id AND request.status = 'pending'
+          AND NOT (json_extract(request.payload_json, '$.payload.kind') IS 'user-input'
+            AND json_extract(request.payload_json, '$.payload.responseMode') IS 'message')
+          AND COALESCE(julianday(json_extract(request.payload_json, '$.expiresAt')) > julianday('now'), 1)
+      ) AS pending_count
+      FROM conversation_v2_projection_threads thread
       WHERE thread.owner_id = ? AND thread.space_id = ? AND thread.project_id = ? AND thread.deleted_at IS NULL
       AND (thread.archived_at IS NOT NULL) = ?
       AND (? = '' OR instr(lower(thread.title), lower(?)) > 0 OR EXISTS (
@@ -248,8 +256,8 @@ export class ThreadMessageIntake {
         AND instr(lower(json_extract(message.payload_json, '$.text')), lower(?)) > 0
       ))
       ORDER BY json_extract(thread.payload_json, '$.pinnedAt') DESC NULLS LAST, thread.updated_at DESC LIMIT 100`)
-      .all(ownerId, spaceId, projectId, Number(filter?.archived ?? false), query, query, query) as Array<{ payload_json: string }>
-    return rows.map(row => decodeThread(JSON.parse(row.payload_json)))
+      .all(ownerId, spaceId, projectId, Number(filter?.archived ?? false), query, query, query) as Array<{ payload_json: string; pending_count: number }>
+    return rows.map(row => ({ ...decodeThread(JSON.parse(row.payload_json)), pendingApprovalCount: row.pending_count }))
   }
 
   readThread(threadId: string): (ReturnType<ThreadMessageIntake['readHistory']> & { thread: OrchestrationV2AppThread }) | undefined {

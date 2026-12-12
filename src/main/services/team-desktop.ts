@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { getUserDataPath, hasFocusedHostWindow } from '../daemon/host-env'
-import { DesktopTeamService } from './team-platform'
+import type { DesktopTeamService } from './team-platform'
 import { broadcastHostEvent as broadcastToWindows } from './host-event-sink'
 import { ipcEvent } from '../../shared/ipc-channels'
 import type { TeamDesktopChange } from '../../shared/team-desktop-bridge'
@@ -91,7 +91,8 @@ function wakeActivePolling(): void {
 async function instance(initialDelayMs = ACTIVE_POLL_INTERVAL_MS): Promise<DesktopTeamService> {
   if (closed || admissionClosed) throw Object.assign(new Error('团队同步正在退出，原操作已保留'), { code: 'SERVICE_CLOSED' })
   if (!service) {
-    const created = DesktopTeamService.open({ dataDir: dataDirectory(), allowLoopbackHttp: true })
+    const created = import('./team-platform').then(({ DesktopTeamService }) =>
+      DesktopTeamService.open({ dataDir: dataDirectory(), allowLoopbackHttp: true }))
     service = created
     void created.then(() => schedule(initialDelayMs)).catch(() => { if (service === created) service = null })
   }

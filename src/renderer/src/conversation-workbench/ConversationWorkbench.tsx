@@ -16,6 +16,7 @@ import {
   resolveConversationThreadAgent,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
+  type ConversationThreadSummary,
 } from '../../../shared/conversation/agent-binding'
 import {
   conversationThreadCommandSchema,
@@ -56,6 +57,8 @@ import { useMy } from '../my/store'
 import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import { registerBoundedMap } from '../utils/memory-hygiene'
 import { useEscLayer } from '../utils/use-esc-layer'
 import {
   applyOptimisticUserMessagesAction,
@@ -77,12 +80,13 @@ import { ConversationActivityControls } from './ConversationActivityControls'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
-import { ConversationFullscreenFloatingDock, type FloatingDockMode } from './ConversationFullscreenFloatingDock'
+import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
 import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type ConversationSidebarStatusFilter } from './ConversationSidebarList'
 import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
-import { ConversationTimeline, type ConversationCitationNavigation } from './ConversationTimeline'
+import type { ConversationCitationNavigation } from './ConversationTimeline'
+import { ConversationTranscript } from './ConversationTranscript'
 import { ThreadFindBar } from './ThreadFindBar'
 import { ThreadTagsSnoozeModal, formatSnoozeLabel } from './ThreadTagsSnoozeModal'
 import { deriveNextPromptSuggestion } from './promptSuggestion'
@@ -107,6 +111,7 @@ import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection }
 import { invalidateConversationModelCatalog, unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
+const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
 const AssistantCompanionDrawer = lazy(() => import('../bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
 const OpenArtifactFrame = lazy(() => import('../open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
 const ConversationCheckpointsPanel = lazy(() => import('./ConversationCheckpointsPanel').then((m) => ({ default: m.ConversationCheckpointsPanel })))
@@ -121,7 +126,7 @@ import { useCodeTaskActions } from './useCodeTaskActions'
 import { closeUnusedSideThread, useSideChat } from './useSideChat'
 import { useWorkTaskActions } from './useWorkTaskActions'
 import {
-  isActiveRun, partitionQueuedRuns, prefetchConversationThread, queuedRunsWithText, runStartIso, useCachedPendingApprovalThreads, useConversationThread,
+  isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, runStartIso, useConversationThread,
   type ConversationApplyResult, type ConversationRun, type ConversationTimelineRow, type ThreadReadTarget,
 } from './useConversationThread'
 import { useThreadRecoveryActions } from './useThreadRecoveryActions'
@@ -199,15 +204,16 @@ interface CitationRouteRequest {
 
 const THREAD_LIST_STORAGE_PREFIX = 'crux.conversation.threadList.v1:'
 const THREAD_LIST_TTL_MS = 24 * 60 * 60_000
-const retainedThreadLists = new Map<string, readonly OrchestrationV2AppThread[]>()
+const retainedThreadLists = new BoundedMap<string, readonly ConversationThreadSummary[]>({ maxEntries: 6, ttlMs: 5 * 60_000 })
+registerBoundedMap('conversation-thread-lists', retainedThreadLists, { backgroundRatio: 0.25 })
 
-function readCachedThreadList(scopeKey: string): readonly OrchestrationV2AppThread[] | undefined {
+function readCachedThreadList(scopeKey: string): readonly ConversationThreadSummary[] | undefined {
   const inMem = retainedThreadLists.get(scopeKey)
   if (inMem) return inMem
   try {
     const raw = localStorage.getItem(THREAD_LIST_STORAGE_PREFIX + scopeKey)
     if (!raw) return undefined
-    const parsed = JSON.parse(raw) as { cachedAt?: number; threads?: OrchestrationV2AppThread[] } | null
+    const parsed = JSON.parse(raw) as { cachedAt?: number; threads?: ConversationThreadSummary[] } | null
     if (!parsed || typeof parsed.cachedAt !== 'number' || Date.now() - parsed.cachedAt >= THREAD_LIST_TTL_MS || !Array.isArray(parsed.threads)) {
       return undefined
     }
@@ -218,17 +224,12 @@ function readCachedThreadList(scopeKey: string): readonly OrchestrationV2AppThre
   }
 }
 
-function writeCachedThreadList(scopeKey: string, threads: readonly OrchestrationV2AppThread[]): void {
+function writeCachedThreadList(scopeKey: string, threads: readonly ConversationThreadSummary[]): void {
   retainedThreadLists.set(scopeKey, threads)
-  while (retainedThreadLists.size > 24) {
-    const oldest = retainedThreadLists.keys().next().value
-    if (oldest === undefined) break
-    retainedThreadLists.delete(oldest)
-  }
   try {
     localStorage.setItem(THREAD_LIST_STORAGE_PREFIX + scopeKey, JSON.stringify({
       cachedAt: Date.now(),
-      threads: threads.slice(0, 60),
+      threads: threads.slice(0, 60).map(({ pendingApprovalCount, ...thread }) => thread),
     }))
   } catch { /* ignore quota */ }
 }
@@ -405,7 +406,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const aggregatedThreads = useConversationNavigation((state) => state.aggregatedThreads)
   const setAggregatedThreads = useConversationNavigation((state) => state.setAggregatedThreads)
   const pendingOpen = useConversationNavigation((state) => state.pendingOpen)
-  const [threadsByRoot, setThreadsByRoot] = useState<{ rootKey: string; items: readonly OrchestrationV2AppThread[] | undefined }>(() => ({
+  const [threadsByRoot, setThreadsByRoot] = useState<{ rootKey: string; items: readonly ConversationThreadSummary[] | undefined }>(() => ({
     rootKey,
     items: readCachedThreadList(rootKey),
   }))
@@ -413,6 +414,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [query, setQuery] = useState('')
   const [listError, setListError] = useState('')
   const [listRevision, setListRevision] = useState(0)
+  const refreshThreadList = useCallback(() => setListRevision(value => value + 1), [])
   const [management, setManagement] = useState<{ thread: OrchestrationV2AppThread; cwd: string; action: 'rename' | 'delete'; title: string }>()
   const [pendingChange, setPendingChange] = useState(() => readPendingThreadChange(rootKey))
   const [managementError, setManagementError] = useState('')
@@ -521,7 +523,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     currentCitationRoute.current?.resolve(false)
     currentCitationRoute.current = null
   }, [interactive, readScopeKey])
-  const controller = useConversationThread(root, target, interactive && hasIpc, readScopeKey, task)
+  const controller = useConversationThread(root, target, interactive && hasIpc, readScopeKey, task, refreshThreadList)
   const { active: read, reload, loadEarlier, loadingEarlier, stop, queue } = controller
   const daemonHealth = useDaemonHealth((state) => state.snapshot)
 
@@ -705,7 +707,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (catalog.status === 'ready' && !codex) return
     if (catalog.status !== 'ready') await catalog.refresh()
     if (mounted.current && canInteract() && currentPanelOwner.current === panelKey && targetRef.current?.threadId === hostThreadId) {
-      await catalog.ensure('codex', codex?.read?.status === 'failed')
+      await catalog.ensure('codex', true)
     }
   }
 
@@ -805,12 +807,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             .map((item) => item.thread)
           setThreadsByRoot({ rootKey, items: currentThreads })
           writeCachedThreadList(rootKey, currentThreads)
-          const warmIds = new Set<string>()
-          if (targetRef.current?.threadId) warmIds.add(targetRef.current.threadId)
-          for (const item of currentThreads.slice(0, 2)) warmIds.add(item.id)
-          for (const warmId of warmIds) {
-            void prefetchConversationThread(root, warmId, readScopeKey)
-          }
           setListError('')
           return
         }
@@ -820,12 +816,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         setThreadsByRoot({ rootKey, items: result.threads })
         if (!query) {
           writeCachedThreadList(rootKey, result.threads)
-          const warmIds = new Set<string>()
-          if (targetRef.current?.threadId) warmIds.add(targetRef.current.threadId)
-          for (const item of result.threads.slice(0, 2)) warmIds.add(item.id)
-          for (const warmId of warmIds) {
-            void prefetchConversationThread(root, warmId, readScopeKey, taskScope?.locator)
-          }
         }
         setListError('')
       } catch (error) {
@@ -848,7 +838,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     const timer = window.setTimeout(() => void list(), 160)
     return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [aggregatedMode, interactive, listRevision, query, readScopeKey, recentProjects, root, rootKey, setAggregatedThreads, source, task, taskScope?.locator])
+  }, [aggregatedMode, interactive, listRevision, query, readScopeKey, recentProjects, root, rootKey, setAggregatedThreads, source, task])
 
   function select(next: ThreadReadTarget | null): void {
     citationRouteGeneration.current += 1
@@ -1493,8 +1483,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [activeAgentContext, target, catalog, composer, runtimeLaunchConfigs])
 
-  // 进入对话工作台立即主动预热驱动目录与默认/最近使用的驱动进程，
-  // 而不是等到用户点开模型选择器或点击发送时才首次拉起 Runtime。
+  // 进入工作台只读取目录预览，选择引擎或明确刷新时再请求实时目录。
   const catalogRefresh = catalog.refresh
   const catalogEnsure = catalog.ensure
   const modelSettingsResumeDraft = useApp(state => state.modelSettingsResumeDraft)
@@ -1886,7 +1875,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     <Button type="button" size="sm" variant="ghost" onClick={clearPendingChangeState}>关闭</Button>
   </>
   const sidebarAggregatedItems = useMemo<readonly ConversationAggregatedThread[]>(() => {
-    if (aggregatedThreads) return aggregatedThreads
+    if (aggregatedMode && aggregatedThreads) return aggregatedThreads
     const fallbackSource: 'work' | 'code' = source === 'code' ? 'code' : 'work'
     const fallbackProjectName = fallbackSource === 'code' ? projectNameFromPath(root) : '托管目录'
     return (threads ?? []).map((thread) => ({
@@ -1895,7 +1884,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       source: fallbackSource,
       projectName: fallbackProjectName,
     }))
-  }, [aggregatedThreads, root, source, threads])
+  }, [aggregatedMode, aggregatedThreads, root, source, threads])
 
   const openAggregatedThread = useCallback((item: ConversationAggregatedThread): void => {
     const sameRoot = item.source === source && (projectRootKey(item.cwd) ?? item.cwd) === (projectRootKey(root) ?? root)
@@ -2049,21 +2038,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   )
   useThreadNotifications(interactive ? projection : undefined, selectedThreadTitle)
   const executionSessions = useTaskExecutions((state) => state.sessions)
-  const cachedPendingApprovals = useCachedPendingApprovalThreads()
   const { pendingApprovalCounts, runningThreadIds } = useMemo(() => {
     const approvals = new Map<string, number>()
     const running = new Set<string>()
 
-    for (const [threadId, count] of cachedPendingApprovals) {
-      if (count > 0) approvals.set(threadId, count)
+    for (const { thread } of sidebarAggregatedItems) {
+      if (thread.pendingApprovalCount) approvals.set(thread.id, thread.pendingApprovalCount)
     }
 
     if (hostThreadId && projection?.thread.id === hostThreadId) {
-      const liveBlockingCount = projection.runtimeRequests.filter(
-        (request) =>
-          request.status === 'pending' &&
-          !(request.payload.kind === 'user-input' && request.payload.responseMode === 'message'),
-      ).length
+      const liveBlockingCount = pendingApprovalCount(projection.runtimeRequests)
       if (liveBlockingCount > 0) approvals.set(hostThreadId, liveBlockingCount)
       else approvals.delete(hostThreadId)
       if (activeRun) running.add(hostThreadId)
@@ -2086,7 +2070,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
 
     return { pendingApprovalCounts: approvals, runningThreadIds: running }
-  }, [activeRun, cachedPendingApprovals, executionSessions, hostThreadId, projection])
+  }, [activeRun, sidebarAggregatedItems, executionSessions, hostThreadId, projection])
   const linkedSession = useMemo(
     () => (selectedThread ? executionSessions.find((item) => item.threadId === selectedThread.id) ?? null : null),
     [executionSessions, selectedThread],
@@ -3810,7 +3794,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             onClose={() => setThreadFindOpen(false)}
           />
         )}
-        <ConversationTimeline key={`timeline:${visibleThreadId}`} threadId={`${rootKey}:${visibleThreadId}`} rows={rows}
+        <ConversationTranscript key={`timeline:${visibleThreadId}`} threadId={`${rootKey}:${visibleThreadId}`} rows={rows}
           findQuery={threadFindOpen ? threadFindQuery : ''}
           highlightedRowId={highlightedFindRowId}
           matchedRowIds={matchedFindRowSet}
@@ -4032,6 +4016,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onPromptFromPage={handlePromptFromArtifact}
         /></Suspense> : surface.kind === 'thread' ? selected && <SideThreadPane
           root={root} scopeKey={readScopeKey} hostThreadId={hostThreadId}
+          onApprovalsChanged={refreshThreadList}
           threadId={surface.threadId} task={task} interactive={interactive && hasIpc} writable={writable}
           citationRef={sideCitationRef} onOpenCitation={openAssistantCitation}
           onCitationReady={citationRoute?.sideThreadId === surface.threadId ? revealSideCitation : undefined}
@@ -4101,31 +4086,33 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           ?? sidebarAggregatedItems.find((entry) => entry.thread.id === projection.thread.id)?.thread
         const isThreadPinned = Boolean(currentAppThread?.pinnedAt)
         return (
-          <ConversationFullscreenFloatingDock
-            mode={floatingDockMode}
-            onModeChange={setFloatingDockMode}
-            title={fullscreenConversationTitle}
-            running={Boolean(activeRun)}
-            pinned={isThreadPinned}
-            archived={Boolean(projection.thread.archivedAt)}
-            writable={writable}
-            pendingApprovalCount={pendingRuntimeRequestCount}
-            viewportInsets={activeViewportInsets}
-            rows={rows}
-            working={isTimelineWorking}
-            workingLabel={workingLabelText}
-            workingStartedAt={workingStartedAtIso}
-            workingWaitingForUser={hasPendingRuntimeRequest}
-            runtimeRequestsNode={floatingRuntimeRequestsNode}
-            annotationBarNode={annotationBarNode}
-            composerNode={composerNode}
-            onSwitchToConversationTab={() => setFullscreenTab('conversation')}
-            onOpenSideChat={openSideChatFromPanel}
-            onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'rename', title: fullscreenConversationTitle }) : undefined}
-            onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !isThreadPinned }) : undefined}
-            onToggleArchive={writable ? () => void changeThread({ type: 'thread.archive', threadId: projection.thread.id, archived: !projection.thread.archivedAt }) : undefined}
-            onDelete={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'delete', title: fullscreenConversationTitle }) : undefined}
-          />
+          <Suspense fallback={null}>
+            <ConversationFullscreenFloatingDock
+              mode={floatingDockMode}
+              onModeChange={setFloatingDockMode}
+              title={fullscreenConversationTitle}
+              running={Boolean(activeRun)}
+              pinned={isThreadPinned}
+              archived={Boolean(projection.thread.archivedAt)}
+              writable={writable}
+              pendingApprovalCount={pendingRuntimeRequestCount}
+              viewportInsets={activeViewportInsets}
+              rows={rows}
+              working={isTimelineWorking}
+              workingLabel={workingLabelText}
+              workingStartedAt={workingStartedAtIso}
+              workingWaitingForUser={hasPendingRuntimeRequest}
+              runtimeRequestsNode={floatingRuntimeRequestsNode}
+              annotationBarNode={annotationBarNode}
+              composerNode={composerNode}
+              onSwitchToConversationTab={() => setFullscreenTab('conversation')}
+              onOpenSideChat={openSideChatFromPanel}
+              onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'rename', title: fullscreenConversationTitle }) : undefined}
+              onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !isThreadPinned }) : undefined}
+              onToggleArchive={writable ? () => void changeThread({ type: 'thread.archive', threadId: projection.thread.id, archived: !projection.thread.archivedAt }) : undefined}
+              onDelete={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, action: 'delete', title: fullscreenConversationTitle }) : undefined}
+            />
+          </Suspense>
         )
       })()}
     </div>

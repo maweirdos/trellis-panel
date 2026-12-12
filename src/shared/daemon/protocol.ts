@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { integrationJobSchema, integrationSourceSchema, integrationWorkInputSchema } from '../integration-work'
 import { nativeStateRequests, nativeStateResults, NATIVE_STATE_MUTATIONS } from '../native-state'
-import { runtimeRequests, runtimeResults, RUNTIME_MUTATING_METHODS } from '../daemon-runtime'
+import { runtimeRequests, runtimeResults, RUNTIME_MUTATING_METHODS } from './runtime-protocol'
 import { providerWireContracts, PROVIDER_MUTATING_METHODS } from '../daemon-domains'
 import { integrationNativeRequests, integrationNativeResults, integrationNativeMutations } from '../integration-native'
 import { providerCancellationRequests, providerCancellationResults } from '../provider-cancellation'

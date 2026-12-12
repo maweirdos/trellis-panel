@@ -63,8 +63,12 @@ export interface ConversationThreadAgentBinding {
   readonly legacy?: boolean
 }
 
+export type ConversationThreadSummary = OrchestrationV2AppThread & {
+  readonly pendingApprovalCount?: number
+}
+
 export interface ConversationAggregatedThread {
-  readonly thread: OrchestrationV2AppThread
+  readonly thread: ConversationThreadSummary
   readonly cwd: string
   readonly source: 'work' | 'code'
   readonly projectName: string

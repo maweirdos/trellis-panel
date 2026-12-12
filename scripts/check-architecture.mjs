@@ -300,12 +300,11 @@ function checkGraph(name, entries, teamWeb) {
 const baseCount = checkGraph('source', files.filter(file => layers.get(file) !== web), false)
 const webCount = checkGraph('team-web', files.filter(file => layers.get(file) === web), true)
 
-// Pure-Node daemon host gate: src/main/daemon/host.ts must not transitively import electron.
-{
-  const daemonHostEntry = 'src/main/daemon/host.ts'
-  if (references.has(daemonHostEntry)) {
-    const parent = new Map([[daemonHostEntry, null]])
-    const queue = [daemonHostEntry]
+// Both the daemon and the development GUI launcher execute without the Electron API.
+for (const entry of ['src/main/daemon/host.ts', 'src/main/daemon/gui-scope.ts']) {
+  if (references.has(entry)) {
+    const parent = new Map([[entry, null]])
+    const queue = [entry]
     while (queue.length > 0) {
       const current = queue.shift()
       if (electronDirectImporters.has(current)) {
@@ -316,7 +315,7 @@ const webCount = checkGraph('team-web', files.filter(file => layers.get(file) ==
           cursor = parent.get(cursor)
         }
         const ids = [...electronDirectImporters.get(current)].join(', ')
-        violations.add('Daemon pure-Node boundary violation: ' + chain.join(' -> ') + ' imports ' + ids)
+        violations.add('Pure-Node boundary violation: ' + chain.join(' -> ') + ' imports ' + ids)
       }
       for (const ref of references.get(current) ?? []) {
         const kind = loadKind(ref.kind, ref.query)
@@ -377,6 +376,38 @@ const STATIC_CLOSURE_RULES = [
   { entry: 'src/main/index.ts', ...GUI_STARTUP_FORBIDDEN },
   { entry: 'src/main/desktop-runtime-deps.ts', files: [], packages: ['marked', 'fflate', '@tiptap/*', 'parse5', 'css-tree', 'electron-updater'] },
   { entry: 'src/renderer/src/main.tsx', files: ['src/shared/daemon/protocol.ts', 'src/shared/daemon-runtime.ts'], packages: ['effect', '@tiptap/*', 'marked', 'zod'] },
+  {
+    entry: 'src/renderer/src/conversation-workbench/ConversationWorkbench.tsx',
+    files: [
+      'src/renderer/src/conversation-workbench/ConversationTimeline.tsx',
+      'src/renderer/src/conversation-workbench/TimelineMessageRows.tsx',
+      'src/renderer/src/my/git/GitWorkbench.tsx',
+      'src/renderer/src/crux/account/AccountFlow.tsx'
+    ],
+    packages: ['@legendapp/list', 'effect', 'marked']
+  },
+  { entry: 'src/renderer/src/my/git/GitWorkbench.tsx', files: ['src/renderer/src/my/git/WorkspaceView.tsx'], packages: [] },
+  {
+    entry: 'src/renderer/src/crux/TaskWorkspace.tsx',
+    files: [
+      'src/renderer/src/crux/pages/TaskDetailDrawer.tsx',
+      'src/renderer/src/crux/TaskWorkflow.tsx',
+      'src/renderer/src/crux/companion/WorkspaceCompanionShell.tsx',
+      'src/renderer/src/external-work/ExternalWorkWorkspace.tsx'
+    ],
+    packages: []
+  },
+  {
+    entry: 'src/renderer/src/pages/MachineRuntimeConsole.tsx',
+    files: [
+      'src/renderer/src/crux/execution/TaskExecutionStage.tsx',
+      'src/renderer/src/conversation-workbench/ConversationWorkbench.tsx'
+    ],
+    packages: ['effect', '@tiptap/*']
+  },
+  { entry: 'src/shared/daemon/protocol.ts', files: ['src/shared/daemon-runtime.ts'], packages: ['effect'] },
+  { entry: 'src/main/services/daemon-client/runtime.ts', files: ['src/shared/daemon-runtime.ts'], packages: ['effect'] },
+  { entry: 'src/main/ipc/conversation.ts', files: [], packages: ['effect'] },
   { entry: 'src/main/daemon/host.ts', ...DAEMON_KERNEL_FORBIDDEN }
 ]
 const closureStats = []

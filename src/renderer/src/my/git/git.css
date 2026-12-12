@@ -381,6 +381,8 @@
 }
 
 .my-root .my-git-row-item {
+  position: absolute;
+  inset-inline: 0;
   height: var(--my-git-history-row-height);
   min-width: 0;
 }

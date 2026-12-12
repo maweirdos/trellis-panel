@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'rea
 import { Activity, ArrowLeft, ChevronRight, FolderOpen, Loader2, Pause, Play, RefreshCw, Square, Terminal, X } from 'lucide-react'
 import type { ApplicationInstanceSummary, ApplicationLogsResult, ApplicationTaskServiceUse } from '@shared/app-runtime'
 import { useAgentChatBridge } from '../crux/agent-chat-bridge'
-import { useTaskExecutions } from '../crux/execution'
+import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
 import { useCrux } from '../crux/store'
 import { api, hasIpc } from '../api'
 import { Button, DisclosureGrid, Modal, Tooltip } from '../my/ui'

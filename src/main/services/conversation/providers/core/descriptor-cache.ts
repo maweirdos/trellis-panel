@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { BoundedMap } from '../../../../../shared/collections/bounded-map'
 import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
 import { readBounded, writeAtomic } from '../../../../daemon/files'
 import { pathKey } from '../../../task-conversations/lib/paths'
@@ -10,21 +11,6 @@ import { driverActionEvidence, hostUnsupported } from './catalog'
 const CACHE_VERSION = 1
 const MAX_CACHE_BYTES = 512 * 1024
 const CACHE_TTL_MS = 24 * 60 * 60_000
-const MAX_RECENT_SLOTS = 4
-
-const recentSlotSchema = z.object({
-  cwd: z.string().min(1).max(4096),
-  projectId: z.string().min(1).max(256),
-  instanceId: z.string().min(1).max(128),
-  updatedAt: z.number().int().positive(),
-})
-
-const recentSlotsFileSchema = z.object({
-  version: z.literal(CACHE_VERSION),
-  slots: z.array(recentSlotSchema).max(MAX_RECENT_SLOTS),
-})
-
-export type RecentDriverSlot = z.infer<typeof recentSlotSchema>
 
 const evidenceSchema = z.object({
   state: z.enum(['verified', 'unsupported', 'unknown']),
@@ -88,10 +74,7 @@ export interface DriverDescriptorCacheLookup {
   readonly configurationFingerprint: string
 }
 
-/**
- * 预置模型清单回退（BUNDLED_MODEL_MANIFEST）：当本机 CLI 已确认安装但当前目录首次尚未生成磁盘缓存时，
- * 为普通个人会话立即返回内置静态兜底模型与推理强度，同时后台启动真实进程刷新为精确原生目录。
- */
+/** 已检测到 CLI、尚无真实目录时，仅为普通个人会话提供静态预览。 */
 export function bundledFallbackDescriptor(
   driverKind: string,
   configurationKey: string,
@@ -125,7 +108,7 @@ export function bundledFallbackDescriptor(
         choices,
       })),
       actions: driverActionEvidence({
-        chat: { state: 'verified', source: 'native-catalog', detail: '已加载内置默认模型目录，后台正在同步原生目录。' },
+        chat: { state: 'verified', source: 'native-catalog', detail: '已加载内置默认模型目录，可刷新以读取当前账号的模型。' },
         steer: { state: 'verified', source: 'host-policy', detail: 'turn/steer 绑定当前原生回合，回执确认目标回合。' },
         planning: hostUnsupported('团队规划的批准工具和项目资料边界尚未接入该入口。'),
         execution: hostUnsupported('当前 Codex 线程固定为只读模式。'),
@@ -146,24 +129,30 @@ export function bundledFallbackDescriptor(
       ],
       options: [],
       actions: driverActionEvidence({
-        chat: { state: 'verified', source: 'native-catalog', detail: '已加载内置默认模型目录，后台正在同步原生目录。' },
+        chat: { state: 'verified', source: 'native-catalog', detail: '已加载内置默认模型目录，可刷新以读取当前账号的模型。' },
       }),
     }
   }
   return undefined
 }
 
-/**
- * 驱动状态缓存（providerStatusCache）：在受保护的 daemon 目录下按驱动配置指纹持久化
- * 最近一次真实握手得到的模型/选项/技能目录；冷启动进入项目时先毫秒级水合展示，
- * 同时后台静默启动真实驱动进程刷新缓存。任何配置/凭据变更都会使指纹失效。
- */
+/** Disk hydration and live reads share the same bounded, fingerprinted cache. */
 export class DriverDescriptorCache {
   private readonly cacheDir: string
-  private readonly memory = new Map<string, { configurationFingerprint: string; cachedAt: number; descriptor: ConversationDriverDescriptor }>()
+  private readonly memory = new BoundedMap<string, {
+    configurationFingerprint: string; cachedAt: number; descriptor: ConversationDriverDescriptor
+  }>({
+    maxEntries: 64,
+    maxBytes: 4 * 1024 * 1024,
+    sizeOf: entry => Buffer.byteLength(JSON.stringify(entry))
+  })
 
   constructor(protectedDirectory: string) {
     this.cacheDir = join(protectedDirectory, 'driver-catalog-cache')
+  }
+
+  trim(tier: 'background' | 'pressure'): void {
+    this.memory.trimTo(tier === 'pressure' ? 0 : 0.5)
   }
 
   private slotKey(input: Omit<DriverDescriptorCacheLookup, 'configurationFingerprint'>): string {
@@ -220,7 +209,7 @@ export class DriverDescriptorCache {
       if (!best || cachedAt > best.cachedAt) best = { cachedAt, descriptor }
     }
     const prefix = JSON.stringify([input.instanceId, input.driverKind])
-    for (const [key, entry] of this.memory.entries()) {
+    for (const [key, entry] of this.memory) {
       if (entry.configurationFingerprint !== input.configurationFingerprint) continue
       if (!key.startsWith(prefix.slice(0, -1))) continue
       try {
@@ -263,11 +252,6 @@ export class DriverDescriptorCache {
     const key = this.slotKey(input)
     const cachedAt = Date.now()
     this.memory.set(key, { configurationFingerprint: input.configurationFingerprint, cachedAt, descriptor: structuredClone(descriptor) })
-    while (this.memory.size > 64) {
-      const oldest = this.memory.keys().next().value
-      if (oldest === undefined) break
-      this.memory.delete(oldest)
-    }
     try {
       mkdirSync(this.cacheDir, { recursive: true })
       const stat = lstatSync(this.cacheDir)
@@ -287,41 +271,5 @@ export class DriverDescriptorCache {
       if (Buffer.byteLength(serialized, 'utf8') > MAX_CACHE_BYTES) return
       writeAtomic(this.filePath(key), serialized)
     } catch { /* 缓存落盘失败绝不影响主流程 */ }
-  }
-
-  private recentSlotsPath(): string {
-    return join(this.cacheDir, 'recent-slots.json')
-  }
-
-  /** 记录最近在普通个人工作区中使用过的 (cwd, projectId, instanceId)，用于下次 daemon 启动时自动后台预热。 */
-  recordRecentSlot(slot: Omit<RecentDriverSlot, 'updatedAt'>): void {
-    try {
-      mkdirSync(this.cacheDir, { recursive: true })
-      const dirStat = lstatSync(this.cacheDir)
-      if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return
-      const existing = this.listRecentSlots()
-      const keyOf = (item: Pick<RecentDriverSlot, 'cwd' | 'instanceId'>): string =>
-        `${pathKey(item.cwd)}\0${item.instanceId}`
-      const targetKey = keyOf(slot)
-      const next: RecentDriverSlot[] = [
-        { cwd: slot.cwd, projectId: slot.projectId, instanceId: slot.instanceId, updatedAt: Date.now() },
-        ...existing.filter(item => keyOf(item) !== targetKey),
-      ].slice(0, MAX_RECENT_SLOTS)
-      writeAtomic(this.recentSlotsPath(), JSON.stringify({ version: CACHE_VERSION, slots: next }))
-    } catch { /* 预热提示记录失败不影响主流程 */ }
-  }
-
-  listRecentSlots(): readonly RecentDriverSlot[] {
-    try {
-      const file = this.recentSlotsPath()
-      if (!existsSync(file)) return []
-      const stat = lstatSync(file)
-      if (!stat.isFile() || stat.isSymbolicLink()) return []
-      const parsed = recentSlotsFileSchema.safeParse(JSON.parse(readBounded(file, 32 * 1024)))
-      if (!parsed.success) return []
-      return parsed.data.slots
-    } catch {
-      return []
-    }
   }
 }

@@ -496,12 +496,8 @@ export class ConversationRuntime {
     return this.sessions.listModels(cwd, projectId, instanceId, assertCurrent, ordinaryTask)
   }
 
-  describeDriver(cwd: string, projectId: string, instanceId: string, assertCurrent: () => void, ordinaryTask = false, ownerScope?: string): Promise<ConversationDriverDescriptor> {
-    return this.sessions.describeDriver(cwd, projectId, instanceId, assertCurrent, ordinaryTask, ownerScope)
-  }
-
-  prewarmRecentDrivers(defaults: ReadonlyArray<{ cwd: string; projectId: string; instanceId: string }> = []): void {
-    this.sessions.prewarmRecentDrivers(defaults)
+  describeDriver(...args: Parameters<ProviderSessionManager['describeDriver']>): Promise<ConversationDriverDescriptor> {
+    return this.sessions.describeDriver(...args)
   }
 
   private async attachmentDraftAuthority(target: ConversationAttachmentDraftTarget, authority: CommandAuthority) {

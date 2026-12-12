@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import { Globe } from 'lucide-react'
 import { hasIpc } from '../api'
 import { Modal } from '../my/ui'
-import { AccountFlow } from './account/AccountFlow'
 import { useCrux } from './store'
 import './collaboration.css'
+
+const AccountFlow = lazy(() => import('./account/AccountFlow').then(module => ({ default: module.AccountFlow })))
 
 export interface ConnectionPanelProps {
   trigger?: 'compact' | 'connect'
@@ -47,19 +48,24 @@ export function ConnectionPanel({ trigger = 'compact', open: controlledOpen, onO
       <span className="min-w-0 flex-1 truncate">{trigger === 'connect' && workspaceContext.state !== 'local' ? '切换组织' : label}</span>
       {workspaceContext.pendingCount > 0 && <span>{workspaceContext.pendingCount} 待核对</span>}
     </button>}
-    <Modal open={open} onClose={() => requestCloseRef.current?.()} fullScreen ariaLabel="账号与组织">
-      <AccountFlow
-        open={open}
-        initialStep={initialStep ?? 'organizations'}
-        returnToOnboarding={returnToOnboarding}
-        currentConnectionId={workspaceContext.connectionId}
-        currentIsLocal={workspaceContext.state === 'local'}
-        hostBusy={busy}
-        requestCloseRef={requestCloseRef}
-        onClose={() => setOpen(false)}
-        onSelectWorkspace={selectWorkspace}
-        onWorkspaceUpdated={bootstrap}
-      />
+    <Modal open={open} onClose={() => {
+      if (requestCloseRef.current) requestCloseRef.current()
+      else setOpen(false)
+    }} fullScreen ariaLabel="账号与组织">
+      <Suspense fallback={<div role="status" className="my-item-description">正在加载账号与组织…</div>}>
+        <AccountFlow
+          open={open}
+          initialStep={initialStep ?? 'organizations'}
+          returnToOnboarding={returnToOnboarding}
+          currentConnectionId={workspaceContext.connectionId}
+          currentIsLocal={workspaceContext.state === 'local'}
+          hostBusy={busy}
+          requestCloseRef={requestCloseRef}
+          onClose={() => setOpen(false)}
+          onSelectWorkspace={selectWorkspace}
+          onWorkspaceUpdated={bootstrap}
+        />
+      </Suspense>
     </Modal>
   </>
 }

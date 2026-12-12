@@ -57,12 +57,9 @@ import {
   type TaskExecutionExecutor,
   type TaskExecutionSession
 } from '@shared/task-execution-session'
-import {
-  openExecutionSessionConversation,
-  openFocusedConversationInHome,
-  taskExecutionApi,
-  useTaskExecutions,
-} from '../execution'
+import { openExecutionSessionConversation, openFocusedConversationInHome } from '../execution/navigation'
+import { taskExecutionApi } from '../execution/api'
+import { useTaskExecutions } from '../execution/useTaskExecutions'
 import {
   resolveAgentBoundRepo,
   resolveAgentRuntimeMode,

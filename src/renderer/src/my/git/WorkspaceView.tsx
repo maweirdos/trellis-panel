@@ -14,6 +14,7 @@ import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../ui
 import { BranchActionsDropdown, type GitQuickActionHandlers } from './BranchActionsDropdown'
 import type { BranchTreeSection } from './BranchTree'
 import { UnifiedDiff } from './UnifiedDiff'
+import { codeLabel, splitPathDisplay, statusTone } from './file-status'
 import {
   fetchWorkspaceDiffDedup,
   fetchWorkspaceStatusDedup,
@@ -22,25 +23,6 @@ import {
   invalidateRepoCache,
   setCachedWorkspaceStatus
 } from './git-cache'
-
-const STATUS_LABELS: Record<string, string> = {
-  M: '修改', A: '新增', D: '删除', R: '重命名', C: '复制', T: '类型变更', U: '冲突', '?': '新增', ' ': '无变更'
-}
-export const codeLabel = (code: string): string => STATUS_LABELS[code.charAt(0)] ?? code
-
-export function statusTone(code: string): 'add' | 'delete' | 'modify' | 'conflict' {
-  const ch = code.charAt(0)
-  if (ch === 'A' || ch === '?') return 'add'
-  if (ch === 'D') return 'delete'
-  if (ch === 'U') return 'conflict'
-  return 'modify'
-}
-
-export function splitPathDisplay(filePath: string): { name: string; dir: string } {
-  const idx = filePath.lastIndexOf('/')
-  if (idx < 0) return { name: filePath, dir: '' }
-  return { name: filePath.slice(idx + 1), dir: filePath.slice(0, idx) }
-}
 
 type SelectedWorkspaceFile = {
   path: string
@@ -66,12 +48,6 @@ function pushDefaults(snapshot: GitWorkspaceSnapshot | null): { remote: string; 
   }
 }
 
-export interface WorkspaceSummarySnapshot {
-  branch: string | null
-  changeCount: number
-  stagedCount: number
-}
-
 export interface WorkspaceViewProps {
   root?: string | null
   mode?: 'page' | 'modal'
@@ -82,7 +58,7 @@ export interface WorkspaceViewProps {
   quickActions?: GitQuickActionHandlers
   onClose?: () => void
   onOpenHistory?: () => void
-  onSummaryChange?: (summary: WorkspaceSummarySnapshot) => void
+  onSnapshot?: (snapshot: GitWorkspaceSnapshot) => void
   onAfterRefresh?: () => void
   onCommitted?: () => void
 }
@@ -112,7 +88,7 @@ export function WorkspaceView({
   quickActions,
   onClose,
   onOpenHistory,
-  onSummaryChange,
+  onSnapshot,
   onAfterRefresh,
   onCommitted
 }: WorkspaceViewProps): JSX.Element {
@@ -147,22 +123,6 @@ export function WorkspaceView({
 
   const statusReqRef = useRef(0)
   const diffReqRef = useRef(0)
-  const summaryCbRef = useRef(onSummaryChange)
-  summaryCbRef.current = onSummaryChange
-
-  const emitSummary = useCallback((snap: GitWorkspaceSnapshot | null): void => {
-    if (!snap) return
-    const uniqueFiles = new Set<string>([
-      ...snap.staged.map((c) => c.path),
-      ...snap.unstaged.map((c) => c.path),
-      ...snap.untracked
-    ])
-    summaryCbRef.current?.({
-      branch: snap.branch,
-      changeCount: uniqueFiles.size,
-      stagedCount: snap.staged.length
-    })
-  }, [])
 
   const pickDefaultSelection = useCallback(
     (snap: GitWorkspaceSnapshot, current: SelectedWorkspaceFile | null): SelectedWorkspaceFile | null =>
@@ -191,7 +151,7 @@ export function WorkspaceView({
         setError('仓库响应与当前目录不匹配，请刷新重试。')
       } else {
         setSnapshot((prev) => (prev && prev.revision === res.snapshot.revision ? prev : res.snapshot))
-        emitSummary(res.snapshot)
+        onSnapshot?.(res.snapshot)
         setSelected((prev) => pickDefaultSelection(res.snapshot, prev))
       }
     } catch (cause) {
@@ -201,7 +161,7 @@ export function WorkspaceView({
     } finally {
       if (statusReqRef.current === ticket) setLoading(false)
     }
-  }, [root, emitSummary, pickDefaultSelection])
+  }, [root, onSnapshot, pickDefaultSelection])
 
   useEffect(() => {
     const cached = root ? getCachedWorkspaceStatus(root) : null
@@ -212,7 +172,7 @@ export function WorkspaceView({
         : null
     setSnapshot(cached)
     setSelected(nextSelected)
-    if (cached) emitSummary(cached)
+    if (cached) onSnapshot?.(cached)
     setDiff(cachedDiff)
     setDiffLoading(false)
     setDiffError(null)
@@ -224,7 +184,7 @@ export function WorkspaceView({
       ++statusReqRef.current
       ++diffReqRef.current
     }
-  }, [root, loadStatus, emitSummary, pickDefaultSelection])
+  }, [root, loadStatus, onSnapshot, pickDefaultSelection])
 
   // Refresh workspace status when quick actions (fetch/pull/branch/push) complete in parent workbench.
   useEffect(() => {
@@ -233,8 +193,8 @@ export function WorkspaceView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal])
 
-  // Load diff whenever selected file or snapshot revision changes (0ms when already prefetched or cached).
   useEffect(() => {
+    const ticket = ++diffReqRef.current
     if (!root || !selected || !hasIpc) {
       setDiff(null)
       setDiffError(null)
@@ -249,7 +209,7 @@ export function WorkspaceView({
       setDiffLoading(false)
       return
     }
-    const ticket = ++diffReqRef.current
+    setDiff(null)
     setDiffLoading(true)
     setDiffError(null)
     const requestPromise = revision
@@ -297,7 +257,7 @@ export function WorkspaceView({
           invalidateRepoCache(root)
           setCachedWorkspaceStatus(root, res.snapshot)
           setSnapshot(res.snapshot)
-          emitSummary(res.snapshot)
+          onSnapshot?.(res.snapshot)
           setSelected((prev) => pickDefaultSelection(res.snapshot, prev))
           setNotice(res.message)
           onSuccess?.(res)
@@ -314,7 +274,7 @@ export function WorkspaceView({
         setBusy(null)
       }
     },
-    [root, snapshot, busy, emitSummary, pickDefaultSelection, loadStatus]
+    [root, snapshot, busy, onSnapshot, pickDefaultSelection, loadStatus]
   )
 
   const handleStage = (paths: string[]): void => {

@@ -80,11 +80,13 @@ GUI startup uses an internal `gui-launcher` role and a protected
 `--trellis-gui-contained=<nonce>` handoff. The native guardian creates the real
 GUI suspended inside `Global\CruxGui-<nonce>`, publishes its proof before resume,
 and watches the exact developer launcher handle. IDE termination therefore
-cleans the original GUI scope even before a successor starts. The headless
-launcher has separate sessionData and never acquires the GUI instance lock;
-only the contained root loads desktop composition after native membership checks.
-GUI creation preserves ordinary first-window visibility. Debugger arguments
-belong to the real GUI, not the launcher.
+cleans the original GUI scope even before a successor starts. On Windows the
+default development launcher runs with `ELECTRON_RUN_AS_NODE=1`. Bootstrap
+clears the variable before spawning children. Custom Electron entries and
+`--user-data-dir` use the Electron launcher with separate `sessionData`.
+Only the verified GUI root acquires the instance lock and loads desktop
+composition. Forward debugger arguments to that root and wait for guardian
+cleanup before the development launcher exits.
 
 The GUI Job permits the fixed daemon launcher to break away; that daemon is
 immediately created under its separate non-breakaway Job. GUI exit does not

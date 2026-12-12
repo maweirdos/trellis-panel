@@ -4,6 +4,7 @@ import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, Orch
 import { conversationAttachmentReferenceFields } from './attachments'
 import type { ChatAttachment } from './chatAttachment'
 import type { ProviderRequestKind, RuntimeMode, ProviderInteractionMode } from './providerPolicy'
+import { INTERACTION_MODES, RUNTIME_MODES } from './runtime-modes'
 import { modelSelectionIdSchema } from '../model-selection'
 import { workTaskSourceTextSchema } from './work-task-action'
 import {
@@ -19,8 +20,8 @@ const decision = z.enum(['accept', 'acceptForSession', 'acceptAlways', 'decline'
 const answers = z.record(z.string().min(1).max(200), z.union([z.string().max(32_000), z.array(z.string().max(32_000)).max(64)]))
 const model = modelSelectionIdSchema.refine(value => value === value.trim() && !/\p{Cc}/u.test(value), 'Invalid model ID.')
 const instanceId = z.string().min(1).max(64).regex(/^[\w.-]+$/)
-export const conversationRuntimeModeSchema = z.enum(['approval-required', 'auto-accept-edits', 'auto', 'full-access'])
-export const conversationInteractionModeSchema = z.enum(['default', 'plan'])
+export const conversationRuntimeModeSchema = z.enum(RUNTIME_MODES)
+export const conversationInteractionModeSchema = z.enum(INTERACTION_MODES)
 
 export const conversationModelOptionsSchema = z.array(z.strictObject({
   id: z.string().min(1).max(200).refine(value => value === value.trim()),

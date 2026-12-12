@@ -5,7 +5,8 @@ import type { ResourceTier } from '../../../../shared/resource-tier'
 import { DaemonError } from '../../../daemon/errors'
 import { pathKey } from '../../task-conversations/lib/paths'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
-import { resolveCodexCommand } from '../providers/codex/config'
+import { driverActionEvidence } from '../providers/core/catalog'
+import { hasCodexInstallation } from '../providers/codex/config'
 import { resolveClaudeSdkExecutablePath } from '../providers/claude/config'
 import type { CodexWorktreeWriter } from '../providers/codex/process-owner'
 import type {
@@ -119,6 +120,7 @@ export class ProviderSessionManager {
   /** 由 Daemon ResourceGovernor 按档位驱动空闲驱动进程回收。 */
   quiesce(tier: ResourceTier): void {
     if (tier === 'active' || this.ports.isClosing()) return
+    if (tier === 'background' || tier === 'pressure') this.descriptorCache.trim(tier)
     if (this.processes.size === 0) {
       this.stopIdleSweeper()
       return
@@ -421,11 +423,11 @@ export class ProviderSessionManager {
     projectId: string,
     instanceId: string,
     assertCurrent: () => void,
-    ordinaryTask = false,
-    ownerScope?: string,
+    { ordinaryTask, ownerScope, refresh }: { ordinaryTask: boolean; ownerScope?: 'planning-catalog'; refresh?: boolean },
   ): Promise<ConversationDriverDescriptor> {
     assertCurrent()
     const registration = this.requireDriver(instanceId, ordinaryTask)
+    if (registration.localCatalog) return registration.localCatalog()
     const fingerprint = this.configurationFingerprint(registration)
     const bindingFingerprint = this.bindingFingerprint(registration)
     const cacheLookup = {
@@ -441,19 +443,19 @@ export class ProviderSessionManager {
       && liveReady.driver.isAvailable()
       && !this.uncertainDrivers.has(liveReady.driver)
 
-    if (!hasLiveReady) {
+    if (!refresh && !hasLiveReady) {
       const cached = this.descriptorCache.load(cacheLookup) ?? this.descriptorCache.loadByFingerprint(cacheLookup)
-      if (cached) {
-        if (!ordinaryTask && ownerScope === undefined) {
-          this.descriptorCache.recordRecentSlot({ cwd, projectId, instanceId })
+      if (cached) return cached
+      // The trusted planning catalog has its own isolated launch authority.
+      // Browsing a conversation or Runtime page must never open a provider.
+      if (!ownerScope) {
+        if (!ordinaryTask && this.isDriverCliInstalled(registration.driverKind)) {
+          const fallback = bundledFallbackDescriptor(registration.driverKind, registration.configurationKey?.() ?? fingerprint)
+          if (fallback) return fallback
         }
-        return cached
-      }
-      if (!ordinaryTask && ownerScope === undefined && await this.isDriverCliInstalled(registration.driverKind)) {
-        const fallback = bundledFallbackDescriptor(registration.driverKind, registration.configurationKey?.() ?? fingerprint)
-        if (fallback) {
-          this.descriptorCache.recordRecentSlot({ cwd, projectId, instanceId })
-          return fallback
+        return {
+          source: 'native-catalog', provisional: true, configurationKey: fingerprint,
+          observedAt: new Date().toISOString(), models: [], options: [], actions: driverActionEvidence({})
         }
       }
     }
@@ -470,21 +472,15 @@ export class ProviderSessionManager {
       if (latestRegistration && this.configurationFingerprint(latestRegistration) === fingerprint) {
         this.descriptorCache.save(cacheLookup, result)
       }
-      if (!ordinaryTask && ownerScope === undefined) {
-        this.descriptorCache.recordRecentSlot({ cwd, projectId, instanceId })
-      }
       return result
     } finally {
       unpin()
     }
   }
 
-  private async isDriverCliInstalled(driverKind: string): Promise<boolean> {
+  private isDriverCliInstalled(driverKind: string): boolean {
     try {
-      if (driverKind === 'codex') {
-        await resolveCodexCommand(process.env)
-        return true
-      }
+      if (driverKind === 'codex') return hasCodexInstallation(process.env)
       if (driverKind === 'claudeCode') {
         resolveClaudeSdkExecutablePath(process.env)
         return true
@@ -493,11 +489,6 @@ export class ProviderSessionManager {
     } catch {
       return false
     }
-  }
-
-  prewarmRecentDrivers(_defaults: ReadonlyArray<{ cwd: string; projectId: string; instanceId: string }> = []): void {
-    // 禁止空载静默拉起 codex.exe / claude.exe 子进程，避免常驻内存与句柄膨胀；
-    // 保留方法签名兼容现有调用方，驱动仅在用户真实发起会话/探测时按需启动。
   }
 
   foregroundOpeningCount(): number {

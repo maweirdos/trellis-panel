@@ -46,7 +46,9 @@ completes the original GUI/backend lifecycle handoff and then acquires the
 released lock. Never remove the lock or use an image-name process kill.
 Release verification GUI/server/ports before handing control to the user.
 
-The bootstrap loads `./gui.js`, `./gui-scope.js`, `./daemon-host.js`, `./daemon-control.js` and `./daemon-maintenance.js` as sibling **output** bundles emitted by `bundleMainRole` in `closeBundle`. Use `createRequire(__filename)` and invoke its native loader only inside the selected role branch; this avoids relying on a bundler's lowering of direct conditional `require` calls. Keep these exact IDs external in the bootstrap main build. Direct source resolution would otherwise fail with `UNRESOLVED_IMPORT` before the role-output hooks run. Preserve relative CJS runtime paths and separate role bundles; do not add placeholder files under `src/main`, accept arbitrary loader paths from argv, or externalize all relative source imports.
+Bootstrap loads fixed sibling outputs through `createRequire(__filename)` inside the selected role branch. The main build emits `gui.js` and `gui-scope.js`. `bundleMainCompanions` emits `daemon-control.js`, `daemon-maintenance.js` and the daemon graph. Keep the output names fixed in bootstrap and resolve internal source imports at build time.
+
+Build `daemon-host.js`, `daemon-cap-*.js` and both deferred engine entries in one CommonJS graph. Share service instances and schemas through `daemon-shared-*.js`. Unpack all graph files. Stamp the host with the sorted names and SHA-256 digests of every other emitted chunk. Count each reachable static chunk once toward the 550 KiB production kernel limit. Check every chunk for Electron imports, including dynamic targets.
 
 Windows native helpers run the fixed Windows PowerShell executable and reset their process-local `PSModulePath` to `$PSHOME/Modules` before module auto-loading. A GUI launched through PowerShell 7 can otherwise inherit incompatible Core module paths; the observed result was `CommandNotFoundException` in directory protection before lease creation. Never fix command resolution by relaxing ACLs. For an already-owned directory, modify only its DACL and verify the resulting owner/current-user-only full-control rule; ownership mismatch fails closed.
 
@@ -97,6 +99,10 @@ and manual-only startup remain explicit user choices.
 - `withWorkspaceChange(grant, change)` closes native admission before checking original runtime ownership, then performs the synchronous grant replacement/revocation under that lock. Pending effects and managed workflows block destructive ownership changes. Rollback also checks physical session cwd; foreign-project sessions using the target directory count as owners.
 
 ## Request / Response / Storage Contracts
+
+`daemon/method-manifest.ts` owns runtime method names and mutation classification. `daemon/wire.ts` owns control payloads, results and bulk envelopes. `runtimeBodies` must cover exactly `RUNTIME_BODY_METHOD_NAMES`. Validate the decoded body in the owning domain. Handshake and transport code must load independently of the business schema graph.
+
+`readBoundedBytes(file, limit)` accepts a nonnegative safe integer. Verify the opened file identity and use its observed length plus one overflow byte for the initial allocation. Grow only after observed appends. Reject oversized data with `E_IO` and redirection with `E_DENIED`.
 
 The control frame is capped at 256 KiB. Runtime and provider bodies share the same owner-scoped `RuntimeBlobs` transport, including existing ACP image payloads. Validate the business schema after unpacking and before packing results. Seal
 owned bulk files through a writable descriptor before acknowledging durability;
@@ -157,6 +163,8 @@ Base: a new installation defaults to client-triggered daemon startup without ret
 Bad: adopting a running GUI's settings based only on its PID, starting a second ACP controller in the renderer host, or interpreting a catalog capability as verified provider permission.
 
 ## Required Acceptance Assertions
+
+Run `npm run check:acpx`, `npm run check:ui`, `npm run typecheck` and `npm run build`. Use OS TEMP profiles and repositories for memory comparisons. Include the launcher, GUI, renderer, graphics, utilities, native helpers and daemon in the same private working set sample. Compare identical routes, data and settling times. Verify that every capability entry exports `install` and that changing a shared chunk changes the stamped build identity.
 
 When separately authorized: verify Windows pipe ACL/authentication and epoch replacement; crash each migration publication boundary; reconnect across GUI exit without duplicate sessions; retain 20 MiB ACP image inputs through bulk frames; preserve permission deadlines; stop exact original owners before acknowledging exit; exercise settings CAS and lost replies; import 1,733+ Jira records beyond preview sampling; verify Stream dedup-before-ACK and no duplicate execution; visually inspect focus, dialogs, narrow layout and light/dark UI.
 

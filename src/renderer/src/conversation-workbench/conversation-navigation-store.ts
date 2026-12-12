@@ -59,7 +59,7 @@ function writeCachedAggregatedThreads(items: readonly ConversationAggregatedThre
   try {
     localStorage.setItem(AGGREGATED_CACHE_KEY, JSON.stringify({
       cachedAt: Date.now(),
-      items: items.slice(0, 120),
+      items: items.slice(0, 120).map(({ thread: { pendingApprovalCount, ...thread }, ...item }) => ({ ...item, thread })),
     }))
   } catch {
     /* ignore storage quota */

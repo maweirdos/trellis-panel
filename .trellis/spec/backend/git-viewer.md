@@ -26,6 +26,10 @@ devtoolsGitCommitDiff(request: GitCommitDiffRequest): Promise<GitCommitDiffResul
 
 ## Reading and resource bounds
 
+History shares repository status with Workspace. Request patch text only for a selected file. Use the returned snapshot for counts even when the renderer declines cache admission. A refresh or repository invalidation supersedes earlier in-flight cache writes.
+
+Renderer history has an estimated 8 MiB budget. Workspace snapshots and commit details each have 4 MiB. These caches expire after five minutes. Each diff cache has 8 MiB with a 1 MiB per-entry limit. Eviction may require a new read and must preserve the visible selection.
+
 The viewer uses bounded process output and a timeout. Count bytes while reading stdout/stderr; do not collect unlimited output and call string `slice` afterwards. Text diff keeps the 128 KiB budget with an explicit `truncated` flag. Metadata overflow is a readable failure.
 
 Use fixed Git subcommand builders, argument arrays and `windowsHide`. Disable optional index writes and external diff/textconv execution. Do not run active repository content filters to produce a workspace diff; report an unsupported read when needed. LFS/filter emulation is outside this viewer. These read-only rules do not change the separate task branch-creation service.
@@ -49,6 +53,12 @@ No implicit fetch occurs. A local remote ref is a locally recorded value. Missin
 ## Presentation and provenance
 
 Use the existing centered developer-tools layout and semantic theme tokens. History renders only the needed graph region; unified diff uses real hunk line numbers and add/remove styling. No donor CSS resets, private palette, full App component, split diff or syntax engine.
+
+Render commit rows and SVG lanes from the same viewport range, with the full
+logical scroll height and at most one extra focused row. Preserve row positions
+and list size for assistive technology. Home, End and arrow keys navigate the
+logical graph, including the load-more row. Hide hover portals and stop pending
+hover reads when the workspace loses interaction ownership.
 
 The graph layout/visible-edge and patch-row algorithms are adapted from oil-git commit `9e6abfabe63503b5122b1762a8902ecefe9473fc`. Keep copyright, source revision and the packaged `resources/licenses/oil-git.txt`. Porting frontend algorithms does not inherit the donor Rust backend's behavior or performance guarantees.
 

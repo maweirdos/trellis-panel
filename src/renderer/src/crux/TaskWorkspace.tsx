@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { clsx } from 'clsx'
 import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Plus, RotateCcw, Tag } from 'lucide-react'
@@ -14,7 +14,8 @@ import { useInteractionGuard } from '../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
 import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
-import { TaskExecutionStatusPill, useTaskExecutions } from './execution'
+import { TaskExecutionStatusPill } from './execution/TaskExecutionStatusPill'
+import { useTaskExecutions } from './execution/useTaskExecutions'
 import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
 import { TaskOutputReviewBoardBadge } from './task-output-review/task-output-review'
@@ -28,15 +29,18 @@ import {
   taskIsDone,
   type TaskInsight
 } from './cockpit/model'
-import { workflowActionLabel } from './TaskWorkflow'
+import { workflowActionLabel } from './workflow-stage/action-labels'
 import { hasLocalWorkBridge } from './local-work'
-import { WorkspaceCompanionShell } from './companion/WorkspaceCompanionShell'
-import { EmbeddedTaskPost, type TaskFocusTarget } from './pages/TaskDetailDrawer'
+import type { TaskFocusTarget } from './pages/TaskDetailDrawer'
 import { taskSourceKey } from './pages/task-detail/use-task-source'
 import { captureScrollPositions, restoreScrollPositions } from './development/context'
 import type { TaskListLocation } from './development/types'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import { ExternalWorkWorkspace, useExternalWorkNav, useExternalWorkSources } from '../external-work'
+import { useExternalWorkNav, useExternalWorkSources } from '../external-work'
+
+const ExternalWorkWorkspace = lazy(() => import('../external-work/ExternalWorkWorkspace').then(m => ({ default: m.ExternalWorkWorkspace })))
+const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then(m => ({ default: m.WorkspaceCompanionShell })))
+const EmbeddedTaskPost = lazy(() => import('./pages/TaskDetailDrawer').then(m => ({ default: m.EmbeddedTaskPost })))
 
 export interface TaskWorkspaceProps {
   scope: 'space' | 'mine' | 'triage'
@@ -45,7 +49,6 @@ export interface TaskWorkspaceProps {
   /** Initial layout; subsequent choices belong to this collaboration source. */
   layout?: WorkItemLayout
 }
-const TASK_LAYOUT_SOURCE_KEYS = new Set(['mine', 'space', 'triage'])
 
 export type PersonalTaskRelation = 'assigned' | 'created' | 'involved' | 'followed'
 export type PersonalStatusScope = 'open' | 'completed' | 'all'
@@ -256,7 +259,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   }, [locationKey])
   useLayoutEffect(() => { persistLocation() }, [layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId, personalStatusScope, attentionFilter])
 
-  const lastOpenTaskRef = useRef<CruxTask | undefined>(undefined)
+  const lastOpenTaskId = useRef<string>()
 
   if (!snapshot) return <EmptyState title={state.loadError ?? '正在加载任务…'} />
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id ?? null : null)
@@ -1148,8 +1151,8 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   }
   const openTaskId = state.openTaskId
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
-  if (openTask) lastOpenTaskRef.current = openTask
-  const renderedTask = openTask ?? lastOpenTaskRef.current
+  if (openTask) lastOpenTaskId.current = openTask.id
+  const renderedTaskId = openTask?.id ?? lastOpenTaskId.current
   if (scope === 'mine' && activeExternalSource) {
     return (
       <ExternalWorkWorkspace
@@ -1163,21 +1166,21 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
       <WorkItemsPage source={source} />
     </div>
-    {TASK_LAYOUT_SOURCE_KEYS.has(scope) && (
+    {renderedTaskId && <Suspense fallback={null}>
       <WorkspaceCompanionShell
         open={Boolean(openTask)}
         ownerKey={openTask ? `${sourceIdentity}:${openTask.id}:${openTask.createdAt}` : null}
-        primaryLabel={renderedTask ? renderedTask.id : '任务'}
+        primaryLabel={renderedTaskId}
         onClose={() => { if (ownsSource()) state.openTask(null) }}
-        renderPrimary={(companion) => renderedTask ? (
+        renderPrimary={(companion) => (
           <EmbeddedTaskPost
-            taskId={renderedTask.id}
+            taskId={renderedTaskId}
             focusTarget={openTaskFocus}
             companion={companion}
             onClose={() => { if (ownsSource()) state.openTask(null) }}
           />
-        ) : null}
+        )}
       />
-    )}
+    </Suspense>}
   </div>
 }

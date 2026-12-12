@@ -182,8 +182,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
     paused: disabled || pending !== null || configuring !== null,
     agents,
     isCurrent: () => mounted.current && isCurrent() && !pendingRef.current,
-    onChange,
-    onVerified: agent => completeProgress(agent, 'test')
+    onChange
   })
   const controlsDisabled = disabled || pending !== null || !active
   const run = async (action: RuntimeAction, targetId?: string, setupIntent?: SetupIntent): Promise<void> => {
@@ -342,9 +341,8 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
   const selectedAgent = visibleAgents.find(agent => (agent.runtimeId ?? agent.id) === selectedEngine) ?? visibleAgents[0]
   const modelRuntimeId = selectedAgent ? selectedAgent.runtimeId ?? selectedAgent.id : null
   const selectedAction = modelRuntimeId && !isUnsupportedLegacyRuntime(selectedAgent) ? pendingRowAction(pending, modelRuntimeId) : undefined
-  const selectedStatus = selectedAction ? pendingActionLabel(selectedAction, pendingSetupIntent)
-    : modelRuntimeId && !pending && inventory.checkingRuntimeId === modelRuntimeId ? '正在检测连接' : runtimeHealthLabel(selectedAgent)
-  const selectedBusy = Boolean(selectedAction || modelRuntimeId && !pending && inventory.checkingRuntimeId === modelRuntimeId)
+  const selectedStatus = selectedAction ? pendingActionLabel(selectedAction, pendingSetupIntent) : runtimeHealthLabel(selectedAgent)
+  const selectedBusy = Boolean(selectedAction)
   const overview = heading && !runtimeId
   const columns = overview && panelWidth >= 680 ? 2 : 1
   const overviewCapacity = (panelWidth >= 960 ? 4 : panelWidth && panelWidth < 600 ? 2 : 3) * 2
@@ -425,10 +423,9 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
     const bendX = (x + endX) / 2
     const path = `M ${x} ${y} L ${bendX} ${y} L ${endX} ${endY}`
     const unsupported = isUnsupportedLegacyRuntime(agent)
-    const automaticallyChecking = inventory.checkingRuntimeId === id && !pending
-    const busy = !unsupported && (pending === 'refresh' || automaticallyChecking || Boolean(pending?.endsWith(`:${id}`)))
+    const busy = !unsupported && (pending === 'refresh' || Boolean(pending?.endsWith(`:${id}`)))
     const rowAction = unsupported ? undefined : pendingRowAction(pending, id)
-    const status = rowAction ? pendingActionLabel(rowAction, pendingSetupIntent) : automaticallyChecking ? '正在检测连接' : runtimeHealthLabel(agent)
+    const status = rowAction ? pendingActionLabel(rowAction, pendingSetupIntent) : runtimeHealthLabel(agent)
     const error = (rowFeedback.get(id) ?? []).some(entry => entry.source === feedbackIdentity(agent, settings?.acp, entry.action))
     const state = unsupported ? 'disabled' : busy ? 'busy' : error ? 'error' : !agent.enabled ? 'disabled'
       : agent.health === 'adapter_missing' || agent.health === 'executable_missing' ? 'missing'
@@ -464,9 +461,8 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
         const primaryAction = unsupported ? undefined : (needsInstall || updatePending) && canSetup ? 'setup' : canTest && agent.health && !['ready', 'not_checked'].includes(agent.health) ? 'test' : !agent.available && (zcode || native) ? 'path' : undefined
         const primaryLabel = primaryAction === 'setup' ? needsInstall ? '安装' : '升级' : primaryAction === 'path' ? zcode ? '选择目录' : '配置路径' : '重试'
         const attention = unsupported || !agent.enabled || !agent.available || Boolean(agent.setupRequired) || Boolean(agent.health && !['ready', 'not_checked'].includes(agent.health))
-        const automaticallyChecking = !unsupported && !pending && inventory.checkingRuntimeId === id
-        const rowAction = unsupported ? undefined : pendingRowAction(pending, id) ?? (automaticallyChecking ? 'test' : undefined)
-        const pendingText = automaticallyChecking ? '正在检测连接' : rowAction ? pendingActionLabel(rowAction, pendingSetupIntent) : undefined
+        const rowAction = unsupported ? undefined : pendingRowAction(pending, id)
+        const pendingText = rowAction ? pendingActionLabel(rowAction, pendingSetupIntent) : undefined
         const diagnostics = agent.diagnostics ?? []
         const currentErrors = (rowFeedback.get(id) ?? []).filter(entry => entry.source === feedbackIdentity(agent, settings?.acp, entry.action))
         const result = rowResults.get(id)
@@ -476,10 +472,10 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
         const progressComplete = !rowAction && Boolean(progress && progress.expiresAt > Date.now()
           && progress.source === feedbackIdentity(agent, settings?.acp, progress.action) && progress.statusSource === requestSource(agent))
         const actionButton = (action: RuntimeAction, label: string, variant: 'primary' | 'outline' | 'ghost' = 'outline', setupIntent?: SetupIntent): JSX.Element => {
-          const busy = pending === (action === 'refresh' || action === 'node' ? action : `${action}:${id}`) || automaticallyChecking && action === 'test'
+          const busy = pending === (action === 'refresh' || action === 'node' ? action : `${action}:${id}`)
           const Icon = action === 'setup' ? Download : action === 'test' ? PlugZap : action === 'refresh' ? RefreshCw : action === 'migration' ? ExternalLink : FolderOpen
           const busyLabel = busy && action === 'setup' ? (setupIntent === 'upgrade' ? '升级中…' : setupIntent === 'reinstall' ? '重装中…' : '安装中…') : label
-          return <Button size="sm" variant={variant} aria-busy={busy || undefined} aria-label={`${agent.name} · ${busy ? automaticallyChecking ? '正在检测连接' : pendingActionLabel(action, pendingSetupIntent) : label}`} disabled={(controlsDisabled && !busy) || !hasIpc} aria-disabled={busy || undefined} onClick={() => { if (!busy) void run(action, id, setupIntent) }}>
+          return <Button size="sm" variant={variant} aria-busy={busy || undefined} aria-label={`${agent.name} · ${busy ? pendingActionLabel(action, pendingSetupIntent) : label}`} disabled={(controlsDisabled && !busy) || !hasIpc} aria-disabled={busy || undefined} onClick={() => { if (!busy) void run(action, id, setupIntent) }}>
             {busy ? <Loader2 size={13} className={motionEnabled ? 'animate-spin' : undefined} aria-hidden="true" /> : <Icon size={13} aria-hidden="true" />} {busyLabel}
           </Button>
         }
@@ -611,7 +607,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
               </>}
             </g>)}
           </svg>
-          <svg viewBox="235 18 130 160" className="runtime-overview-hub" aria-hidden="true" data-motion={motionEnabled} data-working={motionEnabled && (pending === 'refresh' || Boolean(inventory.checkingRuntimeId) || Boolean(pending && /^(setup|path|test):/.test(pending))) || undefined}>
+          <svg viewBox="235 18 130 160" className="runtime-overview-hub" aria-hidden="true" data-motion={motionEnabled} data-working={motionEnabled && (pending === 'refresh' || Boolean(pending && /^(setup|path|test):/.test(pending))) || undefined}>
             <path className="runtime-hub-base" d="M245 127v10q0 5 7 9l39 23q9 5 18 0l39-23q7-4 7-9v-10l-46 26q-9 5-18 0z" />
             <path className="runtime-hub-surface" d="m250 117 41-24q9-5 18 0l41 24q9 5 0 10l-41 24q-9 5-18 0l-41-24q-9-5 0-10z" />
             <path className="runtime-hub-edge" d="m251 139 40 23q9 5 18 0l40-23" />

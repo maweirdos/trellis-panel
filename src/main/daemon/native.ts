@@ -10,9 +10,9 @@ import { resolveRustGuardianExecutable, resolveRustPipeExecutable } from './nati
 import { fastIsDirectoryProtected, fastProcessIdentity, fastProtectDirectory } from './win32-fast'
 
 export function nativeResource(name: string): string {
-  const installed = join(process.resourcesPath, 'daemon', name)
+  const installed = process.resourcesPath && join(process.resourcesPath, 'daemon', name)
   const development = join(__dirname, '../../resources/daemon', name)
-  const file = existsSync(installed) ? installed : development
+  const file = installed && existsSync(installed) ? installed : development
   if (!existsSync(file)) throw new DaemonError('E_UNAVAILABLE', 'Daemon native resources are missing. Rebuild or reinstall this application.')
   return file
 }

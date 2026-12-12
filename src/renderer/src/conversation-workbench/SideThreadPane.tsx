@@ -6,7 +6,8 @@ import { Button } from '../my/ui'
 import { FeedbackNotice } from '../my/FeedbackNotice'
 import { projectRootKey } from '../my/navigation'
 import { ChatProjectFileLinks } from './chatProjectFileLinks'
-import { ConversationTimeline, type ConversationCitationNavigation } from './ConversationTimeline'
+import type { ConversationCitationNavigation } from './ConversationTimeline'
+import { ConversationTranscript } from './ConversationTranscript'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
@@ -25,6 +26,7 @@ export interface SideThreadPaneProps {
   readonly threadId: string
   readonly task?: ConversationTaskLocator
   readonly interactive: boolean
+  readonly onApprovalsChanged?: () => void
   readonly writable?: boolean
   readonly citationRef?: RefObject<ConversationCitationNavigation | null>
   readonly onCitationReady?: (threadId: string, readable: boolean) => void
@@ -47,7 +49,7 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
   }, [threadId])
   const hostScope = JSON.stringify([scopeKey, root, hostThreadId])
   const target = useMemo(() => ({ threadId }), [threadId])
-  const controller = useConversationThread(root, target, interactive, hostScope, task)
+  const controller = useConversationThread(root, target, interactive, hostScope, task, props.onApprovalsChanged)
   const result = controller.active
   const projection = result?.projection
   const parentFileLinks = useContext(ChatProjectFileLinks)
@@ -134,7 +136,7 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
     {result?.error && <p className="my-item-description conversation-side-thread-error" role="alert">{result.error}</p>}
     {projection && !belongsToHost && <p className="my-item-description conversation-side-thread-error" role="status">此会话与当前父会话无关联。</p>}
     <ChatProjectFileLinks.Provider value={fileLinks}>
-    <ConversationTimeline key={timelineKey} threadId={timelineKey} rows={rows}
+    <ConversationTranscript key={timelineKey} threadId={timelineKey} rows={rows}
       sourceThreadId={citationReadable ? threadId : undefined}
       citationRef={citationRef} onOpenCitation={onOpenCitation}
       onCite={canCompose && relation?.kind === 'side-chat' && onCite ? citation => {

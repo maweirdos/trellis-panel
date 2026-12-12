@@ -100,6 +100,8 @@ asarUnpack:
   - "out/main/*-worker.js"
   - "out/main/daemon-cli.js"
   - "out/main/daemon-host.js"
+  - "out/main/daemon-cap-*.js"
+  - "out/main/daemon-shared-*.js"
   - "out/main/daemon-codex-app-server.js"
   - "out/main/daemon-acp-core.js"
   - "node_modules/@anthropic-ai/claude-agent-sdk-win32-*/claude.exe"

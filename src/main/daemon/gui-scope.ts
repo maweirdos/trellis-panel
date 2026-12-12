@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from './host-env'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
@@ -26,12 +26,12 @@ function nativeLaunch(args: string[], timeout?: number): Promise<string> {
 export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.slice(1)): Promise<boolean> {
   const owner = await processIdentity(process.pid)
   if (!owner) throw new DaemonError('E_UNAVAILABLE', '无法核验当前桌面进程。')
-  const userData = realpathSync(app.getPath('userData'))
-  const mode = app.isPackaged ? 'production' : 'development'
+  const userData = realpathSync(getUserDataPath())
+  const mode = isPackagedApp() ? 'production' : 'development'
   const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
-  const identity = { userId: owner.userId, mode, appVersion: app.getVersion(),
+  const identity = { userId: owner.userId, mode, appVersion: getAppVersion(),
     profileId: digest(`${owner.userId}\0${userData.toLowerCase()}\0${mode}`),
-    installationId: digest(realpathSync(app.getAppPath()).toLowerCase()) }
+    installationId: digest(realpathSync(getAppPath()).toLowerCase()) }
   const base = join(userData, 'daemon-v1', mode, 'gui-jobs')
   mkdirSync(base, { recursive: true })
   if (lstatSync(base).isSymbolicLink()) throw new DaemonError('E_DENIED', '桌面进程范围目录不能重定向。')
@@ -61,7 +61,7 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
   const childArgs = argumentsAtLaunch.filter(value => !value.startsWith('--trellis-role='))
   childArgs.push('--trellis-role=gui', markerPrefix + nonce)
   const spec = { version: 1, nonce, jobName: `Global\\CruxGui-${nonce}`, identity, controller: owner,
-    watchController: !app.isPackaged, executable: realpathSync(process.execPath), args: childArgs }
+    watchController: mode === 'development', executable: realpathSync(process.execPath), args: childArgs }
   const specPath = join(directory, 'launch.json')
   writeExclusiveAtomic(specPath, JSON.stringify(spec))
   let guardian: z.infer<typeof processOwnerSchema>
@@ -89,7 +89,7 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
     proof.guardian.pid !== guardian.pid || !sameBirth(proof.guardian.startedAt, guardian.startedAt)) {
     throw new DaemonError('E_DENIED', '桌面监护器与原启动身份不一致。')
   }
-  if (!app.isPackaged) {
+  if (mode === 'development') {
     const fastReleased = await fastWaitGuiJobExit(specPath)
     if (!fastReleased || fastReleased.nonce !== nonce || !fastReleased.cleaned) {
       const released = z.object({ nonce: z.literal(nonce), cleaned: z.literal(true) }).strict().parse(JSON.parse(

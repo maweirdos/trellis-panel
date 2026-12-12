@@ -72,6 +72,37 @@ function nodeExecutable(): Promise<string> {
   }).then(node => node.path)
 }
 
+function piModelCatalog(): ConversationDriverDescriptor {
+  const catalog = piConfiguredModels()
+  const verified = (detail: string) => ({ state: 'verified' as const, source: 'host-policy' as const, detail })
+  const unknown = (detail: string) => ({ state: 'unknown' as const, source: 'host-policy' as const, detail })
+  const unsupported = (detail: string) => ({ state: 'unsupported' as const, source: 'host-policy' as const, detail })
+  return {
+    version: PI_VERSION, configurationKey: catalog.revision, observedAt: new Date().toISOString(), source: 'native-catalog',
+    models: catalog.models.map(model => {
+      const colonIndex = model.selectionId.indexOf(':')
+      const providerId = colonIndex > 0 ? model.selectionId.slice(0, colonIndex) : undefined
+      const separatorIndex = model.label.indexOf(' · ')
+      const group = separatorIndex > 0 ? model.label.slice(0, separatorIndex).trim() : undefined
+      return {
+        id: model.selectionId,
+        displayName: cleanModelDisplayName(model.label) || model.modelId,
+        isDefault: model.selectionId === catalog.defaultModelId,
+        ...(providerId ? { providerId } : {}),
+        ...(group ? { group } : {}),
+      }
+    }),
+    options: [],
+    actions: { chat: unknown('已配置模型，实际连接和回复在本轮核验'), planning: unsupported('工程规划的受限工具与任务授权尚未接入'),
+      execution: unsupported('托管任务授权尚未接入'), cancel: verified('SDK abort 精确作用于原操作'), resume: verified('按原目录和 SDK 会话文件恢复'),
+      steer: verified('SDK steer 绑定原回合，用户消息事件证明插话已进入 SDK'),
+      goal: unsupported('SDK 未提供本驱动可用的目标 API'), goalPause: unsupported('SDK 未提供本驱动可用的目标 API'),
+      compact: verified('SDK Session.compact'), nativeSubthreads: unsupported('SDK 未提供本驱动可用的原生子线程'),
+      modelSwitch: unsupported('显式切换需要新授权'), readOnly: unsupported('此驱动未开放只读规划'),
+      toolApproval: verified('工作区写入、执行与其他未知工具需要原请求的一次性批准') },
+  } satisfies ConversationDriverDescriptor
+}
+
 class PiConversationDriver implements ConversationDriverSession {
   private readonly root: string
   private readonly rootIdentity: string
@@ -156,38 +187,7 @@ class PiConversationDriver implements ConversationDriverSession {
   }
 
   describe(): Effect.Effect<ConversationDriverDescriptor, Error> {
-    return Effect.try({
-      try: () => {
-        const catalog = piConfiguredModels()
-        const verified = (detail: string) => ({ state: 'verified' as const, source: 'host-policy' as const, detail })
-        const unknown = (detail: string) => ({ state: 'unknown' as const, source: 'host-policy' as const, detail })
-        const unsupported = (detail: string) => ({ state: 'unsupported' as const, source: 'host-policy' as const, detail })
-        return {
-          version: PI_VERSION, configurationKey: catalog.revision, observedAt: new Date().toISOString(), source: 'native-catalog',
-          models: catalog.models.map(model => {
-            const colonIndex = model.selectionId.indexOf(':')
-            const providerId = colonIndex > 0 ? model.selectionId.slice(0, colonIndex) : undefined
-            const separatorIndex = model.label.indexOf(' · ')
-            const group = separatorIndex > 0 ? model.label.slice(0, separatorIndex).trim() : undefined
-            return {
-              id: model.selectionId,
-              displayName: cleanModelDisplayName(model.label) || model.modelId,
-              isDefault: model.selectionId === catalog.defaultModelId,
-              ...(providerId ? { providerId } : {}),
-              ...(group ? { group } : {}),
-            }
-          }),
-          options: [],
-          actions: { chat: unknown('已配置模型，实际连接和回复在本轮核验'), planning: unsupported('工程规划的受限工具与任务授权尚未接入'),
-            execution: unsupported('托管任务授权尚未接入'), cancel: verified('SDK abort 精确作用于原操作'), resume: verified('按原目录和 SDK 会话文件恢复'),
-            steer: verified('SDK steer 绑定原回合，用户消息事件证明插话已进入 SDK'),
-            goal: unsupported('SDK 未提供本驱动可用的目标 API'), goalPause: unsupported('SDK 未提供本驱动可用的目标 API'),
-            compact: verified('SDK Session.compact'), nativeSubthreads: unsupported('SDK 未提供本驱动可用的原生子线程'),
-            modelSwitch: unsupported('显式切换需要新授权'), readOnly: unsupported('此驱动未开放只读规划'),
-            toolApproval: verified('工作区写入、执行与其他未知工具需要原请求的一次性批准') },
-        } satisfies ConversationDriverDescriptor
-      }, catch: asError,
-    })
+    return Effect.try({ try: piModelCatalog, catch: asError })
   }
 
   private async makeThread(model: string, cwd: string, binding?: Binding, artifactMcp?: OpenArtifactMcpGrant): Promise<string> {
@@ -500,6 +500,7 @@ export function createPiDriverRegistration(): ConversationDriverRegistration {
     instanceId: ProviderInstanceId.make('pi'),
     driverKind: ProviderDriverKind.make('pi'),
     promptAttachments: PI_ATTACHMENTS,
+    localCatalog: piModelCatalog,
     configurationKey: () => { try { return piConfiguredModels().revision } catch { return 'pi-unconfigured' } },
     bindingKey: () => 'pi-local',
     open: input => effect(async () => {

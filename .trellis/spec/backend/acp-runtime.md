@@ -126,29 +126,27 @@ separate and does not prove model credentials. Never create a session, send a
 prompt or perform login as part of discovery or connection testing. Advertised
 authentication methods do not establish that login is required or completed.
 
-Engine Settings automatically reads local installation discovery on entry,
-window focus/visibility return and every30 seconds while visible. Read discovery
-uses a one-second burst cache and coalesces matching in-flight work. It never
-queries npm latest versions or starts a protocol handshake. Explicit full refresh
-may query version registries; local reads reuse matching registry evidence for
-at most five minutes. Installation/removal outside the application must appear
-on the next local read after the burst cache expires.
+The sidebar and Runtime pages share local discovery. Entry, focus, visibility
+return and the visible 30-second interval read installed files and existing
+evidence. Coalesce matching requests and expire the installation snapshot after
+one second. Never start a provider, CLI `--version`, or npm query for these reads.
+The next read after expiry must detect installation or removal.
 
-After displaying discovery, visible Engine Settings verifies installed, enabled
-managed/native/bundled engines whose connection status is `not_checked`, one at
-a time through the existing initialize-only check. SDK, disabled, missing and
-legacy custom engines are excluded. Only the current engine shows connection
-activity; the list remains visible. Suspend new checks while hidden, inactive or
-configuring/running an explicit action. Existing checks keep their bounded native
-cleanup; late replies cannot overwrite a replaced scope or external list update.
-Failed checks keep their diagnostic state and the explicit retry action. A
-successful check displays `可用`; it does not establish model/account access.
+The machine console's explicit scan checks versions, then tests enabled,
+installed managed/native/bundled engines still awaiting verification, one at a
+time. A single-engine test uses the current launch source. Stop scheduling checks
+when the document hides, the interaction scope changes or the list is replaced.
+Allow an in-flight check to finish native cleanup. Only the engine being tested
+shows handshake activity. Keep failures visible for explicit retry. Show the
+time and capabilities from matching `verification` evidence. `checkedAt` on
+the inventory row records local discovery only. Installation alone displays
+`已安装，待验证`. A handshake verifies protocol compatibility only.
 
 Runtime activity uses a neutral status dot and label with a two-pixel dotted
 line anchored to the item text. A quiet baseline and end markers show the track
 bounds. Fixed dots reveal left to right in a 3.6-second activity cycle while
 progress is unknown; intermediate percentages are not inferred from time. An
-acknowledged successful operation or automatic handshake fills the track and
+acknowledged successful operation fills the track and
 shows 100% for two seconds, independently of reduced-motion preferences. Failure,
 cancellation, unknown outcomes and late/foreign replies never establish 100%.
 Completion feedback is bound to the exact agent/configuration/status source;
@@ -175,13 +173,14 @@ runtime definitions or add adapters. If resizing removes a focused diagram node,
 return keyboard focus to the still-visible inspected node in the current scope.
 
 Returning to Engine Settings immediately restores its last displayed local list
-and revalidates it in the background. Inventory-only Node validation and CLI
-version metadata are coalesced and cached in memory for at most 30 seconds,
-keyed by the resolved executable/entry identity, selected arguments and relevant
-environment. File/path replacement invalidates matching metadata; explicit full
-refresh bypasses completed metadata caches. Discovery still checks installation
-presence on each inventory read. Execution admission and explicit connection
-tests always validate current launch sources independently of these caches.
+and revalidates it in the background. Cache successful inventory Node checks
+and explicit CLI version reads in memory, at most 64 per cache. Key them by
+physical executable/entry identity, selected arguments and relevant environment.
+Reuse the same inventory Node checks when reconstructing a verification identity.
+Check SQLite support only for detected ZCode installations. A full refresh
+bypasses completed metadata caches. Registry evidence expires after five
+minutes. Execution admission and explicit connection tests independently
+validate current launch sources.
 
 `Settings.acp.runtimeDefaults[runtimeId]` stores each engine's `modelId`, `env`
 and extra `args`. A settings patch replaces only supplied engine entries;

@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { z } from 'zod'
-import { CONVERSATION_RUNTIME_METHODS, RUNTIME_BULK, runtimeWireSchema, type RuntimeBody, type RuntimeBodyMethod, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '../../../shared/daemon-runtime'
+import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
+import { CONVERSATION_METHOD_SET } from '../../../shared/daemon/method-manifest'
+import { RUNTIME_BULK, runtimeWireSchema, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '../../../shared/daemon/wire'
 import type { DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
 import { daemonClientContext } from './manager'
 import { DaemonError } from '../../daemon/errors'
@@ -20,9 +22,7 @@ import { GITLAB_DAEMON } from '../../../shared/gitlab-integration'
 import { DINGTALK_DAEMON } from '../../../shared/dingtalk-integration'
 import { isBoundedWorkcopyCleanup } from '../../../shared/workcopy-use'
 import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
-import { nativeWorkflowCutoverRequestSchema, type NativeWorkflowCutoverRequest } from '../../../shared/native-workflow-cutover'
-import { nativeTaskPreparationRequestSchema } from '../../../shared/native-task-preparation'
-import { withDesktopTeamService } from '../team-desktop'
+import type { NativeWorkflowCutoverRequest } from '../../../shared/native-workflow-cutover'
 
 /** Cleanup actions only. Status/workspace lookup are reserved server preflight
  * methods, not feature operations that can bypass GUI admission closure. Literal
@@ -219,14 +219,24 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
   try {
     if (admissionClosed && !cleanup) throw new DaemonError('E_UNAVAILABLE', '桌面正在退出，尚未接纳新操作。')
     if (method === 'runtime.workflowCutover') {
+      const { nativeWorkflowCutoverRequestSchema } = await import('../../../shared/native-workflow-cutover')
       const cutover = nativeWorkflowCutoverRequestSchema.parse(body)
-      if (cutover.operation === 'preview' || cutover.operation === 'propose') await withDesktopTeamService(service => service.authorizeTaskProgress(cutover.pin.connectionId))
+      body = cutover
+      if (cutover.operation === 'preview' || cutover.operation === 'propose') {
+        const { withDesktopTeamService } = await import('../team-desktop')
+        await withDesktopTeamService(service => service.authorizeTaskProgress(cutover.pin.connectionId))
+      }
     }
     if (method === 'runtime.taskPreparation') {
+      const { nativeTaskPreparationRequestSchema } = await import('../../../shared/native-task-preparation')
       const preparation = nativeTaskPreparationRequestSchema.parse(body)
-      if (preparation.operation === 'prepare') await withDesktopTeamService(service => service.authorizeTaskProgress(preparation.pin.connectionId))
+      body = preparation
+      if (preparation.operation === 'prepare') {
+        const { withDesktopTeamService } = await import('../team-desktop')
+        await withDesktopTeamService(service => service.authorizeTaskProgress(preparation.pin.connectionId))
+      }
     }
-    client = await connect(dedicated, method.startsWith('feishu.workspace.') || method.startsWith('runtime.private') || CONVERSATION_RUNTIME_METHODS.has(method) || method === 'runtime.command' || method === 'runtime.workflowCutover' || method.startsWith('runtime.taskExecution') || method === 'runtime.taskPreparation' || method === 'runtime.cruxProgress' || method === 'runtime.workcopyUse' || method === 'runtime.workcopyCleanup')
+    client = await connect(dedicated, method.startsWith('feishu.workspace.') || method.startsWith('runtime.private') || CONVERSATION_METHOD_SET.has(method) || method === 'runtime.command' || method === 'runtime.workflowCutover' || method.startsWith('runtime.taskExecution') || method === 'runtime.taskPreparation' || method === 'runtime.cruxProgress' || method === 'runtime.workcopyUse' || method === 'runtime.workcopyCleanup')
     if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '来源项目或请求已改变；尚未授权后台工作区。')
     workspace = workcopyCleanup || taskControl ? undefined : await scope(client, root, isCurrent, !dedicated)
     const input = await upload(client, workspace, body, dedicated)
@@ -459,5 +469,5 @@ export function observeConversationWorkspace(
 
 /** Main-only native facade. No root or native authority is accepted from a renderer request body. */
 export function nativeWorkflowCutover(root: string, request: NativeWorkflowCutoverRequest, commandId: string = randomUUID()): Promise<unknown> {
-  return nativeDomainCall(root, 'runtime.workflowCutover', nativeWorkflowCutoverRequestSchema.parse(request), commandId)
+  return nativeDomainCall(root, 'runtime.workflowCutover', request, commandId)
 }

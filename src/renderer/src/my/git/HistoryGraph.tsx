@@ -3,6 +3,7 @@ import { clsx } from 'clsx'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 import { CommitAvatar } from './CommitAvatar'
+import { useInteractionActive } from '../../utils/interaction-scope'
 import { CommitHoverCard, type HoverCardTarget } from './CommitHoverCard'
 import {
   DEFAULT_ROW_HEIGHT,
@@ -71,6 +72,10 @@ export function HistoryGraph({
 }: HistoryGraphProps): JSX.Element {
   const viewportRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLOListElement>(null)
+  const active = useInteractionActive()
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  const pendingFocus = useRef<string | null>(null)
+  const loadingRow = useRef<number | null>(null)
   const gradientPrefix = useId().replace(/:/g, '')
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT)
   const [range, setRange] = useState({ start: 0, end: 28 })
@@ -149,18 +154,25 @@ export function HistoryGraph({
     }, 100)
   }, [clearHoverTimers])
 
-  useEffect(() => clearHoverTimers, [clearHoverTimers])
+  useLayoutEffect(() => {
+    if (!active) {
+      closeHoverNow()
+      pendingFocus.current = null
+      loadingRow.current = null
+    }
+    return clearHoverTimers
+  }, [active, clearHoverTimers, closeHoverNow])
 
   // Fetch commit stats lazily ONLY after a hover card stays open on a single commit (prevents mouse-sweep git.exe storms).
   useEffect(() => {
-    if (!hoverTarget || hoverTarget.kind !== 'commit') return
+    if (!active || !hoverTarget || hoverTarget.kind !== 'commit') return
     if (hoverTarget.commit.stats || hoverTarget.resolvedStats || resolvedStatsByHash?.has(hoverTarget.commit.hash)) return
     const targetHash = hoverTarget.commit.hash
     const timer = window.setTimeout(() => {
       onEnsureCommitStats?.(targetHash)
     }, 220)
     return () => window.clearTimeout(timer)
-  }, [hoverTarget, onEnsureCommitStats, resolvedStatsByHash])
+  }, [active, hoverTarget, onEnsureCommitStats, resolvedStatsByHash])
 
   // Dismiss hover card immediately on any outside click/dropdown open or window blur so it never floats over menus.
   useEffect(() => {
@@ -194,17 +206,17 @@ export function HistoryGraph({
 
   const updateRange = useCallback((): void => {
     const element = viewportRef.current
-    if (!element) return
+    if (!element || !active) return
     const nextRowHeight = readRowHeight(element)
     setRowHeight((prev) => (prev === nextRowHeight ? prev : nextRowHeight))
     const start = Math.max(0, Math.floor(element.scrollTop / nextRowHeight) - 2)
     const end = Math.ceil((element.scrollTop + element.clientHeight) / nextRowHeight) + 3
     setRange((previous) => (previous.start === start && previous.end === end ? previous : { start, end }))
-  }, [])
+  }, [active])
 
   useLayoutEffect(() => {
     const element = viewportRef.current
-    if (!element) return
+    if (!active || !element) return
     setPortalRoot(element.closest<HTMLElement>('.my-root') ?? null)
     updateRange()
     const resizeObserver = new ResizeObserver(updateRange)
@@ -216,15 +228,16 @@ export function HistoryGraph({
       resizeObserver.disconnect()
       attrObserver?.disconnect()
     }
-  }, [updateRange])
+  }, [active, updateRange])
 
   useEffect(() => {
+    if (!active || !hoverTarget) return
     const handleEsc = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') closeHoverNow()
     }
     window.addEventListener('keydown', handleEsc)
     return () => window.removeEventListener('keydown', handleEsc)
-  }, [closeHoverNow])
+  }, [active, hoverTarget, closeHoverNow])
 
   const totalHeight = graph.rows.length * graph.rowHeight
   const clampedStart = Math.max(0, Math.min(range.start, graph.rows.length))
@@ -233,6 +246,15 @@ export function HistoryGraph({
   const svgHeight = Math.max(graph.rowHeight, (clampedEnd - clampedStart) * graph.rowHeight)
   const edges = useMemo(() => visibleEdges(graph, clampedStart, clampedEnd), [graph, clampedStart, clampedEnd])
   const visibleRows = useMemo(() => graph.rows.slice(clampedStart, clampedEnd), [graph.rows, clampedStart, clampedEnd])
+  // Keep a single focused row mounted when the mouse wheel moves it offscreen.
+  // The text and SVG use the same absolute row indices, including folded runs.
+  const renderedRows = useMemo(() => {
+    const index = focusedId === null ? undefined : graph.positions.get(focusedId)?.index
+    if (index === undefined) return visibleRows
+    if (index < clampedStart) return [graph.rows[index], ...visibleRows]
+    if (index >= clampedEnd) return [...visibleRows, graph.rows[index]]
+    return visibleRows
+  }, [graph, visibleRows, focusedId, clampedStart, clampedEnd])
   const firstRowIdByBranchColor = useMemo(() => {
     const firstByKey = new Map<string, string>()
     for (const row of graph.rows) {
@@ -243,27 +265,53 @@ export function HistoryGraph({
     return new Set(firstByKey.values())
   }, [graph.rows])
 
+  const rowButton = (index: number): HTMLButtonElement | null =>
+    listRef.current?.querySelector<HTMLButtonElement>(`li[value="${index + 1}"] [data-history-row]`) ?? null
+
+  useLayoutEffect(() => {
+    const index = loadingRow.current
+    if (index === null || isLoadingMore) return
+    loadingRow.current = null
+    // The first appended commit replaces the load-more button at this position.
+    if (active && graph.rows[index]?.kind === 'commit') rowButton(index)?.focus()
+  }, [active, graph, isLoadingMore])
+
+  useLayoutEffect(() => {
+    const id = pendingFocus.current
+    if (!id) return
+    pendingFocus.current = null
+    const index = graph.positions.get(id)?.index
+    if (index !== undefined && active) rowButton(index)?.focus()
+  }, [active, graph, clampedStart, clampedEnd])
+
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLOListElement>): void => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
-    const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-history-row="true"]:not(:disabled)') ?? [])
-    if (buttons.length === 0) return
-    const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement)
-    let nextIndex = currentIndex
-    if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : Math.min(buttons.length - 1, currentIndex + 1)
-    else if (event.key === 'ArrowUp') nextIndex = currentIndex <= 0 ? 0 : currentIndex - 1
-    else if (event.key === 'Home') nextIndex = 0
-    else if (event.key === 'End') nextIndex = buttons.length - 1
-    if (nextIndex !== currentIndex && buttons[nextIndex]) {
-      event.preventDefault()
-      const nextBtn = buttons[nextIndex]
-      nextBtn.focus({ preventScroll: false })
-      // When detail drawer is open, arrow keys scrub commits live just like IntelliJ IDEA Git Log.
-      const nextHash = nextBtn.dataset.commitHash
-      if (selected && nextHash && nextHash !== selected) {
-        closeHoverNow()
-        onSelect(nextHash)
-      }
+    const viewport = viewportRef.current
+    const item = (event.target as HTMLElement).closest('li')
+    if (!viewport || !item || !active) return
+    const current = item.value - 1
+    const tail = graph.rows.at(-1)
+    const last = graph.rows.length - (tail?.kind === 'earlier' && (!tail.hasMore || isLoadingMore) ? 2 : 1)
+    let index: number
+    switch (event.key) {
+      case 'Home': index = 0; break
+      case 'End': index = last; break
+      case 'ArrowUp': index = Math.max(0, current - 1); break
+      case 'ArrowDown': index = Math.min(last, current + 1); break
+      default: return
     }
+    const row = graph.rows[index]
+    if (!row) return
+    event.preventDefault()
+    if (current === index) return
+    closeHoverNow()
+    const button = rowButton(index)
+    if (button) button.focus()
+    else {
+      pendingFocus.current = row.id
+      viewport.scrollTop = index * graph.rowHeight
+      updateRange()
+    }
+    if (selected && row.kind === 'commit' && row.commit.hash !== selected) onSelect(row.commit.hash)
   }
 
   const renderNode = (row: HistoryRow): JSX.Element | null => {
@@ -358,7 +406,7 @@ export function HistoryGraph({
         role="region"
         aria-label="提交历史图谱"
       >
-        <div className="my-git-history-canvas" style={{ minHeight: totalHeight }}>
+        <div className="my-git-history-canvas">
           {/* Precision metro commit graph overlay positioned above row hover surfaces */}
           <svg
             className="my-git-graph-svg"
@@ -413,13 +461,23 @@ export function HistoryGraph({
             {visibleRows.map(renderNode)}
           </svg>
 
-          <ol ref={listRef} className="my-git-commit-list" onKeyDown={handleListKeyDown}>
-            {graph.rows.map((row, rowIndex) => {
+          <ol ref={listRef} className="my-git-commit-list" style={{ height: totalHeight }} onKeyDown={handleListKeyDown}
+            onBlur={() => setFocusedId(null)}>
+            {renderedRows.map((row) => {
+              const rowIndex = graph.positions.get(row.id)!.index
+              const rowProps = {
+                className: 'my-git-row-item',
+                value: rowIndex + 1,
+                'aria-posinset': rowIndex + 1,
+                'aria-setsize': graph.rows.length,
+                style: { top: rowIndex * graph.rowHeight },
+                onFocus: () => setFocusedId(row.id)
+              }
               const rowIndent = graph.rowIndents[rowIndex] ?? 52
               if (row.kind === 'uncommitted') {
                 const { uncommitted: u } = row
                 return (
-                  <li key={row.id} className="my-git-row-item">
+                  <li key={row.id} {...rowProps}>
                     <button
                       type="button"
                       data-history-row="true"
@@ -461,7 +519,7 @@ export function HistoryGraph({
 
               if (row.kind === 'collapsed') {
                 return (
-                  <li key={row.id} className="my-git-row-item">
+                  <li key={row.id} {...rowProps}>
                     <button
                       type="button"
                       data-history-row="true"
@@ -499,15 +557,18 @@ export function HistoryGraph({
                     ? '已达单次展示上限'
                     : '更早历史'
                 return (
-                  <li key={row.id} className="my-git-row-item">
+                  <li key={row.id} {...rowProps}>
                     {row.hasMore ? (
                       <button
                         type="button"
                         data-history-row="true"
-                        disabled={isLoadingMore}
+                        aria-disabled={isLoadingMore || undefined}
+                        onBlur={() => { loadingRow.current = null }}
                         className="my-git-row my-git-row-earlier"
                         style={{ paddingLeft: rowIndent }}
-                        onClick={() => {
+                        onClick={(event) => {
+                          if (isLoadingMore) return
+                          if (event.currentTarget === document.activeElement) loadingRow.current = rowIndex
                           closeHoverNow()
                           onLoadMore()
                         }}
@@ -539,7 +600,7 @@ export function HistoryGraph({
                 (firstRowIdByBranchColor.has(row.id) || branchRefs.some((r) => r.name === branchLabel))
 
               return (
-                <li key={row.id} className="my-git-row-item">
+                <li key={row.id} {...rowProps}>
                   <div
                     className={clsx(
                       'my-git-row-shell',
@@ -655,7 +716,7 @@ export function HistoryGraph({
       </div>
 
       <CommitHoverCard
-        target={hoverTarget}
+        target={active ? hoverTarget : null}
         portalRoot={portalRoot}
         onPointerEnter={clearHoverTimers}
         onPointerLeave={scheduleHoverClose}

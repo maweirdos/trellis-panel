@@ -8,7 +8,7 @@ import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../..
 import { AgentAvatar } from '../AgentAvatar'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { useCollaborationPlatform, type AgentQuickReply } from '../collaboration-platform-store'
-import { useTaskExecutions } from '../execution'
+import { useTaskExecutions } from '../execution/useTaskExecutions'
 import { useCrux } from '../store'
 import { Field, inputClass, MemberChip, PageHeader, Select, textareaClass } from '../ui'
 import { AgentEditor } from './AgentsPage'

@@ -214,6 +214,8 @@ export interface ConversationDriverRegistration {
   readonly driverKind: AdapterIdentity['driver']
   readonly configurationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
   readonly bindingKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
+  /** Drivers with a local catalog can describe it without opening a session. */
+  readonly localCatalog?: () => ConversationDriverDescriptor
   readonly turnModelOptions?: true
   readonly ordinaryTaskAccess?: 'native-read-only' | 'tools-disabled'
   readonly planningAccess?: 'native-read-only'

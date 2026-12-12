@@ -1,7 +1,9 @@
-import { useState, type JSX } from 'react'
+import { lazy, Suspense, useState, type JSX } from 'react'
 import { Modal } from '../ui'
-import { GitWorkbench, type GitWorkbenchTab } from './GitWorkbench'
+import type { GitWorkbenchTab } from './GitWorkbench'
 import type { GitRepoChoice } from './types'
+
+const GitWorkbench = lazy(() => import('./GitWorkbench').then(module => ({ default: module.GitWorkbench })))
 
 export interface CommitHistoryModalProps {
   open: boolean
@@ -49,27 +51,29 @@ export function CommitHistoryModal({
     >
       {(effectiveRoot || onPickRepo) && (
         <div className="my-git-history-modal-shell">
-          <GitWorkbench
-            key={`${effectiveRoot ?? 'empty'}:${initialTab}`}
-            root={effectiveRoot}
-            mode="modal"
-            frameless
-            initialTab={initialTab}
-            repoChoices={repoChoices}
-            pickingRepo={pickingRepo}
-            pickError={pickError}
-            knownTaskIds={knownTaskIds}
-            onSelectRepo={setSelectedOverride}
-            onPickRepo={onPickRepo}
-            onOpenTask={(taskId) => {
-              onClose()
-              onOpenTask?.(taskId)
-            }}
-            onClose={() => {
-              setSelectedOverride(null)
-              onClose()
-            }}
-          />
+          <Suspense fallback={<div role="status" className="my-item-description">正在加载 Git 工作区…</div>}>
+            <GitWorkbench
+              key={`${effectiveRoot ?? 'empty'}:${initialTab}`}
+              root={effectiveRoot}
+              mode="modal"
+              frameless
+              initialTab={initialTab}
+              repoChoices={repoChoices}
+              pickingRepo={pickingRepo}
+              pickError={pickError}
+              knownTaskIds={knownTaskIds}
+              onSelectRepo={setSelectedOverride}
+              onPickRepo={onPickRepo}
+              onOpenTask={(taskId) => {
+                onClose()
+                onOpenTask?.(taskId)
+              }}
+              onClose={() => {
+                setSelectedOverride(null)
+                onClose()
+              }}
+            />
+          </Suspense>
         </div>
       )}
     </Modal>

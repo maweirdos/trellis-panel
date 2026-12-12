@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverOption, ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { projectRootKey } from '../my/navigation'
+import { registerBoundedMap } from '../utils/memory-hygiene'
 import { conversationError } from './conversation-error'
 import type { ComposerModel } from './useComposerSend'
 
@@ -34,18 +36,22 @@ type CatalogSource = {
   describe(instanceId: string): Promise<Awaited<ReturnType<typeof api.conversationDescribeDriver>>>
 }
 
-// 模块级会话内存快照与本次进程重验标记：支持跨路由/多项目 0ms 瞬时水合，同时保证每次会话至少静默向后端重验一次。
-const retainedLists = new Map<string, CatalogRead>()
-const retainedReads = new Map<string, DescriptorRead>()
-const revalidatedLists = new Set<string>()
-const revalidatedReads = new Set<string>()
-const externallyInvalidatedScopes = new Set<string>()
-
 const STORAGE_PREFIX = 'crux.conversation.catalog.v1:'
 const STORAGE_INDEX_KEY = 'crux.conversation.catalog.v1:__index'
 const STORAGE_TTL_MS = 24 * 60 * 60_000
 const STORAGE_MAX_SCOPES = 12
-const PROVISIONAL_RETRY_DELAYS_MS = [900, 2200, 4500] as const
+
+// Eviction releases the entire catalog, including skills and revalidation state.
+// Active views retain their own current scope independently of this reuse budget.
+const retainedLists = new BoundedMap<string, CatalogRead>({ maxEntries: STORAGE_MAX_SCOPES })
+const retainedReads = new BoundedMap<string, DescriptorRead>({
+  maxEntries: 48,
+  maxBytes: 4 * 1024 * 1024,
+  sizeOf: read => JSON.stringify(read).length * 2
+})
+registerBoundedMap('conversation-driver-lists', retainedLists, { backgroundRatio: 0.5 })
+registerBoundedMap('conversation-descriptors', retainedReads, { backgroundRatio: 0.5 })
+let revalidated = new WeakSet<CatalogRead | DescriptorRead>()
 
 interface PersistedCatalogSnapshot {
   readonly cachedAt: number
@@ -134,55 +140,46 @@ function hydrateInstanceRead(scopeKey: string, instanceId: string): DescriptorRe
 
 export function useConversationModelCatalog(root: string, interactive: boolean, scopeKey?: string, task?: ConversationTaskLocator, source?: CatalogSource) {
   const key = JSON.stringify([scopeKey, projectRootKey(root) ?? root, task ?? null])
-  const [listByScope, setLists] = useState<ReadonlyMap<string, CatalogRead>>(() => {
-    if (source) return new Map()
-    const hydrated = hydrateScopeList(key)
-    return hydrated ? new Map([[key, hydrated]]) : new Map()
-  })
+  const [listState, setList] = useState<{ key: string; value?: CatalogRead }>(() => ({
+    key, value: source ? undefined : hydrateScopeList(key)
+  }))
   const [reads, setReads] = useState<ReadonlyMap<string, DescriptorRead>>(() => new Map())
-  const listByScopeRef = useRef(listByScope)
-  listByScopeRef.current = listByScope
+  if (listState.key !== key) {
+    setList({ key, value: source ? undefined : hydrateScopeList(key) })
+    setReads(new Map())
+  }
+  const list = listState.value
+  const listRef = useRef(list)
+  listRef.current = list
   const readsRef = useRef(reads)
   readsRef.current = reads
-  const pending = useRef(new Set<string>())
-  const queuedListRefresh = useRef<string>()
-  const provisionalAttempts = useRef(new Map<string, number>())
-  const provisionalTimers = useRef(new Map<string, number>())
   const mountedRef = useRef(true)
+  const scope = useMemo(() => ({ key, pending: new Set<string>(), refreshQueued: false }), [key])
+  const activeScope = useRef(scope)
+  activeScope.current = scope
+  const interactiveRef = useRef(interactive)
+  interactiveRef.current = interactive
 
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      for (const timer of provisionalTimers.current.values()) window.clearTimeout(timer)
-      provisionalTimers.current.clear()
-    }
-  }, [key])
-
-  const list = listByScope.get(key) ?? (!source ? hydrateScopeList(key) : undefined)
-  const catalogInvalidated = !source && externallyInvalidatedScopes.has(key)
-  useEffect(() => {
-    if (!source) externallyInvalidatedScopes.delete(key)
-  }, [key, source, catalogInvalidated])
+    return () => { mountedRef.current = false }
+  }, [])
 
   const refresh = useCallback(async (force = false): Promise<void> => {
-    if (!interactive) return
-    if (pending.current.has(key)) {
-      if (force) queuedListRefresh.current = key
+    if (!interactive || !interactiveRef.current || activeScope.current !== scope) return
+    if (scope.pending.has(key)) {
+      if (force) scope.refreshQueued = true
       return
     }
-    const currentList = listByScopeRef.current.get(key) ?? (!source ? hydrateScopeList(key) : undefined)
-    const invalidated = !source && externallyInvalidatedScopes.has(key)
-    if (!force && currentList?.status === 'ready' && (source || revalidatedLists.has(key)) && !invalidated) return
-    pending.current.add(key)
+    const currentList = listRef.current
+    if (!force && currentList?.status === 'ready' && (source || revalidated.has(currentList))) return
+    const generation = revalidated
+    scope.pending.add(key)
     const request = Symbol()
     const keepVisible = !force && currentList?.status === 'ready'
     if (!keepVisible) {
-      setLists((previous) => {
-        const current = previous.get(key) ?? (!source ? hydrateScopeList(key) : undefined)
-        return new Map(previous).set(key, { status: 'loading', request,
-          previousDrivers: current?.status === 'ready' ? current.drivers : undefined })
-      })
+      setList({ key, value: { status: 'loading', request,
+        previousDrivers: currentList?.status === 'ready' ? currentList.drivers : undefined } })
     }
     let next: CatalogRead
     try {
@@ -191,46 +188,36 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
     } catch (error) {
       next = { status: 'failed', error: normalizeFeedbackDiagnostic(conversationError(error)) }
     } finally {
-      pending.current.delete(key)
+      scope.pending.delete(key)
     }
-    if (!source) {
-      if (invalidated) externallyInvalidatedScopes.delete(key)
+    if (activeScope.current !== scope || !mountedRef.current) return
+    if (!source && generation === revalidated) {
       if (next.status === 'ready') {
-        revalidatedLists.add(key)
+        revalidated.add(next)
         retainedLists.set(key, next)
         writePersistedCatalog(key, { drivers: next.drivers })
       } else {
-        revalidatedLists.delete(key)
         retainedLists.delete(key)
         writePersistedCatalog(key, { drivers: null })
       }
     }
-    if (!mountedRef.current) return
-    setLists((previous) => {
-      const current = previous.get(key)
-      if (!keepVisible) {
-        return current?.status === 'loading' && current.request === request ? new Map(previous).set(key, next) : previous
-      }
-      return new Map(previous).set(key, next)
-    })
-    if (queuedListRefresh.current === key) {
-      queuedListRefresh.current = undefined
+    setList(previous => previous.key === key && (keepVisible || previous.value?.status === 'loading' && previous.value.request === request)
+      ? { key, value: next } : previous)
+    if (scope.refreshQueued) {
+      scope.refreshQueued = false
       void refresh(true)
     }
-  }, [interactive, key, root, task, source])
+  }, [interactive, key, root, task, source, scope])
 
   const ensure = useCallback(async (instanceId: string, force = false): Promise<void> => {
     const readKey = JSON.stringify([key, instanceId])
     const current = readsRef.current.get(readKey) ?? (!source ? hydrateInstanceRead(key, instanceId) : undefined)
-    const invalidated = !source && externallyInvalidatedScopes.has(key)
-    const isAuthoritative = current?.status === 'ready' && !current.descriptor.provisional && (Boolean(source) || revalidatedReads.has(readKey))
-    if (!interactive || pending.current.has(readKey) || current?.status === 'loading' || (!force && isAuthoritative && !invalidated)) return
-    const existingTimer = provisionalTimers.current.get(readKey)
-    if (existingTimer !== undefined) {
-      window.clearTimeout(existingTimer)
-      provisionalTimers.current.delete(readKey)
-    }
-    pending.current.add(readKey)
+    // A provisional catalog or failure completes the passive read too. Only a
+    // user action can ask the daemon to open the driver and replace that result.
+    const settled = current && (source || revalidated.has(current))
+    if (!interactive || !interactiveRef.current || activeScope.current !== scope || scope.pending.has(readKey) || current?.status === 'loading' || (!force && settled)) return
+    const generation = revalidated
+    scope.pending.add(readKey)
     const keepVisible = !force && current?.status === 'ready'
     const loading = { status: 'loading', previousSkills: current?.status === 'ready' ? current.descriptor.skills : undefined } as const
     if (!keepVisible) {
@@ -238,46 +225,33 @@ export function useConversationModelCatalog(root: string, interactive: boolean, 
     }
     let next: DescriptorRead
     try {
-      const result = await (source ? source.describe(instanceId) : api.conversationDescribeDriver({ cwd: root, instanceId, ...(task ? { task } : {}) }))
+      const result = await (source ? source.describe(instanceId) : api.conversationDescribeDriver({
+        cwd: root, instanceId, ...(task ? { task } : {}), ...(force ? { refresh: true } : {})
+      }))
       next = result.ok ? { status: 'ready', descriptor: result.descriptor } : { status: 'failed', error: normalizeFeedbackDiagnostic(result.error) }
     } catch (error) {
       next = { status: 'failed', error: normalizeFeedbackDiagnostic(conversationError(error)) }
     } finally {
-      pending.current.delete(readKey)
+      scope.pending.delete(readKey)
     }
-    if (!source) {
-      if (invalidated) externallyInvalidatedScopes.delete(key)
+    if (!mountedRef.current || activeScope.current !== scope) return
+    if (!source && generation === revalidated) {
+      revalidated.add(next)
       if (next.status === 'ready') {
         retainedReads.set(readKey, next)
         if (!next.descriptor.provisional) {
-          revalidatedReads.add(readKey)
-          provisionalAttempts.current.delete(readKey)
           writePersistedCatalog(key, { descriptor: { instanceId, value: next.descriptor } })
-        } else if (mountedRef.current) {
-          revalidatedReads.delete(readKey)
-          const attempt = provisionalAttempts.current.get(readKey) ?? 0
-          if (attempt < PROVISIONAL_RETRY_DELAYS_MS.length) {
-            provisionalAttempts.current.set(readKey, attempt + 1)
-            const timer = window.setTimeout(() => {
-              provisionalTimers.current.delete(readKey)
-              if (mountedRef.current) void ensure(instanceId, false)
-            }, PROVISIONAL_RETRY_DELAYS_MS[attempt])
-            provisionalTimers.current.set(readKey, timer)
-          }
         }
       } else {
-        revalidatedReads.delete(readKey)
         retainedReads.delete(readKey)
-        provisionalAttempts.current.delete(readKey)
         writePersistedCatalog(key, { descriptor: { instanceId, value: null } })
       }
     }
-    if (!mountedRef.current) return
     setReads((previous) => {
       if (!keepVisible) return previous.get(readKey) === loading ? new Map(previous).set(readKey, next) : previous
       return new Map(previous).set(readKey, next)
     })
-  }, [interactive, key, root, task, source])
+  }, [interactive, key, root, task, source, scope])
 
   const resolveRead = useCallback((instanceId: string): DescriptorRead | undefined => {
     const readKey = JSON.stringify([key, instanceId])
@@ -313,11 +287,9 @@ export function isSameComposerModel(left: ComposerModel | null, right: ComposerM
 }
 
 export function invalidateConversationModelCatalog(): void {
-  externallyInvalidatedScopes.clear()
   retainedLists.clear()
   retainedReads.clear()
-  revalidatedLists.clear()
-  revalidatedReads.clear()
+  revalidated = new WeakSet()
 }
 
 export function turnOptionsForModel(descriptor: ConversationDriverDescriptor, model: ComposerModel): readonly ConversationDriverOption[] {

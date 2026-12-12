@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   ConversationRuntimeRequest,
   ConversationThreadCommand,
@@ -15,7 +15,6 @@ import { api } from '../api'
 import { registerChatColdParkBlocker, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
 import { conversationError } from './conversation-error'
 import {
-  applyEventPage,
   canResumeThread,
   commandResult,
   deriveResumableRunId,
@@ -44,7 +43,6 @@ import {
 } from './threadProjectionModel'
 
 export {
-  applyEventPage,
   canResumeThread,
   commandResult,
   deriveResumableRunId,
@@ -83,9 +81,6 @@ interface CachedProjection {
 const projectionCache = new Map<string, CachedProjection>()
 const activeScopeRefs = new Map<string, number>()
 let projectionSweepTimer: number | undefined
-const pendingRequestsByThread = new Map<string, number>()
-let pendingRequestsSnapshot: ReadonlyMap<string, number> = new Map()
-const pendingRequestListeners = new Set<() => void>()
 
 function isProjectionActiveOpen(key: string): boolean {
   return (activeScopeRefs.get(key) ?? 0) > 0
@@ -200,35 +195,6 @@ registerHiddenCacheCleaner(
   },
 )
 
-function countBlockingPendingRequests(projection: ConversationThreadProjection): number {
-  let count = 0
-  for (const request of projection.runtimeRequests) {
-    if (request.status !== 'pending') continue
-    if (request.payload.kind === 'user-input' && request.payload.responseMode === 'message') continue
-    count += 1
-  }
-  return count
-}
-
-function notifyPendingRequestListeners(): void {
-  pendingRequestsSnapshot = new Map(pendingRequestsByThread)
-  for (const listener of pendingRequestListeners) listener()
-}
-
-function subscribePendingRequests(listener: () => void): () => void {
-  pendingRequestListeners.add(listener)
-  return () => { pendingRequestListeners.delete(listener) }
-}
-
-/** 订阅最近访问与预取线程缓存中的挂起审批/阻塞请求计数（纯内存派生，零额外 IPC 轮询）。 */
-export function useCachedPendingApprovalThreads(): ReadonlyMap<string, number> {
-  return useSyncExternalStore(
-    subscribePendingRequests,
-    () => pendingRequestsSnapshot,
-    () => pendingRequestsSnapshot,
-  )
-}
-
 function cacheKey(scopeKey: string, root: string, threadId: string, task?: ConversationTaskLocator): string {
   return projectionCacheKey(scopeKey, root, threadId, task)
 }
@@ -236,27 +202,16 @@ function cacheKey(scopeKey: string, root: string, threadId: string, task?: Conve
 function remember(key: string, projection: ConversationThreadProjection): void {
   const now = Date.now()
   const previousStorage = projectionCache.get(key)?.projection.cursor?.storageId
-  let clearedAnyPending = false
   if (previousStorage && projection.cursor && previousStorage !== projection.cursor.storageId) {
     for (const [cachedKey, entry] of projectionCache) {
       if (entry.projection.cursor?.storageId === previousStorage) {
         projectionCache.delete(cachedKey)
-        if (pendingRequestsByThread.delete(entry.projection.thread.id)) clearedAnyPending = true
       }
     }
   }
   projectionCache.delete(key)
   projectionCache.set(key, { projection, lastAccessedAt: now })
   pruneProjectionCache(now)
-  const nextCount = countBlockingPendingRequests(projection)
-  const prevCount = pendingRequestsByThread.get(projection.thread.id) ?? 0
-  if (nextCount !== prevCount) {
-    if (nextCount > 0) pendingRequestsByThread.set(projection.thread.id, nextCount)
-    else pendingRequestsByThread.delete(projection.thread.id)
-    notifyPendingRequestListeners()
-  } else if (clearedAnyPending) {
-    notifyPendingRequestListeners()
-  }
 }
 
 function failureReason(error: unknown): string {
@@ -446,34 +401,14 @@ function retainsCommand(result: ConversationApplyResult, command: TrackedCommand
   )
 }
 
-const inflightPrefetches = new Map<string, Promise<void>>()
-
-/**
- * 会话快照预热：后台提前读取指定会话快照并写入 projectionCache，
- * 用户点击进对话或切换最近会话时 0ms 直接命中内存投影，无需等待跨进程读取。
- */
-export function prefetchConversationThread(
-  root: string,
-  threadId: string,
-  scopeKey = '',
-  task?: ConversationTaskLocator,
-): Promise<void> {
-  if (!root || !threadId) return Promise.resolve()
-  const locator = task?.workspaceKey && task.taskId && task.taskCreatedAt
-    ? { workspaceKey: task.workspaceKey, taskId: task.taskId, taskCreatedAt: task.taskCreatedAt, ...(task.scopeKey && { scopeKey: task.scopeKey }) }
-    : undefined
-  const key = cacheKey(scopeKey, root, threadId, locator)
-  if (readCachedProjection(key, true)) return Promise.resolve()
-  const existing = inflightPrefetches.get(key)
-  if (existing) return existing
-  const work = api.conversationRead(threadId, root, locator).then(result => {
-    if (!result.ok || result.thread.id !== threadId || result.cursor.threadId !== threadId) return
-    if (!readCachedProjection(key)) remember(key, snapshotProjection(result))
-  }).catch(() => undefined).finally(() => {
-    if (inflightPrefetches.get(key) === work) inflightPrefetches.delete(key)
-  })
-  inflightPrefetches.set(key, work)
-  return work
+export function pendingApprovalCount(requests: readonly ConversationRuntimeRequest[]): number {
+  let count = 0
+  for (const request of requests) {
+    if (request.status !== 'pending') continue
+    if (request.payload.kind === 'user-input' && request.payload.responseMode === 'message') continue
+    count++
+  }
+  return count
 }
 
 export function useConversationThread(
@@ -482,6 +417,7 @@ export function useConversationThread(
   interactive: boolean,
   scopeKey = '',
   task?: ConversationTaskLocator,
+  onApprovalsChanged?: () => void,
 ): ConversationThreadController {
   const threadId = target?.threadId
   const { workspaceKey, taskId, taskCreatedAt, scopeKey: taskScopeKey } = task ?? {}
@@ -586,16 +522,21 @@ export function useConversationThread(
           })
           if (cancelled || currentScope.current !== key) return
           if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code })
+          const page = result.page
+          const reducer = page.kind === 'events' && (page.events.length || page.cursor.sequence !== previous.sequence)
+            ? await import('./threadEventPage')
+            : undefined
+          if (cancelled || currentScope.current !== key) return
           const latest = projectionCache.get(key)?.projection
           if (!latest?.cursor || !sameReadIdentity(latest.cursor, previous)) {
             schedule(0, Boolean(latest?.cursor))
             return
           }
-          if (result.page.kind === 'reset') {
-            merged = await restoreSnapshot(result.page.snapshot)
-          } else if (sameReadIdentity(result.page.cursor, previous)) {
-            merged = applyEventPage(latest, result.page).projection
-            hasMore = result.page.hasMore
+          if (page.kind === 'reset') {
+            merged = await restoreSnapshot(page.snapshot)
+          } else if (sameReadIdentity(page.cursor, previous)) {
+            merged = reducer ? reducer.applyEventPage(latest, page).projection : latest
+            hasMore = page.hasMore
           } else {
             throw Object.assign(new Error('对话事件游标已失效，请刷新快照。'), { code: IpcErrorCode.ResetRequired })
           }
@@ -610,7 +551,12 @@ export function useConversationThread(
           schedule(0, false)
           return
         }
+        const previousRequests = projectionCache.get(key)?.projection.runtimeRequests
         remember(key, merged)
+        if (previousRequests && previousRequests !== merged.runtimeRequests &&
+          pendingApprovalCount(previousRequests) !== pendingApprovalCount(merged.runtimeRequests)) {
+          onApprovalsChanged?.()
+        }
         setState(current => current?.scope === key && current.target === selection && !current.result.error &&
           current.result.projection === merged ? current : { target: selection, scope: key, result: { projection: merged } })
         failures = 0
@@ -647,7 +593,7 @@ export function useConversationThread(
       touchCachedProjection(key)
       pruneProjectionCache()
     }
-  }, [root, scope, locator, target, interactive, attempt])
+  }, [root, scope, locator, target, interactive, attempt, onApprovalsChanged])
 
   const active = useMemo(() => {
     if (!interactive || !target) return undefined

@@ -125,6 +125,7 @@ The initial handoff bug was reproduced using the actual App/MyApp: Settings/proj
 
 - Phases: `window-ready -> connecting -> preparing -> ready`, with explicit `error|incompatible`. Apply the highest received revision; subscribe before fetching the current snapshot.
 - First-window appearance reads only bounded non-secret desktop preferences/defaults. Do not mount the full store/settings graph merely to obtain a theme.
+- Serve ordinary desktop development modules with sibling `.map` URLs. Preserve the original map in Vite's module graph and keep the client HMR transport. Validate a mapped TSX location and a state-preserving hot update after changing server behavior.
 - Native preparation starts only after the restricted renderer commit and the first window show. The commit handshake permits work; buffered browser `first-paint` is the actual paint measurement.
 - Online readiness requires authenticated native capability, actual `native.ready` and prepared read-only Settings credentials. A settings migration checkpoint is not full readiness. Manual/absent mode retains offline semantics.
 - Native-stage retry reuses the original migration command/release identities. Partial full desktop installation is not re-registered in-process.

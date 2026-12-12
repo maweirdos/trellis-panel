@@ -30,7 +30,8 @@ import { WorkflowSpaceMembers } from './workflow-stage/WorkflowSpaceMembers'
 import { recipientRole, workflowActionBlocker, workflowInputIdentity, workflowNeedsInputCheck, workflowRecipients } from './workflow-stage/recipients'
 import { DesignRevisionPicker } from './workflow-stage/DesignRevisionPicker'
 import { designReferenceBody, matchesDesignReference, taskDesignReference, type DesignReference } from './workflow-stage/design-reference'
-import { AssignedTaskNextStep, hasAssignedNextStep } from './workflow-stage/AssignedTaskNextStep'
+import { AssignedTaskNextStep } from './workflow-stage/AssignedTaskNextStep'
+import { hasAssignedNextStep, workflowActionLabel } from './workflow-stage/action-labels'
 import { buildTaskTestRun, TaskTestRunFields, type TestRunDraft } from './workflow-stage/TaskTestRunFields'
 import './workflow-stage/workflow-stage.css'
 
@@ -47,16 +48,6 @@ function WorkflowDetailsDisclosure({ label, defaultOpen = false, className = '',
   </div>
 }
 
-const WORKFLOW_ACTION_LABELS: Record<CruxTaskAction, string> = {
-  accept: '先接纳', arrange: '安排处理', request_info: '请补充', supplement: '补充信息', decline: '不采纳',
-  start_design: '开始人工设计', submit_design: '提交设计评审', approve_design: '确认设计并交给开发', return_design: '退回设计',
-  begin_development: '开始处理', approve_plan: '确认技术方案', submit_test: '交给测试', return_development: '退回开发',
-  pass_test: '测试通过', accept_delivery: '验收通过', return_delivery: '未满足需求', submit_delivery: '提交交付成果', reassign: '转交'
-}
-export function workflowActionLabel(action: CruxTaskAction, task: CruxTask): string {
-  if (action === 'arrange' && hasAssignedNextStep(task)) return '选择下一步'
-  return action === 'decline' && task.workflow && !task.triagePending ? '取消任务' : WORKFLOW_ACTION_LABELS[action]
-}
 const ACTION_ICONS: Record<CruxTaskAction, LucideIcon> = {
   accept: Check, arrange: Users, request_info: FileQuestion, supplement: Pencil, decline: X,
   start_design: Palette, submit_design: Send, approve_design: CheckCheck, return_design: RotateCcw,

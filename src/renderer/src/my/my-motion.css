@@ -62,7 +62,7 @@
 }
 
 .my-root .my-subview-stage {
-  animation: my-subview-fade 125ms var(--my-ease-out) both;
+  animation: my-subview-fade 125ms var(--my-ease-out);
 }
 
 /* 路由懒加载未完成时的顶部极细无干扰流光条（保留旧页面，杜绝白屏） */
@@ -95,7 +95,12 @@
   border-radius: var(--my-radius-full);
   background: linear-gradient(90deg, transparent 0%, var(--my-txt-primary) 50%, transparent 100%);
   opacity: 0.45;
-  animation: my-route-progress-slide 1.1s var(--my-ease-standard) infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .my-root .my-route-pending-bar[data-visible='true']::after {
+    animation: my-route-progress-slide 1.1s var(--my-ease-standard) infinite;
+  }
 }
 
 /* 延迟柔显的 PageLoading：140ms 内就绪则完全不露转圈，消除短加载闪烁 */

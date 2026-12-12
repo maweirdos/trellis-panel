@@ -59,18 +59,23 @@ export const NATIVE_STATE_METHOD_NAMES = [
   'native.settings.write'
 ] as const
 
-export const RUNTIME_KERNEL_METHODS = [
+export const RUNTIME_CONTROL_METHOD_NAMES = [
   'runtime.status',
   'runtime.command',
   'runtime.blob.open',
   'runtime.blob.append',
   'runtime.blob.seal',
   'runtime.blob.read',
-  'runtime.blob.release',
+  'runtime.blob.release'
+] as const
+
+const KERNEL_BODY_METHODS = [
   'runtime.workcopyUse',
   'runtime.workcopyCleanup',
   'runtime.events'
 ] as const
+
+export const RUNTIME_KERNEL_METHODS = [...RUNTIME_CONTROL_METHOD_NAMES, ...KERNEL_BODY_METHODS] as const
 
 export const CONVERSATION_CAP_METHODS = [
   'runtime.conversationTaskScope',
@@ -548,15 +553,17 @@ export const RUNTIME_WIRE_METHODS: ReadonlySet<string> = new Set([
   ...IM_PROVIDER_CAP_METHODS
 ])
 
-export const RUNTIME_METHOD_SET: ReadonlySet<string> = new Set([
-  ...RUNTIME_KERNEL_METHODS,
+export const RUNTIME_BODY_METHOD_NAMES = [
+  ...KERNEL_BODY_METHODS,
   ...CONVERSATION_CAP_METHODS,
   ...ACP_CAP_METHODS,
   ...PI_CAP_METHODS,
   ...TASK_EXECUTION_CAP_METHODS,
   ...TEAM_CAP_METHODS,
   ...KNOWLEDGE_CAP_METHODS
-])
+] as const
+
+export const RUNTIME_METHOD_SET: ReadonlySet<string> = new Set([...RUNTIME_CONTROL_METHOD_NAMES, ...RUNTIME_BODY_METHOD_NAMES])
 
 export const PROVIDER_METHOD_SET: ReadonlySet<string> = new Set([
   ...INTEGRATIONS_CAP_METHODS.filter((m) => m !== 'integration.execute'),

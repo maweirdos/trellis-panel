@@ -8,7 +8,7 @@ import { daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
 import { DAEMON_LIMITS, DAEMON_PROTOCOL_VERSION, daemonPreferencesSchema } from './core'
 import { authenticateSchema } from './envelope'
 import { ALL_DAEMON_METHODS } from './method-manifest'
-import { RUNTIME_BULK, runtimeBlobSchema, runtimeStatusSchema, runtimeWireSchema, type RuntimeBlob } from './wire'
+import { RUNTIME_BULK, runtimeBlobSchema, runtimeControlPayloads, runtimeControlResults, runtimeWireSchema, type RuntimeBlob } from './wire'
 
 export { authenticateSchema, DAEMON_LIMITS, DAEMON_PROTOCOL_VERSION, RUNTIME_BULK, runtimeBlobSchema, runtimeWireSchema }
 export type { RuntimeBlob }
@@ -125,13 +125,7 @@ export const kernelCommandReceiptSchema = z.object({
 export const kernelPayloads = {
   ...nativeStateRequests,
   ...providerCancellationRequests,
-  'runtime.status': empty,
-  'runtime.command': z.object({ commandId: z.string().uuid() }).strict(),
-  'runtime.blob.open': z.object({ bytes: runtimeBlobSchema.shape.bytes, sha256: runtimeBlobSchema.shape.sha256 }).strict(),
-  'runtime.blob.append': z.object({ id: z.string().uuid(), offset: z.number().int().nonnegative().safe(), data: z.string().max(RUNTIME_BULK.chunkBytes * 4 / 3) }).strict(),
-  'runtime.blob.seal': z.object({ id: z.string().uuid() }).strict(),
-  'runtime.blob.read': z.object({ blob: runtimeBlobSchema, offset: z.number().int().nonnegative().safe() }).strict(),
-  'runtime.blob.release': z.object({ id: z.string().uuid() }).strict(),
+  ...runtimeControlPayloads,
   'daemon.status': empty,
   'daemon.preferences.get': empty,
   'daemon.preferences.set': z.object({ revision: z.number().int().positive().safe(), keepRunning: z.boolean(), startup: z.enum(['client', 'login', 'manual']) }).strict(),
@@ -160,13 +154,7 @@ export const kernelPayloads = {
 export const kernelResults = {
   ...nativeStateResults,
   ...providerCancellationResults,
-  'runtime.status': runtimeStatusSchema,
-  'runtime.command': z.object({ state: z.enum(['absent', 'dispatching', 'completed', 'unknown']), result: runtimeWireSchema.optional() }).strict(),
-  'runtime.blob.open': runtimeBlobSchema,
-  'runtime.blob.append': z.object({ offset: z.number().int().nonnegative().safe() }).strict(),
-  'runtime.blob.seal': runtimeBlobSchema,
-  'runtime.blob.read': z.object({ data: z.string().max(RUNTIME_BULK.chunkBytes * 4 / 3), next: z.number().int().nonnegative().safe(), done: z.boolean() }).strict(),
-  'runtime.blob.release': z.null(),
+  ...runtimeControlResults,
   'daemon.status': kernelDaemonStatusSchema,
   'daemon.preferences.get': daemonPreferencesSchema,
   'daemon.preferences.set': daemonPreferencesSchema,

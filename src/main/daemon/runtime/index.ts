@@ -478,7 +478,9 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
         }
       }
       const projectId = createHash('sha256').update(JSON.stringify([userId, pathKey(catalogRoot), identity, 'planning-catalog'])).digest('hex')
-      const nativeDescriptor = await conversation.describeDriver(catalogRoot, projectId, instanceId, assertCatalog, true, 'planning-catalog')
+      const nativeDescriptor = await conversation.describeDriver(catalogRoot, projectId, instanceId, assertCatalog, {
+        ordinaryTask: true, ownerScope: 'planning-catalog'
+      })
       assertCatalog()
       const descriptor = purpose === 'execution' ? {
         ...nativeDescriptor, actions: { ...nativeDescriptor.actions, execution: {
@@ -529,10 +531,12 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
         .map(({ instanceId, driverKind }) => ({ instanceId, driverKind }))
     }
     if (method === 'runtime.conversationDescribeDriver') {
-      const { instanceId } = runtimeBodies[method].parse(raw)
+      const { instanceId, refresh } = runtimeBodies[method].parse(raw)
       const authority = await scopedConversation()
       if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可启动引擎。')
-      return conversation.describeDriver(root, authority.projectId, instanceId, authority.assertSpawnCurrent, authority.binding.kind === 'task')
+      return conversation.describeDriver(root, authority.projectId, instanceId, authority.assertSpawnCurrent, {
+        ordinaryTask: authority.binding.kind === 'task', refresh
+      })
     }
     if (method === 'runtime.conversationCreate') {
       const { role, personalPreferences, ...input } = runtimeBodies[method].parse(raw)

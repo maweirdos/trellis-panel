@@ -21,7 +21,8 @@ delete process.env.CRUX_DEV_ABSOLUTE_ENTRY
 const forwardedIndex = args.indexOf('--')
 const forwarded = forwardedIndex < 0 ? JSON.parse(process.env.ELECTRON_CLI_ARGS || '[]') : args.slice(forwardedIndex + 1)
 if (!Array.isArray(forwarded) || forwarded.some(value => typeof value !== 'string')) throw new Error('Electron arguments must be a string array')
-if (forwarded.some(value => value.startsWith('--trellis-role=') && value !== '--trellis-role=gui')) throw new Error('Development starts the GUI launcher only')
+if (forwarded.some(value => value.startsWith('--trellis-gui-contained=') ||
+  (value.startsWith('--trellis-role=') && value !== '--trellis-role=gui'))) throw new Error('Development starts the GUI launcher only')
 const guiArgs = [...forwarded.filter(value => !value.startsWith('--trellis-role=')), '--trellis-role=gui-launcher']
 if (forwardedIndex < 0) args.push('--', ...guiArgs)
 else args.splice(forwardedIndex + 1, args.length, ...guiArgs)
@@ -39,6 +40,13 @@ if (process.platform === 'win32' && !process.env.ELECTRON_EXEC_PATH) {
   process.env.CRUX_BRANDED_DEV_HOST = '1'
 }
 const cli = join(dirname(require.resolve('electron-vite/package.json')), 'bin/electron-vite.js')
+// A stock dev launch only supervises the GUI. Electron running as Node keeps
+// the same executable and exit/signal contract without starting Chromium here.
+if (process.platform === 'win32' && process.env.ELECTRON_ENTRY === root &&
+  !args.some(arg => arg === '--entry' || arg.startsWith('--entry=')) &&
+  !forwarded.some(arg => arg.startsWith('--user-data-dir'))) {
+  process.env.ELECTRON_RUN_AS_NODE = '1'
+}
 process.chdir(root)
 process.argv = [process.execPath, cli, 'dev', ...args]
 // Keep electron-vite's own process/signal handling and CLI options intact.

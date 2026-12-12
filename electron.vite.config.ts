@@ -1,15 +1,34 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
-import { resolve, relative, dirname } from 'path'
+import { resolve, relative, dirname, isAbsolute } from 'path'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import esbuild from 'esbuild'
+import { rolldown, type OutputChunk } from 'rolldown'
 import ts from 'typescript'
-import type { Plugin } from 'vite'
+import { DevEnvironment, type Plugin, type TransformResult } from 'vite'
 import { reactHookRefresh } from './scripts/vite-hook-refresh'
 import { canonicalTeamOrigin } from './src/main/services/team-platform/http'
 
 const DEFAULT_DESKTOP_TEAM_ORIGIN = 'http://127.0.0.1:5441'
+
+/** Keep Vite's original maps in its module graph for DevTools and HMR. Sending
+ * them inline makes Chromium retain a second, base64 copy with every script. */
+class RendererDevEnvironment extends DevEnvironment {
+  override async transformRequest(url: string): Promise<TransformResult | null> {
+    const result = await super.transformRequest(url)
+    if (!result?.map?.mappings) return result
+    // Only ordinary files have a sibling .map route. Vite owns virtual modules,
+    // plugin-specific queries, CSS and the dependency optimizer's version keys.
+    const file = /\/([\w.-]+\.[cm]?[jt]sx?)(?:\?(?:t=\d+|v=[\da-f]+))?$/i.exec(url)
+    if (!file || !/^\/(?:src|@fs|node_modules)\//.test(url)) return result
+    return {
+      ...result,
+      code: `${result.code}\n//# sourceMappingURL=${file[1]}.map`,
+      map: { mappings: '' }
+    }
+  }
+}
 
 function desktopTeamOrigin(command: 'build' | 'serve'): string {
   const configured = process.env.CRUX_TEAM_SERVICE_ORIGIN
@@ -22,7 +41,6 @@ function desktopTeamOrigin(command: 'build' | 'serve'): string {
 }
 
 const ROLE_TARGETS: ReadonlyArray<readonly [string, string]> = [
-  ['src/main/daemon/host.ts', 'daemon-host.js'],
   ['src/main/daemon/control.ts', 'daemon-control.js'],
   ['src/main/daemon/maintenance.ts', 'daemon-maintenance.js'],
   ['src/main/daemon/cli.ts', 'daemon-cli.js']
@@ -46,34 +64,48 @@ const DAEMON_CAPABILITY_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['src/main/daemon/capabilities/pi.ts', 'daemon-cap-pi.js']
 ]
 
-function externalizeDaemonLazyChunksPlugin(excludeEntry?: string): esbuild.Plugin {
-  const excludedAbs = excludeEntry ? resolve(__dirname, excludeEntry).replace(/\\/g, '/').toLowerCase() : null
-  const map = new Map<string, string>()
-  for (const [entry, filename] of [...DAEMON_LAZY_TARGETS, ...DAEMON_CAPABILITY_TARGETS]) {
-    const abs = resolve(__dirname, entry).replace(/\\/g, '/').toLowerCase()
-    if (excludedAbs && abs === excludedAbs) continue
-    const noExt = abs.replace(/\.ts$/, '')
-    map.set(abs, `./${filename}`)
-    map.set(noExt, `./${filename}`)
-  }
-  // 其他能力域（如 task-execution）对 services/acp 的引用统一外部化为 ./daemon-cap-acp.js，
-  // 确保整个 Daemon 进程仅存在一份 ACP sessions 单例且杜绝 644 KB 重复打包。
-  const acpCapAbs = resolve(__dirname, 'src/main/daemon/capabilities/acp.ts').replace(/\\/g, '/').toLowerCase()
-  if (excludedAbs !== acpCapAbs) {
-    const acpSvcAbs = resolve(__dirname, 'src/main/services/acp.ts').replace(/\\/g, '/').toLowerCase()
-    map.set(acpSvcAbs, './daemon-cap-acp.js')
-    map.set(acpSvcAbs.replace(/\.ts$/, ''), './daemon-cap-acp.js')
-  }
-  return {
-    name: 'externalize-daemon-lazy-chunks',
-    setup(build) {
-      build.onResolve({ filter: /(?:app-server\/runtime|core\/runtime|daemon\/capabilities\/[a-z-]+|\/capabilities\/[a-z-]+|services\/acp|\/acp)(?:\.ts)?$/ }, (args) => {
-        if (!args.resolveDir || args.path.startsWith('./daemon-')) return null
-        const candidate = resolve(args.resolveDir, args.path).replace(/\\/g, '/').toLowerCase()
-        const target = map.get(candidate)
-        return target ? { path: target, external: true } : null
-      })
+// All modules in this process share one cache, including schema objects and service ownership.
+async function bundleDaemon(isDevServe: boolean): Promise<string[]> {
+  const input = Object.fromEntries(
+    [['src/main/daemon/host.ts', 'daemon-host.js'], ...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]
+      .map(([entry, filename]) => [filename.slice(0, -3), resolve(__dirname, entry)])
+  )
+  const build = await rolldown({
+    input,
+    platform: 'node',
+    external: id => !id.startsWith('.') && !isAbsolute(id),
+    preserveEntrySignatures: 'strict'
+  })
+  try {
+    const { output } = await build.write({
+      dir: resolve(__dirname, 'out/main'),
+      format: 'cjs',
+      charset: 'ascii',
+      minify: !isDevServe,
+      entryFileNames: '[name].js',
+      chunkFileNames: 'daemon-shared-[name]-[hash].js'
+    })
+    const chunks = new Map(output.filter((item): item is OutputChunk => item.type === 'chunk')
+      .map(chunk => [chunk.fileName, chunk]))
+    const visited = new Set<string>()
+    let bytes = 0
+    function checkKernel(filename: string): void {
+      if (visited.has(filename)) return
+      visited.add(filename)
+      const chunk = chunks.get(filename)
+      if (!chunk) return
+      bytes += Buffer.byteLength(chunk.code)
+      if (chunk.moduleIds.some(id => /\/(?:daemon\/capabilities\/(?!ports\.)|shared\/daemon\/protocol\.ts$|services\/daemon-client\/)/.test(id.replaceAll('\\', '/')))
+        || chunk.imports.some(id => id === 'effect' || id.startsWith('effect/'))) {
+        throw new Error(`[daemon-artifact gate] Cold kernel eagerly imports a capability or Effect via ${filename}.`)
+      }
+      for (const dependency of chunk.imports) checkKernel(dependency)
     }
+    checkKernel('daemon-host.js')
+    if (!isDevServe && bytes > 550 * 1024) throw new Error(`[daemon-artifact gate] Cold kernel closure uses ${bytes} bytes (limit 550 KiB).`)
+    return [...chunks.keys()].sort()
+  } finally {
+    await build.close()
   }
 }
 
@@ -392,46 +424,6 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
-          plugins: [externalizeDaemonLazyChunksPlugin(entry)],
-          logLevel: 'warning'
-        }))
-      }
-
-      for (const [entry, filename] of DAEMON_CAPABILITY_TARGETS) {
-        const outfile = resolve(__dirname, 'out/main', filename)
-        if (freshOutput(outfile)) continue
-        tasks.push(esbuild.build({
-          entryPoints: [resolve(__dirname, entry)],
-          outfile,
-          bundle: true,
-          packages: 'external',
-          external: ['electron'],
-          format: 'cjs',
-          platform: 'node',
-          target: 'node22',
-          charset: 'ascii',
-          minify: !isDevServe,
-          treeShaking: true,
-          plugins: [externalizeDaemonLazyChunksPlugin(entry)],
-          logLevel: 'warning'
-        }))
-      }
-
-      for (const [entry, filename] of DAEMON_LAZY_TARGETS) {
-        const outfile = resolve(__dirname, 'out/main', filename)
-        if (freshOutput(outfile)) continue
-        tasks.push(esbuild.build({
-          entryPoints: [resolve(__dirname, entry)],
-          outfile,
-          bundle: true,
-          packages: 'external',
-          external: ['electron'],
-          format: 'cjs',
-          platform: 'node',
-          target: 'node22',
-          charset: 'ascii',
-          minify: !isDevServe,
-          treeShaking: true,
           logLevel: 'warning'
         }))
       }
@@ -455,18 +447,18 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
         }))
       }
 
-      await Promise.all(tasks)
+      const [daemonFiles] = await Promise.all([bundleDaemon(isDevServe), ...tasks])
       if (!isDevServe) {
         ensureOneByteAsciiFile(piEngineOut)
         ensureOneByteAsciiFile(piCompletionOut)
         for (const [, filename] of ROLE_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
-        for (const [, filename] of DAEMON_CAPABILITY_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
-        for (const [, filename] of DAEMON_LAZY_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+        for (const filename of daemonFiles) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
         for (const [, filename] of WORKER_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
       }
       // 运行中的宿主以 daemon-host.js 的哈希判断是否需要切换版本。
       const companionsDigest = createHash('sha256')
-      for (const [, filename] of [...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]) {
+      for (const filename of daemonFiles) {
+        if (filename === 'daemon-host.js') continue
         const content = readFileSync(resolve(__dirname, 'out/main', filename))
         companionsDigest.update(filename).update('\0').update(createHash('sha256').update(content).digest())
       }
@@ -478,12 +470,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
 
       // 架构硬门禁：daemon-host、全部能力域及延迟加载内核以 ELECTRON_RUN_AS_NODE=1 纯 Node 运行，
       // 产物中严禁出现任何 require("electron") / require('electron')，防止回退引入第 2 套 Electron。
-      const zeroElectronOutputs = [
-        'index.js',
-        'daemon-host.js',
-        ...DAEMON_CAPABILITY_TARGETS.map(([, filename]) => filename),
-        ...DAEMON_LAZY_TARGETS.map(([, filename]) => filename)
-      ]
+      const zeroElectronOutputs = ['index.js', ...daemonFiles]
       const electronRequireRe = /\brequire\(\s*["']electron(?:\/[^"']*)?["']\s*\)/g
       for (const filename of zeroElectronOutputs) {
         const outPath = resolve(__dirname, 'out/main', filename)
@@ -594,6 +581,17 @@ export default defineConfig(({ command }) => ({
     }
   },
   renderer: {
+    environments: {
+      client: {
+        dev: {
+          createEnvironment(name, config, { ws }) {
+            // Preserve the client environment's websocket and server-only module restriction.
+            const client = { hot: true, transport: ws, disableFetchModule: true }
+            return new RendererDevEnvironment(name, config, client)
+          }
+        }
+      }
+    },
     define: {
       __CRUX_TEAM_SERVICE_ORIGIN__: JSON.stringify(desktopTeamOrigin(command))
     },

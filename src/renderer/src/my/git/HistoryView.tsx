@@ -37,7 +37,7 @@ import { GraphLegendPopover } from './GraphLegendPopover'
 import { formatReadableRelativeTime, type CommitGraph } from './graph'
 import { HistoryGraph } from './HistoryGraph'
 import { UnifiedDiff } from './UnifiedDiff'
-import { codeLabel, splitPathDisplay, statusTone } from './WorkspaceView'
+import { codeLabel, splitPathDisplay, statusTone } from './file-status'
 
 type HistoryPage = Extract<GitHistoryResult, { ok: true }>
 type CommitDetail = Extract<GitCommitResult, { ok: true }>

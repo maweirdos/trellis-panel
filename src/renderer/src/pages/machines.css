@@ -891,8 +891,6 @@
   stroke-width: 1.65;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 26 68;
-  animation: mc-ecg-travel 2.2s linear infinite;
 }
 
 .mc-ecg.is-warn .mc-ecg-ghost,
@@ -906,7 +904,8 @@
 }
 
 .mc-ecg.is-busy .mc-ecg-beam {
-  animation-duration: 1.05s;
+  stroke-dasharray: 26 68;
+  animation: mc-ecg-travel 1.05s linear infinite;
 }
 
 @keyframes mc-ecg-travel {
@@ -1504,11 +1503,11 @@
   flex-direction: column;
   gap: var(--my-space-16);
   min-width: 0;
-  animation: mc-stage-fade 135ms var(--my-ease-out) both;
+  animation: mc-stage-fade 135ms var(--my-ease-out);
 }
 
 .mc-tab-panel {
-  animation: mc-stage-fade 125ms var(--my-ease-out) both;
+  animation: mc-stage-fade 125ms var(--my-ease-out);
 }
 
 @keyframes mc-stage-fade {
@@ -1916,7 +1915,8 @@
 .mc-osc-ping {
   transform-box: fill-box;
   transform-origin: center;
-  animation: mc-osc-sonar 2.2s var(--my-ease-out) infinite;
+  opacity: 0;
+  animation: mc-osc-sonar 2.2s var(--my-ease-out);
 }
 
 @keyframes mc-osc-sonar {
@@ -1933,12 +1933,11 @@
 .mc-osc-carrier {
   stroke-dasharray: 34 14;
   opacity: 0.62;
-  animation: mc-carrier-drift 3.4s linear infinite;
 }
 
 .mc-osc-carrier.is-probing {
   opacity: 0.95;
-  animation-duration: 0.85s;
+  animation: mc-carrier-drift 0.85s linear infinite;
 }
 
 @keyframes mc-carrier-drift {
@@ -1946,7 +1945,7 @@
   to { stroke-dashoffset: 0; }
 }
 
-.mc-osc-standby-dot {
+.mc-osc[data-sweeping='true'] .mc-osc-standby-dot {
   animation: mc-dot-breathe 2.2s var(--my-ease-standard) infinite;
 }
 
@@ -3849,12 +3848,12 @@
   .mc-effort-deck,
   .mc-iso-svg.is-busy .mc-iso-layer,
   .mc-iso-led.is-busy,
-  .mc-ecg-beam,
+  .mc-ecg.is-busy .mc-ecg-beam,
   .mc-osc-readout,
   .mc-osc-wave,
   .mc-osc-ping,
-  .mc-osc-carrier,
-  .mc-osc-standby-dot,
+  .mc-osc-carrier.is-probing,
+  .mc-osc[data-sweeping='true'] .mc-osc-standby-dot,
   .mc-osc-ch-dot.is-busy,
   .mc-osc[data-sweeping='true'] .mc-osc-sweep,
   .mc-cmd-bus[data-flash='true'] .mc-pipe-wave,
@@ -3870,7 +3869,7 @@
   .mc-osc-ping {
     opacity: 0;
   }
-  .mc-ecg-beam {
+  .mc-ecg.is-busy .mc-ecg-beam {
     stroke-dasharray: none;
     stroke-dashoffset: 0;
   }

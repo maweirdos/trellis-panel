@@ -19,8 +19,8 @@ import {
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   isProviderSendTurnSupportedImageMimeType,
-  type ChatAttachment,
-} from '../../../../shared/conversation/chatAttachment'
+} from '../../../../shared/conversation/attachment-limits'
+import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
 import { DaemonError } from '../../../daemon/errors'
 import { conversationKnowledgeAttachmentSchema, type ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
 import { CONVERSATION_ATTACHMENT_DDL } from './schema'

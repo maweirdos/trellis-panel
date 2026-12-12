@@ -78,7 +78,6 @@ export function GitQuickActionsModal({
           setError(res.error)
           setSnapshot(null)
         } else {
-          setCachedWorkspaceStatus(root, res.snapshot)
           setSnapshot(res.snapshot)
           const defaults = pushDefaults(res.snapshot)
           setSwitchAfter(Boolean(res.snapshot.clean && res.snapshot.head))

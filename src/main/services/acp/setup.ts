@@ -43,10 +43,9 @@ let probeInFlight: Promise<AcpAgentStatus[]> | undefined
 let probeQueriesRegistry = false
 let inventoryFinishedAt = 0
 const LOCAL_INVENTORY_TTL_MS = 1000
-const DISCOVERY_METADATA_TTL_MS = 30_000
 const LATEST_VERSION_TTL_MS = 5 * 60_000
 const latestVersions = new Map<string, { checkedAt: number; version?: string }>()
-type DiscoveryRead<T> = { finishedAt: number; pending: boolean; value: Promise<T> }
+type DiscoveryRead<T> = { pending: boolean; value: Promise<T> }
 const runtimeVersions = new Map<string, DiscoveryRead<string | undefined>>()
 const inventoryNodeChecks = new Map<string, DiscoveryRead<NodeExecutable>>()
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g
@@ -105,7 +104,7 @@ async function externalNodeFor(settings: Settings['acp'], { sqlite = false, npm 
       const file = statSync(path, { bigint: true })
       const key = JSON.stringify([path, realpathSync.native(path), options.sqlite === true,
         ...[file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs, file.birthtimeNs].map(String),
-        process.env.PATH ?? process.env.Path, process.env.SystemRoot])
+        process.env.PATH ?? process.env.Path, process.env.SystemRoot, process.env.NODE_SKIP_PLATFORM_CHECK])
       return cachedDiscoveryRead(inventoryNodeChecks, key, discoveryRefresh, () => validateNodeExecutable(path, options))
     },
     accepts: npm ? path => !!npmCliFor(path) : undefined
@@ -184,11 +183,12 @@ function versionToken(output: string): string | undefined {
   return token && /^\d[\w.\-+]*$/.test(token) ? token : undefined
 }
 
-/** Only inventory metadata is cached. Launch admission always validates its current source. */
+/** Keys include the physical file identity. Only a full scan executes a known
+ * binary again. Launch admission and connection tests bypass this cache. */
 async function cachedDiscoveryRead<T>(cache: Map<string, DiscoveryRead<T>>, key: string, refresh: boolean, read: () => Promise<T>): Promise<T> {
   const cached = cache.get(key)
-  if (cached && (cached.pending || !refresh && Date.now() - cached.finishedAt < DISCOVERY_METADATA_TTL_MS)) return cached.value
-  const entry = { finishedAt: 0, pending: true, value: read() }
+  if (cached && (cached.pending || !refresh)) return cached.value
+  const entry = { pending: true, value: read() }
   cache.delete(key)
   cache.set(key, entry)
   while (cache.size > 64) {
@@ -198,11 +198,14 @@ async function cachedDiscoveryRead<T>(cache: Map<string, DiscoveryRead<T>>, key:
   }
   try { return await entry.value }
   catch (error) { if (cache.get(key) === entry) cache.delete(key); throw error }
-  finally { entry.finishedAt = Date.now(); entry.pending = false }
+  finally { entry.pending = false }
 }
 
 async function runtimeVersion(source: string, executable: string, args: string[], refresh: boolean): Promise<string | undefined> {
-  return cachedDiscoveryRead(runtimeVersions, JSON.stringify([source, executable, args]), refresh,
+  const key = JSON.stringify([source, executable, args])
+  // Even --version can initialize a complete CLI and its child processes.
+  if (!refresh) return runtimeVersions.get(key)?.value
+  return cachedDiscoveryRead(runtimeVersions, key, refresh,
     () => run(executable, args).then(versionToken, () => undefined))
 }
 
@@ -345,7 +348,7 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
       const latestVersion = candidate
       const comparison = compareReleaseVersions(version, latestVersion)
       const setupBlockedReason = manual ? '自定义路径的程序请使用原安装方式升级，再重新探测' : !parseReleaseVersion(version)
-        ? '无法读取程序版本，请使用原安装方式更新或配置有效路径' : undefined
+        ? queryRegistry ? '无法读取程序版本，请使用原安装方式更新或配置有效路径' : '点击探测查看本机版本和可用更新' : undefined
       return { ...base, available: true, health: 'not_checked', setupRequired: false, adapterVersion: version, latestVersion,
         updateStatus: comparison === undefined ? 'unknown' : comparison < 0 ? 'available' : comparison === 0 ? 'current' : 'ahead',
         setupBlockedReason,
@@ -361,7 +364,9 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
       const detected = resolveZcodeExecutableFor(settings)
       let zcodeNode: NodeRuntime | undefined
       let zcodeNodeError = ''
-      try { zcodeNode = await externalNodeFor(settings, { sqlite: true, discoveryRefresh: queryRegistry }) } catch (error) { zcodeNodeError = errorMessage(error) }
+      if (detected) {
+        try { zcodeNode = await externalNodeFor(settings, { sqlite: true, discoveryRefresh: queryRegistry }) } catch (error) { zcodeNodeError = errorMessage(error) }
+      }
       let version: string | undefined
       if (detected && zcodeNode) {
         // zcode.cjs 需要 node 加载；PATH 命中的 shim 走既有批处理包装。版本失败不改变可用性。
@@ -381,6 +386,7 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
       const safeLine = settings?.zcode?.enableAutomationTools === true
         ? '自动化计划工具（Cron*）已按设置放行'
         : '安全默认：自动化计划工具（Cron*）已禁用'
+      if (!detected) zcodeNodeError = '检测到 ZCode 后将核验 Node.js 的 SQLite 支持'
       return { ...base, nodePath: zcodeNode?.path, available: !!entry && !!bridgeEntry && !!detected && !!zcodeNode,
         health: !entry || !bridgeEntry ? 'adapter_missing' : !zcodeNode || !detected ? 'executable_missing' : 'not_checked',
         setupRequired: false, adapterVersion: version,
@@ -422,7 +428,9 @@ export async function listAcpAgents(refresh = false): Promise<{ ok: true; agents
     if (!isSupportedRuntimeSnapshot(agent) || !hasRuntimeVerification(agent.id)) return agent
     const current = definitions.find(config => config.id === agent.id)
     if (!current) return agent
-    const launch = await runtimeLaunchSnapshot(current)
+    // Reconstruct the same launch identity without re-running Node for every
+    // verified agent on every focus event and every status read.
+    const launch = await runtimeLaunchSnapshot(current, 'inventory')
     if (currentDiscoveryIdentity() !== discoveryIdentity) return agent
     return applyRuntimeVerification(agent, launch.identity)
   }))
@@ -430,8 +438,8 @@ export async function listAcpAgents(refresh = false): Promise<{ ok: true; agents
   return { ok: true, agents: verified }
 }
 
-/** Capture the exact argv used by an explicit connection test, including failed resolution. */
-export async function runtimeLaunchSnapshot(config: AcpAgentConfig): Promise<{ identity: string; argv?: string[]; env?: Record<string, string>; error?: string }> {
+/** Capture the exact argv, including failed resolution. Only inventory can reuse Node validation. */
+export async function runtimeLaunchSnapshot(config: AcpAgentConfig, purpose: 'launch' | 'inventory' = 'launch'): Promise<{ identity: string; argv?: string[]; env?: Record<string, string>; error?: string }> {
   const settings = getSettings().acp
   const selection = { nodePath: settings?.nodePath, nativePath: settings?.nativePaths?.[config.id],
     runtimeDefaults: settings?.runtimeDefaults?.[config.id],
@@ -439,7 +447,10 @@ export async function runtimeLaunchSnapshot(config: AcpAgentConfig): Promise<{ i
   try {
     const defaults = resolveAcpLaunchOptions(selection.runtimeDefaults, undefined, process.platform)
     if (config.launchKind === 'sdk' && defaults.args?.length) throw new Error('Pi SDK 不支持额外启动参数；请清除执行引擎的参数后重试')
-    const argv = [...await launchArgv(config), ...acpExtraArgv(defaults)]
+    const resolveNode = purpose === 'inventory'
+      ? (options: { sqlite?: boolean } = {}) => externalNodeFor(settings, { ...options, discoveryRefresh: false })
+      : externalNode
+    const argv = [...await resolveLaunchArgv(config, resolveNode), ...acpExtraArgv(defaults)]
     const env = { ...acpLaunchEnvironment(config, defaults, process.platform), ...(config.launchKind === 'local' ? localProviderLaunchEnvironment(getUserDataPath(), config) : {}) }
     const localSelection = config.launchKind === 'local' ? { ...selection, localProviderEnv: env } : selection
     return { identity: runtimeVerificationIdentity(config, argv, localSelection), argv, env }
@@ -475,9 +486,13 @@ export function runtimeProcessEnv(config: AcpAgentConfig, options: AcpRuntimeDef
 }
 
 export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
+  return resolveLaunchArgv(config, externalNode)
+}
+
+async function resolveLaunchArgv(config: AcpAgentConfig, resolveNode: typeof externalNode): Promise<string[]> {
   if (!isRuntimeSnapshotAvailable(config)) throw new Error(LEGACY_CUSTOM_RUNTIME_ERROR)
   if (config.id === 'pi' && config.launchKind === 'sdk') {
-    const node = await externalNode()
+    const node = await resolveNode()
     const [major, minor] = node.version.slice(1).split('.').map(Number)
     if (major < 22 || major === 22 && minor < 19) throw new Error('Pi SDK 需要 Node >=22.19')
     if (!piEngineAvailable()) throw new Error('Pi 引擎入口缺失，请重新构建或安装应用')
@@ -485,7 +500,7 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
   }
   if (config.launchKind === 'managed' && !isManaged(config)) throw new Error('历史 Runtime 固定版本不可用，请保留历史并显式创建新会话')
   if (isManaged(config)) {
-    const node = await externalNode()
+    const node = await resolveNode()
     const inspection = inspectInstalledManaged(config.id)
     if (inspection.status === 'incomplete') throw new Error(`Runtime 安装不完整（${inspection.issue}），请先重新安装；启动不会自动下载`)
     if (inspection.status !== 'ready') throw new Error('Runtime 尚未安装，请先点击安装；启动不会自动下载')
@@ -499,11 +514,11 @@ export async function launchArgv(config: AcpAgentConfig): Promise<string[]> {
     if (config.id !== 'dsh') return target
     const bridge = resolveAcpV1BridgeEntry()
     if (!bridge) throw new Error('ACP v1→v2 bridge 文件缺失，请重新安装应用')
-    const node = await externalNode()
+    const node = await resolveNode()
     return [node.path, bridge, '--', ...target]
   }
   if (isBundled(config)) {
-    const node = await externalNode({ sqlite: true })
+    const node = await resolveNode({ sqlite: true })
     const entry = resolveAdapterEntry()
     if (!entry) throw new Error('内置适配器文件缺失，请重新安装应用')
     const zcode = resolveZcodeExecutable()

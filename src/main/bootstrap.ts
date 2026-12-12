@@ -211,9 +211,18 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
   process.stderr.write('Invalid Trellis bootstrap role.\n')
   if (runAsNode) process.exit(1)
   else (loadRole('electron') as typeof import('electron')).app.exit(1)
+} else if (runAsNode && role === 'gui-launcher' && !isPackagedApp()) {
+  // electron-vite watches this process. The guardian watches its native handle
+  // and atomically contains the real GUI exactly as it does for an Electron launcher.
+  mkdirSync(getUserDataPath(), { recursive: true })
+  const entry: typeof import('./daemon/gui-scope') = loadRole('./gui-scope.js')
+  void entry.runGuiProcessBootstrap().then(() => process.exit(0)).catch((error: unknown) => {
+    process.stderr.write(`GUI launch failed: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exit(1)
+  })
 } else if (runAsNode) {
   if (role !== 'daemon') {
-    process.stderr.write(`Role "${role}" cannot start under ELECTRON_RUN_AS_NODE; only daemon is supported.\n`)
+    process.stderr.write(`Role "${role}" cannot start under ELECTRON_RUN_AS_NODE in this installation.\n`)
     process.exit(1)
   }
   const userDataOverride = parseUserDataArg()

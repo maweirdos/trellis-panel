@@ -1,8 +1,9 @@
+import { BoundedMap } from '@shared/collections/bounded-map'
 import type { GitCommitDiffResult, GitCommitResult, GitHistoryResult } from '@shared/git-readonly'
 import type { GitWorkspaceDiffResult, GitWorkspaceSnapshot, GitWorkspaceStatusResult } from '@shared/git-workspace'
 import type { TaskExecutionRepoInspection } from '@shared/task-execution-session'
 import { api, hasIpc } from '../../api'
-import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '../../utils/memory-hygiene'
+import { ByteBoundedLruCache, registerBoundedMap, registerHiddenCacheCleaner } from '../../utils/memory-hygiene'
 import { projectRootKey } from '../navigation'
 
 export type CachedHistoryPage = Extract<GitHistoryResult, { ok: true }>
@@ -30,43 +31,74 @@ interface PersistedRepoBucket {
   inspection?: TaskExecutionRepoInspection
 }
 
-function lruPut<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
-  if (map.has(key)) map.delete(key)
-  map.set(key, value)
-  if (map.size > max) {
-    const oldest = map.keys().next()
-    if (!oldest.done) map.delete(oldest.value)
-  }
-}
-
-const MAX_DIFF_CACHE_BYTES = 16 * 1024 * 1024
+const CACHE_TTL_MS = 5 * 60_000
+const MAX_DIFF_CACHE_BYTES = 8 * 1024 * 1024
 const MAX_DIFF_SINGLE_ITEM_BYTES = 1 * 1024 * 1024
 
 function estimateDiffEntryBytes(key: string, entry: { readonly diff: string; readonly path?: string }): number {
   return (key.length + entry.diff.length + (entry.path?.length ?? 0)) * 2 + 128
 }
 
-const historyCache = new Map<string, TimedEntry<CachedHistoryPage>>()
-const commitDetailCache = new Map<string, CachedCommitDetail>()
+const historyCache = new BoundedMap<string, TimedEntry<CachedHistoryPage>>({
+  maxEntries: 12,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: 8 * 1024 * 1024,
+  sizeOf: ({ data }) => {
+    let bytes = data.refs.length * 256
+    for (const commit of data.commits) {
+      bytes += 320 + 2 * (commit.subject.length + (commit.body?.length ?? 0) + commit.author.length)
+    }
+    return bytes
+  }
+})
+const commitDetailCache = new BoundedMap<string, CachedCommitDetail>({
+  maxEntries: 32,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: 4 * 1024 * 1024,
+  sizeOf: detail => {
+    let bytes = 512 + 2 * (detail.commit.body?.length ?? 0)
+    for (const file of detail.files) bytes += 128 + 2 * (file.path.length + (file.oldPath?.length ?? 0))
+    return bytes
+  }
+})
 const commitDiffCache = new ByteBoundedLruCache<string, CachedCommitDiff>({
   maxEntries: 128,
   maxBytes: MAX_DIFF_CACHE_BYTES,
   maxItemBytes: MAX_DIFF_SINGLE_ITEM_BYTES,
   estimateBytes: estimateDiffEntryBytes
 })
-const workspaceCache = new Map<string, TimedEntry<GitWorkspaceSnapshot>>()
+const workspaceCache = new BoundedMap<string, TimedEntry<GitWorkspaceSnapshot>>({
+  maxEntries: PERSIST_MAX_REPOS,
+  ttlMs: CACHE_TTL_MS,
+  maxBytes: 4 * 1024 * 1024,
+  sizeOf: ({ data }) => {
+    let bytes = 512 + 256 * (data.branches.length + data.remotes.length)
+    for (const files of [data.staged, data.unstaged]) {
+      for (const file of files) bytes += 128 + 2 * (file.path.length + (file.origPath?.length ?? 0))
+    }
+    for (const path of data.untracked) bytes += 32 + 2 * path.length
+    return bytes
+  }
+})
 const workspaceDiffCache = new ByteBoundedLruCache<string, CachedWorkspaceDiff>({
   maxEntries: 96,
   maxBytes: MAX_DIFF_CACHE_BYTES,
   maxItemBytes: MAX_DIFF_SINGLE_ITEM_BYTES,
   estimateBytes: estimateDiffEntryBytes
 })
-const inspectionCache = new Map<string, TimedEntry<TaskExecutionRepoInspection>>()
+const inspectionCache = new BoundedMap<string, TimedEntry<TaskExecutionRepoInspection>>({
+  maxEntries: PERSIST_MAX_REPOS,
+  ttlMs: CACHE_TTL_MS
+})
 
+registerBoundedMap('git-history', historyCache, { backgroundRatio: 0.25 })
+registerBoundedMap('git-inspection', inspectionCache, { backgroundRatio: 0.25 })
+registerBoundedMap('git-workspace', workspaceCache, { backgroundRatio: 0 })
+registerBoundedMap('git-commit-details', commitDetailCache, { backgroundRatio: 0 })
 registerHiddenCacheCleaner('git-diff-cache', () => {
   commitDiffCache.clear()
   workspaceDiffCache.clear()
-  commitDetailCache.clear()
+  inFlightWorkspaceDiff.clear()
 })
 
 const inFlightHistory = new Map<string, Promise<GitHistoryResult>>()
@@ -93,15 +125,15 @@ function hydratePersistedSwrOnce(): void {
     for (const [key, bucket] of Object.entries(parsed as Record<string, PersistedRepoBucket>)) {
       if (!bucket || typeof bucket !== 'object' || typeof bucket.savedAt !== 'number') continue
       if (now - bucket.savedAt > PERSIST_TTL_MS) continue
-      if (bucket.history && bucket.history.ok === true && Array.isArray(bucket.history.commits)) {
+      if (bucket.history?.ok && Array.isArray(bucket.history.commits) && Array.isArray(bucket.history.refs)) {
         const hKey = `${key}::HEAD`
         if (!historyCache.has(hKey)) {
-          lruPut(historyCache, hKey, { data: bucket.history, updatedAt: bucket.savedAt, hydrated: true }, 36)
+          historyCache.set(hKey, { data: bucket.history, updatedAt: bucket.savedAt, hydrated: true })
         }
       }
       if (bucket.inspection && typeof bucket.inspection.repoRoot === 'string') {
         if (!inspectionCache.has(key)) {
-          lruPut(inspectionCache, key, { data: bucket.inspection, updatedAt: bucket.savedAt, hydrated: true }, 24)
+          inspectionCache.set(key, { data: bucket.inspection, updatedAt: bucket.savedAt, hydrated: true })
         }
       }
     }
@@ -117,7 +149,7 @@ function schedulePersistSwr(): void {
     persistTimer = null
     try {
       const buckets = new Map<string, PersistedRepoBucket>()
-      for (const [key, entry] of historyCache.entries()) {
+      for (const [key, entry] of historyCache) {
         if (!key.endsWith('::HEAD')) continue
         const rootKey = key.slice(0, -'::HEAD'.length)
         const existing = buckets.get(rootKey) ?? { savedAt: entry.updatedAt }
@@ -128,7 +160,7 @@ function schedulePersistSwr(): void {
         }
         buckets.set(rootKey, existing)
       }
-      for (const [rootKey, entry] of inspectionCache.entries()) {
+      for (const [rootKey, entry] of inspectionCache) {
         const existing = buckets.get(rootKey) ?? { savedAt: entry.updatedAt }
         existing.savedAt = Math.max(existing.savedAt, entry.updatedAt)
         existing.inspection = entry.data
@@ -158,7 +190,7 @@ export function isHistoryCacheFresh(root: string, refKey: string, freshMs = DEFA
 
 export function setCachedHistory(root: string, refKey: string, page: CachedHistoryPage): void {
   hydratePersistedSwrOnce()
-  lruPut(historyCache, `${normRoot(root)}::${refKey}`, { data: page, updatedAt: Date.now() }, 36)
+  historyCache.set(`${normRoot(root)}::${refKey}`, { data: page, updatedAt: Date.now() })
   if (refKey === 'HEAD') schedulePersistSwr()
 }
 
@@ -195,7 +227,9 @@ export function fetchHistoryDedup(
   }
   const promise = fetcher()
     .then((result) => {
-      if (result.ok) setCachedHistory(root, refKey, result)
+      if (result.ok && inFlightHistory.get(key) === promise && normRoot(result.root) === normRoot(root)) {
+        setCachedHistory(root, refKey, result)
+      }
       return result
     })
     .finally(() => {
@@ -210,7 +244,7 @@ export function getCachedCommitDetail(root: string, hash: string): CachedCommitD
 }
 
 export function setCachedCommitDetail(root: string, hash: string, detail: CachedCommitDetail): void {
-  lruPut(commitDetailCache, `${normRoot(root)}::${hash.toLowerCase()}`, detail, 160)
+  commitDetailCache.set(`${normRoot(root)}::${hash.toLowerCase()}`, detail)
 }
 
 export function getCachedCommitDiff(root: string, hash: string, path: string): CachedCommitDiff | null {
@@ -233,7 +267,7 @@ export function isWorkspaceCacheFresh(root: string, freshMs = DEFAULT_FRESH_MS):
 }
 
 export function setCachedWorkspaceStatus(root: string, snapshot: GitWorkspaceSnapshot): void {
-  lruPut(workspaceCache, normRoot(root), { data: snapshot, updatedAt: Date.now() }, 24)
+  workspaceCache.set(normRoot(root), { data: snapshot, updatedAt: Date.now() })
 }
 
 export function fetchWorkspaceStatusDedup(
@@ -252,7 +286,7 @@ export function fetchWorkspaceStatusDedup(
   const promise = api.gitWorkspace
     .status({ expectedRoot: root })
     .then((res) => {
-      if (res.ok === true && projectRootKey(res.root) === projectRootKey(root)) {
+      if (res.ok && inFlightWorkspaceStatus.get(key) === promise && normRoot(res.root) === key) {
         setCachedWorkspaceStatus(root, res.snapshot)
       }
       return res
@@ -298,7 +332,7 @@ export function fetchWorkspaceDiffDedup(
       ...(section === 'untracked' ? { untracked: true } : {})
     })
     .then((res) => {
-      if (res.ok === true) {
+      if (res.ok && inFlightWorkspaceDiff.get(key) === promise && normRoot(res.root) === normRoot(root)) {
         workspaceDiffCache.set(key, res)
       }
       return res
@@ -310,25 +344,16 @@ export function fetchWorkspaceDiffDedup(
   return promise
 }
 
-/** Silently warm Workspace status + the default first changed file's diff so switching tabs is instant (0ms). */
-export function prefetchWorkspaceAndFirstDiff(
+/** History and the changes tab share status. Only the selected file requests patch text. */
+export function prefetchWorkspaceStatus(
   root: string | null | undefined,
   onSnapshot?: (snapshot: GitWorkspaceSnapshot) => void
 ): void {
   if (!root || !hasIpc || typeof api.gitWorkspace?.status !== 'function') return
   void fetchWorkspaceStatusDedup(root, { freshMs: 4_000 })
     .then((res) => {
-      if (res.ok !== true) return
-      const snap = res.snapshot
-      onSnapshot?.(snap)
-      if (snap.clean) return
-      if (snap.staged[0]) {
-        void fetchWorkspaceDiffDedup(root, snap.revision, 'staged', snap.staged[0].path).catch(() => undefined)
-      } else if (snap.unstaged[0]) {
-        void fetchWorkspaceDiffDedup(root, snap.revision, 'unstaged', snap.unstaged[0].path).catch(() => undefined)
-      } else if (snap.untracked[0]) {
-        void fetchWorkspaceDiffDedup(root, snap.revision, 'untracked', snap.untracked[0]).catch(() => undefined)
-      }
+      if (!res.ok || normRoot(res.snapshot.root) !== normRoot(root)) return
+      onSnapshot?.(res.snapshot)
     })
     .catch(() => undefined)
 }
@@ -351,7 +376,7 @@ export function getCachedInspection(root: string): TaskExecutionRepoInspection |
 
 export function setCachedInspection(root: string, inspection: TaskExecutionRepoInspection): void {
   hydratePersistedSwrOnce()
-  lruPut(inspectionCache, normRoot(root), { data: inspection, updatedAt: Date.now() }, 24)
+  inspectionCache.set(normRoot(root), { data: inspection, updatedAt: Date.now() })
   schedulePersistSwr()
 }
 
@@ -376,7 +401,7 @@ export function fetchInspectionDedup(
     .inspectRepo(root)
     .then((reply) => {
       if (reply.ok) {
-        setCachedInspection(root, reply.data)
+        if (inFlightInspection.get(key) === promise) setCachedInspection(root, reply.data)
         return reply.data
       }
       return null
@@ -393,9 +418,13 @@ export function fetchInspectionDedup(
 export function invalidateRepoCache(root: string): void {
   const norm = normRoot(root)
   const prefix = `${norm}::`
-  for (const key of historyCache.keys()) {
-    if (key.startsWith(prefix)) historyCache.delete(key)
+  for (const cache of [historyCache, inFlightHistory, inFlightWorkspaceDiff]) {
+    for (const key of cache.keys()) {
+      if (key.startsWith(prefix)) cache.delete(key)
+    }
   }
+  inFlightWorkspaceStatus.delete(norm)
+  inFlightInspection.delete(norm)
   workspaceDiffCache.deleteWhere((key) => key.startsWith(prefix))
   workspaceCache.delete(norm)
   inspectionCache.delete(norm)

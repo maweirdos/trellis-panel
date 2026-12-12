@@ -6,7 +6,7 @@ import { useApp } from '../store'
 import { Button } from '../my/ui'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { statusOf, useCrux } from './store'
-import { useTaskExecutions } from './execution'
+import { useTaskExecutions } from './execution/useTaskExecutions'
 
 interface MissionStep {
   id: string

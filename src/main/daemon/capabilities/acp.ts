@@ -14,9 +14,6 @@ import { DaemonError } from '../errors'
 import { withPrivateAcpOwner } from '../private-acp-scope'
 import type { AcpCapability, DaemonCapabilityKernelPorts } from './ports'
 
-// 导出全部 services/acp 符号，供其他能力域（如 task-execution）通过 externalize 共享唯一 ACP 单例实例，杜绝双份 sessions 状态与重复打包。
-export * from '../../services/acp'
-
 const WORKFLOW_ORIGIN_CHECKER_KEY = Symbol.for('crux.managedWorkflowOriginChecker')
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<AcpCapability> {

@@ -1,4 +1,4 @@
-import { runtimeWireSchema } from './daemon-runtime'
+import { runtimeWireSchema } from './daemon/wire'
 import { GITLAB_DAEMON } from './gitlab-integration'
 import { JIRA_DAEMON, JIRA_MUTATING_METHODS } from './jira-integration'
 import { EXTERNAL_WORK_DAEMON, EXTERNAL_WORK_MUTATING_METHODS } from './external-work'

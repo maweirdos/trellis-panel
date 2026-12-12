@@ -25,7 +25,7 @@ import {
   encodeConversationOriginTags,
   stripConversationAgentWirePrefix,
 } from '../../../shared/conversation/agent-binding'
-import { DEFAULT_RUNTIME_MODE } from '../../../shared/conversation/providerPolicy'
+import { DEFAULT_RUNTIME_MODE } from '../../../shared/conversation/runtime-modes'
 import { BOT_DAEMON } from '../../../shared/bot-domain'
 import { providerIdSchema } from '../../../shared/integrations'
 import { ipcEvent } from '../../../shared/ipc-channels'

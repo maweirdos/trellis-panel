@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   Check, ChevronDown, ChevronRight, Folder, FolderGit2, FolderPlus,
@@ -19,14 +19,15 @@ import {
   getCachedWorkspaceStatus,
   invalidateRepoCache,
   patchCachedHistoryUncommitted,
-  prefetchWorkspaceAndFirstDiff,
+  prefetchWorkspaceStatus,
   setCachedWorkspaceStatus,
   warmGitRepoHistory
 } from './git-cache'
 import { GitQuickActionsModal, type GitQuickDialogKind } from './GitQuickActionsModal'
 import { HistoryView, type HistorySummarySnapshot } from './HistoryView'
-import { WorkspaceView, type WorkspaceSummarySnapshot } from './WorkspaceView'
 import type { GitRepoChoice } from './types'
+
+const WorkspaceView = lazy(() => import('./WorkspaceView').then(m => ({ default: m.WorkspaceView })))
 
 export type GitWorkbenchTab = 'history' | 'workspace'
 
@@ -464,11 +465,9 @@ type LiveRepoPatch = {
 }
 
 function uncommittedFromWorkspaceSnapshot(snap: GitWorkspaceSnapshot): GitHistoryUncommitted | null {
-  const unique = new Set<string>([
-    ...snap.staged.map((c) => c.path),
-    ...snap.unstaged.map((c) => c.path),
-    ...snap.untracked
-  ])
+  const unique = new Set(snap.untracked)
+  for (const file of snap.staged) unique.add(file.path)
+  for (const file of snap.unstaged) unique.add(file.path)
   if (unique.size === 0) return null
   return {
     files: unique.size,
@@ -541,17 +540,15 @@ export function GitWorkbench({
         ? cachedInspection.childRepos[0].repoRoot
         : root
     inspectStartedForRootRef.current = null
+    ++inspectReqRef.current
     setActiveRepoPath(initialRepo)
     setInspection(cachedInspection)
     const cachedHistory = initialRepo ? getCachedHistory(initialRepo, 'HEAD') : null
     const cachedWs = initialRepo ? getCachedWorkspaceStatus(initialRepo) : null
     setHistoryCount(cachedHistory ? (cachedHistory.totalCount ?? cachedHistory.commits.length) : null)
-    setLiveUncommitted(cachedWs ? uncommittedFromWorkspaceSnapshot(cachedWs) : undefined)
-    setUncommittedCount(
-      cachedWs
-        ? (uncommittedFromWorkspaceSnapshot(cachedWs)?.files ?? 0)
-        : (cachedHistory?.uncommitted?.files ?? null)
-    )
+    const uncommitted = cachedWs ? uncommittedFromWorkspaceSnapshot(cachedWs) : undefined
+    setLiveUncommitted(uncommitted)
+    setUncommittedCount(cachedWs ? uncommitted?.files ?? 0 : cachedHistory?.uncommitted?.files ?? null)
     setLivePatches({})
   }, [root])
 
@@ -647,6 +644,8 @@ export function GitWorkbench({
 
   const effectiveRepoPath = activeRepoPath ?? root
   const activeRepoKey = projectRootKey(effectiveRepoPath)
+  const currentRepoKey = useRef(activeRepoKey)
+  currentRepoKey.current = activeRepoKey
 
   const handleSelectActiveRepo = useCallback((path: string, targetTab?: GitWorkbenchTab): void => {
     setActiveRepoPath(path)
@@ -698,20 +697,17 @@ export function GitWorkbench({
     [patchActiveRepoLive]
   )
 
-  const handleWorkspaceSummary = useCallback(
-    (summary: WorkspaceSummarySnapshot): void => {
-      setUncommittedCount(summary.changeCount)
-      patchActiveRepoLive({ branch: summary.branch, changedCount: summary.changeCount })
-      if (effectiveRepoPath) {
-        const cachedWs = getCachedWorkspaceStatus(effectiveRepoPath)
-        if (cachedWs) {
-          const nextUncommitted = uncommittedFromWorkspaceSnapshot(cachedWs)
-          setLiveUncommitted(nextUncommitted)
-          patchCachedHistoryUncommitted(effectiveRepoPath, nextUncommitted)
-        }
-      }
+  const handleWorkspaceSnapshot = useCallback(
+    (snapshot: GitWorkspaceSnapshot): void => {
+      if (!activeRepoKey || activeRepoKey !== currentRepoKey.current || projectRootKey(snapshot.root) !== activeRepoKey) return
+      const uncommitted = uncommittedFromWorkspaceSnapshot(snapshot)
+      const count = uncommitted?.files ?? 0
+      setLiveUncommitted(uncommitted)
+      setUncommittedCount(count)
+      patchActiveRepoLive({ branch: snapshot.branch, changedCount: count })
+      patchCachedHistoryUncommitted(snapshot.root, uncommitted)
     },
-    [effectiveRepoPath, patchActiveRepoLive]
+    [activeRepoKey, patchActiveRepoLive]
   )
 
   const handleCommitted = useCallback((): void => {
@@ -732,16 +728,11 @@ export function GitWorkbench({
       const targetRepo = effectiveRepoPath
       void fetchWorkspaceStatusDedup(targetRepo, { force: true })
         .then((res) => {
-          if (res.ok !== true || projectRootKey(res.root) !== projectRootKey(targetRepo)) return
-          const nextUncommitted = uncommittedFromWorkspaceSnapshot(res.snapshot)
-          setLiveUncommitted(nextUncommitted)
-          setUncommittedCount(nextUncommitted?.files ?? 0)
-          patchActiveRepoLive({ branch: res.snapshot.branch, changedCount: nextUncommitted?.files ?? 0 })
-          patchCachedHistoryUncommitted(targetRepo, nextUncommitted)
+          if (res.ok) handleWorkspaceSnapshot(res.snapshot)
         })
         .catch(() => undefined)
     }
-  }, [effectiveRepoPath, loadInspection, patchActiveRepoLive, root, tab])
+  }, [effectiveRepoPath, loadInspection, handleWorkspaceSnapshot, root, tab])
 
   const handleHistoryInitialSettled = useCallback(
     (info: { ok: boolean; notFound?: boolean; uncommittedFiles: number }): void => {
@@ -749,39 +740,26 @@ export function GitWorkbench({
         inspectStartedForRootRef.current = root
         void loadInspection(root)
       }
-      // Run workspace status ONCE right after History paints: populates the uncommitted banner/count
-      // AND pre-warms WorkspaceView + first changed file diff so switching tabs is instantaneous (0ms).
       if (info.ok && effectiveRepoPath) {
-        const targetRepo = effectiveRepoPath
-        prefetchWorkspaceAndFirstDiff(targetRepo, (snap) => {
-          if (projectRootKey(snap.root) !== projectRootKey(targetRepo)) return
-          const nextUncommitted = uncommittedFromWorkspaceSnapshot(snap)
-          setLiveUncommitted(nextUncommitted)
-          setUncommittedCount(nextUncommitted?.files ?? 0)
-          patchActiveRepoLive({ branch: snap.branch, changedCount: nextUncommitted?.files ?? 0 })
-          patchCachedHistoryUncommitted(targetRepo, nextUncommitted)
-        })
+        prefetchWorkspaceStatus(effectiveRepoPath, handleWorkspaceSnapshot)
       }
     },
-    [effectiveRepoPath, loadInspection, patchActiveRepoLive, root]
+    [effectiveRepoPath, loadInspection, handleWorkspaceSnapshot, root]
   )
 
   const handleQuickActionCompleted = useCallback(
     (snapshot: GitWorkspaceSnapshot, message: string): void => {
-      const nextUncommitted = uncommittedFromWorkspaceSnapshot(snapshot)
-      const count = nextUncommitted?.files ?? 0
-      setLiveUncommitted(nextUncommitted)
-      setUncommittedCount(count)
-      patchActiveRepoLive({ branch: snapshot.branch, changedCount: count })
+      invalidateRepoCache(snapshot.root)
+      if (root && projectRootKey(root) !== projectRootKey(snapshot.root)) invalidateRepoCache(root)
+      setCachedWorkspaceStatus(snapshot.root, snapshot)
+      if (projectRootKey(snapshot.root) !== currentRepoKey.current) return
+      handleWorkspaceSnapshot(snapshot)
       setActionBanner({ tone: 'success', text: message })
-      if (effectiveRepoPath) invalidateRepoCache(effectiveRepoPath)
-      if (effectiveRepoPath) setCachedWorkspaceStatus(effectiveRepoPath, snapshot)
-      if (root) invalidateRepoCache(root)
       setHistoryRefreshKey((k) => k + 1)
       setWorkspaceRefreshKey((k) => k + 1)
       void loadInspection(root, true)
     },
-    [effectiveRepoPath, loadInspection, patchActiveRepoLive, root]
+    [handleWorkspaceSnapshot, loadInspection, root]
   )
 
   const handleQuickFetch = useCallback(async (): Promise<void> => {
@@ -901,8 +879,8 @@ export function GitWorkbench({
           role="tab"
           aria-selected={tab === 'workspace'}
           className={clsx('my-git-view-tab', tab === 'workspace' && 'is-active')}
-          onPointerEnter={() => { if (tab !== 'workspace') prefetchWorkspaceAndFirstDiff(effectiveRepoPath) }}
-          onFocus={() => { if (tab !== 'workspace') prefetchWorkspaceAndFirstDiff(effectiveRepoPath) }}
+          onPointerEnter={() => { if (tab !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
+          onFocus={() => { if (tab !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
           onClick={() => setTab('workspace')}
         >
           <span>工作区更改</span>
@@ -1014,19 +992,21 @@ export function GitWorkbench({
             onOpenWorkspace={() => setTab('workspace')}
           />
         ) : (
-          <WorkspaceView
-            root={effectiveRepoPath}
-            mode={mode}
-            frameless={frameless}
-            headerLeading={headerLeading}
-            refreshSignal={workspaceRefreshKey}
-            quickActions={quickActions}
-            onClose={onClose}
-            onOpenHistory={() => setTab('history')}
-            onSummaryChange={handleWorkspaceSummary}
-            onAfterRefresh={handleRefreshAll}
-            onCommitted={handleCommitted}
-          />
+          <Suspense fallback={<div role="status" className="my-item-description">正在加载 Git 工作区…</div>}>
+            <WorkspaceView
+              root={effectiveRepoPath}
+              mode={mode}
+              frameless={frameless}
+              headerLeading={headerLeading}
+              refreshSignal={workspaceRefreshKey}
+              quickActions={quickActions}
+              onClose={onClose}
+              onOpenHistory={() => setTab('history')}
+            onSnapshot={handleWorkspaceSnapshot}
+              onAfterRefresh={handleRefreshAll}
+              onCommitted={handleCommitted}
+            />
+          </Suspense>
         )}
       </div>
       <GitQuickActionsModal

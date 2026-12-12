@@ -29,6 +29,10 @@ function resolveCodexBinaryStamp(environment: NodeJS.ProcessEnv): unknown {
   return null
 }
 
+export function hasCodexInstallation(environment: NodeJS.ProcessEnv): boolean {
+  return resolveCodexBinaryStamp(environment) !== null
+}
+
 export function codexConfigurationKey(environment: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
   const home = environment.CODEX_HOME || join(homedir(), '.codex')
   const artifacts = [

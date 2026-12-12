@@ -11,11 +11,22 @@ Read before retaining a source page behind Settings, task expansion or another s
 - `useInteractionSignal():AbortSignal|undefined` scopes an owned transient request.
 - `useInteractionGuard():()=>boolean` reads current interaction activity/liveness for delayed UI work. It does not replace project/session/request authorization.
 - `confirmDialog(opts:ConfirmDialogOptions,signal?:AbortSignal):Promise<boolean>`; abort settles only that request as false. Existing callers without a signal retain their behavior.
-- `PageBody()` owns one bounded ACP source slot, independent Suspense branches, and first-visit keep-alive slots for the six primary rail destinations (`chat`, `crux`, `knowledge`, `machines`, `integrations`, `settings`). `data-acp-source-owner` identifies its mounted ACP owner for actual-host regression evidence, not persistence or business identity.
+- `PageBody()` owns independent Suspense branches, one bounded ACP source, a chat owner and one recent non-chat workspace. `data-acp-source-owner` identifies the mounted ACP owner for host verification.
 
 ## 3. Contracts
 
-Primary rail destinations (`chat`, `crux`, `knowledge`, `machines`, `integrations`, `settings`) stay mounted after their first visit so repeat rail switches avoid full-page remount jank and support zero-shift True Crossfade (`135ms` bottom-layer `exitingPage` retention when `hasShellContext` matches, with `z-index: 1` / `pointer-events: none` / `inert`). Project-scoped or mixed keep-alive slots (`knowledge`, `integrations`) key their error/subtree identity by canonical project root so switching projects resets cleanly; `useIntegrationSnapshot` retains a root-keyed snapshot cache and refreshes only while active. Inactive keep-alive slots are always `hidden` (except during a `135ms` crossfade), `aria-hidden`, `inert` and wrapped in `InteractionScope(active=false)`.
+The most recently visited non-chat workspace (`crux`, `knowledge`, `machines`,
+`integrations` or `settings`) may remain mounted behind chat for 60 seconds.
+Release the previous workspace after its exit transition. Background or pressure
+can retire hidden workspaces earlier. Chat retirement additionally checks draft,
+in-flight work and model-settings return guards, retrying after 15 seconds while
+blocked. Release retained focus and scroll references on chat retirement.
+
+Project-scoped and mixed slots use canonical project roots. Inactive slots are
+`aria-hidden`, inert and wrapped in `InteractionScope(active=false)`. Hide them
+after the 135 ms crossfade. Limit the route progress animation to visible
+pending navigation with motion enabled. Suspend hover requests, discovery and
+model reads when inactive. Installation and running work keep their native owners.
 
 The same canonical-root ACP owner remains mounted across contiguous ACP, Settings and Knowledge visits. On Knowledge, the discussion pane reuses that owner; opening it must not create a session or send a message. Preserve its controller, document target, inspector/expansion, actual reader DOM/reading-session key, displayed/base/latest bytes, pending candidate, drafts/references and viewport. Key its interaction scope to that bounded owner too: replacing active A with active B must abort A's scoped transients even though activity never becomes false. Do not serialize document bytes/baselines into preferences or open a second reader to imitate continuity. Settings remains the actual Settings route and uses shared appearance controls.
 

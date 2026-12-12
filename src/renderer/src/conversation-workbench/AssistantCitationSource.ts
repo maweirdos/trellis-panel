@@ -1,8 +1,8 @@
 import {
-  ASSISTANT_CITATION_CONTEXT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation,
-} from '../../../shared/conversation/assistantCitations'
+  ASSISTANT_CITATION_CONTEXT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, validCitationFields,
+} from '../../../shared/conversation/assistantCitationFields'
+import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '../../../shared/conversation/assistantCitationText'
-import { EnvironmentId, MessageId, ThreadId } from '../../../shared/conversation/baseSchemas'
 
 const SOURCE_SELECTOR = '[data-assistant-citation-source]'
 const EXCLUDED_SELECTOR = 'button:not(.chat-project-file-link), input, textarea, [hidden], [aria-hidden=true], script, style, svg'
@@ -59,13 +59,14 @@ export function captureAssistantCitation(source: HTMLElement, threadId: string, 
   if (!excerpt) return null
   const start = selected.start + raw.length - raw.trimStart().length
   const end = start + excerpt.length
-  return {
-    version: 1, environmentId: EnvironmentId.make(LOCAL_ASSISTANT_CITATION_ENVIRONMENT),
-    threadId: ThreadId.make(threadId), messageId: MessageId.make(messageId),
+  const citation = {
+    version: 1 as const, environmentId: LOCAL_ASSISTANT_CITATION_ENVIRONMENT,
+    threadId, messageId,
     text: excerpt, start, end,
     prefix: selected.text.slice(Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH), start),
     suffix: selected.text.slice(end, end + ASSISTANT_CITATION_CONTEXT_LENGTH),
   }
+  return validCitationFields(citation) ? citation : null
 }
 
 export function captureAssistantTextSelection(viewport: HTMLElement, threadId: string, selection: Selection | null) {

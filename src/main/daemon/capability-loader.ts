@@ -7,7 +7,7 @@ type CapabilityInstaller<K extends DaemonCapabilityId> = (ports: DaemonCapabilit
 
 /**
  * Daemon 按域懒加载器（Kernel 常驻）：
- * - 所有能力域均由 esbuild 拆为独立 `out/main/daemon-cap-*.js`，启动期零解析、零执行；
+ * - 所有能力域共享一个模块图，各域的入口为 `out/main/daemon-cap-*.js`，启动期零解析、零执行；
  * - 并发首次访问同一能力域时单飞合并（inFlight），绝不重复安装双份实例；
  * - 降档/内存压力时仅对已加载能力域执行 `quiesce(tier)`，不碰未加载域、不依赖不安全的 require.cache 卸载。
  */
@@ -109,7 +109,6 @@ export class DaemonCapabilityLoader {
   }
 
   private async loadModule<K extends DaemonCapabilityId>(id: K): Promise<CapabilityInstaller<K>> {
-    // 字面量动态导入路径，由 electron.vite.config.ts 的 externalizeDaemonLazyChunksPlugin 外部化为 ./daemon-cap-<id>.js。
     switch (id) {
       case 'conversation': return (await import('./capabilities/conversation')).install as CapabilityInstaller<K>
       case 'acp': return (await import('./capabilities/acp')).install as CapabilityInstaller<K>

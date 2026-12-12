@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react'
 import type { ApplicationInstanceSummary } from '@shared/app-runtime'
-import { openExecutionSessionConversation, useTaskExecutions } from '../crux/execution'
+import { openExecutionSessionConversation } from '../crux/execution/navigation'
+import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
 import { hasIpc } from '../api'
 import { MOTION_POP_EXIT_MS, usePresence } from '../my/motion'
 import { Button } from '../my/ui'

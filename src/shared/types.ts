@@ -1262,7 +1262,7 @@ export interface TrellisApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   conversationTaskScope: (task: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; scope: import('./conversation/task-scope').ConversationTaskScope } | IpcFail>
   conversationModels: (cwd: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; models: Array<{ id: string; displayName: string; isDefault: boolean }> } | IpcFail>
   conversationCreate: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCreate'>) => Promise<({ ok: true } & import('./conversation/desktop').ConversationCommandState) | IpcFail>
-  conversationList: (root: string, filter?: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationList'>) => Promise<{ ok: true; threads: readonly import('./conversation/contracts').OrchestrationV2AppThread[] } | IpcFail>
+  conversationList: (root: string, filter?: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationList'>) => Promise<{ ok: true; threads: readonly import('./conversation/agent-binding').ConversationThreadSummary[] } | IpcFail>
   conversationListAll: (filter?: { archived?: boolean; query?: string }) => Promise<{ ok: true; items: readonly import('./conversation/agent-binding').ConversationAggregatedThread[] } | IpcFail>
   conversationSearch: (root: string, input: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationSearch'>) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationSearchMatch[] } | IpcFail>
   conversationSearchAll: (input: { query: string; archived?: boolean; limit?: number }) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationAggregatedSearchMatch[] } | IpcFail>
@@ -1612,6 +1612,12 @@ export interface AcpAgentStatus extends AcpAgentConfig {
   nodePath?: string
   setupRequired?: boolean
   checkedAt?: number
+  /** 与当前启动源匹配且仍有效的握手记录。checkedAt 仅表示安装清单的读取时间。 */
+  verification?: {
+    checkedAt: number
+    protocolVersion?: number
+    capabilitiesSummary?: string[]
+  }
 }
 
 export type AcpRuntimeHealth = 'not_checked' | 'executable_missing' | 'adapter_missing' | 'launch_error' | 'incompatible' | 'auth_required' | 'directory_unavailable' | 'ready'

@@ -7,13 +7,14 @@ import {
 } from 'lucide-react'
 import type { CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { DesktopTeamConnection } from '@shared/team-desktop'
-import type { AcpAgentStatus, AcpConnectionProbeResult, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
+import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
 import { isDaemonVersionError } from '../../../shared/daemon/health-errors'
 import { api, hasIpc } from '../api'
 import { useDaemonRecoveryEffect } from '../daemon/useDaemonHealth'
 import { cleanRuntimeConfig, runtimeConfigError } from '../acp/runtime-config'
 import { runtimeConnectionState, runtimeHealthLabel } from '../acp/runtime-status'
-import { getRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
+import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
+import { useInteractionActive, useInteractionSignal } from '../utils/interaction-scope'
 import { confirmDialog } from '../components/Dialogs'
 import { Select } from '../components/Select'
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
@@ -33,7 +34,7 @@ import {
   type MachineVisibilityScope
 } from '../crux/local-execution-slot'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
-import { useTaskExecutions } from '../crux/execution'
+import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
 import { useCrux } from '../crux/store'
 import { EffortDetentFader, EffortStylePickerPopover } from '../components/effort/EffortDetentFader'
 import { EFFORT_TRACK_TONES, findEffortStyleOption, useIsDarkTheme } from '../components/effort/effort-catalog'
@@ -58,6 +59,7 @@ interface UnifiedRuntimeItem {
   agent?: AcpAgentStatus
   custom?: CustomRuntimeConfig
   ready: boolean
+  awaitingVerification: boolean
   needsAttention: boolean
   updateAvailable: boolean
   version?: string
@@ -205,6 +207,7 @@ function protocolLabelFor(agent: AcpAgentStatus): string {
 function railStatusLabel(agent: AcpAgentStatus, ready: boolean, updateAvailable: boolean): string {
   if (agent.launchKind === 'sdk') return agent.enabled ? '已就绪' : '已停用'
   if (updateAvailable) return '有新版本'
+  if (runtimeConnectionState(agent) === 'detected') return '已安装，待验证'
   if (ready) return '已就绪'
   if (agent.setupRequired || !agent.available) return '未安装'
   const raw = runtimeHealthLabel(agent)
@@ -214,11 +217,16 @@ function railStatusLabel(agent: AcpAgentStatus, ready: boolean, updateAvailable:
   return raw
 }
 
-function heroStatusLabel(agent: AcpAgentStatus, ready: boolean, updateAvailable: boolean): string {
+function heroStatusLabel(agent: AcpAgentStatus, updateAvailable: boolean): string {
   if (agent.launchKind === 'sdk') return agent.enabled ? '内置直连 · 已就绪' : '已停用'
   if (updateAvailable && agent.latestVersion) return `可升级至 v${agent.latestVersion}`
-  if (ready) return runtimeHealthLabel(agent)
   return runtimeHealthLabel(agent)
+}
+
+function runtimeIndicator(item: UnifiedRuntimeItem, stopped: boolean): string {
+  if (item.needsAttention) return 'is-warn'
+  if (stopped) return 'is-offline'
+  return item.awaitingVerification ? '' : 'is-ready'
 }
 
 function parseModelDisplay(id: string, displayName: string): {
@@ -520,6 +528,8 @@ export function MachineRuntimeConsole({
   onOpenDaemonLogs,
   onManageAgents
 }: MachineRuntimeConsoleProps): JSX.Element {
+  const active = useInteractionActive()
+  const interactionSignal = useInteractionSignal()
   const pushToast = useApp((s) => s.pushToast)
   const settings = useApp((s) => s.settings)
   const saveSettings = useApp((s) => s.saveSettings)
@@ -592,6 +602,7 @@ export function MachineRuntimeConsole({
     animate: false
   })
   const [pendingAction, setPendingAction] = useState<string | null>(null)
+  const [checkingRuntimeId, setCheckingRuntimeId] = useState<string | null>(null)
   const [rowError, setRowError] = useState<Record<string, string>>({})
   const [setupTasks, setSetupTasks] = useState<Record<string, SetupTaskView>>({})
   const [setupLastPhase, setSetupLastPhase] = useState<Record<string, AcpRuntimeSetupPhase>>({})
@@ -601,7 +612,6 @@ export function MachineRuntimeConsole({
   const setupLogEndRef = useRef<HTMLDivElement | null>(null)
   const activeSetupCallRef = useRef<string | null>(null)
   const [latencyHistory, setLatencyHistory] = useState<Record<string, number[]>>({})
-  const [probeInfo, setProbeInfo] = useState<Record<string, AcpConnectionProbeResult>>({})
   const [flashCmd, setFlashCmd] = useState(false)
   const [copiedCmd, setCopiedCmd] = useState(false)
   const [revealSecret, setRevealSecret] = useState(false)
@@ -615,27 +625,28 @@ export function MachineRuntimeConsole({
   const [argDraft, setArgDraft] = useState('')
   const [envKeyDraft, setEnvKeyDraft] = useState('')
   const [envValDraft, setEnvValDraft] = useState('')
-  const [workRoot, setWorkRoot] = useState('')
+  const [workRoot, setWorkRoot] = useState<string | null>(null)
 
   const activeProjectRoot = useApp((s) => s.snapshot?.meta.root ?? '')
   useEffect(() => {
-    if (!hasIpc) return
-    let active = true
+    if (!hasIpc || !active || workRoot !== null) return
+    let current = true
     void api.conversationWorkRoot?.().then((res) => {
-      if (active && res.ok) setWorkRoot(res.root)
-    }).catch(() => undefined)
-    return () => { active = false }
-  }, [])
-  const catalogRoot = workRoot || activeProjectRoot
-  const modelCatalog = useConversationModelCatalog(catalogRoot, hasIpc && Boolean(catalogRoot), 'runtime-console')
+      if (current) setWorkRoot(res.ok ? res.root : '')
+    }).catch(() => { if (current) setWorkRoot('') })
+    return () => { current = false }
+  }, [active, workRoot])
+  const catalogRoot = workRoot === null ? '' : workRoot || activeProjectRoot
   const daemonStopped = Boolean(hasIpc && daemon && !daemon.running && !daemonBusy)
+  const catalogActive = active && hasIpc && Boolean(catalogRoot) && stageTab === 'models' && !daemonStopped
+  const modelCatalog = useConversationModelCatalog(catalogRoot, catalogActive, 'runtime-console')
 
   useEffect(() => {
-    if (hasIpc && catalogRoot && !daemonStopped) void modelCatalog.refresh()
-  }, [catalogRoot, daemonStopped, modelCatalog.refresh])
+    if (catalogActive) void modelCatalog.refresh()
+  }, [catalogActive, modelCatalog.refresh])
 
   const liveRef = useRef(true)
-  useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
+  useEffect(() => active ? ensureExecutionsSubscribed() : undefined, [active, ensureExecutionsSubscribed])
   useEffect(() => {
     liveRef.current = true
     const unsub = subscribeRuntimeInventory(setAgents)
@@ -646,7 +657,7 @@ export function MachineRuntimeConsole({
   }, [])
 
   const inventory = useRuntimeInventoryRefresh({
-    enabled: true,
+    enabled: !daemonStopped,
     paused: pendingAction !== null,
     agents,
     isCurrent: () => liveRef.current,
@@ -693,14 +704,15 @@ export function MachineRuntimeConsole({
   }, [])
 
   useEffect(() => {
+    if (!active) return
     void loadInfrastructure()
     if (!hasIpc || !api.teamDesktop?.onChanged) return
     return api.teamDesktop.onChanged(() => { void loadInfrastructure() })
-  }, [loadInfrastructure])
+  }, [active, loadInfrastructure])
 
   useDaemonRecoveryEffect(() => {
     void loadInfrastructure()
-  }, true)
+  }, active)
 
   const triggerCmdFlash = useCallback((): void => {
     setFlashCmd(true)
@@ -714,8 +726,9 @@ export function MachineRuntimeConsole({
       const id = agent.runtimeId ?? agent.id
       const conn = runtimeConnectionState(agent)
       const updateAvailable = agent.launchKind === 'native' && agent.available && agent.updateStatus === 'available'
-      const ready = agent.launchKind === 'sdk' ? agent.enabled : Boolean(agent.available && !agent.setupRequired && conn !== 'error')
-      const needsAttention = !ready || updateAvailable || conn === 'error'
+      const ready = agent.launchKind === 'sdk' ? agent.enabled : conn === 'ready'
+      const awaitingVerification = agent.launchKind !== 'sdk' && conn === 'detected'
+      const needsAttention = (!ready && !awaitingVerification) || updateAvailable
       const rawCmd = agent.launchKind === 'sdk' ? '应用内置 SDK' : (agent.executable || agent.command || id)
       return {
         id,
@@ -724,11 +737,12 @@ export function MachineRuntimeConsole({
         protocolLabel: protocolLabelFor(agent),
         agent,
         ready,
+        awaitingVerification,
         needsAttention,
         updateAvailable,
         version: agent.adapterVersion,
         railStatus: railStatusLabel(agent, ready, updateAvailable),
-        statusText: heroStatusLabel(agent, ready, updateAvailable),
+        statusText: heroStatusLabel(agent, updateAvailable),
         commandDisplay: rawCmd,
         binaryLabel: agent.launchKind === 'sdk' ? 'crux-sdk' : extractBinaryLabel(rawCmd, id),
         nodeLabel: agent.launchKind === 'sdk' || id === 'zcode' ? '应用内置' : (agent.nodePath ? middleTruncatePath(agent.nodePath, 26) : '由引擎管理')
@@ -743,6 +757,7 @@ export function MachineRuntimeConsole({
         protocolLabel: `自定义 ${rt.base.toUpperCase()}`,
         custom: rt,
         ready: Boolean(rt.command.trim()),
+        awaitingVerification: false,
         needsAttention: !rt.command.trim(),
         updateAvailable: false,
         railStatus: rt.command.trim() ? '已配置' : '待配置',
@@ -785,7 +800,7 @@ export function MachineRuntimeConsole({
     [selectedId, unifiedRuntimes]
   )
 
-  const readyCount = unifiedRuntimes.filter((item) => item.ready).length
+  const installedCount = unifiedRuntimes.filter((item) => item.ready || item.awaitingVerification).length
   const attentionCount = unifiedRuntimes.filter((item) => item.needsAttention).length
   const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
   const activeConnections = connections.filter((item) => item.state === 'active' && !item.accessLocked)
@@ -794,18 +809,50 @@ export function MachineRuntimeConsole({
 
   const handleGlobalRefresh = async (): Promise<void> => {
     if (pendingAction) return
+    inventory.invalidate()
     setPendingAction('refresh')
+    let source = getRuntimeInventorySnapshot()
+    const current = (): boolean => liveRef.current && !interactionSignal?.aborted
+      && document.visibilityState === 'visible' && source === getRuntimeInventorySnapshot()
     try {
-      if (hasIpc) {
-        const res = await api.acpRuntimeRefresh()
-        if (res.agents && liveRef.current) setAgents(res.agents)
-        await loadInfrastructure()
-        pushToast(res.ok ? { kind: 'success', title: '已完成本机 Runtime 重新探测' } : { kind: 'error', title: '探测未完成', body: res.error ?? '请稍后重试' })
-      } else {
+      if (!hasIpc) {
         pushToast({ kind: 'info', title: '当前为浏览器预览模式，无法执行本机探测' })
+        return
       }
+      const res = await api.acpRuntimeRefresh()
+      if (!current()) return
+      if (!res.ok || !res.agents) throw new Error(res.error ?? '未取得引擎列表')
+      source = res.agents
+      publishRuntimeInventorySnapshot(source)
+      const failures: string[] = []
+      // The explicit scan visits one engine at a time. Each response can replace the list.
+      for (const candidate of res.agents) {
+        if (!current()) return
+        const agent = source.find(item => item.id === candidate.id)
+        if (!agent || runtimeConnectionState(agent) !== 'detected'
+          || !['managed', 'native', 'bundled'].includes(agent.launchKind ?? '')) continue
+        const id = agent.runtimeId ?? agent.id
+        setCheckingRuntimeId(id)
+        const checked = await api.acpRuntimeTestConnection(id)
+        if (!current()) return
+        if (!checked.ok || !checked.probe?.ok) failures.push(agent.name)
+        if (checked.agents) {
+          source = checked.agents
+          publishRuntimeInventorySnapshot(source)
+        }
+      }
+      setCheckingRuntimeId(null)
+      await loadInfrastructure()
+      if (current()) pushToast(failures.length
+        ? { kind: 'error', title: '部分引擎未通过连接验证', body: failures.join('、') }
+        : { kind: 'success', title: '已完成本机 Runtime 重新探测' })
+    } catch (error) {
+      if (current()) pushToast({ kind: 'error', title: '探测未完成', body: error instanceof Error ? error.message : '请稍后重试' })
     } finally {
-      if (liveRef.current) setPendingAction(null)
+      if (liveRef.current) {
+        setCheckingRuntimeId(null)
+        setPendingAction(null)
+      }
     }
   }
 
@@ -818,10 +865,7 @@ export function MachineRuntimeConsole({
       const res = await api.acpRuntimeTestConnection(item.id)
       const elapsed = Math.max(1, Math.round(performance.now() - started))
       if (res.agents && liveRef.current) setAgents(res.agents)
-      if (res.probe && liveRef.current) {
-        setProbeInfo((prev) => ({ ...prev, [item.id]: res.probe! }))
-      }
-      if (!res.ok || (res.probe && !res.probe.ok)) {
+      if (!res.ok || !res.probe?.ok) {
         const msg = res.probe?.error ?? res.error ?? '握手探测失败，请检查可执行路径或登录凭据。'
         if (liveRef.current) setRowError((prev) => ({ ...prev, [item.id]: msg }))
         pushToast({ kind: 'error', title: `${item.name} 连接失败`, body: msg })
@@ -895,17 +939,17 @@ export function MachineRuntimeConsole({
 
   // 首次进入页面时恢复后台可能正在进行的安装/升级进度（例如切换模块或重启窗口后）
   useEffect(() => {
-    if (!hasIpc || typeof api.acpRuntimeSetupStatus !== 'function') return
-    let active = true
+    if (!active || !hasIpc || typeof api.acpRuntimeSetupStatus !== 'function') return
+    let current = true
     void syncSetupStatus().then((tasks) => {
-      if (!active || !liveRef.current) return
+      if (!current || !liveRef.current) return
       const running = tasks.find((task) => task.state === 'running')
       if (running) {
         setPendingAction((prev) => prev ?? `setup:${running.runtimeId}`)
       }
     })
-    return () => { active = false }
-  }, [syncSetupStatus])
+    return () => { current = false }
+  }, [active, syncSetupStatus])
 
   const activeSetupRuntimeId = useMemo(() => {
     if (pendingAction?.startsWith('setup:')) return pendingAction.slice('setup:'.length)
@@ -914,7 +958,7 @@ export function MachineRuntimeConsole({
 
   // 仅当存在运行中的升级/安装任务时驱动等宽秒表与后台阶段轮询
   useEffect(() => {
-    if (!activeSetupRuntimeId) return
+    if (!active || !activeSetupRuntimeId) return
     setSetupNow(Date.now())
     const clock = window.setInterval(() => {
       if (liveRef.current) setSetupNow(Date.now())
@@ -934,7 +978,7 @@ export function MachineRuntimeConsole({
       window.clearInterval(clock)
       window.clearInterval(poll)
     }
-  }, [activeSetupRuntimeId, syncSetupStatus])
+  }, [active, activeSetupRuntimeId, syncSetupStatus])
 
   const handleSetupRuntime = async (item: UnifiedRuntimeItem): Promise<void> => {
     if (!hasIpc || pendingAction || item.kind !== 'builtin') return
@@ -1221,11 +1265,11 @@ export function MachineRuntimeConsole({
     }
     if (succeeded && action !== 'stop') {
       void (async () => {
-        const refreshed = await api.acpRuntimeRefresh().catch(() => null)
+        const refreshed = await api.acpAgents().catch(() => null)
         if (refreshed?.agents && liveRef.current) setAgents(refreshed.agents)
         if (catalogRoot) {
           void modelCatalog.refresh(true)
-          if (selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId, true)
+          if (selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
         }
         await loadInfrastructure().catch(() => undefined)
       })()
@@ -1323,19 +1367,19 @@ export function MachineRuntimeConsole({
     const idLower = selected.id.toLowerCase()
     const exact = modelCatalog.instances.find((item) => item.instanceId.toLowerCase() === idLower)
     if (exact) return exact.instanceId
-    if (idLower.includes('codex')) return modelCatalog.instances.find((item) => item.driverKind === 'codex')?.instanceId ?? 'codex'
-    if (idLower.includes('claude')) return modelCatalog.instances.find((item) => item.driverKind === 'claudeCode')?.instanceId ?? 'claude'
+    if (idLower.includes('codex')) return modelCatalog.instances.find((item) => item.driverKind === 'codex')?.instanceId ?? null
+    if (idLower.includes('claude')) return modelCatalog.instances.find((item) => item.driverKind === 'claudeCode')?.instanceId ?? null
     if (idLower === 'pi' || selected.agent?.launchKind === 'sdk') {
-      return modelCatalog.instances.find((item) => item.instanceId === 'pi')?.instanceId ?? 'pi'
+      return modelCatalog.instances.find((item) => item.instanceId === 'pi')?.instanceId ?? null
     }
     return null
   }, [modelCatalog.instances, selected])
 
   useEffect(() => {
-    if (hasIpc && catalogRoot && selectedDriverInstanceId && !daemonStopped) {
+    if (catalogActive && selectedDriverInstanceId) {
       void modelCatalog.ensure(selectedDriverInstanceId)
     }
-  }, [catalogRoot, daemonStopped, modelCatalog.ensure, selectedDriverInstanceId])
+  }, [catalogActive, modelCatalog.ensure, selectedDriverInstanceId])
 
   useEffect(() => {
     setModelSourceFilter('all')
@@ -1394,14 +1438,14 @@ export function MachineRuntimeConsole({
   const selectedDescriptor = selectedDriverRead?.status === 'ready' ? selectedDriverRead.descriptor : undefined
   const modelCatalogError = selectedDriverRead?.status === 'failed'
     ? selectedDriverRead.error
-    : (selectedDriverInstanceId && modelCatalog.status === 'failed' ? modelCatalog.error : undefined)
+    : (modelCatalog.status === 'failed' ? modelCatalog.error : undefined)
   const modelCatalogDaemonOffline = daemonStopped || isDaemonUnavailableMessage(modelCatalogError)
   const isModelCatalogLoading = Boolean(
-    hasIpc && selectedDriverInstanceId && !modelCatalogDaemonOffline && !modelCatalogError && (
+    hasIpc && selected?.kind === 'builtin' && !modelCatalogDaemonOffline && !modelCatalogError && (
       modelCatalog.status === 'loading' ||
       modelCatalog.status === 'idle' ||
-      !selectedDriverRead ||
-      selectedDriverRead.status === 'loading'
+      (selectedDriverInstanceId && !selectedDriverRead) ||
+      selectedDriverRead?.status === 'loading'
     )
   )
   const isModelCatalogProvisional = Boolean(!modelCatalogDaemonOffline && selectedDescriptor?.provisional)
@@ -1638,7 +1682,7 @@ export function MachineRuntimeConsole({
   const capabilities = useMemo<Array<{ label: string; ok: boolean }>>(() => {
     if (!selected) return []
     const items: Array<{ label: string; ok: boolean }> = [{ label: selected.protocolLabel, ok: selected.ready }]
-    const probeCaps = probeInfo[selected.id]?.capabilitiesSummary ?? []
+    const probeCaps = selected.agent?.verification?.capabilitiesSummary ?? []
     for (const label of probeCaps) items.push({ label, ok: true })
     if (probeCaps.length === 0) {
       if (selected.agent?.launchKind === 'sdk') items.push({ label: '多供应商路由', ok: true })
@@ -1648,7 +1692,7 @@ export function MachineRuntimeConsole({
       items.push({ label: `可升级 v${selected.agent.latestVersion}`, ok: false })
     }
     return items
-  }, [probeInfo, selected, selectedIsolation])
+  }, [selected, selectedIsolation])
 
   const fullCommandString = useMemo(() => {
     if (!selected) return ''
@@ -1862,8 +1906,11 @@ export function MachineRuntimeConsole({
   const isSelectedPrimary = Boolean(selected && selected.id === defaultRuntimeId)
   const selectedSetupTask = selected ? setupTasks[selected.id] : undefined
   const isSelectedSettingUp = Boolean(selected && (pendingAction === `setup:${selected.id}` || selectedSetupTask?.state === 'running'))
-  const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || pendingAction === 'refresh' || inventory.checkingRuntimeId === selected.id))
-  const selectedSamples = selected ? (latencyHistory[selected.id] ?? []) : []
+  const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
+  const verified = selected?.agent?.health === 'ready'
+  const canTestSelected = Boolean(selected?.agent?.enabled && selected.agent.available && !selected.agent.setupRequired && selected.agent.launchKind !== 'sdk')
+  const verification = selected?.agent?.verification
+  const selectedSamples = selected && verified ? (latencyHistory[selected.id] ?? []) : []
   const selectedLatestMs = selectedSamples.length ? selectedSamples[selectedSamples.length - 1] : null
   const oscGeometry = buildOscSvg(selectedSamples)
   const selectedLogsVisible = Boolean(selected && setupLogsOpen[selected.id])
@@ -1924,15 +1971,15 @@ export function MachineRuntimeConsole({
                 onClick={() => setStatusFilter((prev) => (prev === 'attention' ? 'all' : 'attention'))}
               >
                 <span className="mc-ratio-dot is-warn" aria-hidden="true" />
-                <span>{statusFilter === 'attention' ? `待修 ${attentionCount}` : `${readyCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
+                <span>{statusFilter === 'attention' ? `待修 ${attentionCount}` : `${installedCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
               </button>
             ) : (
               <span
-                className={`mc-ratio-pill${daemonStopped ? ' is-offline' : readyCount === 0 ? ' is-warn' : ''}`}
-                title={daemonStopped ? '后台守护进程已停止' : `已就绪 ${readyCount} / ${Math.max(unifiedRuntimes.length, 1)}`}
+                className={`mc-ratio-pill${daemonStopped ? ' is-offline' : installedCount === 0 ? ' is-warn' : ''}`}
+                title={daemonStopped ? '后台守护进程已停止' : `已安装或配置 ${installedCount} / ${Math.max(unifiedRuntimes.length, 1)}`}
               >
-                <span className={`mc-ratio-dot${daemonStopped ? ' is-offline' : readyCount === 0 ? ' is-warn' : ' is-ok'}`} aria-hidden="true" />
-                <span>{daemonStopped ? '已停止' : `${readyCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
+                <span className={`mc-ratio-dot${daemonStopped ? ' is-offline' : installedCount === 0 ? ' is-warn' : ' is-ok'}`} aria-hidden="true" />
+                <span>{daemonStopped ? '已停止' : `${installedCount}/${Math.max(unifiedRuntimes.length, 1)}`}</span>
               </span>
             )}
             {unifiedRuntimes.length <= 8 && (
@@ -2029,16 +2076,11 @@ export function MachineRuntimeConsole({
               filteredRuntimes.map((item) => {
                 const isSelected = selected?.id === item.id
                 const isPrimary = item.id === defaultRuntimeId
-                const samples = latencyHistory[item.id]
+                const samples = item.agent?.health === 'ready' ? latencyHistory[item.id] : undefined
                 const lastMs = !daemonStopped && samples?.length ? samples[samples.length - 1] : null
                 const itemSetupTask = setupTasks[item.id]
                 const isItemSettingUp = pendingAction === `setup:${item.id}` || itemSetupTask?.state === 'running'
-                const okState = item.ready && !item.updateAvailable
-                const itemTone = isItemSettingUp
-                  ? 'is-busy'
-                  : daemonStopped
-                    ? (okState ? 'is-offline' : 'is-warn')
-                    : (okState ? 'is-ready' : 'is-warn')
+                const itemTone = isItemSettingUp || checkingRuntimeId === item.id ? 'is-busy' : runtimeIndicator(item, daemonStopped)
 
                 const itemLockedModelId = item.kind === 'custom'
                   ? (item.custom?.manualModels[0] ?? '')
@@ -2053,7 +2095,10 @@ export function MachineRuntimeConsole({
                 if (isItemSettingUp) {
                   insightText = itemSetupTask?.phaseLabel || (itemSetupTask?.intent === 'install' ? '正在安装…' : '正在升级…')
                   insightTone = 'busy'
-                } else if (!okState) {
+                } else if (checkingRuntimeId === item.id) {
+                  insightText = '正在检测连接'
+                  insightTone = 'busy'
+                } else if (item.needsAttention) {
                   insightText = item.updateAvailable && item.agent?.latestVersion
                     ? `可升级至 v${item.agent.latestVersion}`
                     : (item.agent?.setupRequired || !item.agent?.available)
@@ -2065,6 +2110,8 @@ export function MachineRuntimeConsole({
                 } else if (daemonStopped) {
                   insightText = itemLockedModelName ? `已锁定 ${itemLockedModelName}` : '后台暂停 · 待启动'
                   insightTone = 'offline'
+                } else if (item.awaitingVerification) {
+                  insightText = item.railStatus
                 } else if (itemLockedModelName) {
                   insightText = itemLockedModelName
                   insightTone = 'locked'
@@ -2112,7 +2159,7 @@ export function MachineRuntimeConsole({
                               <SignalStrengthBars ms={lastMs} />
                               <span className="mc-cart-ms">{lastMs}ms</span>
                             </span>
-                          ) : !okState && !daemonStopped ? (
+                          ) : item.needsAttention && !daemonStopped ? (
                             <span className="mc-cart-alert-tag">{item.updateAvailable ? '升级' : item.railStatus === '未安装' ? '未装' : '异常'}</span>
                           ) : item.version ? (
                             <span className="mc-cart-ver">v{item.version}</span>
@@ -2137,17 +2184,14 @@ export function MachineRuntimeConsole({
         <footer className="mc-rack-bus" aria-label="本机槽位遥测概览">
           <div className="mc-rack-matrix" role="group" aria-label="引擎槽位灯阵">
             {unifiedRuntimes.map((item) => {
-              const okState = item.ready && !item.updateAvailable
-              const pipTone = daemonStopped
-                ? (okState ? 'is-offline' : 'is-warn')
-                : (okState ? 'is-ready' : 'is-warn')
+              const pipTone = runtimeIndicator(item, daemonStopped)
               const isCurrent = selected?.id === item.id
               return (
                 <button
                   key={item.id}
                   type="button"
                   className={`mc-rack-pip ${pipTone}${isCurrent ? ' is-current' : ''}`}
-                  title={`${item.name} · ${daemonStopped && okState ? '后台已停止' : item.railStatus}`}
+                  title={`${item.name} · ${pipTone === 'is-offline' ? '后台已停止' : item.railStatus}`}
                   aria-label={`切换到 ${item.name}`}
                   onClick={() => setSelectedId(item.id)}
                 />
@@ -2460,7 +2504,7 @@ export function MachineRuntimeConsole({
               size="sm"
               variant="ghost"
               disabled={pendingAction !== null || daemonStopped}
-              title={daemonStopped ? '请先启动本机后台守护进程后再探测' : '重新探测本机 Runtime 引擎'}
+              title={daemonStopped ? '请先启动本机后台守护进程后再探测' : '检查版本并逐个测试待验证的本机引擎'}
               onClick={() => void handleGlobalRefresh()}
             >
               {pendingAction === 'refresh' ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <RefreshCw size={13} />}
@@ -2549,7 +2593,7 @@ export function MachineRuntimeConsole({
                           ? <Sparkles size={22} className="text-my-icon-secondary" />
                           : <ToolBrandIcon brand={selected.id} size={26} />}
                         <span
-                          className={`mc-hero-pip${isSelectedSettingUp ? ' is-busy' : daemonStopped ? ' is-offline' : selected.ready && !selected.updateAvailable ? ' is-ready' : ' is-warn'}`}
+                          className={`mc-hero-pip ${isSelectedSettingUp ? 'is-busy' : runtimeIndicator(selected, daemonStopped)}`}
                           aria-hidden="true"
                         />
                       </div>
@@ -2573,10 +2617,10 @@ export function MachineRuntimeConsole({
                               <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
                               <span>{selectedSetupTask?.phaseLabel ?? (selected.updateAvailable ? '正在升级…' : '正在安装…')}</span>
                             </span>
-                          ) : daemonStopped && selected.ready && !selected.updateAvailable ? (
+                          ) : daemonStopped && !selected.needsAttention ? (
                             <span className="text-my-secondary">已安装 · 后台已停止</span>
                           ) : (
-                            <span className={selected.ready && !selected.updateAvailable ? 'text-my-success-text' : 'text-my-warning-text'}>
+                            <span className={selected.needsAttention ? 'text-my-warning-text' : selected.awaitingVerification ? 'text-my-secondary' : 'text-my-success-text'}>
                               {selected.statusText}
                             </span>
                           )}
@@ -2733,7 +2777,7 @@ export function MachineRuntimeConsole({
                             </Button>
                           )
                         })()}
-                        {selected.kind === 'builtin' && selected.agent && !selected.ready && !selected.agent.setupRequired && selected.agent.available && selected.agent.launchKind !== 'sdk' && !daemonStopped && !isSelectedSettingUp && (
+                        {canTestSelected && !selected.ready && !daemonStopped && !isSelectedSettingUp && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -2741,7 +2785,7 @@ export function MachineRuntimeConsole({
                             onClick={() => void handleTestConnection(selected)}
                           >
                             {isSelectedTesting ? <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" /> : <RefreshCw size={12} aria-hidden="true" />}
-                            {isSelectedTesting ? '探测中…' : '重测连接'}
+                            {isSelectedTesting ? '探测中…' : selected.awaitingVerification ? '测试连接' : '重测连接'}
                           </Button>
                         )}
                         {selected.kind === 'builtin' && selected.agent?.availableMigration && (
@@ -2777,7 +2821,7 @@ export function MachineRuntimeConsole({
                     type="button"
                     className={`mc-osc${daemonStopped ? ' is-offline' : ''}${!daemonStopped && !isSelectedSettingUp && selected.needsAttention ? ' is-warn' : ''}`}
                     data-sweeping={isSelectedTesting || undefined}
-                    disabled={!hasIpc || daemonStopped || selected.kind !== 'builtin' || selected.agent?.launchKind === 'sdk' || !selected.agent?.available || Boolean(selected.agent?.setupRequired) || pendingAction !== null}
+                    disabled={!hasIpc || daemonStopped || !canTestSelected || pendingAction !== null}
                     title={daemonStopped ? '启动本机后台守护进程后可进行真实握手测速' : selected.agent?.launchKind === 'sdk' ? '内置 SDK 零外部进程延迟' : '点击发起真实握手探测'}
                     onClick={() => void handleTestConnection(selected)}
                   >
@@ -2785,7 +2829,7 @@ export function MachineRuntimeConsole({
                     <div className="mc-osc-head">
                       <span className="mc-osc-channel">
                         <span
-                          className={`mc-osc-ch-dot${daemonStopped ? ' is-offline' : isSelectedTesting || isSelectedSettingUp ? ' is-busy' : selected.ready && !selected.updateAvailable ? ' is-ok' : ' is-warn'}`}
+                          className={`mc-osc-ch-dot${daemonStopped ? ' is-offline' : isSelectedTesting || isSelectedSettingUp ? ' is-busy' : selected.needsAttention ? ' is-warn' : selected.ready ? ' is-ok' : ''}`}
                           aria-hidden="true"
                         />
                         <span className="mc-osc-label">
@@ -2802,13 +2846,13 @@ export function MachineRuntimeConsole({
                                 ? selectedLatestMs
                                 : selected.agent?.launchKind === 'sdk'
                                   ? 'SDK'
-                                  : selected.ready
+                                  : verified
                                     ? 'OK'
                                     : '—'}
                         </span>
                         {!daemonStopped && (
                           <span className="mc-osc-unit">
-                            {isSelectedSettingUp ? 'BUSY' : selectedLatestMs !== null ? 'ms' : selected.ready ? 'READY' : 'WAIT'}
+                            {isSelectedSettingUp ? 'BUSY' : selectedLatestMs !== null ? 'ms' : verified || selected.agent?.launchKind === 'sdk' ? 'READY' : 'WAIT'}
                           </span>
                         )}
                       </div>
@@ -2841,7 +2885,7 @@ export function MachineRuntimeConsole({
                         <circle className="mc-osc-ping" cx={oscGeometry.last.x} cy={oscGeometry.last.y} r="3.4" fill="none" stroke="var(--my-txt-success-primary)" strokeWidth="1.3" />
                         <circle className="mc-osc-live-dot" cx={oscGeometry.last.x} cy={oscGeometry.last.y} r="2.8" fill="var(--my-txt-success-primary)" stroke="var(--my-bg-panel-header)" strokeWidth="1.2" />
                       </svg>
-                    ) : !daemonStopped && selected.ready ? (
+                    ) : !daemonStopped && (selected.ready || isSelectedTesting) ? (
                       <svg className="mc-osc-svg" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true">
                         <line x1="0" y1="22" x2="200" y2="22" stroke="var(--my-border-subtle)" strokeDasharray="2 4" strokeWidth="1" />
                         <path
@@ -2880,11 +2924,11 @@ export function MachineRuntimeConsole({
                                 ? '应用内置直连'
                                 : selectedSamples.length > 0
                                   ? `${selectedSamples.length} 次采样 · 点击重测`
-                                  : selected.ready
+                                  : canTestSelected
                                     ? '点击发起握手测速'
                                     : '安装或修复后可测速'}
                       </span>
-                      {!daemonStopped && selected.kind === 'builtin' && selected.agent?.launchKind !== 'sdk' && (selected.ready || isSelectedSettingUp) && (
+                      {!daemonStopped && (canTestSelected || isSelectedSettingUp) && (
                         <span className="mc-osc-cue" aria-hidden="true">
                           {isSelectedTesting || isSelectedSettingUp ? <Loader2 size={11} className="motion-safe:animate-spin" /> : <Play size={10} />}
                         </span>
@@ -3306,9 +3350,7 @@ export function MachineRuntimeConsole({
                           </label>
                         )}
                         {isModelCatalogProvisional && (
-                          <span className="mc-sync-pill" role="status">
-                            <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />同步
-                          </span>
+                          <span className="mc-sync-pill" role="status">{selectedDescriptor?.models.length ? '内置预览' : '待刷新'}</span>
                         )}
                         {hasIpc && selectedDriverInstanceId && (
                           <button
@@ -3367,6 +3409,8 @@ export function MachineRuntimeConsole({
                               ? `未找到匹配「${modelSearchQuery.trim()}」的模型`
                               : selected.agent?.launchKind === 'sdk' && enabledProviderCount === 0
                                 ? '尚未启用模型供应商，配置后即可在 Pi 原生引擎直接使用'
+                                : isModelCatalogProvisional
+                                  ? '刷新目录以连接引擎并读取可用模型'
                                 : selectedDriverInstanceId
                                   ? '暂无已发现模型，可在下方直接声明模型 ID'
                                   : '该引擎未接入自动模型目录，可在下方手动声明模型 ID'}
@@ -3709,7 +3753,7 @@ export function MachineRuntimeConsole({
                       <div className="mc-diag-kpi">
                         <span className="mc-diag-kpi-k">协议与版本</span>
                         <span className="mc-diag-kpi-v">
-                          {probeInfo[selected.id]?.protocolVersion ? `ACP v${probeInfo[selected.id].protocolVersion}` : selected.protocolLabel}
+                          {verification?.protocolVersion ? `ACP v${verification.protocolVersion}` : selected.protocolLabel}
                         </span>
                         <span className="mc-diag-kpi-sub">{selected.version ? `适配版本 v${selected.version}` : selected.statusText}</span>
                       </div>
@@ -3733,10 +3777,10 @@ export function MachineRuntimeConsole({
                           )}
                         </div>
                         <span className="mc-diag-kpi-v">
-                          {selected.agent?.checkedAt ? new Date(selected.agent.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '尚未记录'}
+                          {verification ? new Date(verification.checkedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '尚未记录'}
                         </span>
                         <span className="mc-diag-kpi-sub">
-                          {selected.agent?.checkedAt ? new Date(selected.agent.checkedAt).toLocaleDateString('zh-CN') : '点击示波屏发起核验'}
+                          {verification ? new Date(verification.checkedAt).toLocaleDateString('zh-CN') : '点击示波屏发起核验'}
                         </span>
                       </div>
                     </div>

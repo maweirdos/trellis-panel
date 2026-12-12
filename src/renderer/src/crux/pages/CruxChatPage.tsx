@@ -2,7 +2,7 @@ import { useMemo, type JSX } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Tooltip } from '../../my/ui'
 import { useAgentChatBridge } from '../agent-chat-bridge'
-import { openConversationInGlobalChat } from '../execution'
+import { openConversationInGlobalChat } from '../execution/navigation'
 import { useCrux } from '../store'
 import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../workspace-host'
 

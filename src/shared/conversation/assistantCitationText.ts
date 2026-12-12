@@ -1,12 +1,11 @@
-import * as Option from 'effect/Option'
-import * as Schema from 'effect/Schema'
+import type { AssistantCitation } from './assistantCitations'
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  AssistantCitation,
-} from './assistantCitations'
+  validCitationFields,
+} from './assistantCitationFields'
 
 export const LOCAL_ASSISTANT_CITATION_ENVIRONMENT = 'local'
 const CITATION_PROTOCOL = 'crux-citation:'
@@ -19,7 +18,6 @@ const CITATION_LINK = new RegExp(
   String.raw`\[Assistant quote\]\((${CITATION_HREF_PREFIX}[^\s)]{1,${MAX_CITATION_HREF_LENGTH - CITATION_HREF_PREFIX.length}})\)`,
   'g',
 )
-const decodeCitation = Schema.decodeUnknownOption(AssistantCitation)
 
 export function withAssistantCitationComment(citation: AssistantCitation, comment: string): AssistantCitation {
   const { comment: _previousComment, ...source } = citation
@@ -58,12 +56,13 @@ function parseAssistantCitationHref(href: string): AssistantCitation | null {
     const start = url.searchParams.get('start') ?? ''
     const end = url.searchParams.get('end') ?? ''
     if (!/^\d{1,16}$/u.test(start) || !/^\d{1,16}$/u.test(end)) return null
-    const [environmentId, threadId, messageId] = parts.map(decodeURIComponent)
-    return Option.getOrNull(decodeCitation({
-      version: 1, environmentId, threadId, messageId, text: url.searchParams.get('text'),
-      start: Number(start), end: Number(end), prefix: url.searchParams.get('prefix'), suffix: url.searchParams.get('suffix'),
+    const [environmentId, threadId, messageId] = parts.map(part => decodeURIComponent(part).trim())
+    const citation = {
+      version: 1 as const, environmentId, threadId, messageId, text: url.searchParams.get('text') ?? '',
+      start: Number(start), end: Number(end), prefix: url.searchParams.get('prefix') ?? '', suffix: url.searchParams.get('suffix') ?? '',
       ...(comment === null ? {} : { comment }),
-    }))
+    }
+    return validCitationFields(citation) ? citation : null
   } catch {
     return null
   }

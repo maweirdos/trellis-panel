@@ -5,7 +5,7 @@ import { BookOpen, ChevronRight, CircleHelp, CircleUser, FolderInput, House, Lay
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { useApp, type Page } from '../../store'
 import { inboxGroups, useCrux } from '../../crux/store'
-import { useTaskExecutions } from '../../crux/execution'
+import { useTaskExecutions } from '../../crux/execution/useTaskExecutions'
 import { buildActivitySections } from '../../applications/activity-model'
 import { useMy } from '../store'
 import { DisclosureGrid } from '../ui'
@@ -134,7 +134,7 @@ export function WorkspaceSidebar(): JSX.Element {
         <button
           type="button"
           aria-label="机器与 Runtime 中心"
-          title={readyRuntimeCount > 0 ? `机器与 Runtime 中心（${readyRuntimeCount} 个本机引擎就绪）` : '机器与 Runtime 中心（待探测或配置引擎）'}
+          title={readyRuntimeCount > 0 ? `机器与 Runtime 中心（检测到 ${readyRuntimeCount} 个本机引擎）` : '机器与 Runtime 中心（待探测或配置引擎）'}
           aria-current={page === 'machines' ? 'page' : undefined}
           onPointerEnter={() => preloadPage('machines')}
           onFocus={() => preloadPage('machines')}

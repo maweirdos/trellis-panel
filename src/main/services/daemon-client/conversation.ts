@@ -4,7 +4,7 @@ import type { ConversationCheckpointDiffResult, ConversationCommandState, Conver
 import type { ConversationThreadCommandState, ConversationThreadEventPage, ConversationThreadHistoryPage, ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
 import type { ConversationDriverDescriptor } from '../../../shared/conversation/driverCatalog'
 import type { ConversationAttachmentBytesInput, ConversationAttachmentContent, StagedConversationAttachment } from '../../../shared/conversation/attachments'
-import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
+import type { ConversationThreadSummary } from '../../../shared/conversation/agent-binding'
 import type { ConversationKnowledgeAttachment } from '../../../shared/conversation/knowledge-reference'
 import { conversationTaskScopeSchema } from '../../../shared/conversation/task-scope'
 import type { NativeConversationTask } from '../../../shared/conversation/task-native'
@@ -45,7 +45,7 @@ export const createConversationThread = async (root: string, input: CreateInput,
 
 export const listConversationThreads = async (root: string, isCurrent?: () => boolean, filter: RuntimeBody<'runtime.conversationList'> = {}): Promise<Awaited<ReturnType<TrellisApi['conversationList']>>> => {
   try {
-    const threads = await runtimeCall<readonly OrchestrationV2AppThread[], 'runtime.conversationList'>(root, 'runtime.conversationList', filter, undefined, isCurrent)
+    const threads = await runtimeCall<readonly ConversationThreadSummary[], 'runtime.conversationList'>(root, 'runtime.conversationList', filter, undefined, isCurrent)
     return { ok: true, threads }
   } catch (error) { return failure(error) }
 }

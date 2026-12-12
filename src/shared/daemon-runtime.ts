@@ -35,17 +35,12 @@ import {
   ConversationAttachmentWireBytesSchema, ConversationAttachmentWireKnowledgeSchema, conversationAttachmentReferenceFields,
 } from './conversation/attachments'
 
-import {
-  RUNTIME_BULK,
-  runtimeBlobSchema,
-  runtimeCursorSchema,
-  runtimeStatusSchema,
-  runtimeWireSchema,
-  type RuntimeBlob,
-  type RuntimeCursor,
-  type RuntimeWire
-} from './daemon/wire'
-export { RUNTIME_BULK, runtimeBlobSchema, runtimeCursorSchema, runtimeStatusSchema, runtimeWireSchema, type RuntimeBlob, type RuntimeCursor, type RuntimeWire }
+import { runtimeCursorSchema } from './daemon/wire'
+import type { RUNTIME_BODY_METHOD_NAMES } from './daemon/method-manifest'
+export { RUNTIME_BULK, runtimeBlobSchema, runtimeCursorSchema, runtimeStatusSchema, runtimeWireSchema, type RuntimeBlob, type RuntimeCursor, type RuntimeWire } from './daemon/wire'
+export { runtimeRequests, runtimeResults, type RuntimeMethod, type RuntimeRequest, type RuntimeResult, RUNTIME_MUTATING_METHODS } from './daemon/runtime-protocol'
+export { CONVERSATION_METHOD_SET as CONVERSATION_RUNTIME_METHODS } from './daemon/method-manifest'
+
 const id = z.string().min(1).max(200).regex(/^[\w.-]+$/)
 const empty = z.object({}).strict()
 const conversationSequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
@@ -53,35 +48,6 @@ const conversationPageLimit = z.number().int().min(1).max(CONVERSATION_READ_PAGE
 const taskConversation = z.object({ task: nativeConversationTaskSchema.optional() }).strict()
 export const desktopConversationTaskFields = { task: conversationTaskLocatorSchema.optional() }
 const session = z.object({ sessionId: id }).strict()
-/** Payloads are parsed after bounded wire/blob resolution, immediately before invoking the real facade. */
-export const CONVERSATION_RUNTIME_METHODS: ReadonlySet<string> = new Set([
-  'runtime.conversationModels',
-  'runtime.conversationTaskScope',
-  'runtime.conversationCreate',
-  'runtime.conversationWorkTaskDraftStart',
-  'runtime.conversationWorkTaskDraftRead',
-  'runtime.conversationList',
-  'runtime.conversationSearch',
-  'runtime.conversationCheckpointDiff',
-  'runtime.conversationRead',
-  'runtime.conversationCommand',
-  'runtime.conversationEvents',
-  'runtime.conversationApply',
-  'runtime.conversationThreadCommand',
-  'runtime.conversationEventDelta',
-  'runtime.conversationHistory',
-  'runtime.conversationDrivers',
-  'runtime.conversationDescribeDriver',
-  'runtime.conversationAttachmentStage',
-  'runtime.conversationAttachmentList',
-  'runtime.conversationAttachmentRelease',
-  'runtime.conversationAttachmentRead',
-  'runtime.taskPlanningCatalog',
-  'runtime.taskPlanningLaunch',
-  'runtime.taskPlanningObserve',
-  'runtime.taskPlanningStop',
-])
-
 export const runtimeBodies = {
   ...taskPlanningRuntimeBodies,
   'runtime.workflowCutover': nativeWorkflowCutoverRequestSchema,
@@ -101,7 +67,10 @@ export const runtimeBodies = {
   'runtime.conversationTaskScope': nativeConversationTaskSchema,
   'runtime.conversationModels': taskConversation.extend({ instanceId: z.string().min(1).max(64).default('codex') }),
   'runtime.conversationDrivers': taskConversation,
-  'runtime.conversationDescribeDriver': taskConversation.extend({ instanceId: z.string().min(1).max(64).regex(/^[\w.-]+$/) }),
+  'runtime.conversationDescribeDriver': taskConversation.extend({
+    instanceId: z.string().min(1).max(64).regex(/^[\w.-]+$/),
+    refresh: z.boolean().optional()
+  }),
   'runtime.conversationCreate': taskConversation.extend({
     title: z.string().max(500).optional(), text: z.string().max(120000), workTaskSourceText: workTaskSourceTextSchema.optional(),
     standingInstructions: z.string().max(120000).optional(),
@@ -209,48 +178,9 @@ export const runtimeBodies = {
   'runtime.workflow.resolveMaterialOwner': z.object({ relativePath: z.string().min(1).max(8192) }).strict(),
   'runtime.workflow.isManagedOrigin': session.extend({ generation: id.optional(), associationOnly: z.boolean().optional() }).strict(),
   'runtime.events': z.object({ after: runtimeCursorSchema.nullable(), limit: z.number().int().min(1).max(100).default(100) }).strict()
-} as const
-const wireRequests = Object.fromEntries(Object.keys(runtimeBodies).map(key => [key, runtimeWireSchema])) as { [M in keyof typeof runtimeBodies]: typeof runtimeWireSchema }
-const wireResults = Object.fromEntries(Object.keys(runtimeBodies).map(key => [key, runtimeWireSchema])) as { [M in keyof typeof runtimeBodies]: typeof runtimeWireSchema }
-export const runtimeRequests = {
-  ...wireRequests,
-  'runtime.status': empty,
-  'runtime.command': z.object({ commandId: z.string().uuid() }).strict(),
-  'runtime.blob.open': z.object({ bytes: runtimeBlobSchema.shape.bytes, sha256: runtimeBlobSchema.shape.sha256 }).strict(),
-  'runtime.blob.append': z.object({ id: z.string().uuid(), offset: z.number().int().nonnegative().safe(), data: z.string().max(RUNTIME_BULK.chunkBytes * 4 / 3) }).strict(),
-  'runtime.blob.seal': z.object({ id: z.string().uuid() }).strict(),
-  'runtime.blob.read': z.object({ blob: runtimeBlobSchema, offset: z.number().int().nonnegative().safe() }).strict(),
-  'runtime.blob.release': z.object({ id: z.string().uuid() }).strict()
-} as const
-export const runtimeResults = {
-  ...wireResults,
-  'runtime.status': runtimeStatusSchema,
-  'runtime.command': z.object({ state: z.enum(['absent', 'dispatching', 'completed', 'unknown']), result: runtimeWireSchema.optional() }).strict(),
-  'runtime.blob.open': runtimeBlobSchema,
-  'runtime.blob.append': z.object({ offset: z.number().int().nonnegative().safe() }).strict(),
-  'runtime.blob.seal': runtimeBlobSchema,
-  'runtime.blob.read': z.object({ data: z.string().max(RUNTIME_BULK.chunkBytes * 4 / 3), next: z.number().int().nonnegative().safe(), done: z.boolean() }).strict(),
-  'runtime.blob.release': z.null()
-} as const
-export type RuntimeMethod = keyof typeof runtimeRequests
+} as const satisfies Record<(typeof RUNTIME_BODY_METHOD_NAMES)[number], z.ZodType>
 export type RuntimeBodyMethod = keyof typeof runtimeBodies
 export type RuntimeBody<M extends RuntimeBodyMethod> = z.input<(typeof runtimeBodies)[M]>
 export type ConversationDesktopBody<M extends RuntimeBodyMethod> = Omit<RuntimeBody<M>, 'task'> & {
   task?: z.input<typeof conversationTaskLocatorSchema>
 }
-export type RuntimeRequest<M extends RuntimeMethod> = z.input<(typeof runtimeRequests)[M]>
-export type RuntimeResult<M extends RuntimeMethod> = z.infer<(typeof runtimeResults)[M]>
-export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
-  'runtime.taskPlanningLaunch', 'runtime.taskPlanningStop',
-  'runtime.workflowCutover',
-  'runtime.taskPreparation',
-  'runtime.taskExecution',
-  'runtime.privateSend', 'runtime.privateCancel', 'runtime.privateEnd', 'runtime.privateRespond', 'runtime.privateConfigure', 'runtime.privateRecoverModel',
-  'runtime.workcopyUse',
-  'runtime.workcopyCleanup',
-  'runtime.knowledge',
-  'runtime.conversationAttachmentStage', 'runtime.conversationAttachmentRelease',
-  'runtime.conversationCreate', 'runtime.conversationApply', 'runtime.conversationWorkTaskDraftStart', 'runtime.new', 'runtime.handoffCreate', 'runtime.handoffCancel', 'runtime.prompt', 'runtime.cancel', 'runtime.end', 'runtime.resume', 'runtime.configure', 'runtime.recover', 'runtime.bind', 'runtime.permission',
-  'runtime.profileSave', 'runtime.profileDelete', 'runtime.historyUpdate', 'runtime.historyRetry', 'runtime.historyDelete', 'runtime.historyRegenerateTitle', 'runtime.setup', 'runtime.probe',
-  'runtime.workflow.preview', 'runtime.workflow.start', 'runtime.workflow.stop', 'runtime.workflow.previewRevision', 'runtime.workflow.acceptRevision', 'runtime.workflow.cancelRevision'
-]
