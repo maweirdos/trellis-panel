@@ -36,7 +36,7 @@ const TRACK_PARTICLE_COUNT = 36
 
 /* ---------------- 经典 6 款精雕 SVG 滑块 ---------------- */
 
-function ClassicEffortEmblem({
+export function ClassicEffortEmblem({
   styleKind,
   toneKind,
   level,
@@ -372,7 +372,7 @@ function ClassicEffortEmblem({
 
 /* ---------------- 圆形动态机械滑块 Canvas ---------------- */
 
-function CircularAnimatedEmblem({
+export function CircularAnimatedEmblem({
   styleKind,
   toneKind,
   level,
@@ -913,20 +913,25 @@ function KineticTrackCanvas({
 
 /* ---------------- 像素灯塔水晶球全境轨（激活行独占 WebGL2，非激活行零 WebGL 静态蓝图） ---------------- */
 
-function PixelLighthouseTrackCanvas({
+export function PixelLighthouseTrackCanvas({
   count,
   visualFloat,
   active,
-  isDark
+  isDark,
+  cellAligned = false
 }: {
   count: number
   visualFloat: number
   active: boolean
   isDark: boolean
+  cellAligned?: boolean
 }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const redraw = useRef<() => void>()
   const propsRef = useRef({ count, visualFloat, active, isDark })
   propsRef.current = { count, visualFloat, active, isDark }
+
+  useEffect(() => { redraw.current?.() }, [visualFloat])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -946,35 +951,41 @@ function PixelLighthouseTrackCanvas({
         const cur = propsRef.current
         const p = norm(cur.visualFloat, cur.count)
         renderPixelLighthouseScene(actx, p, 1.2)
-        drawPixelLighthouseFallback2D(canvas, art, p, cur.count, false, cur.isDark)
+        drawPixelLighthouseFallback2D(canvas, art, p, cur.count, false, cur.isDark, cellAligned)
       }
+      redraw.current = drawStatic
       drawStatic()
       const ro = new ResizeObserver(drawStatic)
       ro.observe(canvas)
-      return () => ro.disconnect()
+      return () => {
+        redraw.current = undefined
+        ro.disconnect()
+      }
     }
 
     // 激活行：优先使用真 3D 球面折射 WebGL2 着色器，无 WebGL2 自动回退 2D
-    const glRenderer = createPixelGlassWebGLRenderer(canvas)
+    const glRenderer = createPixelGlassWebGLRenderer(canvas, cellAligned)
     let smoothPos = norm(propsRef.current.visualFloat, propsRef.current.count)
 
     const paint = (sec: number, dt: number): void => {
       const cur = propsRef.current
       const target = norm(cur.visualFloat, cur.count)
-      smoothPos = reduced ? target : smoothPos + (target - smoothPos) * Math.min(1, dt * 11)
+      smoothPos = reduced || cellAligned ? target : smoothPos + (target - smoothPos) * Math.min(1, dt * 11)
       renderPixelLighthouseScene(actx, smoothPos, sec)
       if (glRenderer) {
         glRenderer.draw(art, smoothPos, smoothPos, cur.count, true, cur.isDark)
       } else {
-        drawPixelLighthouseFallback2D(canvas, art, smoothPos, cur.count, true, cur.isDark)
+        drawPixelLighthouseFallback2D(canvas, art, smoothPos, cur.count, true, cur.isDark, cellAligned)
       }
     }
 
     if (reduced) {
+      redraw.current = () => paint(1.8, 0.016)
       paint(1.8, 0.016)
       const ro = new ResizeObserver(() => paint(1.8, 0.016))
       ro.observe(canvas)
       return () => {
+        redraw.current = undefined
         ro.disconnect()
         glRenderer?.dispose()
       }
@@ -993,7 +1004,7 @@ function PixelLighthouseTrackCanvas({
       window.cancelAnimationFrame(rafId)
       glRenderer?.dispose()
     }
-  }, [active, count, isDark])
+  }, [active, count, isDark, cellAligned])
 
   return (
     <canvas

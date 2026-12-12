@@ -293,6 +293,7 @@ uniform float uPower;
 uniform float uActive;
 uniform float uDarkUi;
 uniform float uStops;
+uniform float uCellAligned;
 
 vec3 toBlueprint(vec3 c, float darkUi) {
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
@@ -320,7 +321,7 @@ void main() {
   float h = uRes.y;
   float w = uRes.x;
   float r = h * 0.47;
-  float pad = h * 0.50;
+  float pad = mix(h * 0.50, w / (2.0 * max(2.0, uStops)), uCellAligned);
   float cx = mix(pad, w - pad, uPos);
   vec2 center = vec2(cx, h * 0.50);
 
@@ -404,7 +405,7 @@ export interface PixelGlassWebGLRenderer {
 }
 
 /** 创建 WebGL2 实时球面折射渲染器（仅用于激活行，避免多行耗尽 WebGL 上下文上限） */
-export function createPixelGlassWebGLRenderer(canvas: HTMLCanvasElement): PixelGlassWebGLRenderer | null {
+export function createPixelGlassWebGLRenderer(canvas: HTMLCanvasElement, cellAligned = false): PixelGlassWebGLRenderer | null {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
   if (!gl) return null
 
@@ -454,6 +455,7 @@ export function createPixelGlassWebGLRenderer(canvas: HTMLCanvasElement): PixelG
   const uActive = gl.getUniformLocation(prog, 'uActive')
   const uDarkUi = gl.getUniformLocation(prog, 'uDarkUi')
   const uStops = gl.getUniformLocation(prog, 'uStops')
+  const uCellAligned = gl.getUniformLocation(prog, 'uCellAligned')
 
   return {
     draw(artCanvas, pos, power, stops, active, darkUi) {
@@ -476,6 +478,7 @@ export function createPixelGlassWebGLRenderer(canvas: HTMLCanvasElement): PixelG
       gl.uniform1f(uActive, active ? 1.0 : 0.0)
       gl.uniform1f(uDarkUi, darkUi ? 1.0 : 0.0)
       gl.uniform1f(uStops, stops)
+      gl.uniform1f(uCellAligned, cellAligned ? 1 : 0)
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
     },
     dispose() {
@@ -495,7 +498,8 @@ export function drawPixelLighthouseFallback2D(
   pos: number,
   stops: number,
   active: boolean,
-  darkUi: boolean
+  darkUi: boolean,
+  cellAligned = false
 ): void {
   const rect = canvas.getBoundingClientRect()
   const w = Math.floor(rect.width)
@@ -514,7 +518,7 @@ export function drawPixelLighthouseFallback2D(
   ctx.clearRect(0, 0, w, h)
   ctx.imageSmoothingEnabled = false
 
-  const pad = h * 0.5
+  const pad = cellAligned ? w / (2 * Math.max(2, stops)) : h * 0.5
   const cx = pad + pos * Math.max(1, w - pad * 2)
   const r = h * 0.45
 
