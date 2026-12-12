@@ -419,18 +419,19 @@ function defaultModelName(item: UnifiedRuntimeItem, defaults?: Record<string, Ac
   return id ? parseModelDisplay(id, id).cleanName : ''
 }
 
-function RuntimeRoles({ runtime, defaultModel, models, onPreview, onManage }: {
-  runtime: UnifiedRuntimeItem
-  defaultModel?: ModelCatalogCardItem
-  models: readonly ModelCatalogCardItem[]
-  onPreview: (id: string | null) => void
-  onManage?: () => void
-}): JSX.Element {
+interface RuntimeRole {
+  agent: CruxAgent
+  target?: ModelCatalogCardItem
+  modelName: string
+  label: string
+}
+
+function useRuntimeRoles(runtime: UnifiedRuntimeItem | null, models: readonly ModelCatalogCardItem[], defaultModel?: ModelCatalogCardItem): RuntimeRole[] {
   const agents = useCrux(state => state.snapshot?.agents)
   const agentMeta = useCollaborationPlatform(state => state.agentMeta)
-  const stackRef = useRef<HTMLDivElement>(null)
   const bindings = useLocalExecutionSlot(useShallow(state => {
-    const models = new Map<CruxAgent, string>()
+    const assigned = new Map<CruxAgent, string>()
+    if (!runtime) return assigned
     for (const agent of agents ?? []) {
       if (agent.archived) continue
       const customId = agentMeta[agent.id]?.customRuntimeId
@@ -440,22 +441,32 @@ function RuntimeRoles({ runtime, defaultModel, models, onPreview, onManage }: {
         : runtimeId === runtime.id || runtimeId === runtime.agent?.id
           || (runtimeId === 'claude-code' && runtime.id === 'claude')
           || (runtimeId === 'claude' && runtime.id === 'claude-code')
-      if (matches) models.set(agent, slot.model)
+      if (matches) assigned.set(agent, slot.model)
     }
-    return models
+    return assigned
   }))
-  const roles = Array.from(bindings, ([agent, model]) => {
+  return Array.from(bindings, ([agent, model]) => {
     const pinned = model && model !== 'follow-runtime' ? model : null
     const target = pinned ? models.find(item => item.id === pinned) : defaultModel
-    const name = target?.displayName || pinned || '跟随引擎默认模型'
-    return { agent, target, label: `${agent.name} · ${name}` }
+    const modelName = target?.displayName || pinned || '跟随引擎默认'
+    return { agent, target, modelName, label: `${agent.name} · ${modelName}` }
   })
-  const previewEvents = (target?: ModelCatalogCardItem) => ({
-    onPointerEnter: () => onPreview(target?.id ?? null),
+}
+
+function RuntimeRoles({ runtime, roles, onPreview, onManage }: {
+  runtime: UnifiedRuntimeItem
+  roles: readonly RuntimeRole[]
+  onPreview: (id: string | null) => void
+  onManage?: () => void
+}): JSX.Element {
+  const stackRef = useRef<HTMLDivElement>(null)
+  const previewEvents = (agent: CruxAgent) => ({
+    onPointerEnter: () => onPreview(agent.id),
     onPointerLeave: () => onPreview(null),
-    onFocus: () => onPreview(target?.id ?? null),
+    onFocus: () => onPreview(agent.id),
     onBlur: () => onPreview(null)
   })
+  const single = roles.length === 1 ? roles[0] : null
   const visible = roles.length > 5 ? roles.slice(0, 4) : roles
   const remaining = roles.length - visible.length
   const inspectAgent = (id: string): void => {
@@ -466,11 +477,25 @@ function RuntimeRoles({ runtime, defaultModel, models, onPreview, onManage }: {
 
   return (
     <section className="mc-roles" aria-label={`${runtime.name} 关联角色 ${roles.length}`}>
-      {roles.length > 0 && (
+      {single ? (
+        <button type="button" className="mc-role-profile" aria-label={single.label}
+          disabled={!onManage} {...previewEvents(single.agent)} onClick={() => inspectAgent(single.agent.id)}
+          onMouseEnter={event => {
+            const lines = event.currentTarget.querySelectorAll('.truncate')
+            const clipped = Array.from(lines).some(line => !line.clientWidth || line.scrollWidth > line.clientWidth)
+            event.currentTarget.title = clipped ? single.label : ''
+          }}>
+          <span className="mc-role"><AgentAvatar avatarId={single.agent.avatarId} size={32} /></span>
+          <span className="mc-role-details">
+            <span className="my-item-title truncate">{single.agent.name}</span>
+            <span className="my-item-description truncate">{single.modelName}</span>
+          </span>
+        </button>
+      ) : roles.length > 0 && (
         <div className="mc-role-stack" ref={stackRef}>
-          {visible.map(({ agent, label, target }) => (
+          {visible.map(({ agent, label }) => (
             <Tooltip key={agent.id} label={label} side="bottom" wrap>
-              <button type="button" className="mc-role" aria-label={agent.name} {...previewEvents(target)}
+              <button type="button" className="mc-role" aria-label={agent.name} {...previewEvents(agent)}
                 disabled={!onManage} onClick={() => inspectAgent(agent.id)}>
                 <AgentAvatar avatarId={agent.avatarId} size={30} />
               </button>
@@ -485,9 +510,9 @@ function RuntimeRoles({ runtime, defaultModel, models, onPreview, onManage }: {
             )}>
               {close => (
                 <div className="mc-pop-list my-scrollbar">
-                  {roles.slice(visible.length).map(({ agent, label, target }) => (
+                  {roles.slice(visible.length).map(({ agent, label }) => (
                     <button key={agent.id} type="button" className="my-menu-item" title={label} disabled={!onManage}
-                      {...previewEvents(target)} onClick={() => { close(); inspectAgent(agent.id) }}>
+                      {...previewEvents(agent)} onClick={() => { close(); inspectAgent(agent.id) }}>
                       <AgentAvatar avatarId={agent.avatarId} size={22} />
                       <span className="truncate">{agent.name}</span>
                     </button>
@@ -499,7 +524,7 @@ function RuntimeRoles({ runtime, defaultModel, models, onPreview, onManage }: {
         </div>
       )}
       {onManage && (
-        <Tooltip label={`管理角色 · ${roles.length} 个关联`} side="bottom">
+        <Tooltip label="管理角色" side="bottom">
           <button type="button" className="mc-roles-label" aria-label="管理角色" onClick={onManage}>
             <UsersRound size={15} />{!roles.length && '关联角色'}
           </button>
@@ -620,7 +645,7 @@ export function MachineRuntimeConsole({
   const [modelSearchQuery, setModelSearchQuery] = useState('')
   const [effortPreview, setEffortPreview] = useState<{ modelId: string; index: number } | null>(null)
   const [hoverModelId, setHoverModelId] = useState<string | null>(null)
-  const [roleModelId, setRoleModelId] = useState<string | null>(null)
+  const [previewAgentId, setPreviewAgentId] = useState<string | null>(null)
   const [addingModel, setAddingModel] = useState(false)
   const [savingDefaults, setSavingDefaults] = useState(false)
   const [history, setHistory] = useState<Record<string, ModelHistory>>({})
@@ -1434,13 +1459,13 @@ export function MachineRuntimeConsole({
   useLayoutEffect(() => {
     setEffortPreview(null)
     setHoverModelId(null)
-    setRoleModelId(null)
+    setPreviewAgentId(null)
     setSampleTime(null)
     if (stageScroll.current) stageScroll.current.scrollTop = 0
   }, [selected?.id, stageTab])
 
   useEffect(() => {
-    if (!active) setRoleModelId(null)
+    if (!active) setPreviewAgentId(null)
   }, [active])
 
   const locateModel = (): void => {
@@ -1654,6 +1679,8 @@ export function MachineRuntimeConsole({
     () => selectedModelCards.find(item => selectedModelId ? item.id === selectedModelId : item.isEngineDefault),
     [selectedModelCards, selectedModelId]
   )
+  const runtimeRoles = useRuntimeRoles(selected, selectedModelCards, effectiveModel)
+  const roleModelId = runtimeRoles.find(role => role.agent.id === previewAgentId)?.target?.id
 
   const modelQualifiers = useMemo(() => {
     const groups = new Map<string, ModelCatalogCardItem[]>()
@@ -2480,8 +2507,8 @@ export function MachineRuntimeConsole({
                       </button>
                     </div>
                   </div>
-                  <RuntimeRoles runtime={selected} defaultModel={effectiveModel} models={selectedModelCards}
-                    onPreview={setRoleModelId} onManage={onManageAgents} />
+                  <RuntimeRoles runtime={selected} roles={runtimeRoles}
+                    onPreview={setPreviewAgentId} onManage={onManageAgents} />
                   <div className="mc-telemetry">
                     <div className="mc-meter" data-busy={active && isSelectedTesting} data-testable={canTestSelected}>
                       <button type="button" className="mc-reading" title={selected.updateAvailable ? selected.statusText : '查看诊断记录'} onClick={() => setStageTab('diag')}>

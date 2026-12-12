@@ -22,6 +22,7 @@ interface ChipProps {
 
 const clock = (time: number): string => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
 const readout = (sample: RuntimeProbe): string => `${clock(sample.at)}  ${sample.ms === null ? '失败' : `${sample.ms} ms`}`
+const handshake = 'M0 60H60C83 60 87 43 99 43S115 76 126 76C141 76 143 16 157 16S174 96 188 96C200 96 204 49 217 49S230 60 254 60H294'
 
 export function RuntimeChip({ brand, onClick, level }: ChipProps): JSX.Element {
   const id = useId().replace(/:/g, '')
@@ -81,7 +82,7 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
   const pulse = (
     <svg className="mc-pulse" viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
       <defs>
-        <path id={`${id}-pulse`} pathLength="100" d="M0 60H68C98 60 102 50 112 50S124 69 132 69C141 69 143 18 153 18S163 96 174 96C184 96 186 52 199 52S219 60 237 60H300" />
+        <path id={`${id}-pulse`} pathLength="100" d={handshake} />
       </defs>
       <g fill="none" stroke="currentColor" strokeLinecap="round">
         <use href={`#${id}-pulse`} strokeWidth="3" opacity=".28" />
@@ -91,20 +92,32 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
     </svg>
   )
   if (last < 1) {
+    const failed = latest?.ms === null
     const link = (
       <>
         <svg className="mc-carrier" viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id={`${id}-carrier`} gradientUnits="userSpaceOnUse" x2="300">
               <stop stopColor="currentColor" stopOpacity=".08" />
-              <stop offset=".65" stopColor="currentColor" stopOpacity=".7" />
+              <stop offset=".48" stopColor="currentColor" stopOpacity=".9" />
               <stop offset="1" stopColor="currentColor" />
             </linearGradient>
+            <linearGradient id={`${id}-echo`} x2="0" y2="1">
+              <stop stopColor="currentColor" stopOpacity=".22" />
+              <stop offset=".55" stopColor="currentColor" stopOpacity=".02" />
+              <stop offset="1" stopColor="currentColor" stopOpacity=".14" />
+            </linearGradient>
           </defs>
-          <path d={latest ? 'M0 60H294' : 'M0 60 C48 60 54 48 88 48 S139 79 174 79 S210 48 241 48 S265 60 294 60'}
-            fill="none" stroke={`url(#${id}-carrier)`} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          {latest ? (
+            <path d={failed ? 'M0 60H60C83 60 87 43 99 43S115 76 126 76S145 60 162 60H180M200 60H226M246 60H272' : handshake}
+              fill={failed ? 'none' : `url(#${id}-echo)`} stroke={`url(#${id}-carrier)`} strokeWidth={1.65}
+              strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          ) : (
+            <path d="M0 60 C48 60 54 48 88 48 S139 79 174 79 S210 48 241 48 S265 60 294 60"
+              fill="none" stroke={`url(#${id}-carrier)`} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          )}
         </svg>
-        <span className="mc-link-node" data-failed={latest?.ms === null} aria-hidden="true" />
+        <span className="mc-link-node" data-failed={failed} aria-hidden="true" />
         {busy && pulse}
         {latest && <output><time>{clock(latest.at)}</time></output>}
       </>
