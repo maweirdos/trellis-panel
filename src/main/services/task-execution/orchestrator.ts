@@ -2,6 +2,7 @@ import { profileRoot } from '../../platform/storage-paths'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { TaskSessionStore } from './session-store'
+import { OrphanReconciler } from './orphan-reconciler'
 import { basename, join } from 'node:path'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type {
@@ -3065,56 +3066,19 @@ export class TaskExecutionOrchestrator {
     })
   }
 
-  private orphanCheckInFlight = new Set<string>()
-  private lastOrphanReconcileAt = 0
-
-  private verifyAndPruneOrphanSession(session: TaskExecutionSession): void {
-    if (!session.threadId) return
-    if (isActiveTaskExecutionStatus(session.status)) return
-    if (this.orphanCheckInFlight.has(session.id)) return
-    const cwd = this.executionCwdFor(session)
-    try {
-      checkedDirectory(cwd)
-    } catch {
-      // 工作树目录已经不存在：直接清理孤儿记录
-      this.orphanCheckInFlight.add(session.id)
-      void this.remove(session.id, {
-        skipThreadDelete: true,
-        detachIfDirty: true,
-      }).finally(() => this.orphanCheckInFlight.delete(session.id))
-      return
-    }
-    this.orphanCheckInFlight.add(session.id)
-    const threadId = session.threadId
-    const sessionId = session.id
-    void readConversationThread(cwd, threadId, () => !this.disposed)
-      .then(async (res) => {
-        // 归档线程 readConversationThread 依然返回 ok: true；守护进程重启瞬断返回 E_UNAVAILABLE，
-        // 仅明确 E_NOT_FOUND 时才判定线程已被彻底删除，避免任何误删。
-        if (!res.ok && res.code === 'E_NOT_FOUND') {
-          await this.remove(sessionId, {
-            skipThreadDelete: true,
-            detachIfDirty: true,
-          })
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.orphanCheckInFlight.delete(sessionId)
-      })
-  }
+  private readonly orphans = new OrphanReconciler({
+    current: id => this.disposed ? undefined : this.sessions.get(id),
+    directory: session => this.executionCwdFor(session),
+    read: readConversationThread,
+    retire: (id, current) => this.removeSession(id, { skipThreadDelete: true, detachIfDirty: true }, current)
+  })
 
   /**
    * 启动/拉列表时的低频孤儿会话自愈：无需依赖打开对话页，只要读取任务列表就会在后台核对已删线程。
    */
   reconcileOrphanSessions(force = false): void {
     this.ensureInitialized()
-    const now = Date.now()
-    if (!force && now - this.lastOrphanReconcileAt < 15_000) return
-    this.lastOrphanReconcileAt = now
-    for (const session of Array.from(this.sessions.values())) {
-      this.verifyAndPruneOrphanSession(session)
-    }
+    this.orphans.scan(this.sessions.values(), undefined, force)
   }
 
   /**
@@ -3126,19 +3090,7 @@ export class TaskExecutionOrchestrator {
     liveThreadIds: ReadonlySet<string>,
   ): void {
     this.ensureInitialized()
-    for (const session of Array.from(this.sessions.values())) {
-      if (!session.threadId) continue
-      if (isActiveTaskExecutionStatus(session.status)) continue
-      if (liveThreadIds.has(session.threadId)) continue
-      const cwd = this.executionCwdFor(session)
-      try {
-        const cwdKey = pathKey(checkedDirectory(cwd))
-        if (!succeededRootKeys.has(cwdKey)) continue
-      } catch {
-        // 目录已消失，交由 verifyAndPruneOrphanSession 直接清理
-      }
-      this.verifyAndPruneOrphanSession(session)
-    }
+    this.orphans.scan(this.sessions.values(), { succeededRootKeys, liveThreadIds })
   }
 
   async removeByThreadId(
@@ -3162,12 +3114,21 @@ export class TaskExecutionOrchestrator {
       readonly detachIfDirty?: boolean
     },
   ): Promise<TaskExecutionResult<{ sessionId: string }>> {
+    return this.removeSession(sessionId, options)
+  }
+
+  private async removeSession(
+    sessionId: string,
+    options: Parameters<TaskExecutionOrchestrator['remove']>[1],
+    current?: () => boolean,
+  ): Promise<TaskExecutionResult<{ sessionId: string }>> {
     this.ensureInitialized()
     const force = options?.force === true
     const skipThreadDelete = options?.skipThreadDelete === true
     const detachIfDirty = options?.detachIfDirty === true
     return this.withSessionLock(sessionId, async () => {
       try {
+        if (current && !current()) return fail('任务会话已变化，停止自动清理')
         const session = this.sessions.get(sessionId)
         if (!session) {
           // 幂等删除：若会话已先被后台自愈或另一入口清理，直接广播移除并返回成功
@@ -3200,6 +3161,7 @@ export class TaskExecutionOrchestrator {
           }
         }
 
+        if (current && !current()) return fail('任务会话已变化，停止自动清理')
         if (session.botDelegation?.state === 'driving' && session.threadId) {
           try {
             await callBotDaemon(BOT_DAEMON.assistantTakeOverThread, {

@@ -38,6 +38,7 @@ export class RuntimeSessionService {
     this.ports.admission.assertIntakeAdmitted(method, raw)
     const admission = this.ports.admission
     const valid = (): boolean => admission.assertValid(root, method) && !this.ports.isClosed()
+    const isManagedOrigin = (id: string) => isManagedWorkflowOrigin(root, id, undefined, true)
     const connection = <T extends { ok: boolean }>(target: { sessionId?: string; profileId?: string }, action: () => Promise<T>): Promise<T> =>
       withOrdinaryConnectionAdmission(root, target, action)
     switch (method) {
@@ -50,10 +51,10 @@ export class RuntimeSessionService {
         return acp.updateAcpHistorySession(root, request.sessionId, request.input, valid)
       }
       case 'runtime.historyDeletePreview':
-        return acp.previewAcpHistoryDeletion(root, runtimeBodies[method].parse(raw).sessionId, valid)
+        return acp.previewAcpHistoryDeletion(root, runtimeBodies[method].parse(raw).sessionId, { current: valid, isManagedOrigin })
       case 'runtime.historyDelete': {
         const request = runtimeBodies[method].parse(raw)
-        return acp.deleteAcpHistorySession(root, request.sessionId, request.input.token, valid)
+        return acp.deleteAcpHistorySession(root, request.sessionId, request.input.token, { current: valid, isManagedOrigin })
       }
       case 'runtime.historyRegenerateTitle':
         return acp.regenerateAcpHistoryTitle(root, runtimeBodies[method].parse(raw).sessionId, valid)

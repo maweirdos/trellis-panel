@@ -27,7 +27,8 @@ import { installWorkcopyUse, resolveWorkcopy } from '../services/workcopy-use'
 import { executeWorkcopyCleanupRequest, executeWorkcopyUseRequest, installLocalWorkcopyUseClientPort } from '../services/workcopy-use/local-port'
 import type { WorkcopyUseRegistry } from '../services/workcopy-use/registry'
 import { DaemonCapabilityLoader } from './capability-loader'
-import type { DaemonCapabilityKernelPorts, DaemonCapabilityMap } from './capabilities/ports'
+import { ExtensionMetrics } from '../platform/extension-metrics.mts'
+import type { DaemonCapabilityKernelPorts, RuntimeCapability } from './capabilities/ports'
 import type { DaemonContext } from './context'
 import { nativeReleaseDrain } from './cutover'
 import type { DaemonDomainPort } from './domain-port'
@@ -85,6 +86,7 @@ export interface DaemonApplicationInput {
  */
 export function createDaemonApplication(input: DaemonApplicationInput) {
   const { context, repository, settings, assertOwner } = input
+  const metrics = new ExtensionMetrics(context.userData, context.identity.mode, assertOwner)
   const nativeState = new DaemonNativeState(context, settings)
   const cancellation = new ProviderCancellation()
   const stateActions = createNativeStateActions(context, settings, nativeState)
@@ -217,10 +219,15 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
     }
   }
 
-  async function dispatchRuntime(method: string, payload: unknown, ctx: RuntimeDispatchContext): Promise<unknown> {
+  function runtimePorts() {
     if (!blobs || !runtimeCommands || !events || !workcopies || !loader) {
       throw new DaemonError('E_UNAVAILABLE', 'Native runtime kernel is not ready.')
     }
+    return { blobs, runtimeCommands, events, workcopies, loader }
+  }
+
+  async function dispatchRuntime(method: string, payload: unknown, ctx: RuntimeDispatchContext): Promise<unknown> {
+    const { blobs, runtimeCommands, events, workcopies, loader } = runtimePorts()
     const taskExecExisting = loader.get('task-execution')
     const runBody = async (): Promise<unknown> => {
       assertOwner()
@@ -259,51 +266,57 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         switch (method) {
           case 'runtime.command': {
             const commandId = kernelPayloads['runtime.command'].parse(payload).commandId
-            const activeTaskExec = loader!.get('task-execution')
+            const activeTaskExec = loader.get('task-execution')
             if (activeTaskExec) return await activeTaskExec.inspectCommandReceipt(root, commandId, ctx)
             // 如果 task-execution 尚未加载，先检查 receipt 是否属于 task-execution 方法；若是则按需加载复核权限。
             let needsTaskExec = false
-            const prelim = runtimeCommands!.inspect(root, commandId, originalMethod => {
+            const prelim = runtimeCommands.inspect(root, commandId, originalMethod => {
               if (['runtime.workflowCutover', 'runtime.taskPreparation', 'runtime.taskExecution'].includes(originalMethod)) {
                 needsTaskExec = true
               }
             })
             if (needsTaskExec) {
-              const loadedTaskExec = await loader!.ensure('task-execution')
+              const loadedTaskExec = await loader.ensure('task-execution')
               return await loadedTaskExec.inspectCommandReceipt(root, commandId, ctx)
             }
             return prelim
           }
-          case 'runtime.blob.open': return blobs!.open(root, kernelPayloads['runtime.blob.open'].parse(payload))
-          case 'runtime.blob.append': { const p = kernelPayloads['runtime.blob.append'].parse(payload); return blobs!.append(root, p.id, p.offset, p.data) }
-          case 'runtime.blob.seal': return blobs!.seal(root, kernelPayloads['runtime.blob.seal'].parse(payload).id)
-          case 'runtime.blob.read': { const p = kernelPayloads['runtime.blob.read'].parse(payload); return blobs!.read(root, p.blob, p.offset) }
-          case 'runtime.blob.release': return blobs!.release(root, kernelPayloads['runtime.blob.release'].parse(payload).id)
+          case 'runtime.blob.open': return blobs.open(root, kernelPayloads['runtime.blob.open'].parse(payload))
+          case 'runtime.blob.append': {
+            const input = kernelPayloads['runtime.blob.append'].parse(payload)
+            return blobs.append(root, input.id, input.offset, input.data)
+          }
+          case 'runtime.blob.seal': return blobs.seal(root, kernelPayloads['runtime.blob.seal'].parse(payload).id)
+          case 'runtime.blob.read': {
+            const input = kernelPayloads['runtime.blob.read'].parse(payload)
+            return blobs.read(root, input.blob, input.offset)
+          }
+          case 'runtime.blob.release': return blobs.release(root, kernelPayloads['runtime.blob.release'].parse(payload).id)
         }
 
         const wire = runtimeWireSchema.parse(payload)
-        const raw = blobs!.unpack(root, wire)
+        const raw = blobs.unpack(root, wire)
 
         // 内核直管的轻量运行时方法（零能力域加载）
         if (method === 'runtime.workcopyUse') {
           if (closed) throw new DaemonError('E_UNAVAILABLE', 'Runtime admission is closed; original owners remain inspectable.')
           if (!ctx.commandId) throw new DaemonError('E_INVALID_ARG', 'Runtime mutations require a stable command ID.')
-          return blobs!.pack(root, executeWorkcopyUseRequest(workcopies!, root, raw))
+          return blobs.pack(root, executeWorkcopyUseRequest(workcopies, root, raw))
         }
         if (method === 'runtime.workcopyCleanup') {
           if (!ctx.commandId) throw new DaemonError('E_INVALID_ARG', 'Runtime mutations require a stable command ID.')
-          return blobs!.pack(root, executeWorkcopyCleanupRequest(workcopies!, raw))
+          return blobs.pack(root, executeWorkcopyCleanupRequest(workcopies, raw))
         }
         if (method === 'runtime.events') {
           const req = z.object({
             after: z.object({ epoch: z.string().uuid(), sequence: z.number().int().nonnegative().safe() }).strict().nullable(),
             limit: z.number().int().min(1).max(100).default(100)
           }).strict().parse(raw)
-          const page = events!.catchUp(root, req.after, req.limit)
-          if (!page.resetRequired) return blobs!.pack(root, { ...page, sessions: null })
-          const acpCap = loader!.get('acp')
-          return blobs!.pack(root, {
-            cursor: events!.cursor(),
+          const page = events.catchUp(root, req.after, req.limit)
+          if (!page.resetRequired) return blobs.pack(root, { ...page, sessions: null })
+          const acpCap = loader.get('acp')
+          return blobs.pack(root, {
+            cursor: events.cursor(),
             events: [],
             resetRequired: true,
             hasMore: false,
@@ -313,51 +326,22 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
 
         const capId = capabilityForDaemonMethod(method)
         if (!capId) throw new DaemonError('E_INVALID_ARG', 'Unsupported runtime domain method.')
-        const cap = await loader!.ensure(capId)
+        const cap = await loader.ensure(capId)
 
-        let recoverPreparation: (() => Promise<void>) | undefined
-        let afterCommand: (() => Promise<void>) | undefined
-        if (capId === 'task-execution') {
-          const taskCap = cap as DaemonCapabilityMap['task-execution']
-          await taskCap.processRecoveryReady
-          const auth = await taskCap.authorizeBeforeCommand(method, raw, root, ctx)
-          recoverPreparation = auth.recoverPreparation
-          afterCommand = auth.afterCommand
-        }
-
-        let mutation: boolean
-        if (capId === 'task-execution' && ['runtime.workflowCutover', 'runtime.taskExecution', 'runtime.taskPreparation'].includes(method)) {
-          mutation = (cap as DaemonCapabilityMap['task-execution']).isMutation(method, raw)
-        } else if (capId === 'knowledge') {
-          mutation = (cap as DaemonCapabilityMap['knowledge']).isMutation(raw)
-        } else {
-          mutation = RUNTIME_MUTATING_SET.has(method)
-        }
+        if (!('dispatchRuntime' in cap)) throw new DaemonError('E_INVALID_ARG', 'Unsupported runtime domain method.')
+        const runtime: RuntimeCapability = cap
+        const { recoverPreparation, afterCommand } = runtime.authorizeBeforeCommand
+          ? await runtime.authorizeBeforeCommand(method, raw, root, ctx) : {}
+        const mutation = runtime.isMutation?.(method, raw) ?? RUNTIME_MUTATING_SET.has(method)
 
         if (closed && mutation && !taskControl && !CLOSED_RUNTIME_EXEMPTIONS.has(method)) {
           throw new DaemonError('E_UNAVAILABLE', 'Runtime admission is closed; original owners remain inspectable.')
         }
-        if (mutation && !ctx.commandId) {
-          throw new DaemonError('E_INVALID_ARG', 'Runtime mutations require a stable command ID.')
-        }
-
-        const invokeCap = async (): Promise<unknown> => {
-          switch (capId) {
-            case 'conversation': return (cap as DaemonCapabilityMap['conversation']).dispatchRuntime(method, raw, root, ctx)
-            case 'acp': return (cap as DaemonCapabilityMap['acp']).dispatchRuntime(method, raw, root, ctx)
-            case 'pi': return (cap as DaemonCapabilityMap['pi']).readPiImage(root, raw)
-            case 'task-execution': return (cap as DaemonCapabilityMap['task-execution']).dispatchRuntime(method, raw, root, ctx)
-            case 'team': return (cap as DaemonCapabilityMap['team']).dispatchRuntime(method, raw, root, ctx)
-            case 'knowledge': return (cap as DaemonCapabilityMap['knowledge']).dispatchRuntime(method, raw, root)
-            default: throw new DaemonError('E_INVALID_ARG', 'Unsupported runtime domain method.')
-          }
-        }
-
         const action = async () => {
           try {
-            return blobs!.pack(root, await invokeCap())
+            return blobs.pack(root, await metrics.call(capId, method, () => runtime.dispatchRuntime(method, raw, root, ctx)))
           } catch (error) {
-            loader!.get('task-execution')?.recordTaskFailure(method, ctx.commandId, error)
+            loader.get('task-execution')?.recordTaskFailure(method, ctx.commandId, error)
             if (error instanceof DaemonError) throw error
             if (error instanceof z.ZodError) throw new DaemonError('E_INVALID_ARG', 'Runtime input violates the original facade contract.')
             const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
@@ -371,10 +355,10 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           }
         }
 
-        const result = mutation
-          ? (DIRECT_MUTATION_METHODS.has(method)
-            ? await action()
-            : await runtimeCommands!.run(root, ctx.commandId as string, method, raw, action, recoverPreparation))
+        const commandId = ctx.commandId
+        if (mutation && !commandId) throw new DaemonError('E_INVALID_ARG', 'Runtime mutations require a stable command ID.')
+        const result = mutation && commandId && !DIRECT_MUTATION_METHODS.has(method)
+          ? await runtimeCommands.run(root, commandId, method, raw, action, recoverPreparation)
           : await action()
 
         if (afterCommand) await afterCommand()
@@ -463,6 +447,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         cancellation
       )
       const kernelPorts: DaemonCapabilityKernelPorts = {
+        metrics,
         context,
         repository,
         settings,
@@ -548,6 +533,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         Promise.resolve().then(() => runtimeCommands?.drain()),
         Promise.resolve().then(() => providerCommands?.drain())
       ])
+      metrics.flush()
       for (const timer of materialTimers.values()) clearTimeout(timer)
       materialTimers.clear()
       await Promise.all([...watchers.values()].map(watcher => watcher.close().catch(() => {})))
@@ -666,7 +652,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       if (BOT_LIFECYCLE_CONTROLS.includes(request.method)) {
         assertOwner()
         const im = loader?.get('im-channels')
-        if (im) return im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui))
+        if (im) return metrics.call('im-channels', request.method, () => im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
       }
       if (initialized && scope && LIFECYCLE_RUNTIME_CONTROLS.includes(request.method)) {
         assertOwner()
@@ -727,7 +713,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           if (request.method === 'integration.execute') {
             if (closed || !providerCommands) throw new DaemonError('E_UNAVAILABLE', 'Native integration admission is closed.')
             const integrationsCap = await loader.ensure('integrations')
-            return integrationsCap.dispatchLegacyExecute(request, actor)
+            return metrics.call('integrations', request.method, () => integrationsCap.dispatchLegacyExecute(request, actor))
           }
           if (RUNTIME_METHOD_SET.has(request.method)) {
             return scope.run(request.workspace ?? null, () => dispatchRuntime(request.method, request.payload, {
@@ -737,7 +723,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           }
           if (BOT_METHOD_SET.has(request.method)) {
             const im = await loader.ensure('im-channels')
-            return im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui))
+            return metrics.call('im-channels', request.method, () => im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
           }
           if (closed) throw new DaemonError('E_UNAVAILABLE', 'Provider admission is closed for native shutdown.')
           const capId = capabilityForDaemonMethod(request.method)
@@ -747,6 +733,9 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
             assertAdmission()
             if (request.workspace && isWorkspaceBlocked(request.workspace.root)) throw new DaemonError('E_BUSY', 'Workspace admission closed while loading the provider.')
           } else if (capId) await loader.ensure(capId)
+          const domain = providers
+          const dispatchProvider = () => domain.dispatch(request, actor)
+          const dispatch = capId ? () => metrics.call(capId, request.method, dispatchProvider) : dispatchProvider
           if (request.method === JIRA_ROLLBACK_METHOD) {
             const grant = request.workspace
             if (!grant) throw new DaemonError('E_DENIED', 'Protected rollback requires its native workspace grant.')
@@ -761,10 +750,10 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
               ) {
                 throw new DaemonError('E_CONFLICT', 'Native sessions, workflows, provider jobs or pending operations still own this workspace; rollback is blocked.')
               }
-              return await scope.run(grant, () => providers!.dispatch(request, actor))
+              return await scope.run(grant, dispatch)
             } finally { rollbackRoots.delete(grant.root) }
           }
-          return scope.run(request.workspace ?? null, () => providers!.dispatch(request, actor))
+          return scope.run(request.workspace ?? null, dispatch)
         })()
       } finally {
         operations--

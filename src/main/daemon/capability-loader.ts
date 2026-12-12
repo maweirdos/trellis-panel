@@ -32,18 +32,18 @@ export class DaemonCapabilityLoader {
   constructor(ports: DaemonCapabilityKernelPorts) {
     this.host = new ExtensionHost<DaemonCapabilityId, Capability>(DAEMON_CAPABILITY_IDS.map(id => ({
       id, apiVersion: 1, requires: modules[id].requires,
-      activate: async lifetime => {
+      activate: lifetime => ports.metrics.lifecycle(id, 'activation', async () => {
         const module = await modules[id].load()
         lifetime.signal.throwIfAborted()
         if (this.closing) throw new DaemonError('E_UNAVAILABLE', '后台正在关闭。')
         const instance = await module.install(ports)
-        lifetime.defer(async () => {
+        lifetime.defer(() => ports.metrics.lifecycle(id, 'cleanup', async () => {
           try { this.close(instance) } finally { await instance.shutdown?.() }
-        })
+        }))
         if (instance.id !== id) throw new DaemonError('E_UNAVAILABLE', `后台能力 ${id} 的模块标识不匹配。`)
         if (this.closing) throw new DaemonError('E_UNAVAILABLE', '后台已停止接收新请求。')
         return instance
-      }
+      })
     })))
   }
 

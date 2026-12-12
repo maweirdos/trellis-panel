@@ -91,7 +91,7 @@ export interface IntegrationSnapshot { catalog: readonly ProviderManifest[]; aut
 export type IntegrationResult<T> = { ok: true; data: T } | IpcFail
 export interface JiraContext extends BindingRequest { name: string; baseUrl: string; instanceId: string; jql: string; statusMap: Record<string, string>; legacy: boolean }
 export interface JiraSearchData { issues: JiraIssueDetail[]; total: number; meta: JiraPagedSearchMeta }
-export interface NotificationPreview { title: string; body: string; taskRef: string; destination: string }
+export interface NotificationPreview { title: string; body: string; taskRef: string; destination: string; formatRevision?: string }
 export interface IntegrationApi {
   onChanged: (callback: () => void) => () => void
   cancelRead: (requestId: string) => Promise<IntegrationResult<null>>

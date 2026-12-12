@@ -9,16 +9,19 @@ import type {
 } from '../providers/registry'
 import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
 import { ConversationDeadlineError, runBounded } from './EffectWorker'
-import type { ProviderSessionManager } from './ProviderSessionManager'
+import { driverSlotKey, type ProviderSessionManager } from './ProviderSessionManager'
+import { ConversationTurnRejectedError } from '../providers/core/turn-errors'
 import { decideProviderSessionTransition } from './ProviderSessionTransitionPolicy'
 
 export interface ProviderTurnStartPorts {
   readonly projections: ConversationProjectionStore
   readonly sessions: ProviderSessionManager
   readonly driverRegistry: ConversationDriverRegistry
-  readonly deadlines: { readonly thread: number }
+  readonly deadlines: { readonly thread: number; readonly control: number }
   readonly shutdownSignal: AbortSignal
   isClosing(): boolean
+  hasActiveThread(threadId: string): boolean
+  hasActiveDriver(driver: ConversationDriverSession): boolean
   bindingFingerprint(registration: ConversationDriverRegistration): string
   bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean
 }
@@ -50,6 +53,62 @@ const failureMessage = (error: unknown): string => error instanceof Error ? erro
  */
 export class ProviderTurnStartService {
   constructor(private readonly ports: ProviderTurnStartPorts) {}
+
+  async prepareHandoffSource(
+    threadId: string, cwd: string, ownerScope: string | undefined, fence: () => void, target: ConversationDriverSession,
+  ) {
+    const { projections, sessions } = this.ports
+    const binding = projections.readHandoffSourceBinding(threadId)
+    if (!binding?.previous_run_id) throw new ConversationTurnRejectedError('找不到接力来源的已结算原生回合。')
+    const source = { ...binding, previous_run_id: binding.previous_run_id }
+    const loaded = sessions.loadedThreads.get(threadId)
+    if (!loaded) return source
+    const key = driverSlotKey(binding.instance_id, cwd, ownerScope)
+    const owned = sessions.processes.get(key)
+    const { driver, nativeThreadId } = loaded
+    const matches = () => {
+      const ready = sessions.ready.get(key)
+      return owned?.driver === driver && sessions.processes.get(key) === owned && ready?.driver === driver &&
+        nativeThreadId === binding.native_thread_id && this.ports.bindingFingerprintMatches(binding.configuration_fingerprint, ready.bindingFingerprint)
+    }
+    fence()
+    if (!owned || !matches()) {
+      sessions.loadedThreads.delete(threadId)
+      return source
+    }
+    const otherThreads = () => [...sessions.loadedThreads].filter(([id, peer]) => id !== threadId && peer.driver === driver)
+    const verify = (): void => {
+      fence()
+      if (sessions.loadedThreads.get(threadId) !== loaded || !matches() ||
+          otherThreads().some(([, peer]) => peer.nativeThreadId === nativeThreadId)) {
+        throw new DaemonError('E_CONFLICT', '接力来源的原生会话归属已变化。')
+      }
+      if (this.ports.hasActiveThread(threadId)) throw new DaemonError('E_BUSY', '当前会话仍有运行中的回合，接力尚未发送。')
+    }
+    verify()
+    if (driver.detachThread) {
+      const unpin = sessions.pinPreparation(driver)
+      try {
+        await runBounded(driver.detachThread({ nativeThreadId, assertCurrent: verify }),
+          this.ports.deadlines.control, '解除接力来源订阅', this.ports.shutdownSignal)
+      } catch (error) {
+        if (!this.canFallbackFromResumeFailure(error)) throw error
+      } finally { unpin() }
+      verify()
+      sessions.loadedThreads.delete(threadId)
+    } else if (driver === target) {
+      sessions.loadedThreads.delete(threadId)
+    } else {
+      if (!driver.canConfirmWindowsJobClose?.(nativeThreadId) || sessions.driverOpenings.has(key) ||
+          sessions.preparingDrivers.has(driver) || sessions.closingDrivers.has(driver) ||
+          this.ports.hasActiveDriver(driver) || otherThreads().length) {
+        throw new DaemonError('E_BUSY', '原引擎仍有共享会话或无法确认解绑，接力尚未发送。')
+      }
+      await sessions.closeOwned(key, owned)
+      fence()
+    }
+    return source
+  }
 
   canFallbackFromResumeFailure(error: unknown): boolean {
     if (this.ports.isClosing() || this.ports.shutdownSignal.aborted) return false

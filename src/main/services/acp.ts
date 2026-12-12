@@ -33,7 +33,7 @@ import { acpHistoryUpdateInputSchema, type AcpHistoryEventPage, type AcpHistoryS
 import { snapshotHistoryEvents, snapshotHistorySession } from './acp/history-fallback'
 import { applySessionPreferences, readSessionPreferences, updateSessionPreferences, compareAndSetSessionTitle } from './acp/session-preferences'
 import { readHistoryDeletion } from './acp/history-deletion'
-import { SessionDeletion, pendingDeletionSummary } from './acp/session-deletion'
+import { SessionDeletion, pendingDeletionSummary, type DeletionAuthority } from './acp/session-deletion'
 import { SessionTitles } from './acp/session-title'
 import { piConfiguredModels } from './pi/models'
 import { aiChatStream } from './ai'
@@ -130,8 +130,6 @@ const sessionDeletion = new SessionDeletion({
   userData: () => getUserDataPath(), drain: drainAcpHistory, eraseArchive: deleteAcpHistoryArchive,
   capture: async (root, id) => { const result = await getAcpHistorySession(root, id); return result.ok ? result.session : result },
   assertSafe: async (root, id) => {
-    const checker = (globalThis as Record<symbol, ((r: string, sessionId: string) => Promise<boolean>) | undefined>)[Symbol.for('crux.managedWorkflowOriginChecker')]
-    if (checker && await checker(root, id)) throw new Error('此会话关联托管工作流，请从工作流入口停止并处理关联记录')
     if (resuming.has(id) || resumeRequests.has(id) || recoveryRequests.has(id)) throw new Error('此会话正在连接或恢复，请等待完成后先结束会话')
     const live = sessions.get(id)
     if (live && !belongs(root, live.meta)) throw new Error('此会话不属于当前项目')
@@ -158,19 +156,19 @@ const sessionTitles = new SessionTitles({
   }
 })
 
-export async function previewAcpHistoryDeletion(root: string, id: string, isCurrent: () => boolean = () => true) {
+export async function previewAcpHistoryDeletion(root: string, id: string, authority: DeletionAuthority) {
   assertRuntimeExecutionHost()
   const denied = privateAliasDenied(root, id)
   if (denied) return denied
   if (!idSchema.safeParse(id).success || id === '.' || id === '..') return ipcFail(IpcErrorCode.InvalidArg, '会话 ID 无效')
-  return sessionDeletion.preview(root, id, isCurrent)
+  return sessionDeletion.preview(root, id, authority)
 }
-export async function deleteAcpHistorySession(root: string, id: string, token: string, isCurrent: () => boolean = () => true) {
+export async function deleteAcpHistorySession(root: string, id: string, token: string, authority: DeletionAuthority) {
   assertRuntimeExecutionHost()
   const denied = privateAliasDenied(root, id)
   if (denied) return denied
   if (!idSchema.safeParse(id).success || id === '.' || id === '..') return ipcFail(IpcErrorCode.InvalidArg, '会话 ID 无效')
-  const result = await sessionDeletion.delete(root, id, token, isCurrent)
+  const result = await sessionDeletion.delete(root, id, token, authority)
   if (result.ok && 'deleted' in result) broadcastToWindows(ipcEvent.acpHistoryChanged, { projectRoot: root, sessionId: id, deleted: true })
   return result
 }

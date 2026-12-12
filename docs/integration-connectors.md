@@ -72,6 +72,8 @@ Connection configuration, authentication verification, and real business capabil
 
 ## Extension guide
 
+For project-specific message formatting, use the [notification plugin SDK](plugin-sdk.md). A formatter receives only a title and body. The native connector owns destination validation, credentials, delivery and receipts. A changed approval, binding, source or rendered message requires another preview.
+
 The host loads trusted, build-time imports. A connection can be enabled or disabled at runtime. Adding executable code requires a new build.
 
 An ID permanently identifies its service. Removing a connector from a build leaves its protected connections, deletion markers and job records in place. The directory hides unavailable providers. The scheduler skips their queued jobs and keeps uncertain outcomes fenced. Restoring that service under its original ID allows existing connections to be checked again. Never reuse its ID for a different service.

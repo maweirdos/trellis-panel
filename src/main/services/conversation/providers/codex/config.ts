@@ -1,7 +1,7 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { resolveNodeRuntime } from '../../../acp/managed-node'
+import { resolveNodeRuntime } from '../../../../platform/managed-node'
 import { driverConfigurationKey } from '../core/catalog'
 import { codexProvenanceStatPaths, readCodexBindingMetadata } from '../core/model-provenance'
 

@@ -15,7 +15,7 @@ export const desktopEntries = [
   'main/daemon-control.js', 'main/daemon-maintenance.js', ...preloadEntries.map(entry => `preload/${entry}.js`)
 ]
 const required = [
-  ...desktopEntries,
+  ...desktopEntries, 'main/plugin-worker.js',
   'renderer/index.html', 'renderer/docx-preview.html', 'pi-engine/engine.mjs', 'pi-engine/text-completion.mjs',
   'project-tools/manifest.json', 'open-artifact/runtime-manifest.json'
 ]

@@ -5,19 +5,18 @@ import { join, relative } from 'node:path'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
-import { cleanModelDisplayName } from '../../../../../shared/model-selection'
 import type { AcpSessionRecord } from '../../../../../shared/types'
 import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
 import type { WorkcopyLease, WorkcopyOwner } from '../../../../../shared/workcopy-use'
 import { DaemonError } from '../../../../platform/errors'
 import { readBounded, writeExclusiveAtomic } from '../../../../platform/files'
-import { resolveNodeRuntime, validateNodeExecutable } from '../../../acp/managed-node'
+import { resolveNodeRuntime, validateNodeExecutable } from '../../../../platform/managed-node'
 import { findExecutable } from '../../../acp/setup'
 import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '../../../knowledge-mcp'
 import { piEngineEntry } from '../../../pi/catalog'
 import { PiOperationReceipts } from '../../../pi/engine/operation-receipts'
 import { projectPiState } from '../../../pi/metadata'
-import { piConfiguredModels } from '../../../pi/models'
+import { piConfiguredModels, piModelChoices } from '../../../pi/models'
 import { PI_VERSION, piRequestIdSchema, piTextMetaSchema, type PiOperationReceipt } from '../../../pi/protocol'
 import { PiConversationRuntime, PiInputRejectedError, type PiSdkTurn } from '../../../pi/runtime'
 import type { ConversationRuntimePermissionRequest } from '../../../pi/runtime-port'
@@ -73,27 +72,16 @@ function nodeExecutable(): Promise<string> {
 }
 
 function piModelCatalog(): ConversationDriverDescriptor {
-  const catalog = piConfiguredModels()
+  const catalog = piModelChoices()
   const verified = (detail: string) => ({ state: 'verified' as const, source: 'host-policy' as const, detail })
   const unknown = (detail: string) => ({ state: 'unknown' as const, source: 'host-policy' as const, detail })
   const unsupported = (detail: string) => ({ state: 'unsupported' as const, source: 'host-policy' as const, detail })
   return {
     version: PI_VERSION, configurationKey: catalog.revision, observedAt: new Date().toISOString(), source: 'native-catalog',
-    models: catalog.models.map(model => {
-      const colonIndex = model.selectionId.indexOf(':')
-      const providerId = colonIndex > 0 ? model.selectionId.slice(0, colonIndex) : undefined
-      const separatorIndex = model.label.indexOf(' · ')
-      const group = separatorIndex > 0 ? model.label.slice(0, separatorIndex).trim() : undefined
-      return {
-        id: model.selectionId,
-        displayName: cleanModelDisplayName(model.label) || model.modelId,
-        isDefault: model.selectionId === catalog.defaultModelId,
-        ...(providerId ? { providerId } : {}),
-        ...(group ? { group } : {}),
-      }
-    }),
+    models: catalog.models,
     options: [],
-    actions: { chat: unknown('已配置模型，实际连接和回复在本轮核验'), planning: unsupported('工程规划的受限工具与任务授权尚未接入'),
+    actions: { chat: catalog.models.length ? unknown('已配置模型，实际连接和回复在本轮核验') : unsupported('请先在设置中启用供应商和模型'),
+      planning: unsupported('工程规划的受限工具与任务授权尚未接入'),
       execution: unsupported('托管任务授权尚未接入'), cancel: verified('SDK abort 精确作用于原操作'), resume: verified('按原目录和 SDK 会话文件恢复'),
       steer: verified('SDK steer 绑定原回合，用户消息事件证明插话已进入 SDK'),
       goal: unsupported('SDK 未提供本驱动可用的目标 API'), goalPause: unsupported('SDK 未提供本驱动可用的目标 API'),

@@ -383,6 +383,8 @@ export class ConversationRuntime {
       deadlines: this.deadlines,
       shutdownSignal: this.shutdownController.signal,
       isClosing: () => this.closing,
+      hasActiveThread: id => this.activeTurns.has(id),
+      hasActiveDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver),
       bindingFingerprint: registration => this.bindingFingerprint(registration),
       bindingFingerprintMatches: (stored, expected) => this.bindingFingerprintMatches(stored, expected),
     })
@@ -1420,7 +1422,7 @@ export class ConversationRuntime {
       if (compaction && !driver.compactThread) throw new ConversationTurnRejectedError('原引擎未提供可用的原生压缩。')
       if (message.attachments?.length) driver.validatePromptAttachments?.(message.attachments)
       for (const history of histories) this.contextHandoff.assertSource(history.sourceThreadId, authority)
-      const handoffSource = intent.handoff ? await this.prepareHandoffSource(threadId, authority, fence, driver) : undefined
+      const handoffSource = intent.handoff ? await this.turnStart.prepareHandoffSource(threadId, cwd, ownerScope, fence, driver) : undefined
       const artifactMcp = this.threadArtifactMcps.get(threadId)
       const threadModes = restricted || managedExecution
         ? { runtimeMode: 'approval-required' as const, interactionMode: 'default' as const }
@@ -1923,66 +1925,6 @@ export class ConversationRuntime {
     }
     this.shutdownController.signal.throwIfAborted()
     return true
-  }
-
-  private async prepareHandoffSource(
-    threadId: string, authority: CommandAuthority, fence: () => void, targetDriver?: ConversationDriverSession,
-  ) {
-    const binding = this.projections.readHandoffSourceBinding(threadId)
-    if (!binding?.previous_run_id) throw new ConversationTurnRejectedError('找不到接力来源的已结算原生回合。')
-    const source = { ...binding, previous_run_id: binding.previous_run_id }
-    const loaded = this.sessions.loadedThreads.get(threadId)
-    if (!loaded) return source
-    const key = JSON.stringify([binding.instance_id, pathKey(authority.cwd)])
-    const owned = this.sessions.processes.get(key)
-    const ready = this.sessions.ready.get(key)
-    // 原绑定已属于旧配置/旧账号或进程已被替换时，无需操作旧进程，直接解绑内存句柄以便新线程接力。
-    if (loaded.nativeThreadId !== binding.native_thread_id
-      || owned?.driver !== loaded.driver
-      || !ready
-      || !this.bindingFingerprintMatches(binding.configuration_fingerprint, ready.bindingFingerprint)) {
-      this.sessions.loadedThreads.delete(threadId)
-      return source
-    }
-    const verify = (): void => {
-      fence()
-      const currentReady = this.sessions.ready.get(key)
-      if (this.sessions.loadedThreads.get(threadId) !== loaded || owned?.driver !== loaded.driver ||
-        this.sessions.processes.get(key) !== owned || loaded.nativeThreadId !== binding.native_thread_id ||
-        !currentReady || !this.bindingFingerprintMatches(binding.configuration_fingerprint, currentReady.bindingFingerprint)
-        || [...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId && peer.driver === loaded.driver && peer.nativeThreadId === loaded.nativeThreadId)) {
-        throw new DaemonError('E_CONFLICT', '接力来源的原生会话归属已变化。')
-      }
-    }
-    verify()
-    if (loaded.driver.detachThread) {
-      const unpin = this.pinPreparation(loaded.driver)
-      try {
-        await runBounded(loaded.driver.detachThread({ nativeThreadId: loaded.nativeThreadId, assertCurrent: verify }),
-          this.deadlines.control, '解除接力来源订阅', this.shutdownController.signal)
-        verify()
-        this.sessions.loadedThreads.delete(threadId)
-      } catch (error) {
-        if (!this.turnStart.canFallbackFromResumeFailure(error)) throw error
-        fence()
-        this.sessions.loadedThreads.delete(threadId)
-      } finally { unpin() }
-    } else if (targetDriver && loaded.driver === targetDriver) {
-      // 同引擎原地接力到新原生线程时，保留已准备的目标驱动进程，仅释放旧原生线程映射。
-      if ([...this.activeTurns.values()].some(turn => turn.row.thread_id === threadId)) {
-        throw new DaemonError('E_BUSY', '当前会话仍有运行中的回合，接力尚未发送。')
-      }
-      this.sessions.loadedThreads.delete(threadId)
-    } else {
-      if (!owned || !loaded.driver.canConfirmWindowsJobClose?.(loaded.nativeThreadId) || this.sessions.driverOpenings.has(key) ||
-        this.sessions.preparingDrivers.has(loaded.driver) || this.sessions.closingDrivers.has(loaded.driver) ||
-        [...this.activeTurns.values()].some(turn => turn.driver === loaded.driver) ||
-        [...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId && peer.driver === loaded.driver)) {
-        throw new DaemonError('E_BUSY', '原引擎仍有共享会话或无法确认解绑，接力尚未发送。')
-      }
-      await this.closeOwned(key, owned)
-    }
-    return source
   }
 
   private observeTurn(turn: ActiveTurn, event: ConversationDriverTurnEvent | ConversationNativeSubagentEvent): void {

@@ -4,18 +4,6 @@
  * 完整业务 payload / result schema 校验保留在各能力域（daemon-cap-*.js）内部执行。
  */
 
-export const DAEMON_CAPABILITY_IDS = [
-  'conversation',
-  'acp',
-  'task-execution',
-  'integrations',
-  'im-channels',
-  'team',
-  'knowledge',
-  'pi'
-] as const
-export type DaemonCapabilityId = typeof DAEMON_CAPABILITY_IDS[number]
-
 export const KERNEL_CONTROL_PLANE_METHODS = [
   'daemon.status',
   'daemon.preferences.get',
@@ -591,15 +579,26 @@ export const DOMAIN_HANDLED_METHOD_SET: ReadonlySet<string> = new Set([
   'provider.read.cancel'
 ])
 
+const capabilityMethods = {
+  conversation: CONVERSATION_CAP_METHODS,
+  acp: ACP_CAP_METHODS,
+  'task-execution': TASK_EXECUTION_CAP_METHODS,
+  integrations: INTEGRATIONS_CAP_METHODS,
+  'im-channels': IM_CHANNELS_CAP_METHODS,
+  team: TEAM_CAP_METHODS,
+  knowledge: KNOWLEDGE_CAP_METHODS,
+  pi: PI_CAP_METHODS
+} as const
+export type DaemonCapabilityId = keyof typeof capabilityMethods
+export const DAEMON_CAPABILITY_IDS = Object.freeze(Object.keys(capabilityMethods) as DaemonCapabilityId[])
+
 const METHOD_TO_CAPABILITY = new Map<string, DaemonCapabilityId>()
-for (const method of CONVERSATION_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'conversation')
-for (const method of ACP_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'acp')
-for (const method of PI_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'pi')
-for (const method of TASK_EXECUTION_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'task-execution')
-for (const method of TEAM_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'team')
-for (const method of KNOWLEDGE_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'knowledge')
-for (const method of INTEGRATIONS_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'integrations')
-for (const method of IM_CHANNELS_CAP_METHODS) METHOD_TO_CAPABILITY.set(method, 'im-channels')
+for (const id of DAEMON_CAPABILITY_IDS) {
+  for (const method of capabilityMethods[id]) {
+    if (METHOD_TO_CAPABILITY.has(method)) throw new Error(`Duplicate capability method: ${method}`)
+    METHOD_TO_CAPABILITY.set(method, id)
+  }
+}
 
 export function capabilityForDaemonMethod(method: string): DaemonCapabilityId | null {
   return METHOD_TO_CAPABILITY.get(method) ?? null

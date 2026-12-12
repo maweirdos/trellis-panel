@@ -57,6 +57,8 @@ output, success projection and complete external parser dependency closure follo
 continues to preview ordinary saved HTML; a completed `design_open` result uses
 the design canvas and does not require another preview tool call.
 
+`piModelChoices()` exposes enabled catalog metadata without resolving endpoints or decrypting credentials. An empty catalog is valid and reports unavailable chat. `piConfiguredModels()` requires a usable selection for execution and includes credentials and proxy settings in the private revision. Never use the public catalog digest to authorize an existing session.
+
 Resolve only enabled application model configurations. Keys use memory-backed
 SDK credentials; do not write ordinary `auth.json`, expose keys to renderer or
 inherit ambient model credentials. Preserve existing proxy configuration and

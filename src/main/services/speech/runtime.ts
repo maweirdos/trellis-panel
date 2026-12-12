@@ -15,7 +15,7 @@ import {
 } from '../../../shared/speech'
 import { effectiveSpeechLanguage } from '../../../shared/speech-utils'
 import { ipcEvent } from '../../../shared/ipc-channels'
-import { managedNodePath, resolveNodeRuntime } from '../acp/managed-node'
+import { managedNodePath, resolveNodeRuntime } from '../../platform/managed-node'
 import { findExecutable } from '../acp/setup'
 import { broadcastToWindows } from '../bridge'
 import { getSpeechCatalogModel, SILERO_VAD, SPEECH_CATALOG_MODELS } from './catalog'

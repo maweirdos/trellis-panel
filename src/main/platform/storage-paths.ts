@@ -84,6 +84,7 @@ export function profilePaths(root: string, mode: ProfileMode) {
   const cache = join(root, 'cache', mode)
   return {
     ...profileData(root), runtime, cache,
+    plugins: join(root, 'plugins', mode),
     compileCache: join(cache, 'v8'),
     logs: join(root, 'logs', mode),
     state: join(root, 'state', mode)

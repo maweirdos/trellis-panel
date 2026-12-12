@@ -12,7 +12,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Knowl
     dispatchRuntime(_method, raw, root) {
       return knowledge.execute(root, 0, raw)
     },
-    isMutation(payload) {
+    isMutation(_method, payload) {
       const parsed = knowledgeRuntimeBody.safeParse(payload)
       return parsed.success && KNOWLEDGE_MUTATIONS.includes(parsed.data.operation)
     },

@@ -10,12 +10,10 @@ import { useApp } from '../store'
 import { useTaskWorkThread } from '../conversation-workbench/task-work-navigation'
 import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
 import { ThreadRouteView } from '../conversation-workbench/ThreadRouteView'
+import { rememberWorkRoot, savedWorkRoot } from '../conversation-workbench/conversation-storage'
 import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
 
-const WORK_ROOT_STORAGE_KEY = 'crux.conversation.workRoot.v1'
-let retainedWorkRoot: string | undefined = (() => {
-  try { return localStorage.getItem(WORK_ROOT_STORAGE_KEY) || undefined } catch { return undefined }
-})()
+let retainedWorkRoot = savedWorkRoot()
 let workRootInflight: Promise<string | undefined> | undefined
 
 export function preloadWorkConversationRoot(): Promise<string | undefined> {
@@ -24,7 +22,7 @@ export function preloadWorkConversationRoot(): Promise<string | undefined> {
   const pending = api.conversationWorkRoot().then(result => {
     if (result.ok && result.root) {
       retainedWorkRoot = result.root
-      try { localStorage.setItem(WORK_ROOT_STORAGE_KEY, result.root) } catch { /* ignore */ }
+      rememberWorkRoot(result.root)
       return result.root
     }
     return undefined
@@ -48,12 +46,12 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
       if (!current) return
       if (result.ok) {
         retainedWorkRoot = result.root
-        try { localStorage.setItem(WORK_ROOT_STORAGE_KEY, result.root) } catch { /* ignore */ }
+        rememberWorkRoot(result.root)
         setRoot(prev => prev === result.root ? prev : result.root)
         setIssue('')
       } else {
         retainedWorkRoot = undefined
-        try { localStorage.removeItem(WORK_ROOT_STORAGE_KEY) } catch { /* ignore */ }
+        rememberWorkRoot()
         setRoot(undefined)
         setIssue(result.error)
       }

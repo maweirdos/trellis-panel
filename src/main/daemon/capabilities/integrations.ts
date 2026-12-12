@@ -3,6 +3,9 @@ import { EXTERNAL_WORK_METHODS } from '../../../shared/daemon/method-manifest'
 import { runtimeWireSchema } from '../../../shared/daemon/wire'
 import { legacyIntegrationRequestSchema, legacyIntegrationResultSchema, LEGACY_INTEGRATION_MUTATIONS } from '../../../shared/integration-native'
 import { feishuWorkspaceFile } from '../../services/integrations/workspace-state'
+import { notificationCapability } from '../../../shared/contracts/plugin.mts'
+import { ExtensionHost } from '../../platform/extension-host'
+import type { NotificationFormatter } from '../../services/integrations/notification-format'
 import { DaemonError } from '../../platform/errors'
 import { installExternalWorkDomain } from '../external-work'
 import { createIntegrationWorkspaces } from '../integration-workspaces'
@@ -11,7 +14,27 @@ import { createLegacyIntegrationActions } from '../integration-legacy'
 import type { DaemonCapabilityKernelPorts, IntegrationsCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<IntegrationsCapability> {
-  const legacy = createLegacyIntegrationActions(ports.scope)
+  const extensions = new ExtensionHost<typeof notificationCapability, NotificationFormatter>([{
+    id: notificationCapability,
+    apiVersion: 1,
+    async activate(lifetime) {
+      const { installNotificationFormatter } = await import('../../services/integrations/notification-format')
+      lifetime.signal.throwIfAborted()
+      return installNotificationFormatter(lifetime, ports.metrics, {
+        root: ports.context.userData, mode: ports.context.identity.mode
+      }, root => {
+        ports.assertAdmission()
+        ports.scope.capture(root)
+        if (ports.isWorkspaceBlocked(root)) throw new DaemonError('E_BUSY', '项目正在交接，请稍后重新预览通知。')
+      })
+    }
+  }])
+  const legacy = createLegacyIntegrationActions(ports.scope, {
+    async prepare(...args) {
+      const formatter = await extensions.ensure(notificationCapability)
+      return formatter.prepare(...args)
+    }
+  })
   const workspaces = createIntegrationWorkspaces(ports)
   const external = ports.providers.mount(EXTERNAL_WORK_METHODS, domain => installExternalWorkDomain({
     domain,
@@ -56,10 +79,13 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Integ
     },
     poll: () => workspaces.poll(),
     hasPollableWork: () => workspaces.instances().length > 0,
+    closeAdmission() { legacy.shutdown() },
     async shutdown() {
       legacy.shutdown()
       external.dispose()
-      await workspaces.shutdown()
+      const results = await Promise.allSettled([extensions.shutdown(), workspaces.shutdown()])
+      const failures = results.filter(result => result.status === 'rejected')
+      if (failures.length) throw new AggregateError(failures.map(result => result.reason), '集成扩展清理未完成')
     }
   }
 }

@@ -137,9 +137,10 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskE
         const operation = runtimeBodies['runtime.taskPreparation'].safeParse(payload)
         return operation.success && ['prepare', 'database-delivery'].includes(operation.data.operation)
       }
-      return false
+      return undefined
     },
     async authorizeBeforeCommand(method, raw, root, context) {
+      await processRecoveryReady
       if (method === 'runtime.taskExecution') {
         const native = context.native
         const request = runtimeBodies['runtime.taskExecution'].parse(raw)

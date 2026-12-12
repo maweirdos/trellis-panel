@@ -198,6 +198,13 @@ if (typedEntries.length) {
 }
 
 function checkBoundary(file, layer, target) {
+  if (file.startsWith('src/main/services/plugins/') && target.startsWith('src/main/services/') &&
+      !target.startsWith('src/main/services/plugins/') && target !== 'src/main/services/worker-path.ts') {
+    violations.add(file + ' must not depend on business services: ' + target)
+  }
+  if (target === 'src/main/services/plugins/plugin-worker.mjs') {
+    violations.add(file + ' must launch the plugin worker through the isolated host')
+  }
   if (layer === web && layers.get(target) === browserHost && !['state.ts', 'workspace.tsx'].some(name => target === browserHost + '/' + name)) {
     violations.add(file + ' must use a public browser host entry: ' + target)
   }
@@ -481,7 +488,7 @@ const STATIC_CLOSURE_RULES = [
   {
     entry: 'src/main/daemon/capabilities/integrations.ts',
     files: ['src/main/daemon/jira.ts', 'src/main/daemon/gitlab.ts'],
-    prefixes: ['src/main/services/integrations/jira-workspace/', 'src/main/services/integrations/gitlab-workspace/', 'src/main/services/integrations/external-work/providers/'],
+    prefixes: ['src/main/services/integrations/jira-workspace/', 'src/main/services/integrations/gitlab-workspace/', 'src/main/services/integrations/external-work/providers/', 'src/main/services/plugins/'],
     packages: ['@octokit/rest', '@gitbeaker/rest']
   },
   {

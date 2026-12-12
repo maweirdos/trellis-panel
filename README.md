@@ -24,7 +24,7 @@ npm run dev
 | 协作和交付 | [本机团队协作](docs/team-collaboration.md) · [团队部署](docs/team-deployment.md) · [任务执行](docs/team-task-execution.md) |
 | 工程和会话 | [工程归属](docs/workspace-ownership.md) · [工作流会话](docs/workflow-conversation.md) · [集成连接器](docs/integration-connectors.md) |
 | 本机应用 | [应用启停和日志](docs/local-app-runtime.md) · [接入协议](docs/access-protocol.md) |
-| 开发维护 | [工程架构](docs/architecture.md) · [目录与备份](docs/storage.md) · [贡献指南](CONTRIBUTING.md) · [界面规范](DESIGN.md) |
+| 开发维护 | [工程架构](docs/architecture.md) · [插件 SDK](docs/plugin-sdk.md) · [目录与备份](docs/storage.md) · [贡献指南](CONTRIBUTING.md) · [界面规范](DESIGN.md) |
 
 ## 功能总览
 
@@ -69,7 +69,7 @@ npm run check:all          # 一键运行桌面与团队双包的全量静态检
 
 ## 启动排查
 
-从仓库根执行 `npm run doctor`，读取当前工作副本的依赖版本、开发入口、原生组件、最近一次桌面启动和后台交接状态。正式版默认配置使用 `npm run doctor -- --production`。诊断不会启动服务、认领旧目录或清除数据。
+从仓库根执行 `npm run doctor`，查看依赖版本、开发入口、原生组件、最近一次桌面启动、后台交接状态和[扩展运行统计](docs/plugin-sdk.md#诊断)。正式版默认配置使用 `npm run doctor -- --production`。诊断不会启动服务、认领旧目录或清除数据。
 
 ```sh
 npm run --silent doctor -- --json

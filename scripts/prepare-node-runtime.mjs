@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 
 export const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-export const NODE_RELEASE = Object.freeze(JSON.parse(await readFile(join(projectRoot, 'src/main/services/acp/node-runtime-release.json'), 'utf8')))
+export const NODE_RELEASE = Object.freeze(JSON.parse(await readFile(join(projectRoot, 'src/main/platform/node-runtime-release.json'), 'utf8')))
 
 async function sha256(path) {
   const hash = createHash('sha256')

@@ -5,6 +5,7 @@ import {
 } from '../../shared/integration-native'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
 import * as service from '../services/integrations/service'
+import type { NotificationFormatter } from '../services/integrations/notification-format'
 import { IntegrationError } from '../services/integrations/types'
 import type { DaemonWorkspaceScope } from './workspace-scope'
 import type { ProcessOwner } from '../../shared/daemon'
@@ -15,11 +16,13 @@ type Result = z.infer<typeof legacyIntegrationResultSchema>
 /** Uses the application's existing protected settings/integration repositories.
  * Main composition must invoke dispatch inside its authenticated scope.run(...).
  * This adapter cannot grant a workspace or install another persistence owner. */
-export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope): {
+export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope, formatter: NotificationFormatter): {
   dispatch(raw: unknown, signal?: AbortSignal, actor?: ProcessOwner): Promise<Result>
   shutdown(): void
 } {
   const reads = new Map<string, AbortController>()
+  const lifetime = new AbortController()
+  const notificationSignal = (signal?: AbortSignal) => signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal
   const authorizations = new Map<string, AbortController>()
   const teamGitlab = createTeamGitlabAuthorizations()
   // Cancellation can arrive on a separate pipe while the original bulk upload
@@ -98,8 +101,8 @@ export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope): {
       case 'links': return service.listLinks(request.input.expectedRoot, request.input.taskDir)
       case 'attach': return service.attachLink(request.input)
       case 'unlink': return service.unlink(request.input.expectedRoot, request.input.taskDir, request.input.linkId)
-      case 'previewNotification': return service.previewNotification(request.input)
-      case 'sendNotification': return service.sendNotification(request.input)
+      case 'previewNotification': return service.previewNotification(request.input, formatter, notificationSignal(signal))
+      case 'sendNotification': return service.sendNotification(request.input, formatter, notificationSignal(signal))
       case 'jiraContext': return service.currentJiraContext(request.input.expectedRoot)
       case 'jiraTransitions': return service.getJiraTransitions(request.input)
       case 'jiraTransition': return service.transitionJira(request.input)
@@ -133,6 +136,7 @@ export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope): {
     },
     shutdown() {
       closed = true
+      lifetime.abort()
       for (const controller of [...reads.values(), ...authorizations.values()]) controller.abort()
     }
   }

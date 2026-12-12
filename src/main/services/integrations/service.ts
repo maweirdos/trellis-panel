@@ -6,6 +6,7 @@ import type { BindingRequest, Capability, ConnectionRequest, DeliveryReceipt, In
 import { classifyJiraOAuthRedirectUri, JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, externalObjectSchema, providerIdSchema } from '../../../shared/integrations'
 import type { ExternalLink, ExternalObject } from '../../../shared/integrations'
 import { integrationWorkspaceRoot, integrationWorkspaceSnapshot } from './workspace-host'
+import type { NotificationFormatter } from './notification-format'
 import { getSettings, setSettings } from '../store'
 import { clearGitlabTokenCache, clearGitlabStatusCache } from '../gitlab'
 import { jiraInstanceIdFor } from '../jira-instance'
@@ -381,7 +382,7 @@ export function unlink(expectedRoot: string, taskDir: string, linkId: number): E
   try { store.open(); store.removeIntegrationLink(context.workspaceId, context.taskRef, linkId) } finally { store.close() }
   return listLinks(expectedRoot, taskDir)
 }
-export function previewNotification(input: BindingRequest & { taskDir: string }): NotificationPreview {
+function notificationSource(input: BindingRequest & { taskDir: string }): NotificationPreview {
   const { binding, connection } = resolveBinding(input)
   if (!integrationRegistry.supports(connection.public.providerId, 'notification.send')) throw new IntegrationError('此绑定不支持发送通知')
   const { task, taskRef } = taskContext(input.expectedRoot, input.taskDir)
@@ -389,12 +390,38 @@ export function previewNotification(input: BindingRequest & { taskDir: string })
   if (!record) throw new IntegrationError('工作项不存在')
   return { taskRef, destination: binding.label, title: record.title.slice(0, 200), body: [`工作项：${record.id || task.dirName}`, `状态：${record.status}`, `优先级：${record.priority}`, record.description?.slice(0, 500) || ''].filter(Boolean).join('\n') }
 }
-export async function sendNotification(input: BindingRequest & { taskDir: string; requestId: string; preview: NotificationPreview }): Promise<DeliveryReceipt> {
+function samePreview(left: NotificationPreview, right: NotificationPreview): boolean {
+  return left.title === right.title && left.body === right.body && left.taskRef === right.taskRef &&
+    left.destination === right.destination && left.formatRevision === right.formatRevision
+}
+
+type NotificationTarget = BindingRequest & { taskDir: string }
+
+async function prepareNotification(input: NotificationTarget, formatter: NotificationFormatter, signal?: AbortSignal) {
+  const source = notificationSource(input)
+  const formatted = await formatter.prepare(input.expectedRoot, source, signal)
+  return () => {
+    formatted.assertCurrent()
+    if (!samePreview(notificationSource(input), source)) throw new IntegrationError('工作项或目的地已变化，请重新预览', 'conflict')
+    return formatted.preview
+  }
+}
+
+export async function previewNotification(input: NotificationTarget, formatter: NotificationFormatter, signal?: AbortSignal): Promise<NotificationPreview> {
+  const confirm = await prepareNotification(input, formatter, signal)
+  return confirm()
+}
+
+export async function sendNotification(input: NotificationTarget & { requestId: string; preview: NotificationPreview }, formatter: NotificationFormatter, signal?: AbortSignal): Promise<DeliveryReceipt> {
   const { connection, binding, provider } = await activateBinding(input, 'notification.send')
   const port = provider.notification
   if (!port) throw new IntegrationError('此连接不支持通知')
-  const preview = previewNotification(input)
-  if (preview.title !== input.preview.title || preview.body !== input.preview.body || preview.taskRef !== input.preview.taskRef || preview.destination !== input.preview.destination) throw new IntegrationError('工作项或目的地已变化，请重新预览', 'conflict')
+  const confirm = await prepareNotification(input, formatter, signal)
+  const preview = confirm()
+  const current = resolveBinding(input).connection
+  if (current.public.id !== connection.public.id || current.instanceId !== connection.instanceId || !samePreview(preview, input.preview)) {
+    throw new IntegrationError('工作项、目的地或通知格式已变化，请重新预览', 'conflict')
+  }
   const existing = readIntegrationState().receipts.find((r) => r.requestId === input.requestId)
   if (existing) {
     if (existing.taskRef !== preview.taskRef || existing.bindingId !== binding.id || existing.connectionRevision !== connection.public.revision) throw new IntegrationError('发送标识已被其他操作使用', 'conflict')

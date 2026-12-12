@@ -14,6 +14,7 @@
     "daemon:stop": "node scripts/daemon-dev-cli.mjs stop",
     "daemon:restart": "node scripts/daemon-dev-cli.mjs restart",
     "doctor": "node scripts/doctor.mjs",
+    "plugin": "node packages/plugin-sdk/cli.mjs",
     "build": "node scripts/build-desktop.mjs build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "check:architecture": "node scripts/check-architecture.mjs",

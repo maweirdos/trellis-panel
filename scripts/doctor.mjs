@@ -87,6 +87,14 @@ await inspect('profile', '无法确认数据目录归属，请保留原目录并
   const runtime = existing(profile, paths.runtime)
   const state = existing(profile, paths.state)
   add('profile', 'ok', profile === legacy ? '使用已有配置目录。' : '使用当前环境的独立配置目录。')
+  await inspect('extensions', '扩展诊断记录无法校验，请保留原文件。', async () => {
+    const { extensionMetricsFile, extensionSnapshot } = await import('../src/main/platform/extension-metrics.mts')
+    const raw = readRecord(existing(profile, paths.logs), extensionMetricsFile, 32768)
+    if (raw === undefined) return add('extensions', 'info', '暂无扩展运行记录。')
+    const { startedAt, sampledAt, entries } = extensionSnapshot.parse(raw)
+    add('extensions', 'info', '最近一次后台扩展采样。', { startedAt, sampledAt })
+    for (const { kind, id, ...metrics } of entries) add(`${kind}/${id}`, 'info', '运行统计', metrics)
+  })
   await inspect('startup', '启动记录无法读取，请检查状态目录并保留原件。', async () => {
     const { desktopStartupFile, desktopStartupSchema } = await import('../src/main/platform/desktop-startup.mts')
     const raw = readRecord(state, desktopStartupFile, 1024)

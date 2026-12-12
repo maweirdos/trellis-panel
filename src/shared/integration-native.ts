@@ -17,7 +17,7 @@ const task = projectContextSchema.extend({ taskDir: z.string().min(1).max(4096) 
 const boundTask = bindingRequestSchema.extend({ taskDir: z.string().min(1).max(4096) })
 const issue = bindingRequestSchema.extend({ key: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/) })
 const cancellation = z.object({ requestId: z.string().uuid() })
-const preview = z.object({ title: z.string().max(200), body: z.string().max(2000), taskRef: z.string().max(1000), destination: z.string().max(100) })
+const preview = z.object({ title: z.string().max(200), body: z.string().max(2000), taskRef: z.string().max(1000), destination: z.string().max(100), formatRevision: z.string().regex(/^[0-9a-f]{64}$/).optional() })
 
 /** Native-only team identity and profile owner; neither grants a local workspace. */
 export const verifiedGitlabIdentitySchema = z.object({

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DaemonError } from '../../platform/errors'
 import { PI_VERSION } from '../../services/pi/protocol'
 import { createPiDriverRegistration } from '../../services/conversation/providers/pi/driver'
 import type { DaemonCapabilityKernelPorts, PiCapability } from './ports'
@@ -13,10 +14,11 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<PiCap
     id: 'pi',
     version: PI_VERSION,
     createDriverRegistration: () => createPiDriverRegistration(),
-    async readPiImage(root, raw) {
+    async dispatchRuntime(method, raw, root, context) {
+      if (method !== 'runtime.piImage') throw new DaemonError('E_INVALID_ARG', 'Unsupported image method.')
       const request = piImageInputSchema.parse(raw)
       const acpCap = await ports.ensureCapability('acp')
-      return acpCap.dispatchRuntime('runtime.piImage', request, root, {})
+      return acpCap.dispatchRuntime(method, request, root, context)
     },
     quiesce() {
       // Pi driver processes are managed by ConversationRuntime's ProviderSessionManager.

@@ -9,11 +9,11 @@ import { dirname, join, sep } from 'path'
  * 侧必须把 asar 路径重写为真实文件路径（.unpacked）。开发环境路径不含
  * app.asar 段，原样返回。
  */
-export function neighborWorkerFile(workerFileName: string, envKey: string): string {
-  const fromEnv = process.env[envKey]
+export function neighborWorkerFile(workerFileName: string, envKey?: string): string {
+  const fromEnv = envKey && process.env[envKey]
   if (typeof fromEnv === 'string' && fromEnv.trim().length > 0) return fromEnv
   if (typeof __filename !== 'string') {
-    throw new Error(`${workerFileName} 未定位（当前为 ESM 运行环境）：请设置 ${envKey}`)
+    throw new Error(`${workerFileName} 未定位${envKey ? `，请设置 ${envKey}` : ''}`)
   }
   const neighbor = join(dirname(__filename), workerFileName)
   const marker = `${sep}app.asar${sep}`

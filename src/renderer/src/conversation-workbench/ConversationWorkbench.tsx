@@ -18,14 +18,10 @@ import {
   type ConversationKnownAgent,
   type ConversationThreadSummary,
 } from '../../../shared/conversation/agent-binding'
-import {
-  conversationThreadCommandSchema,
-  type ConversationCheckpointSummary,
-  type ConversationThreadCommand,
-} from '../../../shared/conversation/command-runtime'
+import type { ConversationCheckpointSummary } from '../../../shared/conversation/command-runtime'
 import type { ComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
 import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
-import { conversationProjectRoleSchema, type ConversationProjectRole } from '../../../shared/conversation/project-role'
+import type { ConversationProjectRole } from '../../../shared/conversation/project-role'
 import type { ConversationTaskScope } from '../../../shared/conversation/task-scope'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import { ConversationListRow } from '../acp/ConversationListRow'
@@ -59,8 +55,12 @@ import { useMy } from '../my/store'
 import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import { BoundedMap } from '@shared/collections/bounded-map'
-import { registerBoundedMap } from '../utils/memory-hygiene'
+import { savedWorkRoot } from './conversation-storage'
+import {
+  clearCachedThreadList, pendingSideCleanup, readCachedThreadList, readPendingThreadChange,
+  rememberProjectRole, rememberSideCleanup, rememberThread, savedProjectRole, savedThread,
+  savePendingThreadChange, writeCachedThreadList, type PendingThreadChangeRecord, type ThreadChange
+} from './workbench-persistence'
 import { useEscLayer } from '../utils/use-esc-layer'
 import {
   applyOptimisticUserMessagesAction,
@@ -194,9 +194,7 @@ function summarizeRollbackArtifactImpact(
 import '../acp/workspace.css'
 import './conversation-workbench.css'
 
-type ThreadChange = Extract<ConversationThreadCommand, { type: `thread.${string}` }>
 type ThreadChangeIntent = ThreadChange extends infer Change ? Change extends ThreadChange ? Omit<Change, 'commandId'> : never : never
-interface SideCleanupRequest { threadId: string; commandId: string; reason: string }
 
 interface CitationRouteRequest {
   readonly citation: AssistantCitation
@@ -204,119 +202,6 @@ interface CitationRouteRequest {
   readonly sideThreadId?: string
   readonly resolve: (found: boolean) => void
   phase: 'parent' | 'side' | 'revealing'
-}
-
-const THREAD_LIST_STORAGE_PREFIX = 'crux.conversation.threadList.v1:'
-const THREAD_LIST_TTL_MS = 24 * 60 * 60_000
-const retainedThreadLists = new BoundedMap<string, readonly ConversationThreadSummary[]>({ maxEntries: 6, ttlMs: 5 * 60_000 })
-registerBoundedMap('conversation-thread-lists', retainedThreadLists, { backgroundRatio: 0.25 })
-
-function readCachedThreadList(scopeKey: string): readonly ConversationThreadSummary[] | undefined {
-  const inMem = retainedThreadLists.get(scopeKey)
-  if (inMem) return inMem
-  try {
-    const raw = localStorage.getItem(THREAD_LIST_STORAGE_PREFIX + scopeKey)
-    if (!raw) return undefined
-    const parsed = JSON.parse(raw) as { cachedAt?: number; threads?: ConversationThreadSummary[] } | null
-    if (!parsed || typeof parsed.cachedAt !== 'number' || Date.now() - parsed.cachedAt >= THREAD_LIST_TTL_MS || !Array.isArray(parsed.threads)) {
-      return undefined
-    }
-    retainedThreadLists.set(scopeKey, parsed.threads)
-    return parsed.threads
-  } catch {
-    return undefined
-  }
-}
-
-function writeCachedThreadList(scopeKey: string, threads: readonly ConversationThreadSummary[]): void {
-  retainedThreadLists.set(scopeKey, threads)
-  try {
-    localStorage.setItem(THREAD_LIST_STORAGE_PREFIX + scopeKey, JSON.stringify({
-      cachedAt: Date.now(),
-      threads: threads.slice(0, 60).map(({ pendingApprovalCount, ...thread }) => thread),
-    }))
-  } catch { /* ignore quota */ }
-}
-
-function clearCachedThreadList(scopeKey: string): void {
-  retainedThreadLists.delete(scopeKey)
-  try { localStorage.removeItem(THREAD_LIST_STORAGE_PREFIX + scopeKey) } catch { /* ignore */ }
-}
-
-function savedThread(key: string): string | null {
-  try { return localStorage.getItem(`crux.conversation.selected:${key}`) } catch { return null }
-}
-
-function rememberThread(key: string, threadId: string | null): void {
-  try {
-    if (threadId) localStorage.setItem(`crux.conversation.selected:${key}`, threadId)
-    else localStorage.removeItem(`crux.conversation.selected:${key}`)
-  } catch {}
-}
-
-function savedProjectRole(key: string): ConversationProjectRole | undefined {
-  try {
-    const role = conversationProjectRoleSchema.safeParse(JSON.parse(localStorage.getItem(`crux.conversation.project-role:${key}`) ?? 'null'))
-    if (role.success) return role.data
-  } catch {}
-}
-
-function rememberProjectRole(key: string, role: ConversationProjectRole | undefined): void {
-  try {
-    const storageKey = `crux.conversation.project-role:${key}`
-    if (role) localStorage.setItem(storageKey, JSON.stringify(role))
-    else localStorage.removeItem(storageKey)
-  } catch {}
-}
-
-interface PendingThreadChangeRecord {
-  readonly cwd?: string
-  readonly command: ThreadChange
-}
-
-function readPendingThreadChange(key: string): PendingThreadChangeRecord | undefined {
-  try {
-    const saved = localStorage.getItem(`crux.conversation.pendingThreadChange:${key}`)
-    if (!saved) return undefined
-    const parsedJson = JSON.parse(saved) as { cwd?: unknown; command?: unknown } | null
-    if (parsedJson && typeof parsedJson === 'object' && 'command' in parsedJson) {
-      const parsed = conversationThreadCommandSchema.safeParse(parsedJson.command)
-      if (parsed.success && parsed.data.type.startsWith('thread.')) {
-        return {
-          cwd: typeof parsedJson.cwd === 'string' && parsedJson.cwd.trim() ? parsedJson.cwd : undefined,
-          command: parsed.data as ThreadChange,
-        }
-      }
-    }
-    const legacy = conversationThreadCommandSchema.safeParse(parsedJson)
-    if (legacy.success && legacy.data.type.startsWith('thread.')) return { command: legacy.data as ThreadChange }
-  } catch {}
-}
-
-function savePendingThreadChange(key: string, record?: PendingThreadChangeRecord): void {
-  try {
-    const scope = `crux.conversation.pendingThreadChange:${key}`
-    if (record) localStorage.setItem(scope, JSON.stringify(record))
-    else localStorage.removeItem(scope)
-  } catch {}
-}
-
-function pendingSideCleanup(owner: string | null): SideCleanupRequest | undefined {
-  if (!owner) return
-  try {
-    const saved: SideCleanupRequest | null = JSON.parse(localStorage.getItem(`crux.conversation.side-cleanup:${owner}`) ?? 'null')
-    if (saved && typeof saved.reason === 'string' && conversationThreadCommandSchema.safeParse({
-      threadId: saved.threadId, commandId: saved.commandId, type: 'thread.delete', onlyIfUnused: true,
-    }).success) return saved
-  } catch {}
-}
-
-function rememberSideCleanup(owner: string, request?: SideCleanupRequest): void {
-  try {
-    const key = `crux.conversation.side-cleanup:${owner}`
-    if (request) localStorage.setItem(key, JSON.stringify(request))
-    else localStorage.removeItem(key)
-  } catch {}
 }
 
 function threadUpdatedAt(value: OrchestrationV2AppThread['updatedAt']): number | undefined {
@@ -1878,7 +1763,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             return
           }
           if (slot.workingDirectory === 'temp' && source === 'code') {
-            const workRootCached = localStorage.getItem('crux.conversation.workRoot.v1')
+            const workRootCached = savedWorkRoot()
             if (workRootCached) rememberThread(`work:${projectRootKey(workRootCached) ?? workRootCached}`, null)
             useConversationNavigation.getState().setPendingOpen(null)
             setSidebarOpen(false)

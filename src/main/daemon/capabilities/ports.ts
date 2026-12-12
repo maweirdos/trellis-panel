@@ -46,16 +46,23 @@ export interface DaemonCapabilityLifecycle {
   shutdown?(): Promise<void>
 }
 
-export interface PiCapability extends DaemonCapabilityLifecycle {
+export interface RuntimeCapability extends DaemonCapabilityLifecycle {
+  dispatchRuntime(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown>
+  isMutation?(method: string, payload: unknown): boolean | undefined
+  authorizeBeforeCommand?(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<{
+    recoverPreparation?: () => Promise<void>
+    afterCommand?: () => Promise<void>
+  }>
+}
+
+export interface PiCapability extends RuntimeCapability {
   readonly id: 'pi'
   readonly version: string
   createDriverRegistration(): ConversationDriverRegistration
-  readPiImage(root: string, raw: unknown): Promise<unknown>
 }
 
-export interface ConversationCapability extends DaemonCapabilityLifecycle {
+export interface ConversationCapability extends RuntimeCapability {
   readonly id: 'conversation'
-  dispatchRuntime(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown>
   botDatabase(): DatabaseSync
   onThreadDeleted(listener: (threadId: string) => void): () => void
   botConversationPort(): BotConversationPort
@@ -64,9 +71,8 @@ export interface ConversationCapability extends DaemonCapabilityLifecycle {
   ownsWorkspace(within: (path: string) => boolean): boolean
 }
 
-export interface AcpCapability extends DaemonCapabilityLifecycle {
+export interface AcpCapability extends RuntimeCapability {
   readonly id: 'acp'
-  dispatchRuntime(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown>
   listOwnedAcpSessionFacts(): OwnedAcpSessionFacts[]
   listAcpSessionsForReset(root: string, limit: number): unknown
   preparePlatformAcpLaunch(root: string, engine: unknown): Promise<{
@@ -79,15 +85,11 @@ export interface AcpCapability extends DaemonCapabilityLifecycle {
   cancelActiveSessions(): Promise<void>
 }
 
-export interface TaskExecutionCapability extends DaemonCapabilityLifecycle {
+export interface TaskExecutionCapability extends RuntimeCapability {
   readonly id: 'task-execution'
   readonly processRecoveryReady: Promise<void>
-  dispatchRuntime(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown>
-  isMutation(method: string, payload: unknown): boolean
-  authorizeBeforeCommand(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<{
-    recoverPreparation?: () => Promise<void>
-    afterCommand?: () => Promise<void>
-  }>
+  isMutation: NonNullable<RuntimeCapability['isMutation']>
+  authorizeBeforeCommand: NonNullable<RuntimeCapability['authorizeBeforeCommand']>
   inspectCommandReceipt(root: string, commandId: string, context: RuntimeDispatchContext): Promise<unknown>
   recoverWorkcopy(input: { leaseId: string; owner: WorkcopyOwner; acceptedEvidence?: WorkcopyRecoveryEvidence }): Promise<{
     released: boolean
@@ -106,9 +108,8 @@ export interface TaskExecutionCapability extends DaemonCapabilityLifecycle {
   runWithTaskReads<T>(method: string, action: () => Promise<T>): Promise<T>
 }
 
-export interface TeamCapability extends DaemonCapabilityLifecycle {
+export interface TeamCapability extends RuntimeCapability {
   readonly id: 'team'
-  dispatchRuntime(method: string, raw: unknown, root: string, context: RuntimeDispatchContext): Promise<unknown>
   busy(): boolean
   createTaskProgressSender(teamDataDirectory: string, pin: {
     workspaceKey: string
@@ -127,10 +128,9 @@ export interface TeamCapability extends DaemonCapabilityLifecycle {
   extractTaskTransportFailure(error: unknown): { phase: string; code: string; transport: unknown } | null
 }
 
-export interface KnowledgeCapability extends DaemonCapabilityLifecycle {
+export interface KnowledgeCapability extends RuntimeCapability {
   readonly id: 'knowledge'
-  dispatchRuntime(method: string, raw: unknown, root: string): Promise<unknown>
-  isMutation(payload: unknown): boolean
+  isMutation: NonNullable<RuntimeCapability['isMutation']>
   stopReads(): void
 }
 
@@ -170,6 +170,7 @@ export interface DaemonCapabilityMap {
 }
 
 export interface DaemonCapabilityKernelPorts {
+  readonly metrics: import('../../platform/extension-metrics.mts').ExtensionMetrics
   readonly context: DaemonContext
   readonly repository: DaemonRepository
   readonly settings: ProtectedSettingsOwner

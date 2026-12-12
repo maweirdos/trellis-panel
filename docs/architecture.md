@@ -27,12 +27,17 @@
 | 集成连接器 | `services/integrations/providers/index.ts` | 检查连接或调用已声明的能力 | 当前进程。清单查询、配置校验不启动工作区 |
 | 同步工作区 | `daemon/integration-workspaces.ts` | 所属方法、已有状态文件或作业来源 | 当前后台实例。执行与凭据准入来自同一实例 |
 | 消息通道 | `daemon/im-extensions.ts` | 所属方法、已有通道状态或已配置的文档读取 | 当前后台实例。各通道分别管理连接与停止操作 |
+| 通知格式化 | `services/integrations/notification-format.ts` | 首次预览或发送工作项通知 | 集成能力持有宿主。获授权的每次格式化使用独立进程和独立内存 |
+
+`capabilityMethods` 声明方法归属并派生后台构建入口。重复声明会阻止装配。运行时能力实现 `RuntimeCapability.dispatchRuntime`。需要在执行前核对来源、准备恢复或在执行后收尾的模块实现 `authorizeBeforeCommand`。读写性质取决于请求内容时实现 `isMutation`，返回 `undefined` 时沿用静态清单。写入必须先通过关闭状态检查和命令身份校验。
 
 例如，打开集成目录只需读取清单和受保护的连接摘要。查询 GitLab 仓库时加载仓库适配器。调用 Issue 工作区接口时才装配对应的同步工作区。`ProviderDomain.mount` 校验整组方法与静态许可清单，再一次发布。退出先关闭准入，撤销注册并释放实例，最后清理连接器。业务记录由服务持有，停用插件不删除用户资料。
 
 已保存的来源和可执行的来源使用两套校验。持久化层检查稳定 ID、记录结构和版本。运行层另查当前构建的连接器清单。缺少连接器时保留加密连接、绑定、删除标记和作业证据，目录隐藏对应条目，调度器跳过未安装来源。重新提供相同 ID 的实现后仍需核对连接、实例、工作区和修订。禁止把旧 ID 分配给不同服务。
 
-同进程扩展具有宿主进程的权限。只允许构建时明确导入的可信模块。外部安装包必须经独立受限进程和版本化消息协议接入，凭据、文件许可、调用取消与写入回执由宿主控制。配置和渲染进程不得指定脚本路径。接入步骤见[连接器扩展指南](integration-connectors.md#extension-guide)。
+同进程扩展具有宿主进程的权限，只允许构建时明确导入的[可信连接器](integration-connectors.md#extension-guide)。[外部插件](plugin-sdk.md)只能使用获准的 WebAssembly 接口。项目、渲染进程和插件包均不能指定宿主脚本或可执行文件。网络、签名、最终写入和回执归原生连接器。
+
+任务会话回收由 `OrphanReconciler` 合并重复查询。工作目录无法核实、运行中或后台不可用时保留记录。只有原目录和会话版本仍有效且后台明确返回 `E_NOT_FOUND` 才能进入带锁清理。会话接力由 `ProviderTurnStartService` 依据引擎实例、实际目录和所有者作用域查找原进程，解绑前后复核句柄。历史删除在读取快照前后分别通过本次请求的 `DeletionAuthority` 检查托管工作流和项目准入。
 
 ### 宿主与界面
 
@@ -48,6 +53,7 @@
 | [DeepSeek Harness 的插件与可撤销注册](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) | 注册与清理绑定到同一生命周期。宿主使用 `AsyncDisposableStack` 逆序清理 |
 | [VS Code 扩展清单与激活](https://code.visualstudio.com/api/get-started/extension-anatomy) | 目录元数据独立于运行实现。按需加载，退出时停用 |
 | [Backstage 后台扩展点](https://backstage.io/docs/backend-system/architecture/extension-points/) | 连接器按类型提供能力，方法注册仅接收受限接口，业务调用方依赖端口 |
+| [WebAssembly 执行边界](https://webassembly.org/docs/security/) 与 [Node 权限约束](https://nodejs.org/docs/latest-v24.x/api/permissions.html) | 只允许受限内存导入。独立进程负责故障隔离，宿主负责时限、准入和回收 |
 | [Bazel 输出目录](https://bazel.build/remote/output-directories) | 开发输出、生产构建和工具缓存分别管理。生产任务持有独立目录，打包只读取本次构建编号对应的产物 |
 | [Electron 进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox)和 [electron-vite 多入口隔离](https://electron-vite.org/guide/isolated-build) | `isolatedEntries` 让每个预加载入口独立生成，`externalizeDeps: false` 将依赖打入脚本。构建拒绝额外的运行时模块加载 |
 | Electron 的 `app.getPath`、`app.setPath` 和 `app.setAppLogsPath` | 在进程就绪前确定 `userData`、`sessionData` 和日志目录。进程会话可独立回收，业务数据单独保留 |

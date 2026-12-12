@@ -14,15 +14,7 @@ import { DaemonError } from '../../platform/errors'
 import { withPrivateAcpOwner } from '../../services/private-conversations/private-acp-scope'
 import type { AcpCapability, DaemonCapabilityKernelPorts } from './ports'
 
-const WORKFLOW_ORIGIN_CHECKER_KEY = Symbol.for('crux.managedWorkflowOriginChecker')
-
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<AcpCapability> {
-  // 注入跨能力域的工作流来源核对钩子，避免 services/acp.ts 静态/动态捆绑 workflow-desktop。
-  ;(globalThis as Record<symbol, unknown>)[WORKFLOW_ORIGIN_CHECKER_KEY] = async (root: string, sessionId: string): Promise<boolean> => {
-    const taskExec = await ports.ensureCapability('task-execution')
-    return taskExec.isManagedWorkflowOrigin(root, sessionId, undefined, true)
-  }
-
   return {
     id: 'acp',
     listOwnedAcpSessionFacts: () => acp.listOwnedAcpSessionFacts(),
@@ -156,10 +148,10 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<AcpCa
           return acp.updateAcpHistorySession(root, request.sessionId, request.input, valid)
         }
         case 'runtime.historyDeletePreview':
-          return acp.previewAcpHistoryDeletion(root, runtimeBodies[method].parse(raw).sessionId, valid)
+          return acp.previewAcpHistoryDeletion(root, runtimeBodies[method].parse(raw).sessionId, { current: valid, isManagedOrigin })
         case 'runtime.historyDelete': {
           const request = runtimeBodies[method].parse(raw)
-          return acp.deleteAcpHistorySession(root, request.sessionId, request.input.token, valid)
+          return acp.deleteAcpHistorySession(root, request.sessionId, request.input.token, { current: valid, isManagedOrigin })
         }
         case 'runtime.historyRegenerateTitle':
           return acp.regenerateAcpHistoryTitle(root, runtimeBodies[method].parse(raw).sessionId, valid)

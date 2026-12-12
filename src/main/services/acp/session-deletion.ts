@@ -7,6 +7,11 @@ import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { consumeNativeHistoryDeletion, deletionDigest, deletionFilesFence, deletionRoot, eraseHistoryFiles, historyDeletionTargets, readHistoryDeletion, saveHistoryDeletion } from './history-deletion'
 import { removeSessionPreferences, readSessionPreferences } from './session-preferences'
 
+export interface DeletionAuthority {
+  current(): boolean
+  isManagedOrigin(sessionId: string): Promise<boolean>
+}
+
 interface DeletionPorts {
   userData: () => string
   capture: (root: string, id: string) => Promise<AcpHistorySummary | IpcFail>
@@ -34,16 +39,22 @@ export class SessionDeletion {
       meta.acpxRecordId, meta.pi, meta.stateRevision, meta.eventCount, meta.lastActivityAt, meta.historyPersistence,
       preferences.sessions[meta.sessionId], deletionFilesFence(userData, historyDeletionTargets(userData, meta))])
   }
-  async preview(root: string, id: string, current: () => boolean): Promise<AcpHistoryDeletePreview | IpcFail> {
+  private async assertSafe(root: string, id: string, authority: DeletionAuthority): Promise<void> {
+    if (await authority.isManagedOrigin(id) !== false) throw new Error('无法确认此会话已脱离托管工作流，请从工作流入口核对并处理关联记录')
+    if (!authority.current()) throw new Error('项目已变化，请重新选择会话')
+    await this.ports.assertSafe(root, id)
+  }
+
+  async preview(root: string, id: string, authority: DeletionAuthority): Promise<AcpHistoryDeletePreview | IpcFail> {
     try {
-      if (!current() || !root) return ipcFail(IpcErrorCode.Conflict, '项目已变化，请重新选择会话')
+      if (!authority.current() || !root) return ipcFail(IpcErrorCode.Conflict, '项目已变化，请重新选择会话')
       if (this.isDeleting(id)) return ipcFail(IpcErrorCode.Conflict, '此会话正在清理，请稍后刷新')
-      await this.ports.assertSafe(root, id)
+      await this.assertSafe(root, id, authority)
       await this.ports.drain()
       const meta = await this.capture(root, id)
       if ('ok' in meta) return meta
-      await this.ports.assertSafe(root, id)
-      if (!current() || deletionRoot(meta.projectRoot) !== deletionRoot(root)) return ipcFail(IpcErrorCode.Conflict, '项目或会话已变化，请重试')
+      await this.assertSafe(root, id, authority)
+      if (!authority.current() || deletionRoot(meta.projectRoot) !== deletionRoot(root)) return ipcFail(IpcErrorCode.Conflict, '项目或会话已变化，请重试')
       const now = Date.now()
       for (const [token, value] of this.previews) if (value.expires < now) this.previews.delete(token)
       if (this.previews.size >= 64) this.previews.delete(this.previews.keys().next().value ?? '')
@@ -55,21 +66,21 @@ export class SessionDeletion {
         excluded: ['项目源码及生成的网页、文档', '用户另存或导出的文件', '外部 CLI 的全局会话和日志', '已接续到其他会话的内容及其交付凭据'] }
     } catch (error) { return ipcFail(IpcErrorCode.Conflict, error instanceof Error ? error.message : '无法核对删除范围，请重试') }
   }
-  async delete(root: string, id: string, token: string, current: () => boolean): Promise<AcpHistoryDeleteResult | IpcFail> {
+  async delete(root: string, id: string, token: string, authority: DeletionAuthority): Promise<AcpHistoryDeleteResult | IpcFail> {
     const preview = this.previews.get(token)
     this.previews.delete(token)
-    if (!preview || preview.id !== id || preview.root !== deletionRoot(root) || preview.expires < Date.now() || !current()) return ipcFail(IpcErrorCode.Conflict, '删除确认已失效，请重新确认')
+    if (!preview || preview.id !== id || preview.root !== deletionRoot(root) || preview.expires < Date.now() || !authority.current()) return ipcFail(IpcErrorCode.Conflict, '删除确认已失效，请重新确认')
     if (this.isDeleting(id)) return ipcFail(IpcErrorCode.Conflict, '此会话正在清理，请稍后刷新')
     this.deleting.add(id)
     let admitted = false
     try {
       if (!consumeNativeHistoryDeletion(this.ports.userData(), root, id, token)) return ipcFail(IpcErrorCode.Denied, '缺少原生用户确认；请从会话菜单重新确认永久删除')
-      await this.ports.assertSafe(root, id)
+      await this.assertSafe(root, id, authority)
       await this.ports.drain()
       const meta = await this.capture(root, id)
       if ('ok' in meta) return meta
-      await this.ports.assertSafe(root, id)
-      if (!current() || this.fence(root, meta) !== preview.fence) return ipcFail(IpcErrorCode.Conflict, '确认期间会话或附件已变化，请重新确认')
+      await this.assertSafe(root, id, authority)
+      if (!authority.current() || this.fence(root, meta) !== preview.fence) return ipcFail(IpcErrorCode.Conflict, '确认期间会话或附件已变化，请重新确认')
       const filesFence = deletionFilesFence(this.ports.userData(), historyDeletionTargets(this.ports.userData(), meta))
       // Durable intent precedes every erase; all import/write paths fence this identity.
       saveHistoryDeletion(join(this.ports.userData(), 'acp'), meta, 'pending')

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { AcpAgentProfile, ModelItem } from '../../../shared/types'
+import type { AcpAgentProfile, AiConfig, ModelItem, ModelProvider } from '../../../shared/types'
 import { getSettings } from '../store'
 import { decryptKeyOf, resolveEndpoint } from '../ai'
 import { resolveAuthorizedDocumentPath } from '../documents/paths'
@@ -14,13 +14,30 @@ function contextWindow(model: ModelItem): number {
   const value = match ? Number(match[1]) * (match[2]?.toLowerCase() === 'm' ? 1_000_000 : match[2] ? 1000 : 1) : 128_000
   return Number.isSafeInteger(value) && value >= 4096 ? value : 128_000
 }
+
+function enabledModels(ai: AiConfig) {
+  const providers: ModelProvider[] = ai.providers?.length ? ai.providers : ai.enabled && ai.model ? [{ id: 'default', name: '默认模型', enabled: true,
+    baseUrl: ai.baseUrl, apiFormat: ai.apiFormat ?? 'openai', apiKey: ai.apiKey, apiKeyEncrypted: ai.apiKeyEncrypted,
+    models: [{ id: ai.model, name: ai.model, enabled: true }] }] : []
+  return providers.filter(provider => provider.enabled).flatMap(provider => provider.models
+    .filter(model => model.enabled)
+    .map(model => ({ provider, model, selectionId: `${provider.id}:${model.id}` })))
+}
+
+export function piModelChoices() {
+  const { ai } = getSettings()
+  const preferred = defaultConfiguredModelId(ai)
+  const models = enabledModels(ai).map(({ provider, model, selectionId }) => ({
+    id: selectionId, displayName: model.name.trim() || model.id, providerId: provider.id,
+    group: provider.name, isDefault: selectionId === preferred
+  }))
+  return { models, revision: createHash('sha256').update(JSON.stringify(models)).digest('hex') }
+}
+
 export function piConfiguredModels(): { models: PiModel[]; defaultModelId: string; revision: string; proxy?: { url: string } } {
   const settings = getSettings(), ai = settings.ai
   const proxy = settings.proxy?.enabled && settings.proxy.url ? { url: settings.proxy.url } : undefined
-  const providers = ai.providers?.length ? ai.providers : ai.enabled && ai.model ? [{ id: 'default', name: '默认模型', enabled: true,
-    baseUrl: ai.baseUrl, apiFormat: ai.apiFormat ?? 'openai', apiKey: ai.apiKey, apiKeyEncrypted: ai.apiKeyEncrypted,
-    models: [{ id: ai.model, name: ai.model, enabled: true }] }] : []
-  const models = providers.filter(provider => provider.enabled).flatMap(provider => provider.models.filter(model => model.enabled).map(model => {
+  const models = enabledModels(ai).map(({ provider, model, selectionId }) => {
     // Pi speaks Ollama's OpenAI-compatible /v1 API, including configurations
     // whose legacy UI URL names the native /api/chat endpoint.
     const resolvedEndpoint = resolveEndpoint(provider.baseUrl, provider.apiFormat)
@@ -30,13 +47,14 @@ export function piConfiguredModels(): { models: PiModel[]; defaultModelId: strin
     if (provider.apiFormat === 'ollama') baseUrl = resolveEndpoint(provider.baseUrl, 'openai').replace(/\/chat\/completions$/, '').replace(/\/(?:api\/chat|api|v1)$/, '') + '/v1'
     if (provider.apiFormat === 'anthropic') baseUrl = baseUrl.replace(/\/v1$/, '')
     const size = contextWindow(model)
-    return piModelSchema.parse({ selectionId: `${provider.id}:${model.id}`, providerId: `planner-${createHash('sha256').update(provider.id).digest('hex').slice(0,16)}`,
+    return piModelSchema.parse({ selectionId, providerId: `planner-${createHash('sha256').update(provider.id).digest('hex').slice(0,16)}`,
       label: `${provider.name} · ${model.name || model.id}`, api: provider.apiFormat, baseUrl, endpoint,
       apiKey: decryptKeyOf(provider.apiKey, provider.apiKeyEncrypted), modelId: model.id, contextWindow: size,
       maxTokens: Math.min(model.maxTokens ?? 8192, Math.floor(size / 2)), reasoning: true })
-  }))
+  })
   if (!models.length) throw new Error('请先在设置 → AI 模型中启用一个供应商和模型，再创建 Pi 会话')
-  const preferred = models.find(model => model.selectionId === defaultConfiguredModelId(ai)) ?? models[0]
+  const defaultId = defaultConfiguredModelId(ai)
+  const preferred = models.find(model => model.selectionId === defaultId) ?? models[0]
   if (!preferred) throw new Error('没有可用的 Pi 模型配置')
   return { models, defaultModelId: preferred.selectionId, proxy, revision: createHash('sha256').update(JSON.stringify({ models, proxy })).digest('hex') }
 }

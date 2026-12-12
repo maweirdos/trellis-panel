@@ -13,13 +13,17 @@ Read before modifying external provider adapters, credentials, project bindings,
 - Configuration: `saveConnection(input)`, `saveBinding(input)`, `resolveConnection(input)`, `resolveBinding(input)` in `services/integrations/service.ts`.
 - Source: `jiraContext({expectedRoot})`, `jiraSearch({...BindingRequest,jql,requestId})`, `jiraTransitions`, `jiraTransition`, `jiraComment`. Local import extends existing `createTaskFromJira` with optional `integration: BindingRequest`.
 - Local associations: `links({expectedRoot,taskDir})`, `attach({...BindingRequest,taskDir,object})`, `unlink({expectedRoot,taskDir,linkId})`.
-- Manual notifications: `previewNotification({...BindingRequest,taskDir})`, `sendNotification({...BindingRequest,taskDir,requestId,preview})`.
+- Manual notifications: `previewNotification({...BindingRequest,taskDir})`, `sendNotification({...BindingRequest,taskDir,requestId,preview})`. Preserve `formatRevision` in the confirmed preview when present.
 - Configuration events: `ipcEvent.integrationsChanged` / `api.integrations.onChanged(callback)`; payload is empty, with no secrets. Refetch owner-scoped local data on changes.
 - Jira read cancellation: `cancelRead(requestId)`; requests are keyed by sender ID plus UUID, with at most four active Jira reads per sender.
 - Jira native credentials: `jiraAuthorizationHeader(connection, signal?)`, `authorizeJira(connection, signal, relay)` and `inspectJiraConnection(connection)` in `providers/jira-authorization.ts`; consumers use `jiraOptions` for a fresh header per HTTP request.
 - Jira HTTPS relay: authenticated device `POST /api/integrations/jira/oauth/relay`; per-attempt capability `POST /api/integrations/jira/oauth/relay/:relayId/poll` and `/cancel`; browser `GET /auth/jira/callback`.
 
 ## 3. Contracts
+
+The [plugin SDK](../../../docs/plugin-sdk.md) permits only `notification.format` in API v1. A project grant binds the physical directory, environment and exact package digest. The renderer cannot choose a plugin or a worker. Load the formatter only for preview or send. The child receives title and body only, with no WASI, provider, URL, task identity, repository or credential access.
+
+Recheck the grant before launching the child and after it exits. Re-read the task and binding after asynchronous formatting. Compare the full preview and revision before recording pending delivery. Failure, timeout, cancellation or changed consent prevents a network attempt. Use a controlled transport to verify one delivery per original request ID and no fallback on invalid plugin output.
 
 ### Connector registration
 

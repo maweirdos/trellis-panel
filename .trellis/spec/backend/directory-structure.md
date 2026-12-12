@@ -20,3 +20,7 @@
 新增桌面邻位 worker 时，将入口和输出名登记在 [electron.vite.config.ts](../../../electron.vite.config.ts) 的 `WORKER_TARGETS` 中。使用 [desktopOutput](../../../scripts/desktop-output.mts) 选择的输出根下的 `main/`。[打包配置](../../../electron-builder.yml) 将本次构建的 `main/*-worker.js` 映射到 `app.asar.unpacked/out/main/`，[neighborWorkerFile](../../../src/main/services/worker-path.ts) 定位实际文件。团队服务使用[自己的构建入口](../../../packages/team-service/build.mjs)，其存储 worker 输出到该包的 `dist/store-worker.mjs`。
 
 任务执行会话由 `services/task-execution/session-store.ts` 持有。会话记录只能在验证文件归属和版本后替换，写入成功后才能更新内存和广播。不认识的记录保留，禁止据此推断工作树已无所有者。延迟清理只处理 `worktree-retirement.ts` 创建且身份未变的回收目录。
+
+`orphan-reconciler.ts` 负责孤儿会话查询与去重。目录无法核实、线程已归档、后台不可用或机器人成为执行方时保留记录。收到明确的 `E_NOT_FOUND` 后，在会话锁内和工作树检查后复核同一会话实例、线程及目录物理身份。后台关停期间禁止继续回收。
+
+独立 Node 运行时的版本和摘要由 `platform/node-runtime-release.json` 声明，`platform/managed-node.ts` 负责验证。`services/plugins/` 只引用平台、共享契约和固定 worker 解析器。通知授权和消息交付分别由插件宿主及集成服务处理。插件进程入口不能从环境变量或项目内容选择。

@@ -156,7 +156,7 @@
 针对已核实的 Windows 本机运行态需求与 V2 多引擎工具断层，采用**“桌面端复用内置独立 Node 懒加载 + 引擎侧 `ArtifactMcpBridge` 最小权限白名单代理”**双层 Runtime 方案：
 
 1. **第一层：Windows 本机 Node 运行态零新增打包（复用项目现成基建）**：
-   - **【已核实现状】**项目已通过 `scripts/prepare-node-runtime.mjs`、`src/main/services/acp/node-runtime-release.json` 及 `electron-builder.yml:52-56` 内置打包了经 SHA-256 校验的官方独立 **`node-v24.12.0-win-x64/node.exe`**（放在 `resources/node-runtime/win-x64/`，满足 Node `>=22.18` 且自带 `node:sqlite`），同时 `src/main/services/acp/managed-node.ts:83-93` 显式禁止使用 `ELECTRON_RUN_AS_NODE`。
+   - `scripts/prepare-node-runtime.mjs` 按 `src/main/platform/node-runtime-release.json` 校验 Node 24.12.0 的 SHA-256。安装包将独立运行时放在 `resources/node-runtime/win-x64/`，提供 `node:sqlite`。`src/main/platform/managed-node.ts` 验证独立 Node 时移除 `ELECTRON_RUN_AS_NODE`。
    - **打包与懒加载方案**：仿照 `scripts/prepare-pi-runtime.mjs` 范式新增 `scripts/prepare-open-artifact-runtime.mjs`，将 Open Artifact Daemon、TypeServer 与 9 大内建产物类型闭包打包至 `extraResources/open-artifact/`（独立于 ASAR 之外，彻底避开主进程 React 18 依赖冲突）；普通对话期间不启动进程，仅在用户输入 `/artifacts`、确认意图卡片或在资料空间打开产物时，通过现有 `resolveNodeRuntime()` 懒加载拉起并分配空闲本地端口，主进程退出时一并回收。
 2. **第二层：主进程统一 `ArtifactMcpBridge` 最小权限白名单代理**：
    - 仿照现有 `src/main/services/knowledge-mcp/index.ts`（`KnowledgeMcpBridge`）模式，在主进程封装 `ArtifactMcpBridge` + `CruxArtifactHarnessBridge`（底层对接 Open Artifact Daemon 的 `POST /mcp` 与 `@open-artifact/harness-kit` WS `/__harness`）。
@@ -379,7 +379,7 @@ Crux 现有 `packages/team-service`（Fastify + `node:sqlite`，默认端口 `54
   - Whiteboard V2：`src/shared/creation-whiteboard.ts:3-48`、`src/shared/creation-whiteboard-v2.ts:5-13, 22-46`、`src/renderer/src/creations/WhiteboardEditor.tsx:1-40`、`src/main/services/creations/whiteboard-v2-store.ts:29, 40`。
   - 需求、阅读器与未挂载预览：`src/main/services/private-conversations/requirements.ts:81+`、`src/renderer/src/components/ArtifactViewer.tsx:19-28`、`src/renderer/src/creations/Conversation{Docx,Pdf,Table,Image}Preview.tsx`。
 - **Node 打包运行时与受控 MCP 桥基建**：
-  - 独立 Node 运行时与打包：`package.json:21-28`、`electron-builder.yml:22-56`、`scripts/prepare-node-runtime.mjs:1-159`、`scripts/prepare-pi-runtime.mjs:1-70`、`scripts/package-desktop.mjs:1-24`、`src/main/services/acp/node-runtime-release.json:1-12`、`src/main/services/acp/managed-node.ts:59-100`。
+  - 独立 Node 运行时与打包涉及 `electron-builder.yml`、`scripts/prepare-node-runtime.mjs`、`scripts/prepare-pi-runtime.mjs`、`scripts/package-desktop.mjs`、`src/main/platform/node-runtime-release.json` 和 `src/main/platform/managed-node.ts`。
   - 本地受控 MCP 桥范式：`src/main/services/knowledge-mcp/index.ts:1-27`。
 - **V2 对话内核、Harness 与触发器**：
   - 运行时与编排：`src/main/daemon/runtime/index.ts:152-154`、`src/main/daemon/runtime/conversation.ts:136, 1520-1526, 1967-1971`、`src/main/services/conversation/orchestration/{ThreadMessageIntake,ThreadCommands,EffectWorker,DelegatedWork}.ts`、`src/main/services/conversation/providers/registry.ts:271-278`。

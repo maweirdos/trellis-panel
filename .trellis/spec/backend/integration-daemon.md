@@ -101,7 +101,11 @@ and manual-only startup remain explicit user choices.
 
 ## Request / Response / Storage Contracts
 
-`DAEMON_CAPABILITY_IDS` defines the typed capability set and build entries. Each ID has a literal loader in `capability-loader.ts`. Declare required startup dependencies through `requires`. An optional operation that calls another module later is not a startup dependency. Register prewarm intents only for explicit application entry points.
+`capabilityMethods` assigns each method to one owner. Duplicate methods fail assembly. `DAEMON_CAPABILITY_IDS` derives the typed capability set and build entries. Each ID has a literal loader in `capability-loader.ts`. Declare required startup dependencies through `requires`. Register prewarm intents only for explicit application entry points.
+
+`RuntimeCapability.dispatchRuntime` receives the validated routing context. A capability that needs command preparation implements `authorizeBeforeCommand` and retains its recovery and post-command callbacks. `isMutation` returns `undefined` for methods governed by the static mutation list. Preserve the closed-admission and original command ID checks before execution.
+
+Both history deletion routes pass request-scoped `DeletionAuthority` to preview and delete. Check the managed workflow and the original scope before and after snapshot capture. A missing or inconclusive workflow check blocks deletion. Handing off a native thread uses `driverSlotKey(instanceId, cwd, ownerScope)` and rechecks the exact loaded handle after detach, including a recoverable resume failure.
 
 The instance-local workspaces and channels load from `integration-workspaces.ts` and `im-extensions.ts`. A method call activates its owner. Startup probes only the actual files returned by `services/integrations/workspace-state.ts`. The Jira directory alone is insufficient. GitLab persists `gitlab-workspace-v1.json`. A queued job can independently activate its own workspace. `poll()` visits active instances only and attempts every worker before reporting failure.
 
