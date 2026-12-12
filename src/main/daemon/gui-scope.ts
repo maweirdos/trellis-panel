@@ -24,7 +24,7 @@ function nativeLaunch(args: string[], timeout?: number): Promise<string> {
 }
 
 /** A dev launcher stays headless while its atomically contained GUI lives. */
-export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.slice(1)): Promise<boolean> {
+export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.slice(1)): Promise<'contained' | 0 | 1> {
   const owner = await processIdentity(process.pid)
   if (!owner) throw new DaemonError('E_UNAVAILABLE', '无法核验当前桌面进程。')
   const userData = realpathSync(getUserDataPath())
@@ -55,7 +55,7 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
       throw new DaemonError('E_DENIED', '桌面进程范围见证不属于当前原生代次。')
     }
     await verifyGuiJobRoot(profilePaths(userData, mode).runtime, proof)
-    return true
+    return 'contained'
   }
   const cacheDir = join(profilePaths(userData, mode).runtime, 'native-cache')
   mkdirSync(directory); await protectDirectory(directory)
@@ -91,12 +91,16 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
     throw new DaemonError('E_DENIED', '桌面监护器与原启动身份不一致。')
   }
   if (mode === 'development') {
-    const fastReleased = await fastWaitGuiJobExit(specPath)
-    if (!fastReleased || fastReleased.nonce !== nonce || !fastReleased.cleaned) {
-      const released = z.object({ nonce: z.literal(nonce), cleaned: z.literal(true) }).strict().parse(JSON.parse(
+    let released = await fastWaitGuiJobExit(specPath)
+    if (!released || released.nonce !== nonce || !released.cleaned) {
+      released = z.object({ nonce: z.literal(nonce), cleaned: z.literal(true), exitCode: z.number().int().nonnegative().nullable() }).strict().parse(JSON.parse(
         await nativeLaunch([nativeResource('windows-lifecycle.ps1'), '-Mode', 'gui-wait', '-SpecPath', specPath, '-CacheDir', cacheDir])))
-      if (!released.cleaned) throw new DaemonError('E_UNKNOWN', '桌面原范围尚未结束。', 'unknown')
+    }
+    if (released.exitCode !== 0) {
+      const reason = released.exitCode === null ? '未能取得退出码' : `退出码 ${released.exitCode}`
+      process.stderr.write(`[crux] 桌面进程 ${proof.root.pid} 未正常退出（${reason}）。\n`)
+      return 1
     }
   }
-  return false
+  return 0
 }

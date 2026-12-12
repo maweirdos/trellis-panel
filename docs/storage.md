@@ -43,6 +43,8 @@
 
 ## 清理工作副本
 
+`out/daemon-native/<摘要>/` 保存同一版本的 Windows 监护程序和通信程序。构建校验两个文件后更新 `manifest.json`，已运行的进程继续使用原目录。不要手动改名或删除旧版本，退出全部相关进程后可用 `clean:all` 统一清理。
+
 ```sh
 npm run clean:local -- --dry-run
 npm run clean:local

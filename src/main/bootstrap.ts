@@ -197,7 +197,7 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
   // and atomically contains the real GUI exactly as it does for an Electron launcher.
   mkdirSync(getUserDataPath(), { recursive: true })
   const entry: typeof import('./daemon/gui-scope') = loadRole('./gui-scope.js')
-  void entry.runGuiProcessBootstrap().then(() => process.exit(0)).catch((error: unknown) => {
+  void entry.runGuiProcessBootstrap().then(result => process.exit(result === 'contained' ? 1 : result)).catch((error: unknown) => {
     process.stderr.write(`GUI launch failed: ${error instanceof Error ? error.message : String(error)}\n`)
     process.exit(1)
   })
@@ -318,10 +318,10 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
     } else if (process.env.CRUX_DEBUG_PORT) {
       app.commandLine.appendSwitch('remote-debugging-port', process.env.CRUX_DEBUG_PORT)
     }
-    const entry: { runGuiProcessBootstrap(args: string[]): Promise<boolean> } = loadRole('./gui-scope.js')
-    void entry.runGuiProcessBootstrap(originalArguments).then(contained => {
-      if (contained) loadRole('./gui.js')
-      else app.exit(0)
+    const entry: typeof import('./daemon/gui-scope') = loadRole('./gui-scope.js')
+    void entry.runGuiProcessBootstrap(originalArguments).then(result => {
+      if (result === 'contained') loadRole('./gui.js')
+      else app.exit(result)
     }).catch((error: unknown) => {
       dialog.showErrorBox('桌面进程范围未就绪', error instanceof Error ? error.message : '请核验原启动范围后重试。')
       app.exit(1)

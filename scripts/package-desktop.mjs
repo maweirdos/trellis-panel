@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { prepareTeamTrellisBundle } from './prepare-team-trellis.mjs'
+import { nativeBinaries, selectedNativeBuild } from '../src/main/platform/native-build.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const sdk = JSON.parse(readFileSync(join(root, 'out/pi-engine/sdk-manifest.json'), 'utf8'))
@@ -84,6 +85,9 @@ function option(name) {
   return resolve(value)
 }
 const output = option('--output'), prepackaged = option('--prepackaged')
+const nativeBuild = !prepackaged && process.platform === 'win32'
+  ? selectedNativeBuild(join(root, 'out', 'daemon-native'))
+  : undefined
 if (sdk.version !== '1.4.0' || !Array.isArray(sdk.exclusions) || sdk.exclusions.some(pattern => typeof pattern !== 'string' || !/^!\*\*\/node_modules\/[\w@/.-]+\{,\/\*\*\/\*\}$/.test(pattern))) throw new Error('Pi packaging inventory is invalid; prepare the pinned runtime first')
 const extraAsarExclusions = computeAsarExclusions()
 const fileExclusions = [...new Set([...sdk.exclusions, ...extraAsarExclusions])]
@@ -93,4 +97,8 @@ await builder.build({ projectDir: root,
   ...(prepackaged ? { prepackaged } : {}), publish: 'never',
   // Builder loads electron-builder.yml itself. Re-supplying its resource arrays
   // concatenates them and races two copies/signers on the same Node executable.
-  config: { ...(output ? { directories: { output } } : {}), files: fileExclusions } })
+  config: {
+    ...(output ? { directories: { output } } : {}),
+    ...(nativeBuild ? { extraResources: [{ from: nativeBuild.directory, to: 'daemon-native', filter: [...nativeBinaries] }] } : {}),
+    files: fileExclusions
+  } })

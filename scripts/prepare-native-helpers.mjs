@@ -20,15 +20,17 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmSync,
+  rmdirSync,
+  unlinkSync,
   writeFileSync
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit'
+import { nativeBinaries, nativeBuildId, nativeBuildSchema, selectedNativeBuild, verifyNativeBuild } from '../src/main/platform/native-build.mts'
 
 const IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = nativeBuildSchema
 
 const CRATES = [
   {
@@ -193,79 +195,52 @@ function detectToolchain() {
   }
 }
 
-function isCacheValid(outputDir, expectedFingerprint) {
-  const manifestPath = join(outputDir, 'manifest.json')
-  if (!existsSync(manifestPath)) return false
-  let manifest
+function publishManifest(outputDir, manifest) {
+  const file = join(outputDir, 'manifest.json')
+  const temporary = `${file}.${randomUUID()}.tmp`
+  writeFileSync(temporary, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', flush: true })
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  } catch {
-    return false
+    renameSync(temporary, file)
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary)
   }
-  if (manifest?.schemaVersion !== SCHEMA_VERSION || manifest?.fingerprint !== expectedFingerprint) {
-    return false
-  }
-  for (const crate of CRATES) {
-    const exePath = join(outputDir, crate.binary)
-    if (!existsSync(exePath)) return false
-    const st = lstatSync(exePath)
-    if (!st.isFile() || st.isSymbolicLink() || st.size <= 0) return false
-    const expected = manifest.binaries?.[crate.binary]
-    if (!expected || expected.subsystem !== IMAGE_SUBSYSTEM_WINDOWS_GUI || expected.size !== st.size) {
-      return false
-    }
-    const actualSha = sha256Buffer(readFileSync(exePath))
-    if (actualSha !== expected.sha256) return false
-  }
-  return true
 }
 
-function installBinaryAtomic(bytes, targetExe, expectedSha) {
-  if (existsSync(targetExe)) {
-    const st = lstatSync(targetExe)
-    if (st.isFile() && !st.isSymbolicLink()) {
-      const currentSha = sha256Buffer(readFileSync(targetExe))
-      if (currentSha === expectedSha) return
-    }
-  }
-  const tempPath = `${targetExe}.${randomUUID()}.tmp`
-  writeFileSync(tempPath, bytes, { flag: 'wx' })
-  try {
-    renameSync(tempPath, targetExe)
-  } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
-    if (code === 'EBUSY' || code === 'EPERM' || code === 'EACCES') {
-      // On Windows a running executable cannot be unlinked directly, but can be renamed aside.
-      const backupPath = `${targetExe}.${randomUUID()}.old`
+function publishBuild(outputDir, manifest, images) {
+  const directory = join(outputDir, nativeBuildId(manifest))
+  if (!existsSync(directory)) {
+    const staging = join(outputDir, `.preparing-${randomUUID()}`)
+    mkdirSync(staging)
+    let published = false
+    try {
+      for (const binary of nativeBinaries) {
+        writeFileSync(join(staging, binary), images.get(binary), { flag: 'wx', flush: true })
+      }
+      verifyNativeBuild(staging, manifest)
       try {
-        renameSync(targetExe, backupPath)
-        renameSync(tempPath, targetExe)
-        try {
-          rmSync(backupPath, { force: true })
-        } catch {
-          // Best-effort cleanup; electron-builder filter only packages the two exact .exe names.
+        renameSync(staging, directory)
+        published = true
+      } catch (error) {
+        if (!existsSync(directory)) throw error
+      }
+    } finally {
+      if (!published) {
+        if (realpathSync.native(staging) !== staging) throw new Error('原生组件暂存目录已变更')
+        for (const binary of nativeBinaries) {
+          const file = join(staging, binary)
+          if (existsSync(file)) unlinkSync(file)
         }
-        return
-      } catch {
-        try {
-          rmSync(tempPath, { force: true })
-        } catch {
-          // ignore
-        }
-        throw error
+        rmdirSync(staging)
       }
     }
-    try {
-      rmSync(tempPath, { force: true })
-    } catch {
-      // ignore
-    }
-    throw error
   }
+  verifyNativeBuild(directory, manifest)
+  publishManifest(outputDir, manifest)
+  return directory
 }
 
 export function prepareNativeHelpers(options = {}) {
-  const root = options.root ?? resolve(dirname(fileURLToPath(import.meta.url)), '..')
+  const root = realpathSync.native(options.root ?? resolve(dirname(fileURLToPath(import.meta.url)), '..'))
   const force = options.force === true
   const outputDir = join(root, 'out', 'daemon-native')
 
@@ -275,12 +250,17 @@ export function prepareNativeHelpers(options = {}) {
   }
 
   assertOwnedDirectory(root, outputDir, 'Native helpers output directory')
+  if (realpathSync.native(outputDir) !== outputDir) throw new Error('原生组件目录已重定向')
+  const skip = reason => {
+    publishManifest(outputDir, { schemaVersion: SCHEMA_VERSION, arch: process.arch, available: false })
+    return { status: 'skipped', reason }
+  }
 
   for (const crate of CRATES) {
     const manifestPath = join(root, crate.dir, 'Cargo.toml')
     if (!existsSync(manifestPath)) {
       console.log(`[prepare-native-helpers] Missing ${crate.dir}/Cargo.toml; skipping Rust helpers.`)
-      return { status: 'skipped', reason: 'missing-source' }
+      return skip('missing-source')
     }
   }
 
@@ -289,7 +269,7 @@ export function prepareNativeHelpers(options = {}) {
     console.log(
       '[prepare-native-helpers] Rust/Cargo toolchain not found; skipping native helpers (runtime will fall back to C#/PowerShell).'
     )
-    return { status: 'skipped', reason: 'missing-toolchain' }
+    return skip('missing-toolchain')
   }
 
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -301,15 +281,20 @@ export function prepareNativeHelpers(options = {}) {
     icon: readFileSync(join(root, 'resources/brand/icon.ico'))
   }
   const fingerprint = computeSourceFingerprint(root, toolchain.rustcVersion, brand)
-  if (!force && isCacheValid(outputDir, fingerprint)) {
-    console.log(`[prepare-native-helpers] Up to date (${fingerprint.slice(0, 12)}): ${outputDir}`)
-    return { status: 'cached', fingerprint, outputDir }
+  let selected
+  if (!force) {
+    try { selected = selectedNativeBuild(outputDir) } catch { selected = undefined }
+  }
+  if (selected?.manifest.fingerprint === fingerprint) {
+    console.log(`[prepare-native-helpers] Up to date (${fingerprint.slice(0, 12)}): ${selected.directory}`)
+    return { status: 'cached', fingerprint, outputDir: selected.directory }
   }
 
   const targetDir = join(root, 'node_modules', '.cache', 'crux-native-target')
   assertOwnedDirectory(root, targetDir, 'Rust target cache directory')
 
   const binaries = {}
+  const images = new Map()
   for (const crate of CRATES) {
     const manifestPath = join(root, crate.dir, 'Cargo.toml')
     console.log(`[prepare-native-helpers] Building ${crate.name} (release, windows_subsystem=windows)...`)
@@ -343,8 +328,7 @@ export function prepareNativeHelpers(options = {}) {
     }
 
     const sha256 = sha256Buffer(bytes)
-    const targetExe = join(outputDir, crate.binary)
-    installBinaryAtomic(bytes, targetExe, sha256)
+    images.set(crate.binary, bytes)
 
     binaries[crate.binary] = {
       size: bytes.length,
@@ -363,12 +347,9 @@ export function prepareNativeHelpers(options = {}) {
     arch: process.arch,
     binaries
   }
-  const manifestPath = join(outputDir, 'manifest.json')
-  const manifestTmp = `${manifestPath}.${randomUUID()}.tmp`
-  writeFileSync(manifestTmp, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-  renameSync(manifestTmp, manifestPath)
-
-  return { status: 'built', fingerprint, outputDir, binaries }
+  if (computeSourceFingerprint(root, toolchain.rustcVersion, brand) !== fingerprint) throw new Error('原生组件源码在构建期间发生变化，请重新构建')
+  const directory = publishBuild(outputDir, manifest, images)
+  return { status: 'built', fingerprint, outputDir: directory, binaries }
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

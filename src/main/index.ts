@@ -644,7 +644,7 @@ if (lifecycleDialogWasClosed(developmentFailure)) {
   // Closing a failed pre-lock restart ends this new controller. Continuing
   // into bootstrap would reopen the same failure under a newly acquired lock.
   app.removeListener('window-all-closed', keepControllerAlive)
-  app.exit(0)
+  app.exit(1)
   return
 }
 const gotLock = app.requestSingleInstanceLock()
@@ -653,10 +653,12 @@ if (!gotLock) {
   if (process.env.CRUX_DEV_LAUNCH_ID && !developmentFailure) {
     developmentFailure = new DaemonError('E_UNAVAILABLE', '原桌面尚未释放单实例锁；未启动新桌面。旧启动参数可能缺少可核验的安装路径，请从原桌面退出后重试。')
   }
-  console.info('[crux] 已有桌面实例正在运行，启动请求已转交该实例；本次新进程正常退出。')
-  if (developmentFailure && !lifecycleDialogWasClosed(developmentFailure) && !(developmentFailure instanceof Error && developmentFailure.message.startsWith('已取消重启'))) {
+  if (developmentFailure) {
     dialog.showErrorBox('桌面重启未完成', developmentFailure instanceof Error ? developmentFailure.message : '无法核验原桌面退出；未启动第二个桌面。')
+    app.exit(1)
+    return
   }
+  console.info('[crux] 已有桌面实例正在运行，启动请求已转交该实例；本次新进程正常退出。')
   app.exit(0)
 } else {
   const onboarding = createOnboarding(profileRoot(app))

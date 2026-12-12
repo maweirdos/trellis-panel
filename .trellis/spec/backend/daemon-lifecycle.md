@@ -11,6 +11,7 @@ Applies to explicit development launches, changed-build replacement, backend res
 - `runDaemonLifecycle(context, options): Promise<LifecycleAttempt>` coordinates one durable original-owner exit.
 - `stopDaemonForLifecycle(options)` supplies the current build and configured confirmation to that coordinator.
 - `prepareDaemonTermination(context, lease)` and `prepareGuiTermination(context)` capture exact native scopes without terminating them.
+- `runGuiProcessBootstrap(args)` returns `'contained'` only for a verified GUI root. Launchers exit with the returned `0` or `1`.
 - `DaemonTermination` exposes `arm(graceMs, timeoutMs)`, `disarm()`, `terminate(timeoutMs)`, `verify(timeoutMs)` and `dispose()`.
 - `daemon.status` adds optional `lifecycleVersion: 1`, `activity` and admitted lifecycle identity. Older status remains readable; missing activity requires confirmation rather than an idle assumption.
 - `daemon.lifecycle.admit` fences new work and atomically checks whether a lifecycle stop may proceed without interrupting a conversation.
@@ -40,6 +41,12 @@ The protected `lifecycle-attempt.json` retains attempt, admission and stop comma
 All cleanup shares a 15-second grace, followed by at most 10 seconds of native termination/verification and 5 seconds for release publication. Native watchdog setup and disposal must also be bounded. The user confirmation interval and subsequent successor startup are separate. A deadline cannot imply process exit.
 
 New daemons use a generation-specific Windows Job with an independent guardian and no breakaway. Native controllers retain checked kernel handles and Job witnesses across the entire operation. Legacy scopes require original launch evidence and exact helper identities; discovering a PID alone never authorizes termination. Failed partial capture disposes every successful controller.
+
+`scripts/prepare-native-helpers.mjs` publishes both Windows helpers in an
+immutable directory under `out/daemon-native/`. Switch `manifest.json` atomically
+after verifying the complete pair. Never rename or overwrite a published
+executable. Existing Job proofs keep their exact physical paths. Packaging
+copies only the selected pair to `resources/daemon-native/`.
 
 Native inspection returns `bootStartedAt` from Windows kernel
 `SystemTimeOfDayInformation`. If the protected original owner's positive creation
@@ -88,6 +95,12 @@ Only the verified GUI root acquires the instance lock and loads desktop
 composition. Forward debugger arguments to that root and wait for guardian
 cleanup before the development launcher exits.
 
+Both native and PowerShell `gui-wait` results carry `{nonce, cleaned, exitCode}`.
+Read the exit code from the retained GUI handle after exit. A nonzero or
+unavailable code reports the GUI PID and exit status on stderr and fails the
+development command. Only `LifecycleCancelled` represents a cancelled restart.
+Other daemon errors retain their failure and recovery actions.
+
 The GUI Job permits the fixed daemon launcher to break away; that daemon is
 immediately created under its separate non-breakaway Job. GUI exit does not
 imply daemon exit. A new authenticated development launch stops the original
@@ -110,6 +123,8 @@ owner, preserving the original recovery target.
 | --- | --- |
 | Same build, ordinary GUI reopen, active turn | Attach original epoch without cancellation |
 | New development launch, idle persistent session | Release old GUI/backend, then launch successor |
+| Development helper rebuilt while the old daemon is running | Original image paths and bytes remain unchanged through handoff |
+| Close a failed restart or cancel a confirmation | Failure returns 1, cancellation returns 0 and preserves the original owner |
 | Active or uncertain conversation | Confirm once; cancellation preserves original execution |
 | Session starts during an idle check | Atomic admission refuses interruption and requests consent |
 | Admission acknowledgement lost | Observe original admission; do not cancel an already-admitted exit |

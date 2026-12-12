@@ -6,6 +6,7 @@ export class DaemonError extends Error {
   readonly [DAEMON_ERROR_BRAND] = true
   constructor(readonly code: DaemonFailure['code'], message: string, readonly outcome: DaemonFailure['outcome'] = 'not-admitted') { super(message) }
   static [Symbol.hasInstance](value: unknown): boolean {
+    if (this !== DaemonError) return super[Symbol.hasInstance](value)
     return typeof value === 'object' && value !== null && (DAEMON_ERROR_BRAND in value)
   }
 }

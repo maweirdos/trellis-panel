@@ -194,7 +194,8 @@ if ($Mode -eq 'gui-wait') {
     while (($waitingRoot -and -not $waitingRoot.Exited) -or ($waitingJob -and -not $waitingJob.Empty)) {
       if ($waiting.ElapsedMilliseconds -gt 10000) { throw 'exit-deadline' }; [Threading.Thread]::Sleep(10)
     }
-    Emit @{nonce=$spec.nonce; cleaned=$true}
+    $exitCode = if ($waitingRoot) { $waitingRoot.ExitCode } else { $null }
+    Emit @{nonce=$spec.nonce; cleaned=$true; exitCode=$exitCode}
     if ($waitingRoot) {$waitingRoot.Dispose(); $waitingRoot=$null}
     if ($waitingGuardian) {$waitingGuardian.Dispose(); $waitingGuardian=$null}
     if ($waitingJob) {$waitingJob.Dispose(); $waitingJob=$null}

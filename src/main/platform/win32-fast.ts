@@ -69,6 +69,7 @@ interface Win32Bindings {
   CloseHandle: (handle: unknown) => boolean
   CloseHandlePtr: (handle: bigint) => boolean
   WaitForSingleObject: (handle: unknown, ms: number) => number
+  GetExitCodeProcess: (handle: unknown, code: Uint32Array) => boolean
   TerminateProcess: (handle: unknown, exitCode: number) => boolean
   GetProcessTimes: (handle: unknown, created: Buffer, exited: Buffer, kernel: Buffer, user: Buffer) => boolean
   QueryFullProcessImageNameW: (handle: unknown, flags: number, name: Buffer, size: Uint32Array) => boolean
@@ -254,6 +255,7 @@ function loadBindings(): Win32Bindings | null {
       CloseHandle: kernel32.func(`bool __stdcall CloseHandle(${nativePtrType})`),
       CloseHandlePtr: kernel32.func('bool __stdcall CloseHandle(uintptr)'),
       WaitForSingleObject: kernel32.func(`uint32 __stdcall WaitForSingleObject(${nativePtrType}, uint32)`),
+      GetExitCodeProcess: kernel32.func(`bool __stdcall GetExitCodeProcess(${nativePtrType}, _Out_ uint32 *)`),
       TerminateProcess: kernel32.func(`bool __stdcall TerminateProcess(${nativePtrType}, uint32)`),
       GetProcessTimes: kernel32.func(`bool __stdcall GetProcessTimes(${nativePtrType}, void *, void *, void *, void *)`),
       QueryFullProcessImageNameW: kernel32.func(`bool __stdcall QueryFullProcessImageNameW(${nativePtrType}, uint32, void *, _Inout_ uint32 *)`),
@@ -1386,7 +1388,7 @@ function parseProcessOwnerRecord(raw: unknown): ProcessOwner | null {
  * 彻底消除开发态常驻的 powershell.exe 进程。
  * 任何平台/权限/核验异常均返回 undefined，由调用方安全回退至 PowerShell 脚本。
  */
-export async function fastWaitGuiJobExit(specPath: string): Promise<{ nonce: string; cleaned: true } | undefined> {
+export async function fastWaitGuiJobExit(specPath: string): Promise<{ nonce: string; cleaned: true; exitCode: number | null } | undefined> {
   const bindings = loadBindings()
   if (!bindings) return undefined
   const self = fastProcessIdentity(process.pid)
@@ -1461,7 +1463,9 @@ export async function fastWaitGuiJobExit(specPath: string): Promise<{ nonce: str
       await new Promise<void>(resolve => setTimeout(resolve, 15))
     }
 
-    return { nonce, cleaned: true }
+    const code = new Uint32Array(1)
+    const exitCode = rootHandle && bindings.GetExitCodeProcess(rootHandle, code) ? code[0] : null
+    return { nonce, cleaned: true, exitCode }
   } catch {
     return undefined
   } finally {

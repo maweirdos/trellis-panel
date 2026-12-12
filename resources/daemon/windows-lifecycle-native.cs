@@ -34,6 +34,7 @@ public static class CruxLifecycleNative {
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateJobObject(IntPtr job,uint code);
   [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetProcessTimes(IntPtr process,out long created,out long exited,out long kernel,out long user);
+  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr process,out uint code);
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageNameW(IntPtr process,uint flags,StringBuilder name,ref uint size);
   [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateProcess(IntPtr process,uint code);
@@ -76,6 +77,7 @@ public static class CruxLifecycleNative {
     internal IntPtr handle; public Owner owner;
     internal CapturedProcess(IntPtr value,Owner identity) { handle=value; owner=identity; }
     public bool Exited { get { uint state=WaitForSingleObject(handle,0); if(state==0) return true; if(state==258) return false; throw Failure("process-wait"); } }
+    public uint ExitCode { get { uint code; if(!Exited || !GetExitCodeProcess(handle,out code)) throw Failure("process-exit-code"); return code; } }
     public void Terminate() { if(!Exited && !TerminateProcess(handle,71)) throw Failure("process-terminate"); }
     public void Dispose() { if(handle!=IntPtr.Zero) { CloseHandle(handle); handle=IntPtr.Zero; } }
   }

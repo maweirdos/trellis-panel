@@ -410,7 +410,8 @@ export async function prepareDaemonTermination(context: DaemonContext, lease: Da
     const proof = proofSchema.parse(record(file))
     if (!sameGeneration(proof.root, lease.owner)) continue
     if (proof.identity.profileId !== lease.identity.profileId || proof.identity.installationId !== lease.identity.installationId
-      || proof.identity.userId !== lease.identity.userId || proof.jobName !== `Global\\CruxDaemon-${proof.nonce}`) throw new DaemonError('E_DENIED', 'Daemon Job witness belongs to another launch.')
+      || proof.identity.mode !== lease.identity.mode || proof.identity.userId !== lease.identity.userId
+      || proof.jobName !== `Global\\CruxDaemon-${proof.nonce}`) throw new DaemonError('E_DENIED', 'Daemon Job witness belongs to another launch.')
     // The pre-resume launch witness plus retained Job membership establishes
     // this generation without a WMI command-line round trip to a hung owner.
     return prepareScope(context, lease.owner, [], true,
