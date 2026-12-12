@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type JSX } from 'react'
-import { CruxApp, DialogHost, Toasts, useApp, useMy } from '../../workspace-ui/src/workspace'
-import { useCrux } from '../../workspace-ui/src/state'
+import { attachBrowserWorkspace, BrowserWorkspaceSurface, useWorkspaceFontSize } from '@/hosts/web/workspace'
+import { useCrux } from '@/hosts/web/state'
 import type { CruxPendingCommand } from '../../../src/shared/crux'
 import type { ResolvedThemeMode } from '../../../src/shared/theme'
 import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
@@ -14,10 +14,9 @@ import { WorkspaceTaskLocation } from './WorkspaceTaskLocation'
 import './crux-workspace.css'
 
 export type CruxWorkspaceProps = { project: TeamProject; session: TeamSession; theme: ResolvedThemeMode; authEpoch?: number; invitedSpaceId?: string; onInvitedSpaceOpened?: () => void }
-const runSharedCommand = useCrux.getState().run
 
 export function CruxWorkspace({ project, session, theme, authEpoch = 0, invitedSpaceId, onInvitedSpaceOpened }: CruxWorkspaceProps): JSX.Element {
-  const fontSize = useMy((state) => state.fontSize)
+  const fontSize = useWorkspaceFontSize()
   const snapshot = useCrux((state) => state.snapshot)
   const currentSpaceId = useCrux((state) => state.currentSpaceId)
   const workspaceContext = useCrux((state) => state.workspaceContext)
@@ -33,23 +32,11 @@ export function CruxWorkspace({ project, session, theme, authEpoch = 0, invitedS
   useLayoutEffect(() => {
     const workspace = new BrowserCruxWorkspace({ project, session })
     const release = bindBrowserCrux(workspace)
-    // The shared store queues calls. Pin each queued closure to its browser lease,
-    // so a project/account switch cannot send it through the next active bridge.
-    const run: typeof runSharedCommand = (label, call) => {
-      if (!workspace.isCurrent()) return Promise.resolve(null)
-      return runSharedCommand(label, () => {
-        if (!workspace.isCurrent()) throw new Error('原工作区已关闭，未发送该操作')
-        return call()
-      })
-    }
-    useApp.setState({ toasts: [] })
-    useCrux.setState({ snapshot: null, loadError: null, workspaceContext: workspace.context(), currentSpaceId: null, openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null, busy: false, module: 'overview', run })
+    const detach = attachBrowserWorkspace(workspace)
     setLease({ workspace, epoch: authEpoch, session })
     return () => {
       release()
-      if (useCrux.getState().run === run) useCrux.setState({ run: runSharedCommand })
-      useCrux.setState({ snapshot: null, loadError: null, openTaskId: null, createTaskOpen: false })
-      useApp.setState({ toasts: [] })
+      detach()
     }
   }, [project.projectId, session.person.userId, session.csrfToken, authEpoch])
   const current = lease && lease.epoch === authEpoch && lease.session.person.userId === session.person.userId && lease.session.csrfToken === session.csrfToken && lease.workspace.context().projectId === project.projectId && isClientSession(session)
@@ -70,7 +57,14 @@ export function CruxWorkspace({ project, session, theme, authEpoch = 0, invitedS
           !space.archived && space.memberIds.includes(session.person.userId)))
     }} />
   return <section className="my-root crux-host" data-my-theme={theme} data-my-font-size={fontSize} aria-label="工作区协作">
-    {current ? <><WorkspaceTaskLocation workspace={lease.workspace} accountId={session.person.userId} />{invitedSpaceId && <InvitationSpaceLocation projectId={project.projectId} accountId={session.person.userId} spaceId={invitedSpaceId} onOpened={onInvitedSpaceOpened} />}<WorkspaceCommands workspace={lease.workspace} /><div className="crux-host-body"><CruxApp host="web" webInvitation={{ canManage: canManageTeam, open: openInvitation }} webSpaceAction={feishuEntry} /></div>{invitationOpen && canManageTeam && <CreateInvitation key={`${project.teamId}:${project.projectId}:${session.person.userId}:${authEpoch}`} teamId={project.teamId} project={project} space={canInviteSelectedSpace ? selectedSpace : null} session={session} onClose={() => setInvitationOpen(false)} onCreated={() => undefined} />}<DialogHost /><Toasts /></> : <p role="status">正在连接工作区协作…</p>}
+    {current ? <>
+      <WorkspaceTaskLocation workspace={lease.workspace} accountId={session.person.userId} />
+      {invitedSpaceId && <InvitationSpaceLocation projectId={project.projectId} accountId={session.person.userId} spaceId={invitedSpaceId} onOpened={onInvitedSpaceOpened} />}
+      <WorkspaceCommands workspace={lease.workspace} />
+      <BrowserWorkspaceSurface webInvitation={{ canManage: canManageTeam, open: openInvitation }} webSpaceAction={feishuEntry}>
+        {invitationOpen && canManageTeam && <CreateInvitation key={`${project.teamId}:${project.projectId}:${session.person.userId}:${authEpoch}`} teamId={project.teamId} project={project} space={canInviteSelectedSpace ? selectedSpace : null} session={session} onClose={() => setInvitationOpen(false)} onCreated={() => undefined} />}
+      </BrowserWorkspaceSurface>
+    </> : <p role="status">正在连接工作区协作…</p>}
   </section>
 }
 

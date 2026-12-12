@@ -6,7 +6,7 @@ import { acpConversationPreview, hasAcpConversationContent } from '../../../shar
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { historicalEvent, historyEventMetadata, HistoryTurnBoundaryError, selectHistoryTurns } from './history-turns'
 import { applySessionPreferences, readSessionPreferences } from './session-preferences'
-import { canAccessPrivateAcpRecord } from './private-access'
+import { canAccessPrivateAcpRecord } from '../private-conversations/private-acp-scope'
 
 function encode(value: unknown): string { return Buffer.from(JSON.stringify(value)).toString('base64url') }
 function decode(cursor: string): Record<string, unknown> { return JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<string, unknown> }

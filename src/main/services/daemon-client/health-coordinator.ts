@@ -12,7 +12,7 @@ import { currentDaemonBuild, daemonBuildFreshness, daemonBundleFilePath } from '
 import { createLifecycleControlContext } from '../../daemon/context'
 import { DaemonError, daemonFailure } from '../../platform/errors'
 import { readLease } from '../../daemon/lease'
-import { processIdentity, sameOwner } from '../../daemon/native'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { subscribeDaemonHealthSignal } from './health-signal'
 import { daemonManager, upgradeDaemonInPlace } from './manager'
 

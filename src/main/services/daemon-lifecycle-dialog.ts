@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
-import { join } from 'node:path'
+import { windowPreferences } from './window-preferences'
+import { monitorWindowBridge, WindowUnavailable } from './window-readiness'
 import {
   daemonLifecycleConfirmationSchema,
   daemonLifecycleDecisionSchema,
@@ -29,7 +30,7 @@ interface PendingConfirmation {
   state: DaemonLifecycleDialogState
   promise: Promise<boolean>
   resolve(confirmed: boolean): void
-  loadDeadline: ReturnType<typeof setTimeout> | null
+  ready(): void
   recovery?: (retry: boolean) => void
 }
 
@@ -70,8 +71,7 @@ export function daemonLifecycleDialogState(
   if (!active || active.window.isDestroyed() || sender !== active.window.webContents ||
     frame !== sender.mainFrame || !frame ||
     (ports?.isCurrentAttempt && !ports.isCurrentAttempt(active.state.attemptId))) return null
-  if (active.loadDeadline) clearTimeout(active.loadDeadline)
-  active.loadDeadline = null
+  active.ready()
   return active.state
 }
 
@@ -79,8 +79,7 @@ function settle(active: PendingConfirmation, confirmed: boolean): void {
   if (pending !== active) return
   if (active.state.phase !== 'confirmation') return
   settledAttempts.add(active.state.attemptId)
-  if (active.loadDeadline) clearTimeout(active.loadDeadline)
-  active.loadDeadline = null
+  active.ready()
   if (confirmed) {
     active.state = { ...active.state, phase: 'stopping' }
     active.window.setTitle(active.state.reason === 'upgrade' ? '正在准备更新…' : '正在重启…')
@@ -94,7 +93,7 @@ function settle(active: PendingConfirmation, confirmed: boolean): void {
 function closeDialog(active: PendingConfirmation): void {
   if (pending !== active) return
   pending = null
-  if (active.loadDeadline) clearTimeout(active.loadDeadline)
+  active.ready()
   // Finish the invoke reply before destroying its WebContents.
   setImmediate(() => {
     if (!active.window.isDestroyed()) active.window.destroy()
@@ -136,7 +135,7 @@ export function decideDaemonLifecycle(
 export function showDaemonLifecycleConfirmation(input: DaemonLifecycleConfirmation): Promise<boolean> {
   const parsed = daemonLifecycleConfirmationSchema.parse(input)
   if (!ports) return Promise.reject(new Error('生命周期确认窗口尚未初始化'))
-  if (settledAttempts.has(parsed.attemptId)) return Promise.resolve(false)
+  if (settledAttempts.has(parsed.attemptId)) return Promise.reject(new Error('生命周期确认已处理，不能重复提交'))
   if (pending) {
     if (pending.state.attemptId !== parsed.attemptId) return Promise.reject(new Error('另一次生命周期确认尚未结束'))
     if (pending.state.phase !== 'confirmation') {
@@ -147,7 +146,7 @@ export function showDaemonLifecycleConfirmation(input: DaemonLifecycleConfirmati
       return pending.promise
     }
   }
-  if (ports.isCurrentAttempt && !ports.isCurrentAttempt(parsed.attemptId)) return Promise.resolve(false)
+  if (ports.isCurrentAttempt && !ports.isCurrentAttempt(parsed.attemptId)) return Promise.reject(new Error('生命周期确认已失效'))
   return createDialog({ ...parsed, phase: 'confirmation' }).promise
 }
 
@@ -178,39 +177,31 @@ function createDialog(input: DaemonLifecycleConfirmation & Pick<DaemonLifecycleD
     ...mainWindowAppearance(appearance.theme),
     title,
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      ...windowPreferences('daemon-lifecycle'),
       partition: `crux-lifecycle-${state.attemptId}`,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: false,
       additionalArguments: [
-        '--daemon-lifecycle-dialog',
         `--daemon-lifecycle-theme=${appearance.theme}`,
         ...(appearance.fontSize ? [`--daemon-lifecycle-density=${appearance.fontSize}`] : [])
       ]
     }
   })
-  let resolveDecision: (confirmed: boolean) => void = () => undefined
-  const promise = new Promise<boolean>(resolve => { resolveDecision = resolve })
-  const active: PendingConfirmation = { window, state, promise, resolve: resolveDecision, loadDeadline: null }
-  pending = active
+  let resolveDecision!: (confirmed: boolean) => void
+  let rejectDecision!: (error: Error) => void
+  const promise = new Promise<boolean>((resolve, reject) => { resolveDecision = resolve; rejectDecision = reject })
   const unavailable = (): void => {
-    if (active.state.phase === 'confirmation') settle(active, false)
-    else {
-      active.recovery?.(false)
-      closeDialog(active)
-    }
+    if (pending !== active) return
+    closeDialog(active)
+    if (active.state.phase === 'confirmation') rejectDecision(new WindowUnavailable())
+    else active.recovery?.(false)
   }
-  active.loadDeadline = setTimeout(unavailable, 15_000)
+  const active: PendingConfirmation = { window, state, promise, resolve: resolveDecision, ready: monitorWindowBridge(window, unavailable) }
+  pending = active
   window.on('close', event => {
-    if (pending === active && !['confirmation', 'failed'].includes(active.state.phase)) event.preventDefault()
+    if (pending !== active) return
+    if (active.state.phase === 'confirmation') settle(active, false)
+    else if (active.state.phase !== 'failed') event.preventDefault()
   })
   window.once('closed', unavailable)
-  window.webContents.once('render-process-gone', unavailable)
-  window.webContents.on('did-fail-load', (_event, _code, _description, _url, isMainFrame) => {
-    if (isMainFrame) unavailable()
-  })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-attach-webview', event => event.preventDefault())
@@ -229,9 +220,9 @@ function createDialog(input: DaemonLifecycleConfirmation & Pick<DaemonLifecycleD
   })
   try {
     ports.load(window)
-  } catch (error) {
-    unavailable()
-    throw error
+  } catch {
+    closeDialog(active)
+    throw new WindowUnavailable()
   }
   return active
 }
@@ -292,7 +283,7 @@ export async function runDaemonLifecycleWithDialog(context: DaemonContext, optio
       return result
     } catch (error) {
       clearProgressDelay()
-      if (error instanceof LifecycleCancelled || !latest) {
+      if (error instanceof LifecycleCancelled || error instanceof WindowUnavailable || !latest) {
         if (pending && latest && pending.state.attemptId === latest.attemptId) closeDialog(pending)
         throw error
       }

@@ -2,7 +2,7 @@ import '../shared/csp-validation'
 import { contextBridge, ipcRenderer, webFrame } from 'electron'
 import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
 import type { PrewarmIntent, ResourceTierEvent } from '../shared/resource-tier'
-import { normalizeThemePreference } from '../shared/theme'
+import { subscribe } from './subscribe'
 import type { DocumentWindowApi, DocumentOriginReturn } from '../shared/document-windows'
 import type {
   DocumentChangedEvent,
@@ -30,12 +30,9 @@ import { createGitlabWorkspaceBridge } from '../shared/gitlab-integration'
 import { createDingTalkBridge } from '../shared/dingtalk-integration'
 import { createFeishuBridge } from '../shared/feishu-integration'
 import type { DaemonApi } from '../shared/daemon'
-import type { DaemonQuitApi } from '../shared/daemon-quit'
-import type { DaemonLifecycleDialogApi } from '../shared/daemon-lifecycle-dialog'
 import type { BootstrapApi } from '../shared/bootstrap'
 import type { KnowledgeApi } from '../shared/knowledge-access'
 import type { DesktopApi } from '../shared/types'
-import type { TrayMenuApi } from '../shared/tray-menu'
 import type { TaskConversationsApi } from '../shared/task-conversations'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
 import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
@@ -71,15 +68,6 @@ import type {
   MaterialUpdatedEvent,
   ContextExpectEntry
 } from '../shared/types'
-
-const isLifecycleDialog = process.argv.includes('--daemon-lifecycle-dialog')
-const isTrayMenu = process.argv.includes('--crux-tray-menu')
-
-function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
-  const listener = (_e: Electron.IpcRendererEvent, payload: T): void => cb(payload)
-  ipcRenderer.on(channel, listener)
-  return () => ipcRenderer.removeListener(channel, listener)
-}
 
 const applicationApi: ApplicationRuntimeApi & ApplicationInstanceApi & ApplicationTaskRuntimeApi = {
   appRuntimeTaskPlan: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskPlan, input),
@@ -128,7 +116,7 @@ function observeCruxContext(context: unknown): void {
     cruxScopeGeneration++
   }
 }
-if (!isLifecycleDialog && !isTrayMenu) subscribe(ipcEvent.cruxWorkspaceChanged, observeCruxContext)
+subscribe(ipcEvent.cruxWorkspaceChanged, observeCruxContext)
 type CruxInvokeMethod = Exclude<keyof CruxApi, 'onWorkspaceChanged'>
 async function invokeCrux<K extends CruxInvokeMethod>(method: K, input?: unknown): Promise<Awaited<ReturnType<CruxApi[K]>>> {
   const generation = method === 'selectWorkspace' ? ++cruxScopeGeneration : cruxScopeGeneration
@@ -526,10 +514,6 @@ const api = {
     resolvePublication: (input) => ipcRenderer.invoke(ipcInvoke.knowledgeAccess.resolvePublication, input),
     clearHistory: (input) => ipcRenderer.invoke(ipcInvoke.knowledgeAccess.clearHistory, input)
   } satisfies KnowledgeApi,
-  daemonQuit: {
-    state: () => ipcRenderer.invoke(ipcInvoke.daemonQuit.state),
-    decide: (input) => ipcRenderer.invoke(ipcInvoke.daemonQuit.decide, input)
-  } satisfies DaemonQuitApi,
   onDaemonRuntimeUnavailable: (callback: (event: { projectRoot: string; error: string }) => void) => subscribe(ipcEvent.daemonRuntimeUnavailable, callback),
   onDaemonRuntimeReset: (callback: (event: { projectRoot: string }) => void) => subscribe(ipcEvent.daemonRuntimeReset, callback),
   daemon: {
@@ -1027,26 +1011,4 @@ const api = {
 
 export type Api = typeof api
 
-if (isTrayMenu) {
-  const trayBridge: TrayMenuApi = {
-    onState: listener => subscribe(ipcEvent.trayMenuState, listener),
-    ready: () => ipcRenderer.send(ipcInvoke.tray.ready),
-    painted: requestId => ipcRenderer.send(ipcInvoke.tray.painted, requestId),
-    act: (requestId, action) => ipcRenderer.send(ipcInvoke.tray.act, requestId, action)
-  }
-  contextBridge.exposeInMainWorld('trayMenu', trayBridge)
-} else if (isLifecycleDialog) {
-  const theme = process.argv.find(value => value.startsWith('--daemon-lifecycle-theme='))?.split('=')[1]
-  const density = process.argv.find(value => value.startsWith('--daemon-lifecycle-density='))?.split('=')[1]
-  const lifecycleBridge: DaemonLifecycleDialogApi = {
-    appearance: {
-      theme: normalizeThemePreference(theme, 'system'),
-      ...(density === 'small' || density === 'standard' || density === 'large' ? { fontSize: density } : {})
-    },
-    state: () => ipcRenderer.invoke(ipcInvoke.daemonLifecycleDialog.state),
-    decide: input => ipcRenderer.invoke(ipcInvoke.daemonLifecycleDialog.decide, input)
-  }
-  contextBridge.exposeInMainWorld('daemonLifecycleDialog', lifecycleBridge)
-} else {
-  contextBridge.exposeInMainWorld('crux', api)
-}
+contextBridge.exposeInMainWorld('crux', api)

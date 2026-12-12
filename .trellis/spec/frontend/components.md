@@ -88,9 +88,11 @@ colored left-edge border. Keep focus and disabled behavior accessible.
 Use `Modal` from `my/ui.tsx` for modal tasks, including command palettes and
 imperative confirmations. It owns the themed portal, background isolation,
 focus containment/return, central Escape registration and dual-state enter/exit
-presence (`usePresence` in `my/motion.ts`). Closing immediately releases the
-Escape layer, background `inert` isolation and focus return without waiting for
-the `115ms` exit animation. **Never short-circuit `if (!open) return null` above
+presence (`usePresence` in `@workspace/controls/presence`). Closing immediately
+releases the Escape layer and background `inert` isolation. Restore focus in a
+microtask after React commits, before the `115ms` exit animation ends. Recheck
+the interaction scope, active element and top modal so a successor keeps focus.
+**Never short-circuit `if (!open) return null` above
 `<Modal>`** (which bypasses the `115ms` exit animation): either render `<Modal
 open={open}>` directly or retain the outer wrapper via `usePresence(open,
 MOTION_EXIT_MS)` while keeping the closing state read-only. All overlay enter

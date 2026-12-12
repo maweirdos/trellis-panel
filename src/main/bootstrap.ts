@@ -15,7 +15,7 @@ import {
   isPackagedApp,
   parseUserDataArg
 } from './platform/host-env'
-import { installFallbackProtectedStorage } from './daemon/protected-storage'
+import { installFallbackProtectedStorage } from './platform/protected-storage'
 import { daemonStartupFailure, recordDaemonStartupFailure } from './daemon/startup-failure'
 import { fastAcquireNamedMutex } from './platform/win32-fast'
 import { captureOnboarding } from './onboarding'
@@ -244,6 +244,7 @@ if (roles.length > 1 || !['gui', 'gui-launcher', 'daemon', 'control', 'maintenan
 } else {
   const electron = loadRole('electron') as typeof import('electron')
   const { app, BrowserWindow, dialog, net, safeStorage, session, shell } = electron
+  app.enableSandbox()
   const userDataOverride = parseUserDataArg()
   const mode = app.isPackaged ? 'production' : 'development'
   const explicitRoot = app.commandLine.getSwitchValue('user-data-dir')

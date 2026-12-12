@@ -6,8 +6,8 @@ import { Info, X } from 'lucide-react'
 import { Button, Modal, Tooltip } from '../my/ui'
 import { PriorityIcon as MyPriorityIcon, StateGroupIcon } from '../my/icons'
 import { Select, type SelectOption } from '../components/Select'
-import { FlowIcon } from './icons'
-import type { FlowIconName } from './icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
+import type { FlowIconName } from '@workspace/collaboration/icons'
 import type {
   CruxMember,
   CruxPriority,

@@ -1,4 +1,4 @@
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import { resolve, relative, dirname, isAbsolute } from 'path'
 import { createHash } from 'node:crypto'
@@ -8,6 +8,9 @@ import { rolldown, type OutputChunk } from 'rolldown'
 import ts from 'typescript'
 import { DevEnvironment, type Plugin, type TransformResult } from 'vite'
 import { reactHookRefresh } from './scripts/vite-hook-refresh'
+import { desktopOutput } from './scripts/desktop-output.mts'
+import { preloadEntries } from './src/main/platform/preload-entries.mts'
+import { DAEMON_CAPABILITY_IDS } from './src/shared/daemon/method-manifest'
 import { canonicalTeamOrigin } from './src/main/services/team-platform/http'
 
 const DEFAULT_DESKTOP_TEAM_ORIGIN = 'http://127.0.0.1:5441'
@@ -53,19 +56,12 @@ const DAEMON_LAZY_TARGETS: ReadonlyArray<readonly [string, string]> = [
 ]
 
 /** Daemon 按业务域懒加载的能力模块（独立 CJS 产物，由 DaemonCapabilityLoader 按需加载，启动期零解析零执行）。 */
-const DAEMON_CAPABILITY_TARGETS: ReadonlyArray<readonly [string, string]> = [
-  ['src/main/daemon/capabilities/conversation.ts', 'daemon-cap-conversation.js'],
-  ['src/main/daemon/capabilities/acp.ts', 'daemon-cap-acp.js'],
-  ['src/main/daemon/capabilities/task-execution.ts', 'daemon-cap-task-execution.js'],
-  ['src/main/daemon/capabilities/integrations.ts', 'daemon-cap-integrations.js'],
-  ['src/main/daemon/capabilities/im-channels.ts', 'daemon-cap-im-channels.js'],
-  ['src/main/daemon/capabilities/team.ts', 'daemon-cap-team.js'],
-  ['src/main/daemon/capabilities/knowledge.ts', 'daemon-cap-knowledge.js'],
-  ['src/main/daemon/capabilities/pi.ts', 'daemon-cap-pi.js']
-]
+const DAEMON_CAPABILITY_TARGETS = DAEMON_CAPABILITY_IDS.map(id =>
+  [`src/main/daemon/capabilities/${id}.ts`, `daemon-cap-${id}.js`] as const
+)
 
 // All modules in this process share one cache, including schema objects and service ownership.
-async function bundleDaemon(isDevServe: boolean): Promise<string[]> {
+async function bundleDaemon(isDevServe: boolean, mainDir: string): Promise<string[]> {
   const input = Object.fromEntries(
     [['src/main/daemon/host.ts', 'daemon-host.js'], ...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]
       .map(([entry, filename]) => [filename.slice(0, -3), resolve(__dirname, entry)])
@@ -78,7 +74,7 @@ async function bundleDaemon(isDevServe: boolean): Promise<string[]> {
   })
   try {
     const { output } = await build.write({
-      dir: resolve(__dirname, 'out/main'),
+      dir: mainDir,
       format: 'cjs',
       charset: 'ascii',
       minify: !isDevServe,
@@ -123,8 +119,8 @@ function scanSourceFiles(directory: string, out: string[], manifestEntries: stri
   for (const item of readdirSync(directory, { withFileTypes: true })) {
     const file = resolve(directory, item.name)
     if (item.isDirectory()) scanSourceFiles(file, out, manifestEntries)
-    else if (item.name.endsWith('.ts') || item.name.endsWith('.json')) {
-      if (item.name.endsWith('.ts')) out.push(file)
+    else if (/\.(?:[cm]?ts|json)$/.test(item.name)) {
+      out.push(file)
       try {
         const st = statSync(file, { bigint: true })
         manifestEntries.push(`${relative(__dirname, file)}:${st.size}:${st.mtimeNs}`)
@@ -351,7 +347,9 @@ function pruneRendererAssetsPlugin(): Plugin {
  * - dev（serve）下仅当输入清单指纹完全一致且目标产物非空时复用，杜绝 git 切分支/删文件导致陈旧产物；
  * - 生产 build 始终全量重新构建，完全保持原有隔离边界与产物路径不变。
  */
-function bundleMainCompanions(isDevServe: boolean): Plugin {
+function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
+  const mainDir = resolve(output, 'main')
+  const engineDir = resolve(output, 'pi-engine')
   let sourceFingerprint = ''
   const stampPath = resolve(__dirname, 'node_modules/.cache/crux/main-companions-stamp.json')
   return {
@@ -362,9 +360,11 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       const manifestEntries: string[] = []
       scanSourceFiles(resolve(__dirname, 'src/main'), files, manifestEntries)
       scanSourceFiles(resolve(__dirname, 'src/shared'), files, manifestEntries)
-      for (const extra of ['package.json', 'electron.vite.config.ts', 'resources/brand/identity.json']) {
+      for (const extra of ['package.json', 'src/package.json', 'electron.vite.config.ts', 'scripts/desktop-output.mts', 'resources/brand/identity.json']) {
         try {
-          const st = statSync(resolve(__dirname, extra), { bigint: true })
+          const input = resolve(__dirname, extra)
+          const st = statSync(input, { bigint: true })
+          files.push(input)
           manifestEntries.push(`${extra}:${st.size}:${st.mtimeNs}`)
         } catch { /* ignore */ }
       }
@@ -387,15 +387,15 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       }
       const tasks: Promise<unknown>[] = []
 
-      const piEngineOut = resolve(__dirname, 'out/pi-engine/engine.mjs')
-      const piCompletionOut = resolve(__dirname, 'out/pi-engine/text-completion.mjs')
+      const piEngineOut = resolve(engineDir, 'engine.mjs')
+      const piCompletionOut = resolve(engineDir, 'text-completion.mjs')
       if (!freshOutput(piEngineOut) || !freshOutput(piCompletionOut)) {
         tasks.push(esbuild.build({
           entryPoints: {
             engine: resolve(__dirname, 'src/main/services/pi/engine.ts'),
             'text-completion': resolve(__dirname, 'src/main/services/pi/engine/text-completion.ts')
           },
-          outdir: resolve(__dirname, 'out/pi-engine'),
+          outdir: engineDir,
           outExtension: { '.js': '.mjs' },
           bundle: true,
           packages: 'external',
@@ -410,7 +410,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       }
 
       for (const [entry, filename] of ROLE_TARGETS) {
-        const outfile = resolve(__dirname, 'out/main', filename)
+        const outfile = resolve(mainDir, filename)
         if (freshOutput(outfile)) continue
         tasks.push(esbuild.build({
           entryPoints: [resolve(__dirname, entry)],
@@ -430,7 +430,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
 
       const zodLocalePlugin = stripUnusedZodLocalesEsbuildPlugin()
       for (const [entry, filename] of WORKER_TARGETS) {
-        const outfile = resolve(__dirname, 'out/main', filename)
+        const outfile = resolve(mainDir, filename)
         if (freshOutput(outfile)) continue
         tasks.push(esbuild.build({
           entryPoints: [resolve(__dirname, entry)],
@@ -447,22 +447,22 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
         }))
       }
 
-      const [daemonFiles] = await Promise.all([bundleDaemon(isDevServe), ...tasks])
+      const [daemonFiles] = await Promise.all([bundleDaemon(isDevServe, mainDir), ...tasks])
       if (!isDevServe) {
         ensureOneByteAsciiFile(piEngineOut)
         ensureOneByteAsciiFile(piCompletionOut)
-        for (const [, filename] of ROLE_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
-        for (const filename of daemonFiles) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
-        for (const [, filename] of WORKER_TARGETS) ensureOneByteAsciiFile(resolve(__dirname, 'out/main', filename))
+        for (const [, filename] of ROLE_TARGETS) ensureOneByteAsciiFile(resolve(mainDir, filename))
+        for (const filename of daemonFiles) ensureOneByteAsciiFile(resolve(mainDir, filename))
+        for (const [, filename] of WORKER_TARGETS) ensureOneByteAsciiFile(resolve(mainDir, filename))
       }
       // 运行中的宿主以 daemon-host.js 的哈希判断是否需要切换版本。
       const companionsDigest = createHash('sha256')
       for (const filename of daemonFiles) {
         if (filename === 'daemon-host.js') continue
-        const content = readFileSync(resolve(__dirname, 'out/main', filename))
+        const content = readFileSync(resolve(mainDir, filename))
         companionsDigest.update(filename).update('\0').update(createHash('sha256').update(content).digest())
       }
-      const hostPath = resolve(__dirname, 'out/main/daemon-host.js')
+      const hostPath = resolve(mainDir, 'daemon-host.js')
       const originalHost = readFileSync(hostPath, 'utf8')
       const hostBody = originalHost.replace(/\n\/\/ crux-companions-sha256=[a-f0-9]{64}\n$/, '')
       const stampedHost = `${hostBody}\n// crux-companions-sha256=${companionsDigest.digest('hex')}\n`
@@ -473,8 +473,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       const zeroElectronOutputs = ['index.js', ...daemonFiles]
       const electronRequireRe = /\brequire\(\s*["']electron(?:\/[^"']*)?["']\s*\)/g
       for (const filename of zeroElectronOutputs) {
-        const outPath = resolve(__dirname, 'out/main', filename)
-        if (!existsSync(outPath)) continue
+        const outPath = resolve(mainDir, filename)
         const emitted = readFileSync(outPath, 'utf8')
         const matches = emitted.match(electronRequireRe)
         if (matches && matches.length > 0) {
@@ -483,7 +482,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
       }
       // 主进程启动产物门禁（生产构建）：防止 gui-scope 膨胀或回退拉入 protocol / effect。
       if (!isDevServe) {
-        const guiScopePath = resolve(__dirname, 'out/main/gui-scope.js')
+        const guiScopePath = resolve(mainDir, 'gui-scope.js')
         if (!existsSync(guiScopePath)) {
           throw new Error('[main-artifact gate] out/main/gui-scope.js is missing.')
         }
@@ -496,7 +495,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
         if (/require\(\s*["']effect(?:\/[^"']*)?["']\s*\)/.test(guiScopeSource) || guiScopeSource.includes('daemonPayloads')) {
           throw new Error('[main-artifact gate] out/main/gui-scope.js must not pull in effect or shared/daemon/protocol.')
         }
-        const guiPath = resolve(__dirname, 'out/main/gui.js')
+        const guiPath = resolve(mainDir, 'gui.js')
         if (existsSync(guiPath)) {
           const guiSource = readFileSync(guiPath, 'utf8')
           const forbiddenTopRequire = guiSource.match(/require\(\s*["'](effect(?:\/[^"']*)?|marked|fflate|electron-updater|parse5|css-tree)["']\s*\)/)
@@ -505,7 +504,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           }
         }
         // Daemon 内核产物门禁（生产构建）：严控常驻内核体积并防止能力域或 GUI 客户端回流。
-        const daemonHostPath = resolve(__dirname, 'out/main/daemon-host.js')
+        const daemonHostPath = resolve(mainDir, 'daemon-host.js')
         if (!existsSync(daemonHostPath)) {
           throw new Error('[daemon-artifact gate] out/main/daemon-host.js is missing.')
         }
@@ -522,7 +521,7 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
           throw new Error('[daemon-artifact gate] out/main/daemon-host.js must not pull in shared/daemon/protocol or services/daemon-client.')
         }
         for (const [, capFilename] of DAEMON_CAPABILITY_TARGETS) {
-          const capPath = resolve(__dirname, 'out/main', capFilename)
+          const capPath = resolve(mainDir, capFilename)
           if (!existsSync(capPath) || statSync(capPath).size === 0) {
             throw new Error(`[daemon-artifact gate] Capability bundle out/main/${capFilename} is missing or empty.`)
           }
@@ -538,14 +537,15 @@ function bundleMainCompanions(isDevServe: boolean): Plugin {
   }
 }
 
-export default defineConfig(({ command }) => ({
+const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig => ({
   main: {
     plugins: [
-      externalizeDepsPlugin(),
       ensureOneByteAsciiChunkPlugin(command === 'build'),
-      bundleMainCompanions(command === 'serve')
+      bundleMainCompanions(command === 'serve', output)
     ],
     build: {
+      outDir: resolve(output, 'main'),
+      externalizeDeps: true,
       minify: command === 'build',
       rollupOptions: {
         input: {
@@ -562,19 +562,36 @@ export default defineConfig(({ command }) => ({
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin(), ensureOneByteAsciiChunkPlugin(command === 'build'), {
-      name: 'bundle-docx-sandbox-preload', apply: 'build', async closeBundle() {
-        const outfile = resolve(__dirname, 'out/preload/docx-preview.js')
-        await esbuild.build({ entryPoints: [resolve(__dirname, 'src/preload/docx-preview.ts')],
-          outfile, bundle: true, platform: 'node',
-          format: 'cjs', target: 'node22', charset: 'ascii', external: ['electron'], minify: command === 'build', treeShaking: true, logLevel: 'warning' })
-        if (command === 'build') ensureOneByteAsciiFile(outfile)
+    plugins: [ensureOneByteAsciiChunkPlugin(command === 'build'), {
+      name: 'sandbox-preload', apply: 'build',
+      generateBundle(_options, bundle) {
+        for (const chunk of Object.values(bundle)) {
+          if (!chunk.fileName.endsWith('.js')) continue
+          const code = chunk.type === 'chunk' ? chunk.code : Buffer.from(chunk.source).toString()
+          const source = ts.createSourceFile(chunk.fileName, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+          function visit(node: ts.Node): void {
+            if (ts.isCallExpression(node)) {
+              const callee = node.expression
+              const dependency = node.arguments[0]
+              if (callee.kind === ts.SyntaxKind.ImportKeyword ||
+                  (ts.isIdentifier(callee) && callee.text === 'require' &&
+                    (!dependency || !ts.isStringLiteral(dependency) || dependency.text !== 'electron'))) {
+                throw new Error(`沙箱预加载脚本 ${chunk.fileName} 含有未打包的依赖`)
+              }
+            }
+            ts.forEachChild(node, visit)
+          }
+          visit(source)
+        }
       }
     }],
     build: {
+      outDir: resolve(output, 'preload'),
+      isolatedEntries: true,
+      externalizeDeps: false,
       minify: command === 'build',
       rollupOptions: {
-        input: { index: resolve(__dirname, 'src/preload/index.ts') },
+        input: Object.fromEntries(preloadEntries.map(name => [name, resolve(__dirname, `src/preload/${name}.ts`)])),
         external: ['electron'],
         output: { format: 'cjs', charset: 'ascii', comments: command === 'build' ? false : undefined, entryFileNames: '[name].js' }
       }
@@ -637,12 +654,14 @@ export default defineConfig(({ command }) => ({
     resolve: {
       alias: {
         '@shared': resolve(__dirname, 'src/shared'),
+        '@workspace': resolve(__dirname, 'packages/workspace-ui/src'),
         '@': resolve(__dirname, 'src/renderer/src')
       }
     },
     server: {
       port: 5373,
       strictPort: true,
+      fs: { allow: [resolve(__dirname, 'src/renderer'), resolve(__dirname, 'src/shared'), resolve(__dirname, 'packages/workspace-ui/src')] },
       // 仅预热轻量受限首屏入口 ./src/main.tsx（及其全局样式），
       // 避免一次性把 7 个巨型业务模块压入 Vite 单线程导致首窗请求排队阻塞数秒；
       // 主应用与对话工作台分包在首窗亮屏后、后台连接期间由 preloadApp 异步预取。
@@ -658,8 +677,7 @@ export default defineConfig(({ command }) => ({
         apply: 'build',
         closeBundle() {
           if (command !== 'build') return
-          const indexHtmlPath = resolve(__dirname, 'out/renderer/index.html')
-          if (!existsSync(indexHtmlPath)) return
+          const indexHtmlPath = resolve(output, 'renderer/index.html')
           const html = readFileSync(indexHtmlPath, 'utf8')
           const preloads = [...html.matchAll(/<link rel="modulepreload"[^>]*href="([^"]+)"/g)].map((m) => m[1])
           const MAX_PRELOAD_COUNT = 16
@@ -673,8 +691,7 @@ export default defineConfig(({ command }) => ({
             if (/(?:^|\/)(?:vendor-effect|vendor-zod|vendor-tiptap|vendor-markdown|vendor-legend-list|vendor-base-ui|daemon)-[^/]+\.js$/.test(rel)) {
               throw new Error(`[renderer-artifact gate] out/renderer/index.html must not modulepreload heavy/protocol chunk "${href}".`)
             }
-            const chunkPath = resolve(__dirname, 'out/renderer', rel)
-            if (!existsSync(chunkPath)) continue
+            const chunkPath = resolve(output, 'renderer', rel)
             totalBytes += statSync(chunkPath).size
             const content = readFileSync(chunkPath, 'utf8')
             if (content.includes('daemonPayloads') || content.includes('DAEMON_CONTROL_METHODS')) {
@@ -686,7 +703,7 @@ export default defineConfig(({ command }) => ({
           }
         }
       },
-      reactHookRefresh(resolve(__dirname, 'src/renderer/src')),
+      reactHookRefresh(resolve(__dirname, 'src/renderer/src'), resolve(__dirname, 'packages/workspace-ui/src')),
       react()
     ],
     worker: {
@@ -695,6 +712,7 @@ export default defineConfig(({ command }) => ({
       }
     },
     build: {
+      outDir: resolve(output, 'renderer'),
       minify: command === 'build',
       rollupOptions: {
         input: { index: resolve(__dirname, 'src/renderer/index.html'), 'docx-preview': resolve(__dirname, 'src/renderer/docx-preview.html') },
@@ -746,4 +764,6 @@ export default defineConfig(({ command }) => ({
       }
     }
   }
-}))
+})
+
+export default defineConfig(({ command }) => desktopConfig(command, desktopOutput(__dirname, command === 'build')))

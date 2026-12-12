@@ -10,7 +10,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -20,6 +19,7 @@ import {
 import { temporaryRoot } from '../../platform/temporary.mts'
 import { hostPaths } from '../../platform/host-env'
 import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
+import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type {
   TaskExecutionArtifact,
@@ -2377,74 +2377,13 @@ async function removeDirectoryResilient(
     }
   }
 
-  let deferredPath = safePath
-  try {
-    const trashDir = join(containerRealPath, '.trash')
-    mkdirSync(trashDir, { recursive: true })
-    const trashTarget = join(trashDir, `${basename(safePath)}-${Date.now()}`)
-    renameSync(safePath, trashTarget)
-    deferredPath = trashTarget
-  } catch {
-    // 顶层目录本身被占用无法 rename 时，保持原路径并安排延后重试 + 下次启动自动回收
-  }
-
-  const timer = setTimeout(() => {
-    try {
-      if (existsSync(deferredPath)) {
-        rmSync(deferredPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 })
-      }
-    } catch {
-      // 仍有短暂占用则交由下次启动 pruneOrphanWorktreeDirs 自动扫除
-    }
-  }, 1500)
-  timer.unref?.()
-
+  deferWorktreeRemoval(containerRealPath, safePath)
   return { removed: false, deferred: true }
 }
 
 export async function pruneOrphanWorktreeDirs(activeSessionIds: ReadonlySet<string>): Promise<void> {
   const containerRealPath = await getWorktreesContainerPath()
-  if (!existsSync(containerRealPath)) return
-
-  // 1. 回收延后隔离区 `.trash`
-  const trashDir = join(containerRealPath, '.trash')
-  if (existsSync(trashDir)) {
-    try {
-      for (const entry of readdirSync(trashDir)) {
-        const entryPath = join(trashDir, entry)
-        try {
-          const safeEntry = assertPathContainedInDir(entryPath, containerRealPath)
-          rmSync(safeEntry, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-        } catch {
-          // 忽略仍被占用的历史临时项
-        }
-      }
-      if (readdirSync(trashDir).length === 0) {
-        rmSync(trashDir, { recursive: true, force: true })
-      }
-    } catch {
-      // 忽略回收区扫描异常
-    }
-  }
-
-  // 2. 清理已无对应会话记录的空工作树目录（例如历史 Windows EBUSY 残留的空壳目录）
-  try {
-    for (const dirent of readdirSync(containerRealPath, { withFileTypes: true })) {
-      if (!dirent.isDirectory()) continue
-      const name = String(dirent.name)
-      if (name === '.trash' || activeSessionIds.has(name)) continue
-      try {
-        const safeDir = assertPathContainedInDir(join(containerRealPath, name), containerRealPath)
-        if (readdirSync(safeDir).length === 0) {
-          rmSync(safeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-        }
-      } catch {
-        // 忽略单个目录异常，绝不影响启动
-      }
-    }
-  } catch {
-    // 忽略扫描异常
-  }
+  collectRetiredWorktrees(containerRealPath, activeSessionIds)
 }
 
 async function removeSingleWorktreeDir(

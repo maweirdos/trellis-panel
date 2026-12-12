@@ -4,9 +4,9 @@ import type { CreationCommandReply, CreationPrivateSource, CreationView } from '
 import { CREATION_MAX_BODY_BYTES } from '@shared/creations'
 import { Button, Checkbox, Dropdown, DropdownItem, Modal } from '../my/ui'
 import { useCrux } from '../crux/store'
-import { bodySize, validateDraft } from './creation-state'
+import { bodySize, validateDraft } from '@workspace/creations/creation-state'
 import { useCreationCommands, useCreationOwner } from './hooks'
-import { discardCreationForm, openCreationForm, readCreationForm, settleCreationForm, subscribeCreationForm, updateCreationForm, type CreationFormIdentity, type RetainedCreationForm } from './creation-form-memory'
+import { discardCreationForm, openCreationForm, readCreationForm, settleCreationForm, subscribeCreationForm, updateCreationForm, type CreationFormIdentity, type RetainedCreationForm } from '@workspace/creations/creation-form-memory'
 
 type Commands = ReturnType<typeof useCreationCommands>
 

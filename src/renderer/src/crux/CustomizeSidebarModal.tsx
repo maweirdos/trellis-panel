@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import { ArrowDown, ArrowUp, GripVertical, RotateCcw, ShoppingBag, Sparkles, X } from 'lucide-react'
 import { Button, Modal, Segmented } from '../my/ui'
 import { Select } from '../components/Select'
-import { FlowIcon } from './icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import {
   resolveGlobalNavOrder,
   useSidebarPrefs,
@@ -11,7 +11,7 @@ import {
   type SidebarBadgeStyle,
   type SidebarConfigurableKey,
   type SidebarVisibility
-} from './sidebar-preferences'
+} from '@workspace/collaboration/sidebar-preferences'
 
 interface GlobalNavMeta {
   key: GlobalNavKey

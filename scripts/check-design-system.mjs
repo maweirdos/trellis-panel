@@ -2,14 +2,17 @@
 import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import postcss from 'postcss'
+import tailwindConfig from '../tailwind.config.js'
 import { BRAND_ICON_SIZES, BRAND_ICO_SIZES, BRAND_COMPACT_SIZES, brandMarkSvg, brandTileSvg, validateBrandGeometry } from './brand-asset-source.mjs'
 
 const read = file => readFileSync(file, 'utf8')
 const root = 'src/renderer/src/'
 const webRoot = 'packages/team-web/src/'
-const uiRoots = [root, webRoot]
+const workspaceRoot = 'packages/workspace-ui/src/'
+const uiRoots = [root, webRoot, workspaceRoot]
 const uiFiles = pattern => uiRoots.flatMap(dir => globSync(dir + pattern))
-const tokens = read(root + 'my/my-tokens.css')
+const tokenFile = workspaceRoot + 'styles/my-tokens.css'
+const tokens = read(tokenFile)
 const sources = uiFiles('**/*.{ts,tsx,css}').map(read).join('\n') + read('tailwind.config.js')
 const allowedRoots = new Set([
   root + 'App.tsx', root + 'daemon/BootstrapGate.tsx', root + 'daemon/QuitDialog.tsx', root + 'daemon/LifecycleDialog.tsx',
@@ -19,7 +22,7 @@ for (const file of uiFiles('**/*.tsx')) {
   const normalized = file.replace(/\\/g, '/')
   const content = read(file)
   if (!allowedRoots.has(normalized)) assert.doesNotMatch(content, /className=["'][^"']*\bmy-root\b/, `only declared host shells own typography roots: ${file}`)
-  if (normalized.startsWith(root)) assert.doesNotMatch(content, /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
+  if (normalized.startsWith(root) || normalized.startsWith(workspaceRoot)) assert.doesNotMatch(content, /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
   for (const match of content.matchAll(/<thead\b[^>]*className=(?:["']([^"']*)["']|\{`([^`]*)`\})/g)) {
     const cls = match[1] ?? match[2] ?? ''
     if (/\bsticky\b/.test(cls)) {
@@ -36,8 +39,8 @@ for (const file of uiFiles('**/*.tsx')) {
 assert.doesNotMatch(sources, /border-(?:left|inline-start)(?:-color)?\s*:[^;}]*--my-(?:txt|border|bg)-(?:danger|warning|success|info|blue)/, 'severity never uses a colored leading border')
 assert.doesNotMatch(sources, /--leaf-|(?:bg|text|border)-leaf\b|@fontsource-variable\/inter/)
 assert.doesNotMatch(sources, /(?:text-\[\d+(?:\.\d+)?px\]|rounded-\[\d+(?:\.\d+)?px\])/)
-for (const sheet of ['acp/workspace.css', 'my/my-components.css', 'my/my-feedback.css', 'my/my-applications.css', 'git-workspace/git-workspace.css']) {
-  assert.doesNotMatch(read(root + sheet), /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `palette values must come from my-tokens.css: ${sheet}`)
+for (const sheet of [root + 'acp/workspace.css', workspaceRoot + 'styles/my-components.css', workspaceRoot + 'styles/my-feedback.css', root + 'my/my-applications.css', root + 'git-workspace/git-workspace.css']) {
+  assert.doesNotMatch(read(sheet), /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `palette values must come from my-tokens.css: ${sheet}`)
 }
 const declared = new Set([...sources.matchAll(/(--my-[\w-]+)['"]?\s*:/g)].map(match => match[1]))
 for (const [, reference] of sources.matchAll(/var\((--my-[\w-]+)\s*\)/g)) assert.ok(declared.has(reference), `undefined token ${reference}`)
@@ -115,7 +118,7 @@ for (const file of uiFiles('**/*.css')) {
   })
   tree.walkDecls(declaration => {
     if (/^--my-.*radius(?:-|$)/.test(declaration.prop)) {
-      assert.equal(file.replace(/\\/g, '/'), root + 'my/my-tokens.css', `radius tokens belong only in my-tokens.css: ${file}:${declaration.source.start.line} ${declaration.prop}`)
+      assert.equal(file.replace(/\\/g, '/'), tokenFile, `radius tokens belong only in my-tokens.css: ${file}:${declaration.source.start.line} ${declaration.prop}`)
     }
     if (!/^border(?:-[a-z]+)*-radius$/.test(declaration.prop)) return
     assert.ok(postcss.list.space(declaration.value).every(canonicalRadius), `radius must use a canonical token, zero or inherit: ${file}:${declaration.source.start.line} ${declaration.value}`)
@@ -158,7 +161,6 @@ for (const file of uiFiles('**/*.{ts,tsx}')) {
   assert.doesNotMatch(read(file), /(?:["'`]--my-[\w-]*radius[\w-]*["'`]\s*:|\.setProperty\(\s*["'`]--my-[\w-]*radius[\w-]*["'`])/, `do not override radius tokens in UI code: ${file}`)
 }
 assert.doesNotMatch(sources, /\brounded(?:-[a-z]+)?-\[[^\]]+\]/, 'use shared rounded utilities rather than arbitrary radius classes')
-const tailwindConfig = new Function(read('tailwind.config.js').replace(/\bexport\s+default\b/, 'return'))()
 const registeredMyRadii = new Set(Object.keys(tailwindConfig.theme?.extend?.borderRadius ?? {}).filter(key => key.startsWith('my-')))
 for (const key of registeredMyRadii) {
   const mapped = tailwindConfig.theme.extend.borderRadius[key]

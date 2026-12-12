@@ -4,6 +4,7 @@ import { dirname, resolve, sep } from 'node:path'
 import { build } from 'esbuild'
 import ts from 'typescript'
 import { createBrowserApiRedirect } from '../packages/team-web/browser-api-redirect.mts'
+import { preloadEntries } from '../src/main/platform/preload-entries.mts'
 
 // Check literal references between the JS/TS sources below. Every team Web source seeds a second
 // graph with Vite's API substitution. Both graphs check cycles of static imports and syntactically
@@ -16,6 +17,8 @@ const shared = 'src/shared'
 const renderer = 'src/renderer'
 const web = 'packages/team-web/src'
 const workspaceUi = 'packages/workspace-ui/src'
+const browserHost = renderer + '/src/hosts/web'
+const daemonLifecycle = new Set(['src/main/services/gui-lifecycle.ts', 'src/main/services/daemon-lifecycle-dialog.ts'])
 // These implementations are provided by the desktop host. Shared UI may use their types.
 const desktopOnlyViews = new Set([
   'pages/Chat.tsx', 'conversation-workbench/ConversationWorkbench.tsx', 'components/ChatCodeBlock.tsx',
@@ -24,12 +27,13 @@ const desktopOnlyViews = new Set([
 const standalone = { node: true, imports: [] }
 const hosts = new Map([
   [shared, { imports: [] }],
+  [browserHost, { imports: [renderer, workspaceUi, shared] }],
   [renderer, { imports: [shared, workspaceUi] }],
-  [workspaceUi, { imports: [renderer, shared] }],
+  [workspaceUi, { imports: [shared] }],
   ['src/preload', { node: true, electron: true, imports: [shared] }],
   ['src/main', { node: true, electron: true, imports: [shared] }],
   ['packages/team-service/src', { node: true, imports: [shared] }],
-  [web, { imports: [workspaceUi, shared] }],
+  [web, { imports: [browserHost, workspaceUi, shared] }],
   ...globSync('adapters/*', { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => ['adapters/' + entry.name, standalone]),
   ['adapters', standalone],
@@ -38,7 +42,7 @@ const hosts = new Map([
   ['resources/open-artifact', { imports: [] }],
   ['resources/brand', { imports: [] }]
 ])
-const roots = [...hosts.keys()].filter(dir => !dir.startsWith('adapters/')).concat('scripts')
+const roots = [...hosts.keys()].filter(dir => !dir.startsWith('adapters/') && dir !== browserHost).concat('scripts')
 const pattern = '**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}'
 const files = globSync([
   ...roots.map(dir => dir + '/' + pattern), '*.{js,mjs,cjs,ts}', 'packages/*/*.{ts,mts,mjs}', 'packages/*/scripts/*.mjs'
@@ -122,19 +126,40 @@ function literalReferences(source) {
 const parse = (name, code) => ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false)
 const references = new Map()
 const typedEntries = []
-for (const file of globSync(web + '/**/*.css')) {
-  if (/@import\s+(?:url\(\s*)?['"][^'"]*src\/renderer\//.test(readFileSync(file, 'utf8'))) {
-    violations.add(file + ' must use the shared workspace stylesheet entry')
+for (const file of globSync([web + '/**/*.css', workspaceUi + '/**/*.css'])) {
+  const source = readFileSync(file, 'utf8')
+  const allowed = [workspaceUi, 'resources/brand']
+  if (resolve(file).startsWith(resolve(web) + sep)) allowed.push(web)
+  for (const match of source.matchAll(/(?:@import\s+(?:url\(\s*)?|url\(\s*)['"]?([^'"\s)]+)/g)) {
+    const specifier = match[1]
+    if (specifier.startsWith('@/') || specifier.includes('src/renderer/') ||
+        (specifier.startsWith('.') && !allowed.some(directory => resolve(dirname(file), specifier).startsWith(resolve(directory) + sep)))) {
+      violations.add(file + ' imports a stylesheet or asset outside its host: ' + specifier)
+    }
   }
 }
 for (const file of files) {
   const content = readFileSync(file, 'utf8')
+  if (file.startsWith('src/main/') && /\b(?:sandbox|contextIsolation|webSecurity)\s*:\s*false\b|\bnodeIntegration(?:InWorker)?\s*:\s*true\b/.test(content)) {
+    violations.add(file + ' disables renderer isolation')
+  }
+  if (file.startsWith(workspaceUi + '/') && /(?:\bwindow\.crux\b|['"]@\/|src\/renderer\/)/.test(content)) {
+    violations.add(file + ' must receive host capabilities through props or context')
+  }
   if (file.startsWith('src/main/') && !['src/main/bootstrap.ts', 'src/main/platform/storage-paths.ts'].includes(file) &&
       /\bgetPath\s*\(\s*['"`]userData['"`]\s*\)/.test(content)) {
     violations.add(file + ' must resolve application data through platform/storage-paths')
   }
-  if ((file.startsWith('src/') || file.startsWith(web + '/')) && /\bwindow\.trellis\b|\bTrellisApi\b/.test(content)) {
+  if ((file.startsWith('src/') || file.startsWith(web + '/') || file.startsWith(workspaceUi + '/')) && /\bwindow\.trellis\b|\bTrellisApi\b/.test(content)) {
     violations.add(file + ' must use window.crux and DesktopApi')
+  }
+  if (file.startsWith('src/') || file.startsWith('packages/')) {
+    if (file !== 'src/main/platform/legacy-layout.ts' && /\b(?:t3code|orca|hifox)\b/i.test(content)) {
+      violations.add(file + ' contains an external product reference outside the legacy layout adapter')
+    }
+    if (file !== 'src/shared/contracts/document-material.ts' && /['"`]trellis-(?:prd|file)['"`]/.test(content)) {
+      violations.add(file + ' must use the document material contract')
+    }
   }
   const refs = literalReferences(parse(file, content))
   references.set(file, refs)
@@ -173,11 +198,25 @@ if (typedEntries.length) {
 }
 
 function checkBoundary(file, layer, target) {
+  if (layer === web && layers.get(target) === browserHost && !['state.ts', 'workspace.tsx'].some(name => target === browserHost + '/' + name)) {
+    violations.add(file + ' must use a public browser host entry: ' + target)
+  }
+  if (file.startsWith('src/main/services/') && target.startsWith('src/main/daemon/') &&
+      !file.startsWith('src/main/services/daemon-client/') && !daemonLifecycle.has(file)) {
+    violations.add(file + ' must use an injected service port or the daemon client instead of ' + target)
+  }
   if (file.startsWith('src/main/platform/') && !target.startsWith('src/main/platform/') && !target.startsWith(shared + '/')) {
     violations.add(file + ' imports application code from the platform layer: ' + target)
   }
   if (file.startsWith('src/shared/contracts/') && target === 'src/shared/types.ts') {
     violations.add(file + ' imports the desktop API from a domain contract')
+  }
+  if (file.startsWith('src/main/services/integrations/providers/') && target === 'src/main/services/integrations/providers/index.ts') {
+    violations.add(file + ' must export its connector without importing the composition root')
+  }
+  if (target.startsWith('src/main/services/integrations/external-work/providers/') &&
+      !file.startsWith('src/main/services/integrations/external-work/providers/') && file !== 'src/main/services/integrations/providers/index.ts') {
+    violations.add(file + ' must resolve the task tracker through the connector registry')
   }
   const host = hosts.get(layer)
   if (host && layer !== layers.get(target) && !host.imports.includes(layers.get(target))) {
@@ -188,7 +227,7 @@ function checkBoundary(file, layer, target) {
 function resolveReference(file, { specifier, kind }) {
   const [id, query] = specifier.split('?', 2)
   const host = hosts.get(layers.get(file))
-  if (host && ((!host.node && isBuiltin(id)) || ((!host.electron || file.startsWith('src/main/platform/')) && /^electron(?:\/|$)/.test(id)))) {
+  if (host && (((!host.node || file.startsWith('src/preload/')) && isBuiltin(id)) || ((!host.electron || file.startsWith('src/main/platform/')) && /^electron(?:\/|$)/.test(id)))) {
     violations.add(file + ' imports host module ' + id)
   }
   const target = localTarget(file, id, kind)
@@ -391,6 +430,11 @@ const DAEMON_KERNEL_FORBIDDEN = {
   packages: ['effect']
 }
 const STATIC_CLOSURE_RULES = [
+  ...preloadEntries.filter(name => name !== 'index').map(name => ({
+    entry: `src/preload/${name}.ts`,
+    files: ['src/preload/index.ts', 'src/shared/ipc-channels.ts'],
+    packages: ['zod', 'effect']
+  })),
   { entry: 'src/main/bootstrap.ts', ...GUI_STARTUP_FORBIDDEN },
   { entry: 'src/main/daemon/gui-scope.ts', ...GUI_STARTUP_FORBIDDEN },
   { entry: 'src/main/index.ts', ...GUI_STARTUP_FORBIDDEN },
@@ -428,6 +472,23 @@ const STATIC_CLOSURE_RULES = [
   { entry: 'src/shared/daemon/protocol.ts', files: ['src/shared/daemon-runtime.ts'], packages: ['effect'] },
   { entry: 'src/main/services/daemon-client/runtime.ts', files: ['src/shared/daemon-runtime.ts'], packages: ['effect'] },
   { entry: 'src/main/ipc/conversation.ts', files: [], packages: ['effect'] },
+  {
+    entry: 'src/main/services/integrations/providers/index.ts',
+    files: ['src/main/services/integrations/providers/repositories.ts', 'src/main/services/integrations/providers/weknora.ts', 'src/main/services/integrations/providers/jira.ts'],
+    prefixes: ['src/main/services/integrations/external-work/providers/'],
+    packages: ['@octokit/rest', '@gitbeaker/rest', 'oauth4webapi']
+  },
+  {
+    entry: 'src/main/daemon/capabilities/integrations.ts',
+    files: ['src/main/daemon/jira.ts', 'src/main/daemon/gitlab.ts'],
+    prefixes: ['src/main/services/integrations/jira-workspace/', 'src/main/services/integrations/gitlab-workspace/', 'src/main/services/integrations/external-work/providers/'],
+    packages: ['@octokit/rest', '@gitbeaker/rest']
+  },
+  {
+    entry: 'src/main/daemon/capabilities/im-channels.ts',
+    files: ['src/main/daemon/dingtalk-domain.ts', 'src/main/daemon/feishu-domain.ts'],
+    packages: ['dingtalk-stream']
+  },
   { entry: 'src/main/daemon/host.ts', ...DAEMON_KERNEL_FORBIDDEN }
 ]
 const closureStats = []

@@ -5,7 +5,7 @@ import {
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { assessApprovalRisk, type ApprovalRiskLevel } from '../conversation-workbench/approval-risk'
-import { executorDisplayName } from '../crux/execution/helpers'
+import { executorDisplayName } from '@workspace/collaboration/execution/helpers'
 
 export type ActivityKind = 'approval' | 'failed' | 'running' | 'queued' | 'review'
 

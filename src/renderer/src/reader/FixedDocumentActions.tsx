@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { documentKindLabels } from '@workspace/team/document-labels'
 import { Columns2, ExternalLink, X } from 'lucide-react'
 import type { FixedDocumentComparison, FixedDocumentVersion, ReaderOrigin } from '../../../shared/document-windows'
 import { api } from '../api'
@@ -7,8 +8,7 @@ import { Select } from '../components/Select'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { DocumentDiffPanel } from './DocumentDiffPanel'
 
-const kinds: Record<FixedDocumentVersion['kind'], string> = { 'product-requirement': '产品需求', 'trellis-prd': '开发 PRD', design: '设计', spec: '规范', code: '代码', feedback: '反馈', other: '文档' }
-const label = (version: FixedDocumentVersion): string => `${kinds[version.kind]} · ${version.relativePath} · ${version.revision.slice(0, 10)} · ${new Date(version.capturedAt).toLocaleString()}`
+const label = (version: FixedDocumentVersion): string => `${documentKindLabels[version.kind]} · ${version.relativePath} · ${version.revision.slice(0, 10)} · ${new Date(version.capturedAt).toLocaleString()}`
 
 /** Exact displayed versions only. Opening/comparing never sends content to an agent. */
 export function FixedDocumentActions({ version, origin, unavailable }: { version?: FixedDocumentVersion; origin?: ReaderOrigin; unavailable?: string }): JSX.Element {

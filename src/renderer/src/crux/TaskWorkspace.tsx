@@ -20,7 +20,7 @@ import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
 import { TaskOutputReviewBoardBadge } from './task-output-review/task-output-review'
 import { deriveTaskWorkspaceDataset, CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
-import { computeCrossSpaceInboxSummary } from './inbox-model'
+import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import {
   isExternalTriageTask,
   isPendingMyConfirmation,
@@ -29,7 +29,7 @@ import {
   taskIsDone,
   type TaskInsight
 } from './cockpit/model'
-import { workflowActionLabel } from './workflow-stage/action-labels'
+import { workflowActionLabel } from '@workspace/collaboration/workflow-stage/action-labels'
 import { hasLocalWorkBridge } from './local-work'
 import type { TaskFocusTarget } from './pages/TaskDetailDrawer'
 import { taskSourceKey } from './pages/task-detail/use-task-source'

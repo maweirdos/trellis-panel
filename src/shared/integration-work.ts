@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { providerIdSchema } from './integrations'
+import { providerIdSchema, retainedProviderIdSchema } from './integrations'
 
 /** Additive execution contracts. A catalog declaration is not a verified grant. */
 export const integrationIdSchema = z.string().min(1).max(128)
@@ -10,6 +10,7 @@ export const integrationSourceSchema = z.object({
   remoteProjectId: integrationIdSchema, bindingId: integrationIdSchema,
   bindingRevision: integrationRevisionSchema
 }).strict()
+export const retainedIntegrationSourceSchema = integrationSourceSchema.extend({ providerId: retainedProviderIdSchema })
 export const executionTargetSchema = z.object({
   kind: z.literal('local-daemon'), profileId: z.string().length(64), workspaceId: integrationIdSchema
 }).strict()
@@ -39,7 +40,7 @@ export const integrationJobCountsSchema = z.object({
 }).strict().refine((counts) => counts.failed <= counts.processed && (counts.total === null || counts.processed <= counts.total), 'Job counts must satisfy failed <= processed <= known total')
 export const integrationJobSchema = z.object({
   id: z.string().uuid(), commandId: z.string().uuid(), workspaceId: integrationIdSchema,
-  source: integrationSourceSchema, input: integrationWorkInputSchema,
+  source: retainedIntegrationSourceSchema, input: integrationWorkInputSchema,
   state: integrationJobStateSchema, revision: integrationRevisionSchema,
   ownerEpoch: z.string().uuid(), createdAt: z.number().int().nonnegative().safe(),
   updatedAt: z.number().int().nonnegative().safe(), cursor: z.string().max(1024).nullable(),
@@ -47,6 +48,7 @@ export const integrationJobSchema = z.object({
   evidenceRef: z.string().max(256).nullable()
 }).strict()
 export type IntegrationSource = z.infer<typeof integrationSourceSchema>
+export type RetainedIntegrationSource = z.infer<typeof retainedIntegrationSourceSchema>
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>
 export type IntegrationAccount = z.infer<typeof integrationAccountSchema>
 export type SyncPlan = z.infer<typeof syncPlanSchema>

@@ -4,7 +4,6 @@ import {
   type LegacyIntegrationRequest
 } from '../../shared/integration-native'
 import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { integrationRegistry } from '../services/integrations/providers'
 import * as service from '../services/integrations/service'
 import { IntegrationError } from '../services/integrations/types'
 import type { DaemonWorkspaceScope } from './workspace-scope'
@@ -78,8 +77,9 @@ export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope): {
       case 'removeBinding': return service.removeBinding(request.input)
       case 'repositories': {
         service.requireProject(request.input.expectedRoot)
-        const connection = service.resolveConnection(request.input)
-        const port = integrationRegistry.get(connection.public.providerId).repository
+        const { connection, provider } = await service.activateConnection(request.input)
+        service.requireProject(request.input.expectedRoot)
+        const port = provider.repository
         if (!port) throw new IntegrationError('此连接不支持仓库读取')
         const result = await port.repositories(connection, request.input.page, request.input.query)
         service.resolveConnection(request.input)
@@ -87,8 +87,8 @@ export function createLegacyIntegrationActions(scope: DaemonWorkspaceScope): {
         return result
       }
       case 'pullRequests': {
-        const { binding, connection } = service.resolveBinding(request.input)
-        const port = integrationRegistry.get(connection.public.providerId).repository
+        const { binding, connection, provider } = await service.activateBinding(request.input, 'repository.read')
+        const port = provider.repository
         if (!port) throw new IntegrationError('此连接不支持仓库读取')
         const result = await port.pullRequests(connection, binding.scope, request.input.page)
         service.resolveBinding(request.input)

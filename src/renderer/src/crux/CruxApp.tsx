@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { computeCrossSpaceInboxSummary } from './inbox-model'
+import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import { observeCollaborationWorkspace, useCrux } from './store'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useApp } from '../store'

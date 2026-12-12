@@ -1,18 +1,14 @@
 import { JIRA_DAEMON, jiraRequests, jiraResults } from '../../shared/jira-integration'
 import type { IntegrationSource } from '../../shared/integration-work'
-import { createJiraWorkspace, installJiraWorkspacePorts, type JiraLocalSnapshot } from '../services/integrations/jira-workspace'
+import { createJiraWorkspace } from '../services/integrations/jira-workspace'
 import { createCurrentJiraBusinessHook, currentJiraBusinessSender } from '../services/integrations/jira-workspace/business-hooks'
-import { integrationRegistry } from '../services/integrations/providers'
 import { resolveBinding, resolveConnection } from '../services/integrations/service'
 import type { ResolvedConnection } from '../services/integrations/types'
-import type { DaemonContext } from './context'
-import type { DaemonRepository } from './repository'
-import type { IntegrationScheduler } from './scheduler'
-import type { DaemonWorkspaceScope } from './workspace-scope'
-import type { ProviderDomain } from './provider-domain'
+import type { WorkspaceInstallation } from './integration-workspaces'
+import type { IntegrationWorkspace } from '../services/integrations/work-ports'
 import { DaemonError } from '../platform/errors'
 
-export function installJiraDomain(input: { context: DaemonContext; repository: DaemonRepository; scheduler: IntegrationScheduler; scope: DaemonWorkspaceScope; domain: ProviderDomain; assertOwner(): void; assertTaskRemovable(grant: Parameters<DaemonWorkspaceScope['assert']>[0], task: JiraLocalSnapshot): void; callbacks?: import('../services/integrations/jira-workspace').JiraCallbackPort }) {
+export function installJiraDomain(input: WorkspaceInstallation): IntegrationWorkspace {
   const { context, repository, scheduler, scope, domain, assertOwner } = input
   function binding(grant: Parameters<typeof scope.assert>[0], source: { connectionId: string; connectionRevision: number; bindingId: string; bindingRevision: number }): ResolvedConnection {
     return scope.run(grant, () => {
@@ -30,8 +26,7 @@ export function installJiraDomain(input: { context: DaemonContext; repository: D
     resolvePersonalConnection: async (grant: Parameters<typeof scope.assert>[0], source: { connectionId: string; connectionRevision: number }) => { scope.assert(grant); const c = resolveConnection(source); if (c.public.providerId !== 'jira') throw new DaemonError('E_DENIED', 'Personal account must use a protected Jira connection.'); return c }
     ,resolveReadConnection: async (source: { connectionId: string; connectionRevision: number; instanceId: string }) => { const c = resolveConnection(source); if (c.public.providerId !== 'jira' || c.instanceId !== source.instanceId) throw new DaemonError('E_DENIED', 'Connection-level Jira read is unavailable for this instance.'); return c }
   }
-  const jira = createJiraWorkspace({ stateDirectory: context.directory, profileId: context.identity.profileId, assertOwner, authority, ledger: repository, scheduler, callbacks: input.callbacks, assertTaskRemovable: input.assertTaskRemovable, businessHooks: createCurrentJiraBusinessHook(context.userData), businessSender: () => currentJiraBusinessSender(context.userData) })
-  installJiraWorkspacePorts(integrationRegistry, jira)
+  const jira = createJiraWorkspace({ stateDirectory: context.directory, profileId: context.identity.profileId, assertOwner, assertInstalled: input.assertInstalled, authority, ledger: repository, scheduler, assertTaskRemovable: input.assertTaskRemovable, businessHooks: createCurrentJiraBusinessHook(context.userData), businessSender: () => currentJiraBusinessSender(context.userData) })
   const unwrap = <T>(result: { ok: true; data: T } | { ok: false; code: string; error: string }): T => {
     if (result.ok) return result.data
     throw new DaemonError(result.code === 'E_CONFLICT' ? 'E_CONFLICT' : result.code === 'E_DENIED' ? 'E_DENIED' : result.code === 'E_INVALID_ARG' ? 'E_INVALID_ARG' : result.code === 'E_UNAVAILABLE' ? 'E_UNAVAILABLE' : result.code === 'E_UNKNOWN' ? 'E_UNKNOWN' : 'E_IO', result.error, result.code === 'E_UNKNOWN' ? 'unknown' : 'not-admitted')
@@ -63,5 +58,8 @@ export function installJiraDomain(input: { context: DaemonContext; repository: D
   domain.add(JIRA_DAEMON.localTasks, jiraRequests.localTasks, jiraResults.localTasks, async i => unwrap(await jira.api.localTasks(i)))
   domain.add(JIRA_DAEMON.receiver, jiraRequests.receiver, jiraResults.receiver, async i => unwrap(await jira.api.receiver(i)))
   domain.add(JIRA_DAEMON.cancelRead, jiraRequests.cancelRead, jiraResults.cancelRead, async i => unwrap(await jira.api.cancelRead(i)))
-  return { jira, authority }
+  return {
+    work: jira.work, accounts: jira.accounts, sync: jira.sync, admission: authority,
+    poll: () => jira.pollDue((grant, action) => scope.run(grant, action))
+  }
 }

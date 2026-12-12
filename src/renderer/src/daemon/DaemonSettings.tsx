@@ -7,7 +7,7 @@ import { confirmDialog } from '../components/Dialogs'
 import { useInteractionSignal } from '../utils/interaction-scope'
 import { Button, DisclosureGrid, Switch } from '../my/ui'
 import { Select } from '../components/Select'
-import { PreferenceRow, PreferenceSection } from '../pages/settings/PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 
 function DaemonCommandDisclosure({ commandId }: { commandId: string }): JSX.Element {
   const [open, setOpen] = useState(false)

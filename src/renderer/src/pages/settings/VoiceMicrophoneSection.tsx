@@ -11,7 +11,7 @@ import {
 } from '@shared/speech-utils'
 import { Button } from '../../my/ui'
 import { Select } from '../../components/Select'
-import { PreferenceRow, PreferenceSection } from './PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import {
   listAudioInputs,
   requestMicrophone,

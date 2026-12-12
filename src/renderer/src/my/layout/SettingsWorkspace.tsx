@@ -10,9 +10,9 @@ import { Button } from '../ui'
 import { ContextSidebarPane } from './ContextRegion'
 import { GatewayPage, ModelsPage, SettingsPage } from './page-registry'
 import { PageBody, PageContent, PageLayout } from './PageLayout'
-import { PageLoading } from './PageLoading'
+import { PageLoading } from '@workspace/controls/PageLoading'
 import { SettingsNavigation } from './SettingsNavigation'
-import '../../pages/settings/preferences.css'
+import '@workspace/styles/preferences.css'
 
 export type SettingsRoutePage = 'settings' | 'models' | 'gateway'
 

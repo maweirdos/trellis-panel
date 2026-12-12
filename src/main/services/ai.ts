@@ -1,4 +1,4 @@
-import { protectedStorage as safeStorage } from '../daemon/protected-storage'
+import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import type { AiApiFormat, AiChatResult, AiConfig, AiConnectionTestResult, ChatImage, ChatMessage, ModelFetchResult, ModelItem, ModelTestResult, ThinkingLevel } from '../../shared/types'
 import { errorMessage, isAbortError } from '../../shared/errors'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'

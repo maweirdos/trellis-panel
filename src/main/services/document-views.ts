@@ -1,4 +1,5 @@
 /** Clean-room source/view ownership. Immutable bytes belong to WorkflowMaterialStore. */
+import { documentMaterialKinds, developmentPrdKind, projectFileSourceKind } from '../../shared/contracts/document-material'
 import { projectRuntimePath } from '../platform/storage-paths'
 import { createHash, randomUUID } from 'crypto'
 import { constants, realpathSync } from 'fs'
@@ -33,7 +34,7 @@ const samePhysicalRoot = (left: string, right: string): boolean => {
 const recordSchema = z.object({
   schemaVersion: z.literal(1), projectRoot: z.string().min(1), owner: materialOwnerSchema,
   materialRef: z.string().regex(/^wm-[0-9a-f]{64}$/),
-  version: z.object({ token: fixedDocumentTokenSchema, title: z.string(), relativePath: z.string(), revision: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/), kind: z.enum(['product-requirement', 'trellis-prd', 'design', 'spec', 'code', 'feedback', 'other']), capturedAt: z.number().int().nonnegative() }).strict(),
+  version: z.object({ token: fixedDocumentTokenSchema, title: z.string(), relativePath: z.string(), revision: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/), kind: z.enum(documentMaterialKinds), capturedAt: z.number().int().nonnegative() }).strict(),
   source: z.object({ relativePath: z.string(), canonicalPath: z.string(), sizeBytes: z.number().nullable(), mtimeMs: z.number().nullable() }).strict(),
   diagnostics: z.array(z.unknown()), parsed: z.unknown().nullable()
 }).strict()
@@ -61,7 +62,7 @@ export function readerMaterialOwner(root: string, relativePath: string): Materia
 function materialKind(path: string): FixedDocumentVersion['kind'] {
   const normal = path.replace(/\\/g, '/')
   if (normal.startsWith('.trellis/spec/')) return 'spec'
-  if (/^\.trellis\/tasks\/(?:archive\/\d{4}-\d{2}\/)?[^/]+\/prd\.md$/.test(normal)) return 'trellis-prd'
+  if (/^\.trellis\/tasks\/(?:archive\/\d{4}-\d{2}\/)?[^/]+\/prd\.md$/.test(normal)) return developmentPrdKind
   if (/^\.trellis\/tasks\/(?:archive\/\d{4}-\d{2}\/)?[^/]+\/design\.md$/.test(normal)) return 'design'
   return 'other'
 }
@@ -146,7 +147,7 @@ export class DocumentViewService {
     const material = await this.store(root).readVersion(stored.owner, stored.ref)
     if (material.bodyDigest !== stored.bodyDigest) throw new Error('工作流材料版本不匹配')
     const source = material.material.source
-    if (source.kind !== 'trellis-file') throw new Error('此材料来源尚未接入独立文档阅读器')
+    if (source.kind !== projectFileSourceKind) throw new Error('此材料来源尚未接入独立文档阅读器')
     const path = source.relativePath.replace(/\\/g, '/')
     const canonicalPath = resolve(canonicalRoot(root), path)
     const rel = relative(canonicalRoot(root), canonicalPath)
@@ -214,7 +215,7 @@ export class DocumentViewService {
   }
   private async materialForRecord(root: string, record: VersionRecord): Promise<StoredWorkflowMaterial> {
     const material = await this.store(root).readVersion(record.owner, record.materialRef)
-    if (material.bodyDigest !== record.version.digest || material.material.source.kind !== 'trellis-file' || material.material.source.relativePath !== record.source.relativePath || material.material.kind !== record.version.kind || computeRevision(Buffer.from(material.text, 'utf8')) !== record.version.revision || material.byteLength !== record.source.sizeBytes) throw new Error('固定版本摘要或来源不匹配')
+    if (material.bodyDigest !== record.version.digest || material.material.source.kind !== projectFileSourceKind || material.material.source.relativePath !== record.source.relativePath || material.material.kind !== record.version.kind || computeRevision(Buffer.from(material.text, 'utf8')) !== record.version.revision || material.byteLength !== record.source.sizeBytes) throw new Error('固定版本摘要或来源不匹配')
     return material
   }
   async bootstrap(senderId: number, pinned: boolean): Promise<DocumentWindowBootstrap | IpcFail> {

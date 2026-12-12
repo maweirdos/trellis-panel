@@ -16,7 +16,7 @@ function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, chil
     <DisclosureGrid open={isOpen}>{children}</DisclosureGrid>
   </div>
 }
-import { PreferenceSection } from '../pages/settings/PreferenceSection'
+import { PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 import { useRuntimeInventoryRefresh } from './useRuntimeInventoryRefresh'

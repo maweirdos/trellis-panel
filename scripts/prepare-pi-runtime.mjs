@@ -1,18 +1,19 @@
 /** Ship the unmodified public SDK and its installed production closure outside ASAR for external Node. */
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { preparePiTools } from './prepare-pi-tools.mjs'
+import { desktopOutput } from './desktop-output.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const modules = join(root, 'node_modules')
-const output = join(root, 'out', 'pi-engine', 'node_modules')
+const output = join(desktopOutput(root, true), 'pi-engine', 'node_modules')
 const local = relative(root, output)
 if (!local || local.startsWith('..') || isAbsolute(local)) throw new Error('Pi runtime output is outside the project')
-if (!existsSync(join(root, 'out/pi-engine/engine.mjs'))) throw new Error('Build the Pi engine before preparing its dependencies')
+if (!existsSync(join(dirname(output), 'engine.mjs'))) throw new Error('Build the Pi engine before preparing its dependencies')
 const physicalParent = relative(realpathSync(root), realpathSync(dirname(output)))
 if (!physicalParent || physicalParent.startsWith('..') || isAbsolute(physicalParent) || existsSync(output) && lstatSync(output).isSymbolicLink()) throw new Error('Pi runtime output is redirected outside the build directory')
-if (existsSync(output)) rmSync(output, { recursive: true })
+if (existsSync(output) && readdirSync(output).some(name => name !== 'crux-pi-tools')) throw new Error('Pi runtime output is not a fresh build directory')
 mkdirSync(output, { recursive: true })
 const visited = new Set()
 const piNames = new Set()

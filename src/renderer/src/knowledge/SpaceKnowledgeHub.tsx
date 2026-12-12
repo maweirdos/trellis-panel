@@ -6,7 +6,7 @@ import { useCrux } from '../crux/store'
 import { useApp } from '../store'
 import { Select } from '../components/Select'
 import { Button, Tabs } from '../my/ui'
-import { PageLoading } from '../my/layout/PageLoading'
+import { PageLoading } from '@workspace/controls/PageLoading'
 import { TeamPublishedKnowledge } from './TeamPublishedKnowledge'
 import './space-knowledge.css'
 

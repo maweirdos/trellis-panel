@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { BindingRequest, ConnectionRequest, DeliveryReceipt, IntegrationBinding, IntegrationConnection, IntegrationSnapshot, JiraContext, NotificationPreview, SaveBindingInput, SaveConnectionInput } from '../../../shared/integrations'
-import { classifyJiraOAuthRedirectUri, JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, externalObjectSchema } from '../../../shared/integrations'
+import type { BindingRequest, Capability, ConnectionRequest, DeliveryReceipt, IntegrationBinding, IntegrationConnection, IntegrationSnapshot, JiraContext, NotificationPreview, SaveBindingInput, SaveConnectionInput } from '../../../shared/integrations'
+import { classifyJiraOAuthRedirectUri, JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, externalObjectSchema, providerIdSchema } from '../../../shared/integrations'
 import type { ExternalLink, ExternalObject } from '../../../shared/integrations'
 import { integrationWorkspaceRoot, integrationWorkspaceSnapshot } from './workspace-host'
 import { getSettings, setSettings } from '../store'
@@ -15,9 +15,8 @@ import { integrationRegistry } from './providers'
 import { protectSecret, revealSecret } from './credentials'
 import { jiraConfig, legacyConnections, resolveLegacy } from './legacy'
 import { readIntegrationState, updateIntegrationState, type StoredConnection } from './repository'
-import { IntegrationError, teamGitlabBindingSchema, type TeamGitlabBinding, type AuthorizationPort, type ResolvedConnection } from './types'
+import { IntegrationError, teamGitlabBindingSchema, type TeamGitlabBinding, type AuthorizationPort, type IntegrationProvider, type KnowledgePort, type ResolvedConnection } from './types'
 import { remoteUrl } from './transport'
-import { authorizeJira } from './providers/jira-authorization'
 import type { JiraOAuthRelay } from '../../../shared/jira-auth'
 import { authorizeGitlabForIdentity } from './providers/gitlab-authorization'
 
@@ -28,12 +27,21 @@ export function requireProject(expectedRoot: string): string {
   return root
 }
 function toPublic(c: StoredConnection): IntegrationConnection {
-  return { id: c.id, providerId: c.providerId, name: c.name, enabled: c.enabled, revision: c.revision, config: c.config, hasSecrets: Object.keys(c.secrets), legacy: false, checkedAt: c.checkedAt, check: c.check, detail: c.detail, instanceId: c.providerId === 'jira' ? jiraInstanceIdFor(c.config.baseUrl, c.jiraSourceUser ?? c.config.user) : undefined }
+  const provider = providerIdSchema.safeParse(c.providerId)
+  if (!provider.success) throw new IntegrationError('此连接的集成尚未安装，已保留原有配置', 'denied')
+  return { id: c.id, providerId: provider.data, name: c.name, enabled: c.enabled, revision: c.revision, config: c.config, hasSecrets: Object.keys(c.secrets), legacy: false, checkedAt: c.checkedAt, check: c.check, detail: c.detail, instanceId: c.providerId === 'jira' ? jiraInstanceIdFor(c.config.baseUrl, c.jiraSourceUser ?? c.config.user) : undefined }
 }
 export function integrationSnapshot(): IntegrationSnapshot {
   const state = readIntegrationState()
   const root = integrationWorkspaceRoot()
-  return { catalog: integrationRegistry.catalog(), authorizationProviders: integrationRegistry.catalog().filter((manifest) => integrationRegistry.get(manifest.id).authorization).map((manifest) => manifest.id), connections: [...legacyConnections(), ...state.connections.filter((c) => !c.deleted).map(toPublic)], bindings: root ? state.bindings.filter((b) => b.root === canonicalRoot(root)) : [], receipts: state.receipts.filter((receipt) => state.bindings.some((b) => b.id === receipt.bindingId && root && b.root === canonicalRoot(root))).map((r): DeliveryReceipt => r.state === 'pending' ? { ...r, state: 'uncertain', detail: '上次发送尚未取得确定结果，请先在目标群核实' } : r), root }
+  const catalog = integrationRegistry.catalog()
+  const authorizationProviders = catalog.filter(manifest => manifest.authentication?.some(method => method.oauth)).map(manifest => manifest.id)
+  const unavailable = new Set(state.connections.filter(item => !providerIdSchema.safeParse(item.providerId).success).map(item => item.id))
+  const connections = [...legacyConnections(), ...state.connections.filter(item => !item.deleted && !unavailable.has(item.id)).map(toPublic)]
+  const bindings = root ? state.bindings.filter(binding => binding.root === canonicalRoot(root) && !unavailable.has(binding.connectionId)) : []
+  const receipts = state.receipts.filter(receipt => bindings.some(binding => binding.id === receipt.bindingId))
+    .map((receipt): DeliveryReceipt => receipt.state === 'pending' ? { ...receipt, state: 'uncertain', detail: '上次发送尚未取得确定结果，请先在目标群核实' } : receipt)
+  return { catalog, authorizationProviders, connections, bindings, receipts, root }
 }
 export function resolveConnection(input: ConnectionRequest, allowDisabled = false): ResolvedConnection {
   const legacy = legacyConnections().find((c) => c.id === input.connectionId)
@@ -44,10 +52,40 @@ export function resolveConnection(input: ConnectionRequest, allowDisabled = fals
   if (!allowDisabled && !publicConnection.enabled) throw new IntegrationError('连接已停用', 'denied')
   if (legacy) return resolveLegacy(legacy)
   if (!stored) throw new IntegrationError('连接不存在')
-  return { public: publicConnection, secrets: Object.fromEntries(Object.entries(stored.secrets).map(([key, value]) => [key, revealSecret(value)])), instanceId: stored.providerId === 'jira' ? jiraInstanceIdFor(stored.config.baseUrl, stored.jiraSourceUser ?? stored.config.user) : `${stored.providerId}:${stored.config.baseUrl || integrationRegistry.get(stored.providerId).manifest.instanceUrl || stored.id}` }
+  return { public: publicConnection, secrets: Object.fromEntries(Object.entries(stored.secrets).map(([key, value]) => [key, revealSecret(value)])), instanceId: stored.providerId === 'jira' ? jiraInstanceIdFor(stored.config.baseUrl, stored.jiraSourceUser ?? stored.config.user) : `${stored.providerId}:${stored.config.baseUrl || integrationRegistry.manifest(publicConnection.providerId).instanceUrl || stored.id}` }
+}
+type ActiveConnection = { provider: Readonly<IntegrationProvider>; connection: ResolvedConnection }
+
+export async function activateConnection(input: ConnectionRequest, allowDisabled = false): Promise<ActiveConnection> {
+  const { providerId } = resolveConnection(input, allowDisabled).public
+  const provider = await integrationRegistry.activate(providerId)
+  const connection = resolveConnection(input, allowDisabled)
+  if (connection.public.providerId !== providerId) throw new IntegrationError('连接来源已变化，请刷新', 'conflict')
+  return { provider, connection }
+}
+
+export async function activateBinding(input: BindingRequest, capability: Capability): Promise<ActiveConnection & ReturnType<typeof resolveBinding>> {
+  const original = resolveBinding(input).connection
+  if (!integrationRegistry.supports(original.public.providerId, capability)) throw new IntegrationError('此连接未声明所需能力', 'denied')
+  const provider = await integrationRegistry.activate(original.public.providerId)
+  const current = resolveBinding(input)
+  if (current.connection.public.id !== original.public.id || current.connection.instanceId !== original.instanceId) {
+    throw new IntegrationError('项目绑定的连接已变化，请刷新', 'conflict')
+  }
+  return { ...current, provider }
+}
+
+export async function knowledgePort(connection: ResolvedConnection, capability: 'knowledge.read' | 'knowledge.publish' = 'knowledge.read'): Promise<KnowledgePort> {
+  const { id, revision, providerId } = connection.public
+  if (!integrationRegistry.supports(providerId, capability)) throw new IntegrationError('此连接不支持所需知识操作', 'denied')
+  const { knowledge } = await integrationRegistry.activate(providerId)
+  if (!knowledge) throw new IntegrationError('知识连接读取能力尚未安装', 'denied')
+  const current = resolveConnection({ connectionId: id, connectionRevision: revision })
+  if (current.public.providerId !== providerId || current.instanceId !== connection.instanceId) throw new IntegrationError('知识连接已变更，请刷新', 'conflict')
+  return knowledge
 }
 function normalizedConfig(input: SaveConnectionInput, legacy: boolean, previous?: Record<string, string>): Record<string, string> {
-  const manifest = integrationRegistry.get(input.providerId).manifest
+  const manifest = integrationRegistry.manifest(input.providerId)
   if (!legacy && manifest.authentication && input.config.authMethod && !manifest.authentication.some((method) => method.id === input.config.authMethod)) throw new IntegrationError('不支持此认证方式')
   const selectedFields = legacy ? connectionFields(manifest, { ...input.config, ...(input.providerId === 'jira' ? { authMethod: 'basic' } : {}) }) : connectionFields(manifest, input.config)
   const fields = selectedFields.filter((f) => !f.secret).map((f) => f.key)
@@ -104,7 +142,7 @@ function saveConnectionWithTeamBinding(input: SaveConnectionInput, trustedBindin
     if (!next) throw new IntegrationError('连接保存后无法读取', 'io')
     return next
   }
-  const manifest = integrationRegistry.get(input.providerId).manifest
+  const manifest = integrationRegistry.manifest(input.providerId)
   return updateIntegrationState((state) => {
     const previous = input.id ? state.connections.find((c) => c.id === input.id && !c.deleted) : undefined
     if (input.id && (!previous || previous.revision !== input.revision || previous.providerId !== input.providerId)) throw new IntegrationError('连接已更新或不存在，请刷新', 'conflict')
@@ -122,7 +160,7 @@ function saveConnectionWithTeamBinding(input: SaveConnectionInput, trustedBindin
     for (const field of fields.filter((f) => !f.secret && f.required)) if (input.enabled && !config[field.key]) throw new IntegrationError(`请填写${field.label}`)
     const teamGitlab = trustedBinding ?? previous?.teamGitlab
     const next: StoredConnection = { id: previous?.id ?? randomUUID(), providerId: input.providerId, name: input.name, enabled: input.enabled, revision: (previous?.revision ?? 0) + 1, config, secrets, check: 'unverified', checkedAt: null, detail: '', deleted: false, ...(teamGitlab ? { teamGitlab } : {}), ...(input.providerId === 'jira' ? { jiraSourceUser: previous && previous.config.baseUrl === config.baseUrl ? previous.jiraSourceUser ?? previous.config.user ?? '' : config.user ?? '', ...(previous?.config.baseUrl === config.baseUrl && previous.jiraAccount ? { jiraAccount: previous.jiraAccount } : {}) } : {}) }
-    if (next.enabled) integrationRegistry.get(input.providerId).validate?.({ public: toPublic(next), secrets: Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, revealSecret(value)])), instanceId: next.id })
+    if (next.enabled) integrationRegistry.validate({ public: toPublic(next), secrets: Object.fromEntries(Object.entries(secrets).map(([key, value]) => [key, revealSecret(value)])), instanceId: next.id })
     if (previous) state.connections[state.connections.indexOf(previous)] = next
     else state.connections.push(next)
     return toPublic(next)
@@ -130,8 +168,7 @@ function saveConnectionWithTeamBinding(input: SaveConnectionInput, trustedBindin
 }
 export async function authorizeConnection(input: ConnectionRequest & { jiraRelay?: JiraOAuthRelay }, signal: AbortSignal): Promise<IntegrationConnection> {
   if (readIntegrationState().connections.some((c) => c.id === input.connectionId && c.teamGitlab)) throw new IntegrationError('此连接绑定团队登录身份，请从团队登录入口重试授权', 'denied')
-  const connection = resolveConnection(input)
-  return completeAuthorization(input, signal, connection.public.providerId === 'jira' ? (c, active) => authorizeJira(c, active, input.jiraRelay) : undefined)
+  return completeAuthorization(input, signal)
 }
 /** Only main can create the binding; ordinary config/secret patches cannot forge it. */
 export function saveTeamGitlabConnection(raw: TeamGitlabBinding): IntegrationConnection {
@@ -148,11 +185,11 @@ export async function authorizeTeamGitlabConnection(input: ConnectionRequest, bi
   })
   return completeAuthorization(input, signal, (connection, activeSignal) => authorizeGitlabForIdentity(connection, activeSignal, { ...binding, provider: 'gitlab' }), assertCurrent)
 }
-async function completeAuthorization(input: ConnectionRequest, signal: AbortSignal, authorize?: AuthorizationPort['authorize'], beforePersist?: () => Promise<void>): Promise<IntegrationConnection> {
-  const connection = resolveConnection(input)
-  const provider = integrationRegistry.get(connection.public.providerId)
+async function completeAuthorization(input: ConnectionRequest & { jiraRelay?: JiraOAuthRelay }, signal: AbortSignal, authorize?: AuthorizationPort['authorize'], beforePersist?: () => Promise<void>): Promise<IntegrationConnection> {
+  const { connection, provider } = await activateConnection(input)
   if (connection.public.legacy || !provider.authorization) throw new IntegrationError('此连接不支持浏览器授权，请新建支持 OAuth 的连接', 'denied')
-  const result = authorize ? await authorize(connection, signal) : await provider.authorization.authorize(connection, signal)
+  if (signal.aborted) throw new IntegrationError('授权已取消或超时', 'denied')
+  const result = authorize ? await authorize(connection, signal) : await provider.authorization.authorize(connection, signal, connection.public.providerId === 'jira' ? input.jiraRelay : undefined)
   await beforePersist?.()
   if (signal.aborted) throw new IntegrationError('授权已取消或超时，未保存此次凭证', 'denied')
   const protectedSecrets = Object.fromEntries(Object.entries(result.secrets).map(([key, value]) => [key, protectSecret(value)]))
@@ -199,11 +236,10 @@ export function removeConnection(input: ConnectionRequest): null {
   })
 }
 export async function inspectConnection(input: ConnectionRequest): Promise<IntegrationConnection> {
-  const connection = resolveConnection(input, true)
-  const provider = integrationRegistry.get(connection.public.providerId)
+  const { connection, provider } = await activateConnection(input, true)
   let detail = '群机器人配置已检查；尚未发送消息'
   try {
-    if (provider.notification) provider.validate?.(connection)
+    if (provider.notification) integrationRegistry.validate(connection)
     else if (provider.repository) detail = await provider.repository.inspect(connection)
     else if (provider.inspect) detail = await provider.inspect(connection)
   } catch (error) {
@@ -225,7 +261,7 @@ export async function inspectConnection(input: ConnectionRequest): Promise<Integ
 export function saveBinding(input: SaveBindingInput): IntegrationBinding {
   const root = canonicalRoot(requireProject(input.expectedRoot))
   const connection = resolveConnection(input)
-  if (integrationRegistry.get(connection.public.providerId).repository && !input.scope) throw new IntegrationError('请先选择或填写项目绑定的仓库路径')
+  if (integrationRegistry.supports(connection.public.providerId, 'repository.read') && !input.scope) throw new IntegrationError('请先选择或填写项目绑定的仓库路径')
   if (connection.public.providerId === 'weknora' && (!input.knowledge || (input.enabled && !input.knowledge.defaultCollectionIds.length))) throw new IntegrationError('请选择项目默认知识库；空范围不会检索远端')
   if (connection.public.providerId === 'weknora' && input.scope) throw new IntegrationError('知识绑定使用类型化知识库选择，不接受仓库/JQL 范围')
   if (connection.public.providerId !== 'weknora' && input.knowledge) throw new IntegrationError('此连接不支持知识库绑定')
@@ -233,7 +269,7 @@ export function saveBinding(input: SaveBindingInput): IntegrationBinding {
     const previous = input.id ? state.bindings.find((b) => b.id === input.id && b.root === root) : undefined
     if (input.id && (!previous || previous.revision !== input.revision)) throw new IntegrationError('项目绑定已更新，请刷新', 'conflict')
     const binding: IntegrationBinding = { id: previous?.id ?? randomUUID(), root, connectionId: input.connectionId, revision: (previous?.revision ?? 0) + 1, label: input.label, scope: input.scope, enabled: input.enabled, ...(input.knowledge ? { knowledge: input.knowledge } : {}) }
-    if (connection.public.providerId === 'jira' && binding.enabled) state.bindings.filter((b) => b.root === root && b.id !== binding.id && b.enabled && [...legacyConnections(), ...state.connections.map(toPublic)].some((c) => c.id === b.connectionId && c.providerId === 'jira')).forEach((b) => { b.enabled = false; b.revision++ })
+    if (connection.public.providerId === 'jira' && binding.enabled) state.bindings.filter((b) => b.root === root && b.id !== binding.id && b.enabled && [...legacyConnections(), ...state.connections].some((c) => c.id === b.connectionId && c.providerId === 'jira')).forEach((b) => { b.enabled = false; b.revision++ })
     if (connection.public.providerId === 'weknora' && binding.enabled) state.bindings.filter((b) => b.root === root && b.id !== binding.id && b.enabled && state.connections.some((c) => c.id === b.connectionId && c.providerId === 'weknora')).forEach((b) => { b.enabled = false; b.revision++ })
     if (previous) state.bindings[state.bindings.indexOf(previous)] = binding; else state.bindings.push(binding)
     return binding
@@ -268,8 +304,8 @@ function hasJiraBindings(root: string): boolean {
   return state.bindings.some((b) => b.root === canonicalRoot(root) && (b.connectionId === 'legacy-jira' || state.connections.some((c) => c.id === b.connectionId && c.providerId === 'jira')))
 }
 export async function searchJira(input: BindingRequest & { jql: string; signal?: AbortSignal }) {
-  const { connection, binding } = resolveBinding(input)
-  const port = integrationRegistry.get(connection.public.providerId).tasks
+  const { connection, binding, provider } = await activateBinding(input, 'task.search')
+  const port = provider.tasks
   if (!port) throw new IntegrationError('此连接不支持工单查询')
   const cfg = jiraConfig(connection)
   const base = binding.scope || cfg.jql
@@ -277,8 +313,8 @@ export async function searchJira(input: BindingRequest & { jql: string; signal?:
   return port.search(connection, jql, input.signal)
 }
 export async function getJiraTransitions(input: BindingRequest & { key: string }) {
-  const { connection } = resolveBinding(input)
-  const port = integrationRegistry.get(connection.public.providerId).tasks
+  const { connection, provider } = await activateBinding(input, 'task.transition')
+  const port = provider.tasks
   if (!port) throw new IntegrationError('此连接不支持工单流转')
   const result = await port.transitions(connection, input.key)
   // The binding may change while Jira is responding. Do not publish a
@@ -287,8 +323,8 @@ export async function getJiraTransitions(input: BindingRequest & { key: string }
   return result
 }
 export async function transitionJira(input: BindingRequest & { key: string; transitionId: string; expectedToStatus: string }) {
-  const { connection } = resolveBinding(input)
-  const port = integrationRegistry.get(connection.public.providerId).tasks
+  const { connection, provider } = await activateBinding(input, 'task.transition')
+  const port = provider.tasks
   if (!port) throw new IntegrationError('此连接不支持工单流转')
   const result = await port.transition(connection, input.key, input.transitionId, input.expectedToStatus)
   // A successful remote receipt is only usable for the binding that issued
@@ -297,8 +333,8 @@ export async function transitionJira(input: BindingRequest & { key: string; tran
   return result
 }
 export async function commentJira(input: BindingRequest & { key: string; body: string }): Promise<null> {
-  const { connection } = resolveBinding(input)
-  const port = integrationRegistry.get(connection.public.providerId).tasks
+  const { connection, provider } = await activateBinding(input, 'task.comment')
+  const port = provider.tasks
   if (!port) throw new IntegrationError('此连接不支持工单评论')
   const result = await port.comment(connection, input.key, input.body)
   // Never report a write against a binding that was replaced while the
@@ -329,7 +365,7 @@ export function listLinks(expectedRoot: string, taskDir: string): ExternalLink[]
 }
 export function attachLink(input: BindingRequest & { taskDir: string; object: ExternalObject }): ExternalLink[] {
   const { connection, binding } = resolveBinding(input)
-  if (!integrationRegistry.get(connection.public.providerId).repository || input.object.providerId !== connection.public.providerId || input.object.instanceId !== connection.instanceId || input.object.repository !== binding.scope || !remoteUrl(input.object.url)) throw new IntegrationError('远端对象与所选项目仓库不匹配')
+  if (!integrationRegistry.supports(connection.public.providerId, 'repository.read') || input.object.providerId !== connection.public.providerId || input.object.instanceId !== connection.instanceId || input.object.repository !== binding.scope || !remoteUrl(input.object.url)) throw new IntegrationError('远端对象与所选项目仓库不匹配')
   const context = taskContext(input.expectedRoot, input.taskDir)
   const store = new LocalControlStore(localRuntimeDirOf(context.root))
   try {
@@ -347,15 +383,15 @@ export function unlink(expectedRoot: string, taskDir: string, linkId: number): E
 }
 export function previewNotification(input: BindingRequest & { taskDir: string }): NotificationPreview {
   const { binding, connection } = resolveBinding(input)
-  if (!integrationRegistry.get(connection.public.providerId).notification) throw new IntegrationError('此绑定不支持发送通知')
+  if (!integrationRegistry.supports(connection.public.providerId, 'notification.send')) throw new IntegrationError('此绑定不支持发送通知')
   const { task, taskRef } = taskContext(input.expectedRoot, input.taskDir)
   const record = task.record
   if (!record) throw new IntegrationError('工作项不存在')
   return { taskRef, destination: binding.label, title: record.title.slice(0, 200), body: [`工作项：${record.id || task.dirName}`, `状态：${record.status}`, `优先级：${record.priority}`, record.description?.slice(0, 500) || ''].filter(Boolean).join('\n') }
 }
 export async function sendNotification(input: BindingRequest & { taskDir: string; requestId: string; preview: NotificationPreview }): Promise<DeliveryReceipt> {
-  const { connection, binding } = resolveBinding(input)
-  const port = integrationRegistry.get(connection.public.providerId).notification
+  const { connection, binding, provider } = await activateBinding(input, 'notification.send')
+  const port = provider.notification
   if (!port) throw new IntegrationError('此连接不支持通知')
   const preview = previewNotification(input)
   if (preview.title !== input.preview.title || preview.body !== input.preview.body || preview.taskRef !== input.preview.taskRef || preview.destination !== input.preview.destination) throw new IntegrationError('工作项或目的地已变化，请重新预览', 'conflict')

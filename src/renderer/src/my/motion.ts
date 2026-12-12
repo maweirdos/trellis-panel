@@ -1,67 +1,14 @@
-// 全局交互动效原语：进退场生命周期、路由空间方向与窗口过渡编排。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { prefersReducedMotion } from '@workspace/controls/presence'
 import type { Page } from '../store'
 import { activeModule, type ModuleId } from './navigation'
 
-export const MOTION_EXIT_MS = 115
+export * from '@workspace/controls/presence'
+
 export const MOTION_PAGE_CROSSFADE_MS = 135
-export const MOTION_POP_EXIT_MS = 110
-export const MOTION_TOOLTIP_EXIT_MS = 95
 export const MOTION_TOAST_EXIT_MS = 180
 export const MOTION_WINDOW_LEAVE_MS = 110
 export const MOTION_WINDOW_SETTLE_MS = 175
-
-export function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
-export type PresenceState = 'open' | 'closing'
-
-/**
- * 轻量双态进退场钩子：打开立即挂载，关闭时保持可见极短退场时长后再卸载；
- * 退场期间若再次打开立即中断退场并接续，减少动态效果模式下零延迟直接卸载。
- */
-export function usePresence(open: boolean, exitDurationMs = MOTION_EXIT_MS): {
-  mounted: boolean
-  state: PresenceState
-} {
-  const [mounted, setMounted] = useState(open)
-  const [state, setState] = useState<PresenceState>('open')
-  const timerRef = useRef<number | null>(null)
-
-  useLayoutEffect(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    if (open) {
-      setMounted(true)
-      setState('open')
-      return
-    }
-    if (!mounted) return
-    if (exitDurationMs <= 0 || prefersReducedMotion()) {
-      setMounted(false)
-      setState('open')
-      return
-    }
-    setState('closing')
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null
-      setMounted(false)
-      setState('open')
-    }, exitDurationMs)
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-    }
-  }, [open, mounted, exitDurationMs])
-
-  return { mounted, state }
-}
 
 /** 左侧模块栏从上到下的视觉顺序，用于为一级切换提供空间方向感知。 */
 const RAIL_ORDER: ReadonlyArray<ModuleId> = [

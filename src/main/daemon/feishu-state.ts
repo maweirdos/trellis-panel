@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { feishuWorkspaceFile } from '../services/integrations/workspace-state'
 import { z } from 'zod'
 import { feishuConnectionSchema, feishuReceiptSchema } from '../../shared/feishu-integration'
 import { workspaceGrantSchema } from '../../shared/daemon/identity'
@@ -50,7 +50,7 @@ export class FeishuStateOwner {
   private current: FeishuState | null = null
 
   constructor(directory: string, private readonly assertOwner: () => void) {
-    this.file = join(directory, 'feishu-workspace-v1.protected.json')
+    this.file = feishuWorkspaceFile(directory)
   }
 
   read(): FeishuState {

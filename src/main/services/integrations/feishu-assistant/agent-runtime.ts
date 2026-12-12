@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
 import { acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '../../../../shared/acp-launch-options'
-import { nativeResource, powershellPath } from '../../../daemon/native'
+import { nativeResource, powershellPath } from '../../../platform/windows-native'
 import { resolveAcpRuntimeLaunch } from '../../acp/setup'
 import { getSettings } from '../../store'
 

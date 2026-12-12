@@ -4,7 +4,7 @@ import type { TeamPublicationInput } from '../../../shared/team-platform'
 import { api } from '../api'
 import { Button } from '../my/ui'
 import { PublicationDialog, type WorkflowPublicationSource } from './PublicationDialog'
-import { useTeamOwner } from './use-team-owner'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
 import './team.css'
 
 export type PublishWorkflowVersionButtonProps = { expectedRoot: string; source: WorkflowPublicationSource; title: string; kind?: TeamPublicationInput['kind'] }

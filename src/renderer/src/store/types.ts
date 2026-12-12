@@ -13,8 +13,8 @@ import type {
 } from '../../../shared/observability/store'
 import type { api } from '../api'
 import type { StateCreator } from 'zustand'
-import type { ReadingSessionState, ReadingVersion } from '../reader/reading-session'
-import type { ReaderWidthPref } from '../reader/reader-prefs'
+import type { ReadingSessionState, ReadingVersion } from '@workspace/reader/reading-session'
+import type { ReaderWidthPref } from '@workspace/reader/reader-prefs'
 
 /* ---------------- 公共类型（store.ts 原样再导出，页面零改动） ---------------- */
 

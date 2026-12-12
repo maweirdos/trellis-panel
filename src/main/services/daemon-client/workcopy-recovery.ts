@@ -4,7 +4,7 @@ import type { DaemonResult } from '../../../shared/daemon'
 import { BoundedMap } from '../../../shared/collections/bounded-map'
 import { daemonFailure } from '../../platform/errors'
 import { readLease, verifiedLease } from '../../daemon/lease'
-import { processIdentity, sameOwner } from '../../daemon/native'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { DaemonClient } from './client'
 import { daemonClientContext } from './manager'
 

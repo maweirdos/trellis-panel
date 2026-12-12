@@ -28,6 +28,8 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit'
 import { nativeBinaries, nativeBuildId, nativeBuildSchema, selectedNativeBuild, verifyNativeBuild } from '../src/main/platform/native-build.mts'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
 const SCHEMA_VERSION = nativeBuildSchema
@@ -242,7 +244,7 @@ function publishBuild(outputDir, manifest, images) {
 export function prepareNativeHelpers(options = {}) {
   const root = realpathSync.native(options.root ?? resolve(dirname(fileURLToPath(import.meta.url)), '..'))
   const force = options.force === true
-  const outputDir = join(root, 'out', 'daemon-native')
+  const outputDir = join(desktopOutput(root), 'daemon-native')
 
   if (process.platform !== 'win32') {
     console.log(`[prepare-native-helpers] Skipped on non-Windows platform (${process.platform}).`)
@@ -355,6 +357,7 @@ export function prepareNativeHelpers(options = {}) {
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const force = process.argv.includes('--force')
   try {
+    useBuild(resolve(import.meta.dirname, '..'))
     prepareNativeHelpers({ force })
   } catch (error) {
     console.error(

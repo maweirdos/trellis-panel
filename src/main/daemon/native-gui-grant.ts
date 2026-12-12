@@ -9,7 +9,7 @@ import { equalProof } from './auth'
 import { DaemonError } from '../platform/errors'
 import { readBounded, writeExclusiveAtomic } from '../platform/files'
 import { assertLease, type DaemonLease } from './lease'
-import { processIdentity, sameOwner } from './native'
+import { processIdentity, sameOwner } from '../platform/windows-native'
 import { decodeProtectedCiphertext } from './protection'
 
 const PURPOSE = 'crux-task-progress-native-gui'

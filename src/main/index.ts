@@ -3,6 +3,7 @@
  * IPC 注册全部在 src/main/ipc/；项目状态与跨域助手在 src/main/state.ts。
  */
 import { profileRoot, profilePaths } from './platform/storage-paths'
+import { recordDesktopStartup } from './platform/desktop-startup.mts'
 import { app, BrowserWindow, Menu, Tray, globalShortcut, nativeImage, nativeTheme, screen, dialog } from 'electron'
 import { join, resolve, basename, dirname, sep } from 'path'
 import { pathToFileURL } from 'url'
@@ -10,13 +11,15 @@ import { existsSync, readFileSync } from 'fs'
 import * as nodeModule from 'node:module'
 import brandIdentity from '../../resources/brand/identity.json'
 import { configureDaemonLifecycleDialog, showDaemonLifecycleConfirmation, runDaemonLifecycleWithDialog, lifecycleDialogWasClosed } from './services/daemon-lifecycle-dialog'
-import { configureLifecycleConfirmation, daemonManager, pushResourceTierToDaemon } from './services/daemon-client/manager'
+import { configureLifecycleConfirmation, daemonBuildFreshnessForCurrentOwner, daemonManager, pushResourceTierToDaemon } from './services/daemon-client/manager'
 import { installGuiWorkcopyUseClientPort } from './services/daemon-client/workcopy-port'
 import { daemonHealthCoordinator } from './services/daemon-client/health-coordinator'
 import { developmentLifecycle, installGuiLifecycleEndpoint } from './services/gui-lifecycle'
 import { LifecycleCancelled } from './services/daemon-client/lifecycle'
 import { applyMainWindowAppearance, mainWindowAppearance } from './services/window-appearance'
 import { installWindowNavigation, openExternalHttpUrl } from './services/window-navigation'
+import { windowPreferences } from './services/window-preferences'
+import { WindowUnavailable } from './services/window-readiness'
 import { TASKBAR_APPLICATION_ID, applyWindowsTaskbarBranding, prepareWindowsTaskbarShortcut } from './services/window-branding'
 import { APPLICATION_ICON } from './services/notifications'
 import { DaemonError } from './platform/errors'
@@ -72,6 +75,15 @@ let desktopCompositionStarted = false
 let guiApplicationsStarted = false
 let guiClosing = false
 let requestBootstrapExit = (): void => { app.exit(0) }
+let startupExitCode = 0
+
+function reportStartup(outcome: Parameters<typeof recordDesktopStartup>[2], state?: ReturnType<GuiBootstrap['state']>): void {
+  const mode = app.isPackaged ? 'production' : 'development'
+  recordDesktopStartup(profileRoot(app), mode, outcome, state)
+  if (outcome === 'ready' || outcome === 'forwarded') return
+  if (outcome === 'cancelled') console.info('[crux] 已取消重启，原会话继续运行。')
+  else console.error(`[crux] 桌面启动未完成 (${outcome}${state?.failure ? ` / ${state.failure.code}` : ''})，可运行 npm run doctor 查看诊断。`)
+}
 let collaborationTimer: ReturnType<typeof setInterval> | null = null
 let quitGate: ReturnType<DesktopRuntimeDeps['createDaemonQuitGate']> | undefined
 
@@ -129,13 +141,7 @@ function openDocWindow(opts: Parameters<WindowDeps['openDocWindow']>[0]): {
     alwaysOnTop: true,
     backgroundColor: mainWindowAppearance(normalizeThemePreference(opts.theme, 'dark')).backgroundColor,
     title: opts.title,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: false
-    }
+    webPreferences: windowPreferences('index')
   })
   w.setAlwaysOnTop(true, 'screen-saver')
   docWindows.set(opts.key, w)
@@ -171,11 +177,7 @@ function createWindow(): void {
     ...mainWindowAppearance(theme),
     title: brandIdentity.name,
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: false,
+      ...windowPreferences('index'),
       // 隐藏建窗阶段关闭后台节流，避免首帧与 rAF 被 Chromium 拖慢；显示后恢复。
       backgroundThrottling: false
     }
@@ -186,6 +188,17 @@ function createWindow(): void {
   desktopDeps?.setMainWindow(win)
   const window = win
   fullRendererAttached = false
+  const failedBeforeAttach = (outcome: 'preload-failed' | 'renderer-failed' | 'window-failed'): void => {
+    if (guiClosing || fullRendererEverAttached || window !== win || window.isDestroyed() || startupExitCode) return
+    startupExitCode = 1
+    reportStartup(outcome)
+    dialog.showErrorBox('crux 桌面窗口未能打开', '窗口加载失败，请重新打开应用。原有后台与本机配置已保留。')
+    requestBootstrapExit()
+  }
+  window.webContents.on('preload-error', () => failedBeforeAttach('preload-failed'))
+  window.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (mainFrame && code !== -3) failedBeforeAttach('window-failed')
+  })
   window.webContents.on('did-start-navigation', navigation => {
     if (!navigation.isMainFrame || navigation.isSameDocument) return
     fullRendererAttached = false
@@ -194,6 +207,7 @@ function createWindow(): void {
   window.webContents.on('render-process-gone', () => {
     fullRendererAttached = false
     trayMenu?.close()
+    failedBeforeAttach('renderer-failed')
   })
   window.on('close', event => {
     if (!guiNativeStateReady || !fullRendererEverAttached) { event.preventDefault(); requestBootstrapExit() }
@@ -245,12 +259,7 @@ function createCapsule(initialShape?: 'pill' | 'card'): void {
     backgroundColor: '#00000000',
     title: sz.title,
     show: false,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
-    }
+    webPreferences: windowPreferences('index')
   })
   capsule.setAlwaysOnTop(capsuleOnTop, 'screen-saver')
   capsule.on('closed', () => {
@@ -348,13 +357,7 @@ function ensureQuickTodo(): BrowserWindow {
     backgroundColor: '#00000000',
     title: 'crux 速记',
     show: false,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      spellcheck: false
-    }
+    webPreferences: windowPreferences('index')
   })
   quickTodo.setAlwaysOnTop(true, 'screen-saver')
   quickTodo.on('closed', () => {
@@ -700,14 +703,17 @@ if (developmentFailure instanceof LifecycleCancelled) {
   // Forward focus to an existing GUI, then end this cancelled launch without
   // publishing a replacement GUI owner or losing the original cleanup scope.
   app.requestSingleInstanceLock()
+  reportStartup('cancelled')
   app.removeListener('window-all-closed', keepControllerAlive)
   app.exit(0)
   return
 }
-if (lifecycleDialogWasClosed(developmentFailure)) {
+if (developmentFailure instanceof WindowUnavailable || lifecycleDialogWasClosed(developmentFailure)) {
   // Closing a failed pre-lock restart ends this new controller. Continuing
   // into bootstrap would reopen the same failure under a newly acquired lock.
   app.removeListener('window-all-closed', keepControllerAlive)
+  reportStartup('handoff-failed')
+  if (developmentFailure instanceof WindowUnavailable) dialog.showErrorBox('crux 重启确认未完成', developmentFailure.message)
   app.exit(1)
   return
 }
@@ -718,11 +724,13 @@ if (!gotLock) {
     developmentFailure = new DaemonError('E_UNAVAILABLE', '原桌面尚未释放单实例锁；未启动新桌面。旧启动参数可能缺少可核验的安装路径，请从原桌面退出后重试。')
   }
   if (developmentFailure) {
+    reportStartup('handoff-failed')
     dialog.showErrorBox('桌面重启未完成', developmentFailure instanceof Error ? developmentFailure.message : '无法核验原桌面退出；未启动第二个桌面。')
     app.exit(1)
     return
   }
   console.info('[crux] 已有桌面实例正在运行，启动请求已转交该实例；本次新进程正常退出。')
+  reportStartup('forwarded')
   app.exit(0)
 } else {
   const onboarding = createOnboarding(profileRoot(app))
@@ -805,7 +813,7 @@ if (!gotLock) {
         try { disposeGuiLifecycle = await guiLifecyclePromise } catch { /* 通道未建立则无需额外关闭 */ }
       }
       await disposeGuiLifecycle?.()
-      app.exit(0)
+      app.exit(startupExitCode)
     })()
     guiExitWork = work
     void work.catch(() => { if (guiExitWork === work) guiExitWork = undefined })
@@ -1036,6 +1044,8 @@ if (!gotLock) {
         return status ? takeoverDiagnostics(status, 'unknown', { ownerSha256: status.buildSha256 }) : undefined
       },
       publish: state => {
+        if (state.failure) reportStartup(state.failure.stage, state)
+        else if (state.phase === 'ready') reportStartup('ready', state)
         const target = win && !win.isDestroyed() ? win : null
         try {
           if (target && !target.webContents.isDestroyed()) target.webContents.send(ipcEvent.bootstrapChanged, state)
@@ -1053,11 +1063,10 @@ if (!gotLock) {
       legacyStop: async input => (await import('./services/daemon-client/legacy-upgrade')).stopLegacyDaemon(input),
       legacyReconcile: async input => (await import('./services/daemon-client/legacy-upgrade')).reconcileLegacyDaemonStop(input),
       takeoverStatus: async () => {
-        const manager = await import('./services/daemon-client/manager')
-        const result = await manager.daemonManager.status()
+        const result = await daemonManager.status()
         if (!result.ok) return result
         try {
-          const freshness = await manager.daemonBuildFreshnessForCurrentOwner(result.data)
+          const freshness = await daemonBuildFreshnessForCurrentOwner(result.data)
           return { ok: true as const, data: takeoverDiagnostics(result.data, freshness ? freshness.state : 'unknown', freshness ? { ownerSha256: freshness.ownerSha256 ?? result.data.buildSha256, currentSha256: freshness.currentSha256 } : { ownerSha256: result.data.buildSha256 }) }
         } catch { return { ok: true as const, data: takeoverDiagnostics(result.data, 'unknown') } }
       },
@@ -1090,7 +1099,12 @@ if (!gotLock) {
     guiNativeStateReady = false
     try {
       if (bootstrap && win && !win.isDestroyed()) bootstrap.fail(error)
-      else dialog.showErrorBox('crux 桌面窗口未能打开', '请退出并重新打开桌面。原有后台与本机配置已保留。')
+      else {
+        startupExitCode = 1
+        reportStartup('window-failed')
+        dialog.showErrorBox('crux 桌面窗口未能打开', '请退出并重新打开桌面。原有后台与本机配置已保留。')
+        requestBootstrapExit()
+      }
     } catch { console.error('crux could not display its desktop startup failure.') }
   })
 
@@ -1115,6 +1129,7 @@ if (!gotLock) {
 }
 }
 void bootGui().catch(error => {
+  reportStartup('window-failed')
   dialog.showErrorBox('crux 启动未完成', error instanceof Error ? error.message : '请重新打开应用。')
   app.exit(1)
 })

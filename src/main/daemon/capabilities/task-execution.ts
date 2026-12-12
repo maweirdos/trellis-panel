@@ -24,7 +24,7 @@ import {
 } from '../../services/workflow-desktop'
 import { DaemonError } from '../../platform/errors'
 import { writeExclusiveAtomic } from '../../platform/files'
-import { processIdentity } from '../native'
+import { processIdentity } from '../../platform/windows-native'
 import { NativeTaskExecutions } from '../runtime/task-execution'
 import { NativeTaskPreparation } from '../runtime/task-preparation'
 import type { DaemonCapabilityKernelPorts, TaskExecutionCapability } from './ports'

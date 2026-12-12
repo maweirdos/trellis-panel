@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { z } from 'zod'
 import type { DaemonRequest, ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
@@ -18,7 +17,8 @@ import { nativeStateRequests } from '../../shared/native-state'
 import { isBoundedNativeTaskControl } from '../../shared/daemon/task-control-guard'
 import type { ResourceTier } from '../../shared/resource-tier'
 import { isBoundedWorkcopyCleanup } from '../../shared/workcopy-use'
-import type { IntegrationAdmissionPort } from '../services/integrations/work-ports'
+import type { ResolveIntegrationWork } from '../services/integrations/work-ports'
+import { quiesceConnectors, shutdownConnectors } from '../services/integrations/workspace-host'
 import { installHostEventSink } from '../services/host-event-sink'
 import { createNativeTreeWatcher, type NativeTreeWatcher } from '../services/native-tree-watcher'
 import { probeWorkspaceAdmissions } from '../services/workflow-admission'
@@ -35,16 +35,17 @@ import { DaemonError } from '../platform/errors'
 import { assertNativeGuiGrant, type NativeGuiAuthority } from './native-gui-grant'
 import { DaemonNativeState } from './native-state'
 import { createNativeStateActions } from './native-state-actions'
-import { canonicalDirectory } from './path-utils'
+import { canonicalDirectory } from '../platform/path-utils'
 import { ProviderCancellation } from './provider-cancellation'
 import { ProviderDomain } from './provider-domain'
+import { channelContributions, persistedProviders, workspaceContributions } from './provider-contributions'
 import { activeJob, type DaemonRepository } from './repository'
 import { projectDaemonActivity, sessionActivity } from './runtime/activity'
 import type { RuntimeDispatchContext } from './runtime/admission'
 import { RuntimeBlobs } from './runtime/blobs'
 import { RuntimeCommands } from './runtime/commands'
 import { RuntimeEvents } from './runtime/events'
-import type { IntegrationScheduler, LazyIntegrationRegistryPort } from './scheduler'
+import type { IntegrationScheduler } from './scheduler'
 import type { ProtectedSettingsOwner } from './settings-owner'
 import { DaemonWorkspaceScope } from './workspace-scope'
 
@@ -401,26 +402,23 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
     return runtimeSessionAdmissions && base.state === 'idle' ? { ...base, state: 'interruptible' } : base
   }
 
-  const registryPort: LazyIntegrationRegistryPort = {
-    async resolveRegistry() {
-      await initialize()
-      assertReady()
-      const cap = await loader!.ensure('integrations')
-      return cap.registry
-    }
-  }
-
-  const admission: IntegrationAdmissionPort = {
-    async resolve(grant, source) {
+  const resolveWork: ResolveIntegrationWork = async (grant, source) => {
+    await initialize()
+    if (!loader || !scope) throw new DaemonError('E_UNAVAILABLE', 'Native composition is incomplete.')
+    const assertCurrent = () => {
       assertAdmission()
       assertReady()
-      scope?.assert(grant)
+      if (!scope) throw new DaemonError('E_UNAVAILABLE', 'Native workspace scope is unavailable.')
+      scope.assert(grant)
       if (isWorkspaceBlocked(grant.root)) {
         throw new DaemonError('E_BUSY', 'Native workspace ownership change has closed job admission.')
       }
-      const cap = await loader!.ensure('integrations')
-      return cap.resolveAdmission(grant, source)
     }
+    assertCurrent()
+    const cap = await loader.ensure('integrations')
+    const workspace = await cap.resolveWork(source.providerId)
+    assertCurrent()
+    return workspace
   }
 
   async function initialize(): Promise<void> {
@@ -543,8 +541,9 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
     setWorkflowAdmissionClosed(true)
     const stopWork = (async () => {
       const acpCap = loader?.get('acp')
+      const taskExec = loader?.get('task-execution')
       if (acpCap) await acpCap.cancelActiveSessions().catch(() => {})
-      const capResults = loader ? await loader.shutdownAll() : []
+      const capResults = await Promise.allSettled([loader?.shutdownAll()])
       const cmdResult = await Promise.allSettled([
         Promise.resolve().then(() => runtimeCommands?.drain()),
         Promise.resolve().then(() => providerCommands?.drain())
@@ -556,7 +555,6 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
       if (capResults.some(r => r.status === 'rejected') || cmdResult.some(r => r.status === 'rejected')) {
         throw new DaemonError('E_UNKNOWN', '部分执行清理未确认；所有清理领域均已尝试。', 'unknown')
       }
-      const taskExec = loader?.get('task-execution')
       if ((acpCap?.listOwnedAcpSessionFacts().length ?? 0) > 0 || (taskExec ? await taskExec.workflowHasAny() : false) || (workcopies?.facts().length ?? 0) > 0) {
         throw new DaemonError('E_UNKNOWN', '原 Runtime 或本机应用仍有工作副本登记；实际清理未确认，后台所有权已保留。', 'unknown')
       }
@@ -743,7 +741,12 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           }
           if (closed) throw new DaemonError('E_UNAVAILABLE', 'Provider admission is closed for native shutdown.')
           const capId = capabilityForDaemonMethod(request.method)
-          if (capId) await loader.ensure(capId)
+          if (capId === 'integrations' || capId === 'im-channels') {
+            const capability = await loader.ensure(capId)
+            await capability.ensureMethod(request.method)
+            assertAdmission()
+            if (request.workspace && isWorkspaceBlocked(request.workspace.root)) throw new DaemonError('E_BUSY', 'Workspace admission closed while loading the provider.')
+          } else if (capId) await loader.ensure(capId)
           if (request.method === JIRA_ROLLBACK_METHOD) {
             const grant = request.workspace
             if (!grant) throw new DaemonError('E_DENIED', 'Protected rollback requires its native workspace grant.')
@@ -792,6 +795,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
     },
     async quiesce(tier) {
       if (!initialized || closed || !loader) return
+      quiesceConnectors(tier)
       await loader.quiesceAll(tier)
     },
     async prewarmIntent(intent) {
@@ -870,6 +874,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         }
       }))
       const results = await Promise.allSettled(cleanup)
+      results.push(...await Promise.allSettled([shutdownConnectors()]))
       disposeRuntimeObserver?.()
       runtimeObservers.clear()
       disposeHostEvents?.()
@@ -882,28 +887,20 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
   }
 
   return {
-    registry: registryPort,
-    admission,
+    resolveWork,
     domains,
-    /**
-     * 在 `DAEMON_STARTED` 后经 `setImmediate` 按持久化配置延迟激活后台持续监听域：
-     * - 仅当磁盘上存在已配置的 Feishu/DingTalk 状态时才激活 `im-channels`；
-     * - 仅当存在已配置的 Jira/GitLab 工作区状态时才激活 `integrations`；
-     * - 未启用任何后台集成或 IM 通道时，零能力域加载，保持最低常驻内存。
-     */
     activatePersistedCapabilities() {
       if (!initialized || closed || !loader) return
-      const hasImConfig =
-        existsSync(join(context.directory, 'feishu-workspace-v1.protected.json'))
-        || existsSync(join(context.directory, 'dingtalk-workspace-v1.protected.json'))
-      if (hasImConfig) {
-        void loader.ensure('im-channels').catch(() => {})
-      }
-      const hasIntegrationSync =
-        existsSync(join(context.directory, 'jira-workspace'))
-        || existsSync(join(context.directory, 'gitlab-workspace'))
-      if (hasIntegrationSync) {
-        void loader.ensure('integrations').catch(() => {})
+      for (const [capability, contributions] of [['im-channels', channelContributions], ['integrations', workspaceContributions]] as const) {
+        for (const id of persistedProviders(context.directory, contributions)) {
+          void loader.ensure(capability).then(async instance => {
+            if (closed) return
+            await instance.activateProvider(id)
+            if (!closed) input.onActivity?.()
+          }).catch(() => {
+            if (!closed) process.emitWarning(`Unable to restore ${id} workspace.`, { code: 'CRUX_PROVIDER_RESTORE_FAILED' })
+          })
+        }
       }
     },
     async start(value: IntegrationScheduler) {

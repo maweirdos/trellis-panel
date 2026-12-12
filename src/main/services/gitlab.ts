@@ -1,4 +1,4 @@
-import { protectedStorage as safeStorage } from '../daemon/protected-storage'
+import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import { createHash } from 'node:crypto'
 import { errorText } from '../../shared/errors'
 import { proxiedFetch } from './proxy'

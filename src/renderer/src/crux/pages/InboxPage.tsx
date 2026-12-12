@@ -37,7 +37,7 @@ import {
   type CruxTaskStatus
 } from '@shared/crux'
 import { supportsCorrectionLessons } from '@shared/team-governance'
-import { taskSourceKey } from './task-detail/use-task-source'
+import { taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 import { api } from '../../api'
 import { StateGroupIcon } from '../../my/icons'
 import {
@@ -70,7 +70,7 @@ import {
   type InboxTab,
   type InboxThread,
   type SpaceInboxSummary
-} from '../inbox-model'
+} from '@workspace/collaboration/inbox-model'
 import { summarizePersonalTasks, type PersonalTaskSummary } from '../cockpit/model'
 import { statusDisplayName, statusOf, useCrux } from '../store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'

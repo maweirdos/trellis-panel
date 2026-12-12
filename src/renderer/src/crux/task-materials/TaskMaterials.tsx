@@ -22,7 +22,7 @@ import { Field, inputClass, textareaClass, Select } from '../ui'
 import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '../pages/task-detail/use-task-source'
 import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
 import { TaskMaterialDocument, type MaterialSaveState } from './TaskMaterialDocument'
-import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from './material-presentation'
+import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from '@workspace/collaboration/task-materials/material-presentation'
 import './task-materials.css'
 
 type Draft = { documentId: string; baseDraftRevision: number; baseVersionId: string; title: string; text: string }

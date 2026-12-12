@@ -12,7 +12,7 @@ import { FixedDocumentActions } from './FixedDocumentActions'
 import { computeHeadingAnchors } from './heading-anchors'
 import { ArtifactCopyButton } from '../components/ArtifactCopyButton'
 import { projectRootKey } from '../my/navigation'
-import { relativePathUnderRoot } from './reader-paths'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
 
 /**
  * DocumentReader（S0 G2 第三片，design §6.1）：三入口共享的文档阅读容器——

@@ -6,7 +6,7 @@ import type {
   IsolationMode,
   SkillMarketPreset
 } from '../collaboration-platform-store'
-import type { IdentityTone } from '../identity-tone'
+import type { IdentityTone } from '@workspace/collaboration/identity-tone'
 
 export type MarketTab = 'all' | 'templates' | 'skills' | 'connectors'
 export type MarketStatusFilter = 'all' | 'available' | 'installed'

@@ -43,10 +43,12 @@ All cleanup shares a 15-second grace, followed by at most 10 seconds of native t
 New daemons use a generation-specific Windows Job with an independent guardian and no breakaway. Native controllers retain checked kernel handles and Job witnesses across the entire operation. Legacy scopes require original launch evidence and exact helper identities; discovering a PID alone never authorizes termination. Failed partial capture disposes every successful controller.
 
 `scripts/prepare-native-helpers.mjs` publishes both Windows helpers in an
-immutable directory under `out/daemon-native/`. Switch `manifest.json` atomically
-after verifying the complete pair. Never rename or overwrite a published
-executable. Existing Job proofs keep their exact physical paths. Packaging
-copies only the selected pair to `resources/daemon-native/`.
+immutable directory under `daemon-native/` within the selected output root.
+Development uses `out/`. Production uses `dist/desktop/<id>/out/`. Switch
+`manifest.json` atomically after verifying the complete pair. Never rename or
+overwrite a published executable. Existing Job proofs keep their exact
+physical paths. Packaging copies only its own selected pair to
+`resources/daemon-native/`.
 
 Native inspection returns `bootStartedAt` from Windows kernel
 `SystemTimeOfDayInformation`. If the protected original owner's positive creation
@@ -100,6 +102,14 @@ Read the exit code from the retained GUI handle after exit. A nonzero or
 unavailable code reports the GUI PID and exit status on stderr and fails the
 development command. Only `LifecycleCancelled` represents a cancelled restart.
 Other daemon errors retain their failure and recovery actions.
+
+Start the confirmation bridge deadline after the main document finishes
+loading. A validated state request from its main frame disarms the deadline.
+Only explicit cancellation, Escape or closing the confirmation window can
+decline an outstanding confirmation. A preload failure, failed document load,
+renderer loss or missing bridge acknowledgement rejects the operation.
+Preserve the original owner and command identities. A failed pre-lock
+confirmation exits with code 1 and records `handoff-failed`.
 
 The GUI Job permits the fixed daemon launcher to break away; that daemon is
 immediately created under its separate non-breakaway Job. GUI exit does not

@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Cloud, FileText, Folder, FolderOpen, Loader2
 import { clsx } from 'clsx'
 import { Button, SearchInput } from '../my/ui'
 import { relTime } from '../utils/format'
-import { relativePathUnderRoot } from '../reader/reader-paths'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
 import type { KbBrowseSuccess, KbDoc, KbHit } from '../../../shared/types'
 import type { KnowledgeDocument, KnowledgeFolder, KnowledgeFolderTree, KnowledgeSource } from '../../../shared/knowledge-access'
 import type { JSX, ReactNode } from 'react'

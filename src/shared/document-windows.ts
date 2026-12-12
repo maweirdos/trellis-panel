@@ -2,6 +2,9 @@
 import { z } from 'zod'
 import type { DocumentDiffOutcome, DocumentReadOutcome, DocumentReadScope, DocumentReadSuccess, DocumentWatchOutcome } from './documents'
 import type { IpcFail } from './ipc-errors'
+import type { DocumentMaterialKind } from './contracts/document-material'
+
+export type { DocumentMaterialKind } from './contracts/document-material'
 
 export const fixedDocumentTokenSchema = z.string().regex(/^rd-[0-9a-f]{64}$/)
 export const readerOriginSchema = z.object({
@@ -10,7 +13,6 @@ export const readerOriginSchema = z.object({
   connectionGeneration: z.string().min(1).max(512).optional()
 }).strict()
 export type ReaderOrigin = z.infer<typeof readerOriginSchema>
-export type DocumentMaterialKind = 'product-requirement' | 'trellis-prd' | 'design' | 'spec' | 'code' | 'feedback' | 'other'
 export interface FixedDocumentVersion {
   token: string
   title: string

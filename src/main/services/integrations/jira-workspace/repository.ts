@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { canonicalWorkflowJson } from '../../../../shared/workflow'
 import { JIRA_LIMITS } from '../../../../shared/jira-integration'
 import { readBounded, writeAtomic } from '../../../platform/files'
+import { jiraPolicyFile } from '../workspace-state'
 import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
 import { previewMaterialSchema, repositoryStateSchema, JiraWorkspaceError, type JiraRepositoryState, type JiraPreviewMaterial } from './types'
 
@@ -15,7 +16,7 @@ export class JiraWorkspaceRepository {
   constructor(private readonly directory: string, private readonly assertOwner: () => void) {
     assertOwner()
     mkdirSync(directory, { recursive: true })
-    this.file = join(directory, 'policy-and-evidence.json')
+    this.file = jiraPolicyFile(directory)
   }
   private load(): JiraRepositoryState {
     this.assertOwner()

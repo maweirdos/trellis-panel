@@ -78,6 +78,7 @@ let workspaceTicket = 0
 let pendingWrites = 0
 let switchingWorkspace = false
 let writeQueue: Promise<unknown> = Promise.resolve()
+let sessionGeneration = 0
 
 function sameAuthority(left: CruxWorkspaceContext, right: CruxWorkspaceContext): boolean {
   return left.key === right.key && left.actorId === right.actorId && left.instanceId === right.instanceId && left.epoch === right.epoch &&
@@ -143,21 +144,29 @@ export const useCrux = create<CruxState>()((set, get) => ({
 
   selectWorkspace: async (connectionId) => {
     if (get().busy || pendingWrites) return false
+    const generation = sessionGeneration
     const ticket = ++snapshotTicket
     workspaceTicket++
     switchingWorkspace = true
     set({ busy: true })
     try {
       const result = await api.crux.selectWorkspace({ connectionId })
+      if (generation !== sessionGeneration) return false
       if (ticket !== snapshotTicket && (!result.ok || !result.context || !sameAuthority(result.context, get().workspaceContext))) return false
       if (!result.ok) { useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: result.error }); return false }
       set({ ...acceptSnapshot(result.data, null), workspaceContext: result.context ?? get().workspaceContext, loadError: null,
         openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null })
       return true
     } catch (error) {
-      useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: error instanceof Error ? error.message : String(error) })
+      if (generation === sessionGeneration) useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: error instanceof Error ? error.message : String(error) })
       return false
-    } finally { switchingWorkspace = false; set({ busy: false }); if (!get().snapshot && !pendingWrites && get().workspaceContext.state !== 'access-revoked') void get().bootstrap() }
+    } finally {
+      if (generation === sessionGeneration) {
+        switchingWorkspace = false
+        set({ busy: false })
+        if (!get().snapshot && !pendingWrites && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
+      }
+    }
   },
 
   setModule: (module) => set({ module, openTaskId: null, createTaskOpen: false }),
@@ -184,6 +193,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
   run: async (label, call) => {
     if (!hasIpc || !api.crux) return null
     const scope = workspaceTicket
+    const generation = sessionGeneration
     if (get().workspaceContext.state === 'access-revoked') {
       useApp.getState().pushToast({ kind: 'error', title: label, body: '此共享空间的访问权限已失效，请重新登录核对。' })
       return null
@@ -198,6 +208,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
     try {
       if (scope !== workspaceTicket) return null
       const result = await call()
+      if (generation !== sessionGeneration) return null
       if (scope !== workspaceTicket && (!result.ok || !('context' in result) || !result.context || !sameAuthority(result.context as CruxWorkspaceContext, get().workspaceContext))) return null
       if (result.ok) {
         const state = get()
@@ -215,17 +226,48 @@ export const useCrux = create<CruxState>()((set, get) => ({
       }
       return result
     } catch (e) {
-      useApp.getState().pushToast({ kind: 'error', title: label, body: e instanceof Error ? e.message : String(e) })
+      if (generation === sessionGeneration) useApp.getState().pushToast({ kind: 'error', title: label, body: e instanceof Error ? e.message : String(e) })
       return null
     } finally {
-      pendingWrites--
-      snapshotTicket++
-      set({ busy: pendingWrites > 0 })
       release()
-      if (!pendingWrites && !switchingWorkspace && !get().snapshot && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
+      if (generation === sessionGeneration) {
+        pendingWrites--
+        snapshotTicket++
+        set({ busy: pendingWrites > 0 })
+        if (!pendingWrites && !switchingWorkspace && !get().snapshot && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
+      }
     }
   }
 }))
+
+export function attachWorkspaceSession(context: CruxWorkspaceContext, current: () => boolean): () => void {
+  const initial = useCrux.getInitialState()
+  function reset(): void {
+    sessionGeneration++
+    snapshotTicket++
+    workspaceTicket++
+    pendingWrites = 0
+    switchingWorkspace = false
+    writeQueue = Promise.resolve()
+    useApp.setState({ toasts: [] })
+  }
+  reset()
+  const generation = sessionGeneration
+  const active = (): boolean => generation === sessionGeneration && current()
+  const run: CruxState['run'] = (label, call) => {
+    if (!active()) return Promise.resolve(null)
+    return initial.run(label, () => {
+      if (!active()) throw new Error('原工作区已关闭，未发送该操作')
+      return call()
+    })
+  }
+  useCrux.setState({ ...initial, workspaceContext: context, module: 'overview', run }, true)
+  return () => {
+    if (generation !== sessionGeneration) return
+    reset()
+    useCrux.setState(initial, true)
+  }
+}
 
 let workspaceObservers = 0
 let workspaceRefreshObservers = 0

@@ -5,7 +5,7 @@ import { useCrux } from '../store'
 import { useTaskDraftField, type TaskDraft } from '../pages/task-detail/task-drafts'
 import type { TeamTaskMaterialReceipt } from '@shared/team-task-materials'
 import type { useRequirementIntake } from './use-requirement-intake'
-import { bodyDigest, requirementOutline } from './requirements'
+import { bodyDigest, requirementOutline } from '@workspace/collaboration/intake/requirements'
 
 export function useIntakeSave(intake: ReturnType<typeof useRequirementIntake>, draft: TaskDraft, spaceId: string, actorId: string, reviewerId: string, onClose: () => void) {
   const [documentId, setDocumentId] = useTaskDraftField(draft, 'intakeDocumentId', '')

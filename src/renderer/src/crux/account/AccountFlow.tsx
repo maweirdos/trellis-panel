@@ -23,10 +23,10 @@ import {
   type UserAvatarId
 } from '../../my/user-profile'
 import { inputClass } from '../ui'
-import { identityTone, orgMonogram } from '../identity-tone'
+import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
 import { useCrux } from '../store'
-import { readRememberedUsername, rememberAccountUsername } from './account-hints'
-import { releaseCommandId, retainCommandId } from './command-identity'
+import { readRememberedUsername, rememberAccountUsername } from '@workspace/collaboration/account/account-hints'
+import { releaseCommandId, retainCommandId } from '@workspace/collaboration/account/command-identity'
 import { DesktopAccountReplyError, desktopAccountAdapter, type DesktopAccountAdapter } from './desktop-account-adapter'
 import { MemberInvitationDialog, type InvitationTarget } from './MemberInvitationDialog'
 import {
@@ -51,7 +51,7 @@ import {
   type DesktopConnectedAccountSnapshot,
   type DesktopScopeInvitation,
   type DesktopWorkspaceChoice
-} from './model'
+} from '@workspace/collaboration/account/model'
 import './organization-create.css'
 
 export interface AccountFlowProps {

@@ -3,6 +3,7 @@ import { jiraV2AddComment, jiraV2Create, jiraV2CreateMeta, jiraV2EditMeta, jiraV
 import { recordOf, rowsOf, textOf } from '../../transport'
 import { JiraWorkspaceError } from '../types'
 import { JiraRemote } from './remote'
+import { commentReceiptMarker } from './comment-receipt'
 
 const fieldNames = { title: 'summary', description: 'description', priority: 'priority', assignee: 'assignee', labels: 'labels', type: 'issuetype' } as const
 /** Only mapped supported fields are translated; status/comments have separate guarded operations. */
@@ -76,7 +77,7 @@ export async function applyTransition(remote: JiraRemote, issueId: string, trans
   if (!result.ok || result.statusMismatch || !['re-read', 'already_applied'].includes(result.verified ?? '')) throw new JiraWorkspaceError('E_UNKNOWN', 'Jira transition has not been confirmed. Reconcile the original issue before another write.')
 }
 export async function applyComment(remote: JiraRemote, issueId: string, body: string, receiptId: string): Promise<string> {
-  const result = recordOf(await jiraV2AddComment(remote.cfg, issueId, `${body}\n\n[trellis-jira-receipt:${receiptId}]`, remote.options))
+  const result = recordOf(await jiraV2AddComment(remote.cfg, issueId, `${body}\n\n${commentReceiptMarker(receiptId)}`, remote.options))
   const id = textOf(result.id)
   if (!id) throw new JiraWorkspaceError('E_UNKNOWN', 'Jira did not confirm the comment identity.')
   return id

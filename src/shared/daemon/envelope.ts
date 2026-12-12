@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { daemonIdentitySchema, processOwnerSchema } from './identity'
+import { daemonIdentitySchema, processOwnerSchema } from './identity.ts'
 
 /**
  * 守护进程连接信封：握手（challenge / authenticate / authenticated）、响应外壳、失效通知与失败结构。

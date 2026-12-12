@@ -5,7 +5,7 @@ import { IpcErrorCode } from './ipc-errors'
 import {
   authorizationRequestSchema, bindingRequestSchema, connectionRequestSchema, deliveryReceiptSchema,
   externalObjectSchema, integrationBindingSchema, integrationConnectionSchema, pageRequestSchema,
-  projectContextSchema, providerIdSchema, saveBindingSchema, saveConnectionSchema
+  integrationCapabilitySchema, projectContextSchema, providerIdSchema, saveBindingSchema, saveConnectionSchema
 } from './integrations'
 
 /** Native-only compatibility facade. The existing preload API remains feature-specific. */
@@ -86,7 +86,7 @@ export const LEGACY_INTEGRATION_MUTATIONS: readonly LegacyIntegrationOperation[]
 ]
 const field = z.object({ key: z.string(), label: z.string(), secret: z.boolean().optional(), required: z.boolean().optional(), placeholder: z.string().optional(), defaultValue: z.string().optional(), multiline: z.boolean().optional() })
 const authentication = z.object({ id: z.enum(['basic', 'token', 'oauth2']), name: z.string(), fields: z.array(field), oauth: z.object({ registrationPath: z.string(), redirectUri: z.string(), scopes: z.array(z.string()) }).optional() })
-const manifest = z.object({ id: providerIdSchema, name: z.string(), category: z.enum(['tasks', 'repositories', 'messaging', 'knowledge']), description: z.string(), capabilities: z.array(z.enum(['task.search', 'task.import', 'task.comment', 'task.transition', 'repository.read', 'notification.send', 'knowledge.read', 'knowledge.publish'])), fields: z.array(field), instanceUrl: z.string().optional(), authentication: z.array(authentication).optional() })
+const manifest = z.object({ id: providerIdSchema, name: z.string(), category: z.enum(['tasks', 'repositories', 'messaging', 'knowledge']), description: z.string(), capabilities: z.array(integrationCapabilitySchema), fields: z.array(field), instanceUrl: z.string().optional(), authentication: z.array(authentication).optional() })
 const repository = z.object({ id: z.string(), name: z.string(), fullName: z.string(), url: z.string() })
 const links = z.array(z.object({ id: z.number().int().positive(), object: externalObjectSchema, createdAt: z.number() })).max(100)
 const jiraContext = bindingRequestSchema.extend({ name: z.string(), baseUrl: z.string(), instanceId: z.string(), jql: z.string(), statusMap: z.record(z.string(), z.string()), legacy: z.boolean() })

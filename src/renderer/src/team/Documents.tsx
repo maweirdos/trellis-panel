@@ -5,9 +5,9 @@ import type { TeamFeedback, TeamMaterialVersion } from '../../../shared/team-pla
 import { api } from '../api'
 import { Button, LabeledDisclosure } from '../my/ui'
 import { Select } from '../components/Select'
-import { clearIntent, denied, errorText, exactQuote, intentDigest, kindLabel, saveIntent, timeLabel, valueOf, verifyDocument, visibilityLabel, type SavedIntent, TeamUiError } from './model'
+import { clearIntent, denied, errorText, exactQuote, intentDigest, kindLabel, saveIntent, timeLabel, valueOf, verifyDocument, visibilityLabel, type SavedIntent, TeamUiError } from '@workspace/team/model'
 import { TeamMarkdown } from './TeamMarkdown'
-import { useTeamOwner } from './use-team-owner'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
 
 type Props = { root: string | null; connection: DesktopTeamConnection; context: DesktopTeamConnectionContext | null; active: boolean; canUseLocalQueue?: boolean; onAccessLost: (message: string) => void }
 export function Documents({ root, connection: c, context, active, canUseLocalQueue = true, onAccessLost }: Props): JSX.Element {

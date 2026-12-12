@@ -2,11 +2,7 @@ import { ipcRenderer } from 'electron'
 import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
 import type { SpeechApi, SpeechDownloadProgressEvent, SpeechSettings } from '../shared/speech'
 
-function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
-  const handler = (_event: Electron.IpcRendererEvent, payload: T): void => listener(payload)
-  ipcRenderer.on(channel, handler)
-  return () => ipcRenderer.removeListener(channel, handler)
-}
+import { subscribe } from './subscribe'
 
 export const speech: SpeechApi | undefined =
   process.platform === 'win32' && process.arch === 'x64'

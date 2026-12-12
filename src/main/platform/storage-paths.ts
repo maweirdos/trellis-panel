@@ -2,9 +2,15 @@ import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { readBounded, writeExclusiveAtomic } from './files'
+import { readBounded, writeExclusiveAtomic } from './files.ts'
 
 export type ProfileMode = 'development' | 'production'
+
+export function appDataDirectory(): string {
+  if (process.platform === 'win32') return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support')
+  return process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+}
 
 export function installationRoot(): string {
   const base = process.env.LOCALAPPDATA || join(homedir(), '.local', 'share')

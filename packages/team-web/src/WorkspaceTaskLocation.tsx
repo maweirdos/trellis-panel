@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
 import { teamIdSchema, teamOpaqueIdSchema } from './contracts'
-import { useCrux, canReadTaskSpace } from '../../workspace-ui/src/state'
-import type { BrowserCruxWorkspace } from './crux-browser-api'
+import { canReadTaskSpace } from '@workspace/state'
+import { useCrux } from '@/hosts/web/state'
+import type { WorkspaceSession as Workspace } from '@workspace/workspace'
 
 const targetSchema = z.object({ projectId: teamIdSchema, taskId: teamOpaqueIdSchema, taskCreatedAt: z.iso.datetime({ offset: true }).max(64) })
 type TaskLocation = z.infer<typeof targetSchema>
 type Target = { kind: 'none' } | { kind: 'invalid' } | { kind: 'task'; value: TaskLocation }
-type Workspace = Pick<BrowserCruxWorkspace, 'context' | 'isCurrent'>
 type LocationOwner = { active(): boolean; retry(): void; clear(): void; dispose(): void }
 
 export function workspaceProjectFromLocation(): string {

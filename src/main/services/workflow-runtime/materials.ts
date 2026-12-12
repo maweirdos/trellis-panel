@@ -1,4 +1,5 @@
 /** Clean-room immutable material snapshots. This is not a transcript store. */
+import { projectFileSourceKind } from '../../../shared/contracts/document-material'
 import { constants } from 'fs'
 import { promises as fs } from 'fs'
 import { createHash, randomUUID } from 'crypto'
@@ -82,7 +83,7 @@ export class WorkflowMaterialStore {
     const candidates = [body, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body])]
     const bytes = candidates.find((candidate) => candidate.length === result.source.sizeBytes && computeRevision(candidate) === result.revision)
     if (!bytes) throw new WorkflowRuntimeError('MATERIAL_CHANGED', 'Reader text cannot reproduce the captured original-byte revision')
-    return this.captureBytes(owner, { kind: 'trellis-file', relativePath }, input.kind, bytes)
+    return this.captureBytes(owner, { kind: projectFileSourceKind, relativePath }, input.kind, bytes)
   }
 
   /** Trusted source adapter, e.g. an already authorized immutable KnowledgeArtifact. */

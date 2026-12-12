@@ -7,11 +7,12 @@ import { JIRA_LIMITS, type JiraDiagnostic, type JiraFields, type JiraIssueRecord
 import { JiraV2Error } from '../../jira'
 import type { IntegrationWorkPort } from '../work-ports'
 import { digest, JiraWorkspaceRepository } from './repository'
-import { JiraWorkspaceError, sameGrant, type JiraExecutionReceipt, type JiraLocalSnapshot, type JiraWorkspaceAuthority } from './types'
+import { JiraWorkspaceError, jiraJobSource, sameGrant, type JiraExecutionReceipt, type JiraLocalSnapshot, type JiraWorkspaceAuthority } from './types'
 import type { JiraTaskPort } from './lib/local-tasks'
 import { JiraRemote } from './lib/remote'
 import { equal, fieldDecision, inboundFields, outboundFields } from './lib/mapping'
 import { applyComment, applyCreate, applyTransition, applyUpdate, prepareCreate, prepareTransition, prepareUpdate } from './lib/writes'
+import { matchesCommentReceipt } from './lib/comment-receipt'
 import type { JiraBusinessHookPort } from './business-hooks'
 
 type Dispatch = Parameters<IntegrationWorkPort['dispatch']>[0]
@@ -28,7 +29,7 @@ export class JiraWorkspaceWorker implements IntegrationWorkPort {
   private async guard(context: Context): Promise<void> {
     this.authority.assertGrant(context.workspace)
     if (!this.repository.read().sources.some((entry) => sameGrant(entry.workspace, context.workspace) && equal(entry.source, context.job.source))) throw new JiraWorkspaceError('E_CONFLICT', 'Original selected Jira source no longer matches the retained job.')
-    const connection = await this.authority.resolve(context.workspace, context.job.source)
+    const connection = await this.authority.resolve(context.workspace, jiraJobSource(context.job))
     if (connection.instanceId !== context.job.source.instanceId || connection.public.id !== context.job.source.connectionId || connection.public.revision !== context.job.source.connectionRevision) throw new JiraWorkspaceError('E_CONFLICT', 'Original Jira connection/source revision no longer authorizes this operation.')
     if (context.job.input.kind === 'sync' && !['active', 'degraded'].includes(this.plan(context.job, context.workspace).plan.state)) throw new JiraWorkspaceError('E_CONFLICT', 'Original Jira plan has closed admission of new effects.')
     this.authority.assertGrant(context.workspace)
@@ -50,7 +51,7 @@ export class JiraWorkspaceWorker implements IntegrationWorkPort {
     return entry.value
   }
   intent(context: Context, identity: string, effect: JiraExecutionReceipt['receipt']['effect'], issue: JiraIssueRecord | null, before: JiraLocalSnapshot | null, expectedRemote: Partial<JiraFields> | null = null, expectedLocal: Partial<JiraFields> | null = null): JiraExecutionReceipt {
-    const entry: JiraExecutionReceipt = { receipt: { id: randomUUID(), jobId: context.job.id, identity, issueId: issue?.issueId ?? null, key: issue?.key ?? '', taskRef: before?.taskRef ?? null, operationId: before?.operationId ?? null, effect, state: 'intent', created: false, detail: 'Durable provider intent committed before effect.', at: Date.now() }, workspace: context.workspace, source: context.job.source, before, after: null, expectedRemote, expectedLocal, issue, ownedTree: null, rollbackCommandId: null, quarantine: null }
+    const entry: JiraExecutionReceipt = { receipt: { id: randomUUID(), jobId: context.job.id, identity, issueId: issue?.issueId ?? null, key: issue?.key ?? '', taskRef: before?.taskRef ?? null, operationId: before?.operationId ?? null, effect, state: 'intent', created: false, detail: 'Durable provider intent committed before effect.', at: Date.now() }, workspace: context.workspace, source: jiraJobSource(context.job), before, after: null, expectedRemote, expectedLocal, issue, ownedTree: null, rollbackCommandId: null, quarantine: null }
     return this.repository.change((state) => { state.receipts.push(entry); return entry })
   }
   settle(id: string, state: JiraExecutionReceipt['receipt']['state'], detail: string, patch: Partial<Pick<JiraExecutionReceipt, 'after' | 'expectedRemote' | 'issue' | 'ownedTree' | 'quarantine' | 'rollbackCommandId' | 'platformTask'>> = {}, created?: boolean): void {
@@ -363,7 +364,7 @@ export class JiraWorkspaceWorker implements IntegrationWorkPort {
     this.authority.assertGrant(input.workspace)
     const entries = this.repository.read().receipts.filter((entry) => entry.receipt.jobId === input.job.id && ['intent', 'unknown'].includes(entry.receipt.state))
     const needsRemote = entries.some((entry) => !['platform-create', 'platform-update'].includes(entry.receipt.effect))
-    const remote = needsRemote ? new JiraRemote(await this.authority.resolve(input.workspace, input.job.source)) : null
+    const remote = needsRemote ? new JiraRemote(await this.authority.resolve(input.workspace, jiraJobSource(input.job))) : null
     for (const entry of entries) {
       if (!sameGrant(entry.workspace, input.workspace) || !equal(entry.source, input.job.source)) throw new JiraWorkspaceError('E_CONFLICT', 'Original effect owner/source does not match reconciliation.')
       if (entry.receipt.effect === 'platform-create' || entry.receipt.effect === 'platform-update') {
@@ -439,7 +440,7 @@ export class JiraWorkspaceWorker implements IntegrationWorkPort {
       } else if (entry.receipt.issueId) {
         const observed = await remote.issue(entry.receipt.issueId)
         let confirmed = false
-        if (entry.receipt.effect === 'remote-comment') confirmed = observed.fields.comments.some((comment) => comment.body.endsWith(`[trellis-jira-receipt:${entry.receipt.id}]`))
+        if (entry.receipt.effect === 'remote-comment') confirmed = observed.fields.comments.some((comment) => matchesCommentReceipt(comment.body, entry.receipt.id))
         else if (entry.expectedRemote) confirmed = Object.keys(entry.expectedRemote).every((field) => equal(observed.fields[field as keyof JiraFields], entry.expectedRemote?.[field as keyof JiraFields]))
         if (confirmed) this.settle(entry.receipt.id, 'applied', 'Original numeric remote effect re-read and confirmed without another write.', { issue: observed })
       }

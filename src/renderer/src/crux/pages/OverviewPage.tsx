@@ -5,7 +5,7 @@ import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRun
 import { Button, EmptyState } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
 import { GetStartedWidget } from '../GetStartedWidget'
-import { FlowIcon } from '../icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import { matchDetectedRuntime, useLocalExecutionSlot } from '../local-execution-slot'
 import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, TASK_EXECUTION_INTENT_META, type AgentPresenceState } from '@shared/task-execution-session'
 import { useTaskExecutions } from '../execution/useTaskExecutions'

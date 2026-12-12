@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { Button } from '../my/ui'
-import { PageLoading } from '../my/layout/PageLoading'
+import { PageLoading } from '@workspace/controls/PageLoading'
 import { ownsTaskConversation, returnToConversationTask, type TaskConversationTarget } from './task-conversation'
 import { useCrux } from './store'
 

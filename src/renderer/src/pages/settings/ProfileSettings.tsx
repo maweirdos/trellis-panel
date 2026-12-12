@@ -2,7 +2,7 @@ import { useState, type JSX } from 'react'
 import { Camera, Check, Laptop, RotateCcw, Shuffle, UserRound, Users, X } from 'lucide-react'
 import { hasIpc } from '../../api'
 import { ConnectionPanel } from '../../crux/ConnectionPanel'
-import { identityTone, orgMonogram } from '../../crux/identity-tone'
+import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
 import { FeedbackNotice } from '../../my/FeedbackNotice'
 import { Button, Modal, Tooltip } from '../../my/ui'
 import {
@@ -15,7 +15,7 @@ import {
   writeUserAvatar,
   type UserAvatarId
 } from '../../my/user-profile'
-import { PreferenceRow, PreferenceSection } from './PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 
 function formatOriginHost(origin: string | null): string | null {
   if (!origin) return null

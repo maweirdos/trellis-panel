@@ -1,6 +1,8 @@
 import { access, cp, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const packages = {
   'transcribe-cpp': ['0.4.1', 'LICENSE', 'dist/index.js'],
@@ -14,7 +16,7 @@ const packages = {
 
 export async function prepareSpeechRuntime(root = fileURLToPath(new URL('..', import.meta.url))) {
   if (process.platform !== 'win32' || process.arch !== 'x64') return
-  const target = resolve(root, 'out', 'speech')
+  const target = join(desktopOutput(root), 'speech')
   const sources = await Promise.all(Object.entries(packages).map(async ([name, [version, ...assets]]) => {
     const source = join(root, 'node_modules', name)
     const manifest = JSON.parse(await readFile(join(source, 'package.json'), 'utf8'))
@@ -43,5 +45,6 @@ export async function prepareSpeechRuntime(root = fileURLToPath(new URL('..', im
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  useBuild(resolve(import.meta.dirname, '..'))
   await prepareSpeechRuntime()
 }

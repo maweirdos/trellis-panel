@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { workspaceGrantSchema, type WorkspaceGrant } from '../../../../shared/daemon/identity'
 import { integrationAccountSchema, integrationSourceSchema } from '../../../../shared/integration-work'
 import { jiraConflictSchema, jiraDiagnosticSchema, jiraFieldsSchema, jiraIssueSchema, jiraItemReceiptSchema, jiraPlanSchema, jiraPreviewSchema } from '../../../../shared/jira-integration'
-import type { IntegrationSource } from '../../../../shared/integration-work'
+import type { IntegrationJob, IntegrationSource } from '../../../../shared/integration-work'
 import type { ResolvedConnection } from '../types'
 import { jiraBusinessDispatchSchema } from '../../../../shared/jira-business-hooks'
 import { teamTaskRefSchema } from '../../../../shared/team-task-execution'
@@ -72,6 +72,11 @@ export interface JiraCallbackPort {
 }
 export class JiraWorkspaceError extends Error {
   constructor(readonly code: 'E_INVALID_ARG' | 'E_CONFLICT' | 'E_DENIED' | 'E_UNAVAILABLE' | 'E_IO' | 'E_UNKNOWN' | 'E_BUSY' | 'E_UPSTREAM', message: string) { super(message) }
+}
+export function jiraJobSource(job: IntegrationJob): IntegrationSource {
+  const source = integrationSourceSchema.safeParse(job.source)
+  if (!source.success || source.data.providerId !== 'jira') throw new JiraWorkspaceError('E_DENIED', 'The retained job has no installed Jira source.')
+  return source.data
 }
 export function sameGrant(a: WorkspaceGrant, b: WorkspaceGrant): boolean { return a.workspaceId === b.workspaceId && a.root === b.root && a.grantId === b.grantId && a.revision === b.revision }
 export function sameRoot(a: string, b: string): boolean { const key = (root: string): string => process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root); return key(a) === key(b) }

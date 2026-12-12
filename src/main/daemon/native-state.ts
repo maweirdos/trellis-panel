@@ -1,4 +1,5 @@
-import { protectedStorage as safeStorage } from './protected-storage'
+import { protectedStorage as safeStorage } from '../platform/protected-storage'
+import { dingtalkWorkspaceFile } from '../services/integrations/workspace-state'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -161,7 +162,7 @@ export class DaemonNativeState {
     try { await this.preparing } finally { this.preparing = undefined }
   }
   private async prepareDingTalk(): Promise<void> {
-    const file = join(this.context.directory, 'dingtalk-workspace-v1.protected.json')
+    const file = dingtalkWorkspaceFile(this.context.directory)
     if (!existsSync(file)) return
     const original = readBounded(file, 32 * 1024 * 1024)
     const stored = z.object({ version: z.literal(1), ciphertext: z.string().max(32 * 1024 * 1024) }).strict().parse(JSON.parse(original))

@@ -4,14 +4,13 @@ import { createDaemonContext, ensureDaemonCredential } from './context'
 import { acquireLease, assertLease, releaseLease } from './lease'
 import { DaemonRepository } from './repository'
 import { ProtectedSettingsOwner } from './settings-owner'
-import type { IntegrationRegistry } from '../services/integrations/registry'
 import { IntegrationScheduler } from './scheduler'
 import { DaemonLog } from './log'
 import { profileDirectory, profilePaths } from '../platform/storage-paths'
 import { DaemonDispatcher } from './dispatcher'
 import { startDaemonServer } from './server'
 import type { NativeServer } from './transport'
-import type { IntegrationAdmissionPort } from '../services/integrations/work-ports'
+import type { ResolveIntegrationWork } from '../services/integrations/work-ports'
 import { createDaemonApplication } from './application'
 import { captureDaemonBuild, publishDaemonBuild } from './build-identity'
 import { ensureNativeGuiGrant } from './native-gui-grant'
@@ -21,8 +20,7 @@ import { createDaemonResourceGovernor, type DaemonResourceController } from './r
 const loadedBuild = captureDaemonBuild()
 
 export interface DaemonHostPorts {
-  /** Trusted composition only; provider children reuse the existing registry and protected owner. */
-  integrations?: (settings: ProtectedSettingsOwner) => { registry: IntegrationRegistry; admission: IntegrationAdmissionPort }
+  integrations?: (settings: ProtectedSettingsOwner) => ResolveIntegrationWork
 }
 
 /** No GUI state, ACP, workflow composition, updater, tray, notification or renderer imports. */
@@ -47,7 +45,7 @@ export async function runDaemonHost(ports: DaemonHostPorts = {}): Promise<void> 
     onActivity: () => { resourceGovernor?.noteActivity() }
   })
   const integrations = ports.integrations?.(settings)
-  const scheduler = new IntegrationScheduler(repository, integrations?.registry ?? application.registry, integrations?.admission ?? application.admission)
+  const scheduler = new IntegrationScheduler(repository, integrations ?? application.resolveWork)
   const appStartPromise = application.start(scheduler)
   const paths = profilePaths(context.userData, context.identity.mode)
   const log = new DaemonLog(profileDirectory(paths.root, paths.logs), context.directory)

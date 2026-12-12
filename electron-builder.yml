@@ -5,14 +5,12 @@ compression: maximum
 directories:
   output: release
 files:
-  - out/**
-  - "!out/worker-only/**"
-  - "!out/pi-engine/**"
-  - "!out/speech/**"
-  - "!out/open-artifact/**"
-  - "!out/daemon-native/**"
-  - "!out/project-tools/**"
-  - "!out/team-trellis/**"
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out
+    to: out
+    filter:
+      - main/**
+      - preload/**
+      - renderer/**
   - "!node_modules/@open-artifact/cli/**"
   - "!node_modules/transcribe-cpp/**"
   - "!node_modules/@transcribe-cpp/**"
@@ -42,7 +40,7 @@ files:
 # ZCode ACP 桥接适配器（launchKind 'bundled'）：整目录复制进 resources/adapters，
 # 运行侧由 services/acp/setup.ts resolveAdapterEntry() 从 process.resourcesPath 解析。
 extraResources:
-  - from: out/project-tools
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/project-tools
     to: project-tools
     filter:
       - manifest.json
@@ -53,25 +51,25 @@ extraResources:
       - scripts/common/task_utils.py
       - scripts/common/task_authority.py
       - scripts/hooks/linear_sync.py
-  - from: out/pi-engine
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/pi-engine
     to: pi-engine
     filter:
       - engine.mjs
       - text-completion.mjs
       - sdk-manifest.json
-  - from: out/pi-engine/node_modules
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/pi-engine/node_modules
     to: pi-engine/node_modules
     filter:
       - "**/*"
-  - from: out/speech
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/speech
     to: speech
     filter:
       - worker.mjs
-  - from: out/speech/node_modules
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/speech/node_modules
     to: speech/node_modules
     filter:
       - "**/*"
-  - from: out/open-artifact
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/open-artifact
     to: open-artifact
     filter:
       - "**/*"
@@ -94,13 +92,13 @@ extraResources:
 # worker_threads 无法从 asar 内加载文件：邻位 worker 产物解包到 app.asar.unpacked
 # （加载侧由 services/worker-path.ts 重写路径）
 asarUnpack:
-  - "out/main/*-worker.js"
-  - "out/main/daemon-cli.js"
-  - "out/main/daemon-host.js"
-  - "out/main/daemon-cap-*.js"
-  - "out/main/daemon-shared-*.js"
-  - "out/main/daemon-codex-app-server.js"
-  - "out/main/daemon-acp-core.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/*-worker.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-cli.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-host.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-cap-*.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-shared-*.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-codex-app-server.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-acp-core.js"
   - "node_modules/@anthropic-ai/claude-agent-sdk-win32-*/claude.exe"
 win:
   icon: resources/brand/icon.ico

@@ -1,21 +1,16 @@
-import { protectedStorage as safeStorage } from './protected-storage'
+import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
+import type { ProcessOwner } from '../../shared/daemon/identity'
 import { readBounded, writeAtomic, writeExclusive } from '../platform/files'
 import { DaemonError } from '../platform/errors'
 import type { DaemonContext } from './context'
-import { processIdentity, sameOwner } from './native'
+import { processIdentity, sameOwner } from '../platform/windows-native'
 import { integrationStateSchema, integrationStateV1Schema } from '../services/integrations/stored-schema'
+import { readSettingsCheckpoint, settingsCheckpointPath, settingsCheckpointSchema } from '../services/storage/settings-checkpoint'
 
-const checkpointSchema = z.object({
-  version: z.literal(1), phase: z.enum(['prepared', 'daemon']), commandId: z.string().uuid(),
-  legacyOwner: processOwnerSchema, profileId: z.string().length(64),
-  sources: z.object({ settings: z.string().length(64).nullable(), integrations: z.string().length(64).nullable() }),
-  at: z.number().int().nonnegative()
-}).strict()
 const settingsCommandSchema = z.object({ id: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().positive().safe(), at: z.number().int().nonnegative().safe() }).strict()
 const protectedStateSchema = z.object({ version: z.literal(1), revision: z.number().int().positive().safe(), checkpointCommandId: z.string().uuid(), ciphertext: z.string().max(12 * 1024 * 1024), commands: z.array(settingsCommandSchema).max(500).default([]) }).strict().superRefine((value, context) => {
   if (new Set(value.commands.map((command) => command.id)).size !== value.commands.length || value.commands.some((command) => command.revision > value.revision)) context.addIssue({ code: 'custom', message: 'Protected settings command history is inconsistent' })
@@ -28,11 +23,9 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 const snapshotSchema = z.object({ settings: z.record(z.string(), z.unknown()).nullable(), integrations: z.record(z.string(), z.unknown()).nullable() }).strict()
 export type ProtectedSnapshot = z.infer<typeof snapshotSchema>
 
-function checkpointPath(userData: string): string { return join(userData, 'daemon-v1', 'settings-owner.json') }
-
 /** Read-only native projection for the authorized GUI host; never registered as a renderer RPC. */
 export function readProtectedSettingsProjection(context: DaemonContext): { revision: number; snapshot: ProtectedSnapshot } {
-  const checkpoint = checkpointSchema.parse(JSON.parse(readBounded(checkpointPath(context.userData), 8192)))
+  const checkpoint = readSettingsCheckpoint(context.userData)
   if (checkpoint.profileId !== context.identity.profileId) throw new DaemonError('E_DENIED', 'Settings belong to a different native profile.')
   if (checkpoint.phase !== 'daemon') throw new DaemonError('E_UNAVAILABLE', 'Settings ownership is still being prepared; reconcile the original migration.')
   const stored = protectedStateSchema.parse(JSON.parse(readBounded(join(context.directory, 'protected-settings.json'), 16 * 1024 * 1024)))
@@ -40,22 +33,14 @@ export function readProtectedSettingsProjection(context: DaemonContext): { revis
   try { return { revision: stored.revision, snapshot: snapshotSchema.parse(JSON.parse(safeStorage.decryptString(Buffer.from(stored.ciphertext, 'base64')))) } }
   catch { throw new DaemonError('E_DENIED', 'The native settings projection cannot be decrypted; preserve its checkpoint and original data.') }
 }
-/** Synchronous legacy fence. No daemon cache, network request or ownership claim. */
-export function assertLegacySettingsWriter(userData: string): void {
-  const path = checkpointPath(userData)
-  if (!existsSync(path)) return
-  try { checkpointSchema.parse(JSON.parse(readBounded(path, 8192))) }
-  catch { throw new DaemonError('E_UNAVAILABLE', 'The daemon settings migration checkpoint cannot be read. Preserve files and repair ownership before editing settings.') }
-  throw new DaemonError('E_UNAVAILABLE', 'These settings are fenced by a daemon migration. Use the daemon settings broker from a compatible application; legacy writes are disabled.')
-}
 
 /** Native-only repository. No decrypted snapshot or secret accessor is a protocol method. */
 export class ProtectedSettingsOwner {
   constructor(private readonly context: DaemonContext, private readonly assertOwner: () => void) {}
   authority(): 'legacy' | 'prepared' | 'daemon' {
-    const path = checkpointPath(this.context.userData)
+    const path = settingsCheckpointPath(this.context.userData)
     if (!existsSync(path)) return 'legacy'
-    const checkpoint = checkpointSchema.parse(JSON.parse(readBounded(path, 8192)))
+    const checkpoint = readSettingsCheckpoint(this.context.userData)
     if (checkpoint.profileId !== this.context.identity.profileId) throw new DaemonError('E_DENIED', 'The settings checkpoint belongs to a different profile.')
     return checkpoint.phase
   }
@@ -73,7 +58,7 @@ export class ProtectedSettingsOwner {
     const current = this.read()
     if (current.revision !== expectedRevision) throw new DaemonError('E_CONFLICT', 'Protected settings changed; reload the daemon-owned revision.')
     change(current.snapshot)
-    const checkpoint = checkpointSchema.parse(JSON.parse(readBounded(checkpointPath(this.context.userData), 8192)))
+    const checkpoint = readSettingsCheckpoint(this.context.userData)
     const stored = protectedStateSchema.parse(JSON.parse(readBounded(this.file(), 16 * 1024 * 1024)))
     if (stored.revision !== current.revision) throw new DaemonError('E_CONFLICT', 'Protected settings changed during the original native mutation.')
     const text = this.protect(current.snapshot, current.revision + 1, checkpoint.commandId, stored.commands)
@@ -93,7 +78,7 @@ export class ProtectedSettingsOwner {
     }
     if (stored.revision !== current.revision || current.revision !== expectedRevision) throw new DaemonError('E_CONFLICT', 'Reload the current protected settings revision before changing it.')
     change(current.snapshot)
-    const checkpoint = checkpointSchema.parse(JSON.parse(readBounded(checkpointPath(this.context.userData), 8192)))
+    const checkpoint = readSettingsCheckpoint(this.context.userData)
     const revision = current.revision + 1
     const commands = [...stored.commands.slice(-499), { id: commandId, digest, revision, at: Date.now() }]
     this.assertOwner()
@@ -126,12 +111,12 @@ export class ProtectedSettingsOwner {
       const value = snapshot.settings[key]
       if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new DaemonError('E_INVALID_ARG', 'Legacy settings contain an invalid runtime/integration section. Preserve and repair the original file.')
     }
-    const path = checkpointPath(this.context.userData)
-    const previous = existsSync(path) ? checkpointSchema.parse(JSON.parse(readBounded(path, 8192))) : null
+    const path = settingsCheckpointPath(this.context.userData)
+    const previous = existsSync(path) ? readSettingsCheckpoint(this.context.userData) : null
     if (previous && (previous.commandId !== input.commandId || previous.profileId !== this.context.identity.profileId || JSON.stringify(previous.sources) !== JSON.stringify(sources))) throw new DaemonError('E_CONFLICT', 'A different or changed settings migration is already checkpointed. Reconcile the original command.')
     if (previous?.phase === 'daemon') { this.read(); return }
     const protectedText = this.protect(snapshot, 1, input.commandId)
-    const checkpoint = checkpointSchema.parse({ version: 1, phase: 'prepared', ...input, profileId: this.context.identity.profileId, sources, at: previous?.at ?? Date.now() })
+    const checkpoint = settingsCheckpointSchema.parse({ version: 1, phase: 'prepared', ...input, profileId: this.context.identity.profileId, sources, at: previous?.at ?? Date.now() })
     if (previous) writeAtomic(path, JSON.stringify(checkpoint))
     else writeExclusive(path, JSON.stringify(checkpoint)) // One fence across modes sharing the actual same legacy userData.
     const originalFile = join(this.context.directory, 'migration-original.protected.json')

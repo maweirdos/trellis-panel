@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import type { DesignConversationSummary, DesignSummary, DesignThumbnailResult } from '@shared/design-workspace'
 import { conversationValue } from '../conversations/client'
-import { CreationCardShell, CreationStageSchematic } from '../creations/CreationCardShell'
+import { CreationCardShell, CreationStageSchematic } from '@workspace/creations/CreationCardShell'
 import { Button } from '../my/ui'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { designClient } from './client'

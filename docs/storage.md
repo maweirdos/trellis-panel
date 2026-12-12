@@ -23,9 +23,10 @@
 | --- | --- |
 | `settings.json`、`acp/`、`team-platform/`、`creations/` | 设置、会话历史、离线命令和本地作品。关闭相关进程后整体备份 |
 | `task-worktrees/`、`task-execution-sessions/` | 任务工作副本和执行记录。可能包含未提交修改，交给对应任务管理 |
+| `state/<环境>/desktop-startup.json` | 最近一次桌面启动结果、错误码和可用的启动耗时，最多 1 KiB。读取失败时保留原件 |
 | `daemon-v1/<环境>/` | 后台身份、租约、会话数据库、浏览器会话和恢复状态。禁止按目录年龄批量删除 |
 | `state/<环境>/projects/<摘要>/activity.jsonl` | 工程状态变更，按规范根和绑定身份分区，每个文件上限 2 MiB。旧根目录的 `activity.jsonl` 保留原样 |
-| `logs/<环境>/daemon.log.json` | 最近 500 条后台事件。新日志缺失时从原后台目录续读 |
+| `logs/<环境>/daemon.log.json` | 最近 500 条后台事件。缺失时从原后台目录续读。内容损坏时保留原件，改用同目录的 `daemon.log.recovery.json` |
 | `logs/<环境>/zcode/<摘要>/` | 适配器连接计时和最近一次故障快照，按会话与连接代次隔离 |
 | `cache/<环境>/zcode/` | 可重建的适配器启动缓存和准备结果 |
 | `cache/<环境>/v8/` | 可再生成的编译缓存。清理超过 14 天的文件，总量超过 64 MiB 时按修改时间从旧到新收缩至 48 MiB 以内 |
@@ -35,6 +36,12 @@
 
 环境名为 `development` 或 `production`。工程切换时重建活动基线。旧记录缺少可靠工程归属时不计入任何项目的报表。
 
+每个任务执行会话占用一个同名 JSON 文件，上限 64 MiB。恢复时核对文件名、文件身份和内容结构。遇到破损、未知字段、硬链接或未完成的写入时保留原件，发出 `CRUX_SESSION_PRESERVED`，本次启动跳过工作树回收。重启前仍在准备、运行或排队的有效会话会记录为已停止。更新和删除前再次核对文件版本，落盘成功后才更新内存并通知界面。
+
+已确认删除但暂时占用的工作树移动到 `task-worktrees/.trash/<编号>/tree`，同级 `owner.json` 记录原目录和文件系统身份。移动失败时保留原路径，不安排对原路径的延迟删除。没有归属标记的旧目录需要人工核对。
+
+恢复日志也无法读取、目标被重定向或写入时发现其他进程改动了日志，后台会发出 `CRUX_DAEMON_LOG_UNAVAILABLE` 警告。此时本次运行的新事件只保留在内存中。排查时先导出当前诊断事件，停止后台，备份原日志与恢复日志，再检查目录权限和文件归属。
+
 ## 团队数据库
 
 服务启动和备份共用 [data-directory.mts](../packages/team-service/src/data-directory.mts)。`TEAM_DATA_DIR` 必须是 Git 工作区外的绝对路径。内网部署需显式配置。默认位置和平台差异见[团队协作](team-collaboration.md#persistent-data)。
@@ -43,16 +50,26 @@
 
 ## 清理工作副本
 
-`out/daemon-native/<摘要>/` 保存同一版本的 Windows 监护程序和通信程序。构建校验两个文件后更新 `manifest.json`，已运行的进程继续使用原目录。不要手动改名或删除旧版本，退出全部相关进程后可用 `clean:all` 统一清理。
+| 目录 | 写入方和保留规则 |
+| --- | --- |
+| `out/` | 开发命令和开发资源准备脚本。`daemon-native/<摘要>/` 保存一对 Windows 原生程序，两个文件校验完成后才更新 `manifest.json` |
+| `dist/desktop/<编号>/out/` | 单次生产构建或打包独占。`owner.json` 核验目录归属，`manifest.json` 保存文件数量和内容摘要。上一级的 `current.json` 仅在成功后原子更新 |
+| `release/<编号>/` | 该次打包生成的目录版和安装包。清理命令不删除交付物 |
+| `node_modules/.cache/` | 构建工具链和依赖缓存。删除缓存可能触发重新下载或编译 |
+| `packages/team-service/dist/`、`packages/team-web/dist/` | 团队服务和 Web 的独立构建输出 |
 
 ```sh
 npm run clean:local -- --dry-run
 npm run clean:local
+npm run clean:builds -- --dry-run
+npm run clean:builds
 npm run clean:all -- --dry-run
 ```
 
 `clean:local` 只回收已退出进程创建、归属可验证且至少保留 24 小时的指令目录。`--temp-all` 仅跳过时间限制。陌生文件、链接、标记不符或进程状态不明时保留。
 
-`clean:all` 还会清理当前副本的 `out/`、`packages/team-service/dist/`、`packages/team-web/dist/`。先退出开发窗口、后台、团队服务和构建任务。占用保护依赖同一系统临时目录中的进程标记，无法覆盖旧版程序和自行启动的外部进程。命令不清理 `release/`、依赖缓存、业务数据或工程工作树。
+`clean:builds` 只回收创建满 24 小时、创建进程已退出且归属可核实的非当前生产构建，以及满 24 小时且内容摘要匹配的非当前开发原生版本。已发布构建须通过文件摘要校验。身份未知或存在额外文件的原生目录保留。
+
+`clean:all` 还会移除当前副本的 `out/`、两个团队包的 `dist/` 和可核实归属的生产构建，包含当前构建。执行任一构建清理前先退出开发窗口、后台、团队服务和构建任务。占用保护依赖同一系统临时目录中的进程标记，无法覆盖使用不同临时目录的进程或自行启动的外部程序。命令不清理 `release/`、依赖缓存、业务数据或工程工作树。
 
 界面启动器、控制和维护进程在退出时尝试回收自己的临时会话目录。异常中断后，后台或界面启动时仅补清创建超过 10 分钟、身份标记与目录匹配且所属进程已退出的目录。旧版无标记目录需人工核实。

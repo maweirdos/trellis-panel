@@ -5,7 +5,7 @@ import { confirmDialog } from '../../components/Dialogs'
 import { Button, Checkbox } from '../../my/ui'
 import { ConversationArchiveManager } from '../../conversation-workbench/ConversationArchiveManager'
 import { useInteractionSignal } from '../../utils/interaction-scope'
-import { PreferenceRow, PreferenceSection } from './PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import type { StorageCacheId, StorageCleanItem, StorageScanResult } from '../../../../shared/storage'
 
 const CACHE_CONTENT: Record<StorageCacheId, { label: string; hint: string }> = {

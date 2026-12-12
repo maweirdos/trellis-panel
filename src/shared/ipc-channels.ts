@@ -21,15 +21,11 @@ import { codeTaskActionChannel } from './conversation/code-task-action'
 import { GITLAB_IPC } from './gitlab-integration'
 import { DINGTALK_IPC } from './dingtalk-integration'
 import { FEISHU_IPC } from './feishu-integration'
+import { ipcEvent as windowEvents, ipcInvoke as windowInvocations } from './contracts/window-channels'
 
 /** 主进程提供的 invoke 通道（渲染层请求 → 响应） */
 export const ipcInvoke = {
-  tray: {
-    ready: 'tray:ready',
-    painted: 'tray:painted',
-    act: 'tray:act',
-    publish: 'tray:publish'
-  },
+  ...windowInvocations,
   speech: {
     status: 'speech:status',
     models: 'speech:models',
@@ -50,7 +46,6 @@ export const ipcInvoke = {
     save: 'designWorkspace:save', send: 'designWorkspace:send', status: 'designWorkspace:status', respond: 'designWorkspace:respond',
     adopt: 'designWorkspace:adopt', discard: 'designWorkspace:discard', export: 'designWorkspace:export'
   },
-  docxPreviewResult: 'docxPreview:result',
   privateConversations: {
     taskSuggestion: { start: 'privateConversations:taskSuggestion:start', check: 'privateConversations:taskSuggestion:check', adopt: 'privateConversations:taskSuggestion:adopt', close: 'privateConversations:taskSuggestion:close' },
     list: 'privateConversations:list', createDraft: 'privateConversations:createDraft', updateDraft: 'privateConversations:updateDraft',
@@ -96,8 +91,6 @@ export const ipcInvoke = {
     discardPreflight: 'bot:discardPreflight',
     cancelPreflight: 'bot:cancelPreflight',
   },
-  daemonQuit: { state: 'daemonQuit:state', decide: 'daemonQuit:decide' },
-  daemonLifecycleDialog: { state: 'daemonLifecycleDialog:state', decide: 'daemonLifecycleDialog:decide' },
   daemon: {
     inspectRecovery: 'daemon:inspectRecovery',
     health: 'daemon:health',
@@ -642,18 +635,15 @@ export const ipcInvoke = {
 
 /** 主进程 → 渲染层的事件通道（广播/推送） */
 export const ipcEvent = {
+  ...windowEvents,
   trayRequest: 'tray:request',
   trayWorkspaceAction: 'tray:workspace-action',
-  trayMenuState: 'tray:menu-state',
-  docxPreviewInput: 'docxPreview:input',
   speechDownloadProgress: 'speech:downloadProgress',
   speechSettingsChanged: 'speech:settingsChanged',
   bootstrapChanged: 'bootstrap:changed',
   appRuntimeChanged: 'appRuntime:changed',
   appRuntimeOutput: 'appRuntime:output',
   appRuntimeDone: 'appRuntime:done',
-  /** Appearance only; never broadcast settings containing credentials. */
-  themeChanged: 'settings:themeChanged',
   conversationDefaultsChanged: 'settings:conversationDefaultsChanged',
   integrationsChanged: 'integration:changed',
   /** 项目快照刷新（全量推送） */

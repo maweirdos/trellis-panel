@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ProcessOwner, WorkspaceGrant } from '../../../shared/daemon/identity'
 import { desktopOutboxStateSchema, type DesktopTeamConnection, type DesktopTeamOutbox } from '../../../shared/team-desktop'
 import { desktopTeamAccountIdSchema, desktopTeamAccountSchema, desktopTeamCreateInvitationSchema, type DesktopTeamAccount } from '../../../shared/team-desktop-account'
 import { teamInvitationSchema, teamInvitationTokenSchema } from '../../../shared/team-invitations'
@@ -8,6 +9,12 @@ import { teamTransportFailureSchema } from '../../../shared/native-task-failure'
 export { teamTransportFailureSchema } from '../../../shared/native-task-failure'
 export type TeamTransportFailure = z.infer<typeof teamTransportFailureSchema>
 export type NativePreparationPhase = 'authorization' | 'fixed-input' | 'project' | 'workflow-installation' | 'binding-publication'
+export interface NativeTaskPreparationAuthority {
+  actor: ProcessOwner
+  grant: WorkspaceGrant
+  assertProduct(): void
+  assertOperation?(): void
+}
 export class DesktopTeamError extends Error {
   transport?: TeamTransportFailure
   preparationPhase?: NativePreparationPhase

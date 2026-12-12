@@ -6,7 +6,7 @@ import { processOwnerSchema } from '../../../shared/daemon/identity'
 import { teamTaskRulesContextSchema } from '../../../shared/agent-rules'
 import { cruxProgressSessionSchema, type CruxProgressSession } from '../../../shared/crux-task-progress'
 import { DaemonError } from '../../platform/errors'
-import { processIdentity } from '../../daemon/native'
+import { processIdentity } from '../../platform/windows-native'
 import { readBounded, writeAtomic } from '../../platform/files'
 import { resolveWorkcopy } from './identity'
 

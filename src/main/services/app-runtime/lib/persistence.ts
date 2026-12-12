@@ -1,6 +1,6 @@
 import { profileRoot } from '../../../platform/storage-paths'
 import { app } from 'electron'
-import { protectedStorage as safeStorage } from '../../../daemon/protected-storage'
+import { protectedStorage as safeStorage } from '../../../platform/protected-storage'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'

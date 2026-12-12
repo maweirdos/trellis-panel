@@ -1,3 +1,4 @@
+import { developmentPrdKind, projectFileSourceKind } from '../../../shared/contracts/document-material'
 import { extname } from 'node:path'
 import { TEXT_EXTS } from '../scan'
 import { workflowContextBytes, type WorkflowPacketEntry } from '../workflow-runtime/context'
@@ -27,19 +28,19 @@ export async function preflightRequirementHandoff(input: RequirementHandoffPrefl
   if (!Array.isArray(manifest.references) || manifest.references.length !== input.references.length) throw new Error('预算预检的固定文件清单不一致')
   const entries: WorkflowPacketEntry[] = []
   const add = (path: string, text: string, kind: WorkflowPacketEntry['material']['kind'], reason: string, purpose = 'baseline', version = DUMMY): void => {
-    entries.push({ ref: `wm-${DUMMY}`, material: { materialId: `material-${'f'.repeat(40)}`, version, kind, source: { kind: 'trellis-file', relativePath: path }, sourceDigest: DUMMY }, purpose, reason, inclusion: 'full', text })
+    entries.push({ ref: `wm-${DUMMY}`, material: { materialId: `material-${'f'.repeat(40)}`, version, kind, source: { kind: projectFileSourceKind, relativePath: path }, sourceDigest: DUMMY }, purpose, reason, inclusion: 'full', text })
   }
   // Task identity resolution refuses task.json above 256 KiB. JSON-string framing
   // can at most double its valid UTF-8 bytes, so this reserves that worst case.
   add(prefix + 'task.json', '\\'.repeat(256 * 1024), 'other', FIXED + 'task.json')
   add(prefix + 'references/conversation-requirement.json', input.manifest, 'other', FIXED + 'references/conversation-requirement.json')
-  add(prefix + 'references/requirement.md', input.requirement, 'trellis-prd', FIXED + 'references/requirement.md')
+  add(prefix + 'references/requirement.md', input.requirement, developmentPrdKind, FIXED + 'references/requirement.md')
   add(prefix + 'references/plan.md', input.plan.body, 'other', FIXED + 'references/plan.md')
   const confirmation = readRegular(input.conversationRoot, input.confirmed.relativePath, 2 * 1024 * 1024).bytes
   if (hash(confirmation) !== input.confirmed.snapshotRevision) throw new Error('预算预检的确认快照已变化')
   add(prefix + 'references/requirement-confirmation.json', utf8(confirmation), 'other', FIXED + 'references/requirement-confirmation.json')
   add(prefix + 'plan.md', input.plan.body, 'other', FIXED + 'plan.md')
-  add(prefix + 'prd.md', input.requirement, 'trellis-prd', FIXED + 'prd.md')
+  add(prefix + 'prd.md', input.requirement, developmentPrdKind, FIXED + 'prd.md')
   const workflow = readRegular(input.targetRoot, '.trellis/workflow.md', 1024 * 1024).bytes
   add('.trellis/workflow.md', utf8(workflow), 'spec', 'Task-selected engineering guideline', 'spec')
   const agents = readOptional(input.targetRoot, 'AGENTS.md', 1024 * 1024)?.bytes
@@ -80,7 +81,7 @@ export async function preflightRequirementHandoff(input: RequirementHandoffPrefl
   if (entries.length + 2 > 64) throw new Error('完整上下文材料数量超过上限')
   // The next stage consumes the actual implementation report. Its runtime
   // validator enforces this JSON-encoded bound before admitting that stage.
-  const output: WorkflowPacketEntry = { ref: `wm-${DUMMY}`, material: { materialId: `material-${'f'.repeat(40)}`, version: DUMMY, kind: 'other', source: { kind: 'trellis-file', relativePath: prefix + requirementStageFile('implement') }, sourceDigest: DUMMY }, purpose: 'baseline', reason: 'Actual checked output from the preceding preset stage', inclusion: 'full', text: '\\'.repeat((REQUIREMENT_REPORT_JSON_BYTES - 2) / 2) }
+  const output: WorkflowPacketEntry = { ref: `wm-${DUMMY}`, material: { materialId: `material-${'f'.repeat(40)}`, version: DUMMY, kind: 'other', source: { kind: projectFileSourceKind, relativePath: prefix + requirementStageFile('implement') }, sourceDigest: DUMMY }, purpose: 'baseline', reason: 'Actual checked output from the preceding preset stage', inclusion: 'full', text: '\\'.repeat((REQUIREMENT_REPORT_JSON_BYTES - 2) / 2) }
   const implement = requirementContextInstruction(input.taskDir, 'implement'), check = requirementContextInstruction(input.taskDir, 'check')
   const promptBytes = Math.max(workflowContextBytes(implement, entries, entries.length), workflowContextBytes(check, [...entries, output], entries.length + 1))
   const workflowRevision = hash(JSON.stringify([hash(workflow), agents ? hash(agents) : null, implement, check, REQUIREMENT_REPORT_JSON_BYTES]))

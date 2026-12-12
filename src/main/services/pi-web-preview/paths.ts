@@ -51,12 +51,12 @@ async function checkWindowsMetadata(items: Array<{ path: string; stat: Stats }>)
   if (process.platform !== 'win32') return
   const pending = items.filter(item => windowsMetadata.get(item.path) !== fingerprint(item.stat))
   if (!pending.length) return
-  const source = "$ErrorActionPreference='Stop'; foreach($p in (ConvertFrom-Json -InputObject $env:TRELLIS_PREVIEW_METADATA_PATHS)) { $i=Get-Item -Force -LiteralPath $p; if (($i.Attributes -band [IO.FileAttributes]::Hidden) -or ($i.Attributes -band [IO.FileAttributes]::System) -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $i.PSDrive.DisplayRoot) { exit 3 } }; exit 0"
+  const source = "$ErrorActionPreference='Stop'; foreach($p in (ConvertFrom-Json -InputObject $env:CRUX_PREVIEW_METADATA_PATHS)) { $i=Get-Item -Force -LiteralPath $p; if (($i.Attributes -band [IO.FileAttributes]::Hidden) -or ($i.Attributes -band [IO.FileAttributes]::System) -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $i.PSDrive.DisplayRoot) { exit 3 } }; exit 0"
   await new Promise<void>((done, reject) => {
     const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
     execFile(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(source, 'utf16le').toString('base64')],
-      { windowsHide: true, timeout: 5000, maxBuffer: 4096, env: { ...process.env, TRELLIS_PREVIEW_METADATA_PATHS: JSON.stringify(pending.map(item => item.path)) } },
+      { windowsHide: true, timeout: 5000, maxBuffer: 4096, env: { ...process.env, CRUX_PREVIEW_METADATA_PATHS: JSON.stringify(pending.map(item => item.path)) } },
       error => error ? reject(new PreviewError(IpcErrorCode.Denied, '不能预览隐藏、系统、重定向或网络共享文件。')) : done())
   })
   for (const item of pending) {

@@ -5,7 +5,7 @@ import { api } from '../../api'
 import { confirmDialog } from '../../components/Dialogs'
 import { Button, Dropdown, DropdownItem, EmptyState, Modal, Switch, Tooltip } from '../../my/ui'
 import { AUTOMATION_PRESETS, type AutomationPreset } from '../collaboration-platform-store'
-import { FlowIcon } from '../icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import { availableExecutionTargets, statusDisplayName, useCrux } from '../store'
 import { Field, formatCollaborationTime, inputClass, PageHeader, Select, textareaClass } from '../ui'
 

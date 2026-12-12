@@ -4,7 +4,9 @@ import { designPagesSchema, designSummarySchema, type DesignPage } from './desig
 import { DESIGN_PREVIEW_CSP } from './design-preview-csp'
 import { CREATION_MAX_BODY_BYTES } from './creations'
 
-export const DESIGN_PREVIEW_CHANNEL = 'trellis-design/v1'
+export const DESIGN_PREVIEW_CHANNEL = 'crux-design/v1'
+const bundleId = 'crux-design-bundle'
+const readableBundleIds = new Set([bundleId, 'trellis-design-bundle'])
 export { DESIGN_PREVIEW_CSP }
 
 export interface DesignPreviewIdentity { documentId: string; pageId: string; revision: string; nonce: string; frameId?: string }
@@ -26,7 +28,7 @@ export function parseDesignPrototype(body: string): DesignPrototypeBundle | null
     while (pending.length) {
       const node = pending.pop()
       if (!node) continue
-      if ('attrs' in node && node.attrs.some(attribute => attribute.name === 'id' && attribute.value === 'trellis-design-bundle')) matches.push(node)
+      if ('attrs' in node && node.attrs.some(attribute => attribute.name === 'id' && readableBundleIds.has(attribute.value))) matches.push(node)
       if ('childNodes' in node) for (const child of node.childNodes) pending.push(child)
       if ('content' in node) pending.push(node.content)
     }
@@ -59,7 +61,7 @@ export function resolveDesignPage(target: string, pages: readonly DesignPageRout
 // Deliberately plain JavaScript: the exact runtime is embedded in both canvas
 // frames and exported prototypes. It has no preload, network or filesystem port.
 const previewRuntime = String.raw`function designRuntime(identity, pages, resolvePage) {
-  const channel = 'trellis-design/v1';
+  const channel = '${DESIGN_PREVIEW_CHANNEL}';
   let mode = 'interact', picked = null, pickedHTML = '', initialized = false, anchored = false, anchorRequestId = null, canvasWheel = false, pendingWheel = null, wheelFrame = 0;
   const send = (type, values = {}) => parent.postMessage({ channel, ...identity, type, ...values }, '*');
   const allowed = element => element instanceof Element && element !== document.documentElement && !element.closest('script,style,link,meta,head,iframe,object,embed,input,textarea,select,[contenteditable="true"],[data-design-overlay]');
@@ -180,7 +182,7 @@ export function buildDesignPrototype(input: { id: string; title: string; revisio
   const bundle = designPrototypeSchema.parse({ version: 1, id: input.id, title: input.title, revision: input.revision, pages: input.pages })
   const title = input.title.replace(/[&<>"']/g, value => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[value] ?? value)
   const player = String.raw`function prototypeRuntime(bundle,runtime,router,policy){
-    const pages=bundle.pages,routes=pages.map(page=>({id:page.id,title:page.title})),channel='trellis-design/v1';
+    const pages=bundle.pages,routes=pages.map(page=>({id:page.id,title:page.title})),channel='${DESIGN_PREVIEW_CHANNEL}';
     const frame=document.querySelector('iframe'),select=document.querySelector('select'),back=document.querySelector('button'),status=document.querySelector('#status');
     let active=null,identity=null,history=[],loads=0,ready=false;
     const js=value=>JSON.stringify(value).replace(/</g,'\\u003c');
@@ -201,5 +203,5 @@ export function buildDesignPrototype(input: { id: string; title: string; revisio
       else if(m.type==='back')back.click();else if(m.type==='notice'&&typeof m.text==='string')status.textContent=m.text.slice(0,200)
     });if(pages[0])open(pages[0].id,false);
   }`
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; frame-src about:; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{height:100%;margin:0;font:14px system-ui}body{display:flex;flex-direction:column}nav{display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid;flex-wrap:wrap}iframe{flex:1;width:100%;border:0;min-height:0}button,select{font:inherit;padding:6px}span{margin-left:auto}</style></head><body><nav><button id="back" disabled>返回</button><select id="pages" aria-label="页面"></select><span id="status" role="status"></span></nav><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${title}" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe><script type="application/json" id="trellis-design-bundle">${scriptJSON(bundle)}<\/script><script>(${player})(JSON.parse(document.getElementById('trellis-design-bundle').textContent),${scriptJSON(previewRuntime)},${resolveDesignPage.toString()},${scriptJSON(DESIGN_PREVIEW_CSP)});<\/script></body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; frame-src about:; connect-src 'none'; form-action 'none'; base-uri 'none'"><style>html,body{height:100%;margin:0;font:14px system-ui}body{display:flex;flex-direction:column}nav{display:flex;gap:8px;align-items:center;padding:8px;border-bottom:1px solid;flex-wrap:wrap}iframe{flex:1;width:100%;border:0;min-height:0}button,select{font:inherit;padding:6px}span{margin-left:auto}</style></head><body><nav><button id="back" disabled>返回</button><select id="pages" aria-label="页面"></select><span id="status" role="status"></span></nav><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" title="${title}" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"></iframe><script type="application/json" id="${bundleId}">${scriptJSON(bundle)}<\/script><script>(${player})(JSON.parse(document.getElementById('${bundleId}').textContent),${scriptJSON(previewRuntime)},${resolveDesignPage.toString()},${scriptJSON(DESIGN_PREVIEW_CSP)});<\/script></body></html>`
 }

@@ -1,5 +1,7 @@
 /** Desktop composition only; durable decisions and execution belong to the application. */
+import { documentMaterialKinds, developmentPrdKind } from '../../shared/contracts/document-material'
 import { projectRuntimePath } from '../platform/storage-paths'
+import { MANAGED_PROJECT_FLOW, stageArtifactId } from './workflow-application/manifest-keys'
 import { createHash } from 'node:crypto'
 import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
 import { realpath, lstat } from 'node:fs/promises'
@@ -34,10 +36,10 @@ const asset = (assetId: string, value: unknown): VersionedAssetRef => {
 }
 import { isWorkflowAdmissionClosed, setWorkflowAdmissionClosed } from './workflow-admission-flag'
 const services = new Map<string, Promise<WorkflowApplicationService>>()
-export const MANAGED_PROJECT_FLOW = 'trellis-managed-v1'
+export { MANAGED_PROJECT_FLOW }
 
 const stages = [
-  { id: 'prd', label: '需求梳理', phase: 'plan', file: 'prd.md', kind: 'trellis-prd', instruction: '依据已确认的产品需求和当前任务材料，使用项目规范审查并完善本任务 prd.md。区分已确认要求与待澄清问题；不得编造产品确认。' },
+  { id: 'prd', label: '需求梳理', phase: 'plan', file: 'prd.md', kind: developmentPrdKind, instruction: '依据已确认的产品需求和当前任务材料，使用项目规范审查并完善本任务 prd.md。区分已确认要求与待澄清问题；不得编造产品确认。' },
   { id: 'design', label: '技术设计', phase: 'plan', file: 'design.md', kind: 'design', instruction: '依据当前已固定的 PRD 和工程规范，编写本任务 design.md，明确接口、数据流、兼容与验证策略。保留真正未决事项及其影响，不得视超时为同意。' },
   { id: 'implement', label: '开发实现', phase: 'implement', file: 'implementation.md', kind: 'other', instruction: '仅在本任务已按项目规则获准实施时，依据 PRD、design 和适用规范进行实际代码开发，并写 implementation.md 记录实际修改路径、行为及未完成事项。若没有实施授权，停止开发并明确记录待确认原因；不得用实施报告代替代码。' },
   { id: 'check', label: '开发自检', phase: 'check', file: 'test-report.md', kind: 'other', instruction: '对本任务实际变更执行适用的检查，修复发现的问题，写 test-report.md 记录实际命令、结果与未运行项。不要伪造测试、产品确认或 QA 通过，不要自动归档或更改 Jira 状态。' }
@@ -89,12 +91,12 @@ function builtIn(rootTask: string, executor: VerifiedApplicationExecutor, review
   const nodes: Record<string, ApplicationNodePolicy> = {}
   for (const stage of selectedStages) {
     const file = { relativePath: `.trellis/tasks/${rootTask}/${stage.file}`, kind: stage.kind, required: true }
-    nodes[stage.id] = { agentId: executor.agentId, profileId: executor.profileId, output: { contract: asset(`trellis-artifact:${stage.id}`, { files: [file], verification: reviewedRequirement && stage.id === 'implement' ? 'nonempty-and-bounded-report' : 'nonempty-artifact-only' }), files: [file], maxRepairTurns: 1, validateMaterial: (material) => ({ ok: material.text.trim().length > 0 && (!reviewedRequirement || stage.id !== 'implement' || Buffer.byteLength(JSON.stringify(material.text), 'utf8') <= REQUIREMENT_REPORT_JSON_BYTES), reason: '阶段产物为空或实施报告超过上下文预算' }) }, ...(['codex', 'claude'].includes(executor.agentId) ? { nativeTask: { platform: executor.agentId as 'codex' | 'claude', allowBinding: true } } : {}) }
+    nodes[stage.id] = { agentId: executor.agentId, profileId: executor.profileId, output: { contract: asset(stageArtifactId(stage.id), { files: [file], verification: reviewedRequirement && stage.id === 'implement' ? 'nonempty-and-bounded-report' : 'nonempty-artifact-only' }), files: [file], maxRepairTurns: 1, validateMaterial: (material) => ({ ok: material.text.trim().length > 0 && (!reviewedRequirement || stage.id !== 'implement' || Buffer.byteLength(JSON.stringify(material.text), 'utf8') <= REQUIREMENT_REPORT_JSON_BYTES), reason: '阶段产物为空或实施报告超过上下文预算' }) }, ...(['codex', 'claude'].includes(executor.agentId) ? { nativeTask: { platform: executor.agentId as 'codex' | 'claude', allowBinding: true } } : {}) }
   }
   return { definition: workflowDefinitionSchema.parse({ contractVersion: 1, ref: { definitionId: `${MANAGED_PROJECT_FLOW}:${hash(flow)}`, revision: 1 }, flow, defaultExecutor: executor.binding, nodeBindings: [], trellisPhases: Object.fromEntries(selectedStages.map((stage) => [stage.id, stage.phase])) }), nodes }
 }
 
-const localOutputSchema = z.object({ files: z.array(z.object({ path: z.string().min(1).max(2048), kind: z.enum(['product-requirement', 'trellis-prd', 'design', 'spec', 'code', 'feedback', 'other']), required: z.boolean().default(true) }).strict()).min(1).max(16), maxRepairTurns: z.number().int().min(0).max(3).default(1) }).strict()
+const localOutputSchema = z.object({ files: z.array(z.object({ path: z.string().min(1).max(2048), kind: z.enum(documentMaterialKinds), required: z.boolean().default(true) }).strict()).min(1).max(16), maxRepairTurns: z.number().int().min(0).max(3).default(1) }).strict()
 
 export function workflowDesktopTemplates(root: string): Array<{ id: string; name: string; description: string }> {
   return [{ id: MANAGED_PROJECT_FLOW, name: '项目任务开发', description: 'PRD → 设计 → 开发 → 自检（产物核验）' }, ...listFlows(root).filter((item) => item.id !== MANAGED_PROJECT_FLOW).map(({ id, name, description }) => ({ id, name, description }))]

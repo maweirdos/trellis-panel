@@ -1,5 +1,5 @@
 import { ArrowRight, LogIn } from 'lucide-react'
-import { useCrux } from '../../workspace-ui/src/state'
+import { useCrux } from '@/hosts/web/state'
 import { api } from './crux-browser-api'
 
 export function SpaceOnboarding({ projectId, accountId }: { projectId: string; accountId: string }) {

@@ -13,6 +13,8 @@
    + `runId` 关联推送（参照 cli 域实现），禁止用单次巨型 invoke 响应承载流式数据。
    广播事件统一走 `broadcastToWindows(channel, payload)`，channel 取 `ipcEvent`。
 
+托盘、生命周期确认、退出确认和文档预览的通道定义在 `src/shared/contracts/window-channels.ts`，由 `ipc-channels.ts` 汇总。四个辅助窗口各有独立脚本，只导入所需的轻量通道和类型。新增入口同步登记 `src/main/platform/preload-entries.mts`，通过 `windowPreferences` 装配，禁止关闭沙箱或暴露通用发送接口。
+
 The Electron preload must initialize Zod with `jitless: true` before importing IPC
 schemas. Zod's generated object parser can fail when a `contextBridge` call runs
 under the document's Content Security Policy. Exercise schema-backed methods in

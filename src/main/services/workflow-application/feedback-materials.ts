@@ -5,7 +5,6 @@ import { materialVersionSchema, workflowDigestSchema, workflowIdSchema, type Wor
 import type { WorkflowMaterialStore, PreparedWorkflowContext } from '../workflow-runtime'
 import { WorkflowApplicationError } from './types'
 
-export const WORKFLOW_FEEDBACK_META = '__trellisWorkflowFeedback'
 export const applicationFeedbackBatchSchema = z.object({
   instanceId: workflowIdSchema, batchId: workflowIdSchema,
   revision: z.number().int().positive().safe(), manifestDigest: workflowDigestSchema,

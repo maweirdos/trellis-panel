@@ -10,8 +10,8 @@ old hook slots and throw `Should have a queue`, despite a clean cold mount and
 unconditional source hooks. Do not label this a React/preload defect from the
 stack alone, disable error handling, or assume a passing production build covers it.
 
-`scripts/vite-hook-refresh.ts` is a serve-only pre-plugin scoped to renderer
-source. It instruments hook-bearing `.ts` modules with Oxc and binds generated
+`scripts/vite-hook-refresh.ts` is a desktop serve-only pre-plugin scoped to
+`src/renderer/src` and `packages/workspace-ui/src`. It instruments hook-bearing `.ts` modules with Oxc and binds generated
 signatures to the real `/@react-refresh` runtime, allowing ordinary importer
 invalidation. The global preamble signature function is a no-op in hook-only
 modules; signature text alone is insufficient evidence. Preserve source maps and

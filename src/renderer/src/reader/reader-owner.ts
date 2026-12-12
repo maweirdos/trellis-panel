@@ -1,4 +1,4 @@
-import { readingSessionKey } from './reading-session'
+import { readingSessionKey } from '@workspace/reader/reading-session'
 
 /** A mounted reader owns its snapshots; another host may read the same file independently. */
 export function readingOwnerKey(scope: { workspaceId: string; taskRef?: string }, path: string, ownerId: string): string {

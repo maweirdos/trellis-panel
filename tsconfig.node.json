@@ -12,5 +12,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "adapters/zcode-acp/src/**/*.ts"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "adapters/zcode-acp/src/**/*.ts", "electron.vite.config.ts", "scripts/*.mts"]
 }

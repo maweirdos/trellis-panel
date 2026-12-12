@@ -9,7 +9,7 @@ import { MarkdownView } from '../../../components/MarkdownView'
 import { Button, Modal, ModalPresence } from '../../../my/ui'
 import { useInteractionGuard } from '../../../utils/interaction-scope'
 import { useCrux } from '../../store'
-import { readTaskHandoffSource } from './task-handoff-source'
+import { readTaskHandoffSource } from '@workspace/collaboration/task-detail/task-handoff-source'
 import { canReadTaskSpace, taskActorId } from './use-task-source'
 import { resolvePostDocuments, taskDraftReferences, type PostDocument } from './task-post-documents'
 

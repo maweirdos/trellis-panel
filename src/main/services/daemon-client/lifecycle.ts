@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { processOwnerSchema } from '../../../shared/daemon/identity'
 import type { DaemonStatus } from '../../../shared/daemon'
-import { daemonLeaseSchema, readLease, reconcileStaleLease, type DaemonLease } from '../../daemon/lease'
+import { readLease, reconcileStaleLease, type DaemonLease } from '../../daemon/lease'
+import { lifecycleAttemptSchema, type LifecycleAttempt } from '../../daemon/lifecycle-record.mts'
 import { type DaemonContext } from '../../daemon/context'
 import { readBounded, writeAtomic, writeExclusive } from '../../platform/files'
-import { processIdentity, sameOwner } from '../../daemon/native'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { prepareDaemonTermination, type DaemonTermination } from '../../daemon/lifecycle-native'
 import { DaemonError } from '../../platform/errors'
 import { DaemonClient } from './client'
@@ -16,18 +17,7 @@ export type LifecycleReason = 'development' | 'build-change' | 'upgrade' | 'rest
 export interface LifecycleConfirmation {
   attemptId: string; reason: LifecycleReason; sessions: Array<{ title: string }>; uncertain: boolean
 }
-export const lifecycleAttemptSchema = z.object({
-  version: z.literal(1), attemptId: z.string().uuid(), commandId: z.string().uuid(),
-  admissionId: z.string().uuid(), reason: z.enum(['development', 'build-change', 'upgrade', 'restart']),
-  lease: daemonLeaseSchema.nullable(), controller: processOwnerSchema,
-  targetBuild: z.string().regex(/^[a-f0-9]{64}$/), installationId: z.string().length(64), profileId: z.string().length(64),
-  launch: z.object({ id: z.string().uuid(), owner: processOwnerSchema }).strict().optional(),
-  phase: z.enum(['inspecting', 'awaiting-confirmation', 'cancelled', 'stopping', 'terminating', 'verifying', 'released', 'failed']),
-  confirmed: z.boolean(), submitted: z.boolean(), admitted: z.boolean(), admissionRequested: z.boolean().optional(), admissionRetired: z.boolean().optional(),
-  startedAt: z.number().optional(), releasedAt: z.number().optional(), failure: z.string().max(400).optional(),
-  legacyGuiRecovery: z.object({ owner: processOwnerSchema, unmanagedDescendants: z.literal('unknown'), managedCleanup: z.enum(['pending', 'verified']) }).strict().optional()
-}).strict()
-export type LifecycleAttempt = z.infer<typeof lifecycleAttemptSchema>
+export type { LifecycleAttempt }
 export interface LifecycleOptions {
   reason: LifecycleReason
   targetBuild: string

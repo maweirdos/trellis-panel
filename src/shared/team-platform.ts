@@ -1,4 +1,5 @@
 /** Transport-neutral team contracts. Server identities and ACLs are never client grants. */
+import { documentMaterialKinds } from './contracts/document-material'
 import { z } from 'zod'
 
 export const TEAM_CONTRACT_VERSION = 1 as const
@@ -11,7 +12,7 @@ export const teamOpaqueIdSchema = z.string().min(1).max(512).refine((value) => v
 export const teamCommandIdSchema = z.string().uuid()
 export const teamRoleSchema = z.enum(['product', 'pm', 'developer', 'tester', 'admin'])
 export const teamMembershipRoleSchema = z.enum(['owner', 'admin', 'member'])
-export const teamMaterialKindSchema = z.enum(['product-requirement', 'trellis-prd', 'design', 'spec', 'code', 'feedback', 'other'])
+export const teamMaterialKindSchema = z.enum(documentMaterialKinds)
 export const teamVisibilitySchema = z.enum(['personal', 'project', 'team'])
 export const teamDigestSchema = z.string().regex(/^[0-9a-f]{64}$/)
 export const teamCapabilityNameSchema = z.string().min(1).max(200).regex(/^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/).refine((value) => !/^[A-Za-z]:[\\/]/.test(value), 'Capability names cannot be local paths')

@@ -1,9 +1,11 @@
 import { DINGTALK_DAEMON, dingtalkRequests, dingtalkResults } from '../../shared/dingtalk-integration'
 import { createDingTalkComposition, type DingTalkCompositionInput } from './dingtalk'
-import type { ProviderDomain } from './provider-domain'
+import type { ProviderRegistration } from './provider-domain'
+import type { ExtensionScope } from '../platform/extension-host'
 
-export function installDingTalkDomain(input: DingTalkCompositionInput & { domain: ProviderDomain }) {
+export function installDingTalkDomain(input: DingTalkCompositionInput & { domain: ProviderRegistration; lifetime: ExtensionScope }) {
   const dingtalk = createDingTalkComposition(input)
+  input.lifetime.defer(() => dingtalk.shutdown())
   input.domain.add(DINGTALK_DAEMON.snapshot, dingtalkRequests.snapshot, dingtalkResults.snapshot, (i, signal) => dingtalk.actions.snapshot(i, signal ?? AbortSignal.timeout(5 * 60_000)))
   input.domain.add(DINGTALK_DAEMON.saveApp, dingtalkRequests.saveApp, dingtalkResults.saveApp, (i, signal) => dingtalk.actions.saveApp(i, signal ?? AbortSignal.timeout(5 * 60_000)))
   input.domain.add(DINGTALK_DAEMON.verifyApp, dingtalkRequests.verifyApp, dingtalkResults.verifyApp, (i, signal) => dingtalk.actions.verifyApp(i, signal ?? AbortSignal.timeout(5 * 60_000)))

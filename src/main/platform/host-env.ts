@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fastOpenExternalUrl } from './win32-fast'
-import { profilePaths, resolveProfileRoot } from './storage-paths'
+import { appDataDirectory, profilePaths, resolveProfileRoot } from './storage-paths'
 
 export interface HostEnvProvider {
   readonly runAsNode: boolean
@@ -147,16 +146,6 @@ function readFallbackPackageMeta(): PackageMeta {
   return state.fallbackMeta
 }
 
-function resolveFallbackAppDataPath(): string {
-  if (process.platform === 'win32') {
-    return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
-  }
-  if (process.platform === 'darwin') {
-    return join(homedir(), 'Library', 'Application Support')
-  }
-  return process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-}
-
 function resolveFallbackIsPackaged(): boolean {
   const root = dirname(dirname(__dirname))
   const rootName = basename(root).toLowerCase()
@@ -204,7 +193,7 @@ export function getAppVersion(): string {
 export function getAppDataPath(): string {
   const provider = sharedHostState().provider
   if (provider) return provider.getAppDataPath()
-  return resolveFallbackAppDataPath()
+  return appDataDirectory()
 }
 
 export function getUserDataPath(): string {
@@ -212,7 +201,7 @@ export function getUserDataPath(): string {
   if (provider) return provider.getUserDataPath()
   const override = parseUserDataArg()
   if (override) return override
-  return resolveProfileRoot(join(resolveFallbackAppDataPath(), getAppName()), isPackagedApp() ? 'production' : 'development', getAppPath(), process.argv.includes('--trellis-role=gui-launcher'))
+  return resolveProfileRoot(join(appDataDirectory(), getAppName()), isPackagedApp() ? 'production' : 'development', getAppPath(), process.argv.includes('--trellis-role=gui-launcher'))
 }
 
 export function hostPaths() {

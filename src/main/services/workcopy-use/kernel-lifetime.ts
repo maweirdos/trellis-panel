@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { z } from 'zod'
-import { powershellPath } from '../../daemon/native'
+import { powershellPath } from '../../platform/windows-native'
 import { DaemonError } from '../../platform/errors'
 
 export const kernelLifetimeSchema = z.object({

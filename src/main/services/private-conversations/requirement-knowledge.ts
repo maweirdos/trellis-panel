@@ -8,9 +8,8 @@ import {
   type RequirementKnowledgeSearchInput, type RequirementKnowledgeSearchResult, type RequirementKnowledgeSelection,
   type RequirementKnowledgeSourceRef, type RequirementKnowledgeSourceSnapshot
 } from '../../../shared/conversation-requirement-knowledge'
-import { resolveConnection } from '../integrations/service'
+import { knowledgePort, resolveConnection } from '../integrations/service'
 import { readIntegrationState } from '../integrations/repository'
-import { integrationRegistry } from '../integrations/providers'
 import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '../integrations/types'
 import { withKnowledgeOwner } from '../knowledge-access/workspace-host'
 import type { KnowledgeOwner } from '../knowledge-access/types'
@@ -42,19 +41,18 @@ const defaultPorts: RequirementKnowledgePorts = {
   connections: () => readIntegrationState().connections.filter(value => value.providerId === 'weknora' && value.enabled && !value.deleted)
     .map(value => ({ connectionId: value.id, connectionRevision: value.revision, name: value.name })),
   resolve: resolveConnection,
-  collections: (_owner, input, signal) => {
-    const connection = resolveConnection(input), port = integrationRegistry.get('weknora').knowledge
-    if (!port) throw new IntegrationError('知识连接读取能力尚未安装', 'denied')
+  collections: async (_owner, input, signal) => {
+    const connection = resolveConnection(input)
+    const port = await knowledgePort(connection)
     return port.collections(connection, signal, { limit: 1000 })
   },
-  search: (connection, ids, query, limit, signal) => {
-    const port = integrationRegistry.get('weknora').knowledge
-    if (!port) throw new IntegrationError('知识连接读取能力尚未安装', 'denied')
+  search: async (connection, ids, query, limit, signal) => {
+    const port = await knowledgePort(connection)
     return port.search(connection, ids, query, limit, signal)
   },
-  authorizeDocument: (connection, documentId, collectionId, signal) => {
-    const port = integrationRegistry.get('weknora').knowledge
-    if (!port?.authorizeDocument) throw new IntegrationError('知识文档权限核验能力不可用', 'denied')
+  authorizeDocument: async (connection, documentId, collectionId, signal) => {
+    const port = await knowledgePort(connection)
+    if (!port.authorizeDocument) throw new IntegrationError('知识文档权限核验能力不可用', 'denied')
     return port.authorizeDocument(connection, documentId, collectionId, signal)
   }
 }

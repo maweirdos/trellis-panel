@@ -11,13 +11,15 @@ import { feishuRuntimes } from '../services/integrations/feishu-assistant/runtim
 import { installFeishu } from './feishu'
 import type { ChannelGatewayPort } from './bot-domain/channel-gateway'
 import type { DaemonContext } from './context'
-import type { ProviderDomain } from './provider-domain'
+import type { ProviderRegistration } from './provider-domain'
+import type { ExtensionScope } from '../platform/extension-host'
 import type { DaemonWorkspaceScope } from './workspace-scope'
 
 export function installFeishuDomain(input: {
   context: DaemonContext
   scope: DaemonWorkspaceScope
-  domain: ProviderDomain
+  domain: ProviderRegistration
+  lifetime: ExtensionScope
   botGateway?: ChannelGatewayPort
   assertOwner(): void
   assertWorkspaceAdmission(grant: WorkspaceGrant): void
@@ -43,6 +45,7 @@ export function installFeishuDomain(input: {
       : assistant.run(request, signal),
     botGateway: input.botGateway,
   })
+  input.lifetime.defer(() => service.shutdown())
   const requests: ProviderSchemaParsers<typeof feishuRequests> = feishuRequests
   const responses: ProviderSchemaParsers<typeof feishuResults> = feishuResults
   function bind<M extends FeishuMethod>(method: M): void {

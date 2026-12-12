@@ -1,27 +1,75 @@
-import { existsSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readBounded, writeAtomic } from '../platform/files'
+import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '../platform/files'
+
+const maxEntries = 500
+const maxBytes = 128 * 1024
+const eventCode = z.enum(['DAEMON_STARTED', 'DAEMON_STOPPING', 'TRANSPORT_FAILED', 'REQUEST_REJECTED', 'SCHEDULER_FAILED', 'PROVIDER_POLL_FAILED'])
+const logSchema = z.array(z.object({
+  sequence: z.number().int().positive().safe(),
+  at: z.number().int().nonnegative().safe(),
+  code: eventCode
+}).strict()).max(maxEntries).refine(entries =>
+  entries.every((entry, index) => index === 0 || entry.sequence === entries[index - 1].sequence + 1))
+
+function load(file: string, version: string): z.infer<typeof logSchema> {
+  const entries = logSchema.parse(JSON.parse(readBounded(file, maxBytes)))
+  if (fileVersion(file) !== version) throw new Error('读取期间日志文件已变化')
+  return entries
+}
 
 /** Codes only. Never accepts arbitrary error text, URLs, message bodies or credentials. */
 export class DaemonLog {
-  private sequence = 0
-  private entries: { sequence: number; at: number; code: string }[] = []
-  constructor(private readonly directory: string, legacyDirectory = directory) {
-    const target = join(directory, 'daemon.log.json')
-    const file = existsSync(target) ? target : join(legacyDirectory, 'daemon.log.json')
-    if (existsSync(file)) {
-      this.entries = z.array(z.object({ sequence: z.number().int().positive().safe(), at: z.number().int().nonnegative().safe(), code: z.string().regex(/^[A-Z_]{1,80}$/) }).strict()).max(500).parse(JSON.parse(readBounded(file, 128 * 1024)))
-      this.sequence = this.entries.at(-1)?.sequence ?? 0
+  private entries: z.infer<typeof logSchema> = []
+  private target?: { file: string; version?: string }
+
+  constructor(directory: string, legacyDirectory = directory) {
+    const file = join(directory, 'daemon.log.json')
+    try {
+      const version = fileVersion(file)
+      if (version) {
+        try {
+          this.entries = load(file, version)
+          this.target = { file, version }
+        } catch {
+          const recovery = join(directory, 'daemon.log.recovery.json')
+          const saved = fileVersion(recovery)
+          if (saved) this.entries = load(recovery, saved)
+          this.target = { file: recovery, version: saved }
+          process.emitWarning('原诊断日志无法读取，已保留原文件并启用恢复日志。', { code: 'CRUX_DAEMON_LOG_RECOVERY' })
+        }
+      } else {
+        this.target = { file }
+        if (legacyDirectory !== directory) {
+          const legacy = join(legacyDirectory, 'daemon.log.json')
+          const saved = fileVersion(legacy)
+          if (saved) this.entries = load(legacy, saved)
+        }
+      }
+    } catch {
+      process.emitWarning('诊断日志无法载入，已有文件保持不变。', { code: 'CRUX_DAEMON_LOG_UNAVAILABLE' })
     }
   }
-  append(code: 'DAEMON_STARTED' | 'DAEMON_STOPPING' | 'TRANSPORT_FAILED' | 'REQUEST_REJECTED' | 'SCHEDULER_FAILED' | 'PROVIDER_POLL_FAILED'): void {
-    this.entries.push({ sequence: ++this.sequence, at: Date.now(), code })
-    this.entries = this.entries.slice(-500)
-    const file = join(this.directory, 'daemon.log.json')
-    const text = JSON.stringify(this.entries)
-    if (existsSync(file) && Buffer.byteLength(readBounded(file, 128 * 1024)) + Buffer.byteLength(text) > 128 * 1024) renameSync(file, join(this.directory, 'daemon.log.previous.json'))
-    writeAtomic(file, text)
+
+  private get sequence(): number { return this.entries.at(-1)?.sequence ?? 0 }
+
+  append(code: z.infer<typeof eventCode>): void {
+    if (this.sequence === Number.MAX_SAFE_INTEGER) this.entries = []
+    this.entries.push({ sequence: this.sequence + 1, at: Date.now(), code: eventCode.parse(code) })
+    if (this.entries.length > maxEntries) this.entries.shift()
+    if (!this.target) return
+    const { file, version } = this.target
+    try {
+      if (fileVersion(file) !== version) throw new Error('日志目标已变化')
+      const text = JSON.stringify(this.entries)
+      if (version) writeAtomic(file, text)
+      else writeExclusiveAtomic(file, text)
+      this.target.version = fileVersion(file)
+      if (!this.target.version) throw new Error('日志写入后文件不可用')
+    } catch {
+      this.target = undefined
+      process.emitWarning('诊断日志保存失败，本次运行仅保留内存记录。', { code: 'CRUX_DAEMON_LOG_UNAVAILABLE' })
+    }
   }
   page(after: number, limit: number): { entries: DaemonLog['entries']; next: number; resetRequired: boolean } {
     const oldest = this.entries[0]?.sequence ?? 1

@@ -4,9 +4,9 @@ import { useApp } from '../store'
 import { registerDocumentSession } from './document-session-hub'
 import { readingOwnerKey, ReaderRequestOwner } from './reader-owner'
 import { projectRootKey } from '../my/navigation'
-import { relativePathUnderRoot } from './reader-paths'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
 import { applyScrollPlan, captureScrollPosition, resolveScrollRestore } from './scroll-restore'
-import type { ReadingSessionState } from './reading-session'
+import type { ReadingSessionState } from '@workspace/reader/reading-session'
 import type {
   DocumentDiagnostic,
   DocumentDiffOutcome,

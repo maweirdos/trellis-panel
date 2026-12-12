@@ -2,6 +2,7 @@
 import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
 import { ipcInvoke } from '../../shared/ipc-channels'
+import { projectFileSourceKind } from '../../shared/contracts/document-material'
 import { desktopWorkflowPublicationSchema, type TeamDesktopReply } from '../../shared/team-desktop-bridge'
 import type { DesktopTeamApi } from '../../shared/team-desktop'
 import { getProjectRoot, getProjectGeneration } from '../state'
@@ -102,12 +103,13 @@ export function registerTeamDesktopIpc(getMain: () => BrowserWindow | null): voi
     const same = process.platform === 'win32' ? canonical.toLowerCase() === expected.toLowerCase() : canonical === expected
     if (!same || getProjectRoot() !== root || getProjectGeneration() !== generation) throw changed('来源项目已改变，请重新选择固定版本')
     const stored = await resolveTeamPublicationSource(canonical, input.source)
-    if (stored.material.source.kind !== 'trellis-file') throw Object.assign(new Error('此固定来源尚未连接团队发布适配器'), { code: 'SOURCE_UNSUPPORTED' })
+    const source = stored.material.source
+    if (source.kind !== projectFileSourceKind) throw Object.assign(new Error('此固定来源尚未连接团队发布适配器'), { code: 'SOURCE_UNSUPPORTED' })
     if (getProjectRoot() !== root || getProjectGeneration() !== generation) throw Object.assign(new Error('来源项目在读取期间已改变，未接纳发布'), { code: 'SCOPE_CHANGED' })
     const { source: _source, ...publication } = input
     const result = await withDesktopTeamService((service) => service.queueMaterialPublication(publication, {
       repositoryId: stored.owner.repositoryId, workspaceId: stored.owner.workspaceId, taskRef: stored.owner.taskRef,
-      relativePath: stored.material.source.kind === 'trellis-file' ? stored.material.source.relativePath : '', version: stored.material.version,
+      relativePath: source.relativePath, version: stored.material.version,
       kind: stored.material.kind, text: stored.text, bodyDigest: stored.bodyDigest
     }))
     notifyDesktopTeamChanged(input.connectionId)

@@ -6,7 +6,7 @@ Read before retaining a source page behind Settings, task expansion or another s
 
 ## 2. Signatures
 
-- `InteractionScope({active:boolean,children:ReactNode})` in `utils/interaction-scope.tsx`; nested activity is parent-active AND local-active. Outside a provider, activity defaults to true.
+- `InteractionScope({active:boolean,children:ReactNode})` in `@workspace/controls/interaction-scope` combines parent and local activity. Outside a provider, activity defaults to true. The desktop `utils/interaction-scope.tsx` entry must reuse this context.
 - `useInteractionActive():boolean` gates rendering/registration.
 - `useInteractionSignal():AbortSignal|undefined` scopes an owned transient request.
 - `useInteractionGuard():()=>boolean` reads current interaction activity/liveness for delayed UI work. It does not replace project/session/request authorization.

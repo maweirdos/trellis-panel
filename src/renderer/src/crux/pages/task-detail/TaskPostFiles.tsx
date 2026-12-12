@@ -5,7 +5,7 @@ import type { CruxMaterialScope } from '@shared/crux-task-materials'
 import { api } from '../../../api'
 import { Button, Checkbox, DisclosureGrid } from '../../../my/ui'
 import { conversationClient, conversationValue } from '../../../conversations/client'
-import type { TaskHandoffSource } from './task-handoff-source'
+import type { TaskHandoffSource } from '@workspace/collaboration/task-detail/task-handoff-source'
 
 type Captured = { file: TaskSourceFile; bytes: Uint8Array<ArrayBuffer> }
 const sha = async (bytes: Uint8Array<ArrayBuffer>) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), n => n.toString(16).padStart(2, '0')).join('')

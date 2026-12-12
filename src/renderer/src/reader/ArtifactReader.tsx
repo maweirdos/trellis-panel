@@ -13,7 +13,7 @@ import { CodeView } from '../components/CodeView'
 import { JsonTree } from '../components/JsonTree'
 import { ContextManifestView } from './ContextManifestView'
 import { headingAnchorsByLine } from './heading-anchors'
-import { DEFAULT_READER_WIDTH_PREF } from './reader-prefs'
+import { DEFAULT_READER_WIDTH_PREF } from '@workspace/reader/reader-prefs'
 
 /**
  * ArtifactReader（S0 G2 基础组件，design §6.1）：三入口共享的文档阅读基础件。

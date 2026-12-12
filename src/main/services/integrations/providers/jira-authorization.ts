@@ -11,6 +11,7 @@ import { legacyConnections } from '../legacy'
 import { readIntegrationState, updateIntegrationState, type StoredConnection } from '../repository'
 import { integrationFetch, readRemoteJson } from '../transport'
 import { IntegrationError, type AuthorizationPort, type ResolvedConnection } from '../types'
+import { jiraOAuthMetadata } from './jira-config'
 
 const tokensSchema = z.object({
   baseUrl: z.string(), clientId: z.string(), redirectUri: z.string(),
@@ -42,19 +43,6 @@ export function assertJiraCurrent(c: ResolvedConnection): StoredConnection | und
   const stored = readIntegrationState().connections.find(item => item.id === c.public.id && !item.deleted)
   if (!stored?.enabled || stored.revision !== c.public.revision) throw new IntegrationError('Jira 连接已变更，请刷新', 'conflict')
   return stored
-}
-export function jiraOAuthMetadata(c: ResolvedConnection): { baseUrl: string; clientId: string; redirectUri: string; clientSecret: string } {
-  const { baseUrl, clientId, redirectUri } = c.public.config
-  if (c.public.legacy || c.public.config.authMethod !== 'oauth2' || !clientId?.trim() || !c.secrets.clientSecret) throw new IntegrationError('请先保存完整的 Jira OAuth 客户端配置', 'denied')
-  let base: URL
-  try { base = new URL(baseUrl) } catch { throw new IntegrationError('请配置有效的 Jira HTTP(S) 实例地址') }
-  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash
-    || /[\s\\?#\u0000-\u001f\u007f]/.test(baseUrl) || /^https?:\/\/[^/]*@/i.test(baseUrl)) throw new IntegrationError('Jira 实例地址只能包含 HTTP(S) 协议、主机和路径')
-  if (!classifyJiraOAuthRedirectUri(redirectUri ?? '')) throw new IntegrationError('Jira 回调必须使用固定本机地址或团队服务的 /auth/jira/callback HTTPS 地址')
-  return { baseUrl: base.href.replace(/\/+$/, ''), clientId, redirectUri, clientSecret: c.secrets.clientSecret }
-}
-export function validateJiraConnection(c: ResolvedConnection): void {
-  if (c.public.config.authMethod === 'oauth2') jiraOAuthMetadata(c)
 }
 
 /** Pin the authenticated actor independently from the immutable source namespace. */
@@ -311,4 +299,4 @@ export async function inspectJiraConnection(c: ResolvedConnection): Promise<stri
   if (!c.public.legacy) pinAccount(c, account)
   return 'Jira 认证成功 · ' + account.displayName
 }
-export const jiraAuthorization: AuthorizationPort = { authorize: (c, signal) => authorizeJira(c, signal) }
+export const jiraAuthorization: AuthorizationPort = { authorize: authorizeJira }

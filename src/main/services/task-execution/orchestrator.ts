@@ -1,14 +1,7 @@
-import { profileData, profileRoot } from '../../platform/storage-paths'
+import { profileRoot } from '../../platform/storage-paths'
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
+import { TaskSessionStore } from './session-store'
 import { basename, join } from 'node:path'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type {
@@ -55,7 +48,6 @@ import {
   type TaskExecutionWorkspace,
   formatUserFacingExecutionError,
   isActiveTaskExecutionStatus,
-  taskExecutionSessionSchema,
 } from '../../../shared/task-execution-session'
 import { broadcastToWindows } from '../bridge'
 import {
@@ -116,7 +108,6 @@ const FALLBACK_WORKSPACES_DIRNAME = 'task-execution-workspaces'
 const EVENT_FALLBACK_POLL_MS = 2_500
 const MAX_DELTA_PAGES_PER_TICK = 5
 const MAX_CONSECUTIVE_POLL_FAILURES = 4
-const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]+$/
 
 const FATAL_POLL_CODES = new Set(['E_NOT_FOUND', 'E_DENIED', 'E_VERSION'])
 
@@ -191,7 +182,7 @@ interface CachedRuntimeRequestMeta {
 }
 
 export class TaskExecutionOrchestrator {
-  private readonly sessions = new Map<string, TaskExecutionSession>()
+  private sessions!: TaskSessionStore
   private readonly pollers = new Map<string, SessionPoller>()
   private readonly requestMetaCache = new Map<string, Map<string, CachedRuntimeRequestMeta>>()
   private readonly runFailureCache = new Map<string, Map<string, string>>()
@@ -247,94 +238,22 @@ export class TaskExecutionOrchestrator {
     return this.trustedRoots.get(targetKey) ?? null
   }
 
-  private getSessionsDir(): string {
-    const dir = profileData(profileRoot(app)).sessions
-    mkdirSync(dir, { recursive: true })
-    return dir
-  }
-
-  private getSessionFilePath(sessionId: string): string {
-    if (!SAFE_ID_PATTERN.test(sessionId)) {
-      throw new Error(`非法会话 ID: ${sessionId}`)
-    }
-    return join(this.getSessionsDir(), `${sessionId}.json`)
-  }
-
   private ensureInitialized(): void {
     if (this.initialized) return
+    const store = new TaskSessionStore(profileRoot(app))
+    const { skipped } = store.restore()
+    this.sessions = store
     this.initialized = true
-
-    const dir = this.getSessionsDir()
-    const files = readdirSync(dir).filter((name) => name.endsWith('.json'))
-    const now = new Date().toISOString()
-
-    for (const fileName of files) {
-      const fullPath = join(dir, fileName)
-      try {
-        const raw = readFileSync(fullPath, 'utf8')
-        const parsed = taskExecutionSessionSchema.safeParse(JSON.parse(raw))
-        if (!parsed.success) {
-          try {
-            unlinkSync(fullPath)
-          } catch {
-            // 忽略损坏或废弃格式脏文件清理异常
-          }
-          continue
-        }
-        let session = parsed.data
-        this.registerTrustedRoot(session.workspace.repoRoot)
-        this.registerTrustedRoot(session.workspace.worktreePath)
-        if (
-          session.status === 'running' ||
-          session.status === 'preparing' ||
-          session.status === 'queued'
-        ) {
-          session = {
-            ...session,
-            status: 'stopped',
-            activeRunId: undefined,
-            queueReason: undefined,
-            updatedAt: now,
-            finishedAt: session.finishedAt ?? now,
-            steps: session.steps.map((step) =>
-              step.status === 'running'
-                ? { ...step, status: 'error', finishedAt: now }
-                : step,
-            ),
-            error: session.error ?? '应用重启前任务仍在执行或排队，已安全收敛为已停止。',
-          }
-          this.writeSessionAtomic(session)
-        }
-        this.sessions.set(session.id, session)
-      } catch {
-        // 忽略损坏或临时未完成文件
-      }
-    }
-
-    // 启动后台静默回收历史 `.trash` 及空工作树外壳目录（同时保留旧版 sessionId 目录名与新版 8 位短目录名）
-    const activeDirNames = new Set<string>(this.sessions.keys())
+    const activeDirNames = new Set<string>()
     for (const session of this.sessions.values()) {
+      this.registerTrustedRoot(session.workspace.repoRoot)
+      this.registerTrustedRoot(session.workspace.worktreePath)
+      activeDirNames.add(session.id)
       if (session.workspace.worktreePath) {
         activeDirNames.add(basename(session.workspace.worktreePath))
       }
     }
-    void pruneOrphanWorktreeDirs(activeDirNames).catch(() => undefined)
-  }
-
-  private writeSessionAtomic(session: TaskExecutionSession): void {
-    const dest = this.getSessionFilePath(session.id)
-    const tmp = `${dest}.tmp.${randomUUID().slice(0, 8)}`
-    try {
-      writeFileSync(tmp, JSON.stringify(session, null, 2), 'utf8')
-      renameSync(tmp, dest)
-    } catch (error) {
-      try {
-        if (existsSync(tmp)) unlinkSync(tmp)
-      } catch {
-        // 忽略临时文件清理失败
-      }
-      throw error
-    }
+    if (!skipped) void pruneOrphanWorktreeDirs(activeDirNames).catch(() => undefined)
   }
 
   private emitEvent(event: TaskExecutionEvent): void {
@@ -346,8 +265,7 @@ export class TaskExecutionOrchestrator {
   }
 
   private saveAndEmit(session: TaskExecutionSession): TaskExecutionSession {
-    this.sessions.set(session.id, session)
-    this.writeSessionAtomic(session)
+    this.sessions.save(session)
     this.emitEvent({ type: 'session_updated', session })
     return session
   }
@@ -1473,7 +1391,7 @@ export class TaskExecutionOrchestrator {
           ...session,
           botDelegation: { ...session.botDelegation, state: 'released' },
         }
-        this.sessions.set(sessionId, releasedSession)
+        this.sessions.save(releasedSession)
         await this.finalizeRunSettlement(sessionId, lastRunStatus)
         this.stopPoller(sessionId)
         return
@@ -1642,8 +1560,8 @@ export class TaskExecutionOrchestrator {
         createdAt,
         updatedAt: createdAt,
       }
-      this.pendingQueuedRequests.set(sessionId, { req, parentSessionId })
       this.saveAndEmit(queuedSession)
+      this.pendingQueuedRequests.set(sessionId, { req, parentSessionId })
       return succeed(queuedSession)
     }
 
@@ -3257,6 +3175,7 @@ export class TaskExecutionOrchestrator {
           return succeed({ sessionId })
         }
 
+        this.sessions.assertCurrent(sessionId)
         const hasWorktree =
           session.workspace.isolation === 'worktree' && Boolean(session.workspace.worktreePath)
         const adopted = Boolean(session.delivery?.adoptedAt)
@@ -3349,18 +3268,13 @@ export class TaskExecutionOrchestrator {
           }
         }
 
+        this.sessions.remove(sessionId)
         this.pendingQueuedRequests.delete(sessionId)
         this.deletedDuringPreparation.add(sessionId)
         this.stopRequestedDuringPreparation.delete(sessionId)
         this.stopPoller(sessionId)
-        this.sessions.delete(sessionId)
         this.requestMetaCache.delete(sessionId)
         this.runFailureCache.delete(sessionId)
-
-        const filePath = this.getSessionFilePath(sessionId)
-        if (existsSync(filePath)) {
-          unlinkSync(filePath)
-        }
 
         this.emitEvent({ type: 'session_removed', sessionId })
         void this.drainQueuedSessions()

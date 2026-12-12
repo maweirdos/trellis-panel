@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { gitlabWorkspaceFile } from '../workspace-state'
 import { readBounded, writeAtomic } from '../../../platform/files'
 import { IntegrationError } from '../types'
 import { gitlabStateSchema, type GitlabState } from './types'
@@ -11,7 +11,7 @@ const EMPTY_GITLAB_STATE: GitlabState = { version: 1, bindings: [], accounts: []
 export class GitlabWorkspaceRepository {
   private readonly path: string
   private cached: { stamp: string; state: GitlabState } | undefined
-  constructor(daemonDirectory: string, private readonly assertOwner: () => void) { this.path = join(daemonDirectory, 'gitlab-workspace-v1.json') }
+  constructor(daemonDirectory: string, private readonly assertOwner: () => void) { this.path = gitlabWorkspaceFile(daemonDirectory) }
   /** 只读高速读取：基于文件元数据指纹复用已校验状态，避免每秒轮询重复读盘、JSON.parse 与 Zod 校验。 */
   peek(): Readonly<GitlabState> {
     this.assertOwner()

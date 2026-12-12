@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '../store'
 import type { ToastItem } from '../store/types'
-import { NotificationCard } from '../my/NotificationCard'
+import { NotificationCard } from '@workspace/controls/NotificationCard'
 import { projectRootKey } from '../my/navigation'
 import { MOTION_TOAST_EXIT_MS, prefersReducedMotion } from '../my/motion'
 

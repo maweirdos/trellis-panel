@@ -1,5 +1,7 @@
 // 外壳领域类型。
 import type { ResolvedThemeMode } from '@shared/theme'
+import type { Label, Member } from '@workspace/controls/types'
+export type { Label, Member } from '@workspace/controls/types'
 
 export type ThemeMode = ResolvedThemeMode
 
@@ -12,25 +14,12 @@ export type WorkItemLayout = 'list' | 'board' | 'spreadsheet' | 'gantt' | 'calen
 export type GroupBy = 'state' | 'priority' | 'assignee' | 'labels' | 'package' | 'cycle' | 'none'
 export type OrderBy = 'priority' | 'due_date' | 'created_at' | 'manual'
 
-export interface Member {
-  id: string
-  name: string
-  avatarColor: string
-  role: 'Admin' | 'Member' | 'Guest'
-}
-
 export interface WorkItemState {
   id: string
   name: string
   color: string
   group: StateGroup
   sequence: number
-}
-
-export interface Label {
-  id: string
-  name: string
-  color: string // label 色系: indigo|emerald|grey|crimson|yellow|orange|pink|purple
 }
 
 export type CycleStatus = 'draft' | 'upcoming' | 'active' | 'completed'

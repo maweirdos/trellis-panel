@@ -1,1 +1,1 @@
-export { TeamContentSettings } from '../../../src/renderer/src/components/team/TeamContentSettings'
+export { TeamContentSettings, type TeamContentSettingsProps } from './team/TeamContentSettings'

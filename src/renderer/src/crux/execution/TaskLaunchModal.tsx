@@ -46,10 +46,10 @@ import {
 } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
 import { useCollaborationPlatform } from '../collaboration-platform-store'
-import type { CompanionHostBridge } from '../companion/types'
+import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { useLocalExecutionSlot } from '../local-execution-slot'
 import { useCrux } from '../store'
-import { projectRepoMemoryKey, resolveAgentBoundRepo, resolveAgentRuntimeMode } from './agent-config'
+import { projectRepoMemoryKey, resolveAgentBoundRepo, resolveAgentRuntimeMode } from '@workspace/collaboration/execution/agent-config'
 import {
   INTENT_OPTIONS,
   buildExecutorPayload,
@@ -67,7 +67,7 @@ import {
   resolveReasoningOptionForModel,
   type ExecutorChoice,
 } from './launch-helpers'
-import type { TaskLaunchSubject } from './subjects'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 

@@ -10,7 +10,7 @@ import { PrototypePreview } from '../../creations/PrototypePreview'
 import { MarkdownView } from '../../components/MarkdownView'
 import { Button } from '../../my/ui'
 import { useCrux } from '../store'
-import type { CompanionArtifact } from './types'
+import type { CompanionArtifact } from '@workspace/collaboration/companion/types'
 
 interface CompanionArtifactStageProps {
   artifact: CompanionArtifact

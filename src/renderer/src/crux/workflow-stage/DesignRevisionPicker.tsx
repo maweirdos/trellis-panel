@@ -9,7 +9,7 @@ import { useCrux } from '../store'
 import { useInteractionActive } from '../../utils/interaction-scope'
 import { useTaskSource } from '../pages/task-detail/use-task-source'
 import { Field, inputClass, Select } from '../ui'
-import { matchesDesignReference, type DesignReference } from './design-reference'
+import { matchesDesignReference, type DesignReference } from '@workspace/collaboration/workflow-stage/design-reference'
 
 export function DesignRevisionPicker({ task, purpose, value, onChange, disabled = false }: {
   task: CruxTask

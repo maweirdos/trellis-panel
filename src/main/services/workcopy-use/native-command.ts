@@ -10,7 +10,7 @@ import {
 } from '../../../shared/workcopy-use'
 import { DaemonError } from '../../platform/errors'
 import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
-import { powershellPath, processIdentity, sameOwner } from '../../daemon/native'
+import { powershellPath, processIdentity, sameOwner } from '../../platform/windows-native'
 import { resolveWorkcopy } from './identity'
 import { workcopyJobLauncher } from './job-launcher'
 import type { WorkcopyUseRegistry } from './registry'

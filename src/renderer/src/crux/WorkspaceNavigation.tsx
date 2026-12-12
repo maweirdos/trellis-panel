@@ -26,19 +26,19 @@ import { useAssistantAttentionCount } from '../bot-assistant/usePersonalAssistan
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { CustomizeSidebarModal } from './CustomizeSidebarModal'
 import { GetStartedWidget } from './GetStartedWidget'
-import { FlowIcon } from './icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
-import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from './sidebar-preferences'
+import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from '@workspace/collaboration/sidebar-preferences'
 import { isTriagePending, useCrux, type CruxModule } from './store'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
 import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
 import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload, ElapsedClock } from '../applications/ActivityPrimitives'
-import type { SpaceInboxSummary } from './inbox-model'
+import type { SpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import { openFocusedConversationInHome } from './execution/navigation'
 import { taskExecutionApi } from './execution/api'
 import { useTaskExecutions } from './execution/useTaskExecutions'
 import { warmSpaceGitForSpace } from './git/space-git-repos'
-import { executorDisplayName, toAvatarId } from './execution/helpers'
+import { executorDisplayName, toAvatarId } from '@workspace/collaboration/execution/helpers'
 
 interface NavConversationEntry {
   readonly threadId: string

@@ -17,7 +17,7 @@ import { useTaskExecutions } from '../execution/useTaskExecutions'
 import { TaskLaunchAction } from '../execution/TaskLaunchAction'
 import { TaskExecutionStage } from '../execution/TaskExecutionStage'
 import { TaskExecutionStatusPill } from '../execution/TaskExecutionStatusPill'
-import { claimDevelopmentCommand, finishDevelopmentCommand, releaseDevelopmentCommand, rememberDevelopmentCommand, retainedDevelopmentCommand, type DevelopmentCommand } from './command-journal'
+import { claimDevelopmentCommand, finishDevelopmentCommand, releaseDevelopmentCommand, rememberDevelopmentCommand, retainedDevelopmentCommand, type DevelopmentCommand } from '@workspace/collaboration/development/command-journal'
 
 type DevelopmentView = Extract<CruxDevelopmentView, { ok: true }>
 type ReadState = { view: DevelopmentView; status: CruxWorkResult; at: number; resource: TeamTaskCodeResourceDto | null }

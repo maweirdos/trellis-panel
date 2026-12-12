@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { GITLAB_DAEMON, gitlabRequests, gitlabResults } from '../../shared/gitlab-integration'
 import type { DaemonRequest, WorkspaceGrant } from '../../shared/daemon'
-import { installGitlabWorkspace, GitlabWorkspaceRepository, createGitlabTaskAdapter, authorizeGitlabWritesThroughOwner } from '../services/integrations/gitlab-workspace'
-import { integrationRegistry } from '../services/integrations/providers'
+import { createGitlabWorkspace, GitlabWorkspaceRepository, createGitlabTaskAdapter, authorizeGitlabWritesThroughOwner } from '../services/integrations/gitlab-workspace'
 import { resolveConnection } from '../services/integrations/service'
 import { protectSecret } from '../services/integrations/credentials'
 import { updateIntegrationState } from '../services/integrations/repository'
@@ -10,14 +9,11 @@ import { gitlabOAuthAccessToken } from '../services/integrations/providers/gitla
 import { getGitlabAccessToken } from '../services/gitlab'
 import { getSettings } from '../services/store'
 import { scanProject } from '../services/scan'
-import type { DaemonContext } from './context'
-import type { DaemonRepository } from './repository'
-import type { IntegrationScheduler } from './scheduler'
-import type { DaemonWorkspaceScope } from './workspace-scope'
-import type { ProviderDomain } from './provider-domain'
+import type { WorkspaceInstallation } from './integration-workspaces'
+import type { IntegrationWorkspace } from '../services/integrations/work-ports'
 import { DaemonError } from '../platform/errors'
 
-export function installGitlabDomain(input: { context: DaemonContext; repository: DaemonRepository; scheduler: IntegrationScheduler; scope: DaemonWorkspaceScope; domain: ProviderDomain; assertOwner(): void }) {
+export function installGitlabDomain(input: WorkspaceInstallation): IntegrationWorkspace {
   const { context, repository, scheduler, scope, domain, assertOwner } = input
   const assertCurrent = async (connection: ReturnType<typeof resolveConnection>) => {
     assertOwner()
@@ -27,7 +23,7 @@ export function installGitlabDomain(input: { context: DaemonContext; repository:
   function request(method: 'jobs.enqueue' | 'jobs.cancel', workspace: WorkspaceGrant, payload: unknown, commandId: string): DaemonRequest {
     return { type: 'request', version: 1, requestId: randomUUID(), commandId, expectedEpoch: repository.epoch, method, workspace, payload }
   }
-  const gitlab = installGitlabWorkspace(integrationRegistry, {
+  const gitlab = createGitlabWorkspace({
     repository: new GitlabWorkspaceRepository(context.directory, assertOwner),
     profileId: context.identity.profileId,
     workspace: async root => scope.capture(root), assertWorkspace: scope.assert.bind(scope),
@@ -90,5 +86,8 @@ export function installGitlabDomain(input: { context: DaemonContext; repository:
   domain.add(GITLAB_DAEMON.addComment, gitlabRequests.addComment, gitlabResults.addComment, (i, signal) => gitlab.actions.addComment(i, signal ?? AbortSignal.timeout(5 * 60_000)))
   domain.add(GITLAB_DAEMON.issueDetail, gitlabRequests.issueDetail, gitlabResults.issueDetail, (i, signal) => gitlab.actions.issueDetail(i, signal ?? AbortSignal.timeout(5 * 60_000)))
   domain.add(GITLAB_DAEMON.localTasks, gitlabRequests.localTasks, gitlabResults.localTasks, (i, signal) => gitlab.actions.localTasks(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  return gitlab
+  return {
+    work: gitlab.work, accounts: gitlab.accounts, sync: gitlab.sync, admission: gitlab.admission,
+    poll: () => gitlab.poll(binding => repository.grant(binding.plan.target.workspaceId))
+  }
 }

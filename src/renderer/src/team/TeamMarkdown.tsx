@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
 import { externalHttpUrl } from '../../../shared/external-url'
 import { api } from '../api'
-import { useTeamOwner } from './use-team-owner'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
 
 /** Published text has no local filesystem or automatically mirrored image grant. */
 export function TeamMarkdown({ text, identity }: { text: string; identity: string }): JSX.Element {

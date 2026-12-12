@@ -1,4 +1,5 @@
 /** Clean-room context selection: immutable baseline + relevant delta, never full chat history. */
+import { projectFileSourceKind } from '../../../shared/contracts/document-material'
 import { z } from 'zod'
 import { createHash } from 'crypto'
 import {
@@ -116,7 +117,7 @@ export async function prepareWorkflowContext(store: WorkflowMaterialStore, raw: 
     const entry: ContextMaterial = { material, inclusion, includedDigest: includedText === undefined ? null : digestOf(includedText), reason }
     materials.push(entry); entries.push({ ref: selection.ref, purpose: selection.purpose, material: entry })
     if (inclusion !== 'full') complete = false
-    if (material.source.kind === 'trellis-file') {
+    if (material.source.kind === projectFileSourceKind) {
       const included = includedText !== undefined
       if (included) files.push(material.source.relativePath)
       sources.push({ relativePath: material.source.relativePath, sourceRevision: material.sourceDigest?.slice(0, 16) ?? null,

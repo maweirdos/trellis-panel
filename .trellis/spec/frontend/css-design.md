@@ -8,7 +8,9 @@ Every renderer surface, including document/capsule/quick-todo windows, uses the
 `my` design system. Read this before adding UI or changing a visual value.
 
 The only bootstrap imports are `my/my.css` then `styles.css` in `main.tsx`.
-`my.css` imports these files in order:
+`my.css` imports `@workspace/theme.css` and `@workspace/workspace.css`
+before the desktop-only styles. The first four sheets live under
+`packages/workspace-ui/src/styles/`. Preserve this order:
 
 - `my-tokens.css`: canonical colors, fonts, type scale, line heights, weights,
   spacing, radii, control/layout metrics, shadows, motion and stacking levels.
@@ -87,8 +89,9 @@ brand, typography or radius values. Keep theme values in `my-tokens.css` only.
 - Navigation hover/selected states consume dedicated navigation roles. Do not use
   general-purpose panel selection as the navigation background. Ordinary activity
   uses `my-activity-note`; failures and pending permissions retain semantic emphasis.
-- Shared React primitives live in `my/ui.tsx`: Button, Dropdown, Modal,
-  Checkbox, SearchInput, Tabs, Avatar, Tooltip and EmptyState.
+- Shared React primitives live in `packages/workspace-ui/src/controls/ui.tsx`.
+  The desktop `my/ui.tsx` entry re-exports the same primitives. Keep the
+  shared implementation independent of desktop stores, routes and preload APIs.
 - `Modal` portals into its owning App `.my-root`, outside page stacking and
   clipping contexts. Keep the root's theme/font inheritance and React interaction
   scope; do not portal to an unthemed body or add a nested `.my-root`. Its fixed
@@ -606,7 +609,7 @@ To prevent weight inflation across CJK (`Source Han Sans SC`) desktop workspaces
    - On Windows DirectWrite, `13px` `Source Han Sans SC` snaps weights ≥ `450` into thick 2px strokes. Keep body copy, unselected navigation, inactive tabs, `my-item-title`, menu rows, `my-chip`, and `ghost`/`outline`/`surface`/`soft` buttons at `--my-weight-normal` (`400`) and establish hierarchy via ink luminance (`--my-txt-primary` > `--my-txt-item-title` > `--my-txt-secondary` > `--my-txt-tertiary`).
    - Reserve `--my-weight-medium` (`500`) for active navigation/tab anchors, section/group headings, and `primary`/`danger` (W4) solid submit buttons.
    - Reserve `--my-weight-semibold` (`600`) for page titles (`h1`), modal titles and display KPI metrics only.
-2. **Five-tier button emphasis (`ButtonVariant` in `my/ui.tsx`)**:
+2. **Five-tier button emphasis (`ButtonVariant` in `@workspace/controls/ui`)**:
    - `ghost` (**W1**): transparent rest, `400` weight, `--my-txt-secondary` (icons `--my-txt-icon-tertiary`, brightening on hover). Mandatory default for toolbar utility controls (`筛选`, `保存视图`, `显示`) and inline row actions.
    - `outline` (**W2**): transparent rest + `1px` `--my-border-subtle-1` hairline, `400` weight, `--my-txt-secondary`. Used inside cards (`FeedbackNotice`), modal cancel actions and demoted background primary controls while a detail drawer is open.
    - `surface` (**W2**, legacy alias `neutral`): `--my-button-surface-bg` + `1px` `--my-button-surface-border` + `--my-shadow-raised-100`, `400` weight, `--my-txt-primary`. Reserved for active stateful toolbar filters or standalone form triggers.

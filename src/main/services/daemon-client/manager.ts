@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { getAppPath, getAppVersion } from '../../platform/host-env'
 import { createDaemonContext, createLifecycleControlContext, type DaemonContext } from '../../daemon/context'
-import { processIdentity, sameOwner } from '../../daemon/native'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { readLease, verifiedLease } from '../../daemon/lease'
 import { currentDaemonBuild, daemonBuildFreshness, requireCurrentDaemonBuild } from '../../daemon/build-identity'
 import { readDaemonStartupFailure } from '../../daemon/startup-failure'

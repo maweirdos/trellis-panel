@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { protectedStorage as safeStorage } from '../../daemon/protected-storage'
+import { protectedStorage as safeStorage } from '../../platform/protected-storage'
 import { z } from 'zod'
 import type { KnowledgeArtifact, KnowledgeCollection, KnowledgeContext, KnowledgeDocument, KnowledgeFolderTree, KnowledgePublication, KnowledgeReadResult, KnowledgeScope, KnowledgeSearchResult, KnowledgeSource, KnowledgeSourceRange } from '../../../shared/knowledge-access'
 import { KNOWLEDGE_READ_PAGE_LIMIT } from '../../../shared/knowledge-access'
@@ -16,7 +16,6 @@ import { artifactRead, assertArtifactCurrent, handoffKnowledgeArtifact, readTask
 import { KnowledgeReadVersionError, type KnowledgeOwner, type KnowledgeReadInput } from './types'
 import { knowledgeWorkspaceRoot, knowledgeWorkspaceGeneration } from './workspace-host'
 import * as integrations from '../integrations/service'
-import * as providers from '../integrations/providers'
 import { getSettings } from '../store'
 import { KnowledgeConversationWorkflow } from './conversation'
 import type { KnowledgeConversationInput, KnowledgeConversationResult } from '../../../shared/knowledge-conversation'
@@ -26,7 +25,6 @@ const readWindowSchema = z.object({ offset: z.number().int().nonnegative().max(N
 const MAX_READ_PAGE_JSON_BYTES = 10_000
 const MAX_BROWSE_HANDLES = 1000
 function integrationApi(): typeof integrations { return integrations }
-function registryApi(): typeof providers { return providers }
 function rootOf(): string | null { return knowledgeWorkspaceRoot() }
 function generationOf(): number { return knowledgeWorkspaceGeneration() }
 function canonicalRoot(root: string): string { return integrationApi().canonicalRoot(root) }
@@ -63,7 +61,6 @@ function ensureScope(owner: KnowledgeOwner, scope: KnowledgeScope): void {
   ensureOwner(owner); const current = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
   if (current.scope.bindingId !== scope.bindingId || current.scope.revision !== scope.revision || current.scope.sessionId !== scope.sessionId) throw new IntegrationError('项目知识范围已变化，请重新发起操作', 'conflict')
 }
-function knowledgePort(connection: ResolvedConnection): KnowledgePort { const port = registryApi().integrationRegistry.get('weknora').knowledge; if (!port) throw new IntegrationError('WeKnora 知识能力未注册', 'denied'); return port }
 function snapshot(scope: KnowledgeScope, item: { documentId: string; collectionId: string; title: string; text: string; truncated: boolean }, turnId: string, supplied = false): KnowledgeSource { const text = item.text; return { id: randomUUID(), sourceHandle: randomUUID(), title: item.title, text, contentHash: knowledgeHash(text), kind: 'weknora', documentId: item.documentId, collectionId: item.collectionId, relativePath: null, instanceId: scope.instanceId, fetchedAt: Date.now(), mode: 'excerpt', truncated: item.truncated, sessionId: scope.sessionId, turnId, scopeRevision: scope.revision, suppliedToAgent: supplied, historical: false } }
 function storeSource(root: string, scope: KnowledgeScope, source: KnowledgeSource): void { updateKnowledgeState(root, (state) => { state.sources.unshift({ source, scope }) }) }
 function ownerFor(input: { expectedRoot: string; sessionId?: string }): KnowledgeOwner { const root = rootOf(); if (!root || canonicalRoot(root) !== canonicalRoot(input.expectedRoot)) throw new IntegrationError('项目已切换，请刷新', 'conflict'); return { root, projectGeneration: generationOf(), sessionId: input.sessionId || 'ui', turnId: `ui-${randomUUID()}` } }
@@ -104,7 +101,8 @@ export class KnowledgeAccessService {
     const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
     if (!source.collectionId || !scope.collectionIds.includes(source.collectionId) || !resolved.connection || scope.status !== 'ok'
         || !source.documentRevision) throw new IntegrationError('原知识来源已失权或无法核对，请重新选择', 'denied')
-    const port = knowledgePort(resolved.connection)
+    const port = await integrations.knowledgePort(resolved.connection)
+    ensureScope(owner, scope)
     if (!port.authorizeDocument) throw new IntegrationError('原知识来源无法证明当前读取权限', 'denied')
     await port.authorizeDocument(resolved.connection, source.documentId, source.collectionId, signal)
     const live = await port.read(resolved.connection, source.documentId, source.collectionId, signal)
@@ -196,7 +194,9 @@ export class KnowledgeAccessService {
       try {
         const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
         if (!resolved.connection) throw new IntegrationError('WeKnora 连接不可用', 'denied')
-        const result = await knowledgePort(resolved.connection).search(resolved.connection, scope.collectionIds, input.query.trim(), limitOf(input.limit), signal)
+        const port = await integrations.knowledgePort(resolved.connection)
+        ensureScope(owner, scope)
+        const result = await port.search(resolved.connection, scope.collectionIds, input.query.trim(), limitOf(input.limit), signal)
         sources.push(...result.items.map((item) => snapshot(scope, item, owner.turnId, false)))
         status = result.partial ? 'partial' : sources.length ? 'ok' : 'empty'
         detail = result.partial ? '部分远端知识库失败；仅展示成功取得的来源' : sources.length ? '已检索本地与项目远端范围' : '已检索项目范围，没有匹配结果'
@@ -236,7 +236,9 @@ export class KnowledgeAccessService {
         if (!stored.source.collectionId || !scope.collectionIds.includes(stored.source.collectionId)) throw new IntegrationError('来源不在当前知识范围', 'denied')
         const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
         if (!resolved.connection) throw new IntegrationError('WeKnora 连接不可用', 'denied')
-        value = await knowledgePort(resolved.connection).read(resolved.connection, stored.source.documentId, stored.source.collectionId, signal)
+        const port = await integrations.knowledgePort(resolved.connection)
+        ensureScope(owner, scope)
+        value = await port.read(resolved.connection, stored.source.documentId, stored.source.collectionId, signal)
         if (value.mode === 'full') documentRevision = value.documentRevision
       }
       ensureScope(owner, scope)
@@ -321,7 +323,9 @@ export class KnowledgeAccessService {
     const record = input.connectionId ? stored.connections.find((item) => item.id === input.connectionId && !item.deleted && item.providerId === 'weknora') : stored.connections.find((item) => item.id === resolved.scope.connectionId)
     if (!record) return { items: [], hasMore: false }
     const connection = integrationApi().resolveConnection({ connectionId: record.id, connectionRevision: input.connectionRevision ?? record.revision })
-    const result = await knowledgePort(connection).collections(connection)
+    const port = await integrations.knowledgePort(connection)
+    ensureOwner(owner)
+    const result = await port.collections(connection)
     ensureOwner(owner); integrationApi().resolveConnection({ connectionId: record.id, connectionRevision: connection.public.revision })
     return result
   }
@@ -329,7 +333,9 @@ export class KnowledgeAccessService {
     const owner = ownerFor(input); const base = resolveScope(owner); const key = this.overrideKey(owner)
     if (input.collectionIds === null) { this.advanceSelectionEpoch(key); this.overrides.delete(key); return base.scope }
     if (!base.connection) throw new IntegrationError('当前项目尚未绑定 WeKnora 连接', 'denied')
-    const collections = await knowledgePort(base.connection).collections(base.connection)
+    const port = await integrations.knowledgePort(base.connection)
+    ensureScope(owner, base.scope)
+    const collections = await port.collections(base.connection)
     ensureScope(owner, base.scope)
     if (input.collectionIds.some((id) => !collections.items.some((collection) => collection.id === id))) throw new IntegrationError('临时范围包含不可访问或尚未列出的知识库', 'denied')
     if (this.overrides.size >= 500 && !this.overrides.has(key)) throw new IntegrationError('临时知识范围数量已达上限，请重启应用清理', 'io')
@@ -340,7 +346,8 @@ export class KnowledgeAccessService {
   async documents(input: { expectedRoot: string; sessionId?: string; collectionId: string; page?: number; folderPath?: string }): Promise<{ items: KnowledgeDocument[]; page: number; hasMore: boolean; total?: number }> {
     const owner = ownerFor(input); const scope = this.capture(owner); const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
     if (!resolved.connection || !scope.collectionIds.includes(input.collectionId)) throw new IntegrationError('知识库不在项目范围内', 'denied')
-    const port = knowledgePort(resolved.connection)
+    const port = await integrations.knowledgePort(resolved.connection)
+    ensureScope(owner, scope)
     // A legacy server may ignore folder_path. Require its directory endpoint before
     // accepting even an empty filtered page, and check every returned row in the port.
     if (input.folderPath !== undefined) {
@@ -357,7 +364,9 @@ export class KnowledgeAccessService {
   async folders(input: { expectedRoot: string; sessionId?: string; collectionId: string }): Promise<KnowledgeFolderTree> {
     const owner = ownerFor(input); const scope = this.capture(owner); const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
     if (!resolved.connection || !scope.collectionIds.includes(input.collectionId)) throw new IntegrationError('知识库不在项目范围内', 'denied')
-    const result = await knowledgePort(resolved.connection).folders(resolved.connection, input.collectionId)
+    const port = await integrations.knowledgePort(resolved.connection)
+    ensureScope(owner, scope)
+    const result = await port.folders(resolved.connection, input.collectionId)
     ensureScope(owner, scope)
     if (this.capture(owner).revision !== scope.revision) throw new IntegrationError('项目知识范围已变化，请重新发起操作', 'conflict')
     return result
@@ -402,7 +411,9 @@ export class KnowledgeAccessService {
     if (!resolved.connection || !resolved.scope.collectionIds.includes(input.collectionId)) throw new IntegrationError('目标知识库不在当前项目范围内', 'denied')
     const artifact = artifactRead(owner.root, input.artifactId, input.revision); assertArtifactCurrent(owner.root, artifact)
     if (!artifact.title.trim() || artifact.title.length > 200 || artifact.body.length > 200_000) throw new IntegrationError('发布标题或正文超限，请修改后重新保存、预览')
-    const collections = await knowledgePort(resolved.connection).collections(resolved.connection)
+    const port = await integrations.knowledgePort(resolved.connection, 'knowledge.publish')
+    ensureScope(owner, resolved.scope)
+    const collections = await port.collections(resolved.connection)
     ensureScope(owner, resolved.scope); assertArtifactCurrent(owner.root, artifact)
     if (this.capture(owner).revision !== resolved.scope.revision) throw new IntegrationError('本次知识范围已变化，请重新预览', 'conflict')
     const collection = collections.items.find((item) => item.id === input.collectionId)
@@ -447,11 +458,14 @@ export class KnowledgeAccessService {
     const scope = this.capture(owner); const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
     if (!resolved.connection || resolved.scope.revision !== previous.scope.revision || resolved.scope.connectionId !== previous.scope.connectionId || resolved.scope.projectGeneration !== previous.scope.projectGeneration) throw new IntegrationError('连接或项目范围已变化，请重新预览', 'conflict')
     if (previous.requestPayload.body.title !== artifact.title || previous.requestPayload.body.content !== artifact.body || previous.payloadHash !== knowledgeHash(JSON.stringify(previous.requestPayload))) throw new IntegrationError('确认材料与发布预览不一致', 'conflict')
+    const port = await integrations.knowledgePort(resolved.connection, 'knowledge.publish')
+    ensureScope(owner, resolved.scope)
+    assertArtifactCurrent(owner.root, artifact)
     updateKnowledgeState(owner.root, (state) => { const item = state.publications.find((p) => p.requestId === requestId); if (!item || item.state !== 'previewed') throw new IntegrationError('发布请求已被处理', 'conflict'); item.state = 'pending'; item.updatedAt = Date.now(); item.detail = '已持久化待发送记录；本请求不会自动重试' })
     let outcome: KnowledgePublication
     try {
       ensureScope(owner, resolved.scope)
-      const response = await knowledgePort(resolved.connection).publish(resolved.connection, previous.collectionId, previous.requestPayload.body)
+      const response = await port.publish(resolved.connection, previous.collectionId, previous.requestPayload.body)
       outcome = { ...previous, state: 'published', remoteDocumentId: response.documentId, updatedAt: Date.now(), detail: 'WeKnora 已返回文档 ID；解析、索引和可搜索状态尚未验证' }
     } catch (error) {
       const explicitRejection = error instanceof IntegrationError && ['invalid', 'denied'].includes(error.kind)

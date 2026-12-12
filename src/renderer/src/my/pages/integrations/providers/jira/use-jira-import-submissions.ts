@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { IntegrationJob, IntegrationSource } from '@shared/integration-work'
+import type { IntegrationJob, IntegrationSource, RetainedIntegrationSource } from '@shared/integration-work'
 import type { JiraIntegrationApi, JiraPreview } from '@shared/jira-integration'
 import { projectRootKey } from '../../../../navigation'
 import { useAlive, useIntegrationOwner } from '../../hooks'
@@ -18,7 +18,7 @@ export interface JiraImportSubmission {
   job: IntegrationJob | null
 }
 
-function sourceKey(scope: JiraImportScope, source: IntegrationSource): string {
+function sourceKey(scope: JiraImportScope, source: RetainedIntegrationSource): string {
   return JSON.stringify([projectRootKey(scope.expectedRoot), scope.workspaceId, source.providerId, source.connectionId, source.connectionRevision, source.instanceId, source.bindingId, source.bindingRevision, source.remoteProjectId])
 }
 function matchesJob(entry: JiraImportSubmission, job: IntegrationJob): boolean {

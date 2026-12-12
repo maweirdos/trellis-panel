@@ -6,7 +6,8 @@ import type { DaemonResult, DaemonStatus } from '../../../shared/daemon'
 import { createHistoricalControlContext, type HistoricalControlContext } from '../../daemon/context'
 import { DaemonError, daemonFailure } from '../../platform/errors'
 import { readLease, verifiedLease } from '../../daemon/lease'
-import { processIdentity, sameOwner } from '../../daemon/native'
+import { settingsCheckpointPath } from '../storage/settings-checkpoint'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { DaemonClient } from './client'
 
 const EXIT_WAIT_MS = 15_000
@@ -24,7 +25,7 @@ function sameCapture(input: LegacyDaemonStopInput, capture: Capture): boolean {
   return input.epoch === capture.inspection.epoch && sameOwner(input.owner, capture.inspection.owner)
 }
 function hasMigrationEvidence(context: HistoricalControlContext): boolean {
-  const files = [join(context.userData, 'daemon-v1', 'settings-owner.json'), ...['native-cutover.protected', 'protected-settings.json', 'migration-original.protected.json'].map(file => join(context.directory, file))]
+  const files = [settingsCheckpointPath(context.userData), ...['native-cutover.protected', 'protected-settings.json', 'migration-original.protected.json'].map(file => join(context.directory, file))]
   // lstat includes a dangling link: damaged migration evidence cannot become
   // permission to stop merely because existsSync would follow a missing target.
   return files.some(file => {

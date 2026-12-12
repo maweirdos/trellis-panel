@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { clsx } from 'clsx'
+import { Plug } from 'lucide-react'
 import type { ProviderId } from '../../../../../shared/integrations'
 import jira from '../../../assets/integrations/jira.svg'
 import github from '../../../assets/integrations/github.svg?url'
@@ -9,7 +10,7 @@ import dingtalk from '../../../assets/integrations/dingtalk.png'
 import feishu from '../../../assets/integrations/feishu.ico'
 import weknora from '../../../assets/integrations/weknora.ico'
 
-const ARTWORK = { jira, github, gitlab, gitee, dingtalk, feishu, weknora } satisfies Record<ProviderId, string>
+const ARTWORK: Partial<Record<ProviderId, string>> = { jira, github, gitlab, gitee, dingtalk, feishu, weknora }
 
 const SIZE_CLASSES = {
   sm: 'h-4 w-4',
@@ -26,6 +27,7 @@ export function IntegrationProductIcon({
   size?: keyof typeof SIZE_CLASSES
 }): JSX.Element {
   const className = clsx(SIZE_CLASSES[size], 'inline-block shrink-0 object-contain')
+  if (!ARTWORK[provider]) return <Plug aria-hidden="true" className={className} />
   if (provider === 'github') {
     return (
       <span

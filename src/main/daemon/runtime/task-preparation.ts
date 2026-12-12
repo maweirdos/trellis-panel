@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { join, relative, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import type { ProcessOwner, WorkspaceGrant } from '../../../shared/daemon'
+import type { WorkspaceGrant } from '../../../shared/daemon'
 import { nativeTaskBindingSchema, nativeTaskPreparationRequestSchema, type NativeTaskBinding, type NativeTaskPrepare, type NativeTaskPreparationRequest } from '../../../shared/native-task-preparation'
 import { executionInputDigestText, type ExecutionInputView } from '../../../shared/team-execution-input'
 import { teamTaskIdentity, teamExecutionCommandSchema, type TeamExecutionRecord } from '../../../shared/team-task-execution'
@@ -14,7 +14,7 @@ import { executionArtifactDigestText } from '../../../shared/team-execution-arti
 import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import { DaemonError } from '../../platform/errors'
 import { readBounded, writeExclusiveAtomic } from '../../platform/files'
-import { processIdentity, sameOwner } from '../native'
+import { processIdentity, sameOwner } from '../../platform/windows-native'
 import { TaskExecutionTransport } from '../../services/team-platform/task-execution-transport'
 import { ExecutionInputTransport } from '../../services/team-platform/execution-input-transport'
 import type { NativeContentPin } from '../../services/team-platform/content-transport'
@@ -31,7 +31,7 @@ import type { ExecutionInputSource } from '../../../shared/team-execution-input'
 import { readExecutionInputRules, type FixedExecutionRules } from '../../services/crux/task-input-rules'
 import { ProjectWorkflowInstallation, type ProjectWorkflowHookIdentity, type ProjectWorkflowPreparationScope } from '../../services/project-workflow-installation'
 import { readRegular, fileDigest } from '../../services/workflow-cutover/files'
-import { DesktopTeamError, type NativePreparationPhase } from '../../services/team-platform/types'
+import { DesktopTeamError, type NativePreparationPhase, type NativeTaskPreparationAuthority } from '../../services/team-platform/types'
 import { teamTaskDevelopmentContextSchema } from '../../../shared/team-task-development'
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')
@@ -42,16 +42,6 @@ function conflict(message: string): never { throw new DaemonError('E_CONFLICT', 
 const executionRequest = (request: TeamContentRequest) => <S extends z.ZodType>(path: string, schema: S, body?: unknown): Promise<z.output<S>> =>
   request(path, schema, body === undefined ? undefined : z.record(z.string(), z.unknown()).parse(body))
 
-/** Supplied by the authenticated dispatcher, or captured by its durably accepted
- * native dispatch. Never parsed from a body; daemon capture retains the original
- * actor/grant and current task checks without retaining the GUI connection. */
-export interface NativeTaskPreparationAuthority {
-  actor: ProcessOwner
-  grant: WorkspaceGrant
-  assertProduct(): void
-  /** In-memory operation/Stop check; never supplied by a request body. */
-  assertOperation?(): void
-}
 export interface NativeTaskPreparationPorts {
   directory: string
   teamDataDirectory: string

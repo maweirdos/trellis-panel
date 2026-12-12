@@ -31,7 +31,7 @@ import {
   speechLanguageLabel,
 } from '@shared/speech-utils'
 import { Button, Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '../../my/ui'
-import { PreferenceRow } from './PreferenceSection'
+import { PreferenceRow } from '@workspace/controls/PreferenceSection'
 import { useComposerSpeech } from '../../conversation-workbench/speech/useComposerSpeech'
 
 const SORT_LABELS: Record<SpeechModelSort, string> = {

@@ -8,7 +8,7 @@ import { KNOWLEDGE_MUTATIONS as LEGACY_KNOWLEDGE_MUTATIONS, knowledgeRuntimeBody
 import { LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '../../../shared/daemon/lifecycle'
 import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
 import type { WorkspaceGrant } from '../../../shared/daemon'
-import type { NativeTaskPreparationAuthority } from './task-preparation'
+import type { NativeTaskPreparationAuthority } from '../../services/team-platform/types'
 import { DaemonError } from '../../platform/errors'
 
 export interface RuntimeDispatchContext {

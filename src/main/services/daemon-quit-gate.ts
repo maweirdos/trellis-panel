@@ -1,6 +1,6 @@
 import type { DaemonStatus } from '../../shared/daemon'
 import { daemonManager, daemonIsAbsent } from './daemon-client/manager'
-import { sameOwner } from '../daemon/native'
+import { sameOwner } from '../platform/windows-native'
 import { showDaemonQuitDialog } from './daemon-quit-dialog'
 import { setRuntimeClientAdmissionClosed } from './daemon-client/runtime'
 interface Ports { closeGuiAdmission(closed: boolean): void; hideWindows?(): void; restoreWindows?(): void; stopGuiWork(): Promise<void>; detach(): Promise<void>; finalize(): void; quit(): void; reportError(error: unknown): void }

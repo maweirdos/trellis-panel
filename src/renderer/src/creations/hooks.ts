@@ -4,8 +4,8 @@ import type { CreationCommand, CreationCommandReply, CreationView } from '@share
 import { api } from '../api'
 import { useCrux } from '../crux/store'
 import { useInteractionGuard } from '../utils/interaction-scope'
-import { mergeComments, mergeSummaries } from './creation-state'
-import { readCreationForm, recordCreationFormReceipt, releaseCreationFormCommand, retainCreationFormCommand, type CreationFormIdentity } from './creation-form-memory'
+import { mergeComments, mergeSummaries } from '@workspace/creations/creation-state'
+import { readCreationForm, recordCreationFormReceipt, releaseCreationFormCommand, retainCreationFormCommand, type CreationFormIdentity } from '@workspace/creations/creation-form-memory'
 
 export type CreationFailure = { code: string; error: string; outcomeUnknown?: boolean }
 const unavailable = { code: 'UNAVAILABLE', error: '当前环境未连接创作服务' }

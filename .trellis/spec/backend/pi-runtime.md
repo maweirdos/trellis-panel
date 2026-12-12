@@ -98,10 +98,12 @@ and both license digests.
 
 #### Contracts
 
-Keep `postinstall`, `predev` and `prebuild` acpx guards and prepare the tools in
-those same lifecycles. `prepare-pi-runtime.mjs` also prepares the external runtime
-closure. Cache verified assets under `node_modules/.cache/crux/pi-tools` and
-copy them beside the engine into `out/pi-engine/node_modules/crux-pi-tools`.
+Keep `postinstall`, `predev` and `prebuild` ACP guards. `postinstall` prepares
+the development tools. `dev` and `build` register their output usage before
+calling `prepareDesktop`. Package builds use `prepare-pi-runtime.mjs` to add
+the external runtime closure. Cache verified assets under
+`node_modules/.cache/crux/pi-tools` and copy them beside the engine into
+`pi-engine/node_modules/crux-pi-tools` within the selected output root.
 Do not modify SDK source, install globally or inherit an unverified executable
 ahead of the managed copy. Preserve the original SDK glob/ignore/limit/abort
 behavior and host path/permission extension.

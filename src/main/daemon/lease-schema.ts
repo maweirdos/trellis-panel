@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { daemonIdentitySchema, processOwnerSchema } from '../../shared/daemon/identity'
+import { daemonIdentitySchema, processOwnerSchema } from '../../shared/daemon/identity.ts'
 
 /** Data-only schema: build stamps and lifecycle fences must not depend on the
  * lease acquisition module's runtime initialization order. */

@@ -2,6 +2,7 @@
 // 样式与任务弹窗同源（my 令牌）；文档为打开时刻的只读快照，重开即最新。
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Copy, FileText, Minus, Pin, PinOff, Square, X } from 'lucide-react'
+import { documentKindLabels } from '@workspace/team/document-labels'
 import { api } from '../../api'
 import { MarkdownView } from '../../components/MarkdownView'
 import { PageContent } from '../layout/PageLayout'
@@ -37,8 +38,7 @@ function RegisteredDocWindow(): JSX.Element {
 function RegisteredDocBody({ bootstrap }: { bootstrap: DocumentWindowBootstrap }): JSX.Element {
   const projectLabel = bootstrap.projectRoot.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? '来源项目'
   const taskLabel = /(?:^|\/)\.trellis\/tasks\/(?:archive\/\d{4}-\d{2}\/)?([^/]+)\//.exec(bootstrap.version.relativePath)?.[1]
-  const kindLabels = { 'product-requirement': '产品需求', 'trellis-prd': '开发 PRD', design: '技术设计', spec: '规范', code: '代码', feedback: '反馈', other: '文档' }
-  const sourceCaption = [projectLabel, taskLabel, kindLabels[bootstrap.version.kind]].filter(Boolean).join(' · ')
+  const sourceCaption = [projectLabel, taskLabel, documentKindLabels[bootstrap.version.kind]].filter(Boolean).join(' · ')
   const sourceDetail = `${bootstrap.projectRoot}\n${bootstrap.version.relativePath}\n版本 ${bootstrap.version.revision}\nSHA-256 ${bootstrap.version.digest}`
   const transport = useMemo(() => ({ documentRead: api.documentWindowRead, documentWatch: api.documentWindowWatch, documentUnwatch: api.documentWindowUnwatch, documentDiff: api.documentWindowDiff }), [])
   const reader = useDocumentReader({ workspaceId: bootstrap.document.source.workspaceId, taskRef: bootstrap.document.source.taskRef ?? undefined, relativePath: bootstrap.document.source.relativePath, initialDocument: bootstrap.document, transport })

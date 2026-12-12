@@ -1,4 +1,7 @@
-import type { IntegrationConnection, PageResult, RemoteRepository, ExternalObject, ProviderManifest, JiraSearchData } from '../../../shared/integrations'
+import type { IntegrationConnection, PageResult, RemoteRepository, ExternalObject, JiraSearchData } from '../../../shared/integrations'
+import type { ResourceTier } from '../../../shared/resource-tier'
+import type { JiraOAuthRelay } from '../../../shared/jira-auth'
+import type { TaskTrackerPort } from './external-work/types'
 import type { JiraTransition } from '../../../shared/types'
 import type { KnowledgeCollection, KnowledgeFolderTree, KnowledgePublicationPayload } from '../../../shared/knowledge-access'
 import { z } from 'zod'
@@ -35,7 +38,7 @@ export interface RepositoryPort {
 }
 /** Authorization credentials are main-only and may never be returned through IPC. */
 export interface AuthorizationPort {
-  authorize(connection: ResolvedConnection, signal: AbortSignal): Promise<{ secrets: Record<string, string>; detail: string; jiraAccount?: { id: string; name: string } }>
+  authorize(connection: ResolvedConnection, signal: AbortSignal, relay?: JiraOAuthRelay): Promise<{ secrets: Record<string, string>; detail: string; jiraAccount?: { id: string; name: string } }>
 }
 export interface NotificationPort {
   send(connection: ResolvedConnection, title: string, body: string): Promise<void>
@@ -48,17 +51,14 @@ export interface TaskSourcePort {
   comment(connection: ResolvedConnection, key: string, body: string): Promise<null>
 }
 export interface IntegrationProvider {
-  manifest: ProviderManifest
-  accounts?: import('./work-ports').IntegrationAccountPort
-  sync?: import('./work-ports').IntegrationSyncPort
-  work?: import('./work-ports').IntegrationWorkPort
+  tracker?: TaskTrackerPort
   repository?: RepositoryPort
   notification?: NotificationPort
   tasks?: TaskSourcePort
   knowledge?: KnowledgePort
   authorization?: AuthorizationPort
-  validate?: (connection: ResolvedConnection) => void
   inspect?: (connection: ResolvedConnection) => Promise<string>
+  quiesce?: (tier: ResourceTier) => void
 }
 export class IntegrationError extends Error {
   constructor(message: string, readonly kind: 'invalid' | 'conflict' | 'denied' | 'upstream' | 'io' | 'uncertain' = 'invalid') { super(message) }

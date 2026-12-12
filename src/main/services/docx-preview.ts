@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
 import { on } from '../ipc/registry'
+import { windowPreferences } from './window-preferences'
 import { DOCX_PREVIEW_ERRORS, isDocxPreviewErrorCode } from '../../shared/docx-preview'
 
 export class DocxConversionError extends Error {}
@@ -26,10 +27,7 @@ export function convertDocx(bytes: Uint8Array, signal: AbortSignal): Promise<str
   if (bytes.length > MAX_INPUT) return Promise.reject(new DocxConversionError(DOCX_PREVIEW_ERRORS['input-limit']))
   if (active.size >= MAX_CONCURRENT) return Promise.reject(new DocxConversionError('预览任务过多，请稍后重试。'))
   const id = randomUUID()
-  const window = new BrowserWindow({ show: false, webPreferences: {
-    preload: join(__dirname, '../preload/docx-preview.js'), sandbox: true, contextIsolation: true,
-    nodeIntegration: false, nodeIntegrationInWorker: false, spellcheck: false
-  } })
+  const window = new BrowserWindow({ show: false, webPreferences: windowPreferences('docx-preview') })
   const contents = window.webContents
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   contents.on('will-navigate', event => event.preventDefault())

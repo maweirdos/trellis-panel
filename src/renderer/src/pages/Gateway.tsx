@@ -19,7 +19,7 @@ import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '../my/ui
 import { relTime } from '../utils/format'
 import { errorMessage } from '../../../shared/errors'
 import { knowledgeStatusLabel, useProjectKnowledge } from '../knowledge/bridge'
-import { PreferenceRow, PreferenceSection } from './settings/PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import type {

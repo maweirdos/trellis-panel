@@ -1,8 +1,6 @@
 /* One global UI entry point for the main window and every utility window. */
-@import './my-tokens.css';
-@import './my-components.css';
-@import './my-feedback.css';
-@import './my-shell.css';
+@import '@workspace/theme.css';
+@import '@workspace/workspace.css';
 @import './my-motion.css';
 @import './my-utilities.css';
 @import './my-applications.css';

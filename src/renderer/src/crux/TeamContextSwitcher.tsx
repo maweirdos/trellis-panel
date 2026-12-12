@@ -8,9 +8,9 @@ import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal,
 import { ConnectionPanel } from './ConnectionPanel'
 import { desktopAccountAdapter } from './account/desktop-account-adapter'
 import { MemberInvitationDialog } from './account/MemberInvitationDialog'
-import type { DesktopAccountGroup, DesktopWorkspaceChoice } from './account/model'
+import type { DesktopAccountGroup, DesktopWorkspaceChoice } from '@workspace/collaboration/account/model'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
-import { identityTone, orgMonogram } from './identity-tone'
+import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
 import { useCrux } from './store'
 
 function OrgIdentityIcon({ name, local = false }: { name: string; local?: boolean }): JSX.Element {

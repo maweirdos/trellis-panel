@@ -1,6 +1,6 @@
 import { privateNativeConfigureSchema, privateNativeRecoverModelSchema } from '../../../shared/private-conversation-controls'
 import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
-import { withPrivateAcpOwner } from '../acp/private-access'
+import { withPrivateAcpOwner } from './private-acp-scope'
 import { configureAcpSession, recoverAcpSessionModel } from '../acp'
 import { withOrdinaryConnectionAdmission } from '../workflow-desktop'
 import { privateNativeSession } from './native'

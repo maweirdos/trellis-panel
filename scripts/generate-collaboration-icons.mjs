@@ -16,7 +16,7 @@ const save = (relative, contents) => {
 }
 const symbols = (theme) => Object.entries(glyphs).map(([name, glyph]) => `<symbol id="${name}" viewBox="0 0 24 24"><path d="${glyph.fill}" fill="${colors[glyph.tone][theme]}" opacity=".14"/><path d="${glyph.path}" fill="none" stroke="${colors[glyph.tone][theme]}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>`).join('\n')
 for (const theme of ['light', 'dark']) {
-  const tokenSource = readFileSync(resolve('src/renderer/src/my/my-tokens.css'), 'utf8')
+  const tokenSource = readFileSync(resolve('packages/workspace-ui/src/styles/my-tokens.css'), 'utf8')
   for (const [tone, color] of Object.entries(colors)) assert.ok(tokenSource.includes(`--my-collab-${tone}: ${color[theme]};`), 'UI and exported SVG use the same palette')
   for (const [name, glyph] of Object.entries(glyphs)) save(`${theme}/${name}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="${names[name]}"><path d="${glyph.fill}" fill="${colors[glyph.tone][theme]}" opacity=".14"/><path d="${glyph.path}" fill="none" stroke="${colors[glyph.tone][theme]}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>\n`)
   save(`${theme}/sprite.svg`, `<svg xmlns="http://www.w3.org/2000/svg">\n${symbols(theme)}\n</svg>\n`)

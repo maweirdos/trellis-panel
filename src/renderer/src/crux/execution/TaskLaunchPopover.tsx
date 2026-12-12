@@ -18,11 +18,11 @@ import {
 } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
 import { useCollaborationPlatform } from '../collaboration-platform-store'
-import type { CompanionHostBridge } from '../companion/types'
+import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { useLocalExecutionSlot } from '../local-execution-slot'
 import { CreateAgentModal } from '../pages/AgentModals'
 import { useCrux } from '../store'
-import { projectRepoMemoryKey, resolveAgentRuntimeMode } from './agent-config'
+import { projectRepoMemoryKey, resolveAgentRuntimeMode } from '@workspace/collaboration/execution/agent-config'
 import {
   buildExecutorPayload,
   compactBasename,
@@ -35,7 +35,7 @@ import {
   resolvePolicyAgent,
   type ExecutorChoice,
 } from './launch-helpers'
-import type { TaskLaunchSubject } from './subjects'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchModal } from './TaskLaunchModal'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'

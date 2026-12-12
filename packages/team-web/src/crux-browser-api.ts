@@ -389,6 +389,7 @@ const teamContent = new Proxy({} as TeamContentApi, { get: (_target, property) =
 } })
 export const api = new Proxy({
   crux, creations, cruxProgress, cruxResources, cruxMaterials, cruxGovernance, teamContent,
+  integrations: undefined,
   copyToClipboard: async (text: string): Promise<void> => { await navigator.clipboard.writeText(text) },
   openExternal: async (url: string): Promise<void> => {
     const target = new URL(url, location.origin)

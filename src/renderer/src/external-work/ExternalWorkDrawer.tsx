@@ -36,7 +36,7 @@ import type { CruxStatusCategory } from '@shared/crux'
 import { api, hasIpc } from '../api'
 import { MarkdownView } from '../components/MarkdownView'
 import { useApp } from '../store'
-import type { CompanionHostBridge } from '../crux/companion/types'
+import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import {
   TaskLaunchAction,
   externalWorkToLaunchSubject,
@@ -46,7 +46,7 @@ import {
   projectRepoMemoryKey,
   resolveAgentBoundRepo,
   resolveAgentRuntimeMode,
-} from '../crux/execution/agent-config'
+} from '@workspace/collaboration/execution/agent-config'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { useLocalExecutionSlot } from '../crux/local-execution-slot'
 import { useCrux } from '../crux/store'

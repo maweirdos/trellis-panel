@@ -25,7 +25,7 @@ const scopedCrux: PostcssPlugin = {
   OnceExit(css) {
     css.walkRules((rule) => {
       const source = normalizePath(rule.source?.input.file ?? '')
-      if (!source.includes('/src/renderer/src/') && !source.endsWith('/src/crux-workspace.css')) return
+      if (!source.includes('/src/renderer/src/') && !source.includes('/packages/workspace-ui/src/') && !source.endsWith('/src/crux-workspace.css')) return
       if (source.endsWith('/my-tokens.css')) return
       let parent: { type: string; name?: string; parent?: typeof parent } | undefined = rule.parent
       while (parent) { if (parent.type === 'atrule' && /keyframes$/i.test(parent.name ?? '')) return; parent = parent.parent }
@@ -43,8 +43,19 @@ const scopedCrux: PostcssPlugin = {
 
 export default defineConfig({
   plugins: [browserBoundary, react()],
-  resolve: { alias: { '@': resolve(root, 'src/renderer/src'), '@shared': resolve(root, 'src/shared') }, dedupe: Object.keys(manifest.dependencies) },
-  css: { postcss: { plugins: [tailwindcss({ ...rendererTailwind, content: [resolve(root, 'src/renderer/src/**/*.{ts,tsx}'), resolve(import.meta.dirname, 'src/**/*.{ts,tsx}')]}), autoprefixer(), scopedCrux] } },
+  resolve: {
+    alias: {
+      '@': resolve(root, 'src/renderer/src'),
+      '@shared': resolve(root, 'src/shared'),
+      '@workspace': resolve(root, 'packages/workspace-ui/src')
+    },
+    dedupe: Object.keys(manifest.dependencies)
+  },
+  css: { postcss: { plugins: [tailwindcss({ ...rendererTailwind, content: [
+    resolve(root, 'src/renderer/src/**/*.{ts,tsx}'),
+    resolve(root, 'packages/workspace-ui/src/**/*.{ts,tsx}'),
+    resolve(import.meta.dirname, 'src/**/*.{ts,tsx}')
+  ] }), autoprefixer(), scopedCrux] } },
   server: {
     port: 5442, strictPort: true,
     fs: { allow: [resolve(import.meta.dirname, '../..')] },

@@ -19,7 +19,7 @@ import type {
   TaskExecutionSyncOutputsInput,
 } from '@shared/task-execution-session'
 import { Button } from '../../my/ui'
-import { formatClockTime, formatDurationCompact, isSessionActive } from './helpers'
+import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
 
 export interface DeliveryVerificationCardProps {
   session: TaskExecutionSession

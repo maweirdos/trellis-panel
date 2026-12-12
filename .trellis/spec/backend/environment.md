@@ -45,11 +45,13 @@
 
 ## Isolated build verification
 
-`electron.vite.config.ts` writes native role/worker bundles to
-`resolve(__dirname, 'out/main', filename)` and the Pi engine to
-`resolve(__dirname, 'out/pi-engine/engine.mjs')`. These custom outputs do not
-follow the electron-vite `--outDir` override. Running the repository's config
-with a TEMP output argument can still replace the daily application's bundles.
+`scripts/desktop-output.mts` selects one output root for Vite, role bundles,
+workers, engines and prepared resources. Development uses `out/`. Production
+commands allocate `dist/desktop/<id>/out/` and publish `current.json` only
+after the required files and content digest are verified. `dist:dir` and
+`dist` use their own build ID for `release/<id>/` and verify their input again
+after packaging. A failed command must leave the previous pointer untouched.
+Never select a packaging input by reading the current pointer.
 
 - Run verification builds from a physical OS TEMP source copy containing its
   own copied `electron.vite.config.ts`. Resolve the build configuration from that
@@ -59,9 +61,11 @@ with a TEMP output argument can still replace the daily application's bundles.
 - Before building, resolve every custom output root and require it to remain
   under the TEMP copy. Keep the daily profile, processes and build outputs
   outside the verification write set.
-- Record relative paths and SHA-256 values for the daily output baseline and the
-  isolated build separately. After a verification build, require the daily
-  baseline to remain unchanged.
+- Record relative paths and SHA-256 values for `out/`, `dist/desktop/`, both
+  team package `dist/` directories and `release/` separately in each copy.
+  Verify that no output file IDs are shared. Check for concurrent writers if
+  the daily baseline changes. Recheck against a stable baseline without
+  changing the daily files or stopping their owners.
 - If an output escaped isolation, stop further builds and preserve the changed
   bytes. Restore only from verified original snapshots or a coherent historical
   build with matching original entry/role evidence. A previous test build is not

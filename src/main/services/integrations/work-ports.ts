@@ -1,8 +1,17 @@
-import type { WorkspaceGrant } from '../../../shared/daemon'
+import type { DaemonRequest, WorkspaceGrant } from '../../../shared/daemon'
 import type { IntegrationAccount, IntegrationJob, IntegrationSource, IntegrationWorkInput, SyncPlan } from '../../../shared/integration-work'
 import type { ResolvedConnection } from './types'
 
-/** Native-only optional capabilities on the existing provider registry. No port implies support. */
+export interface IntegrationWorkspace {
+  readonly work: IntegrationWorkPort
+  readonly admission: IntegrationAdmissionPort
+  readonly accounts: IntegrationAccountPort
+  readonly sync: IntegrationSyncPort
+  poll(): Promise<void>
+}
+
+export type ResolveIntegrationWork = (grant: WorkspaceGrant, source: IntegrationSource) => Promise<Pick<IntegrationWorkspace, 'work' | 'admission'> | undefined>
+
 export interface IntegrationAccountPort {
   list(connection: ResolvedConnection): Promise<IntegrationAccount[]>
 }
@@ -11,6 +20,21 @@ export interface IntegrationSyncPort {
 }
 export interface IntegrationAdmissionPort {
   resolve(grant: WorkspaceGrant, source: IntegrationSource): Promise<ResolvedConnection>
+}
+export interface IntegrationJobLedger {
+  readonly epoch: string
+  admission(jobId: string): WorkspaceGrant | null
+  grant(workspaceId: string): WorkspaceGrant | null
+  job(id: string, workspaceId: string): IntegrationJob | null
+  jobs(workspaceId: string): IntegrationJob[]
+  receipt(commandId: string, workspaceId: string): { jobId: string | null } | null
+  enqueue(request: DaemonRequest, input: Pick<IntegrationJob, 'source' | 'input'>, grant: WorkspaceGrant): IntegrationJob
+  cancel(request: DaemonRequest, id: string, revision: number, grant: WorkspaceGrant): IntegrationJob
+  transition(id: string, revision: number, ownerEpoch: string, next: IntegrationJob['state'], evidenceRef: string | null, update?: Pick<IntegrationJob, 'cursor' | 'counts'>): IntegrationJob
+}
+export interface IntegrationJobScheduler {
+  authorize(grant: WorkspaceGrant, source: IntegrationSource, input: IntegrationWorkInput): Promise<void>
+  cancel(id: string): void
 }
 export interface IntegrationWorkPort {
   supports(kind: IntegrationWorkInput['kind']): boolean

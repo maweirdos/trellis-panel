@@ -30,7 +30,7 @@ import { ActionMenu } from '../ActionMenu'
 import { AgentAvatar, AgentAvatarPicker, getAgentAvatarLabel } from '../AgentAvatar'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { AppBrandIcon, inferAppBrandFromName, type AppBrandId } from '../AppBrandIcon'
-import { identityTone } from '../identity-tone'
+import { identityTone } from '@workspace/collaboration/identity-tone'
 import {
   useCollaborationPlatform,
   type AgentApprovalMode,
@@ -38,7 +38,7 @@ import {
   type GitAuthorMode,
   type IsolationMode
 } from '../collaboration-platform-store'
-import { FlowIcon } from '../icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import {
   matchDetectedRuntime,
   MODEL_PRESET_OPTIONS,
@@ -63,7 +63,7 @@ import { useTaskExecutions } from '../execution/useTaskExecutions'
 import {
   resolveAgentBoundRepo,
   resolveAgentRuntimeMode,
-} from '../execution/agent-config'
+} from '@workspace/collaboration/execution/agent-config'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
 

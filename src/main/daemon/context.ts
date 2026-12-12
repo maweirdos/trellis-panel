@@ -1,12 +1,13 @@
 import { getAppPath, getAppVersion, getUserDataPath, isPackagedApp } from '../platform/host-env'
 import { profileDirectory, profilePaths } from '../platform/storage-paths'
-import { protectedStorage as safeStorage, installProtectedStorage } from './protected-storage'
+import { settingsCheckpointPath } from '../services/storage/settings-checkpoint'
+import { protectedStorage as safeStorage, installProtectedStorage } from '../platform/protected-storage'
 import { NativeProtection, decodeProtectedCiphertext } from './protection'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { daemonIdentitySchema, type DaemonIdentity, type ProcessOwner } from '../../shared/daemon/identity'
-import { processIdentity, protectDirectory } from './native'
+import { processIdentity, protectDirectory } from '../platform/windows-native'
 import { readBounded, writeAtomic } from '../platform/files'
 import { DaemonError } from '../platform/errors'
 import { readLease, reconcileStaleLease, verifiedLease, type DaemonLease } from './lease'
@@ -86,7 +87,7 @@ export async function createDaemonContext(): Promise<DaemonContext> {
   }
   // Only outer envelopes needed by synchronous native readers are prepared
   // here. Individual provider secrets wait for the daemon state barrier.
-  const checkpointFile = join(canonical, 'daemon-v1', 'settings-owner.json')
+  const checkpointFile = settingsCheckpointPath(canonical)
   const phase = existsSync(checkpointFile) ? z.object({ phase: z.enum(['prepared', 'daemon']) }).passthrough().parse(JSON.parse(readBounded(checkpointFile, 8192))).phase : 'legacy'
   const envelopes = [join(directory, 'protected-settings.json'), ...(phase !== 'daemon' ? [join(directory, 'migration-original.protected.json')] : [])]
   for (const file of envelopes) {

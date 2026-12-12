@@ -1,5 +1,5 @@
 import { runtimeWireSchema, type RuntimeWire } from '../../shared/daemon/wire'
-import { PROVIDER_MUTATING_METHOD_NAMES } from '../../shared/daemon/method-manifest'
+import { PROVIDER_METHOD_SET, PROVIDER_MUTATING_METHOD_NAMES } from '../../shared/daemon/method-manifest'
 import type { ProviderDaemonMethod } from '../../shared/daemon-domains'
 import type { DaemonRequest, ProcessOwner } from '../../shared/daemon'
 import { isProviderReadMethod, providerReadEnvelopeSchema } from '../../shared/provider-cancellation'
@@ -14,14 +14,40 @@ export interface ProviderWireCodec {
 
 const PROVIDER_MUTATING_SET: ReadonlySet<string> = new Set(PROVIDER_MUTATING_METHOD_NAMES)
 
+export interface ProviderRegistration {
+  add<Input, Output>(method: ProviderDaemonMethod, request: { parse(value: unknown): Input }, response: { parse(value: unknown): Output }, action: (input: Input, signal?: AbortSignal) => Promise<Output>): void
+}
+
 /** Only explicitly registered feature functions can be invoked. No object paths,
  * reflection, arbitrary module lookup or shell command enters this registry. */
 export class ProviderDomain {
   private readonly actions = new Map<string, (input: unknown, signal?: AbortSignal) => Promise<unknown>>()
   constructor(private readonly codec: ProviderWireCodec, private readonly commands: RuntimeCommands, private readonly cancellation: ProviderCancellation) {}
-  add<I, O>(method: ProviderDaemonMethod, request: { parse(value: unknown): I }, response: { parse(value: unknown): O }, action: (input: I, signal?: AbortSignal) => Promise<O>): void {
-    if (this.actions.has(method)) throw new Error(`Duplicate native provider method: ${method}`)
-    this.actions.set(method, async (raw, signal) => response.parse(await action(request.parse(raw), signal)))
+  mount<Result>(methods: readonly ProviderDaemonMethod[], install: (domain: ProviderRegistration) => Result): { value: Result; dispose(): void } {
+    const allowed = new Set(methods)
+    const staged = new Map<string, (input: unknown, signal?: AbortSignal) => Promise<unknown>>()
+    if (!allowed.size || allowed.size !== methods.length || methods.some(method => !PROVIDER_METHOD_SET.has(method))) throw new Error('Invalid provider method declaration')
+    for (const method of allowed) {
+      if (this.actions.has(method)) throw new Error(`Duplicate provider method: ${method}`)
+    }
+    const value = install({
+      add(method, request, response, action) {
+        if (!allowed.has(method) || staged.has(method)) throw new Error(`Invalid provider method registration: ${method}`)
+        staged.set(method, async (raw, signal) => response.parse(await action(request.parse(raw), signal)))
+      }
+    })
+    for (const method of allowed) {
+      if (!staged.has(method) || this.actions.has(method)) throw new Error(`Missing or duplicate provider method: ${method}`)
+    }
+    for (const [method, action] of staged) this.actions.set(method, action)
+    return {
+      value,
+      dispose: () => {
+        for (const [method, action] of staged) {
+          if (this.actions.get(method) === action) this.actions.delete(method)
+        }
+      }
+    }
   }
   handles(method: string): boolean { return this.actions.has(method) }
   async dispatch(request: DaemonRequest, actor: ProcessOwner): Promise<unknown> {

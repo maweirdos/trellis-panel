@@ -9,16 +9,16 @@ import { teamTaskIdentity, type TeamTaskRef } from '../../../shared/team-task-ex
 import type { ImportPreview } from '../../../shared/team-import'
 import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import type { NativeContentPin } from '../team-platform/content-transport'
-import type { NativeTaskPreparationAuthority } from '../../daemon/runtime/task-preparation'
+import type { NativeTaskPreparationAuthority } from '../team-platform/types'
 import { createHash } from 'node:crypto'
 import { workcopyOwnerSchema } from '../../../shared/workcopy-use'
-import { sameOwner } from '../../daemon/native'
+import { sameOwner } from '../../platform/windows-native'
 import { claimWorkspaceAdmission } from '../workflow-admission'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
 import type { WorkcopyUseRegistry } from '../workcopy-use/registry'
 import { ProjectImportDiscovery } from '../trellis-import'
 import { WorkflowCutoverInstaller } from './installer'
-import { buildNativeWorkflowConnector, NATIVE_WORKFLOW_CONNECTOR_PATHS, getNativeBaselineConversion, type CutoverDispatchSurface } from './connectors'
+import { buildNativeWorkflowConnector, MANAGED_START, MANAGED_END, NATIVE_WORKFLOW_CONNECTOR_PATHS, getNativeBaselineConversion, type CutoverDispatchSurface } from './connectors'
 import { assertDirectories, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, boundedEntries, publishPrivate, readPrivate, readRegular, targetPath } from './files'
 import { CutoverJournalStore, cutoverJournalSchema, cutoverFailure, verifyCutoverInstallation, type CutoverJournal, hasRetainedDispatchText } from './admission'
 import { CutoverTransport, cutoverDigest } from './transport'
@@ -225,11 +225,11 @@ export class WorkflowCutoverCoordinator {
       if (source.kind !== 'root-instruction') continue
       const bytes = originals.get(source.relativePath)
       if (!bytes) continue
-      const text = bytes.toString('utf8'), start = text.indexOf('<!-- TRELLIS:START -->'), end = text.indexOf('<!-- TRELLIS:END -->')
+      const text = bytes.toString('utf8'), start = text.indexOf(MANAGED_START), end = text.indexOf(MANAGED_END)
       const uniqueSpan = Buffer.from(text, 'utf8').equals(bytes) && !text.includes('\0') && start >= 0 && end > start
-        && text.split('<!-- TRELLIS:START -->').length === 2 && text.split('<!-- TRELLIS:END -->').length === 2
-      const managed = text.slice(start, end + '<!-- TRELLIS:END -->'.length).replace(/\r\n/g, '\n')
-      const outside = text.slice(0, start) + text.slice(end + '<!-- TRELLIS:END -->'.length)
+        && text.split(MANAGED_START).length === 2 && text.split(MANAGED_END).length === 2
+      const managed = text.slice(start, end + MANAGED_END.length).replace(/\r\n/g, '\n')
+      const outside = text.slice(0, start) + text.slice(end + MANAGED_END.length)
       // The known span owns dispatch. Preserve ordinary project rules byte-for-byte;
       // retained dispatch and explicit editor event requirements outside it need review.
       const editorBehavior = /(?:\b(?:PreToolUse|PostToolUse|SessionStart|UserPromptSubmit|StopHook)\b|(?:before|after|every)\s+(?:each\s+)?tool\b|每(?:个|次).{0,24}(?:工具|tool)|(?:inject|注入).{0,40}(?:context|上下文)|(?:must|require|enforce|install|register).{0,48}(?:editor|tool|context|stop).{0,16}hook|(?:必须|需要).{0,24}(?:编辑器|工具|上下文).{0,12}(?:钩子|hook))/i

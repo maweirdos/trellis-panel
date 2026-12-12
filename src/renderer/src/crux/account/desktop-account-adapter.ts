@@ -3,7 +3,7 @@ import type { DesktopTeamAccount, DesktopTeamAuthOptions } from '@shared/team-de
 import type { TeamInvitation } from '@shared/team-invitations'
 import type { TeamPage, TeamProject, TeamTeam } from '@shared/team-platform'
 import { api, hasIpc } from '../../api'
-import { retainCommandId, releaseCommandId } from './command-identity'
+import { retainCommandId, releaseCommandId } from '@workspace/collaboration/account/command-identity'
 import type {
   AccountAuthMode,
   DesktopAccountGroup,
@@ -15,7 +15,7 @@ import type {
   DesktopScopeInvitation,
   DesktopScopeSnapshot,
   DesktopWorkspaceChoice
-} from './model'
+} from '@workspace/collaboration/account/model'
 
 export interface DesktopAccountCapabilities {
   localCredentials: boolean

@@ -1,25 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { CruxFailure, CruxSnapshot } from '@shared/crux'
-import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 import { hasIpc } from '../../../api'
 import { useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
 import { useCrux } from '../../store'
 
-export function taskActorId(snapshot: CruxSnapshot | null, context: CruxWorkspaceContext): string | undefined {
-  if (!snapshot) return undefined
-  return context.actorId ?? (context.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : undefined)
-}
-
-export function canReadTaskSpace(snapshot: CruxSnapshot, context: CruxWorkspaceContext, spaceId: string): boolean {
-  const space = snapshot.spaces.find((candidate) => candidate.id === spaceId)
-  const actorId = taskActorId(snapshot, context)
-  return Boolean(space && context.state !== 'access-revoked' &&
-    (context.state === 'local' || actorId && space.memberIds.includes(actorId)))
-}
-
-export function taskSourceKey(snapshot: CruxSnapshot, context: CruxWorkspaceContext): string {
-  return JSON.stringify([context.key, context.instanceId, context.epoch, context.actorId, taskActorId(snapshot, context)])
-}
+export { taskActorId, canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 
 /** A later reopen is a new surface even when React batches close/open to the same ID. */
 export function useTaskSurfaceGeneration(creating = false): number {

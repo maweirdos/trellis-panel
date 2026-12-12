@@ -1,3 +1,3 @@
-@import '../../../src/renderer/src/my/my-components.css';
-@import '../../../src/renderer/src/my/my-feedback.css';
-@import '../../../src/renderer/src/my/my-shell.css';
+@import './styles/my-components.css';
+@import './styles/my-feedback.css';
+@import './styles/my-shell.css';

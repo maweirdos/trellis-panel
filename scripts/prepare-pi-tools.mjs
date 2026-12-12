@@ -5,6 +5,8 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } fr
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const PI_FIND_RELEASE = Object.freeze(JSON.parse(await readFile(join(projectRoot, 'src/main/services/pi/engine/find-runtime-release.json'), 'utf8')))
@@ -54,7 +56,7 @@ export async function preparePiTools({ root = projectRoot, platform = process.pl
   if (arch !== PI_FIND_RELEASE.arch) throw new Error('The bundled Pi find runtime requires Windows x64')
   root = await realpath(root)
   const cache = join(root, 'node_modules', '.cache', 'crux', 'pi-tools', PI_FIND_RELEASE.directory)
-  const output = join(root, 'out', 'pi-engine', 'node_modules', 'crux-pi-tools')
+  const output = join(desktopOutput(root), 'pi-engine', 'node_modules', 'crux-pi-tools')
   const previous = join(root, 'node_modules', '.cache', 'trellis-pi-tools', PI_FIND_RELEASE.directory)
   if (!await valid(cache) && await valid(previous)) {
     await checkedDirectory(root, cache)
@@ -101,6 +103,7 @@ export async function preparePiTools({ root = projectRoot, platform = process.pl
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
+    useBuild(projectRoot)
     const directory = await preparePiTools()
     if (directory) console.log(`Prepared fd ${PI_FIND_RELEASE.version} for Pi: ${directory}`)
   } catch (error) {

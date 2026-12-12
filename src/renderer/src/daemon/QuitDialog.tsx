@@ -3,15 +3,20 @@ import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
 import { X } from 'lucide-react'
 import { clsx } from 'clsx'
 import type { DaemonQuitApi, DaemonQuitState } from '../../../shared/daemon-quit'
-import { api, hasIpc } from '../api'
 import { Button, Checkbox } from '../my/ui'
 import { BrandMark } from '../my/BrandMark'
 import { normalizeUiFontSize, readStoredUiFontSize, readWindowTheme, UI_PREFERENCES_KEY, type UiFontSize } from '../my/appearance'
 import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './quit.css'
 
+declare global {
+  interface Window {
+    daemonQuit?: DaemonQuitApi
+  }
+}
+
 export function DaemonQuitDialog(): JSX.Element {
-  const bridge = (api as typeof api & { daemonQuit?: DaemonQuitApi })?.daemonQuit
+  const bridge = window.daemonQuit
   const [state, setState] = useState<DaemonQuitState | null>(null)
   const [keepRunning, setKeepRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -30,12 +35,7 @@ export function DaemonQuitDialog(): JSX.Element {
     return () => media.removeEventListener('change', update)
   }, [])
 
-  useEffect(() => {
-    if (!hasIpc || typeof api.onThemeChanged !== 'function') return
-    return api.onThemeChanged((nextTheme) => {
-      setWindowTheme(nextTheme)
-    })
-  }, [])
+  useEffect(() => bridge?.onThemeChanged(setWindowTheme), [bridge])
 
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {

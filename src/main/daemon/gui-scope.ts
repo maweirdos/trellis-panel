@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { cachedGuardianExecutable, nativeResource, powershellPath, processIdentity, protectDirectory } from './native'
+import { cachedGuardianExecutable } from './native'
+import { nativeResource, powershellPath, processIdentity, protectDirectory } from '../platform/windows-native'
 import { readBounded, writeExclusiveAtomic } from '../platform/files'
 import { nativeJobProofSchema } from './job-proof'
 import { processOwnerSchema } from '../../shared/daemon/identity'
@@ -98,7 +99,7 @@ export async function runGuiProcessBootstrap(argumentsAtLaunch = process.argv.sl
     }
     if (released.exitCode !== 0) {
       const reason = released.exitCode === null ? '未能取得退出码' : `退出码 ${released.exitCode}`
-      process.stderr.write(`[crux] 桌面进程 ${proof.root.pid} 未正常退出（${reason}）。\n`)
+      process.stderr.write(`[crux] 桌面进程 ${proof.root.pid} 未正常退出（${reason}），请运行 npm run doctor 查看启动诊断。\n`)
       return 1
     }
   }

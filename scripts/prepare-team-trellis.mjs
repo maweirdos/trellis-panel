@@ -3,6 +3,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readTeamTrellisPayload } from './install-team-trellis.mjs'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const root = realpathSync.native(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
 const key = value => process.platform === 'win32' ? value.toLowerCase() : value
@@ -30,7 +32,7 @@ function write(path, body) {
 /** Build the same validated six-file payload used by the source installer. */
 export function prepareTeamTrellisBundle() {
   const { manifest, sources } = readTeamTrellisPayload()
-  const output = join(root, 'out', 'project-tools')
+  const output = join(desktopOutput(root), 'project-tools')
   const files = manifest.files.map(entry => {
     const body = sources.get(entry.path)
     if (!body || !/^(?:task\.py|common\/(?:io|task_store|task_utils|task_authority)\.py|hooks\/linear_sync\.py)$/.test(entry.path)) throw new Error('Invalid team adapter payload entry')
@@ -43,6 +45,7 @@ export function prepareTeamTrellisBundle() {
 }
 
 if (process.argv[1] && key(resolve(process.argv[1])) === key(fileURLToPath(import.meta.url))) {
+  useBuild(root)
   const result = prepareTeamTrellisBundle()
   console.log(`Prepared crux team adapter v1 (${result.files} files): ${result.output}`)
 }

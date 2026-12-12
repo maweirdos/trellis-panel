@@ -13,8 +13,8 @@ import { supportsCorrectionLessons } from '@shared/team-governance'
 import { api, hasIpc } from '../../api'
 import type { RuntimeLaunchConfig } from '../collaboration-platform-store'
 import type { LocalExecutionSlot } from '../local-execution-slot'
-import { projectRepoMemoryKey, resolveAgentBoundRepo } from './agent-config'
-import { cruxTaskToLaunchSubject, type TaskLaunchSubject } from './subjects'
+import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
+import { cruxTaskToLaunchSubject, type TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 
 export type ExecutorChoice =
   | { key: string; kind: 'defined_agent'; agent: CruxAgent }

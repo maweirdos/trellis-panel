@@ -6,7 +6,7 @@ import { dingExecutionSchema, type DingExecution } from '../../shared/dingtalk-i
 import { readAcpHostPolicyOutcome } from '../../shared/acp-host-policy'
 import type { DingTalkExecutionPort } from '../services/integrations/dingtalk-workspace/ports'
 import { IntegrationError } from '../services/integrations/types'
-import { canonicalDirectory } from './path-utils'
+import { canonicalDirectory } from '../platform/path-utils'
 import type { DaemonRuntime } from './runtime'
 
 export type DingTalkRuntimePort = Pick<DaemonRuntime, 'pack' | 'unpack' | 'dispatch' | 'status'>

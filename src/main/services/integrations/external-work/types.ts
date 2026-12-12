@@ -17,11 +17,6 @@ export class ExternalWorkError extends Error {
   }
 }
 
-/**
- * 后端外部任务源统一插件接口（TaskTrackerPort）。
- * 每个任务管理工具（Jira、未来禅道、GitLab Issues 等）实现该接口并注册到 TaskTrackerRegistry，
- * 核心服务与守护进程不感知任何具体厂商细节。
- */
 export interface TaskTrackerPort {
   readonly providerId: ProviderId
   capabilities(connection: ResolvedConnection, signal?: AbortSignal): Promise<ExternalWorkData<'capabilities'>>

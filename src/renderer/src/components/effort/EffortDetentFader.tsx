@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { JSX, KeyboardEvent, PointerEvent } from 'react'
 import { Check, X } from 'lucide-react'
 import { BrandMark } from '../../my/BrandMark'
-import { PreferenceRow, PreferenceSection } from '../../pages/settings/PreferenceSection'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import {
   useCollaborationPlatform,
   type EffortEmblemStyle,

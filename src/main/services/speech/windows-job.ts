@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import type { SpeechAcceleration, SpeechGpuDevice } from '../../../shared/speech'
-import { protectDirectory } from '../../daemon/native'
+import { protectDirectory } from '../../platform/windows-native'
 import { createAcpJobOwner, type AcpJobOwner } from '../workcopy-use/acp-jobs'
 
 const REPLY_PREFIX = '__CRUX_SPEECH__:'

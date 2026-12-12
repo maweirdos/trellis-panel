@@ -1,4 +1,5 @@
 /** Clean-room managed stage adapter. No native process/model loop or scheduler is created here. */
+import { developmentPrdKind } from '../../../shared/contracts/document-material'
 import { createHash, randomUUID } from 'crypto'
 import { z } from 'zod'
 import { isAbsolute } from 'path'
@@ -295,7 +296,7 @@ export class AcpxWorkflowDriver implements WorkflowDriverPort {
     z.number().int().min(0).max(3).parse(plan.output.maxRepairTurns)
     if (plan.output.files.length > 16) throw new WorkflowRuntimeError('INVALID_INPUT', 'Too many output paths in one stage')
     for (const output of plan.output.files) {
-      const principal = output.kind === 'trellis-prd' ? 'prd.md' : output.kind === 'design' ? 'design.md' : null
+      const principal = output.kind === developmentPrdKind ? 'prd.md' : output.kind === 'design' ? 'design.md' : null
       if (principal && output.relativePath.replace(/\\/g, '/') !== `.trellis/tasks/${plan.taskDir}/${principal}`) throw new WorkflowRuntimeError('SCOPE_CHANGED', 'Principal PRD/design output is not under the selected crux task')
     }
   }

@@ -54,18 +54,29 @@ npm run dev
 
 ## 构建与验证
 
-桌面构建会写入当前副本的 `out/`。验证时使用独立临时副本。先运行 `npm run team:build` 准备团队包，再运行全量检查。
+`npm run dev` 使用 `out/`。生产构建每次分配独立编号，成功后更新 `dist/desktop/current.json`。目录包和安装包的编号与构建日志一致。验证时使用独立临时副本，先运行 `npm run team:build` 准备团队包。
 ```bash
 npm run team:build # 独立构建团队服务和 Web
-npm run build      # 生产构建
-npm run dist:dir   # 便携目录版 → release/win-unpacked/
-npm run dist       # NSIS 安装包 → release/crux-Setup-<version>.exe
+npm run build      # 生产构建 → dist/desktop/<编号>/out/
+npm run dist:dir   # 便携目录版 → release/<编号>/win-unpacked/
+npm run dist       # NSIS 安装包 → release/<编号>/crux-Setup-<version>.exe
 npm run typecheck          # 桌面端类型检查（自动先执行 ACP v2 与架构边界校验）
 npm run check:acpx         # ACP v2 依赖锁定与防 acpx 回流校验
 npm run check:architecture # 双宿主模块边界与静态循环依赖校验
 npm run check:ui           # 桌面与团队 Web 静态设计系统及品牌资产校验
 npm run check:all          # 一键运行桌面与团队双包的全量静态检查与许可校验
 ```
+
+## 启动排查
+
+从仓库根执行 `npm run doctor`，读取当前工作副本的依赖版本、开发入口、原生组件、最近一次桌面启动和后台交接状态。正式版默认配置使用 `npm run doctor -- --production`。诊断不会启动服务、认领旧目录或清除数据。
+
+```sh
+npm run --silent doctor -- --json
+npm run doctor -- --verify-build
+```
+
+`--verify-build` 额外复核最近成功的生产构建。`ready` 只表示上一次桌面初始化完成，当前开发后台状态用 `npm run daemon:status` 确认。看到 `handoff-failed` 时，先检查原桌面和未完成任务，保留租约文件。详见[数据与清理](docs/storage.md)和[安全问题反馈](SECURITY.md)。
 
 ## 本地验证
 

@@ -173,8 +173,9 @@ authorization. Every page has exactly one frame with `id`, `pageId`, `x`, `y`,
   recheck revision after selection, and reject application-data/history targets.
   Exports contain no private creator, native root or conversation proof.
 - Publication is explicit through the existing creation draft flow. The fixed
-  public body contains a version1 `trellis-design-bundle`; the existing256 KiB
-  publication limit applies. Desktop and team Web read this body without private
+  public body contains one version 1 `crux-design-bundle` within the 256 KiB
+  publication limit. The reader also accepts the historical bundle ID and
+  rejects multiple candidates across both IDs. Desktop and team Web read this body without private
   filesystem access. Published target anchors include `/<pageId>.html` and a
   selector. Unsupported state/locators remain visibly unresolved. Later private
   edits do not replace a published or adopted task version.

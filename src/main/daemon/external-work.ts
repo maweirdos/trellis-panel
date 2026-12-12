@@ -4,13 +4,14 @@ import {
   externalWorkResults,
   type ExternalWorkScope
 } from '../../shared/external-work'
-import { ExternalWorkError, externalWorkRegistry } from '../services/integrations/external-work'
+import { ExternalWorkError, type TaskTrackerPort } from '../services/integrations/external-work/types'
+import { integrationRegistry } from '../services/integrations/providers'
 import type { FeishuDocumentReadContext } from '../services/integrations/external-work/feishu-doc'
 import { resolveExternalLink } from '../services/integrations/external-work/link-resolver'
 import { resolveConnection } from '../services/integrations/service'
 import { IntegrationError, type ResolvedConnection } from '../services/integrations/types'
 import { DaemonError } from '../platform/errors'
-import type { ProviderDomain } from './provider-domain'
+import type { ProviderRegistration } from './provider-domain'
 
 function toDaemonError(error: unknown): DaemonError {
   if (error instanceof DaemonError) return error
@@ -51,19 +52,25 @@ function resolveScopedConnection(scope: ExternalWorkScope, assertOwner: () => vo
   return connection
 }
 
-/**
- * 安装通用外部任务源守护进程域（不硬编码任何具体厂商，统一委托给 externalWorkRegistry）。
- */
 export function installExternalWorkDomain(input: {
-  domain: ProviderDomain
+  domain: ProviderRegistration
   assertOwner(): void
   getFeishuDocumentContext?: (signal?: AbortSignal) => Promise<FeishuDocumentReadContext | null>
 }): void {
   const { domain, assertOwner, getFeishuDocumentContext } = input
-  const wrap = async <T>(scope: ExternalWorkScope, fn: (connection: ResolvedConnection) => Promise<T>): Promise<T> => {
+  const wrap = async <Result>(
+    scope: ExternalWorkScope,
+    invoke: (tracker: TaskTrackerPort, connection: ResolvedConnection) => Promise<Result>,
+    mutation?: 'task.transition' | 'task.comment'
+  ): Promise<Result> => {
     try {
+      assertOwner()
+      if (!integrationRegistry.supports(scope.providerId, 'task.tracker')) throw new DaemonError('E_UNAVAILABLE', '此集成不支持外部任务操作。')
+      if (mutation && !integrationRegistry.supports(scope.providerId, mutation)) throw new DaemonError('E_DENIED', '此任务源未声明所需写入能力。')
+      const { tracker } = await integrationRegistry.activate(scope.providerId)
+      if (!tracker) throw new DaemonError('E_UNAVAILABLE', '任务源尚未安装。')
       const connection = resolveScopedConnection(scope, assertOwner)
-      return await fn(connection)
+      return await invoke(tracker, connection)
     } catch (error) {
       throw toDaemonError(error)
     }
@@ -73,37 +80,37 @@ export function installExternalWorkDomain(input: {
     EXTERNAL_WORK_DAEMON.capabilities,
     externalWorkRequests.capabilities,
     externalWorkResults.capabilities,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.capabilities(connection, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.capabilities(connection, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.projects,
     externalWorkRequests.projects,
     externalWorkResults.projects,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.projects(connection, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.projects(connection, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.listItems,
     externalWorkRequests.listItems,
     externalWorkResults.listItems,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.listItems(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.listItems(connection, req, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.getItem,
     externalWorkRequests.getItem,
     externalWorkResults.getItem,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.getItem(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.getItem(connection, req, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.listActions,
     externalWorkRequests.listActions,
     externalWorkResults.listActions,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.listActions(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.listActions(connection, req, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.readAttachment,
     externalWorkRequests.readAttachment,
     externalWorkResults.readAttachment,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.readAttachment(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.readAttachment(connection, req, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.resolveLink,
@@ -126,12 +133,12 @@ export function installExternalWorkDomain(input: {
     EXTERNAL_WORK_DAEMON.executeAction,
     externalWorkRequests.executeAction,
     externalWorkResults.executeAction,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.executeAction(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.executeAction(connection, req, signal), 'task.transition')
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.addComment,
     externalWorkRequests.addComment,
     externalWorkResults.addComment,
-    (req, signal) => wrap(req, (connection) => externalWorkRegistry.addComment(connection, req, signal))
+    (req, signal) => wrap(req, (tracker, connection) => tracker.addComment(connection, req, signal), 'task.comment')
   )
 }

@@ -2,11 +2,11 @@ import builder from 'electron-builder'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { prepareTeamTrellisBundle } from './prepare-team-trellis.mjs'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 import { nativeBinaries, selectedNativeBuild } from '../src/main/platform/native-build.mts'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const sdk = JSON.parse(readFileSync(join(root, 'out/pi-engine/sdk-manifest.json'), 'utf8'))
 
 // 纯渲染端依赖在 electron-vite build 时已全部内联打包至 out/renderer/；
 // @open-artifact/cli 与 transcribe-cpp 已通过 extraResources 独立打包至 resources/open-artifact 与 resources/speech，
@@ -84,21 +84,33 @@ function option(name) {
   if (!value || !isAbsolute(value)) throw new Error(`${name} requires an absolute path`)
   return resolve(value)
 }
-const output = option('--output'), prepackaged = option('--prepackaged')
-const nativeBuild = !prepackaged && process.platform === 'win32'
-  ? selectedNativeBuild(join(root, 'out', 'daemon-native'))
-  : undefined
-if (sdk.version !== '1.4.0' || !Array.isArray(sdk.exclusions) || sdk.exclusions.some(pattern => typeof pattern !== 'string' || !/^!\*\*\/node_modules\/[\w@/.-]+\{,\/\*\*\/\*\}$/.test(pattern))) throw new Error('Pi packaging inventory is invalid; prepare the pinned runtime first')
-const extraAsarExclusions = computeAsarExclusions()
-const fileExclusions = [...new Set([...sdk.exclusions, ...extraAsarExclusions])]
-prepareTeamTrellisBundle()
-await builder.build({ projectDir: root,
-  targets: builder.Platform.WINDOWS.createTarget(process.argv.includes('--dir') ? 'dir' : undefined, builder.Arch.x64),
-  ...(prepackaged ? { prepackaged } : {}), publish: 'never',
-  // Builder loads electron-builder.yml itself. Re-supplying its resource arrays
-  // concatenates them and races two copies/signers on the same Node executable.
-  config: {
-    ...(output ? { directories: { output } } : {}),
+function packageInputs() {
+  const input = desktopOutput(root, true)
+  const sdk = JSON.parse(readFileSync(join(input, 'pi-engine/sdk-manifest.json'), 'utf8'))
+  if (sdk.version !== '1.4.0' || !Array.isArray(sdk.exclusions) || sdk.exclusions.some(pattern => typeof pattern !== 'string' || !/^!\*\*\/node_modules\/[\w@/.-]+\{,\/\*\*\/\*\}$/.test(pattern))) throw new Error('Pi packaging inventory is invalid; prepare the pinned runtime first')
+  const nativeBuild = process.platform === 'win32' ? selectedNativeBuild(join(input, 'daemon-native')) : undefined
+  return {
     ...(nativeBuild ? { extraResources: [{ from: nativeBuild.directory, to: 'daemon-native', filter: [...nativeBinaries] }] } : {}),
-    files: fileExclusions
-  } })
+    files: [...new Set([...sdk.exclusions, ...computeAsarExclusions()])]
+  }
+}
+
+export async function packageDesktop({ output, unpacked, prepackaged }) {
+  await builder.build({
+    projectDir: root,
+    targets: builder.Platform.WINDOWS.createTarget(unpacked ? 'dir' : undefined, builder.Arch.x64),
+    ...(prepackaged ? { prepackaged } : {}),
+    publish: 'never',
+    config: {
+      ...(output ? { directories: { output } } : {}),
+      ...(prepackaged ? {} : packageInputs())
+    }
+  })
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const prepackaged = option('--prepackaged')
+  if (!prepackaged) throw new Error('请通过 npm run dist 或 npm run dist:dir 生成完整桌面包')
+  useBuild(root)
+  await packageDesktop({ output: option('--output'), prepackaged })
+}

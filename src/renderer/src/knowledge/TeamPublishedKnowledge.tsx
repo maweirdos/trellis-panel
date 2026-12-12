@@ -5,9 +5,9 @@ import { api, hasIpc } from '../api'
 import { ConnectionPanel } from '../crux/ConnectionPanel'
 import { useCrux } from '../crux/store'
 import { Button } from '../my/ui'
-import { errorText, valueOf } from '../team/model'
+import { errorText, valueOf } from '@workspace/team/model'
 import { Documents } from '../team/Documents'
-import { useTeamOwner } from '../team/use-team-owner'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
 import '../team/team.css'
 
 function TeamPublishedKnowledgeBase({ embedded = false }: { embedded?: boolean }): JSX.Element {

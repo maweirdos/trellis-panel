@@ -81,8 +81,8 @@ export function getNativeBaselineConversion(relativePath: string, originalBytes:
   return relativePath === '.trellis/workflow.md' ? 'platform-workflow-v1' : 'removed-dispatch-v1'
 }
 
-const MANAGED_START = '<!-- TRELLIS:START -->'
-const MANAGED_END = '<!-- TRELLIS:END -->'
+export const MANAGED_START = '<!-- TRELLIS:START -->'
+export const MANAGED_END = '<!-- TRELLIS:END -->'
 const textDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /** Only the one verified managed span is replaced; bytes outside it retain their exact encoding/newlines. */

@@ -1,5 +1,5 @@
 import { existsSync, lstatSync } from 'node:fs'
-import { join } from 'node:path'
+import { dingtalkWorkspaceFile } from '../workspace-state'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { dingAppSchema, dingAccountSchema, dingAssistantSchema, dingInboxSchema, dingDeliverySchema, dingNotificationSchema, dingPreviewSchema, dingWorkspaceGrantSchema, dingPolicySchema } from '../../../../shared/dingtalk-integration'
@@ -36,7 +36,7 @@ export const digest = (value: unknown): string => createHash('sha256').update(JS
 export class DingTalkRepository {
   private readonly path: string
   private cached: { stamp: string; state: DingState } | undefined
-  constructor(directory: string, private readonly protection: DingTalkProtectionPort, private readonly assertOwner: () => void) { this.path = join(directory, 'dingtalk-workspace-v1.protected.json') }
+  constructor(directory: string, private readonly protection: DingTalkProtectionPort, private readonly assertOwner: () => void) { this.path = dingtalkWorkspaceFile(directory) }
   private readRaw(): DingState | null {
     this.assertOwner()
     if (!existsSync(this.path)) {

@@ -8,6 +8,8 @@
  *   由 Rollup 自动拆出独立动态 chunk，压降首屏加载体积与 V8 初始堆。
  */
 import { profileRoot } from '../platform/storage-paths'
+import { ownedDirectory } from '../services/private-conversations/files'
+import { prewarmDaemonIntent } from '../services/daemon-client/manager'
 import { app, session } from 'electron'
 import { registerProjectIpc } from './project'
 import { registerDaemonIpc } from './daemon'
@@ -193,11 +195,7 @@ export function registerIpc(deps: WindowDeps): void {
     }
     try {
       if (rawIntent === 'conversation.compose') {
-        const [{ prewarmConversationWorkspace }, { ownedDirectory }, { prewarmDaemonIntent }] = await Promise.all([
-          import('../services/daemon-client/runtime'),
-          import('../services/private-conversations/files'),
-          import('../services/daemon-client/manager')
-        ])
+        const { prewarmConversationWorkspace } = await import('../services/daemon-client/runtime')
         const targetRoot = getProjectRoot() || ownedDirectory(profileRoot(app), 'conversation-v2-workspace')
         void prewarmConversationWorkspace(targetRoot)
         void prewarmDaemonIntent('conversation.compose')
@@ -213,12 +211,12 @@ export function registerIpc(deps: WindowDeps): void {
       }
       if (rawIntent === 'settings.integrations') {
         void ensureLazyDomainLoaded('integrations')
-        void import('../services/daemon-client/manager').then(m => m.prewarmDaemonIntent('settings.integrations')).catch(() => {})
+        void prewarmDaemonIntent('settings.integrations')
         return { ok: true }
       }
       if (rawIntent === 'knowledge.open') {
         void ensureLazyDomainLoaded('knowledge-access')
-        void import('../services/daemon-client/manager').then(m => m.prewarmDaemonIntent('knowledge.open')).catch(() => {})
+        void prewarmDaemonIntent('knowledge.open')
         return { ok: true }
       }
       return { ok: true, skipped: true }

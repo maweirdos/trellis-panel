@@ -6,7 +6,7 @@ import { DAEMON_LIMITS, daemonPreferencesSchema, type DaemonPreferences } from '
 import { processOwnerSchema, workspaceGrantSchema, type ProcessOwner, type WorkspaceGrant } from '../../shared/daemon/identity'
 import { kernelCommandReceiptSchema as commandReceiptSchema, kernelDaemonEventSchema as daemonEventSchema } from '../../shared/daemon/kernel-protocol'
 import type { DaemonEvent, DaemonRequest, EventCursor } from '../../shared/daemon'
-import { integrationJobCountsSchema, integrationJobSchema, type IntegrationJob, type IntegrationJobState } from '../../shared/integration-work'
+import { integrationJobCountsSchema, integrationJobSchema, integrationSourceSchema, type IntegrationJob, type IntegrationJobState } from '../../shared/integration-work'
 import { canonicalWorkflowJson } from '../../shared/workflow'
 import { readBounded, writeAtomic } from '../platform/files'
 import { DaemonError } from '../platform/errors'
@@ -211,6 +211,7 @@ export class DaemonRepository {
     })
   }
   enqueue(request: DaemonRequest, input: Pick<IntegrationJob, 'source' | 'input'>, grant: WorkspaceGrant): IntegrationJob {
+    if (!integrationSourceSchema.safeParse(input.source).success) throw new DaemonError('E_DENIED', 'The requested integration source is not installed.')
     return this.command(request, ({ state, emit }) => {
       if (state.jobs.some((job) => job.state === 'unknown' && (job.workspaceId === grant.workspaceId || job.source.connectionId === input.source.connectionId && job.source.instanceId === input.source.instanceId))) throw new DaemonError('E_CONFLICT', 'Uncertain work retains this workspace/connection. Reconcile its original job before admitting another operation.')
       if (state.jobs.length >= DAEMON_LIMITS.jobs || state.jobs.filter((job) => job.workspaceId === grant.workspaceId && activeJob(job)).length >= DAEMON_LIMITS.jobsPerWorkspace) throw new DaemonError('E_BUSY', 'The durable integration work limit is reached.')

@@ -1,4 +1,4 @@
-import { nativeDiagnosticSchema } from './native-diagnostic'
+import { nativeDiagnosticSchema } from '../platform/native-diagnostic'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { readBounded, writeAtomic } from '../platform/files'

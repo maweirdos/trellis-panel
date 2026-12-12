@@ -1,7 +1,7 @@
 import { createContext, Suspense, useContext, type ComponentType, type ReactNode } from 'react'
-import type { OpenArtifactFrameProps } from '../../../src/renderer/src/open-artifact/frame-types'
-import { EmptyState } from '../../../src/renderer/src/my/ui'
-import { PageLoading } from '../../../src/renderer/src/my/layout/PageLoading'
+import type { OpenArtifactFrameProps } from './frame-types'
+import { EmptyState } from './controls/ui'
+import { PageLoading } from './controls/PageLoading'
 
 export interface EmbeddedCruxChatConfig {
   onClose: () => void

@@ -4,7 +4,7 @@ import type { TeamTaskMaterialView } from '@shared/team-task-materials'
 import { Button, DisclosureGrid, Tabs } from '../../my/ui'
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, inputClass, textareaClass } from '../ui'
-import { TASK_MATERIAL_LABELS, taskMaterialTime } from './material-presentation'
+import { TASK_MATERIAL_LABELS, taskMaterialTime } from '@workspace/collaboration/task-materials/material-presentation'
 
 export type MaterialSaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'unknown' | 'error' | 'conflict'
 const SAVE_LABEL: Record<MaterialSaveState, string> = {

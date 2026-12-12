@@ -16,7 +16,7 @@ import type {
   CompanionHostBridge,
   CompanionStageMode,
   CompanionTab
-} from './types'
+} from '@workspace/collaboration/companion/types'
 import './workspace-companion.css'
 
 export interface WorkspaceCompanionShellProps {

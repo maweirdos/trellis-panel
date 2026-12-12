@@ -1,7 +1,7 @@
 import { useLayoutEffect } from 'react'
 import type { TrayNavigation, TrayWorkspace } from '@shared/tray-menu'
 import type { AcpAgentStatus } from '@shared/types'
-import { taskActorId, taskSourceKey } from '../crux/pages/task-detail/use-task-source'
+import { taskActorId, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../acp/useRuntimeInventoryRefresh'
 import { api } from '../api'
 import { buildActivitySections, computeTopbarActivitySummary } from '../applications/activity-model'
@@ -32,7 +32,7 @@ function display(value: string, fallback = ''): string {
 
 async function importModels() {
   const [inbox, runtime, { getToolBrand }] = await Promise.all([
-    import('../crux/inbox-model'),
+    import('@workspace/collaboration/inbox-model'),
     import('../acp/runtime-status'),
     import('@shared/tool-brands')
   ])

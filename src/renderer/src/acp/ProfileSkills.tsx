@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { Loader2 } from 'lucide-react'
 import { api, hasIpc } from '../api'
 import { Button, Checkbox } from '../my/ui'
-import { relativePathUnderRoot, sameRelativeDocumentPath } from '../reader/reader-paths'
+import { relativePathUnderRoot, sameRelativeDocumentPath } from '@workspace/reader/reader-paths'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { acpSkillPathSchema } from '../../../shared/acp-context'
 

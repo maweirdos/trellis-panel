@@ -3,7 +3,8 @@ import { TextDecoder } from 'node:util'
 import { z } from 'zod'
 import { DAEMON_LIMITS } from '../../shared/daemon/core'
 import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
-import { cachedPipeExecutable, nativeResource, powershellPath } from './native'
+import { cachedPipeExecutable } from './native'
+import { nativeResource, powershellPath } from '../platform/windows-native'
 import { DaemonError } from '../platform/errors'
 
 export interface NativePeer {

@@ -5,6 +5,7 @@ import { prepareDevHost } from './prepare-dev-host.mjs'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { useBuild } from '../src/main/platform/build-use.mts'
+import { prepareDesktop } from './prepare-desktop.mjs'
 
 const require = createRequire(import.meta.url)
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -19,13 +20,18 @@ if (process.platform === 'win32' && process.env.CRUX_DEV_ABSOLUTE_ENTRY !== '1')
   process.exit(child.status ?? 1)
 }
 delete process.env.CRUX_DEV_ABSOLUTE_ENTRY
-useBuild(root)
+delete process.env.CRUX_BUILD_ID
+useBuild(root, true)
 const forwardedIndex = args.indexOf('--')
 const forwarded = forwardedIndex < 0 ? JSON.parse(process.env.ELECTRON_CLI_ARGS || '[]') : args.slice(forwardedIndex + 1)
 if (!Array.isArray(forwarded) || forwarded.some(value => typeof value !== 'string')) throw new Error('Electron arguments must be a string array')
 if (forwarded.some(value => value.startsWith('--trellis-gui-contained=') ||
   (value.startsWith('--trellis-role=') && value !== '--trellis-role=gui'))) throw new Error('Development starts the GUI launcher only')
 const guiArgs = [...forwarded.filter(value => !value.startsWith('--trellis-role=')), '--trellis-role=gui-launcher']
+if (args.slice(0, forwardedIndex < 0 ? undefined : forwardedIndex).some(arg => /^--outDir(?:=|$)/.test(arg))) {
+  throw new Error('开发入口与后台必须使用同一个受管输出目录')
+}
+await prepareDesktop(root, false)
 if (forwardedIndex < 0) args.push('--', ...guiArgs)
 else args.splice(forwardedIndex + 1, args.length, ...guiArgs)
 // electron-vite main rebuilds inherit this launch, renderer HMR does not create

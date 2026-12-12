@@ -7,8 +7,8 @@ import { InteractionScope, useInteractionActive } from '../../../utils/interacti
 import { ContextSidebarPane } from '../../layout/ContextRegion'
 import { projectRootKey } from '../../navigation'
 import { Button, DisclosureGrid, ModalPresence, Tooltip } from '../../ui'
-import { PreferenceSection } from '../../../pages/settings/PreferenceSection'
-import '../../../pages/settings/preferences.css'
+import { PreferenceSection } from '@workspace/controls/PreferenceSection'
+import '@workspace/styles/preferences.css'
 import { integrationBridgeMessage, integrationBridgeState } from './bridge'
 import { ConnectionEditor } from './ConnectionEditor'
 import { BindingEditor, ConnectionPanel } from './ConnectionPanel'
@@ -72,7 +72,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
     : undefined
   const connections = data?.connections.filter((item) => item.providerId === entry?.providerId) ?? []
   const connection = connections.find((item) => item.id === connectionId) ?? connections[0]
-  const authorizationAvailable = data?.authorizationProviders.includes(entry?.providerId ?? 'jira') ?? false
+  const authorizationAvailable = Boolean(entry && data?.authorizationProviders.includes(entry.providerId))
   const selectionOwner = JSON.stringify([entry?.id, root, connectionId])
   const owner = JSON.stringify([entry?.id, root, connection?.id, connection?.revision])
   const latestOwner = useRef(owner)

@@ -1,7 +1,7 @@
 import { rememberVisit } from '../my/personal-history'
 import { PageContent, PageSection } from '../my/layout/PageLayout'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { PageLoading } from '../my/layout/PageLoading'
+import { PageLoading } from '@workspace/controls/PageLoading'
 import {
   FileText,
   BookOpenText,
@@ -29,7 +29,7 @@ import { MarkdownView } from '../components/MarkdownView'
 import { DocumentReader } from '../reader/DocumentReader'
 import { confirmDialog } from '../components/Dialogs'
 import { projectRootKey } from '../my/navigation'
-import { relativePathUnderRoot } from '../reader/reader-paths'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
 import { stageKnowledgeReferenceHandoff } from '../acp/knowledge-reference-handoff'
 import { Button, Dropdown, DropdownItem, Modal, SearchInput } from '../my/ui'
 import { useMy } from '../my/store'

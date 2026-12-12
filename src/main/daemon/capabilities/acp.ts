@@ -11,7 +11,7 @@ import { configurePrivateNativeSession, recoverPrivateNativeModel } from '../../
 import { readRegular } from '../../services/private-conversations/files'
 import { utf8 } from '../../services/private-conversations/requirement-files'
 import { DaemonError } from '../../platform/errors'
-import { withPrivateAcpOwner } from '../private-acp-scope'
+import { withPrivateAcpOwner } from '../../services/private-conversations/private-acp-scope'
 import type { AcpCapability, DaemonCapabilityKernelPorts } from './ports'
 
 const WORKFLOW_ORIGIN_CHECKER_KEY = Symbol.for('crux.managedWorkflowOriginChecker')

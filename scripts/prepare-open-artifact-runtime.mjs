@@ -12,6 +12,8 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { desktopOutput } from './desktop-output.mts'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const PACKAGE_NAME = '@open-artifact/cli'
 const EXPECTED_VERSION = '0.17.0'
@@ -234,7 +236,7 @@ export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(
   const source = isCustomFork
     ? resolve(root, customSourceEnv)
     : join(root, 'node_modules', ...PACKAGE_NAME.split('/'))
-  const output = join(root, 'out', 'open-artifact')
+  const output = join(desktopOutput(root), 'open-artifact')
   const local = relative(root, output)
   if (!local || local.startsWith('..') || isAbsolute(local)) {
     throw new Error('Open Artifact runtime output is outside the project')
@@ -329,9 +331,10 @@ export function prepareOpenArtifactRuntime(root = resolve(dirname(fileURLToPath(
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  useBuild(resolve(import.meta.dirname, '..'), true)
   if (process.argv.includes('--overlay-only')) {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-    const output = join(root, 'out', 'open-artifact')
+    const output = join(desktopOutput(root), 'open-artifact')
     const locale = (process.env['CRUX_OPEN_ARTIFACT_LOCALE'] || DEFAULT_LOCALE).trim() || DEFAULT_LOCALE
     const result = injectEditorLocalizationOverlay(root, output, locale)
     console.log(`Updated Open Artifact overlay (${locale}, editors=${result.editors.length}, fp=${result.fingerprint})`)

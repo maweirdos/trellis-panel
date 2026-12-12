@@ -8,7 +8,8 @@ Read before modifying external provider adapters, credentials, project bindings,
 
 - Shared boundary: `src/shared/integrations.ts`, `IntegrationApi`, `BindingRequest`, `ConnectionRequest`, and Zod request/connection/binding/receipt/reference schemas.
 - IPC: `ipcInvoke.integration.*` centrally registers explicit `integration:action` channels. Preload exposes `api.integrations`; failures use `ipcFail` with machine-readable codes.
-- Registry: `IntegrationRegistry.register(provider)` / `get(providerId)` / `catalog()`; declared capabilities must have corresponding task/repository/notification/knowledge ports.
+- `new IntegrationRegistry(catalog, connectors)` binds the shared manifests to a typed connector map. `catalog()`, `manifest(id)`, `supports(id, capability)` and `validate(connection)` are synchronous. `activate(id)` returns the checked ports asynchronously.
+- `activateConnection(input)` and `activateBinding(input, capability)` recheck the selected connection or binding after module loading. `knowledgePort(connection, 'knowledge.publish')` requires explicit publication support before creating a pending receipt.
 - Configuration: `saveConnection(input)`, `saveBinding(input)`, `resolveConnection(input)`, `resolveBinding(input)` in `services/integrations/service.ts`.
 - Source: `jiraContext({expectedRoot})`, `jiraSearch({...BindingRequest,jql,requestId})`, `jiraTransitions`, `jiraTransition`, `jiraComment`. Local import extends existing `createTaskFromJira` with optional `integration: BindingRequest`.
 - Local associations: `links({expectedRoot,taskDir})`, `attach({...BindingRequest,taskDir,object})`, `unlink({expectedRoot,taskDir,linkId})`.
@@ -19,6 +20,16 @@ Read before modifying external provider adapters, credentials, project bindings,
 - Jira HTTPS relay: authenticated device `POST /api/integrations/jira/oauth/relay`; per-attempt capability `POST /api/integrations/jira/oauth/relay/:relayId/poll` and `/cancel`; browser `GET /auth/jira/callback`.
 
 ## 3. Contracts
+
+### Connector registration
+
+`INTEGRATION_CATALOG` supplies `ProviderId`, `providerIdSchema` and the default directory rows. Keep stable IDs and display roles separate. `services/integrations/providers/index.ts` owns the only connector map. Each entry uses `apiVersion: 1`, optional `requires`, synchronous `validate` and `activate(scope)`. Use literal dynamic imports for SDKs and implementation modules. `scope.defer(release)` must immediately follow resource acquisition. Check `scope.signal` during startup.
+
+`repository.read`, `knowledge.read`, `notification.send`, `task.search` and `task.tracker` map to `repository`, `knowledge`, `notification`, `tasks` and `tracker`. The tracker ID must equal the connector ID. Tracker mutations require `task.transition` or `task.comment`. Check the operation's declared capability even if the adapter implements a broader interface. The native owner supplies only the selected connection after grant, revision and instance checks.
+
+`ownConnectors` binds the process registry. `shutdownConnectors()` releases it after domain cleanup. Background jobs and listeners belong to the daemon instance and must never be attached to process-wide connector objects. See [daemon contracts](integration-daemon.md) for method ownership.
+
+`retainedProviderIdSchema` accepts stable IDs matching `extensionIdPattern` in protected connections, including deletion markers. `retainedIntegrationSourceSchema` preserves the original ID in a job. `providerIdSchema` and `integrationSourceSchema` restrict live connections and job admission to the current catalog. Preserve missing providers in the stored state when updating unrelated settings. Never project their configuration, binding or secret fields into the active snapshot. Repeat the installed-source check before dispatch or reconciliation.
 
 ### Daemon authority cutover
 
@@ -113,6 +124,12 @@ DingTalk and Feishu accept only their documented HTTPS group-bot hosts/paths. Op
 
 | Condition | Result |
 | --- | --- |
+| Duplicate ID, missing factory or dependency, unsupported API version, dependency cycle, public and secret field sharing a key | Reject registration before activation |
+| Missing or undeclared implementation port, mismatched task source or undeclared write | Deny dispatch before transport |
+| Activation fails with successful rollback | Only that activation fails. A later explicit request can retry |
+| Cleanup fails | Keep the failed ID unavailable and report incomplete shutdown |
+| Well-formed stored ID absent from the current build | Start normally, retain the data, omit inactive connections and skip dispatch |
+| Invalid stored identity, malformed record or unsupported version | Reject the state and preserve the original data |
 | Invalid payload or missing required connection field | `E_INVALID_ARG`; no side effects |
 | Project, connection revision, or binding revision changed | `E_CONFLICT`; reload/review current owner |
 | Disabled connection/binding or unavailable protected credentials | `E_DENIED` or conflict; no outgoing operation |
@@ -128,6 +145,10 @@ DingTalk and Feishu accept only their documented HTTPS group-bot hosts/paths. Op
 
 ## 5. Good / Base / Bad Cases
 
+- Good: a new repository manifest and its typed factory appear in the default directory. Metadata reads do not start jobs or load repository SDKs.
+- Base: the three GitLab presentation roles share one provider ID and one protected connection owner.
+- Bad: selecting another workspace during module loading cannot transfer a pending write to the new connection.
+
 - Desktop runtime skew is distinct from browser preview: a base `window.crux` without complete `integrations` methods means the loaded preload is outdated. Missing `integration:*` handlers mean the loaded main process is outdated. Classify these separately and give a full application restart instruction; a renderer-only refresh cannot load new main handlers. Config forms remain inspectable, but saving still requires the real bridge. Never simulate persistence or store draft credentials in browser storage.
 
 - Good: two Jira instances have `PROJ-1`; namespace matching and directory suffixes keep their imports separate.
@@ -139,11 +160,17 @@ DingTalk and Feishu accept only their documented HTTPS group-bot hosts/paths. Op
 
 ## 6. Required Verification Points
 
+In a separate OS TEMP copy, exercise a new connector through the shared directory, native actions and protected repository. Cover concurrent first access, dependency rejection, rollback, late cancellation, stale revisions, disabling and removal. Use controlled transports for signing and business-code checks. Run `npm run check:all` and verify that the production daemon loads each required chunk.
+
+Start the same isolated profile with a connector present, absent and restored. Include both an enabled connection and a deletion marker. Save another provider during the absence. Verify the original connection ID, revision and credentials after restoration, and verify that the deleted connection stays deleted.
+
 Run the applicable production checks (`check:acpx`, `check:ui`, `typecheck`, `build`, plus team-service typecheck/build when changed). Keep validation scripts, fixtures, mocks, screenshots and reports only in OS TEMP; do not stage or commit them. Cover CJS/ESM SDK loading, proxy/cancellation behavior, strict persistence failures, source namespace ambiguity, reference upsert/unlink identity, credential patch semantics and vendor result envelopes. Controlled-provider verification and authenticated live-provider acceptance are separate; neither a public metadata response nor a simulated token response proves a real Jira login or mutation.
 
 Verify HTTP/HTTPS across Basic/PAT/OAuth, ports and context paths, `/myself` identity fencing, exact local and legacy team callbacks, one-use state, invalid/duplicate callbacks, port conflicts, cancellation, stale revisions, concurrent refresh, durable unknown refresh markers and GUI-independent access. Assert that stored Jira secrets and tokens are never returned to renderer or sent to the team relay, and that authentication does not replay a comment or transition. Real Jira acceptance must separately confirm code/refresh form-body interoperability, required HTTP administrator properties, registered callback routing and the designated live user.
 
 ## 7. Wrong vs Correct
+
+Resolve a tracker with `(await integrationRegistry.activate(scope.providerId)).tracker` after checking `task.tracker`. A second mutable tracker map can silently replace an existing owner or attach the wrong credentials.
 
 Wrong: identify a Jira source by issue key, pass saved credentials back to renderer, call a global SDK from a component, or retry an unknown POST.
 

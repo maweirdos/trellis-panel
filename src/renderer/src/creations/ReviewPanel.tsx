@@ -3,7 +3,7 @@ import { Check, CircleAlert, CircleHelp, Lightbulb, Link2Off, MessageSquare, Mes
 import type { CreationComment, CreationView } from '@shared/creations'
 import { Button, Checkbox, LabeledDisclosure, Dropdown, DropdownItem } from '../my/ui'
 import { useCrux } from '../crux/store'
-import { targetLabel, type CreationTarget } from './creation-state'
+import { targetLabel, type CreationTarget } from '@workspace/creations/creation-state'
 import type { useCreationCommands } from './hooks'
 
 const severityLabels: Record<CreationComment['severity'], string> = { required: '必须修改', suggestion: '建议', question: '疑问' }

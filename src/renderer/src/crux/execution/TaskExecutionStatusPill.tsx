@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type JSX } from 'react'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { executorDisplayName, pickPreferredTaskSession, statusToneLabel } from './helpers'
+import { executorDisplayName, pickPreferredTaskSession, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 

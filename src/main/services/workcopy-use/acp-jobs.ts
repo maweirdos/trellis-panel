@@ -8,7 +8,7 @@ import { workcopyOwnerSchema, type WorkcopyOwner } from '../../../shared/workcop
 import { DaemonError } from '../../platform/errors'
 import { isOwnedJobName } from '../../platform/legacy-layout'
 import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
-import { powershellPath, processIdentity, sameOwner } from '../../daemon/native'
+import { powershellPath, processIdentity, sameOwner } from '../../platform/windows-native'
 import { fastCleanAcpJob } from '../../platform/win32-fast'
 import { workcopyOwnerKey } from './owner-journal'
 import { kernelLifetime, kernelLifetimeSchema, kernelReplaced } from './kernel-lifetime'

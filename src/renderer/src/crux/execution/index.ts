@@ -12,8 +12,8 @@ export { TaskExecutionStatusPill } from './TaskExecutionStatusPill'
 export {
   cruxTaskToLaunchSubject,
   externalWorkToLaunchSubject,
-} from './subjects'
-export type { TaskLaunchSubject } from './subjects'
+} from '@workspace/collaboration/execution/subjects'
+export type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 export type { TaskLaunchActionProps } from './TaskLaunchAction'
 export type { TaskExecutionStageProps } from './TaskExecutionStage'
 export type { TaskExecutionHistoryTabProps } from './TaskExecutionHistoryTab'

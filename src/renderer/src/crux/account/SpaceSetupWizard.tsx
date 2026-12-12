@@ -15,7 +15,7 @@ import {
 } from '@shared/crux-space-presets'
 import { api } from '../../api'
 import { Button, Checkbox, DisclosureGrid, Tooltip } from '../../my/ui'
-import type { SemanticTone } from '../identity-tone'
+import type { SemanticTone } from '@workspace/collaboration/identity-tone'
 import { Select } from '../ui'
 import { useCrux } from '../store'
 

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { prepareDevHost } from './prepare-dev-host.mjs'
+import { useBuild } from '../src/main/platform/build-use.mts'
 
 const command = process.argv[2]
 if (!command || process.argv.length !== 3 || !['status', 'stop', 'restart'].includes(command)) {
@@ -9,6 +10,7 @@ if (!command || process.argv.length !== 3 || !['status', 'stop', 'restart'].incl
   process.exit(1)
 }
 
+useBuild(resolve(import.meta.dirname, '..'))
 const executable = process.platform === 'win32' ? await prepareDevHost() : process.execPath
 const child = spawn(executable, [resolve(import.meta.dirname, '../out/main/daemon-cli.js'), 'daemon', command], {
   cwd: process.cwd(),

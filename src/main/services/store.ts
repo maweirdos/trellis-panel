@@ -6,7 +6,7 @@ import { randomBytes } from 'crypto'
 import { WEKNORA_DEFAULTS } from '../../shared/types'
 import type { AcpRuntimeDefaults, Settings } from '../../shared/types'
 import { atomicWriteText } from './local-task/prd'
-import { assertLegacySettingsWriter } from '../daemon/settings-owner'
+import { assertLegacySettingsWriter } from './storage/settings-checkpoint'
 import { settingsPersistence } from './store-port'
 
 const DEFAULTS: Settings = {

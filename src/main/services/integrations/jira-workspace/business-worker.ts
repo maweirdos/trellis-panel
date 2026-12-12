@@ -2,13 +2,11 @@ import { randomUUID } from 'node:crypto'
 import type { WorkspaceGrant, DaemonRequest } from '../../../../shared/daemon'
 import { cruxTaskActionSchema } from '../../../../shared/crux-schema'
 import type { IntegrationJob } from '../../../../shared/integration-work'
-import type { DaemonRepository } from '../../../daemon/repository'
-import type { IntegrationScheduler } from '../../../daemon/scheduler'
 import type { NativeTeamBusinessSender } from '../../crux/task-progress-sender'
-import type { IntegrationWorkPort } from '../work-ports'
+import type { IntegrationJobLedger, IntegrationJobScheduler, IntegrationWorkPort } from '../work-ports'
 import { stableUuid } from './business-hooks'
 import { JiraWorkspaceRepository, digest } from './repository'
-import { sameGrant, JiraWorkspaceError, type JiraWorkspaceAuthority } from './types'
+import { jiraJobSource, sameGrant, JiraWorkspaceError, type JiraWorkspaceAuthority } from './types'
 import { JiraRemote } from './lib/remote'
 import { prepareTransition, applyTransition } from './lib/writes'
 
@@ -18,7 +16,7 @@ class IneligibleBusinessAction extends Error {}
 export class JiraBusinessWorker implements IntegrationWorkPort {
   private lastPollAt = 0
   private static readonly MIN_POLL_INTERVAL_MS = 10_000
-  constructor(private readonly repository: JiraWorkspaceRepository, private readonly authority: JiraWorkspaceAuthority, private readonly ledger: DaemonRepository, private readonly scheduler: IntegrationScheduler, private readonly sender: () => NativeTeamBusinessSender, private readonly profileId: string) {}
+  constructor(private readonly repository: JiraWorkspaceRepository, private readonly authority: JiraWorkspaceAuthority, private readonly ledger: IntegrationJobLedger, private readonly scheduler: IntegrationJobScheduler, private readonly sender: () => NativeTeamBusinessSender, private readonly profileId: string) {}
   supports(kind: IntegrationJob['input']['kind']): boolean { return kind === 'notification' }
   private entry(job: IntegrationJob): Entry {
     const entry = this.repository.read().businessDispatches.find(item => item.jobId === job.id)
@@ -111,7 +109,7 @@ export class JiraBusinessWorker implements IntegrationWorkPort {
               await this.report(entry, 'admitted')
               if (job.state === 'paused') { await this.guard(entry); this.ledger.transition(job.id, job.revision, job.ownerEpoch, 'queued', entry.evidenceRef) }
             } else if (job.state === 'unknown' || entry.state === 'applied' || entry.state === 'blocked') {
-              const result = await this.reconcile({ job, workspace: entry.workspace, connection: await this.authority.resolve(entry.workspace, job.source) })
+              const result = await this.reconcile({ job, workspace: entry.workspace, connection: await this.authority.resolve(entry.workspace, jiraJobSource(job)) })
               const latest = this.ledger.job(job.id, job.workspaceId)
               if (result.resolved && latest?.state === 'unknown') this.ledger.transition(job.id, latest.revision, latest.ownerEpoch, entry.state === 'blocked' ? 'partially-failed' : 'completed', result.evidenceRef, { cursor: latest.cursor, counts: { processed: Math.max(1, latest.counts.processed), failed: entry.state === 'blocked' ? Math.max(1, latest.counts.failed) : latest.counts.failed, total: latest.counts.total ?? 1 } })
               else if (result.resolved && entry.state === 'blocked' && latest && ['queued', 'paused'].includes(latest.state)) this.ledger.transition(job.id, latest.revision, latest.ownerEpoch, 'cancelled', result.evidenceRef)

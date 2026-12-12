@@ -1,4 +1,5 @@
 /** Additive, clean-room facts/contracts. Validation does not grant authorization. */
+import { documentMaterialKinds, projectFileSourceKind } from '../contracts/document-material'
 import { z } from 'zod'
 import {
   WORKFLOW_CONTRACT_VERSION, definitionRefSchema, runRefSchema, stepRefSchema,
@@ -46,14 +47,14 @@ export const agentRoleRevisionSchema = z.object({
 
 const relativeMaterialPath = z.string().min(1).refine((value) => !/^[\\/]|^[a-zA-Z]:/.test(value) && !value.split(/[\\/]/).includes('..'), 'Material paths must be workspace-relative')
 export const materialSourceSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('trellis-file'), relativePath: relativeMaterialPath }).strict(),
+  z.object({ kind: z.literal(projectFileSourceKind), relativePath: relativeMaterialPath }).strict(),
   z.object({ kind: z.literal('published'), publicationId: workflowIdSchema }).strict(),
   z.object({ kind: z.literal('external'), instanceId: workflowIdSchema, objectId: workflowIdSchema }).strict()
 ])
 export const materialVersionSchema = z.object({
   materialId: workflowIdSchema,
   version: workflowIdSchema,
-  kind: z.enum(['product-requirement', 'trellis-prd', 'design', 'spec', 'code', 'feedback', 'other']),
+  kind: z.enum(documentMaterialKinds),
   source: materialSourceSchema,
   sourceDigest: workflowDigestSchema.nullable()
 }).strict()

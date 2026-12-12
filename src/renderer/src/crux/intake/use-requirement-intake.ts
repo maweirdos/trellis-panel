@@ -5,8 +5,8 @@ import { api } from '../../api'
 import { useCrux } from '../store'
 import { useTaskDraftField, type TaskDraft } from '../pages/task-detail/task-drafts'
 import { useTaskMutation, useTaskSource } from '../pages/task-detail/use-task-source'
-import { discussionInput } from './requirements'
-import { contentErrorMessage } from './content-errors'
+import { discussionInput } from '@workspace/collaboration/intake/requirements'
+import { contentErrorMessage } from '@workspace/collaboration/intake/content-errors'
 
 export type IntakeFile = { name: string; text: string }
 export type IntakeAdoption = { taskId: string; taskCreatedAt: string; jobId: string; text: string; title: string; criteria: string[]; reviewerId: string; mode?: 'draft' | 'review' }

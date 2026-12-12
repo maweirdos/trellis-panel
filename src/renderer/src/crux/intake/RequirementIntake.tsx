@@ -2,7 +2,8 @@ import { useEffect, useId, useState, type JSX } from 'react'
 import { AlertCircle, ArrowLeft, Check, ChevronRight, FileText, Loader2, PenLine, Send, Settings2, Sparkles, X } from 'lucide-react'
 import type { CruxSnapshot } from '@shared/crux'
 import { MarkdownView } from '../../components/MarkdownView'
-import { TeamContentSettings } from '../../components/team/TeamContentSettings'
+import { TeamContentSettings } from '@workspace/team-content'
+import { api } from '../../api'
 import { Button, DisclosureGrid, Tooltip } from '../../my/ui'
 import { useEscLayer } from '../../utils/use-esc-layer'
 import { useCrux } from '../store'
@@ -251,7 +252,7 @@ export function RequirementIntake({
           )}
           {configuring && intake.readiness?.canManage && (
             <fieldset disabled={inputDisabled} className="border-0 p-0">
-              <TeamContentSettings workspaceKey={intake.scope.workspaceKey} teamId={intake.readiness.teamId} onChanged={() => { void intake.refreshReadiness(); setConfiguring(false) }} />
+              <TeamContentSettings contentApi={api.teamContent} workspaceKey={intake.scope.workspaceKey} teamId={intake.readiness.teamId} onChanged={() => { void intake.refreshReadiness(); setConfiguring(false) }} />
             </fieldset>
           )}
           <div className="intake-composer">

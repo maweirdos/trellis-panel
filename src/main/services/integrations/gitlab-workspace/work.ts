@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { IntegrationWorkPort } from '../work-ports'
 import type { WorkspaceGrant } from '../../../../shared/daemon'
+import type { RetainedIntegrationSource } from '../../../../shared/integration-work'
 import type { GitlabBinding, GitlabFields, GitlabIssue, GitlabPermission } from '../../../../shared/gitlab-integration'
 import { IntegrationError, type ResolvedConnection } from '../types'
 import { GitlabIssueAdapter } from './adapter'
@@ -9,7 +10,9 @@ import type { GitlabWorkspacePorts } from './ports'
 import type { GitlabBaseline, GitlabEffect } from './types'
 
 const cursorSchema = z.object({ page: z.number().int().min(1).max(201), index: z.number().int().min(0).max(30), since: z.string().optional(), until: z.string(), locals: z.number().int().nonnegative(), hadFailures: z.boolean(), phase: z.enum(['local', 'remote']) }).strict()
-export function sameSource(a: GitlabBinding['plan']['source'], b: GitlabBinding['plan']['source']): boolean { return (Object.keys(a) as (keyof typeof a)[]).every((key) => a[key] === b[key]) }
+export function sameSource(expected: GitlabBinding['plan']['source'], actual: RetainedIntegrationSource): boolean {
+  return (Object.keys(expected) as (keyof typeof expected)[]).every(key => expected[key] === actual[key])
+}
 export function assertBindingOwner(binding: GitlabBinding, workspace: WorkspaceGrant, c: ResolvedConnection, profileId: string): void {
   const source = binding.plan.source
   if (binding.plan.target.profileId !== profileId || source.providerId !== 'gitlab' || workspace.workspaceId !== binding.owner.workspaceId || binding.plan.target.workspaceId !== workspace.workspaceId || workspace.grantId !== binding.owner.grantId || workspace.revision !== binding.owner.grantRevision || source.connectionId !== c.public.id || source.connectionRevision !== c.public.revision || source.instanceId !== c.instanceId || source.remoteProjectId !== binding.project.id || source.bindingId !== binding.plan.id || binding.mapping.revision !== binding.plan.fieldMappingRevision || c.public.providerId !== 'gitlab') throw new IntegrationError('GitLab 工作区、实例或连接修订已变更', 'conflict')

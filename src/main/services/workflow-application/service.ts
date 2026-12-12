@@ -1,4 +1,5 @@
 /** Main-owned application coordinator; native transport and transcript stay in ACP. */
+import { developmentPrdKind, projectFileSourceKind } from '../../../shared/contracts/document-material'
 import { promises as fs } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -35,7 +36,8 @@ import { resolveAuthorizedDocumentPath } from '../documents/paths'
 import { sameRoot } from '../observability/identity'
 import { resolveApplicationRoot, loadApplicationIdentity, resolveApplicationTask, type ApplicationIdentity, type ApplicationTask } from './identity'
 import { WorkflowApplicationError, type WorkflowApplicationOptions, type ResolvedApplicationDefinition, type ApplicationLiveRun, type PreparedApplicationStage, type ApplicationRevisionCandidate, type PendingApplicationRevision } from './types'
-import { WORKFLOW_FEEDBACK_META, captureApplicationFeedback, assertApplicationFeedbackIncluded, applicationFeedbackMetadataSchema,
+import { WORKFLOW_APPLICATION_META, WORKFLOW_FEEDBACK_META } from './manifest-keys'
+import { captureApplicationFeedback, assertApplicationFeedbackIncluded, applicationFeedbackMetadataSchema,
   type PreparedApplicationFeedback, type ApplicationFeedbackResolver, type ApplicationFeedbackPreview } from './feedback-materials'
 import { requirementConfirmedSchema, requirementDesignEvidenceSchema, requirementTaskOriginSchema } from '../../../shared/conversation-requirements'
 import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
@@ -49,7 +51,6 @@ import { workflowOutputInstruction } from './requirement-flow'
 
 const hash = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex')
 const plain = (value: unknown): WorkflowJson => JSON.parse(JSON.stringify(value)) as WorkflowJson
-const META = '__trellisWorkflowApplication'
 const REQUIREMENT_MATERIAL = 'Fixed requirement handoff: '
 const terminal = new Set(['verified', 'failed', 'stopped', 'cancelled'])
 const graphSchema = z.object({
@@ -160,7 +161,7 @@ export class WorkflowApplicationService {
   private async preparePreview(raw: WorkflowPreviewInput, resolver?: ApplicationFeedbackResolver, inherited?: PreparedApplicationFeedback): Promise<WorkflowApplicationPreview> {
     this.assertOpen()
     const input = workflowPreviewInputSchema.parse(raw)
-    if (META in input.inputs || WORKFLOW_FEEDBACK_META in input.inputs) throw new WorkflowApplicationError('INVALID_INPUT', 'Reserved workflow metadata cannot be supplied as a Flow input')
+    if (WORKFLOW_APPLICATION_META in input.inputs || WORKFLOW_FEEDBACK_META in input.inputs) throw new WorkflowApplicationError('INVALID_INPUT', 'Reserved workflow metadata cannot be supplied as a Flow input')
     const task = await this.task(input.taskDir, true)
     await this.verifyOrigin(input.origin, task, true)
     const source = await this.options.resolveDefinition({ projectRoot: this.projectRoot, flowId: input.flowId, origin: input.origin, taskDir: task.taskDir })
@@ -280,13 +281,13 @@ export class WorkflowApplicationService {
         await authorize()
         assertReview()
       }
-      await fixed('references/requirement.md', origin.bodyRevision, 'trellis-prd')
+      await fixed('references/requirement.md', origin.bodyRevision, developmentPrdKind)
       await fixed('references/plan.md', origin.planBodyRevision)
       const confirmation = await fixed('references/requirement-confirmation.json', manifest.confirmed.snapshotRevision)
       const confirmed = z.object({ conversationId: z.string(), creatorId: z.string(), draftId: z.string(), revision: z.string(), sourceDigest: z.string(), body: z.string(), bodyRevision: z.string() }).passthrough().parse(JSON.parse(confirmation.text))
       if (confirmed.conversationId !== origin.conversationId || confirmed.creatorId !== origin.creatorId || confirmed.draftId !== origin.draftId || confirmed.revision !== origin.confirmedRevision || confirmed.sourceDigest !== origin.sourceDigest || confirmed.bodyRevision !== origin.bodyRevision || hash(confirmed.body) !== origin.bodyRevision) throw new WorkflowApplicationError('MATERIAL_CHANGED', 'Fixed confirmation snapshot does not match the requirement handoff')
       await fixed('plan.md', origin.planBodyRevision)
-      await fixed('prd.md', origin.bodyRevision, 'trellis-prd')
+      await fixed('prd.md', origin.bodyRevision, developmentPrdKind)
       await capture('.trellis/workflow.md', 'spec', 'spec', true)
       await capture('AGENTS.md', 'spec', 'spec', false)
       for (const reference of [...manifest.references, ...manifest.designEvidence]) {
@@ -298,13 +299,13 @@ export class WorkflowApplicationService {
         else {
           if (Math.ceil(bytes.length / 3) * 4 > (this.options.contextBudgetBytes ?? 1024 * 1024)) throw new WorkflowApplicationError('CAPACITY_EXCEEDED', 'Selected binary file cannot fit the complete execution context; narrow the selection')
           const text = JSON.stringify({ encoding: 'base64', path: reference.path, originalSha256: reference.revision, bytes: bytes.length, content: bytes.toString('base64') })
-          const material = await this.materials.captureText({ owner: task.scope, source: { kind: 'trellis-file', relativePath: path }, kind: 'other', version: `${reference.revision}-base64`, text })
+          const material = await this.materials.captureText({ owner: task.scope, source: { kind: projectFileSourceKind, relativePath: path }, kind: 'other', version: `${reference.revision}-base64`, text })
           baseSelections.push({ owner: task.scope, ref: material.ref, purpose: 'baseline', reason: REQUIREMENT_MATERIAL + reference.path + ' (complete base64 file)' })
           pins.push({ path, digest: reference.revision })
         }
       }
     }
-    if (taskData.meta?.conversationRequirement === undefined) await capture(`${task.relativeDir}/prd.md`, 'trellis-prd', 'baseline', false)
+    if (taskData.meta?.conversationRequirement === undefined) await capture(`${task.relativeDir}/prd.md`, developmentPrdKind, 'baseline', false)
     await capture(`${task.relativeDir}/design.md`, 'design', 'baseline', false, undefined, taskData.meta?.conversationRequirement !== undefined ? REQUIREMENT_MATERIAL + 'design.md' : undefined)
     if (taskData.meta?.conversationRequirement !== undefined) await capture(`${task.relativeDir}/implement.md`, 'other', 'baseline', false, undefined, REQUIREMENT_MATERIAL + 'implement.md')
     const feedback = resolver ? await captureApplicationFeedback(this.materials, { scope: task.scope, taskDir: task.taskDir }, resolver) : inherited
@@ -468,7 +469,7 @@ export class WorkflowApplicationService {
     }
     const meta: OriginMeta = { version: 1, origin: live.origin, groupRunId: live.run.run.runId, flowId: live.source.definition.flow.id,
       activeNodeId: node.nodeId, graph: live.compiled.graph, priorNodes, gateRetries: Object.fromEntries(live.gateRetries ?? []) }
-    const context = await prepareWorkflowContext(this.materials, { scope: live.scope, instruction, inputs: { ...live.inputs, [META]: plain(meta), ...(live.feedback ? { [WORKFLOW_FEEDBACK_META]: plain(live.feedback.metadata) } : {}) },
+    const context = await prepareWorkflowContext(this.materials, { scope: live.scope, instruction, inputs: { ...live.inputs, [WORKFLOW_APPLICATION_META]: plain(meta), ...(live.feedback ? { [WORKFLOW_FEEDBACK_META]: plain(live.feedback.metadata) } : {}) },
       selections, engineeringBaseline: null, outputContract: policy.output.contract, budgetBytes: this.options.contextBudgetBytes ?? (live.baseSelections.some((selection) => selection.reason.startsWith(REQUIREMENT_MATERIAL)) ? 1024 * 1024 : 128 * 1024),
       sessionMode: 'new', effectiveInputsComplete: false })
     if (live.baseSelections.some((selection) => selection.reason.startsWith(REQUIREMENT_MATERIAL))) {
@@ -968,7 +969,7 @@ export class WorkflowApplicationService {
       recoveryRequired: false, composer: { target: 'ordinary', feedback: 'unavailable', reason: null } }
     if (!snapshot) return result
     if (canonicalWorkflowJson(snapshot.run.scope) !== canonicalWorkflowJson(scope) || (snapshot.manifest && canonicalWorkflowJson(snapshot.manifest.scope) !== canonicalWorkflowJson(scope))) throw new WorkflowApplicationError('SCOPE_CHANGED', 'Stored recovery run belongs to a different scope')
-    const meta = originMetaSchema.safeParse(snapshot.manifest?.context.inputs[META])
+    const meta = originMetaSchema.safeParse(snapshot.manifest?.context.inputs[WORKFLOW_APPLICATION_META])
     if (!meta.success) { result.recoveryRequired = true; return result }
     result.origin = meta.data.origin; result.graph = meta.data.graph
     const records = await this.control.steps(scope, snapshot.run.run)

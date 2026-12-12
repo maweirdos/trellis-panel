@@ -11,15 +11,15 @@ import {
 import { formatRelativeTime } from '../../acp/conversation-selection'
 import { Button, Dropdown, DropdownHeader, DropdownItem } from '../../my/ui'
 import { AgentAvatar } from '../AgentAvatar'
-import type { CompanionHostBridge } from '../companion/types'
+import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { useCrux } from '../store'
 import {
   executorDisplayName,
   isSessionActive,
   statusToneLabel,
   toAvatarId,
-} from './helpers'
-import type { TaskLaunchSubject } from './subjects'
+} from '@workspace/collaboration/execution/helpers'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'

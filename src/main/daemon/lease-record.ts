@@ -4,7 +4,7 @@ import type { DaemonContext } from './context'
 import { DaemonError } from '../platform/errors'
 import { readBounded } from '../platform/files'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-import { sameOwner } from './native'
+import { sameOwner } from '../platform/windows-native'
 
 export function readLease(context: DaemonContext): DaemonLease | null {
   const directory = join(context.directory, 'owner')

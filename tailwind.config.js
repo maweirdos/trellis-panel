@@ -14,13 +14,13 @@ function labelColorSet() {
   return out
 }
 
-export default {
+module.exports = {
   darkMode: 'class',
-  content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
+  content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}', './packages/workspace-ui/src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        // 外壳语义色板（值见 src/renderer/src/my/my-tokens.css，
+        // 外壳语义色板（值见 packages/workspace-ui/src/styles/my-tokens.css，
         // 随 [data-my-theme] 浅/深切换；不支持 alpha 修饰符）
         my: {
           shell: 'var(--my-bg-shell)',

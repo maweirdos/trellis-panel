@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { normalizeCodeFontFamily, normalizeCodeFontSize, normalizeUiFontFamily, UI_DENSITY_OPTIONS } from './appearance'
 import { Select } from '../components/Select'
 import { useMy } from './store'
-import { PreferenceRow } from '../pages/settings/PreferenceSection'
+import { PreferenceRow } from '@workspace/controls/PreferenceSection'
 import type { Settings } from '../../../shared/types'
 
 export function ThemePreferences({ theme, disabled, onChange }: {

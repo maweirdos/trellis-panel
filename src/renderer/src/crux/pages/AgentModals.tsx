@@ -9,14 +9,14 @@ import type { AcpAgentStatus } from '../../../../shared/types'
 import { api, hasIpc } from '../../api'
 import { Button, Checkbox, Modal, useRetainedValue } from '../../my/ui'
 import { AgentAvatarPicker } from '../AgentAvatar'
-import { identityTone } from '../identity-tone'
+import { identityTone } from '@workspace/collaboration/identity-tone'
 import {
   useCollaborationPlatform,
   type AgentApprovalMode,
   type AgentVisibility,
   type IsolationMode
 } from '../collaboration-platform-store'
-import { FlowIcon } from '../icons'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import {
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS

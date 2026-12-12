@@ -6,11 +6,11 @@ import { Button, DisclosureGrid } from '../../my/ui'
 import { useCrux } from '../store'
 import { Field, textareaClass } from '../ui'
 import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
-import { initialTaskMaterial } from '../task-materials/material-presentation'
+import { initialTaskMaterial } from '@workspace/collaboration/task-materials/material-presentation'
 import { DesignRevisionPicker } from './DesignRevisionPicker'
 import { WorkflowReviewBanner } from './WorkflowReviewBanner'
 import type { TaskMaterialReviewState } from '../task-materials/TaskMaterials'
-import { designHandoffText, taskDesignReference } from './design-reference'
+import { designHandoffText, taskDesignReference } from '@workspace/collaboration/workflow-stage/design-reference'
 
 export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, actions, onMaterialWork, onOpenInputs, shared, reviewState, actorId, writable }: {
   snapshot: CruxSnapshot

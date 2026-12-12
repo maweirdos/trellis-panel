@@ -4,17 +4,7 @@
  * 完整业务 payload / result schema 校验保留在各能力域（daemon-cap-*.js）内部执行。
  */
 
-export type DaemonCapabilityId =
-  | 'conversation'
-  | 'acp'
-  | 'task-execution'
-  | 'integrations'
-  | 'im-channels'
-  | 'team'
-  | 'knowledge'
-  | 'pi'
-
-export const DAEMON_CAPABILITY_IDS: readonly DaemonCapabilityId[] = [
+export const DAEMON_CAPABILITY_IDS = [
   'conversation',
   'acp',
   'task-execution',
@@ -24,6 +14,7 @@ export const DAEMON_CAPABILITY_IDS: readonly DaemonCapabilityId[] = [
   'knowledge',
   'pi'
 ] as const
+export type DaemonCapabilityId = typeof DAEMON_CAPABILITY_IDS[number]
 
 export const KERNEL_CONTROL_PLANE_METHODS = [
   'daemon.status',
@@ -182,8 +173,7 @@ export const KNOWLEDGE_CAP_METHODS = [
   'runtime.knowledge'
 ] as const
 
-export const INTEGRATIONS_CAP_METHODS = [
-  'integration.execute',
+export const JIRA_WORKSPACE_METHODS = [
   'jira.workspace.browseProjects',
   'jira.workspace.browseIssues',
   'jira.workspace.browseIssue',
@@ -209,7 +199,10 @@ export const INTEGRATIONS_CAP_METHODS = [
   'jira.workspace.reconcile',
   'jira.workspace.localTasks',
   'jira.workspace.receiver',
-  'jira.workspace.cancelRead',
+  'jira.workspace.cancelRead'
+] as const
+
+export const EXTERNAL_WORK_METHODS = [
   'external.work.capabilities',
   'external.work.projects',
   'external.work.listItems',
@@ -218,7 +211,10 @@ export const INTEGRATIONS_CAP_METHODS = [
   'external.work.readAttachment',
   'external.work.resolveLink',
   'external.work.executeAction',
-  'external.work.addComment',
+  'external.work.addComment'
+] as const
+
+export const GITLAB_WORKSPACE_METHODS = [
   'gitlab.workspace.authorizeWrites',
   'gitlab.workspace.snapshot',
   'gitlab.workspace.projects',
@@ -242,7 +238,14 @@ export const INTEGRATIONS_CAP_METHODS = [
   'gitlab.workspace.localTasks'
 ] as const
 
-export const IM_PROVIDER_CAP_METHODS = [
+export const INTEGRATIONS_CAP_METHODS = [
+  'integration.execute',
+  ...JIRA_WORKSPACE_METHODS,
+  ...EXTERNAL_WORK_METHODS,
+  ...GITLAB_WORKSPACE_METHODS
+] as const
+
+export const DINGTALK_WORKSPACE_METHODS = [
   'dingtalk.workspace.snapshot',
   'dingtalk.workspace.saveApp',
   'dingtalk.workspace.verifyApp',
@@ -261,7 +264,10 @@ export const IM_PROVIDER_CAP_METHODS = [
   'dingtalk.workspace.inbox',
   'dingtalk.workspace.execute',
   'dingtalk.workspace.queryExecution',
-  'dingtalk.workspace.cancelExecution',
+  'dingtalk.workspace.cancelExecution'
+] as const
+
+export const FEISHU_WORKSPACE_METHODS = [
   'feishu.workspace.snapshot',
   'feishu.workspace.connectOrganization',
   'feishu.workspace.beginRegistration',
@@ -277,6 +283,8 @@ export const IM_PROVIDER_CAP_METHODS = [
   'feishu.workspace.cancelAccount',
   'feishu.workspace.unlinkAccount'
 ] as const
+
+export const IM_PROVIDER_CAP_METHODS = [...DINGTALK_WORKSPACE_METHODS, ...FEISHU_WORKSPACE_METHODS] as const
 
 export const BOT_CAP_METHODS = [
   'bot.profile.list',

@@ -1,5 +1,5 @@
 import { BrowserWindow, screen, type Point, type Rectangle } from 'electron'
-import { join } from 'node:path'
+import { windowPreferences } from './window-preferences'
 import { ipcEvent } from '../../shared/ipc-channels'
 import type { TrayAction, TrayMenuState, TrayNavigation, TrayWorkspace } from '../../shared/tray-menu'
 import type { createDaemonTray } from './daemon-tray'
@@ -99,15 +99,13 @@ export function createTrayMenu(ports: TrayPorts) {
     const window = new BrowserWindow({
       ...bounds,
       icon: APPLICATION_ICON,
-      title: 'Crux',
+      title: 'crux',
       frame: false, transparent: true, hasShadow: false, backgroundColor: '#00000000',
       show: false, skipTaskbar: true, alwaysOnTop: true, resizable: false,
       minimizable: false, maximizable: false, fullscreenable: false, movable: false,
       webPreferences: {
-        preload: join(__dirname, '../preload/index.js'),
-        additionalArguments: ['--crux-tray-menu'],
+        ...windowPreferences('tray-menu'),
         partition: 'crux-tray',
-        contextIsolation: true, nodeIntegration: false, sandbox: false, spellcheck: false,
         backgroundThrottling: false
       }
     })

@@ -1,4 +1,4 @@
-import type { FlowIconName } from './icons'
+import type { FlowIconName } from '@workspace/collaboration/icons'
 import type { CruxModule } from './store'
 
 export interface CollaborationModule {

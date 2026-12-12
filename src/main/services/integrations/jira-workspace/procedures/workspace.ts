@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { DaemonRepository } from '../../../../daemon/repository'
-import type { IntegrationScheduler } from '../../../../daemon/scheduler'
+import type { IntegrationJobLedger, IntegrationJobScheduler } from '../../work-ports'
 import type { DaemonRequest, WorkspaceGrant } from '../../../../../shared/daemon'
 import type { IntegrationJob, IntegrationSource } from '../../../../../shared/integration-work'
 import { jiraNumericIdSchema, JIRA_LIMITS, type JiraData, type JiraPlan, type JiraRequest, type JiraReadScope } from '../../../../../shared/jira-integration'
@@ -10,13 +9,13 @@ import { JiraRemote } from '../lib/remote'
 import { equal } from '../lib/mapping'
 import { JiraWorkspaceRepository } from '../repository'
 import { JiraWorkspaceWorker } from '../work'
-import { JiraWorkspaceError, sameGrant, sameRoot, type JiraCallbackPort, type JiraWorkspaceAuthority } from '../types'
+import { JiraWorkspaceError, jiraJobSource, sameGrant, sameRoot, type JiraCallbackPort, type JiraWorkspaceAuthority } from '../types'
 import { JiraPreviews } from './previews'
 
 const busyStates = ['queued', 'dispatched', 'running', 'cancel-requested', 'unknown']
 export class JiraWorkspaceService {
   readonly previews: JiraPreviews
-  constructor(readonly repository: JiraWorkspaceRepository, readonly worker: JiraWorkspaceWorker, private readonly authority: JiraWorkspaceAuthority, private readonly ledger: DaemonRepository, private readonly scheduler: IntegrationScheduler, private readonly profileId: string, private readonly assertInstalled: () => void, private readonly callbacks?: JiraCallbackPort) { this.previews = new JiraPreviews(repository, authority) }
+  constructor(readonly repository: JiraWorkspaceRepository, readonly worker: JiraWorkspaceWorker, private readonly authority: JiraWorkspaceAuthority, private readonly ledger: IntegrationJobLedger, private readonly scheduler: IntegrationJobScheduler, private readonly profileId: string, private readonly assertInstalled: () => void, private readonly callbacks?: JiraCallbackPort) { this.previews = new JiraPreviews(repository, authority) }
   async context(input: JiraRequest<'context'>): Promise<JiraData<'context'>> {
     this.assertInstalled()
     const grant = await this.authority.context(input.expectedRoot); this.authority.assertGrant(grant)
@@ -268,14 +267,14 @@ export class JiraWorkspaceService {
   async resume(input: JiraRequest<'resume'>): Promise<JiraData<'resume'>> {
     const grant = await this.capture(input); const job = this.job(grant, input)
     if (job.state !== 'paused' || this.repository.read().receipts.some((entry) => entry.receipt.jobId === job.id && ['intent', 'unknown'].includes(entry.receipt.state))) throw new JiraWorkspaceError('E_CONFLICT', 'Only a paused job with fully settled effects can resume.')
-    await this.source(grant, job.source)
+    await this.source(grant, jiraJobSource(job))
     if (job.input.kind === 'sync' && this.plan(grant, job.input.planId, job.input.planRevision).plan.state === 'paused') throw new JiraWorkspaceError('E_DENIED', 'Enable the plan before resuming this job.')
     return this.ledger.transition(job.id, job.revision, job.ownerEpoch, 'queued', `jira-resume:${input.commandId}`)
   }
   async reconcile(input: JiraRequest<'reconcile'>): Promise<JiraData<'reconcile'>> {
     const grant = await this.capture(input); const job = this.job(grant, input)
     if (job.state !== 'unknown') throw new JiraWorkspaceError('E_CONFLICT', 'Only an unknown job needs effect reconciliation.')
-    const result = await this.worker.reconcile({ job, workspace: grant, connection: (await this.source(grant, job.source)).connection })
+    const result = await this.worker.reconcile({ job, workspace: grant, connection: (await this.source(grant, jiraJobSource(job))).connection })
     if (result.resolved) this.ledger.transition(job.id, job.revision, job.ownerEpoch, 'partially-failed', result.evidenceRef ?? `jira-reconciled:${job.id}`)
     return result
   }

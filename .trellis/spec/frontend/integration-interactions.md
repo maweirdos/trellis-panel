@@ -10,6 +10,8 @@ The reference is the user's Crux screenshots and fresh REA static analysis of it
 
 `IntegrationsPage` owns a local directory/detail selection, one selected connection and guarded connection/binding dialogs. `PROVIDER_WORKSPACE_EXTENSIONS` uses explicit imports; it is not a runtime plugin loader or a competing application router.
 
+`INTEGRATION_DIRECTORY` derives ordinary rows from `INTEGRATION_CATALOG`. Add `roles` only for a provider with separate presentation identities. Optional `summaries` shorten directory copy. Preserve unique row IDs, category order and the shared connection ID across roles. Use the local plug icon when a connector ships without custom artwork. Do not resolve icons from a remote URL.
+
 `ProviderWorkspaceProps` carries the captured entry/provider/root/connections/connection/bindings, availability flags, refresh/navigation and:
 
 ```ts

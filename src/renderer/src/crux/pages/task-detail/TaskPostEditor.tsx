@@ -26,7 +26,7 @@ import type { TaskMutation } from './use-task-source'
 import {
   readTaskPostRich, taskPostBodyWithinLimit, taskPostDocumentBody, taskPostExtensions, taskPostMarkdownAnchor,
   taskPostPlainTextAnchor, taskPostPreservesContent
-} from './TaskPostMarkdown'
+} from '@workspace/collaboration/task-detail/TaskPostMarkdown'
 import './TaskPostEditor.css'
 import { TaskPostDocumentLinks } from './TaskPostDocumentLinks'
 import { TaskPostSelectionToolbar } from './TaskPostSelectionToolbar'

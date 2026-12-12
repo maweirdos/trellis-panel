@@ -4,21 +4,52 @@
 
 | 目录 | 责任 |
 | --- | --- |
-| `src/main/platform/` | 解析宿主环境、目录、临时文件归属和系统进程能力。仅依赖平台库、本层及共享契约 |
+| `src/main/platform/` | 解析宿主环境、目录和临时文件归属。`windows-native.ts` 核实进程身份与目录权限，`protected-storage.ts` 提供宿主注入的加解密接口。仅依赖平台库、本层及共享契约 |
 | `src/main/daemon/` | 管理后台进程、原生租约和运行时装配。能力模块不加载桌面客户端 |
-| `src/main/services/` | 按业务域组织。`task-execution/projection.ts` 负责步骤和审批投影，执行协调器负责调度和持久化 |
-| `src/shared/contracts/` | 共享工程活动、事件来源和会话验证头。持久化字段的历史名称在存储边界转换 |
-| `packages/workspace-ui/src/` | 提供工作区宿主、Esc 层级、共享控件、视图和样式入口。部分视图仍由桌面渲染目录实现 |
-| `packages/team-web/src/` | 浏览器登录、团队 API 和工作区适配器。通过共享入口访问工作区，不直接引用桌面渲染目录 |
+| `src/main/services/` | 按业务域组织。任务执行由 `orchestrator.ts` 调度，`projection.ts` 投影步骤和审批，`session-store.ts` 读写会话，`worktree-retirement.ts` 回收已确认归属的工作树 |
+| `src/shared/contracts/` | 共享工程活动、事件来源、文档类型和会话验证头。`document-material.ts` 维护持久化和传输用的文档类型，显示名称由 `packages/workspace-ui/src/team/document-labels.ts` 提供 |
+| `packages/workspace-ui/src/` | `controls/` 提供共享控件、交互作用域和动画，`collaboration/` 管理任务与空间模型，`team/`、`reader/` 和 `creations/` 管理各自的界面状态。宿主通过 `workspace-host.tsx` 注入原生视图 |
+| `src/renderer/src/hosts/web/` | `workspace.tsx` 装配协作界面、通知和对话框，`state.ts` 提供查询、订阅和业务动作。这里可以引用复用的渲染实现，浏览器不加载桌面专属视图 |
+| `packages/team-web/src/` | 浏览器登录、团队 API 和工作区连接。通过 `@/hosts/web/` 的两个公开入口使用工作区，通过 `@workspace/` 引用公共组件和契约 |
 | `packages/team-service/src/` | 服务认证、路由、串行写入和备份。`data-directory.mts` 统一服务和启动器的目录选择 |
 
 启动时先选定桌面配置，再装配宿主和业务服务。后台、桌面和工作线程共用同一配置根。工作副本、数据库、日志、缓存与系统临时目录的边界见[数据与清理](storage.md)。
+
+业务服务通过 `services/daemon-client/` 发送后台请求。由后台直接装配的服务只声明所需接口，例如 `services/integrations/work-ports.ts` 中的任务账本和调度接口。后台持有实际账本、租约及调度权。`services/storage/settings-checkpoint.ts` 负责校验迁移检查点，只有 `daemon/settings-owner.ts` 能推进迁移。
+
+### 扩展与生命周期
+
+`src/main/platform/extension-host.ts` 管理随应用构建的可信模块。模块通过 `apiVersion`、`id`、`requires` 和 `activate` 声明版本、身份、启动依赖和入口。宿主在执行入口前检查标识、缺失依赖与依赖环。同一模块的并发首次请求共享一次激活。`scope.signal` 传递取消，`scope.defer` 登记清理操作。激活失败先逆序释放资源，清理成功后才允许重试。
+
+| 扩展点 | 装配入口 | 激活条件 | 生命周期归属 |
+| --- | --- | --- | --- |
+| 后台能力 | `daemon/capability-loader.ts` | 方法所属域、明确的预热意图或启动依赖 | 后台应用。`DAEMON_CAPABILITY_IDS` 同时约束模块类型与构建输出 |
+| 集成连接器 | `services/integrations/providers/index.ts` | 检查连接或调用已声明的能力 | 当前进程。清单查询、配置校验不启动工作区 |
+| 同步工作区 | `daemon/integration-workspaces.ts` | 所属方法、已有状态文件或作业来源 | 当前后台实例。执行与凭据准入来自同一实例 |
+| 消息通道 | `daemon/im-extensions.ts` | 所属方法、已有通道状态或已配置的文档读取 | 当前后台实例。各通道分别管理连接与停止操作 |
+
+例如，打开集成目录只需读取清单和受保护的连接摘要。查询 GitLab 仓库时加载仓库适配器。调用 Issue 工作区接口时才装配对应的同步工作区。`ProviderDomain.mount` 校验整组方法与静态许可清单，再一次发布。退出先关闭准入，撤销注册并释放实例，最后清理连接器。业务记录由服务持有，停用插件不删除用户资料。
+
+已保存的来源和可执行的来源使用两套校验。持久化层检查稳定 ID、记录结构和版本。运行层另查当前构建的连接器清单。缺少连接器时保留加密连接、绑定、删除标记和作业证据，目录隐藏对应条目，调度器跳过未安装来源。重新提供相同 ID 的实现后仍需核对连接、实例、工作区和修订。禁止把旧 ID 分配给不同服务。
+
+同进程扩展具有宿主进程的权限。只允许构建时明确导入的可信模块。外部安装包必须经独立受限进程和版本化消息协议接入，凭据、文件许可、调用取消与写入回执由宿主控制。配置和渲染进程不得指定脚本路径。接入步骤见[连接器扩展指南](integration-connectors.md#extension-guide)。
+
+### 宿主与界面
+
+共享 UI 的应用内依赖限于本包和 `src/shared/`。样式令牌和共用控件样式由 `packages/workspace-ui/src/styles/` 持有。团队设置通过 `contentApi` 接收服务。浏览器会话绑定时重置快照、导航和等待队列。切换项目或账号后，旧请求无法更新当前快照、错误提示或忙碌状态。`check:architecture` 同时检查静态、动态和类型引用以及样式依赖。
+
+所有浏览器窗口启用沙箱和上下文隔离。`platform/preload-entries.mts` 声明预加载入口，`services/window-preferences.ts` 按窗口选择脚本。托盘、退出、交接和文档预览仅加载各自的桥接脚本，通道来自 `shared/contracts/window-channels.ts`，由 `shared/ipc-channels.ts` 汇总。主进程仍核对发送窗口、主框架和当前操作身份。
 
 ### 设计依据
 
 | 依据 | 在 crux 中的应用 |
 | --- | --- |
-| Microsoft VS Code 的 Source Code Organization | 平台能力与工作台业务分层。`check:architecture` 检查平台反向依赖、后台能力越界、启动依赖和静态循环 |
+| [VS Code 源码组织与服务注入](https://github.com/microsoft/vscode/wiki/Source-Code-Organization) | 平台能力与工作台业务分层。`check:architecture` 检查平台反向依赖、后台能力越界、启动依赖和静态循环 |
+| [DeepSeek Harness 的插件与可撤销注册](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md) | 注册与清理绑定到同一生命周期。宿主使用 `AsyncDisposableStack` 逆序清理 |
+| [VS Code 扩展清单与激活](https://code.visualstudio.com/api/get-started/extension-anatomy) | 目录元数据独立于运行实现。按需加载，退出时停用 |
+| [Backstage 后台扩展点](https://backstage.io/docs/backend-system/architecture/extension-points/) | 连接器按类型提供能力，方法注册仅接收受限接口，业务调用方依赖端口 |
+| [Bazel 输出目录](https://bazel.build/remote/output-directories) | 开发输出、生产构建和工具缓存分别管理。生产任务持有独立目录，打包只读取本次构建编号对应的产物 |
+| [Electron 进程沙箱](https://www.electronjs.org/docs/latest/tutorial/sandbox)和 [electron-vite 多入口隔离](https://electron-vite.org/guide/isolated-build) | `isolatedEntries` 让每个预加载入口独立生成，`externalizeDeps: false` 将依赖打入脚本。构建拒绝额外的运行时模块加载 |
 | Electron 的 `app.getPath`、`app.setPath` 和 `app.setAppLogsPath` | 在进程就绪前确定 `userData`、`sessionData` 和日志目录。进程会话可独立回收，业务数据单独保留 |
 | XDG Base Directory Specification | 按数据、恢复状态、缓存和运行时文件的生命周期分类。Linux 团队服务读取 `XDG_DATA_HOME`，Windows 桌面采用本机应用数据目录 |
 | Electron 的 `safeStorage` | 长期接入令牌由系统加密。控制权受当前操作系统用户权限约束，同一用户下仍须限制令牌读取和授权范围 |
@@ -37,7 +68,7 @@
 | 工作流执行与本机引擎 | `services/workflow-application/service.ts` 协调执行、材料与上下文，`services/workflow-desktop.ts` 连接本机 ACP、工程与会话 | 执行协调器可独立加载。删除或接续会话前，桌面宿主重新核对工作流归属。[运行时交接](integration-daemon-runtime.md) |
 | Jira、GitLab、飞书、知识服务与工具接入 | `src/main/services/integrations/registry.ts` 选择适配器；daemon 验证作用域并调度工作；`services/access/` 提供本机接入协议 | 厂商凭据、分页和重试策略由适配器处理。外部写操作沿原命令和回执恢复。[集成契约](integration-connectors.md) |
 | 作品、文档与设计 | `src/main/services/{creations,documents,design-workspace,open-artifact}/` 管理本机内容；团队作品由 `packages/team-service/src/creations.ts` 管理 | 私人草稿、已固定的作品版本与发布后的共享材料有各自的所有者。[作品与共享](artifacts-space-design.md) |
-| 构建与交付 | `electron.vite.config.ts` 划分桌面入口、daemon 角色和 worker；`packages/*/package.json` 各自锁定依赖与构建；`scripts/team-local.mjs` 编排两项团队构建 | `electron-builder.yml` 定义桌面分发，`Dockerfile` 与 `compose.yaml` 定义团队部署。团队工程安装载荷由 `scripts/install-team-trellis.mjs` 读取、打包前准备 |
+| 构建与交付 | `scripts/build-desktop.mjs` 选择本次输出目录，`electron.vite.config.ts` 划分桌面入口、后台角色和 Worker。`scripts/team-local.mjs` 编排两项团队构建 | `electron-builder.yml` 定义桌面文件映射，`Dockerfile` 与 `compose.yaml` 定义团队部署。项目工具由 `scripts/install-team-trellis.mjs` 读取。[发布与回退](release.md) |
 
 ### 随应用交付的程序与项目工具
 
@@ -59,7 +90,9 @@ flowchart LR
   Daemon --> Drivers[会话驱动及集成适配器]
   Browser[团队 Web] -->|HTTP| Team[团队服务]
   GUI -->|HTTP| Team
-  Browser --> Components[共享协作界面]
+  Browser --> WebHost[浏览器工作区装配]
+  WebHost --> Components[共享协作界面]
+  View --> Components
   GUI --> Local[本地协作文件]
   Team -->|worker 消息| Writer[团队 SQLite 写入线程]
   Local --> Domain[协作领域命令与快照规则]
@@ -86,7 +119,7 @@ flowchart LR
 
 | 场景 | 技术与约束 |
 | --- | --- |
-| 界面呈现与草稿 | 设置界面使用 `my/my-tokens.css`、`my/ui.tsx` 和共享密度令牌。普通折叠摘要使用 `LabeledDisclosure` 或 `SummaryDisclosure`，保留各自的标题结构、正文间距、焦点与卸载行为。按操作 ID 记录展开状态时，状态归对应列表 |
+| 界面呈现与草稿 | 设置界面使用 `@workspace/styles/my-tokens.css`、`@workspace/controls` 和共享密度令牌。普通折叠摘要使用 `LabeledDisclosure` 或 `SummaryDisclosure`，保留各自的标题结构、正文间距、焦点与卸载行为。按操作 ID 记录展开状态时，状态归对应列表 |
 | 本地和共享数据 | 本地协作用 JSON 快照，团队 SQLite worker 持有写入事务，正文按摘要存储；服务端只在当前事务内累计新增 Blob 用量。页面缓存和 outbox 保留来源、账户和代次。Zod 校验发生在各自边界 |
 | 业务失败与技术失败 | 协作输入和业务错误使用 `crux-domain/errors.ts`，空间权限错误有专用子类。HTTP 先处理权限拒绝，IPC 采用其错误信封。团队列表和事件流共享游标签名及身份校验，过期后分别返回冲突或请求重置 |
 | 权威事实与读模型 | 执行事件、命令回执和文件版本用于恢复；界面当前页、搜索索引和阶段动作是不同用途的读模型。更新后者时沿对应的写入方重新获取或重建 |

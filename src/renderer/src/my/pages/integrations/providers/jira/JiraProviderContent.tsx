@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react'
-import type { IntegrationJob, IntegrationSource, SyncPlan } from '@shared/integration-work'
+import type { IntegrationJob, IntegrationSource, RetainedIntegrationSource, SyncPlan } from '@shared/integration-work'
 import type { JiraData, JiraIntegrationApi, JiraPlan, JiraItemReceipt } from '@shared/jira-integration'
 import { Select } from '../../../../../components/Select'
 import { useEscLayer } from '../../../../../utils/use-esc-layer'
@@ -55,7 +55,7 @@ function jiraTransportSummary(entry: JiraPlan): { transport: string; receiver: s
   const readiness = optionalText(receiver.state) ?? optionalText(receiver.status) ?? (raw.receiverId ? '待验证' : '未配置')
   return { transport: transportValue === 'webhook' ? 'Webhook' : 'Polling', receiver: readiness, lastVerified: optionalText(receiver.lastVerifiedAt) ?? optionalText(raw.lastVerifiedAt), lastEvent: optionalText(receiver.lastEventAt) ?? optionalText(raw.lastEventAt), lastFailure: optionalText(receiver.lastFailureAt) ?? optionalText(raw.lastFailureAt), objectCount: extra, outbound }
 }
-function sameSource(left: IntegrationSource, right: IntegrationSource): boolean { return Object.entries(left).every(([key, value]) => right[key as keyof IntegrationSource] === value) }
+function sameSource(left: IntegrationSource, right: RetainedIntegrationSource): boolean { return Object.entries(left).every(([key, value]) => right[key as keyof IntegrationSource] === value) }
 function newPlan(intent?: Intent | null): boolean { return intent?.kind === 'plan' && !intent.initial }
 
 function JiraSetupButton({ label, reason, busy, onClick, variant = 'neutral', trailing }: { label: string; reason?: string; busy: boolean; onClick: () => void; variant?: 'neutral' | 'ghost'; trailing?: ReactNode }): JSX.Element {
@@ -233,7 +233,7 @@ function JiraWorkspaceContent({ root, native, ownerKey, ...props }: ProviderWork
     if (job.input.kind === 'import' && ['completed', 'partially-failed', 'cancelled', 'rollback-blocked'].includes(job.state)) actions.push({ label: '检查并回滚本次创建', disabled: action.busy, onClick: () => setRollbackJob(job) })
     return actions
   }
-  const sourceLabel = (source: IntegrationSource): string => sources.find((entry) => sameSource(entry.source, source))?.name ?? `Jira 项目 ${source.remoteProjectId}`
+  const sourceLabel = (source: RetainedIntegrationSource): string => sources.find((entry) => sameSource(entry.source, source))?.name ?? `Jira 项目 ${source.remoteProjectId}`
   const waiting = reading.resource.state !== 'ready' ? <div className="space-y-3"><IntegrationResourceState resource={reading.resource} />{reading.resource.state !== 'loading' && <Button size="sm" onClick={reading.refresh}>重试读取</Button>}</div> : null
   const connected = Boolean(connection?.enabled && connection.check !== 'failed' && (connection.check === 'authenticated' || data))
   const connectionState = !connection ? '未连接' : !connection.enabled ? '已停用' : connected ? '已连接' : connectionStates[connection.check]

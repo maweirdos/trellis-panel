@@ -25,7 +25,7 @@ import {
   badgeToneForArtifactType,
   CreationCardShell,
   CreationStageSchematic
-} from '../creations/CreationCardShell'
+} from '@workspace/creations/CreationCardShell'
 import { Dropdown, DropdownDivider, DropdownItem } from '../my/ui'
 import './open-artifact.css'
 

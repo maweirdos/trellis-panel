@@ -1,3 +1,4 @@
+import { developmentPrdKind } from '@shared/contracts/document-material'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ArrowUpRight, FilePlus2, Loader2, X } from 'lucide-react'
 import type { DesktopTeamConnection, DesktopTeamConnectionContext, DesktopTeamOutbox } from '../../../shared/team-desktop'
@@ -7,8 +8,8 @@ import { api } from '../api'
 import { Button, LabeledDisclosure, Modal } from '../my/ui'
 import { Select } from '../components/Select'
 import { useInteractionActive } from '../utils/interaction-scope'
-import { clearIntent, denied, errorText, intentDigest, kindLabel, saveIntent, valueOf, visibilityLabel, type SavedIntent } from './model'
-import { useTeamOwner } from './use-team-owner'
+import { clearIntent, denied, errorText, intentDigest, kindLabel, saveIntent, valueOf, visibilityLabel, type SavedIntent } from '@workspace/team/model'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
 
 export type WorkflowPublicationSource = DesktopWorkflowPublicationInput['source']
 type Props = { open: boolean; onClose: () => void; expectedRoot: string; source?: WorkflowPublicationSource; title?: string; kind?: TeamPublicationInput['kind']; connectionId?: string; onQueued?: (value: DesktopTeamOutbox) => void }
@@ -98,7 +99,7 @@ function PublicationForm({ expectedRoot, source, title: initialTitle, kind: init
     <div className="team-choice-row" role="group" aria-label="文档发布方式"><button type="button" className="my-control" aria-pressed={mode === 'new'} disabled={frozen} onClick={() => { setMode('new'); setTarget(null) }}>新建文档</button><button type="button" className="my-control" aria-pressed={mode === 'next'} disabled={frozen} onClick={() => setMode('next')}>已有文档的新版本</button></div>
     {mode === 'next' && <div><label className="team-field">已有文档<Select ariaLabel="待更新的共享文档" disabled={frozen} value={target?.materialId ?? ''} onChange={(val) => { const value = own.find((entry) => entry.materialId === val) ?? null; setTarget(value); if (value) { setTitle(value.title); if (!source) setKind(value.kind) } }} options={[{ value: '', label: '选择自己的已发布文档' }, ...own.map((item) => ({ value: item.materialId, label: `${item.title} · v${item.version}` }))]} /></label>{hasMore && <Button size="sm" variant="ghost" disabled={frozen} onClick={() => { if (cursor) void load(cursor) }}>继续查找文档</Button>}{target && <p className="team-muted">基于已观察的 v{target.version} 创建下一版；其他人先发布时会返回版本冲突。</p>}</div>}
     <label className="team-field">标题<input className="my-input" aria-label="发布文档标题" maxLength={300} value={title} disabled={frozen} onChange={(event) => setTitle(event.target.value)} /></label>
-    {!source && <><label className="team-field">文档类型<Select ariaLabel="发布文档类型" value={kind} disabled={frozen} onChange={(val) => setKind(val as TeamPublicationInput['kind'])} options={['product-requirement', 'trellis-prd', 'design', 'spec', 'other'].map((value) => ({ value, label: kindLabel(value) }))} /></label><label className="team-field">正文<textarea className="my-input team-author-text" aria-label="发布文档正文" value={text} disabled={frozen} onChange={(event) => setText(event.target.value)} placeholder="使用 Markdown 描述场景、规则和验收标准…" /></label></>}
+    {!source && <><label className="team-field">文档类型<Select ariaLabel="发布文档类型" value={kind} disabled={frozen} onChange={(val) => setKind(val as TeamPublicationInput['kind'])} options={['product-requirement', developmentPrdKind, 'design', 'spec', 'other'].map((value) => ({ value, label: kindLabel(value) }))} /></label><label className="team-field">正文<textarea className="my-input team-author-text" aria-label="发布文档正文" value={text} disabled={frozen} onChange={(event) => setText(event.target.value)} placeholder="使用 Markdown 描述场景、规则和验收标准…" /></label></>}
     {source && <div className="team-source-note"><ArrowUpRight size={15} /><p>只发布所选固定产物。正文、版本与来源由主进程核对，不会换成磁盘上的最新文件。</p></div>}
     <label className="team-field">本版本可见范围<Select ariaLabel="发布可见范围" value={visibility} disabled={frozen} onChange={(val) => setVisibility(val as TeamVisibility)} options={['personal', 'project', 'team'].map((value) => ({ value, label: visibilityLabel(value) }))} /></label>
     {error && <p role="alert" className="team-notice">{error}</p>}

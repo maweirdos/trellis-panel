@@ -1,7 +1,16 @@
-import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { DaemonError } from './errors'
+import { DaemonError } from './errors.ts'
+
+export function fileVersion(file: string): string | undefined {
+  const directory = dirname(file)
+  if (realpathSync.native(directory) !== directory) throw new Error('状态目录已被重定向')
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  if (!stat) return
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) throw new Error('状态记录必须是独立的普通文件')
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
 
 export function readBounded(file: string, limit: number): string {
   return readBoundedBytes(file, limit).toString('utf8')

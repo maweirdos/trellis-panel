@@ -1,6 +1,6 @@
 # External Application Connectors
 
-The desktop app's **Tools and Settings → External application integrations** directory manages Jira, GitHub, GitLab, Gitee, DingTalk, Feishu, and WeKnora connections. Connection secrets are stored on this machine; project bindings select a Jira default query, repository, group-notification destination, or default knowledge collections. WeChat/WeCom is deferred.
+The desktop **应用集成** directory manages Jira, GitHub, GitLab, Gitee, DingTalk, Feishu, and WeKnora connections. Connection secrets stay on this machine. Project bindings select a Jira default query, repository, group-notification destination, or default knowledge collections.
 
 ## Project knowledge and WeKnora
 
@@ -72,13 +72,34 @@ Connection configuration, authentication verification, and real business capabil
 
 ## Extension guide
 
-The integration subsystem is a modular desktop service using capability ports and adapters (TPD-025). It does not load arbitrary third-party executables.
+The host loads trusted, build-time imports. A connection can be enabled or disabled at runtime. Adding executable code requires a new build.
 
-1. Add a provider identity and its manifest/fields/capabilities in `src/shared/integrations.ts`.
-2. Implement the relevant `TaskSourcePort`, `RepositoryPort`, `NotificationPort`, or `KnowledgePort` in `src/main/services/integrations/providers/`.
-3. Register the adapter in `providers/index.ts`. Supply provider validation for special auth/URL requirements. Declare a stable instance URL for fixed-host providers.
-4. Use factory/transport injection and the app's bounded `integrationFetch`; do not put SDKs, decrypted secrets, or vendor HTTP branches in renderer components.
-5. The directory renders the manifest. New specialized business views can consume the typed integration API. Ship new connector code in an application release; users can enable/disable its connection and project bindings at runtime.
+An ID permanently identifies its service. Removing a connector from a build leaves its protected connections, deletion markers and job records in place. The directory hides unavailable providers. The scheduler skips their queued jobs and keeps uncertain outcomes fenced. Restoring that service under its original ID allows existing connections to be checked again. Never reuse its ID for a different service.
+
+### Add a repository connector
+
+1. Add one entry to `INTEGRATION_CATALOG` in `src/shared/integrations.ts`. Choose a stable lower-case ID matching `^[a-z][a-z0-9._-]{0,63}$`, category `repositories`, capability `repository.read`, and the minimum configuration fields. Mark credentials `secret`. Fixed-host providers declare `instanceUrl`. The ID type, validation schema, default directory entry and connection editor follow this declaration.
+2. Implement `RepositoryPort` in `src/main/services/integrations/providers/`. The three methods are `inspect`, `repositories` and `pullRequests`. Use bounded `integrationFetch`, one page per call, and the captured `ResolvedConnection`. Load SDKs inside the adapter.
+3. Add a literal loader in `providers/index.ts`. The `gitee` entry shows the complete registration for a repository with no browser authorization.
+
+```ts
+gitee: {
+  apiVersion: 1,
+  activate: async () => ({ repository: (await import('./repositories')).giteePort })
+}
+```
+
+Use `validate(connection)` for synchronous configuration checks. Keep network access out of this hook. An OAuth declaration requires an `authorization` port. Notification connectors must validate destinations and supply their own signing, payload and result rules. `task.tracker` contributes a `TaskTrackerPort` with the same provider ID. External mutations additionally require `task.comment` or `task.transition`. Knowledge publication requires `knowledge.publish` and `knowledge.read`.
+
+Use the shared form for ordinary connections. Only providers with multiple presentation roles need entries in `src/shared/integration-directory.ts`. A custom workspace view registers in `provider-extensions.ts` under `src/renderer/src/my/pages/integrations/`. A connector without artwork uses the shared plug icon.
+
+### Add background work
+
+Declare each native method and its mutation classification in `src/shared/daemon/method-manifest.ts`, with its request and response schemas in the owning contract. Add a state file resolver shared with the repository and a contribution in `src/main/daemon/provider-contributions.ts`. Use `integration-workspaces.ts` for durable jobs and `im-extensions.ts` for messaging channels. The host binds the method group before dispatch. Register exactly those methods through `ProviderRegistration.add`.
+
+An extension acquires resources inside `activate`. Immediately register each release through `scope.defer` and observe `scope.signal` during asynchronous startup. Registrations unwind in reverse order on failure and shutdown. A failed cleanup blocks reactivation in that host. Keep connection authority, workspace grants, command receipts and cancellation in the native owner. Do not register a second task source or mutate a shared provider object.
+
+Run `npm run check:all` and build in an independent temporary checkout. Verify first access, simultaneous access, failed activation, cleanup, disabled credentials and restart with retained state. Exercise delivery against a controlled endpoint before using a real account. An HTTP success alone cannot confirm remote delivery.
 
 Connection storage and source references are separate. Project ownership uses canonical roots plus binding/connection revisions; external identity includes source instance and stable remote IDs. Keep the Jira legacy namespace algorithm unchanged when adding another source adapter.
 
@@ -91,28 +112,4 @@ Connection storage and source references are separate. Project ownership uses ca
 | `@gitbeaker/requester-utils` | 43.8.0 | MIT | Public requester/options formatter for app transport injection |
 | `oauth4webapi` | 3.8.8 | MIT | OAuth PKCE/state validation, authorization-code exchange and token refresh |
 
-The packaged `resources/licenses/integration-connectors.txt` preserves the locally installed SDK dependency closure's license notices; update it alongside SDK upgrades. Also retain packages' own LICENSE files. Architecture references are [Backstage](https://backstage.io/docs/backend-system/architecture/modules/) and [Activepieces](https://www.activepieces.com/docs/build-pieces/piece-reference/authentication); their implementations are not copied or embedded. Jira reuses this project's existing service because current `jira.js` Server support does not cover the company's 8.1 installation. Gitee and group bots use narrow official-API adapters rather than a full workflow platform or a library requiring different credentials.
-
-## Verification status
-
-The user requested implementation without tests/builds. No lint, typecheck, smoke,
-production build, packaging, SDK probe, authenticated Jira query, remote repository
-write, or real group delivery was executed. Static review is recorded in the task.
-The user later explicitly permitted the development compilation/restart necessary
-for GitLab OAuth and its application registration. The GitLab application was
-registered with read_api/read_user, and the real desktop editor saved its public
-client metadata. The user completed browser consent, and the desktop app loaded a
-read-only GitLab membership-repository page. Refresh-token rotation was not
-exercised. Anonymous Jira serverInfo established Server 8.1.0 metadata only.
-
-During an authorized desktop startup repair, the actual directory and Jira editor
-were opened without entering or saving credentials. Shared modal coverage was
-observed across the title bar and page. The development runtime was restored using
-electron-vite `dev --rendererOnly`, which reuses existing main/preload files and
-skips their builds. This narrow UI observation does not establish provider access
-or a successful fresh main/preload compilation.
-
-For development restarts, exit the app from its system-tray menu before starting
-another instance. Closing the main window leaves the tray process running. Keep
-the electron-vite dev controller for hot updates; directly launching `electron .`
-loads existing renderer output instead of restoring the development server.
+Update `resources/licenses/integration-connectors.txt` alongside SDK upgrades. Retain packages' own license files. The Jira adapter targets Server 8.1 REST v2. Gitee and group bots use bounded HTTP adapters. See [architecture](architecture.md) for process boundaries and design references.

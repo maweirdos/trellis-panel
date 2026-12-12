@@ -3,7 +3,7 @@ import type { DaemonRequest, ProcessOwner, WorkspaceGrant } from '../../../share
 import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
 import type { DaemonCapabilityId } from '../../../shared/daemon/method-manifest'
 import type { ResourceTier } from '../../../shared/resource-tier'
-import type { IntegrationSource } from '../../../shared/integration-work'
+import type { ProviderId } from '../../../shared/integrations'
 import type { WorkcopyOwner } from '../../../shared/workcopy-use'
 import type { DaemonContext } from '../context'
 import type { DaemonRepository } from '../repository'
@@ -18,8 +18,7 @@ import type { RuntimeBlobs } from '../runtime/blobs'
 import type { RuntimeCommands } from '../runtime/commands'
 import type { RuntimeEvents } from '../runtime/events'
 import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
-import type { IntegrationRegistry } from '../../services/integrations/registry'
-import type { ResolvedConnection } from '../../services/integrations/types'
+import type { IntegrationWorkspace } from '../../services/integrations/work-ports'
 import type { OwnedAcpSessionFacts } from '../../services/acp'
 import type { BotConversationPort } from '../bot-domain/adopted-thread-driver'
 import type { ConversationDriverRegistration } from '../../services/conversation/providers/registry'
@@ -135,21 +134,23 @@ export interface KnowledgeCapability extends DaemonCapabilityLifecycle {
   stopReads(): void
 }
 
-export interface IntegrationsCapability extends DaemonCapabilityLifecycle {
-  readonly id: 'integrations'
-  readonly registry: IntegrationRegistry
-  resolveAdmission(grant: WorkspaceGrant, source: IntegrationSource): Promise<ResolvedConnection>
-  dispatchLegacyExecute(request: DaemonRequest, actor: ProcessOwner): Promise<unknown>
+interface ProviderCapability extends DaemonCapabilityLifecycle {
+  ensureMethod(method: string): Promise<void>
+  activateProvider(id: ProviderId): Promise<void>
   poll(): Promise<void>
   hasPollableWork(): boolean
 }
 
-export interface ImChannelsCapability extends DaemonCapabilityLifecycle {
+export interface IntegrationsCapability extends ProviderCapability {
+  readonly id: 'integrations'
+  resolveWork(id: ProviderId): Promise<IntegrationWorkspace | undefined>
+  dispatchLegacyExecute(request: DaemonRequest, actor: ProcessOwner): Promise<unknown>
+}
+
+export interface ImChannelsCapability extends ProviderCapability {
   readonly id: 'im-channels'
   dispatchBot(request: DaemonRequest, actor: ProcessOwner, assertProduct: () => void): Promise<unknown>
-  poll(): Promise<void>
   hasActiveWork(root?: string): boolean
-  hasPollableWork(): boolean
   activity(): DaemonActivity
   blockers(): DaemonBlockerFact[]
   assertIdleForRestart(): void
