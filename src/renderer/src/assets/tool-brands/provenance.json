@@ -683,6 +683,22 @@
       "bytes": 2158
     },
     {
+      "id": "ollama",
+      "label": "Ollama",
+      "aliases": [],
+      "assetKey": "ollama.svg",
+      "mode": "mask",
+      "repository": "https://github.com/simple-icons/simple-icons",
+      "commit": "c71c69e3a27e4436936b831c72643e6513b9f49b",
+      "sourcePath": "icons/ollama.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/simple-icons/simple-icons/c71c69e3a27e4436936b831c72643e6513b9f49b/icons/ollama.svg",
+      "license": "CC0-1.0",
+      "licenseFile": "LICENSE.simple-icons.txt",
+      "note": null,
+      "sha256": "9c62bf0159ee96c8b58c86a732f33b002b4b3bb165ec86e8ecca51ad6a82dab6",
+      "bytes": 4769
+    },
+    {
       "id": "zed",
       "label": "Zed",
       "aliases": [

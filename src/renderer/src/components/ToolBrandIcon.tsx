@@ -52,6 +52,7 @@ import brand46 from '../assets/tool-brands/factory-droid.svg'
 import brand47 from '../assets/tool-brands/augment.png'
 import brand48 from '../assets/tool-brands/iflow.png'
 import brand49 from '../assets/tool-brands/deepseek.svg'
+import ollama from '../assets/tool-brands/ollama.svg'
 
 const TOOL_BRAND_ASSETS: Record<ToolBrandId, string> = {
   'codex': brand0,
@@ -104,6 +105,7 @@ const TOOL_BRAND_ASSETS: Record<ToolBrandId, string> = {
   'augment': brand47,
   'iflow': brand48,
   'deepseek-dsh': brand49,
+  'ollama': ollama,
 }
 
 export interface ToolBrandIconProps {

@@ -415,7 +415,7 @@ export function CircularAnimatedEmblem({
     }
 
     const paint = (tSec: number, dt: number): void => {
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: !animate })
       if (!ctx) return
       const cur = stateRef.current
       const m = motionRef.current
@@ -570,14 +570,16 @@ export function EffortStylePreviewBadge({
 
 /* ---------------- 方案 A 光学背景轨 Canvas ---------------- */
 
-function KineticTrackCanvas({
+export function KineticTrackCanvas({
   count,
   targetIdx,
   visualFloat,
   active,
   toneKind,
   surgeKey,
-  isDark
+  isDark,
+  cellAligned = false,
+  positionRef
 }: {
   count: number
   targetIdx: number
@@ -586,6 +588,8 @@ function KineticTrackCanvas({
   toneKind: EffortTrackTone
   surgeKey: number
   isDark: boolean
+  cellAligned?: boolean
+  positionRef?: { readonly current: { position: number } }
 }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const propsRef = useRef({ count, targetIdx, visualFloat, active, toneKind, isDark })
@@ -626,7 +630,7 @@ function KineticTrackCanvas({
       const targetLv = calcLevel(idx, n)
       if (animateParticles) {
         smoothLv += (targetLv - smoothLv) * Math.min(1, dt * 7)
-        smoothPos += (vf - smoothPos) * Math.min(1, dt * 18)
+        smoothPos = positionRef ? positionRef.current.position : smoothPos + (vf - smoothPos) * Math.min(1, dt * 18)
         boostRef.current *= Math.exp(-dt * 3.5)
       } else {
         smoothLv = targetLv
@@ -645,14 +649,15 @@ function KineticTrackCanvas({
         canvas.height = ch
       }
 
-      const ctx = canvas.getContext('2d')
+      const ctx = canvas.getContext('2d', { willReadFrequently: cellAligned && !active })
       if (!ctx) return
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, w, h)
 
       const pad = h * 0.5
-      const span = Math.max(1, w - pad * 2)
-      const xFor = (f: number): number => pad + (n > 1 ? (f / (n - 1)) * span : span * 0.5)
+      const inset = cellAligned ? w / (2 * n) : pad
+      const span = Math.max(1, w - inset * 2)
+      const xFor = (f: number): number => inset + (n > 1 ? (f / (n - 1)) * span : span * 0.5)
       const thumbX = xFor(smoothPos)
       const cy = h * 0.5
       const lv = Math.max(0, smoothLv)
@@ -906,7 +911,7 @@ function KineticTrackCanvas({
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [active, count, isDark, targetIdx, toneKind, visualFloat])
+  }, [active, count, isDark, targetIdx, toneKind, visualFloat, cellAligned, positionRef])
 
   return <canvas ref={canvasRef} className="mc-ktrack-canvas" aria-hidden="true" />
 }

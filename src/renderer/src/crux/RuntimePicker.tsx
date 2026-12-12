@@ -7,6 +7,7 @@ import { publishRuntimeInventorySnapshot } from '../acp/useRuntimeInventoryRefre
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
 import { Dropdown, DropdownDivider, DropdownHeader } from '../my/ui'
 import type { CustomRuntimeConfig } from './collaboration-platform-store'
+import { customRuntimeBrand } from './runtime-presets'
 import {
   resolveRuntimeBrandId,
   resolveRuntimeDisplayName,
@@ -24,6 +25,7 @@ interface RuntimeOptionItem {
   version?: string
   isCustom?: boolean
   customId?: string
+  baseRuntimeId?: string
 }
 
 const CORE_RUNTIMES: ReadonlyArray<{ id: string; runtimeKind: CruxRuntimeKind; label: string; brandId: string }> = [
@@ -102,7 +104,8 @@ export function RuntimePicker({
         id: `custom:${custom.id}`,
         runtimeKind: custom.base === 'acp' ? 'custom' : custom.base,
         label: custom.displayName,
-        brandId: custom.base === 'acp' ? 'pi' : custom.base,
+        brandId: customRuntimeBrand(custom) ?? 'unknown',
+        baseRuntimeId: custom.base === 'acp' ? 'pi' : custom.base,
         available: true,
         setupRequired: false,
         health: 'ready',
@@ -137,7 +140,7 @@ export function RuntimePicker({
           onClick={toggle}
           className={`collab-runtime-trigger ${fullWidth ? 'w-full' : 'max-w-[240px]'}`}
         >
-          <ToolBrandIcon brand={activeBrandId} size={15} />
+          <ToolBrandIcon brand={activeOption?.brandId ?? activeBrandId} size={15} />
           <span className="shrink-0 font-medium text-my-primary">{activeLabel}</span>
           <span className="min-w-0 flex-1 truncate text-my-xs text-my-tertiary">{machineName}</span>
           {isOnline ? (
@@ -206,7 +209,7 @@ export function RuntimePicker({
                     close()
                     onSelect({
                       runtimeKind: opt.runtimeKind,
-                      runtimeId: opt.isCustom ? opt.brandId : opt.id,
+                      runtimeId: opt.baseRuntimeId ?? opt.id,
                       customRuntimeId: opt.customId
                     })
                   }}

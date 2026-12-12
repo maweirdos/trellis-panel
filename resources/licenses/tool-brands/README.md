@@ -24,7 +24,7 @@ The source catalog README follows unchanged.
 
 # Offline tool brand assets
 
-This catalog contains **50** editor/coding-agent product identities, not every
+This catalog contains **51** editor/coding-agent product identities, not every
 product in the market. It is presentation metadata: adding an icon does not add
 native metadata indexing, ACP support or conversation navigation.
 
@@ -92,6 +92,7 @@ Microsoft Copilot, Z.ai and generic OpenAI/Claude marks are not substitutions.
 | PhpStorm | `phpstorm.svg` | image | https://github.com/devicons/devicon @ `6a37858047b0e8d9c9c0e68f4a071fc410652e89` | MIT |
 | CLion | `clion.svg` | image | https://github.com/devicons/devicon @ `6a37858047b0e8d9c9c0e68f4a071fc410652e89` | MIT |
 | RubyMine | `rubymine.svg` | image | https://github.com/devicons/devicon @ `6a37858047b0e8d9c9c0e68f4a071fc410652e89` | MIT |
+| Ollama | `ollama.svg` | mask | https://github.com/simple-icons/simple-icons @ `c71c69e3a27e4436936b831c72643e6513b9f49b` | CC0-1.0 |
 | Zed | `zed.svg` | mask | https://github.com/simple-icons/simple-icons @ `c71c69e3a27e4436936b831c72643e6513b9f49b` | CC0-1.0 |
 | Sublime Text | `sublime-text.svg` | mask | https://github.com/simple-icons/simple-icons @ `c71c69e3a27e4436936b831c72643e6513b9f49b` | CC0-1.0 |
 | ZCode | `zcode.png` | image | https://github.com/zai-org/ZCode @ `3c5b227649371507ddc4eb46ac5133afe6db1cab` | Apache-2.0 |

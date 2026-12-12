@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type JSX } from 'react'
-import { Activity, CircleAlert, CircleCheck, Cpu, Sparkles } from 'lucide-react'
+import { Activity, CircleAlert, CircleCheck, Cpu } from 'lucide-react'
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
 
 export interface RuntimeProbe {
@@ -15,8 +15,7 @@ interface Samples {
 }
 
 interface ChipProps {
-  brand: string
-  custom: boolean
+  brand?: string
   onClick: () => void
   level?: number
 }
@@ -24,7 +23,7 @@ interface ChipProps {
 const clock = (time: number): string => new Date(time).toLocaleTimeString('zh-CN', { hour12: false })
 const readout = (sample: RuntimeProbe): string => `${clock(sample.at)}  ${sample.ms === null ? '失败' : `${sample.ms} ms`}`
 
-export function RuntimeChip({ brand, custom, onClick, level }: ChipProps): JSX.Element {
+export function RuntimeChip({ brand, onClick, level }: ChipProps): JSX.Element {
   const id = useId().replace(/:/g, '')
   const host = level === undefined
   const count = host ? 2 : 4
@@ -67,7 +66,7 @@ export function RuntimeChip({ brand, custom, onClick, level }: ChipProps): JSX.E
           </g>
         ))}
       </svg>
-      {host && <span className="mc-chip-logo">{custom ? <Sparkles /> : <ToolBrandIcon brand={brand} size={32} />}</span>}
+      {host && <span className="mc-chip-logo"><ToolBrandIcon brand={brand} size={32} /></span>}
     </button>
   )
 }
@@ -78,12 +77,49 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
 }): JSX.Element {
   const id = useId().replace(/:/g, '')
   const last = samples.length - 1
+  const latest = samples[last]
+  const pulse = (
+    <svg className="mc-pulse" viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <path id={`${id}-pulse`} pathLength="100" d="M0 60H68C98 60 102 50 112 50S124 69 132 69C141 69 143 18 153 18S163 96 174 96C184 96 186 52 199 52S219 60 237 60H300" />
+      </defs>
+      <g fill="none" stroke="currentColor" strokeLinecap="round">
+        <use href={`#${id}-pulse`} strokeWidth="3" opacity=".28" />
+        <use href={`#${id}-pulse`} className="mc-pulse-tail" strokeWidth="11" strokeDasharray="17 110" opacity=".16" />
+        <use href={`#${id}-pulse`} className="mc-pulse-beam" strokeWidth="4.5" strokeDasharray="17 110" />
+      </g>
+    </svg>
+  )
+  if (last < 1) {
+    const link = (
+      <>
+        <svg className="mc-carrier" viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id={`${id}-carrier`} gradientUnits="userSpaceOnUse" x2="300">
+              <stop stopColor="currentColor" stopOpacity=".08" />
+              <stop offset=".65" stopColor="currentColor" stopOpacity=".7" />
+              <stop offset="1" stopColor="currentColor" />
+            </linearGradient>
+          </defs>
+          <path d={latest ? 'M0 60H294' : 'M0 60 C48 60 54 48 88 48 S139 79 174 79 S210 48 241 48 S265 60 294 60'}
+            fill="none" stroke={`url(#${id}-carrier)`} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+        </svg>
+        <span className="mc-link-node" data-failed={latest?.ms === null} aria-hidden="true" />
+        {busy && pulse}
+        {latest && <output><time>{clock(latest.at)}</time></output>}
+      </>
+    )
+    return latest ? (
+      <button type="button" className="mc-link" aria-label={`查看连接记录，${readout(latest)}`}
+        onClick={() => onLocate(latest.at)} onPointerEnter={() => onTime(latest.at)} onPointerLeave={() => onTime(null)}>{link}</button>
+    ) : <div className="mc-link" aria-hidden="true">{link}</div>
+  }
   const valid = samples.flatMap(sample => sample.ms === null ? [] : [sample.ms])
   const min = valid.length ? Math.min(...valid) : 0
   const max = valid.length ? Math.max(...valid) : 0
   const range = Math.max(30, max - min)
   const points = samples.map(({ ms }, index) => ({
-    left: last ? index / last * 300 : 300,
+    left: index / last * 300,
     top: ms === null ? null : 60 - (ms - (max + min) / 2) / range * 78
   }))
   const tracked = time == null ? -1 : samples.findIndex(sample => sample.at === time)
@@ -115,10 +151,11 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
     if (samples[index] && time !== samples[index].at) onTime(samples[index].at)
   }
   return (
-    <div className="mc-signal" role="slider" tabIndex={last < 0 ? -1 : 0} aria-disabled={last < 0}
+    <div className="mc-signal" role="slider" tabIndex={0}
       aria-label="最近连接延迟" aria-valuemin={1} aria-valuemax={Math.max(1, samples.length)}
       aria-valuenow={Math.max(1, position + 1)} aria-valuetext={selected ? readout(selected) : '暂无记录'}
       onPointerDown={event => inspect(event.currentTarget, event.clientX)}
+      onClick={() => { if (selected) onLocate(selected.at) }}
       onPointerMove={event => inspect(event.currentTarget, event.clientX)}
       onPointerLeave={event => { if (event.pointerType !== 'touch') onTime(null) }}
       onBlur={() => onTime(null)}
@@ -132,35 +169,30 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
         event.preventDefault()
         onTime(samples[Math.max(0, Math.min(last, next))].at)
       }}>
-      <svg viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
+      <svg className="mc-trace" key={latest.at} viewBox="0 0 300 120" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id={`${id}-area`} x2="0" y2="1">
             <stop stopColor="currentColor" stopOpacity=".2" /><stop offset="1" stopColor="currentColor" stopOpacity="0" />
           </linearGradient>
         </defs>
-        {last < 1 && <path d="M8 60H290" stroke="var(--my-txt-tertiary)" strokeDasharray="5 7" />}
         <path d={fills.join(' ')} fill={`url(#${id}-area)`} />
-        <path d={lines.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.65} vectorEffect="non-scaling-stroke" />
+        <path d={lines.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.65} vectorEffect="non-scaling-stroke" strokeLinecap="round" />
         {points.map(({ left, top }, index) => top === null ? (
           <path key={index} d={`M${left - 4} 54l8 12m0-12-8 12`} stroke="var(--my-txt-danger-primary)" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
-        ) : (index === last || (time !== null && index === position) || (points[index - 1]?.top == null && points[index + 1]?.top == null)) && (
-          <g key={index} fill="currentColor">
-            <ellipse cx={left} cy={top} rx={8} ry={11} opacity={.18} />
-            <ellipse cx={left} cy={top} rx={4} ry={6} stroke="var(--my-bg-panel)" strokeWidth={1.5} />
-          </g>
-        ))}
+        ) : <ellipse key={index} cx={left} cy={top} rx={2.5} ry={4} fill="currentColor" opacity=".8" />)}
         {time !== null && current && <path d={`M${current.left} 0v112`} stroke="var(--my-txt-tertiary)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />}
-        {busy && <path className="mc-scan" d="M0 60H300" pathLength="1" strokeDasharray=".08 1.08" strokeWidth={4} stroke="var(--my-txt-info-secondary)" />}
       </svg>
+      {current.top !== null && <span className="mc-link-node" key={`point-${latest.at}`} aria-hidden="true"
+        style={{ left: `${current.left / 3}%`, top: `${current.top / 1.2}%` }} />}
+      {busy && pulse}
       {time !== null && current && <output style={{ left: `clamp(52px,${current.left / 3}%,calc(100% - 52px))` }}>{readout(selected)}</output>}
     </div>
   )
 }
 
 export function RuntimeDiagnostics(props: Samples & {
-  brand: string
+  brand?: string
   binary: string
-  custom: boolean
   model: string
   level: number
   onParams: () => void
@@ -181,12 +213,12 @@ export function RuntimeDiagnostics(props: Samples & {
     <>
       <div className="mc-diag-card">
         <div className="mc-route">
-          <RuntimeChip brand={props.brand} custom={props.custom} onClick={onParams} />
+          <RuntimeChip brand={props.brand} onClick={onParams} />
           <svg viewBox="0 0 300 70" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
             <path d="M0 24H53L73 8H227L247 24H300M0 46H53L73 62H227L247 46H300" />
             <path d="M0 35H300" stroke="var(--my-txt-info-secondary)" opacity=".7" />
           </svg>
-          <RuntimeChip brand={props.brand} custom={false} level={props.level} onClick={onModel} />
+          <RuntimeChip brand={props.brand} level={props.level} onClick={onModel} />
         </div>
         <div className="mc-route-names">
           <button type="button" onClick={onParams} title={props.binary}><span className="truncate">{props.binary}</span></button>

@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import { Palette, X } from 'lucide-react'
-import { ClassicEffortEmblem, CircularAnimatedEmblem, EffortStylePreviewBadge, PixelLighthouseTrackCanvas } from '../components/effort/EffortDetentFader'
+import { ClassicEffortEmblem, CircularAnimatedEmblem, EffortStylePreviewBadge, KineticTrackCanvas, PixelLighthouseTrackCanvas } from '../components/effort/EffortDetentFader'
 import { EFFORT_STYLE_CATALOG, EFFORT_TONE_LIST, EFFORT_TRACK_TONES, isCircularAnimatedStyle, useIsDarkTheme } from '../components/effort/effort-catalog'
 import { useCollaborationPlatform, type EffortEmblemStyle, type EffortTrackTone } from '../crux/collaboration-platform-store'
 import { Button } from '../my/ui'
@@ -112,18 +112,19 @@ export function RuntimeEffort({ label, choices, value, active, appearance, disab
   const motion = useRef({ position: index, velocity: 0, frame: 0 })
   const gestureId = useId()
   const displayed = clamp(preview ?? index)
-  const live = animate && visible && (active || preview !== null || keyboard)
+  const live = animate && visible && (active || preview !== null || keyboard || hover !== null)
   const accent = EFFORT_TRACK_TONES[tone][dark ? 'accentDark' : 'accentLight']
   const instrument = style === 'vernier' || style === 'carbon' || style === 'wave'
+  const kinetic = !instrument && style !== 'classic' && style !== 'pixel-lighthouse'
   const depth = displayed / (count - 1)
 
   useEffect(() => {
     const element = rail.current
-    if (!element || (style !== 'pixel-lighthouse' && (instrument || style === 'layers' || !isCircularAnimatedStyle(style)))) return
+    if (!element || (!kinetic && style !== 'pixel-lighthouse')) return
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [style, instrument])
+  }, [style, kinetic])
 
   function paint(position: number): void {
     motion.current.position = position
@@ -249,7 +250,10 @@ export function RuntimeEffort({ label, choices, value, active, appearance, disab
         setHover(null)
         if (clamp(next) !== index) onSelect(choices[clamp(next)].value)
       }}>
-      <span className="mc-ktrack-pill mr-groove" aria-hidden="true" />
+      <span className="mc-ktrack-pill mr-groove" aria-hidden="true">
+        {kinetic && visible && <KineticTrackCanvas cellAligned count={count} targetIdx={displayed} visualFloat={displayed}
+          positionRef={motion} active={live} isDark={dark} toneKind={tone} surgeKey={displayed + 1} />}
+      </span>
       {instrument && <div className="mr-scale" aria-hidden="true">
         {Array.from({ length: count * 6 - 1 }, (_, mark) => (
           <i key={mark} data-major={mark % 6 === 2} data-lit={mark + 1 <= (displayed + 0.5) * 6}
@@ -276,7 +280,7 @@ export function RuntimeEffort({ label, choices, value, active, appearance, disab
       )}
       {choices.map((choice, position) => (
         <span key={choice.value} className="mr-stop" aria-hidden="true" data-over={hover === position} data-current={displayed === position}>
-          {style === 'classic' ? choice.label : style !== 'pixel-lighthouse' && <i />}
+          {style === 'classic' ? choice.label : (instrument || (kinetic && hover === position)) && <i />}
         </span>
       ))}
     </div>
