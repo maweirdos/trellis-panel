@@ -13,7 +13,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -26,18 +25,21 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit'
 
 const IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 const CRATES = [
   {
     name: 'crux-guardian',
+    role: 'Process Guardian',
     dir: 'native/crux-guardian',
     binary: 'crux-guardian.exe'
   },
   {
     name: 'crux-pipe',
+    role: 'IPC Bridge',
     dir: 'native/crux-pipe',
     binary: 'crux-pipe.exe'
   }
@@ -47,8 +49,7 @@ function sha256Buffer(buffer) {
   return createHash('sha256').update(buffer).digest('hex')
 }
 
-function readPeSubsystem(filePath) {
-  const buf = readFileSync(filePath)
+function readPeSubsystem(buf, filePath) {
   if (buf.length < 0x40 || buf.readUInt16LE(0) !== 0x5a4d) {
     throw new Error(`Invalid MZ header in ${filePath}`)
   }
@@ -62,6 +63,36 @@ function readPeSubsystem(filePath) {
     throw new Error(`Unsupported PE optional header magic 0x${magic.toString(16)} in ${filePath}`)
   }
   return buf.readUInt16LE(optOffset + 68)
+}
+
+/** Stamp the published copy, leaving Cargo's build cache intact. Windows uses
+ * ProductName for process rows and FileDescription for the Details tab. */
+function brandHelper(binary, crate, brand) {
+  const executable = NtExecutable.from(binary)
+  const resources = NtExecutableResource.from(executable)
+  const lang = 1033
+  const name = `${brand.name} ${crate.role}`
+  const version = Resource.VersionInfo.create({
+    lang,
+    fixedInfo: { fileOS: Resource.VersionFileOS.NT_Windows32, fileType: Resource.VersionFileType.App },
+    strings: [{
+      lang,
+      codepage: 1200,
+      values: {
+        FileDescription: name,
+        ProductName: name,
+        InternalName: crate.name,
+        OriginalFilename: crate.binary
+      }
+    }]
+  })
+  version.setFileVersion(brand.version, lang)
+  version.setProductVersion(brand.version, lang)
+  version.outputToResourceEntries(resources.entries)
+  const icons = Data.IconFile.from(brand.icon).icons.map(entry => entry.data)
+  Resource.IconGroupEntry.replaceIconsForResource(resources.entries, 1, lang, icons)
+  resources.outputResource(executable)
+  return Buffer.from(executable.generate())
 }
 
 function collectCrateSourceFiles(crateDir) {
@@ -93,11 +124,14 @@ function collectCrateSourceFiles(crateDir) {
   return files
 }
 
-function computeSourceFingerprint(root, rustcVersion) {
+function computeSourceFingerprint(root, rustcVersion, brand) {
   const hash = createHash('sha256')
   hash.update(`schema:${SCHEMA_VERSION}\n`)
   hash.update(`platform:${process.platform}:${process.arch}\n`)
   hash.update(`rustc:${rustcVersion}\n`)
+  hash.update(readFileSync(fileURLToPath(import.meta.url)))
+  hash.update(JSON.stringify([brand.name, brand.version, brand.resedit]))
+  hash.update(brand.icon)
   for (const crate of CRATES) {
     const crateDir = join(root, crate.dir)
     const files = collectCrateSourceFiles(crateDir)
@@ -186,7 +220,7 @@ function isCacheValid(outputDir, expectedFingerprint) {
   return true
 }
 
-function installBinaryAtomic(sourceExe, targetExe, expectedSha) {
+function installBinaryAtomic(bytes, targetExe, expectedSha) {
   if (existsSync(targetExe)) {
     const st = lstatSync(targetExe)
     if (st.isFile() && !st.isSymbolicLink()) {
@@ -195,7 +229,7 @@ function installBinaryAtomic(sourceExe, targetExe, expectedSha) {
     }
   }
   const tempPath = `${targetExe}.${randomUUID()}.tmp`
-  copyFileSync(sourceExe, tempPath)
+  writeFileSync(tempPath, bytes, { flag: 'wx' })
   try {
     renameSync(tempPath, targetExe)
   } catch (error) {
@@ -258,7 +292,15 @@ export function prepareNativeHelpers(options = {}) {
     return { status: 'skipped', reason: 'missing-toolchain' }
   }
 
-  const fingerprint = computeSourceFingerprint(root, toolchain.rustcVersion)
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const identity = JSON.parse(readFileSync(join(root, 'resources/brand/identity.json'), 'utf8'))
+  const brand = {
+    name: identity.name,
+    version: pkg.version,
+    resedit: pkg.devDependencies.resedit,
+    icon: readFileSync(join(root, 'resources/brand/icon.ico'))
+  }
+  const fingerprint = computeSourceFingerprint(root, toolchain.rustcVersion, brand)
   if (!force && isCacheValid(outputDir, fingerprint)) {
     console.log(`[prepare-native-helpers] Up to date (${fingerprint.slice(0, 12)}): ${outputDir}`)
     return { status: 'cached', fingerprint, outputDir }
@@ -292,17 +334,17 @@ export function prepareNativeHelpers(options = {}) {
       throw new Error(`Expected built binary not found: ${builtExe}`)
     }
 
-    const subsystem = readPeSubsystem(builtExe)
+    const bytes = brandHelper(readFileSync(builtExe), crate, brand)
+    const subsystem = readPeSubsystem(bytes, builtExe)
     if (subsystem !== IMAGE_SUBSYSTEM_WINDOWS_GUI) {
       throw new Error(
         `Refusing ${crate.binary}: PE Subsystem is ${subsystem}, expected WINDOWS_GUI (${IMAGE_SUBSYSTEM_WINDOWS_GUI})`
       )
     }
 
-    const bytes = readFileSync(builtExe)
     const sha256 = sha256Buffer(bytes)
     const targetExe = join(outputDir, crate.binary)
-    installBinaryAtomic(builtExe, targetExe, sha256)
+    installBinaryAtomic(bytes, targetExe, sha256)
 
     binaries[crate.binary] = {
       size: bytes.length,

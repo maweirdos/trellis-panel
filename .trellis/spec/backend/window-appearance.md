@@ -81,13 +81,20 @@ applyMainWindowAppearance(
   Do not override the property or rename/migrate userData to compensate. Source
   SDK files and release signing remain unchanged. Only the copied development
   EXE is resource-edited; shared companion files are read-only to the preparer.
-- `TPANEL_BRANDED_DEV_HOST=1` selects the shortcut matching the branded host's
+- `CRUX_BRANDED_DEV_HOST=1` selects the shortcut matching the branded host's
   development ProductName instead of `Electron.lnk`. Both values come from
   `resources/brand/identity.json`, included by the existing brand resources rule.
   Migrate a prior generic link only when its AppID, SDK target and quoted app
   argument all belong to this repository. A branded link may move to a new cached
   executable only within this repository's managed cache, with matching arguments
   and identity. Preserve the native-compatible cwd and toast CLSID throughout.
+- Windows development uses `Crux Desktop.lnk` and a `.dev` AppUserModelID.
+  Reserve `Crux.lnk` for the installed application. The private host's
+  ProductName and shortcut filename must match.
+- Embed the canonical ICO, application version and role-specific Windows
+  ProductName and FileDescription in the published guardian and pipe binaries.
+  Include the resource inputs in the build fingerprint. Validate the windowless
+  subsystem and hash the final bytes before publishing the manifest.
 - Host preparation failure aborts the dev launcher rather than silently returning
   to generic Electron branding. An explicit `ELECTRON_EXEC_PATH` is an opt-out;
   other platforms keep the normal dev command. Never run preparation on build or
