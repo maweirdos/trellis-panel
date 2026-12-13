@@ -1,3 +1,4 @@
+import { setImmediate as nextEventLoopTurn } from "node:timers/promises";
 import type * as AcpCompat from "./compat.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -20,6 +21,8 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as AcpSchema from "./schema.ts";
+import * as V1 from "./schema-v1.ts";
+import { V2PermissionRequest } from "./rpc.ts";
 import { CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpError from "./errors.ts";
 import { isolateNotificationHandler } from "./_internal/shared.ts";
@@ -72,9 +75,9 @@ export interface AcpPatchedProtocolOptions {
     payload: unknown,
   ) => Effect.Effect<void, never>;
 
-  readonly transformSessionUpdate?: (
-    notification: AcpSchema.UpdateSessionNotification,
-  ) => AcpSchema.UpdateSessionNotification | AcpCompat.SessionNotification;
+  readonly protocolVersion: () => AcpCompat.ProtocolVersion | undefined;
+  readonly normalizeV2SessionUpdate: (notification: AcpSchema.UpdateSessionNotification) => AcpCompat.SessionNotification;
+  readonly transformSessionUpdate?: (notification: AcpCompat.SessionNotification) => AcpCompat.SessionNotification;
   readonly onNotification?: (
     notification: AcpIncomingNotification,
   ) => Effect.Effect<void, AcpError.AcpError, never>;
@@ -110,13 +113,14 @@ export interface AcpPatchedProtocol {
   readonly clientProtocol: RpcClient.Protocol["Service"];
   readonly serverProtocol: RpcServer.Protocol["Service"];
   readonly incoming: Stream.Stream<AcpIncomingNotification>;
-  readonly request: (method: string, payload: unknown) => Effect.Effect<unknown, AcpError.AcpError>;
+  readonly request: (method: string, payload: unknown, applied?: Deferred.Deferred<void>) => Effect.Effect<unknown, AcpError.AcpError>;
   readonly notify: (method: string, payload: unknown) => Effect.Effect<void, AcpError.AcpError>;
 }
 
 interface AcpPendingRequest {
   readonly deferred: Deferred.Deferred<unknown, AcpError.AcpError>;
   readonly method: string;
+  readonly applied?: Deferred.Deferred<void>;
 }
 
 /** A decoded wire message and the length of the JSON line it arrived on. */
@@ -141,23 +145,38 @@ interface AcpOutgoingWriterState {
   readonly terminalError?: AcpError.AcpError;
 }
 
-const decodeSessionUpdate = Schema.decodeUnknownEffect(
-  Schema.Union([
-    // Claude ACP v2 reports prompt failures on idle; alpha.3 omits that field.
-    Schema.Struct({
-      ...AcpSchema.UpdateSessionNotification.fields,
-      update: Schema.Struct({
-        sessionUpdate: Schema.Literal("state_update"),
-        state: Schema.Literal("idle"),
-        stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
-        usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
-        error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
-        _meta: AcpSchema.UpdateSessionNotification.fields._meta,
-      }),
-    }),
-    AcpSchema.UpdateSessionNotification,
-  ]),
-);
+const isIdle = Schema.is(Schema.Struct({
+  update: Schema.Struct({ sessionUpdate: Schema.Literal("state_update"), state: Schema.Literal("idle") }),
+}));
+const decodeIdle = Schema.decodeUnknownEffect(Schema.Struct({
+  ...AcpSchema.UpdateSessionNotification.fields,
+  update: Schema.Struct({
+    sessionUpdate: Schema.Literal("state_update"),
+    state: Schema.Literal("idle"),
+    stopReason: Schema.optionalKey(Schema.NullOr(AcpSchema.StopReason)),
+    usage: Schema.optionalKey(Schema.NullOr(AcpSchema.Usage)),
+    error: Schema.optionalKey(Schema.NullOr(AcpSchema.Error)),
+    _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+  }),
+}));
+const decodeV2Update = Schema.decodeUnknownEffect(AcpSchema.UpdateSessionNotification);
+const decodeV1Update = Schema.decodeUnknownEffect(V1.SessionNotification);
+const passiveUpdate = Schema.decodeUnknownOption(Schema.Struct({
+  sessionId: Schema.NonEmptyString,
+  update: Schema.Struct({ sessionUpdate: Schema.NonEmptyString }),
+  _meta: AcpSchema.UpdateSessionNotification.fields._meta,
+}));
+const optionalUpdates = new Set([
+  "available_commands_update", "notice", "prompt_suggestions_update", "subagent_update",
+  "session_message", "session_message_chunk", "cursor_update",
+]);
+const isV1Permission = Schema.is(V1.RequestPermissionRequest);
+const isV2Permission = Schema.is(V2PermissionRequest);
+const malformed = (method: string) => new AcpError.AcpProtocolParseError({
+  operation: "decode-notification-payload",
+  method,
+  cause: "Invalid ACP payload for the negotiated version",
+});
 const decodeElicitationComplete = Schema.decodeUnknownEffect(
   AcpSchema.CompleteElicitationNotification,
 );
@@ -307,7 +326,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     outstandingAcknowledgements: new Set(),
   });
   const nextRequestId = yield* Ref.make(1);
-  const warnedDecodeFailures = new Set<string>();
+  const incomingPermissions = new Set<string>();
   const terminationHandled = yield* Ref.make(false);
   const terminationFailure = yield* Deferred.make<never, AcpError.AcpError>();
   const extPending = yield* Ref.make(new Map<string, AcpPendingRequest>());
@@ -326,6 +345,9 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     }
     yield* ensureActive;
     const method = message._tag === "Request" ? message.tag : undefined;
+    if (method !== undefined && method !== AcpSchema.AGENT_METHODS.initialize && options.protocolVersion() === undefined) {
+      return yield* AcpError.AcpRequestError.invalidRequest("ACP connection is not initialized");
+    }
     const encodedRequestId =
       message._tag === "Request"
         ? message.id
@@ -404,6 +426,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       if (message._tag === "Exit" && options.onOutgoingResponse !== undefined) {
         yield* options.onOutgoingResponse(acpRequestIdentity(message.requestId));
       }
+      if (message._tag === "Exit") incomingPermissions.delete(acpRequestIdentity(message.requestId));
     }
   });
 
@@ -419,7 +442,16 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       }
       const next = new Map(pending);
       next.delete(pendingKey);
-      return [onFound(pendingRequest), next] as const;
+      const delivered = onFound(pendingRequest);
+      return [
+        pendingRequest.applied === undefined
+          ? delivered
+          : delivered.pipe(
+              Effect.andThen(Deferred.await(pendingRequest.applied)),
+              Effect.andThen(Effect.promise(() => nextEventLoopTurn())),
+            ),
+        next,
+      ] as const;
     }).pipe(Effect.flatten);
 
   const removeExtPending = (requestId: AcpError.AcpRequestId) =>
@@ -447,6 +479,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         }),
       ),
     );
+  yield* Effect.addFinalizer(() => failAllExtPending(new AcpError.AcpInputStreamEndedError({})));
 
   // Offer first so an ended queue rejects the notification without evicting the
   // backlog readers are still draining. Offer and eviction share one sync block,
@@ -576,48 +609,67 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
       );
   };
 
-  // Drop undecodable notifications without ending working sessions; newer specs may add unknown shapes.
-  // Warn once per distinct failure per connection because agents repeat bad payloads.
-  const dropUndecodableNotification = (method: string) => (cause: Schema.SchemaError) => {
-    const error = AcpError.AcpProtocolParseError.fromSchemaError(
-      "decode-notification-payload",
-      method,
-      cause,
-    );
-    const key = `${method}\n${error.issueKinds?.join(",") ?? ""}`;
-    const firstOfItsKind = !warnedDecodeFailures.has(key);
-    warnedDecodeFailures.add(key);
-    return firstOfItsKind
-      ? Effect.logWarning("Dropped an ACP notification that failed to decode")
-      : Effect.void;
+  const decodeSessionUpdate = (payload: unknown): Effect.Effect<AcpCompat.SessionNotification, AcpError.AcpProtocolParseError> => {
+    const version = options.protocolVersion();
+    if (version === undefined) return Effect.fail(malformed(CLIENT_METHODS.session_update));
+    const decoded = version === 1
+      ? decodeV1Update(payload).pipe(Effect.map(V1.normalizeSessionUpdate))
+      : (isIdle(payload) ? decodeIdle(payload) : decodeV2Update(payload)).pipe(
+          Effect.map(options.normalizeV2SessionUpdate),
+        );
+    return decoded.pipe(Effect.catch((error) => {
+      const passive = passiveUpdate(payload);
+      if (Option.isSome(passive)) {
+        const tag = passive.value.update.sessionUpdate;
+        if (optionalUpdates.has(tag) || tag.startsWith("_")) {
+          return Effect.succeed({
+            ...passive.value,
+            update: { sessionUpdate: "_crux_unknown" as const, originalSessionUpdate: tag, raw: { payloadUnavailable: true } },
+          });
+        }
+      }
+      return Effect.fail(AcpError.AcpProtocolParseError.fromSchemaError(
+        "decode-notification-payload", CLIENT_METHODS.session_update, error,
+      ));
+    }));
   };
 
   const handleRequestEncoded = (message: RpcMessage.RequestEncoded, lineLength: number) => {
+    if (message.tag === CLIENT_METHODS.session_update && message.id !== "") {
+      return Effect.fail(malformed(message.tag));
+    }
+    if (message.tag === CLIENT_METHODS.session_request_permission) {
+      const version = options.protocolVersion();
+      const params = message.payload;
+      if (message.id === "" || !((version === 1 && isV1Permission(params)) || (version === 2 && isV2Permission(params)))) {
+        return Effect.fail(malformed(message.tag));
+      }
+      const identity = acpRequestIdentity(message.id);
+      const ids = params.options.map((option) => option.optionId);
+      if (incomingPermissions.has(identity) || !params.sessionId.trim() ||
+        ids.some((id) => !id.trim()) || new Set(ids).size !== ids.length) {
+        return Effect.fail(malformed(message.tag));
+      }
+      incomingPermissions.add(identity);
+    }
     if (message.id === "") {
       if (message.tag === CLIENT_METHODS.session_update) {
         return decodeSessionUpdate(message.payload).pipe(
-          Effect.matchEffect({
-            onFailure: dropUndecodableNotification(CLIENT_METHODS.session_update),
-            onSuccess: (params) =>
-              dispatchNotification(
-                {
-                  _tag: "SessionUpdate",
-                  method: CLIENT_METHODS.session_update,
-                  params: options.transformSessionUpdate?.(params) ?? params,
-                },
-                lineLength,
-              ),
-          }),
+          Effect.flatMap((params) => dispatchNotification({
+            _tag: "SessionUpdate",
+            method: CLIENT_METHODS.session_update,
+            params: options.transformSessionUpdate?.(params) ?? params,
+          }, lineLength)),
         );
       }
       if (message.tag === CLIENT_METHODS.elicitation_complete) {
         const method = message.tag;
         return decodeElicitationComplete(message.payload).pipe(
-          Effect.matchEffect({
-            onFailure: dropUndecodableNotification(method),
-            onSuccess: (params) =>
-              dispatchNotification({ _tag: "ElicitationComplete", method, params }, lineLength),
-          }),
+          Effect.mapError((error) => AcpError.AcpProtocolParseError.fromSchemaError(
+            "decode-notification-payload", method, error,
+          )),
+          Effect.flatMap((params) =>
+            dispatchNotification({ _tag: "ElicitationComplete", method, params }, lineLength)),
         );
       }
       return dispatchNotification(
@@ -948,6 +1000,9 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     payload: unknown,
   ) {
     yield* ensureActive;
+    if (options.protocolVersion() === undefined) {
+      return yield* AcpError.AcpRequestError.invalidRequest("ACP connection is not initialized");
+    }
     const exit = encodeJsonRpcNotification({ jsonrpc: "2.0", method, params: payload });
     if (Exit.isFailure(exit)) {
       return yield* AcpError.AcpProtocolParseError.fromEncodingError(
@@ -979,7 +1034,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     );
   });
 
-  const sendRequest = Effect.fn("sendRequest")(function* (method: string, payload: unknown) {
+  const sendRequest = Effect.fn("sendRequest")(function* (method: string, payload: unknown, applied?: Deferred.Deferred<void>) {
     yield* ensureActive;
     const requestId = yield* Ref.modify(
       nextRequestId,
@@ -987,17 +1042,17 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     );
     const deferred = yield* Deferred.make<unknown, AcpError.AcpError>();
     yield* Ref.update(extPending, (pending) =>
-      new Map(pending).set(acpRequestIdentity(requestId), { deferred, method }),
+      new Map(pending).set(acpRequestIdentity(requestId), { deferred, method, applied }),
     );
-    yield* offerOutgoing({
+    return yield* offerOutgoing({
       _tag: "Request",
       id: requestId,
       tag: method,
       payload,
       headers: [],
-    }).pipe(Effect.tapError(() => removeExtPending(requestId)));
-    return yield* Deferred.await(deferred).pipe(
-      Effect.onInterrupt(() => removeExtPending(requestId)),
+    }).pipe(
+      Effect.andThen(Deferred.await(deferred)),
+      Effect.ensuring(removeExtPending(requestId)),
     );
   });
 

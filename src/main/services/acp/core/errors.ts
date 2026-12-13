@@ -261,6 +261,12 @@ export class AcpInputStreamEndedError extends Schema.TaggedError<AcpInputStreamE
   }
 }
 
+export class AcpInitializeError extends Schema.TaggedError<AcpInitializeError>()("AcpInitializeError", {
+  requestedVersion: Schema.Number,
+  returnedVersion: Schema.NullOr(Schema.Number),
+  incompatible: Schema.Boolean,
+}) {}
+
 export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpRequestError", {
   code: AcpSchema.ErrorCode,
   errorMessage: Schema.String,
@@ -443,6 +449,7 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
 }
 
 export const AcpError = Schema.Union([
+  AcpInitializeError,
   AcpRequestError,
   AcpSpawnError,
   AcpProcessExitedError,

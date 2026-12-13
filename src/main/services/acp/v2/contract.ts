@@ -4,11 +4,13 @@ import type {
   CreateElicitationRequest,
   MessageMcpNotification,
   MessageMcpRequest,
+  NewSessionResponse,
   RequestPermissionRequest,
+  ResumeSessionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
 
 import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from '../core/_generated/meta.gen'
-import type { SessionNotification } from '../core/compat'
+import type { ProtocolVersion, SessionModelState, SessionNotification, ToolCallUpdate } from '../core/compat'
 
 export const ACP_V2_PROTOCOL_VERSION = PROTOCOL_VERSION
 export const ACP_V2_METHODS = {
@@ -19,6 +21,7 @@ export const ACP_V2_METHODS = {
   providersSet: AGENT_METHODS.providers_set,
   providersDisable: AGENT_METHODS.providers_disable,
   sessionNew: AGENT_METHODS.session_new,
+  sessionLoad: 'session/load',
   sessionList: AGENT_METHODS.session_list,
   sessionDelete: AGENT_METHODS.session_delete,
   sessionFork: AGENT_METHODS.session_fork,
@@ -38,13 +41,17 @@ export const ACP_V2_METHODS = {
 export type AcpVersionedInitialize = {
   readonly request: import('@agentclientprotocol/sdk/experimental/v2').InitializeRequest
   readonly response: import('@agentclientprotocol/sdk/experimental/v2').InitializeResponse
-  readonly requestedVersion: 2
-  readonly returnedVersion: number
+  readonly requestedVersion: ProtocolVersion
+  readonly returnedVersion: ProtocolVersion
   readonly capabilities: AgentCapabilities
+  readonly v1Capabilities?: import('@agentclientprotocol/sdk').AgentCapabilities
 }
 
+export type AcpNewSessionResponse = NewSessionResponse & { readonly models?: SessionModelState }
+export type AcpResumeSessionResponse = ResumeSessionResponse & { readonly sessionId?: string; readonly models?: SessionModelState }
+
 export type AcpClientRequest =
-  | { readonly method: typeof ACP_V2_METHODS.clientRequestPermission; readonly requestId: string | number | null; readonly params: RequestPermissionRequest }
+  | { readonly method: typeof ACP_V2_METHODS.clientRequestPermission; readonly requestId: string | number | null; readonly params: RequestPermissionRequest & { readonly toolCall?: ToolCallUpdate } }
   | { readonly method: typeof ACP_V2_METHODS.clientCreateElicitation; readonly requestId: string | number | null; readonly params: CreateElicitationRequest }
   | { readonly method: typeof ACP_V2_METHODS.mcpMessage; readonly params: MessageMcpRequest }
 

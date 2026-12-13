@@ -29,11 +29,8 @@ import type {
   MessageMcpRequest,
   MessageMcpResponse,
   NewSessionRequest,
-  NewSessionResponse,
   PromptRequest,
-  RequestPermissionResponse,
   ResumeSessionRequest,
-  ResumeSessionResponse,
   SessionConfigOption,
   SessionId,
   SetProviderRequest,
@@ -45,11 +42,12 @@ import type {
 import type { AcpClient as CoreAcpClient, AcpPromptOptions } from '../core/client'
 import type * as CoreSchema from '../core/compat'
 import type { AcpError as CoreAcpError, AcpTransportError as CoreAcpTransportError } from '../core/errors'
-import type { InitializeResponse as CoreV2InitializeResponse } from '../core/_generated/schema.gen'
 import {
   ACP_V2_METHODS,
   type AcpClientNotification,
   type AcpClientRequest,
+  type AcpNewSessionResponse,
+  type AcpResumeSessionResponse,
   type AcpVersionedInitialize,
 } from './contract'
 import { AcpProtocolError, incompatibleVersionError, invalidInitializeError } from './errors'
@@ -106,6 +104,7 @@ export const ACP_V2_DEFAULT_TIMEOUTS: AcpV2TimeoutPolicy = {
 
 const SESSION_METHODS: ReadonlySet<string> = new Set([
   ACP_V2_METHODS.sessionNew,
+  ACP_V2_METHODS.sessionLoad,
   ACP_V2_METHODS.sessionResume,
   ACP_V2_METHODS.sessionList,
   ACP_V2_METHODS.sessionDelete,
@@ -142,6 +141,8 @@ export interface AcpV2ClientHandlers {
  */
 export class AcpV2Client {
   private initialization: AcpVersionedInitialize | undefined
+  private initializeStarted = false
+  private closed = false
   private readonly scope = Scope.makeUnsafe()
   private acp: CoreService | undefined
   private readonly timeouts: AcpV2TimeoutPolicy
@@ -188,6 +189,7 @@ export class AcpV2Client {
         return frameBytes > MAX_INBOUND_FRAME_BYTES ? Effect.fail(oversizeFrame(core.CoreAcpTransportError)) : Effect.succeed(chunk)
       })) }, {
         onTermination: (error: CoreAcpError) => {
+          client.closed = true
           handlers.onProtocolError?.(toProtocolError(error))
           return Effect.void
         },
@@ -204,12 +206,20 @@ export class AcpV2Client {
     await Effect.runPromise(acp.handleRequestPermission((request, context) =>
       Effect.tryPromise({
         try: async () => {
+          const optionIds = new Set(request.options.map(option => option.optionId))
           const response = await handlers.onRequest?.({
             method: ACP_V2_METHODS.clientRequestPermission,
             requestId: context.requestId,
             params: request as unknown as Extract<AcpClientRequest, { method: 'session/request_permission' }>['params'],
           })
-          return (response ?? { outcome: { outcome: 'cancelled' } }) as never
+          if (!client.closed && response && typeof response === 'object' && 'outcome' in response) {
+            const selected = response.outcome
+            if (selected && typeof selected === 'object' && 'outcome' in selected && selected.outcome === 'selected'
+              && 'optionId' in selected && typeof selected.optionId === 'string' && optionIds.has(selected.optionId)) {
+              return { outcome: { outcome: 'selected' as const, optionId: selected.optionId } }
+            }
+          }
+          return { outcome: { outcome: 'cancelled' as const } }
         },
         catch: error =>
           new core.CoreAcpRequestError({
@@ -245,44 +255,47 @@ export class AcpV2Client {
   async initialize(
     clientInfo: InitializeRequest['info'],
     clientCapabilities: InitializeRequest['capabilities'],
+    allowedVersions: readonly CoreSchema.ProtocolVersion[] = [2],
   ): Promise<AcpVersionedInitialize> {
-    if (this.initialization !== undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 connection is already initialized')
-    const PROTOCOL_VERSION = await loadAcpProtocolVersion()
+    if (this.closed) throw new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
+    if (this.initializeStarted) throw new AcpProtocolError('E_PROTOCOL', 'ACP connection has already started initialization')
+    const versions = [...allowedVersions]
+    if (versions.length === 0 || versions.some(version => version !== 1 && version !== 2)) {
+      throw new AcpProtocolError('E_PROTOCOL', 'Invalid ACP protocol version policy')
+    }
+    this.initializeStarted = true
+    const requestedVersion = versions.includes(2) ? await loadAcpProtocolVersion() : 1
     const request: InitializeRequest = {
-      protocolVersion: PROTOCOL_VERSION,
+      protocolVersion: requestedVersion,
       info: clientInfo,
       capabilities: clientCapabilities,
     }
-    let response: CoreV2InitializeResponse | { readonly protocolVersion: number }
+    let result: CoreSchema.InitializeResponse
     try {
-      response = await this.bounded(ACP_V2_METHODS.initialize, this.timeouts.initializeMs, this.requireCore().agent.initialize({
-        protocolVersion: PROTOCOL_VERSION,
+      result = await this.bounded(ACP_V2_METHODS.initialize, this.timeouts.initializeMs, this.requireCore().agent.initialize({
+        protocolVersion: requestedVersion,
         clientInfo: clientInfo as never,
         clientCapabilities: clientCapabilities as never,
-      }))
+      }, versions))
     } catch (error) {
-      const typed = negotiateFailure(error)
-      const failure = typed ?? toProtocolError(error)
-      if (typed !== undefined || failure.type === 'E_TIMEOUT') await this.close().catch(() => undefined)
-      throw failure
-    }
-    if (!('info' in response) || !('capabilities' in response)) {
       await this.close().catch(() => undefined)
-      throw incompatibleVersionError(PROTOCOL_VERSION, response.protocolVersion)
+      throw toProtocolError(error)
     }
+    const { v1Capabilities, ...response } = result
     const capabilities = (response.capabilities ?? {}) as AgentCapabilities
     this.initialization = {
       request,
       response: response as unknown as InitializeResponse,
-      requestedVersion: PROTOCOL_VERSION,
-      returnedVersion: PROTOCOL_VERSION,
+      requestedVersion,
+      returnedVersion: response.protocolVersion,
       capabilities,
+      ...(v1Capabilities === undefined ? {} : { v1Capabilities }),
     }
     return this.initialization
   }
 
   get initialized(): AcpVersionedInitialize {
-    if (this.initialization === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 connection is not initialized')
+    if (this.initialization === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP connection is not initialized')
     return this.initialization
   }
 
@@ -314,14 +327,14 @@ export class AcpV2Client {
       Effect.map(this.requireCore().agent.disableProvider(params as never), response => response as unknown as DisableProviderResponse | undefined))
   }
 
-  newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
+  newSession(params: NewSessionRequest): Promise<AcpNewSessionResponse> {
     return this.operation(ACP_V2_METHODS.sessionNew, () =>
       Effect.map(this.requireCore().agent.createSession({
         cwd: params.cwd,
+        ...(params.additionalDirectories === undefined ? {} : { additionalDirectories: params.additionalDirectories }),
         mcpServers: (params.mcpServers ?? []) as never,
       }), response =>
-        ({ sessionId: response.sessionId,
-          ...(response.configOptions == null ? {} : { configOptions: nativeConfigOptions(response.configOptions) }) }) as unknown as NewSessionResponse))
+        ({ sessionId: response.sessionId, ...nativeSessionOptions(response) })))
   }
 
   listSessions(params: ListSessionsRequest = {}): Promise<ListSessionsResponse> {
@@ -340,10 +353,14 @@ export class AcpV2Client {
         ({ sessionId: response.sessionId, configOptions: nativeConfigOptions(response.configOptions) }) as unknown as ForkSessionResponse))
   }
 
-  resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
+  resumeSession(params: ResumeSessionRequest): Promise<AcpResumeSessionResponse> {
     return this.operation(ACP_V2_METHODS.sessionResume, () =>
-      Effect.map(this.requireCore().agent.resumeSession(params as never), response =>
-        response.configOptions == null ? {} : { configOptions: nativeConfigOptions(response.configOptions) }))
+      Effect.map(this.requireCore().agent.resumeSession(params as never), nativeSessionOptions))
+  }
+
+  loadSession(params: import('@agentclientprotocol/sdk').LoadSessionRequest): Promise<AcpResumeSessionResponse> {
+    return this.operation(ACP_V2_METHODS.sessionLoad, () =>
+      Effect.map(this.requireCore().agent.loadSession(params as never), nativeSessionOptions))
   }
 
   closeSession(params: CloseSessionRequest): Promise<CloseSessionResponse | undefined> {
@@ -358,18 +375,23 @@ export class AcpV2Client {
         configId: params.configId,
         value: params.value,
         ...(params.type === 'boolean' ? { type: 'boolean' as const } : {}),
-      } as never), response => ({ configOptions: nativeConfigOptions(response.configOptions) })))
+      } as never), response => ({
+        ...(response.sessionId === undefined ? {} : { sessionId: response.sessionId }),
+        configOptions: nativeConfigOptions(response.configOptions),
+      })))
   }
 
-  /**
-   * Resolves on insertion only when `onInsertion` is supplied; the returned
-   * Promise still settles on idle completion or prompt failure, so callers can
-   * acknowledge the write and keep waiting for the turn separately.
-   */
-  prompt(params: PromptRequest, options: AcpPromptOptions & { onDispatch?(): void } = {}): Promise<CoreSchema.PromptResponse> {
+  prompt(params: PromptRequest, options: AcpPromptOptions = {}): Promise<CoreSchema.PromptResponse> {
     return this.operation(ACP_V2_METHODS.sessionPrompt, () => {
       const client = this.requireCore()
-      options.onDispatch?.()
+      const capabilities = this.initialized.capabilities.session?.prompt
+      for (const block of params.prompt) {
+        if ((block.type === 'image' && capabilities?.image == null)
+          || (block.type === 'audio' && capabilities?.audio == null)
+          || (block.type === 'resource' && capabilities?.embeddedContext == null)) {
+          throw unsupported(ACP_V2_METHODS.sessionPrompt)
+        }
+      }
       return client.agent.prompt(params as never, options)
     })
   }
@@ -389,24 +411,45 @@ export class AcpV2Client {
   }
 
   async close(): Promise<void> {
+    this.closed = true
     await Effect.runPromise(Scope.close(this.scope, Exit.void))
   }
 
   private requireCore(): CoreService {
-    if (this.acp === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 client is not connected')
+    if (this.closed) throw new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
+    if (this.acp === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP client is not connected')
     return this.acp
   }
 
-  private supportsSessionBaseline(): boolean {
-    return this.initialization?.capabilities.session != null
-  }
-
-  private supportsProviders(): boolean {
-    return this.initialization?.capabilities.providers !== undefined && this.initialization.capabilities.providers !== null
-  }
-
-  private hasAuthMethod(): boolean {
-    return (this.initialization?.response.authMethods?.length ?? 0) > 0
+  private supports(method: string): boolean {
+    const { returnedVersion, capabilities, v1Capabilities, response } = this.initialized
+    const legacy = v1Capabilities?.sessionCapabilities
+    switch (method) {
+      case ACP_V2_METHODS.providersList:
+      case ACP_V2_METHODS.providersSet:
+      case ACP_V2_METHODS.providersDisable:
+        return capabilities.providers != null
+      case ACP_V2_METHODS.authLogin:
+        return (response.authMethods?.length ?? 0) > 0
+      case ACP_V2_METHODS.authLogout:
+        return returnedVersion === 1 ? v1Capabilities?.auth?.logout != null : (response.authMethods?.length ?? 0) > 0
+      case ACP_V2_METHODS.sessionLoad:
+        return returnedVersion === 1 && v1Capabilities?.loadSession === true
+      case ACP_V2_METHODS.sessionDelete:
+        return capabilities.session?.delete != null
+      case ACP_V2_METHODS.sessionFork:
+        return capabilities.session?.fork != null
+      case ACP_V2_METHODS.sessionResume:
+        return returnedVersion === 1 ? legacy?.resume != null : capabilities.session != null
+      case ACP_V2_METHODS.sessionList:
+        return returnedVersion === 1 ? legacy?.list != null : capabilities.session != null
+      case ACP_V2_METHODS.sessionClose:
+        return returnedVersion === 1 ? legacy?.close != null : capabilities.session != null
+      case ACP_V2_METHODS.mcpMessage:
+        return capabilities.session?.mcp?.acp != null
+      default:
+        return capabilities.session != null
+    }
   }
 
   /**
@@ -418,13 +461,7 @@ export class AcpV2Client {
   private async operation<T>(method: string, run: () => Effect.Effect<T, CoreAcpError>): Promise<T> {
     if (this.initialization === undefined) throw new AcpProtocolError('E_PROTOCOL', `ACP ${method} call before initialization`, { method })
     try {
-      if (method === ACP_V2_METHODS.providersList || method === ACP_V2_METHODS.providersSet || method === ACP_V2_METHODS.providersDisable) {
-        if (!this.supportsProviders()) throw unsupported(method)
-      } else if (method === ACP_V2_METHODS.authLogin || method === ACP_V2_METHODS.authLogout) {
-        if (!this.hasAuthMethod()) throw unsupported(method)
-      } else if (!this.supportsSessionBaseline()) {
-        throw unsupported(method)
-      }
+      if (!this.supports(method)) throw unsupported(method)
       const request = method !== ACP_V2_METHODS.sessionCancel
       if (request && this.pendingRequests >= MAX_PENDING_REQUESTS) throw new AcpProtocolError('E_PROTOCOL', 'ACP request capacity exceeded', { method })
       if (request) this.pendingRequests++
@@ -449,7 +486,7 @@ export class AcpV2Client {
 }
 
 const timeoutError = (method: string, timeoutMs: number): AcpProtocolError =>
-  new AcpProtocolError('E_TIMEOUT', `ACP v2 request timed out after ${timeoutMs}ms: ${method}`, { method })
+  new AcpProtocolError('E_TIMEOUT', `ACP request timed out after ${timeoutMs}ms: ${method}`, { method })
 
 const oversizeFrame = (TransportError: AcpCoreRuntime['CoreAcpTransportError']): CoreAcpTransportError => new TransportError({
   operation: 'read-input-stream',
@@ -461,7 +498,7 @@ const writeOutput = async (output: NodeJS.WritableStream, chunk: string | Uint8A
 }
 
 const unsupported = (method: string): AcpProtocolError =>
-  new AcpProtocolError('E_UNSUPPORTED_CAPABILITY', `ACP v2 capability is unavailable: ${method}`, { method })
+  new AcpProtocolError('E_UNSUPPORTED_CAPABILITY', `ACP capability is unavailable: ${method}`, { method })
 
 const PROMPT_REJECTION_CODES = new Set([-32600, -32601, -32602, -32000, -32002])
 
@@ -475,6 +512,12 @@ export const nativeConfigOptions = (
 ): SessionConfigOption[] =>
   (options ?? []).map(({ id, ...option }) => ({ ...option, configId: id }) as SessionConfigOption)
 
+const nativeSessionOptions = (response: CoreSchema.LoadSessionResponse): AcpResumeSessionResponse => ({
+  ...(response.sessionId === undefined ? {} : { sessionId: response.sessionId }),
+  ...(response.models == null ? {} : { models: response.models }),
+  ...(response.configOptions == null ? {} : { configOptions: nativeConfigOptions(response.configOptions) }),
+})
+
 const toProtocolError = (error: unknown): AcpProtocolError => {
   if (error instanceof AcpProtocolError) return error
   const TransportError = acpCoreCache?.CoreAcpTransportError
@@ -482,12 +525,18 @@ const toProtocolError = (error: unknown): AcpProtocolError => {
   if (TransportError && error instanceof TransportError && error.cause instanceof AcpProtocolError) return error.cause
   const message = error instanceof Error ? error.message : String(error)
   const tag = (error as { readonly _tag?: unknown } | null)?._tag
+  if (tag === 'AcpInitializeError') {
+    const { incompatible, requestedVersion, returnedVersion } = error as Extract<CoreAcpError, { _tag: 'AcpInitializeError' }>
+    return incompatible && returnedVersion !== null
+      ? incompatibleVersionError(requestedVersion, returnedVersion)
+      : invalidInitializeError(returnedVersion, error)
+  }
   const code = (error as { readonly code?: unknown } | null)?.code
   const method = (error as { readonly method?: unknown } | null)?.method
   const type: AcpProtocolError['type'] =
     tag === 'AcpTransportError' || tag === 'AcpInputStreamEndedError' ? 'E_DISCONNECTED'
       : tag === 'AcpProcessExitedError' ? 'E_DISCONNECTED'
-        : tag === 'AcpProtocolParseError' ? 'E_MALFORMED_FRAME'
+        : tag === 'AcpProtocolParseError' ? (typeof method === 'string' ? 'E_PROTOCOL' : 'E_MALFORMED_FRAME')
           : typeof code === 'number' ? 'E_REMOTE'
             : 'E_PROTOCOL'
   return new AcpProtocolError(type, message, {
@@ -497,22 +546,4 @@ const toProtocolError = (error: unknown): AcpProtocolError => {
       && error.operation === 'receive-response' && PROMPT_REJECTION_CODES.has(error.code) ? { promptRejected: true } : {}),
     cause: error,
   })
-}
-
-/**
- * Maps the vendored core's synthetic initialize rejection. The core reports
- * both a real major-version mismatch and a schema-invalid same-version reply
- * through one `AcpRequestError`; they must not share a result. A different
- * major is `E_INCOMPATIBLE`. An equal major means the reply carried the right
- * version but the wrong shape, which is `E_PROTOCOL`, not a version conflict.
- */
-const negotiateFailure = (error: unknown): AcpProtocolError | undefined => {
-  if (error === null || typeof error !== 'object' || (error as CoreAcpError)._tag !== 'AcpRequestError') return undefined
-  const data = (error as { readonly data?: unknown }).data
-  if (typeof data !== 'object' || data === null) return undefined
-  const requestedVersion = (data as { readonly requestedVersion?: unknown }).requestedVersion
-  const returnedVersion = (data as { readonly returnedVersion?: unknown }).returnedVersion
-  if (typeof requestedVersion !== 'number' || typeof returnedVersion !== 'number') return undefined
-  if (requestedVersion !== returnedVersion) return incompatibleVersionError(requestedVersion, returnedVersion)
-  return invalidInitializeError(returnedVersion, error)
 }

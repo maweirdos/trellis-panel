@@ -59,79 +59,18 @@ export type ToolCallLocation = V2.ToolCallLocation;
 export type ToolCallStatus = V2.ToolCallStatus;
 export type ToolKind = V2.ToolKind;
 
-export type ClientCapabilities = {
-  readonly fs?: { readonly readTextFile?: boolean; readonly writeTextFile?: boolean };
-  readonly terminal?: boolean;
-  readonly session?: {
-    readonly list?: Meta;
-    readonly notices?: Meta;
-    readonly compaction?: Meta;
-  } | null;
-  readonly plan?: Meta;
-  readonly auth?: { readonly terminal?: boolean };
-  readonly elicitation?: V2.ElicitationCapabilities | null;
-  readonly _meta?: Meta;
-};
+export type ProtocolVersion = 1 | 2;
 
 export type InitializeRequest = {
-  readonly protocolVersion: number;
-  readonly clientCapabilities?: ClientCapabilities;
+  readonly protocolVersion: ProtocolVersion;
+  readonly clientCapabilities?: V2.ClientCapabilities;
   readonly clientInfo?: V2.Implementation | null;
   readonly _meta?: Meta;
 };
 
-export type AgentCapabilities = {
-  readonly loadSession?: boolean;
-  readonly promptCapabilities?: {
-    readonly image?: boolean;
-    readonly audio?: boolean;
-    readonly embeddedContext?: boolean;
-  };
-  readonly mcpCapabilities?: {
-    readonly stdio?: boolean;
-    readonly http?: boolean;
-    readonly sse?: boolean;
-    readonly acp?: boolean;
-  };
-  readonly sessionCapabilities?: {
-    readonly list?: Meta;
-    readonly fork?: Meta;
-    readonly resume?: Meta;
-    readonly close?: Meta;
-    readonly delete?: Meta;
-    readonly additionalDirectories?: Meta;
-  };
-  readonly auth?: { readonly logout?: Meta };
-  readonly providers?: Meta;
-  readonly _meta?: Meta;
-};
-
-interface AuthMethodBase {
-  readonly id: string;
-  readonly name: string;
-  readonly description?: string | null;
-  readonly _meta?: Meta;
-}
-
-export type AuthMethod =
-  | (AuthMethodBase & {
-      readonly type: "terminal";
-      readonly args?: ReadonlyArray<string>;
-      readonly env?: Readonly<Record<string, string>>;
-    })
-  | (AuthMethodBase & {
-      readonly type: "env_var";
-      readonly vars: ReadonlyArray<{ readonly name: string; readonly label?: string }>;
-      readonly link?: string | null;
-    })
-  | (AuthMethodBase & { readonly type?: "agent" });
-
-export type InitializeResponse = {
-  readonly protocolVersion: number;
-  readonly agentCapabilities?: AgentCapabilities;
-  readonly authMethods?: ReadonlyArray<AuthMethod>;
-  readonly agentInfo?: V2.Implementation | null;
-  readonly _meta?: Meta;
+export type InitializeResponse = V2.InitializeResponse & {
+  readonly protocolVersion: ProtocolVersion;
+  readonly v1Capabilities?: import("@agentclientprotocol/sdk").AgentCapabilities;
 };
 
 export type AuthenticateRequest = V2.LoginAuthRequest;
@@ -178,6 +117,7 @@ export interface NewSessionResponse {
 }
 
 export interface LoadSessionResponse {
+  readonly sessionId?: string;
   readonly models?: SessionModelState | null;
   readonly modes?: SessionModeState | null;
   readonly configOptions?: ReadonlyArray<SessionConfigOption> | null;
@@ -232,6 +172,7 @@ export type SetSessionConfigOptionRequest =
     };
 
 export interface SetSessionConfigOptionResponse {
+  readonly sessionId?: string;
   readonly configOptions: ReadonlyArray<SessionConfigOption>;
   readonly _meta?: Meta;
 }
@@ -383,7 +324,7 @@ export interface SessionNotification {
 
 export type RequestPermissionRequest = {
   readonly sessionId: string;
-  readonly title?: string;
+  readonly title: string;
   readonly description?: string | null;
   readonly subject?: V2.RequestPermissionSubject | null;
   readonly toolCall: ToolCallUpdate;

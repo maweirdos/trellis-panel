@@ -3,13 +3,14 @@ import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Schema from "effect/Schema";
 
 import * as AcpSchema from "./_generated/schema.gen.ts";
+import * as V1 from "./schema-v1.ts";
 import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
 
-const InitializeRpc = Rpc.make(AGENT_METHODS.initialize, {
-  payload: AcpSchema.InitializeRequest,
-  success: Schema.Union([AcpSchema.InitializeResponse, Schema.Struct({ protocolVersion: Schema.Number })]),
-  error: AcpSchema.Error,
-});
+export const V1_AGENT_METHODS = {
+  authenticate: "authenticate",
+  logout: "logout",
+  session_load: "session/load",
+} as const;
 
 const LoginRpc = Rpc.make(AGENT_METHODS.auth_login, {
   payload: AcpSchema.LoginAuthRequest,
@@ -25,7 +26,7 @@ const LogoutRpc = Rpc.make(AGENT_METHODS.auth_logout, {
 
 const NewSessionRpc = Rpc.make(AGENT_METHODS.session_new, {
   payload: AcpSchema.NewSessionRequest,
-  success: AcpSchema.NewSessionResponse,
+  success: Schema.Struct({ ...AcpSchema.NewSessionResponse.fields, sessionId: Schema.NonEmptyString }),
   error: AcpSchema.Error,
 });
 
@@ -41,10 +42,9 @@ const ForkSessionRpc = Rpc.make(AGENT_METHODS.session_fork, {
   error: AcpSchema.Error,
 });
 
-const ResumeSessionRpc = Rpc.make(AGENT_METHODS.session_resume, {
-  payload: AcpSchema.ResumeSessionRequest,
-  success: AcpSchema.ResumeSessionResponse,
-  error: AcpSchema.Error,
+export const ResumeSessionResponse = Schema.Struct({
+  ...AcpSchema.ResumeSessionResponse.fields,
+  sessionId: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const CloseSessionRpc = Rpc.make(AGENT_METHODS.session_close, {
@@ -79,18 +79,33 @@ const DisableProviderRpc = Rpc.make(AGENT_METHODS.providers_disable, {
 
 const PromptRpc = Rpc.make(AGENT_METHODS.session_prompt, {
   payload: AcpSchema.PromptRequest,
-  success: AcpSchema.PromptResponse,
+  success: Schema.Struct({
+    ...AcpSchema.PromptResponse.fields,
+    sessionId: Schema.optionalKey(Schema.NonEmptyString),
+    stopReason: Schema.optionalKey(Schema.Never),
+    error: Schema.optionalKey(Schema.Never),
+    usage: Schema.optionalKey(Schema.Never),
+  }),
   error: AcpSchema.Error,
 });
 
 const SetSessionConfigOptionRpc = Rpc.make(AGENT_METHODS.session_set_config_option, {
   payload: AcpSchema.SetSessionConfigOptionRequest,
-  success: AcpSchema.SetSessionConfigOptionResponse,
+  success: Schema.Struct({
+    ...AcpSchema.SetSessionConfigOptionResponse.fields,
+    sessionId: Schema.optionalKey(Schema.NonEmptyString),
+    configId: Schema.optionalKey(Schema.NonEmptyString),
+  }),
   error: AcpSchema.Error,
 });
 
+export const V2PermissionRequest = Schema.Struct({
+  ...AcpSchema.RequestPermissionRequest.fields,
+  toolCall: Schema.optionalKey(Schema.Never),
+});
+
 const RequestPermissionRpc = Rpc.make(CLIENT_METHODS.session_request_permission, {
-  payload: AcpSchema.RequestPermissionRequest,
+  payload: Schema.Union([V2PermissionRequest, V1.RequestPermissionRequest]),
   success: AcpSchema.RequestPermissionResponse,
   error: AcpSchema.Error,
 });
@@ -102,13 +117,11 @@ const ElicitationRpc = Rpc.make(CLIENT_METHODS.elicitation_create, {
 });
 
 export const AgentRpcs = RpcGroup.make(
-  InitializeRpc,
   LoginRpc,
   LogoutRpc,
   NewSessionRpc,
   ListSessionsRpc,
   ForkSessionRpc,
-  ResumeSessionRpc,
   CloseSessionRpc,
   DeleteSessionRpc,
   ListProvidersRpc,

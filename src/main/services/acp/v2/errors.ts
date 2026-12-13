@@ -48,7 +48,7 @@ export const incompatibleVersionError = (requestedVersion: number, returnedVersi
 export const invalidInitializeError = (returnedVersion: number | null, cause?: unknown): AcpProtocolError =>
   new AcpProtocolError(
     'E_PROTOCOL',
-    `ACP v2 initialize response is schema-invalid: the agent reported protocol ${returnedVersion ?? 'none'} but its capability tree did not match the v2 schema`,
+    `ACP initialize response is invalid for protocol ${returnedVersion ?? 'unknown'}`,
     { returnedVersion, cause },
   )
 

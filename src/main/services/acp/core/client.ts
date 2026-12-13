@@ -5,7 +5,6 @@ import * as ErrorReporter from "effect/ErrorReporter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Predicate from "effect/Predicate";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as RpcClient from "effect/rpc/RpcClient";
@@ -17,6 +16,7 @@ import * as AcpError from "./errors.ts";
 import * as AcpProtocol from "./protocol.ts";
 import * as AcpRpcs from "./rpc.ts";
 import * as AcpSchema from "./compat.ts";
+import * as V1 from "./schema-v1.ts";
 import * as AcpSchemaV2 from "./_generated/schema.gen.ts";
 import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import {
@@ -27,6 +27,7 @@ import {
   runHandler,
 } from "./_internal/shared.ts";
 import { makeChildStdio, makeTerminationError } from "./_internal/stdio.ts";
+import { sessionUpdateIsReplay } from "./runtime-model.ts";
 
 // ACP session notices postdate the pinned v2 alpha.3 schema, so they arrive as unknown updates.
 const decodeNoticeUpdate = Schema.decodeUnknownOption(
@@ -48,6 +49,7 @@ const decodeNoticeUpdate = Schema.decodeUnknownOption(
  * the session reaches idle or the prompt fails.
  */
 export interface AcpPromptOptions {
+  readonly onDispatch?: () => void;
   readonly onInsertion?: (response: AcpSchema.PromptResponse) => void;
   readonly acceptIdle?: (notification: AcpSchema.SessionNotification) => boolean;
 }
@@ -92,10 +94,8 @@ export class AcpClient extends Context.Service<
     readonly agent: {
       readonly initialize: (
         payload: AcpSchema.InitializeRequest,
-      ) => Effect.Effect<
-        AcpSchemaV2.InitializeResponse | { readonly protocolVersion: number },
-        AcpError.AcpError
-      >;
+        allowedVersions?: readonly AcpSchema.ProtocolVersion[],
+      ) => Effect.Effect<AcpSchema.InitializeResponse, AcpError.AcpError>;
       readonly authenticate: (
         payload: AcpSchema.AuthenticateRequest,
       ) => Effect.Effect<AcpSchema.AuthenticateResponse, AcpError.AcpError>;
@@ -114,6 +114,9 @@ export class AcpClient extends Context.Service<
       readonly resumeSession: (
         payload: AcpSchema.ResumeSessionRequest,
       ) => Effect.Effect<AcpSchema.ResumeSessionResponse, AcpError.AcpError>;
+      readonly loadSession: (
+        payload: AcpSchema.LoadSessionRequest,
+      ) => Effect.Effect<AcpSchema.LoadSessionResponse, AcpError.AcpError>;
       readonly closeSession: (
         payload: AcpSchema.CloseSessionRequest,
       ) => Effect.Effect<AcpSchema.CloseSessionResponse, AcpError.AcpError>;
@@ -434,13 +437,16 @@ function normalizeConfigOptions(
   });
 }
 
-function isV2InitializeResponse(
-  response: unknown,
-): response is AcpSchemaV2.InitializeResponse {
-  if (typeof response !== "object" || response === null) return false;
-  const record = response as { readonly info?: unknown; readonly capabilities?: unknown };
-  return record.info !== undefined && record.capabilities !== undefined;
-}
+const isV2InitializeResponse = Schema.is(Schema.Struct({
+  ...AcpSchemaV2.InitializeResponse.fields,
+  protocolVersion: Schema.Literal(2),
+  capabilities: AcpSchemaV2.AgentCapabilities,
+  agentInfo: Schema.optionalKey(Schema.Never),
+  agentCapabilities: Schema.optionalKey(Schema.Never),
+}));
+const isV1InitializeResponse = Schema.is(V1.InitializeResponse);
+const isV1Prompt = Schema.is(V1.PromptRequest);
+const isV2Prompt = Schema.is(AcpSchemaV2.PromptRequest);
 
 function normalizeSessionUpdate(
   notification: AcpSchemaV2.UpdateSessionNotification,
@@ -600,6 +606,20 @@ function toV2McpServer(server: AcpSchema.McpServer): AcpSchemaV2.McpServer {
   };
 }
 
+function toV1McpServer(server: AcpSchema.McpServer) {
+  if (!("type" in server) || server.type === "stdio") {
+    return {
+      name: server.name,
+      command: server.command,
+      args: server.args ?? [],
+      env: server.env ?? [],
+      _meta: server._meta,
+    };
+  }
+  if (server.type === "http" || server.type === "sse") return { ...server, headers: server.headers ?? [] };
+  return server;
+}
+
 function toV2ResumeRequest(
   request: AcpSchema.ResumeSessionRequest,
   replayFrom?: AcpSchemaV2.ReplayFrom,
@@ -626,143 +646,96 @@ function toV2ForkRequest(
   };
 }
 
-function normalizeInitializeResponse(
-  response: AcpSchemaV2.InitializeResponse,
-): AcpSchema.InitializeResponse {
-  const session = response.capabilities?.session;
-  const prompt = session?.prompt;
-  const mcp = session?.mcp;
+function normalizeV1InitializeResponse(response: V1.InitializeResponse): AcpSchema.InitializeResponse {
+  const capabilities = response.agentCapabilities;
+  const session = capabilities?.sessionCapabilities;
+  const prompt = capabilities?.promptCapabilities;
+  const mcp = capabilities?.mcpCapabilities;
   return {
-    protocolVersion: response.protocolVersion,
-    agentInfo: response.info,
-    agentCapabilities: {
-      loadSession: session !== undefined && session !== null,
-      promptCapabilities: {
-        image: prompt?.image != null,
-        audio: prompt?.audio != null,
-        embeddedContext: prompt?.embeddedContext != null,
+    protocolVersion: 1,
+    info: response.agentInfo ?? { name: "", version: "" },
+    v1Capabilities: capabilities,
+    capabilities: {
+      session: {
+        ...(session?.delete == null ? {} : { delete: session.delete }),
+        ...(session?.fork == null ? {} : { fork: session.fork }),
+        ...(session?.additionalDirectories == null ? {} : { additionalDirectories: session.additionalDirectories }),
+        ...(prompt === undefined ? {} : { prompt: {
+          ...(prompt.image ? { image: {} } : {}),
+          ...(prompt.audio ? { audio: {} } : {}),
+          ...(prompt.embeddedContext ? { embeddedContext: {} } : {}),
+        } }),
+        ...(mcp === undefined ? {} : { mcp: {
+          ...(mcp.http ? { http: {} } : {}),
+          ...(mcp.acp ? { acp: {} } : {}),
+        } }),
       },
-      mcpCapabilities: {
-        stdio: mcp?.stdio != null,
-        http: mcp?.http != null,
-        acp: mcp?.acp != null,
-      },
-      ...(session == null
-        ? {}
-        : {
-            sessionCapabilities: {
-              list: {},
-              resume: {},
-              close: {},
-              ...(session.delete == null ? {} : { delete: {} }),
-              ...(session.fork == null ? {} : { fork: {} }),
-              ...(session.additionalDirectories == null
-                ? {}
-                : { additionalDirectories: {} }),
-            },
-          }),
-      ...(response.capabilities?.providers == null ? {} : { providers: {} }),
-      ...(response.authMethods === undefined ||
-      response.authMethods.length === 0
-        ? {}
-        : { auth: { logout: {} } }),
+      ...(capabilities?.providers == null ? {} : { providers: capabilities.providers }),
     },
-    ...(response.authMethods === undefined
-      ? {}
-      : {
-          authMethods: response.authMethods
-            .map((method) => {
-              const record = method as AcpSchemaV2.AuthMethod;
-              const base = {
-                id: record.methodId,
-                name: record.name,
-                ...(record.description === undefined
-                  ? {}
-                  : { description: record.description }),
-                ...(record._meta === undefined ? {} : { _meta: record._meta }),
-              };
-              if (
-                record.type === "env_var" &&
-                Array.isArray(record.vars) &&
-                record.vars.every(
-                  (variable) =>
-                    typeof variable === "object" &&
-                    variable !== null &&
-                    typeof (variable as { readonly name?: unknown }).name ===
-                      "string",
-                )
-              ) {
-                return {
-                  ...base,
-                  type: "env_var" as const,
-                  vars: record.vars.map((variable) => {
-                    const value = variable as {
-                      readonly name: string;
-                      readonly label?: unknown;
-                    };
-                    return {
-                      name: value.name,
-                      ...(typeof value.label === "string"
-                        ? { label: value.label }
-                        : {}),
-                    };
-                  }),
-                  ...(typeof record.link === "string"
-                    ? { link: record.link }
-                    : {}),
-                };
-              }
-              if (record.type === "agent")
-                return { ...base, type: "agent" as const };
-              if (record.type !== "terminal") return undefined;
-              return {
-                ...base,
-                type: "terminal" as const,
-                ...(Array.isArray(record.args)
-                  ? {
-                      args: record.args.filter(
-                        (argument): argument is string =>
-                          typeof argument === "string",
-                      ),
-                    }
-                  : {}),
-                ...(Array.isArray(record.env)
-                  ? {
-                      env: Object.fromEntries(
-                        (
-                          record.env as ReadonlyArray<AcpSchemaV2.EnvVariable>
-                        ).map((variable) => [variable.name, variable.value]),
-                      ),
-                    }
-                  : {}),
-              };
-            })
-            .filter(Predicate.isNotUndefined),
-        }),
+    authMethods: response.authMethods?.map(({ id, ...method }) => method.type === "terminal"
+      ? { ...method, methodId: id, env: Object.entries(method.env ?? {}).map(([name, value]) => ({ name, value })) }
+      : { ...method, type: "agent" as const, methodId: id }),
     ...(response._meta === undefined ? {} : { _meta: response._meta }),
   };
 }
 
-function toV2InitializeRequest(
+function toInitializeRequest(
   request: AcpSchema.InitializeRequest,
-): AcpSchemaV2.InitializeRequest {
-  const capabilities = request.clientCapabilities;
+  versions: readonly AcpSchema.ProtocolVersion[],
+) {
+  const info = request.clientInfo ?? { name: "crux", version: "unknown" };
+  const capabilities = request.clientCapabilities ?? {};
   return {
-    protocolVersion: 2,
-    info: request.clientInfo ?? { name: "crux", version: "unknown" },
-    capabilities: {
-      ...(capabilities?.auth?.terminal === true
-        ? { auth: { terminal: {} } }
-        : {}),
-      ...(capabilities?.elicitation == null
-        ? {}
-        : { elicitation: capabilities.elicitation }),
-      ...(capabilities?._meta === undefined
-        ? {}
-        : { _meta: capabilities._meta }),
-    },
+    protocolVersion: request.protocolVersion,
+    ...(versions.includes(2) ? { info, capabilities } : {}),
+    ...(versions.includes(1) ? {
+      clientInfo: info,
+      clientCapabilities: {
+        ...(capabilities.auth?.terminal == null ? {} : { auth: { terminal: true } }),
+        ...(capabilities.elicitation == null ? {} : { elicitation: capabilities.elicitation }),
+        ...(capabilities._meta === undefined ? {} : { _meta: capabilities._meta }),
+      },
+    } : {}),
     ...(request._meta === undefined ? {} : { _meta: request._meta }),
   };
+}
+
+function negotiate(
+  response: unknown,
+  requestedVersion: AcpSchema.ProtocolVersion,
+  allowed: readonly AcpSchema.ProtocolVersion[],
+): Effect.Effect<AcpSchema.InitializeResponse, AcpError.AcpInitializeError> {
+  const version = typeof response === "object" && response !== null && "protocolVersion" in response
+    ? response.protocolVersion : undefined;
+  const returnedVersion = typeof version === "number" && Number.isInteger(version) ? version : null;
+  const incompatible = returnedVersion !== null && !allowed.some((item) => item === returnedVersion);
+  if (!incompatible && returnedVersion === 1 && isV1InitializeResponse(response)) {
+    return Effect.succeed(normalizeV1InitializeResponse(response));
+  }
+  if (!incompatible && returnedVersion === 2 && isV2InitializeResponse(response)) {
+    return Effect.succeed({ ...response, v1Capabilities: undefined });
+  }
+  return Effect.fail(new AcpError.AcpInitializeError({ requestedVersion, returnedVersion, incompatible }));
+}
+
+function normalizeV1SessionSetupResponse(response: typeof V1.LoadSessionResponse.Type): AcpSchema.LoadSessionResponse {
+  return {
+    ...(response.sessionId === undefined ? {} : { sessionId: response.sessionId }),
+    ...(response.models == null ? {} : { models: response.models }),
+    ...(response.modes == null ? {} : { modes: response.modes }),
+    ...(response.configOptions == null ? {} : { configOptions: V1.normalizeConfigOptions(response.configOptions) }),
+    ...(response._meta === undefined ? {} : { _meta: response._meta }),
+  };
+}
+
+function checkResponseIdentity(method: string, sessionId: string, configId?: string) {
+  return <Result extends { readonly sessionId?: string; readonly configId?: string }>(
+    effect: Effect.Effect<Result, AcpError.AcpError>,
+  ): Effect.Effect<Result, AcpError.AcpError> => effect.pipe(Effect.filterOrFail(
+    (result) => (result.sessionId === undefined || result.sessionId === sessionId)
+      && (result.configId === undefined || result.configId === configId),
+    () => new AcpError.AcpProtocolParseError({ method, operation: "decode-wire-message", cause: "Response identity mismatch" }),
+  ));
 }
 
 function normalizeV2SessionSetupResponse(
@@ -780,9 +753,18 @@ function normalizeV2SessionSetupResponse(
 }
 
 function normalizePermissionRequest(
-  request: AcpSchemaV2.RequestPermissionRequest,
+  request: typeof AcpRpcs.V2PermissionRequest.Type | typeof V1.RequestPermissionRequest.Type,
   context: AcpProtocol.AcpRequestContext,
 ): AcpSchema.RequestPermissionRequest {
+  if (request.toolCall !== undefined) {
+    const toolCall = request.toolCall as AcpSchema.ToolCallUpdate;
+    return {
+      ...request,
+      title: toolCall.title || toolCall.name || "工具调用需要权限",
+      subject: { type: "tool_call", toolCall: request.toolCall as AcpSchemaV2.ToolCallUpdate },
+      toolCall,
+    };
+  }
   const subject = request.subject;
   const toolCall =
     subject?.type === "tool_call" && "toolCall" in subject
@@ -830,6 +812,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     string,
     {
       readonly deferred: Deferred.Deferred<AcpSchema.PromptResponse, AcpError.AcpError>;
+      readonly permissionEnd: Deferred.Deferred<void>;
       readonly acceptIdle?: AcpPromptOptions["acceptIdle"];
     }
   >();
@@ -854,7 +837,9 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         params: unknown,
       ) => Effect.Effect<void, AcpError.AcpError>)
     | undefined;
-  let sessionDeleteSupported = false;
+  let negotiated: AcpSchema.InitializeResponse | undefined;
+  let initializeStarted = false;
+  const restoring = new Set<string>();
   let advertisedClientCapabilities:
     AcpSchema.InitializeRequest["clientCapabilities"] | undefined;
 
@@ -900,14 +885,17 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         const state = normalized.update;
         return Effect.suspend(() => {
           const completion = promptCompletions.get(normalized.sessionId);
-          const completes = state.sessionUpdate === "state_update" && state.state === "idle" &&
-            completion !== undefined && completion.acceptIdle?.(normalized) !== false;
+          const completes = negotiated?.protocolVersion === 2 && !sessionUpdateIsReplay(normalized) &&
+            state.sessionUpdate === "state_update" && state.state === "idle" &&
+            completion !== undefined && !Deferred.isDoneUnsafe(completion.deferred) &&
+            completion.acceptIdle?.(normalized) !== false;
           const registration = notificationHandlers.sessionUpdate;
           const deliver = registration.handlers.length === 0
             ? Effect.sync(() => { registration.pending.push(normalized); })
             : runNotificationHandlers(registration, normalized);
           if (!completes) return deliver;
           return deliver.pipe(
+            Effect.andThen(Deferred.succeed(completion.permissionEnd, undefined)),
             Effect.andThen(Deferred.succeed(completion.deferred, {
               stopReason: state.stopReason ?? "end_turn",
               ...(state.usage === undefined ? {} : { usage: state.usage }),
@@ -963,6 +951,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     stdio: stdio,
     ...(terminationError ? { terminationError } : {}),
     serverRequestMethods: new Set(AcpRpcs.ClientRpcs.requests.keys()),
+    protocolVersion: () => negotiated?.protocolVersion,
     ...(options.onIncomingRequest
       ? { onIncomingRequest: options.onIncomingRequest }
       : {}),
@@ -988,13 +977,74 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
     ...(options.onOutgoingResponse
       ? { onOutgoingResponse: options.onOutgoingResponse }
       : {}),
+    normalizeV2SessionUpdate: normalizeSessionUpdate,
     transformSessionUpdate: (notification) => {
-      const normalized = normalizeSessionUpdate(notification);
+      const normalized = restoring.has(notification.sessionId)
+        ? { ...notification, _meta: { ...notification._meta, isReplay: true } }
+        : notification;
       return options.transformSessionUpdate?.(normalized) ?? normalized;
     },
     onNotification: dispatchNotification,
     onExtRequest: dispatchExtRequest,
   });
+
+  yield* Effect.addFinalizer(() => Effect.forEach(
+    promptCompletions.values(),
+    ({ deferred }) => Deferred.fail(deferred, new AcpError.AcpInputStreamEndedError({})),
+    { discard: true },
+  ));
+
+  const ordered = <Value>(run: (applied: Deferred.Deferred<void>) => Effect.Effect<Value, AcpError.AcpError>) =>
+    Effect.gen(function* () {
+      const applied = yield* Deferred.make<void>();
+      return yield* run(applied).pipe(Effect.ensuring(Deferred.succeed(applied, undefined)));
+    });
+
+  const request = <Value, Encoded>(
+    method: string,
+    params: unknown,
+    schema: Schema.Codec<Value, Encoded>,
+    applied?: Deferred.Deferred<void>,
+  ): Effect.Effect<Value, AcpError.AcpError> => transport.request(method, params, applied).pipe(
+    Effect.flatMap((response) => Schema.decodeUnknownEffect(schema)(response).pipe(
+      Effect.mapError((error) => AcpError.AcpProtocolParseError.fromSchemaError("decode-wire-message", method, error)),
+    )),
+  );
+
+  const createV1Session = (method: string, params: AcpSchema.NewSessionRequest | AcpSchema.ForkSessionRequest) =>
+    ordered((applied) => request(method, {
+      ...params, mcpServers: (params.mcpServers ?? []).map(toV1McpServer),
+    }, V1.NewSessionResponse, applied).pipe(
+      Effect.map((response) => ({ ...normalizeV1SessionSetupResponse(response), sessionId: response.sessionId })),
+    ));
+
+  const restoreSession = (method: string, params: AcpSchema.ResumeSessionRequest) =>
+    ordered((applied) => Effect.gen(function* () {
+      const { sessionId } = params;
+      if (restoring.has(sessionId) || promptCompletions.has(sessionId)) {
+        return yield* AcpError.AcpRequestError.invalidRequest("ACP session is already active");
+      }
+      const load = method === AcpRpcs.V1_AGENT_METHODS.session_load;
+      const legacy = negotiated?.protocolVersion === 1;
+      const v1Supported = load
+        ? negotiated?.v1Capabilities?.loadSession === true
+        : negotiated?.v1Capabilities?.sessionCapabilities?.resume != null;
+      if (legacy ? !v1Supported || params.replayFrom != null : load || negotiated?.capabilities?.session == null) {
+        return yield* AcpError.AcpRequestError.methodNotFound(method);
+      }
+      restoring.add(sessionId);
+      const response: Effect.Effect<AcpSchema.LoadSessionResponse, AcpError.AcpError> = legacy
+        ? request(method, {
+            ...params, replayFrom: undefined, mcpServers: (params.mcpServers ?? []).map(toV1McpServer),
+          }, V1.LoadSessionResponse, applied).pipe(Effect.map(normalizeV1SessionSetupResponse))
+        : request(method, toV2ResumeRequest(params, params.replayFrom ?? undefined), AcpRpcs.ResumeSessionResponse, applied).pipe(
+            Effect.map(normalizeV2SessionSetupResponse),
+          );
+      return yield* response.pipe(
+        checkResponseIdentity(method, sessionId),
+        Effect.tap(() => Effect.sync(() => { restoring.delete(sessionId); })),
+      );
+    }));
 
   const requestContext = (
     requestId: RpcMessage.RequestId,
@@ -1006,22 +1056,26 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
 
   const layerClientHandler = AcpRpcs.ClientRpcs.toLayer(
     AcpRpcs.ClientRpcs.of({
-      [CLIENT_METHODS.session_request_permission]: (payload, { requestId }) =>
-        runHandler(
-          coreHandlers.requestPermission,
-          normalizePermissionRequest(
-            payload,
-            requestContext(requestId, CLIENT_METHODS.session_request_permission),
-          ),
-          CLIENT_METHODS.session_request_permission,
-          requestContext(requestId, CLIENT_METHODS.session_request_permission),
-        ),
+      [CLIENT_METHODS.session_request_permission]: (payload, { requestId }) => {
+        const prompt = promptCompletions.get(payload.sessionId);
+        const cancelled = { outcome: { outcome: "cancelled" as const } };
+        if (!prompt || Deferred.isDoneUnsafe(prompt.permissionEnd) || payload._meta?.isReplay === true) {
+          return Effect.succeed(cancelled);
+        }
+        const context = requestContext(requestId, CLIENT_METHODS.session_request_permission);
+        return runHandler(
+          coreHandlers.requestPermission, normalizePermissionRequest(payload, context), context.method, context,
+        ).pipe(
+          Effect.raceFirst(Deferred.await(prompt.permissionEnd).pipe(Effect.as(cancelled))),
+          Effect.map((response) => Deferred.isDoneUnsafe(prompt.permissionEnd) ? cancelled : response),
+        );
+      },
       [CLIENT_METHODS.elicitation_create]: (payload, { requestId }) =>
         Effect.succeed(payload).pipe(
           Effect.filterOrFail(
             (request) =>
-              advertisedClientCapabilities === undefined ||
-              (request.mode !== "form" && request.mode !== "url") ||
+              (request.mode === "form" || request.mode === "url") &&
+              advertisedClientCapabilities !== undefined &&
               advertisedClientCapabilities.elicitation?.[request.mode] != null,
             (request) =>
               AcpError.AcpRequestError.invalidParams(
@@ -1084,60 +1138,36 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
       notify: transport.notify,
     },
     agent: {
-      initialize: (payload) =>
-        Effect.suspend(() => {
+      initialize: (payload, allowedVersions = [2]) =>
+        ordered((applied) => Effect.gen(function* () {
+          const allowed = [...allowedVersions];
+          if (initializeStarted || allowed.some((version) => version !== 1 && version !== 2) ||
+            payload.protocolVersion !== Math.max(...allowed)) {
+            return yield* AcpError.AcpRequestError.invalidRequest("Invalid ACP initialization or protocol policy");
+          }
+          initializeStarted = true;
+          const wire = toInitializeRequest(payload, allowed);
+          const response = yield* transport.request(AGENT_METHODS.initialize, wire, applied);
+          negotiated = yield* negotiate(response, payload.protocolVersion, allowed);
           advertisedClientCapabilities = payload.clientCapabilities ?? {};
-          return callRpc(
-            AGENT_METHODS.initialize,
-            rpc[AGENT_METHODS.initialize](toV2InitializeRequest(payload)),
-          ).pipe(
-            Effect.flatMap((response) => {
-              if (response.protocolVersion !== 2 || !isV2InitializeResponse(response)) {
-                return Effect.fail(
-                  AcpError.AcpRequestError.internalError(
-                    "ACP v2 negotiation rejected the agent response",
-                    {
-                      requestedVersion: 2,
-                      returnedVersion: response.protocolVersion,
-                    },
-                  ),
-                );
-              }
-              const normalized = normalizeInitializeResponse(response);
-              sessionDeleteSupported =
-                normalized.agentCapabilities?.sessionCapabilities?.delete !=
-                null;
-              return Effect.succeed(
-                response as AcpSchemaV2.InitializeResponse,
-              );
-            }),
-          );
-        }),
+          return negotiated;
+        })),
       authenticate: (payload) =>
-        callRpc(
-          AGENT_METHODS.auth_login,
-          rpc[AGENT_METHODS.auth_login](payload),
-        ),
+        negotiated?.protocolVersion === 1
+          ? request(AcpRpcs.V1_AGENT_METHODS.authenticate, payload, AcpSchemaV2.LoginAuthResponse)
+          : callRpc(AGENT_METHODS.auth_login, rpc[AGENT_METHODS.auth_login](payload)),
       logout: (payload) =>
-        callRpc(
-          AGENT_METHODS.auth_logout,
-          rpc[AGENT_METHODS.auth_logout](payload),
-        ),
+        negotiated?.protocolVersion === 1
+          ? request(AcpRpcs.V1_AGENT_METHODS.logout, payload, AcpSchemaV2.LogoutAuthResponse)
+          : callRpc(AGENT_METHODS.auth_logout, rpc[AGENT_METHODS.auth_logout](payload)),
       createSession: (payload) =>
-        callRpc(
-          AGENT_METHODS.session_new,
-          rpc[AGENT_METHODS.session_new]({
-            ...payload,
-            mcpServers: payload.mcpServers.map(toV2McpServer),
-          }),
-        ).pipe(
-          Effect.map(
-            (response) =>
-              normalizeV2SessionSetupResponse(
-                response as AcpSchemaV2.NewSessionResponse,
-              ) as AcpSchema.NewSessionResponse,
-          ),
-        ),
+        negotiated?.protocolVersion === 1
+          ? createV1Session(AGENT_METHODS.session_new, payload)
+          : callRpc(AGENT_METHODS.session_new, rpc[AGENT_METHODS.session_new]({
+              ...payload, mcpServers: payload.mcpServers.map(toV2McpServer),
+            })).pipe(Effect.map((response) => ({
+              ...normalizeV2SessionSetupResponse(response), sessionId: response.sessionId,
+            }))),
       listSessions: (payload) =>
         callRpc(
           AGENT_METHODS.session_list,
@@ -1146,31 +1176,13 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           Effect.map((response) => response as AcpSchema.ListSessionsResponse),
         ),
       forkSession: (payload) =>
-        callRpc(
-          AGENT_METHODS.session_fork,
-          rpc[AGENT_METHODS.session_fork](toV2ForkRequest(payload)),
-        ).pipe(
-          Effect.map(
-            (response) =>
-              normalizeV2SessionSetupResponse(
-                response as AcpSchemaV2.ForkSessionResponse,
-              ) as AcpSchema.ForkSessionResponse,
-          ),
-        ),
-      resumeSession: (payload) =>
-        callRpc(
-          AGENT_METHODS.session_resume,
-          rpc[AGENT_METHODS.session_resume](
-            toV2ResumeRequest(payload, payload.replayFrom ?? undefined),
-          ),
-        ).pipe(
-          Effect.map(
-            (response) =>
-              normalizeV2SessionSetupResponse(
-                response as AcpSchemaV2.ResumeSessionResponse,
-              ) as AcpSchema.ResumeSessionResponse,
-          ),
-        ),
+        negotiated?.protocolVersion === 1
+          ? createV1Session(AGENT_METHODS.session_fork, payload)
+          : callRpc(AGENT_METHODS.session_fork, rpc[AGENT_METHODS.session_fork](toV2ForkRequest(payload))).pipe(
+              Effect.map((response) => ({ ...normalizeV2SessionSetupResponse(response), sessionId: response.sessionId })),
+            ),
+      resumeSession: (payload) => restoreSession(AGENT_METHODS.session_resume, payload),
+      loadSession: (payload) => restoreSession(AcpRpcs.V1_AGENT_METHODS.session_load, payload),
       closeSession: (payload) =>
         callRpc(
           AGENT_METHODS.session_close,
@@ -1180,7 +1192,7 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
         ),
       deleteSession: (payload) =>
         Effect.suspend(() =>
-          sessionDeleteSupported
+          negotiated?.capabilities?.session?.delete != null
             ? callRpc(
                 AGENT_METHODS.session_delete,
                 rpc[AGENT_METHODS.session_delete](payload),
@@ -1206,29 +1218,31 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
           AGENT_METHODS.providers_disable,
           rpc[AGENT_METHODS.providers_disable](payload),
         ),
-      setSessionConfigOption: (payload) =>
-        callRpc(
-          AGENT_METHODS.session_set_config_option,
-          rpc[AGENT_METHODS.session_set_config_option]({
-            ...payload,
-            type:
-              "type" in payload && payload.type === "boolean"
-                ? "boolean"
-                : "id",
-          }),
-        ).pipe(
-          Effect.map((response) => ({
-            configOptions:
-              normalizeConfigOptions(
-                (response as AcpSchemaV2.SetSessionConfigOptionResponse)
-                  .configOptions,
-              ) ?? [],
-          })),
-        ),
+      setSessionConfigOption: (payload) => {
+        const method = AGENT_METHODS.session_set_config_option;
+        const check = checkResponseIdentity(method, payload.sessionId, payload.configId);
+        if (negotiated?.protocolVersion === 1) {
+          return request(method, payload, V1.SetSessionConfigOptionResponse).pipe(
+            check,
+            Effect.map((response) => ({ ...response, configOptions: V1.normalizeConfigOptions(response.configOptions) })),
+          );
+        }
+        return callRpc(method, rpc[method]({
+          ...payload, type: "type" in payload && payload.type === "boolean" ? "boolean" : "id",
+        })).pipe(
+          check,
+          Effect.map((response) => ({ ...response, configOptions: normalizeConfigOptions(response.configOptions) ?? [] })),
+        );
+      },
       prompt: (payload, options) =>
         Effect.gen(function* () {
+          const method = AGENT_METHODS.session_prompt;
+          const legacy = negotiated?.protocolVersion === 1;
+          if (!negotiated || !(legacy ? isV1Prompt(payload) : isV2Prompt(payload))) {
+            return yield* new AcpError.AcpProtocolParseError({ method, operation: "encode-message", cause: "Invalid prompt" });
+          }
           const existing = promptCompletions.get(payload.sessionId);
-          if (existing !== undefined) {
+          if (existing !== undefined || restoring.has(payload.sessionId)) {
             return yield* AcpError.AcpRequestError.internalError(
               `ACP session '${payload.sessionId}' already has an active prompt.`,
             );
@@ -1237,20 +1251,24 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
             AcpSchema.PromptResponse,
             AcpError.AcpError
           >();
-          const pending = { deferred: completion, acceptIdle: options?.acceptIdle };
+          const permissionEnd = yield* Deferred.make<void>();
+          const pending = { deferred: completion, permissionEnd, acceptIdle: options?.acceptIdle };
           promptCompletions.set(payload.sessionId, pending);
-          return yield* callRpc(
-            AGENT_METHODS.session_prompt,
-            rpc[AGENT_METHODS.session_prompt](
-              payload as AcpSchemaV2.PromptRequest,
-            ),
-          ).pipe(
-            Effect.flatMap((insertion) => {
-              options?.onInsertion?.(insertion as AcpSchema.PromptResponse);
-              return Deferred.await(completion).pipe(
-                Effect.map((finished) => ({ ...insertion, ...finished })),
+          const check = checkResponseIdentity(method, payload.sessionId);
+          const result = legacy
+            ? ordered((applied) => request(method, payload, V1.PromptResponse, applied).pipe(check))
+            : callRpc(method, rpc[method](payload as AcpSchemaV2.PromptRequest)).pipe(
+                check,
+                Effect.flatMap((insertion) => {
+                  options?.onInsertion?.(insertion as unknown as AcpSchema.PromptResponse);
+                  return Deferred.await(completion).pipe(
+                    Effect.map((finished) => ({ ...insertion, ...finished })),
+                  );
+                }),
               );
-            }),
+          return yield* Effect.sync(() => options?.onDispatch?.()).pipe(
+            Effect.andThen(result),
+            Effect.ensuring(Deferred.succeed(permissionEnd, undefined)),
             Effect.ensuring(
               Effect.sync(() => {
                 if (promptCompletions.get(payload.sessionId) === pending) {
@@ -1260,8 +1278,11 @@ export const make = Effect.fn("effect-acp/AcpClient.make")(function* (
             ),
           );
         }),
-      cancel: (payload) =>
-        transport.notify(AGENT_METHODS.session_cancel, payload),
+      cancel: (payload) => Effect.gen(function* () {
+        const prompt = promptCompletions.get(payload.sessionId);
+        if (prompt) yield* Deferred.succeed(prompt.permissionEnd, undefined);
+        yield* transport.notify(AGENT_METHODS.session_cancel, payload);
+      }),
     },
     handleRequestPermission: Effect.fn("AcpClient.handleRequestPermission")(
       function (handler) {

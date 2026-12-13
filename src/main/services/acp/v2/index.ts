@@ -1,5 +1,5 @@
 export { ACP_V2_METHODS, ACP_V2_PROTOCOL_VERSION } from './contract'
-export type { AcpClientNotification, AcpClientRequest, AcpVersionedInitialize } from './contract'
+export type { AcpClientNotification, AcpClientRequest, AcpNewSessionResponse, AcpResumeSessionResponse, AcpVersionedInitialize } from './contract'
 export {
   AcpProtocolError,
   incompatibleVersionError,
