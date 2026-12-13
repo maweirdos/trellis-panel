@@ -79,6 +79,12 @@ export class WorkcopyUseRegistry {
     const lease = [...this.leases.values()].find(candidate => createHash('sha256').update(candidate.token).digest('hex') === leaseId)
     return lease && sameOwner(lease.owner, owner) ? structuredClone(lease) : undefined
   }
+  hasReleaseReceipt(token: string, owner: WorkcopyOwner): boolean {
+    this.assertOwner()
+    if (!releasedSchema.shape.token.safeParse(token).success) return false
+    const receipt = this.releaseReceipt(token)
+    return receipt?.token === token && sameOwner(receipt.owner, owner)
+  }
   /** Native lifecycle recovery only; this private inventory is never a renderer DTO. */
   agentLeases(root?: string, sessionId?: string): WorkcopyLease[] {
     this.assertOwner()
