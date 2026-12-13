@@ -1586,9 +1586,11 @@ export interface AcpAgentStatus extends AcpAgentConfig {
   /** 与当前启动源匹配且仍有效的握手记录。checkedAt 仅表示安装清单的读取时间。 */
   verification?: {
     checkedAt: number
+    ok: boolean
     protocolVersion?: number
     capabilitiesSummary?: string[]
   }
+  lastVerification?: { checkedAt: number; ok: boolean }
 }
 
 export type AcpRuntimeHealth = 'not_checked' | 'executable_missing' | 'adapter_missing' | 'launch_error' | 'incompatible' | 'auth_required' | 'directory_unavailable' | 'ready'

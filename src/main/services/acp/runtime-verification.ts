@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { readBounded, writeAtomic } from '../../platform/files'
+import { hostPaths } from '../../platform/host-env'
+import { profileDirectory } from '../../platform/storage-paths'
 import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult, AcpRuntimeDefaults } from '../../../shared/types'
 
 export type RuntimeConnectionProbeResult = AcpConnectionProbeResult & { errorCode?: number }
@@ -8,17 +11,39 @@ type Verification = { identity: string; checkedAt: number; probe: RuntimeConnect
 const verifications = new Map<string, Verification>()
 const MAX_VERIFICATIONS = 64
 const VERIFICATION_TTL_MS = 5 * 60_000
+type HistoryEntry = NonNullable<AcpAgentStatus['lastVerification']>
+
+function historyFile(create: boolean): string {
+  const paths = hostPaths()
+  return join(profileDirectory(paths.root, paths.cache, create), 'acp-verification-v1.json')
+}
+
+export function readRuntimeVerificationHistory(): Map<string, HistoryEntry> {
+  const history = new Map<string, HistoryEntry>()
+  try {
+    const data: unknown = JSON.parse(readBounded(historyFile(false), 16 * 1024))
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return history
+    const entries: [string, unknown][] = Object.entries(data)
+    for (const [identity, entry] of entries.slice(-MAX_VERIFICATIONS)) {
+      if (!/^[a-f0-9]{64}$/.test(identity) || !entry || typeof entry !== 'object' || !('checkedAt' in entry) || !('ok' in entry)) continue
+      const { checkedAt, ok } = entry
+      if (typeof checkedAt === 'number' && Number.isSafeInteger(checkedAt) && checkedAt > 0 && checkedAt <= Date.now() && typeof ok === 'boolean') {
+        history.set(identity, { checkedAt, ok })
+      }
+    }
+  } catch { return history }
+  return history
+}
 
 function currentVerification(id: string): Verification | undefined {
   const verification = verifications.get(id)
-  if (verification && Date.now() - verification.checkedAt >= VERIFICATION_TTL_MS) {
+  if (verification && (verification.checkedAt > Date.now() || Date.now() - verification.checkedAt >= VERIFICATION_TTL_MS)) {
     verifications.delete(id)
     return undefined
   }
   return verification
 }
 
-/** In-memory only. File replacement and changed launch selection invalidate prior evidence. */
 export function runtimeVerificationIdentity(config: AcpAgentConfig, argv: string[] | undefined, selection: {
   nodePath?: string; nativePath?: string; enableAutomationTools?: boolean; runtimeDefaults?: AcpRuntimeDefaults; localProviderEnv?: Record<string, string>
 }): string {
@@ -32,21 +57,31 @@ export function runtimeVerificationIdentity(config: AcpAgentConfig, argv: string
     path: process.env.PATH ?? process.env.Path, pathExt: process.env.PATHEXT, systemRoot: process.env.SystemRoot })).digest('hex')
 }
 
-export function rememberRuntimeVerification(id: string, identity: string, probe: RuntimeConnectionProbeResult): void {
+export function rememberRuntimeVerification(id: string, identity: string, probe: RuntimeConnectionProbeResult, persist = true): void {
+  const checkedAt = Date.now()
   verifications.delete(id)
-  verifications.set(id, { identity, checkedAt: Date.now(), probe })
+  verifications.set(id, { identity, checkedAt, probe })
   while (verifications.size > MAX_VERIFICATIONS) {
     const oldest = verifications.keys().next().value
     if (oldest === undefined) break
     verifications.delete(oldest)
   }
+  if (!persist || !/^[a-f0-9]{64}$/.test(identity)) return
+  try {
+    const history = readRuntimeVerificationHistory()
+    history.delete(identity)
+    history.set(identity, { checkedAt, ok: probe.ok })
+    writeAtomic(historyFile(true), JSON.stringify(Object.fromEntries([...history].slice(-MAX_VERIFICATIONS))))
+  } catch { return }
 }
 
 export function hasRuntimeVerification(id: string): boolean {
   return currentVerification(id) !== undefined
 }
 
-export function applyRuntimeVerification(agent: AcpAgentStatus, identity: string): AcpAgentStatus {
+export function applyRuntimeVerification(agent: AcpAgentStatus, identity: string, history = readRuntimeVerificationHistory()): AcpAgentStatus {
+  const lastVerification = history.get(identity)
+  if (lastVerification) agent = { ...agent, lastVerification }
   const verification = currentVerification(agent.id)
   if (!verification) return agent
   if (verification.identity !== identity) {
@@ -58,7 +93,7 @@ export function applyRuntimeVerification(agent: AcpAgentStatus, identity: string
     ? `ACP initialize 握手成功（协议 v${probe.protocolVersion}）；登录状态和模型请求尚未验证`
     : `连接验证失败：${probe.error ?? '未收到有效的 initialize 响应'}`
   return { ...agent,
-    verification: { checkedAt, protocolVersion: probe.protocolVersion, capabilitiesSummary: probe.capabilitiesSummary },
+    verification: { checkedAt, ok: probe.ok, protocolVersion: probe.protocolVersion, capabilitiesSummary: probe.capabilitiesSummary },
     health: !agent.available ? agent.health : probe.ok ? 'ready' : probe.errorCode === -32000 ? 'auth_required'
       : probe.protocolVersion !== undefined && probe.protocolVersion !== 2 ? 'incompatible' : 'launch_error',
     diagnostics: [...(agent.diagnostics ?? []), `${new Date(checkedAt).toISOString()} · ${detail}`]

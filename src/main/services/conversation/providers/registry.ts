@@ -18,6 +18,8 @@ import { reconcileCodexProcessClosed } from './codex/process-owner'
 import { claudeBindingKey, claudeConfigurationKey } from './claude/config'
 import { openCodeBindingKey, openCodeConfigurationKey } from './opencode/config'
 import { listRegisteredAcpDrivers } from './acp/driver'
+import { catalogIdentity } from './core/model-provenance'
+import { driverConfigurationKey } from './core/catalog'
 
 export type { ConversationDriverDescriptor, ConversationDriverModel } from '../../../../shared/conversation/driverCatalog'
 export { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from './core/turn-errors'
@@ -214,6 +216,7 @@ export interface ConversationDriverRegistration {
   readonly driverKind: AdapterIdentity['driver']
   readonly configurationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
   readonly bindingKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
+  readonly catalogKey?: (fingerprintKey?: Buffer, cwd?: string) => string | undefined
   /** Drivers with a local catalog can describe it without opening a session. */
   readonly localCatalog?: () => ConversationDriverDescriptor
   readonly turnModelOptions?: true
@@ -235,10 +238,18 @@ export interface ConversationDriverRegistry {
   list(): readonly ConversationDriverRegistration[]
 }
 
+function nativeCatalogKey(app: 'codex' | 'claude'): ConversationDriverRegistration['catalogKey'] {
+  return fingerprintKey => {
+    const identity = catalogIdentity(app, process.env)
+    return identity && driverConfigurationKey([app, identity], fingerprintKey)
+  }
+}
+
 const codex: ConversationDriverRegistration = {
   instanceId: ProviderInstanceId.make('codex'),
   driverKind: ProviderDriverKind.make('codex'),
   configurationKey: codexConfigurationKey,
+  catalogKey: nativeCatalogKey('codex'),
   bindingKey: codexBindingKey,
   turnModelOptions: true,
   ordinaryTaskAccess: 'native-read-only',
@@ -257,6 +268,7 @@ const claude: ConversationDriverRegistration = {
   instanceId: ProviderInstanceId.make('claude'),
   driverKind: ProviderDriverKind.make('claudeCode'),
   configurationKey: claudeConfigurationKey,
+  catalogKey: nativeCatalogKey('claude'),
   bindingKey: claudeBindingKey,
   promptAttachments: RASTER_ATTACHMENTS,
   open: input => Effect.tryPromise({
@@ -287,8 +299,10 @@ export function createConversationDriverRegistry(
     if (!fingerprintKey) return registration
     const configuration = registration.configurationKey
     const binding = registration.bindingKey
+    const catalog = registration.catalogKey
     return {
       ...registration,
+      ...(catalog && { catalogKey: (_key, cwd) => catalog(fingerprintKey, cwd) }),
       ...(configuration && { configurationKey: env => configuration(env, fingerprintKey) }),
       ...(binding && { bindingKey: env => binding(env, fingerprintKey) }),
       open: input => registration.open({ ...input, fingerprintKey }),

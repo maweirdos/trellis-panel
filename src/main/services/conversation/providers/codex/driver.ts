@@ -28,6 +28,7 @@ import type { ConversationDriverDescriptor, ConversationDriverOption, Conversati
 import { DaemonError } from '../../../../platform/errors'
 import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '../core/catalog'
 import { createCodexProvenanceResolver } from '../core/model-provenance'
+import { reasoningEffortLabels } from './configured-catalog'
 
 const CODEX_CLIENT_NAME = 'crux-codex-app-server'
 const TURN_COMPLETION_TIMEOUT = '30 minutes'
@@ -37,9 +38,6 @@ const JSON_RPC_PRE_DISPATCH_REJECTIONS = new Set([-32600, -32601, -32602])
 const REASONING_EFFORT = 'reasoningEffort'
 const taskDisabledFeatures = ['apps', 'browser_use', 'browser_use_external', 'in_app_browser', 'computer_use', 'hooks',
   'plugins', 'remote_plugin', 'multi_agent', 'multi_agent_v2', 'shell_tool', 'skill_mcp_dependency_install']
-const reasoningEffortLabels: Readonly<Record<string, string>> = {
-  none: '关', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',
-}
 
 type CodexAppServerRuntime = typeof import('./app-server/runtime')
 let codexAppServerCache: CodexAppServerRuntime | undefined

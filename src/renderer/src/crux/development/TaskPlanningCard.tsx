@@ -100,9 +100,9 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
     } finally { modelRequests.current.delete('') }
   }, [client, canPlan])
   useEffect(() => { if (canPlan && !drivers) void refresh() }, [canPlan, drivers, refresh])
-  const ensure = useCallback(async (instanceId: string, force = false) => {
+  const ensure = useCallback(async (instanceId: string, force: boolean | 'local' = false) => {
     if (!client || !canPlan || !drivers?.some(driver => driver.instanceId === instanceId) || modelRequests.current.has(instanceId)
-      || descriptions[instanceId] && !force) return
+      || descriptions[instanceId] && force !== true) return
     modelRequests.current.add(instanceId)
     setDescriptions(previous => ({ ...previous, [instanceId]: { status: 'loading' } }))
     try {

@@ -1,8 +1,18 @@
 import { z } from 'zod'
-import type { AiConfig } from './types'
+
+interface ConfiguredModelSelection {
+  enabled: boolean
+  model: string
+  activeProviderId?: string
+  providers?: readonly {
+    id: string
+    enabled: boolean
+    models: readonly { id: string; enabled: boolean }[]
+  }[]
+}
 
 /** Default selection is catalog metadata; it must not require decrypting credentials. */
-export function defaultConfiguredModelId(ai: Pick<AiConfig, 'providers' | 'activeProviderId' | 'enabled' | 'model'>): string | undefined {
+export function defaultConfiguredModelId(ai: ConfiguredModelSelection): string | undefined {
   if (ai.providers?.length) {
     const candidates = ai.providers.filter(provider => provider.enabled).flatMap(provider => provider.models.filter(model => model.enabled).map(model => ({ provider, model })))
     const selected = candidates.find(item => item.provider.id === ai.activeProviderId && item.model.id === ai.model)

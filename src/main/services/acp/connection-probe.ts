@@ -28,7 +28,7 @@ const BRIDGED_HANDSHAKE_TIMEOUT_MS = 30_000
 /** 树终止后的兜底等待；taskkill /T 失败时保证探测调用仍然返回。 */
 const EXIT_GRACE_MS = 5_000
 const STDERR_TAIL_CHARS = 600
-const pendingProbes = new Map<string, Promise<ConnectionTestResult>>()
+const pendingProbes = new Map<string, Promise<RuntimeConnectionProbeResult>>()
 type ConnectionTestResult = { ok: true; probe: AcpConnectionProbeResult; agents: AcpAgentStatus[] } | IpcFail
 
 function stringField(value: unknown): string | undefined {
@@ -92,19 +92,29 @@ export async function testAcpRuntimeConnection(id: string): Promise<ConnectionTe
   if (!config?.enabled) return ipcFail(IpcErrorCode.InvalidArg, 'Runtime 未启用或不可用')
   if (config.launchKind === 'sdk' && config.id !== 'pi') return ipcFail(IpcErrorCode.InvalidArg, '此 SDK 不支持连接测试')
   const launch = await runtimeLaunchSnapshot(config)
+  const probe = await verifyAcpLaunch(config, launch)
+  return { ...await listAcpAgents(), probe }
+}
+
+export async function verifyAcpLaunch(config: AcpAgentConfig, launch: Awaited<ReturnType<typeof runtimeLaunchSnapshot>>): Promise<RuntimeConnectionProbeResult> {
+  const id = config.id
+  if (!config.enabled || !isSupportedRuntimeSnapshot(config)) return { ok: false, error: '执行引擎已停用或不可用' }
   const pending = pendingProbes.get(launch.identity)
   if (pending) return pending
-  const task = (async (): Promise<ConnectionTestResult> => {
+  const task = (async (): Promise<RuntimeConnectionProbeResult> => {
     let probe: RuntimeConnectionProbeResult
     if (!launch.argv) probe = { ok: false, error: launch.error ?? '无法解析启动命令' }
     else if (config.launchKind === 'sdk') probe = { ok: false, error: 'Pi 使用原生 SDK 而非 ACP v2；不能凭 SDK 安装状态标记 ACP provider 可用' }
-    else probe = await probeAcpConnection(config, launch.argv, launch.env)
+    else {
+      try { probe = await probeAcpConnection(config, launch.argv, launch.env) }
+      catch (error) { probe = { ok: false, error: errorMessage(error) } }
+    }
     const current = runtimeDefinitions().find(item => item.id === id)
     if (!current || (await runtimeLaunchSnapshot(current)).identity !== launch.identity) {
-      return { ...await listAcpAgents(true), probe: { ok: false, error: '启动配置或程序已变化，请针对当前引擎重新测试连接' } }
+      return { ok: false, error: '启动配置或程序已变化，请针对当前引擎重新测试连接' }
     }
-    rememberRuntimeVerification(id, launch.identity, probe)
-    return { ...await listAcpAgents(), probe }
+    rememberRuntimeVerification(id, launch.identity, probe, config.launchKind !== 'sdk' && !!launch.argv)
+    return probe
   })()
   pendingProbes.set(launch.identity, task)
   try { return await task } finally { if (pendingProbes.get(launch.identity) === task) pendingProbes.delete(launch.identity) }

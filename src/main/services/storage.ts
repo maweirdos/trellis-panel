@@ -1,8 +1,9 @@
 import { app, session, shell } from 'electron'
 import { lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { lstat, opendir } from 'node:fs/promises'
-import { join } from 'node:path'
-import { modelCatalogPath, profileRoot } from '../platform/storage-paths'
+import { basename, join } from 'node:path'
+import { readBounded } from '../platform/files'
+import { modelCatalogPath, profileDirectory, profilePaths, profileRoot } from '../platform/storage-paths'
 import { z } from 'zod'
 import type { StorageCacheItem, StorageCleanItem, StorageCleanResult, StorageScanResult } from '../../shared/storage'
 
@@ -16,29 +17,70 @@ const zcodeReason = 'ZCode 启动缓存可能正在被其他进程使用，无�
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const pathKey = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
 
-// Only this exact, application-owned file is eligible; never accept a path from IPC.
-// The root may itself be a configured symlink, but the cache file must not be one.
-function inspectModelCatalog(): { path: string; bytes: number; identity: string } | null {
-  const root = realpathSync.native(profileRoot(app))
-  let path: string
-  let stat: ReturnType<typeof lstatSync>
-  try {
-    path = modelCatalogPath(root, app.isPackaged ? 'production' : 'development', false)
-    stat = lstatSync(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('模型目录缓存不是安全的普通文件。')
+const driverCatalogLimit = 512 * 1024
+const driverCatalogSchema = z.object({
+  version: z.union([z.literal(1), z.literal(2)]),
+  instanceId: z.string().trim().min(1),
+  driverKind: z.string().trim().min(1),
+  descriptor: z.object({ models: z.array(z.unknown()) })
+})
+
+type CatalogFile = { path: string; bytes: number; identity: string }
+
+function inspectCatalogFile(root: string, path: string): CatalogFile | null {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) return null
   if (pathKey(realpathSync.native(path)) !== pathKey(path)) throw new Error('模型目录缓存路径已重定向。')
   if (pathKey(realpathSync.native(profileRoot(app))) !== pathKey(root)) throw new Error('应用数据目录已变更。')
-  return { path, bytes: stat.size, identity: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` }
+  return { path, bytes: Number(stat.size), identity: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}` }
 }
 
-function modelScan(): StorageCacheItem {
+function verifyCatalogFile(root: string, file: CatalogFile): void {
+  if (basename(file.path) === 'models-dev.json' && modelCatalogPath(root, app.isPackaged ? 'production' : 'development', false) !== file.path) {
+    throw new Error('模型目录缓存路径已变更。')
+  }
+  if (inspectCatalogFile(root, file.path)?.identity !== file.identity) throw new Error('模型目录缓存在清理前发生变化。')
+}
+
+async function inspectModelCatalog(): Promise<{ root: string; files: CatalogFile[] }> {
+  const root = realpathSync.native(profileRoot(app))
+  const mode = app.isPackaged ? 'production' : 'development'
+  const files: CatalogFile[] = []
   try {
-    const file = inspectModelCatalog()
-    return { id: 'model-catalog', status: 'available', bytes: file?.bytes ?? 0, requiresExplicitChoice: true }
+    const file = inspectCatalogFile(root, modelCatalogPath(root, mode, false))
+    if (file) files.push(file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  const directory = join(profilePaths(root, mode).runtime, 'driver-catalog-cache')
+  try {
+    profileDirectory(root, directory, false)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { root, files }
+    throw error
+  }
+  if (pathKey(realpathSync.native(directory)) !== pathKey(directory)) throw new Error('模型目录缓存路径已重定向。')
+  for await (const entry of await opendir(directory)) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue
+    const file = inspectCatalogFile(root, join(directory, entry.name))
+    if (!file || file.bytes > driverCatalogLimit) continue
+    const text = readBounded(file.path, driverCatalogLimit)
+    try {
+      if (!driverCatalogSchema.safeParse(JSON.parse(text)).success) continue
+    } catch (error) {
+      if (error instanceof SyntaxError) continue
+      throw error
+    }
+    verifyCatalogFile(root, file)
+    files.push(file)
+  }
+  return { root, files }
+}
+
+async function modelScan(): Promise<StorageCacheItem> {
+  try {
+    const { files } = await inspectModelCatalog()
+    return { id: 'model-catalog', status: 'available', bytes: files.reduce((sum, file) => sum + file.bytes, 0), requiresExplicitChoice: true }
   } catch (error) {
     return { id: 'model-catalog', status: 'error', bytes: null, requiresExplicitChoice: true, reason: reason(error) }
   }
@@ -87,20 +129,22 @@ export async function scanStorage(): Promise<StorageScanResult> {
       electron = { id: 'electron-session', status: 'error', bytes: null, requiresExplicitChoice: false, reason: reason(error) }
     }
     const usage = await dataUsage(userDataPath)
-    return { busy: false, userDataPath, dataBytes: usage.bytes, dataIncomplete: usage.incomplete, items: [electron, modelScan(), { id: 'zcode', status: 'unavailable', bytes: null, requiresExplicitChoice: false, reason: zcodeReason }] }
+    return { busy: false, userDataPath, dataBytes: usage.bytes, dataIncomplete: usage.incomplete, items: [electron, await modelScan(), { id: 'zcode', status: 'unavailable', bytes: null, requiresExplicitChoice: false, reason: zcodeReason }] }
   } finally {
     busy = false
   }
 }
 
-function cleanModelCatalog(): StorageCleanItem {
+async function cleanModelCatalog(): Promise<StorageCleanItem> {
   try {
-    const before = inspectModelCatalog()
-    if (!before) return { id: 'model-catalog', status: 'cleaned', bytesFreed: 0 }
-    const current = inspectModelCatalog()
-    if (!current || current.path !== before.path || current.identity !== before.identity) throw new Error('模型目录缓存在清理前发生变化。')
-    unlinkSync(current.path)
-    return { id: 'model-catalog', status: 'cleaned', bytesFreed: current.bytes }
+    const { root, files } = await inspectModelCatalog()
+    let bytesFreed = 0
+    for (const file of files) {
+      verifyCatalogFile(root, file)
+      unlinkSync(file.path)
+      bytesFreed += file.bytes
+    }
+    return { id: 'model-catalog', status: 'cleaned', bytesFreed }
   } catch (error) {
     return { id: 'model-catalog', status: 'failed', bytesFreed: null, reason: reason(error) }
   }
@@ -116,7 +160,7 @@ export async function cleanStorage(input: unknown): Promise<StorageCleanResult> 
       if (id === 'zcode') {
         items.push({ id, status: 'unavailable', bytesFreed: null, reason: zcodeReason })
       } else if (id === 'model-catalog') {
-        items.push(parsed.includeModelCatalog === true ? cleanModelCatalog() : { id, status: 'skipped', bytesFreed: null, reason: '清理模型离线缓存需要单独确认。' })
+        items.push(parsed.includeModelCatalog === true ? await cleanModelCatalog() : { id, status: 'skipped', bytesFreed: null, reason: '清理模型离线缓存需要单独确认。' })
       } else {
         try {
           await session.defaultSession.clearCache()

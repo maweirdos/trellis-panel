@@ -112,7 +112,7 @@ import { SideThreadPane } from './SideThreadPane'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import { conversationError } from './conversation-error'
 import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
-import { invalidateConversationModelCatalog, unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
+import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
 const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
@@ -574,7 +574,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return undefined
   }, [projection?.runs])
   const [settingsCatalogId, setSettingsCatalogId] = useState<string>()
-  const catalog = useConversationModelCatalog(root, writable, settingsCatalogId ? JSON.stringify([rootKey, settingsCatalogId]) : rootKey, task)
+  const catalog = useConversationModelCatalog(root, writable, JSON.stringify([rootKey, settingsCatalogId, settingsRevision]), task)
   const instanceId = selectedThread?.modelSelection.instanceId
   const instance = catalog.instances.find(item => item.instanceId === instanceId)
   const descriptor = instance?.read?.status === 'ready' ? instance.read.descriptor : undefined
@@ -583,6 +583,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       !item.read.descriptor.provisional && item.read.descriptor.actions.chat.state !== 'unsupported').map(item => item.instanceId))
     return catalog.models.filter(model => ready.has(model.instanceId))
   }, [catalog.instances, catalog.models])
+  const runtimeDefaults = useApp(state => state.settings?.acp?.runtimeDefaults)
+  const primarySlot = useLocalExecutionSlot(state => state.defaultSlot)
+  const explicitPrimary = !taskScope && Boolean(primarySlot.runtimeId || primarySlot.runtimeKind !== 'codex' || primarySlot.model !== 'follow-runtime')
+  const primaryRuntime = explicitPrimary ? primarySlot.runtimeId || (primarySlot.runtimeKind === 'claude-code' ? 'claude' : primarySlot.runtimeKind) : undefined
   const canSteer = Boolean(activeRun && descriptor?.actions.steer?.state === 'verified')
   const [sideCleanup, setSideCleanup] = useState<{ owner: string; threadId: string; commandId: string; reason: string }>()
   const [sideInputFailure, setSideInputFailure] = useState<{ owner: string; reason: string }>()
@@ -1333,9 +1337,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const catalogRefresh = catalog.refresh
   const catalogEnsure = catalog.ensure
   const modelSettingsResumeDraft = useApp(state => state.modelSettingsResumeDraft)
-  useEffect(() => {
-    invalidateConversationModelCatalog()
-  }, [settingsRevision])
   const currentComposerDraftKey = useRef(composer.draftKey)
   currentComposerDraftKey.current = composer.draftKey
   const resumingAfterModelSettings = modelSettingsResumeDraft?.draftKey === composer.draftKey &&
@@ -1362,11 +1363,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const preferredInstances = new Set<string>()
     if (instanceId) preferredInstances.add(instanceId)
     else if (composer.model) preferredInstances.add(composer.model.instanceId)
+    else if (primaryRuntime) preferredInstances.add(primaryRuntime)
     const normalizedRoot = projectRootKey(root)
     if (normalizedRoot) {
       const prefs = readModelPickerPreferences(normalizedRoot)
       const latestRecent = prefs.recent[0]?.split('\u0000', 1)[0]
-      if (latestRecent) preferredInstances.add(latestRecent)
+      if (!primaryRuntime && latestRecent) preferredInstances.add(latestRecent)
     }
     if (preferredInstances.size === 0) {
       const codexInstance = catalog.instances.find(item => item.instanceId === 'codex')
@@ -1387,7 +1389,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         if (next) void catalogEnsure(next.instanceId)
       }
     }
-  }, [writable, root, target, instanceId, composer.model, catalog.status, catalog.instances, catalogEnsure,
+  }, [writable, root, target, instanceId, primaryRuntime, composer.model, catalog.status, catalog.instances, catalogEnsure,
     resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft?.id, usableModels.length])
 
   // 自动选模依据实例真实目录。较早返回的实例可先提供默认模型，待最近使用的目录就绪后再恢复偏好。
@@ -1424,7 +1426,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
     const recentInstance = prefs?.recent[0]?.split('\u0000', 1)[0]
     const recentRead = catalog.instances.find(item => item.instanceId === recentInstance)?.read
-    const chosen = matchedRecent
+    const preferredInstance = primaryRuntime ?? recentInstance ?? 'codex'
+    const configured = primaryRuntime && primarySlot.model !== 'follow-runtime'
+      ? primarySlot.model : runtimeDefaults?.[preferredInstance]?.modelId
+    const chosen = models.find(model => model.instanceId === preferredInstance && model.id === configured)
+      ?? (primaryRuntime ? models.find(model => model.instanceId === primaryRuntime && model.isDefault) : undefined)
+      ?? matchedRecent
       ?? models.find(model => model.instanceId === 'codex' && model.isDefault)
       ?? models.find(model => model.isDefault)
       ?? models[0]
@@ -1447,7 +1454,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }
     }
   }, [writable, target, instanceId, selectedThread, composer.model, composer.state, composer.draftKey, composer.setModel, activeAgentContext,
-    catalog, usableModels, root, rootKey, code, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft, runtimeLaunchConfigs])
+    catalog, usableModels, root, rootKey, code, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft, runtimeLaunchConfigs, primaryRuntime, primarySlot.model, runtimeDefaults])
   const canPreselectTask = composer.state.phase === 'idle' || (composer.state.phase === 'rejected' && composer.state.restored)
   const workTask = useWorkTaskActions({
     root, threadId: hostThreadId, isWork: source === 'work', enabled: source === 'work' && writable && !archivedThread && (!target || Boolean(projection)),

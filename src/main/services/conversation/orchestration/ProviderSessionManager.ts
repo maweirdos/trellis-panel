@@ -7,6 +7,7 @@ import { pathKey } from '../../task-conversations/lib/paths'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
 import { driverActionEvidence } from '../providers/core/catalog'
 import { hasCodexInstallation } from '../providers/codex/config'
+import { configuredCodexCatalog } from '../providers/codex/configured-catalog'
 import { resolveClaudeSdkExecutablePath } from '../providers/claude/config'
 import type { CodexWorktreeWriter } from '../providers/codex/process-owner'
 import type {
@@ -432,6 +433,7 @@ export class ProviderSessionManager {
     const bindingFingerprint = this.bindingFingerprint(registration)
     const cacheLookup = {
       instanceId, driverKind: registration.driverKind, cwd, ordinaryTask, ownerScope, configurationFingerprint: fingerprint,
+      catalogFingerprint: registration.catalogKey?.(undefined, cwd) ?? fingerprint,
     }
     const key = driverSlotKey(registration.instanceId, cwd, ownerScope)
     const liveReady = this.ready.get(key)
@@ -443,13 +445,17 @@ export class ProviderSessionManager {
       && liveReady.driver.isAvailable()
       && !this.uncertainDrivers.has(liveReady.driver)
 
-    if (!refresh && !hasLiveReady) {
-      const cached = this.descriptorCache.load(cacheLookup) ?? this.descriptorCache.loadByFingerprint(cacheLookup)
+    if (!refresh && (!ownerScope || !hasLiveReady)) {
+      const cached = this.descriptorCache.load(cacheLookup)
       if (cached) return cached
       // The trusted planning catalog has its own isolated launch authority.
       // Browsing a conversation or Runtime page must never open a provider.
-      if (!ownerScope) {
+      if (!ownerScope && (!hasLiveReady || registration.driverKind === 'acp')) {
         if (!ordinaryTask && this.isDriverCliInstalled(registration.driverKind)) {
+          if (registration.driverKind === 'codex') {
+            const configured = configuredCodexCatalog(fingerprint)
+            if (configured) return configured
+          }
           const fallback = bundledFallbackDescriptor(registration.driverKind, registration.configurationKey?.() ?? fingerprint)
           if (fallback) return fallback
         }
@@ -469,9 +475,14 @@ export class ProviderSessionManager {
       assertCurrent()
       this.assertBindingFingerprint(instanceId, bindingFingerprint)
       const latestRegistration = this.ports.driverRegistry.get(instanceId)
-      if (latestRegistration && this.configurationFingerprint(latestRegistration) === fingerprint) {
-        this.descriptorCache.save(cacheLookup, result)
+      if (!latestRegistration || this.configurationFingerprint(latestRegistration) !== fingerprint
+        || (latestRegistration.catalogKey?.(undefined, cwd) ?? fingerprint) !== cacheLookup.catalogFingerprint) {
+        throw new DaemonError('E_CONFLICT', '读取模型期间引擎配置已变化，请重新获取。')
       }
+      if (refresh && !result.models.length && this.descriptorCache.load(cacheLookup)) {
+        throw new DaemonError('E_UNAVAILABLE', '引擎未返回模型，请检查登录状态和引擎配置。')
+      }
+      this.descriptorCache.save(cacheLookup, result)
       return result
     } finally {
       unpin()

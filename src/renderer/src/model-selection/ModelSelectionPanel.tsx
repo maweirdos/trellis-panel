@@ -734,7 +734,7 @@ export function ModelSelectionPanel({
     [extraTunings]
   )
   const favorites = favoriteKeys ?? localFavorites
-  const hasRecoveryRow = Boolean(defaultAction || onOpenModelSettings || onOpenRuntimeSettings || recoveryActions.length > 0)
+  const hasRecoveryRow = Boolean(defaultAction || onOpenModelSettings || onOpenRuntimeSettings)
 
   const switchTab = (tab: string): void => {
     setActiveTab(tab)
@@ -819,6 +819,7 @@ export function ModelSelectionPanel({
   const showRowBrandIcon = !isSingleRuntimeTab && runtimes.length > 1
 
   const showContentHeader =
+    recoveryActions.length > 0 ||
     !useProviderGrouping ||
     Boolean(normalizedQuery) ||
     activeTab === 'favorites' ||
@@ -1119,10 +1120,21 @@ export function ModelSelectionPanel({
                       {!loading && filteredOptions.length > 0 && (
                         <span className="acp-unified-section-count">{filteredOptions.length}</span>
                       )}
+                      {recoveryActions.map(action => (
+                        <button key={action.key} type="button" className="acp-unified-footer-btn" disabled={action.disabled || action.loading} onClick={action.onClick}>
+                          {action.loading
+                            ? <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />
+                            : action.key === 'refresh' && <RefreshCw size={12} aria-hidden="true" />}
+                          <span>{action.label}</span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}
 
+                {errorText && filteredOptions.length > 0 && (
+                  <div role="status" className="text-my-xs text-txt-secondary break-words">{errorText}</div>
+                )}
                 {loading && filteredOptions.length === 0 ? (
                   <div role="status" className="acp-unified-state"><Loader2 size={14} className="acp-progress-spinner" aria-hidden="true" /><span>正在读取模型…</span></div>
                 ) : errorText && filteredOptions.length === 0 ? (
@@ -1140,16 +1152,6 @@ export function ModelSelectionPanel({
                             <span>管理执行引擎</span>
                           </button>
                         )}
-                        {recoveryActions.map((action) => (
-                          <button key={action.key} type="button" className="acp-unified-footer-btn" disabled={action.disabled || action.loading} onClick={() => action.onClick()}>
-                            {action.loading
-                              ? <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />
-                              : action.key === 'refresh'
-                                ? <RefreshCw size={12} aria-hidden="true" />
-                                : null}
-                            <span>{action.label}</span>
-                          </button>
-                        ))}
                         {defaultAction}
                       </div>
                     )}
@@ -1169,16 +1171,6 @@ export function ModelSelectionPanel({
                             <span>管理执行引擎</span>
                           </button>
                         )}
-                        {recoveryActions.map((action) => (
-                          <button key={action.key} type="button" className="acp-unified-footer-btn" disabled={action.disabled || action.loading} onClick={() => action.onClick()}>
-                            {action.loading
-                              ? <Loader2 size={12} className="acp-progress-spinner" aria-hidden="true" />
-                              : action.key === 'refresh'
-                                ? <RefreshCw size={12} aria-hidden="true" />
-                                : null}
-                            <span>{action.label}</span>
-                          </button>
-                        ))}
                         {defaultAction}
                       </div>
                     )}

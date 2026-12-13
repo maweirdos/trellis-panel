@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { BoundedMap } from '../../../../../shared/collections/bounded-map'
@@ -8,9 +8,9 @@ import { readBounded, writeAtomic } from '../../../../platform/files'
 import { pathKey } from '../../../task-conversations/lib/paths'
 import { driverActionEvidence, hostUnsupported } from './catalog'
 
-const CACHE_VERSION = 1
+const CACHE_VERSION = 2
 const MAX_CACHE_BYTES = 512 * 1024
-const CACHE_TTL_MS = 24 * 60 * 60_000
+const CAPABILITY_TTL_MS = 24 * 60 * 60_000
 
 const evidenceSchema = z.object({
   state: z.enum(['verified', 'unsupported', 'unknown']),
@@ -19,6 +19,7 @@ const evidenceSchema = z.object({
 })
 
 const descriptorSchema = z.object({
+  provisional: z.never().optional(),
   version: z.string().optional(),
   configurationKey: z.string(),
   observedAt: z.string(),
@@ -50,11 +51,12 @@ const descriptorSchema = z.object({
     source: z.enum(['app', 'repo', 'personal', 'system', 'other']).optional(),
   })).optional(),
   selectedModel: z.string().optional(),
-  actions: z.record(z.string(), evidenceSchema),
+  actions: z.record(z.string(), evidenceSchema).transform(actions => driverActionEvidence(actions)),
 })
 
 const cacheEntrySchema = z.object({
-  version: z.literal(CACHE_VERSION),
+  version: z.union([z.literal(1), z.literal(CACHE_VERSION)]),
+  catalogFingerprint: z.string().optional(),
   instanceId: z.string(),
   driverKind: z.string(),
   cwdKey: z.string(),
@@ -72,6 +74,7 @@ export interface DriverDescriptorCacheLookup {
   readonly ordinaryTask: boolean
   readonly ownerScope?: string
   readonly configurationFingerprint: string
+  readonly catalogFingerprint: string
 }
 
 /** 已检测到 CLI、尚无真实目录时，仅为普通个人会话提供静态预览。 */
@@ -139,9 +142,7 @@ export function bundledFallbackDescriptor(
 /** Disk hydration and live reads share the same bounded, fingerprinted cache. */
 export class DriverDescriptorCache {
   private readonly cacheDir: string
-  private readonly memory = new BoundedMap<string, {
-    configurationFingerprint: string; cachedAt: number; descriptor: ConversationDriverDescriptor
-  }>({
+  private readonly memory = new BoundedMap<string, { stamp: string; entry: z.infer<typeof cacheEntrySchema> }>({
     maxEntries: 64,
     maxBytes: 4 * 1024 * 1024,
     sizeOf: entry => Buffer.byteLength(JSON.stringify(entry))
@@ -155,8 +156,9 @@ export class DriverDescriptorCache {
     this.memory.trimTo(tier === 'pressure' ? 0 : 0.5)
   }
 
-  private slotKey(input: Omit<DriverDescriptorCacheLookup, 'configurationFingerprint'>): string {
-    return JSON.stringify([input.instanceId, input.driverKind, pathKey(input.cwd), input.ordinaryTask, input.ownerScope ?? null])
+  private slotKey(input: DriverDescriptorCacheLookup): string {
+    const project = input.driverKind === 'acp' || input.ownerScope ? pathKey(input.cwd) : null
+    return JSON.stringify([input.instanceId, input.driverKind, project, input.ordinaryTask, input.ownerScope ?? null, input.catalogFingerprint])
   }
 
   private filePath(slotKey: string): string {
@@ -164,94 +166,64 @@ export class DriverDescriptorCache {
     return join(this.cacheDir, `${hash}.json`)
   }
 
-  load(input: DriverDescriptorCacheLookup): ConversationDriverDescriptor | undefined {
-    const key = this.slotKey(input)
-    const now = Date.now()
-    const inMem = this.memory.get(key)
-    if (inMem) {
-      if (inMem.configurationFingerprint === input.configurationFingerprint && now - inMem.cachedAt < CACHE_TTL_MS) {
-        return structuredClone(inMem.descriptor)
-      }
-      this.memory.delete(key)
-    }
+  private read(file: string): z.infer<typeof cacheEntrySchema> | undefined {
     try {
-      const file = this.filePath(key)
-      if (!existsSync(file)) return undefined
-      const stat = lstatSync(file)
-      if (!stat.isFile() || stat.isSymbolicLink()) return undefined
+      const stat = lstatSync(file, { bigint: true })
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) return undefined
+      const stamp = `${stat.ino}:${stat.mtimeNs}:${stat.size}:${stat.ctimeNs}`
+      const cached = this.memory.get(file)
+      if (cached?.stamp === stamp) return cached.entry
       const parsed = cacheEntrySchema.safeParse(JSON.parse(readBounded(file, MAX_CACHE_BYTES)))
-      if (!parsed.success) return undefined
-      const entry = parsed.data
-      if (
-        entry.instanceId !== input.instanceId
-        || entry.driverKind !== input.driverKind
-        || entry.cwdKey !== pathKey(input.cwd)
-        || entry.ordinaryTask !== input.ordinaryTask
-        || (entry.ownerScope ?? undefined) !== input.ownerScope
-        || entry.configurationFingerprint !== input.configurationFingerprint
-        || now - entry.cachedAt >= CACHE_TTL_MS
-      ) {
-        return undefined
-      }
-      const descriptor = entry.descriptor as unknown as ConversationDriverDescriptor
-      this.memory.set(key, { configurationFingerprint: entry.configurationFingerprint, cachedAt: entry.cachedAt, descriptor })
-      return structuredClone(descriptor)
+      if (!parsed.success || !parsed.data.descriptor.models.length) return undefined
+      this.memory.set(file, { stamp, entry: parsed.data })
+      return parsed.data
     } catch {
       return undefined
     }
   }
 
-  loadByFingerprint(input: DriverDescriptorCacheLookup): ConversationDriverDescriptor | undefined {
-    const now = Date.now()
-    let best: { cachedAt: number; descriptor: ConversationDriverDescriptor } | undefined
-    const accept = (cachedAt: number, descriptor: ConversationDriverDescriptor): void => {
-      if (descriptor.provisional || now - cachedAt >= CACHE_TTL_MS) return
-      if (!best || cachedAt > best.cachedAt) best = { cachedAt, descriptor }
-    }
-    const prefix = JSON.stringify([input.instanceId, input.driverKind])
-    for (const [key, entry] of this.memory) {
-      if (entry.configurationFingerprint !== input.configurationFingerprint) continue
-      if (!key.startsWith(prefix.slice(0, -1))) continue
-      try {
-        const tuple = JSON.parse(key) as [string, string, string, boolean, string | null]
-        if (tuple[0] === input.instanceId && tuple[1] === input.driverKind
-          && tuple[3] === input.ordinaryTask && (tuple[4] ?? undefined) === input.ownerScope) {
-          accept(entry.cachedAt, entry.descriptor)
-        }
-      } catch { /* ignore malformed key */ }
-    }
+  load(input: DriverDescriptorCacheLookup): ConversationDriverDescriptor | undefined {
     try {
-      if (existsSync(this.cacheDir)) {
+      const directory = lstatSync(this.cacheDir)
+      if (!directory.isDirectory() || directory.isSymbolicLink()) return undefined
+      const project = pathKey(input.cwd)
+      const matches = (entry: z.infer<typeof cacheEntrySchema>) =>
+        entry.instanceId === input.instanceId && entry.driverKind === input.driverKind
+        && entry.ordinaryTask === input.ordinaryTask && entry.ownerScope === input.ownerScope
+        && ((!input.ownerScope && input.driverKind !== 'acp') || entry.cwdKey === project)
+      let best = this.read(this.filePath(this.slotKey(input)))
+      if (best && (best.version !== CACHE_VERSION || !matches(best) || best.catalogFingerprint !== input.catalogFingerprint)) return undefined
+      if (!best) {
         for (const name of readdirSync(this.cacheDir)) {
-          if (!name.endsWith('.json') || name === 'recent-slots.json') continue
-          const file = join(this.cacheDir, name)
-          const stat = lstatSync(file)
-          if (!stat.isFile() || stat.isSymbolicLink()) continue
-          const parsed = cacheEntrySchema.safeParse(JSON.parse(readBounded(file, MAX_CACHE_BYTES)))
-          if (!parsed.success) continue
-          const entry = parsed.data
-          if (
-            entry.instanceId === input.instanceId
-            && entry.driverKind === input.driverKind
-            && entry.ordinaryTask === input.ordinaryTask
-            && (entry.ownerScope ?? undefined) === input.ownerScope
-            && entry.configurationFingerprint === input.configurationFingerprint
-          ) {
-            accept(entry.cachedAt, entry.descriptor as unknown as ConversationDriverDescriptor)
-          }
+          if (!/^[a-f0-9]{64}\.json$/.test(name)) continue
+          const entry = this.read(join(this.cacheDir, name))
+          if (entry?.version !== 1 || !matches(entry) || entry.configurationFingerprint !== input.configurationFingerprint) continue
+          if (!best || best.cachedAt < entry.cachedAt) best = entry
         }
+        if (!best) return undefined
+        this.persist(input, best.descriptor, best.cachedAt, best.cwdKey)
       }
-    } catch { /* 跨目录复用失败不影响后续回退 */ }
-    if (!best) return undefined
-    const cloned = structuredClone(best.descriptor)
-    return { ...cloned, skills: undefined }
+      const descriptor = structuredClone(best.descriptor)
+      const age = Date.now() - best.cachedAt
+      const fresh = best.configurationFingerprint === input.configurationFingerprint
+        && best.cwdKey === project && age >= 0 && age < CAPABILITY_TTL_MS
+      if (fresh) return descriptor
+      if (input.ownerScope) return undefined
+      return {
+        source: 'native-catalog', observedAt: descriptor.observedAt, configurationKey: input.configurationFingerprint,
+        models: descriptor.models, options: descriptor.options, selectedModel: descriptor.selectedModel,
+        actions: driverActionEvidence({}),
+      }
+    } catch { return undefined }
   }
 
   save(input: DriverDescriptorCacheLookup, descriptor: ConversationDriverDescriptor): void {
-    if (descriptor.provisional) return
+    if (descriptor.provisional || !descriptor.models.length) return
+    this.persist(input, descriptor, Date.now(), pathKey(input.cwd))
+  }
+
+  private persist(input: DriverDescriptorCacheLookup, descriptor: ConversationDriverDescriptor, cachedAt: number, cwdKey: string): void {
     const key = this.slotKey(input)
-    const cachedAt = Date.now()
-    this.memory.set(key, { configurationFingerprint: input.configurationFingerprint, cachedAt, descriptor: structuredClone(descriptor) })
     try {
       mkdirSync(this.cacheDir, { recursive: true })
       const stat = lstatSync(this.cacheDir)
@@ -260,14 +232,18 @@ export class DriverDescriptorCache {
         version: CACHE_VERSION,
         instanceId: input.instanceId,
         driverKind: input.driverKind,
-        cwdKey: pathKey(input.cwd),
+        cwdKey,
+        catalogFingerprint: input.catalogFingerprint,
         ordinaryTask: input.ordinaryTask,
         ...(input.ownerScope !== undefined ? { ownerScope: input.ownerScope } : {}),
         configurationFingerprint: input.configurationFingerprint,
         cachedAt,
         descriptor,
       }
-      const serialized = JSON.stringify(payload)
+      let serialized = JSON.stringify(payload)
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_CACHE_BYTES && descriptor.skills?.length) {
+        serialized = JSON.stringify({ ...payload, descriptor: { ...descriptor, skills: undefined } })
+      }
       if (Buffer.byteLength(serialized, 'utf8') > MAX_CACHE_BYTES) return
       writeAtomic(this.filePath(key), serialized)
     } catch { /* 缓存落盘失败绝不影响主流程 */ }

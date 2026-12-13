@@ -123,7 +123,7 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
       </>
     )
     return latest ? (
-      <button type="button" className="mc-link" aria-label={`查看连接记录，${readout(latest)}`}
+      <button type="button" className="mc-link" aria-label={`查看连接检测耗时，${readout(latest)}`}
         onClick={() => onLocate(latest.at)} onPointerEnter={() => onTime(latest.at)} onPointerLeave={() => onTime(null)}>{link}</button>
     ) : <div className="mc-link" aria-hidden="true">{link}</div>
   }
@@ -165,7 +165,7 @@ export function RuntimeSignal({ samples, time, busy, onTime, onLocate }: Samples
   }
   return (
     <div className="mc-signal" role="slider" tabIndex={0}
-      aria-label="最近连接延迟" aria-valuemin={1} aria-valuemax={Math.max(1, samples.length)}
+      aria-label="最近连接检测耗时" aria-valuemin={1} aria-valuemax={Math.max(1, samples.length)}
       aria-valuenow={Math.max(1, position + 1)} aria-valuetext={selected ? readout(selected) : '暂无记录'}
       onPointerDown={event => inspect(event.currentTarget, event.clientX)}
       onClick={() => { if (selected) onLocate(selected.at) }}
@@ -240,13 +240,14 @@ export function RuntimeDiagnostics(props: Samples & {
       </div>
       {samples.length > 0 && (
         <div className="mc-diag-card">
-          <div className="mc-diag-card-head"><span><Activity size={14} /> 连接记录</span><span>最近 {samples.length} 次</span></div>
+          <div className="mc-diag-card-head"><span><Activity size={14} /> 连接检测耗时</span><span>最近 {samples.length} 次</span></div>
+          <p className="my-item-description px-3 pt-2">包含程序启动、ACP 握手和清理，不发送模型请求。</p>
           <ol ref={list} className="mc-probes" onPointerLeave={() => onTime(null)}>
             {[...samples].reverse().map(sample => (
               <li key={sample.at} data-at={sample.at} tabIndex={-1} data-tracking={sample.at === time}
                 onPointerMove={() => onTime(sample.at)} title={sample.error}>
                 <time>{clock(sample.at)}</time>
-                {sample.ms === null ? <><CircleAlert size={14} className="is-warn" />失败</> : <><CircleCheck size={14} className="is-ready" />已连接</>}
+                {sample.ms === null ? <><CircleAlert size={14} className="is-warn" />失败</> : <><CircleCheck size={14} className="is-ready" />握手通过</>}
                 <span>{sample.ms === null ? '—' : `${sample.ms} ms`}</span>
               </li>
             ))}

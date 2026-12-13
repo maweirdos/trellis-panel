@@ -211,7 +211,7 @@ function protocolLabelFor(agent: AcpAgentStatus): string {
 function railStatusLabel(agent: AcpAgentStatus, ready: boolean, updateAvailable: boolean): string {
   if (agent.launchKind === 'sdk') return agent.enabled ? '已就绪' : '已停用'
   if (updateAvailable) return '有新版本'
-  if (runtimeConnectionState(agent) === 'detected') return '已安装，待验证'
+  if (runtimeConnectionState(agent) === 'detected') return '已安装，按需连接'
   if (ready) return '已就绪'
   if (agent.setupRequired || !agent.available) return '未安装'
   const raw = runtimeHealthLabel(agent)
@@ -607,7 +607,6 @@ export function MachineRuntimeConsole({
   const panelId = useId()
   const [statusFilter, setStatusFilter] = useState<'all' | 'attention'>('all')
   const [stageTab, setStageTab] = useState<'models' | 'env' | 'diag'>('models')
-  const [catalogRequest, setCatalogRequest] = useState<string | null>(null)
   const cartButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
   const tabListRef = useRef<HTMLDivElement | null>(null)
   const tabButtonRefs = useRef<Record<'models' | 'env' | 'diag', HTMLButtonElement | null>>({
@@ -936,7 +935,6 @@ export function MachineRuntimeConsole({
         return
       }
       recordProbe(item.id, elapsed)
-      if (currentEngine.current === item.id) setCatalogRequest(item.id)
     } catch (error) {
       if (!liveRef.current || interactionSignal?.aborted) return
       const msg = error instanceof Error ? error.message : '连接探测异常'
@@ -1504,18 +1502,8 @@ export function MachineRuntimeConsole({
   const selectedDescriptor = descriptor?.provisional ? undefined : descriptor
   const canReadLive = Boolean(selected?.agent?.enabled && selected.agent.available && !selected.agent.setupRequired)
   useEffect(() => {
-    if (catalogRequest && (!active || catalogRequest !== selected?.id || daemonStopped || stageTab !== 'models')) {
-      setCatalogRequest(null)
-      return
-    }
-    if (!catalogActive || modelCatalog.status === 'idle' || modelCatalog.status === 'loading') return
-    if (catalogRequest && selectedDriverRead?.status === 'loading') return
-    if (catalogRequest) setCatalogRequest(null)
-    if (!selectedDriverInstanceId) return
-    const live = Boolean(catalogRequest && canReadLive && !selectedDescriptor?.models.length)
-    void modelCatalog.ensure(selectedDriverInstanceId, live)
-  }, [active, catalogActive, catalogRequest, canReadLive, daemonStopped, modelCatalog.ensure, modelCatalog.status,
-    selected?.id, selectedDescriptor, selectedDriverInstanceId, selectedDriverRead, stageTab])
+    if (catalogActive && modelCatalog.status === 'ready' && selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
+  }, [catalogActive, modelCatalog.ensure, modelCatalog.status, selectedDriverInstanceId])
 
   const modelCatalogError = selectedDriverRead?.status === 'failed'
     ? selectedDriverRead.error
@@ -1526,7 +1514,7 @@ export function MachineRuntimeConsole({
       modelCatalog.status === 'loading' ||
       modelCatalog.status === 'idle' ||
       (selectedDriverInstanceId && !selectedDriverRead) ||
-      selectedDriverRead?.status === 'loading'
+      selectedDriverRead?.status === 'loading' || selectedDriverRead?.status === 'ready' && selectedDriverRead.refreshing
     )
   )
   const needsLiveCatalog = !modelCatalogDaemonOffline && descriptor?.provisional && canReadLive
@@ -1536,7 +1524,6 @@ export function MachineRuntimeConsole({
     if (selectedDriverInstanceId) {
       await modelCatalog.ensure(selectedDriverInstanceId, true)
     } else {
-      setCatalogRequest(selected?.id ?? null)
       await modelCatalog.refresh(true)
     }
   }
@@ -1978,12 +1965,13 @@ export function MachineRuntimeConsole({
   const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
   const canTestSelected = Boolean(selected?.agent?.enabled && selected.agent.available && !selected.agent.setupRequired && selected.agent.launchKind !== 'sdk')
   const verification = selected?.agent?.verification
+  const lastVerification = selected?.agent?.lastVerification
   const migration = selected?.agent?.availableMigration
   const customRuntime = selected?.custom
   const selectedSamples = selected ? latencyHistory[selected.id] ?? [] : []
   const lastProbe = selectedSamples.at(-1)
-  const failedProbe = lastProbe?.ms === null
-  const selectedLatestMs = !daemonStopped && !isSelectedTesting && !isSelectedSettingUp ? lastProbe?.ms : null
+  const failedProbe = verification?.ok === false
+  const selectedLatestMs = verification?.ok && !daemonStopped && !isSelectedTesting && !isSelectedSettingUp ? lastProbe?.ms : null
   const currentLevel = effectiveModel?.effortChoices?.findIndex(choice => choice.value === activeEffortValue) ?? -1
   const showModelFilters = modelSourceSummary.length > 1 || hasEndpointEnvOverride
   const modelSearch = (selectedModelCards.length > 6 || modelSearchQuery) && (
@@ -1996,7 +1984,7 @@ export function MachineRuntimeConsole({
   const canAddModel = selected?.agent?.launchKind !== 'sdk' && !modelCatalogDaemonOffline
   const hasEffort = selectedModelCards.some(item => (item.effortChoices?.length ?? 0) > 1)
   const statusLabel = daemonStopped ? '已停止' : isSelectedSettingUp ? '处理中' : isSelectedTesting ? '测速中'
-    : failedProbe ? '连接失败' : selected?.awaitingVerification ? '待验证'
+    : failedProbe ? '连接失败' : selected?.awaitingVerification ? '按需连接'
       : selected?.agent?.health === 'ready' && selected.ready ? '已连接' : selected?.railStatus
   const StatusIcon = isSelectedSettingUp ? Loader2 : daemonStopped || selected?.awaitingVerification
     ? CircleDashed : failedProbe || selected?.needsAttention ? CircleAlert : CircleCheck
@@ -2101,7 +2089,6 @@ export function MachineRuntimeConsole({
                 }}
                 onClick={() => {
                   setSelectedId(item.id)
-                  setCatalogRequest(stageTab === 'models' ? item.id : null)
                 }}
                 onKeyDown={event => {
                   const length = filteredRuntimes.length
@@ -2516,6 +2503,7 @@ export function MachineRuntimeConsole({
                           {isSelectedTesting ? <Activity size={13} /> : <StatusIcon size={13} className={isSelectedSettingUp ? 'motion-safe:animate-spin' : undefined} />}
                           {statusLabel}
                         </span>
+                        {!verification && lastVerification && canTestSelected && <small title={new Date(lastVerification.checkedAt).toLocaleString()}>上次{lastVerification.ok ? '通过' : '失败'}</small>}
                         {selectedLatestMs != null && canTestSelected && (
                           <strong key={lastProbe?.at} aria-live="polite">{selectedLatestMs} <small>ms</small></strong>
                         )}
@@ -2764,7 +2752,6 @@ export function MachineRuntimeConsole({
                         ref={element => { tabButtonRefs.current[id] = element }}
                         onClick={() => {
                           setStageTab(id)
-                          if (id === 'models') setCatalogRequest(selected.id)
                         }}
                         onKeyDown={event => {
                           const count = consoleTabs.length
@@ -2773,7 +2760,6 @@ export function MachineRuntimeConsole({
                           event.preventDefault()
                           const target = consoleTabs[next].id
                           setStageTab(target)
-                          if (target === 'models') setCatalogRequest(selected.id)
                           tabButtonRefs.current[target]?.focus()
                         }}>{title}</button>
                     ))}
@@ -2815,6 +2801,11 @@ export function MachineRuntimeConsole({
                 <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${stageTab}`} className="mc-tab-panel">
                 {stageTab === 'models' && (
                   <div ref={modelListRef} className="mc-models">
+                    {selectedDriverRead?.status === 'ready' && selectedDriverRead.refreshError && (
+                      <div role="status" className="mc-error-note">{selectedDriverRead.refreshError}
+                        <Button size="sm" variant="ghost" onClick={() => void handleRefreshModelCatalog()}>重试</Button>
+                      </div>
+                    )}
                     {modelCatalogError && !modelCatalogDaemonOffline && !isDaemonOutdatedMessage(modelCatalogError) && (
                       <div className="mc-error-note" role="status">{modelCatalogError}
                         <Button size="sm" variant="ghost" onClick={() => void handleRefreshModelCatalog()}>重试</Button>
@@ -3057,7 +3048,8 @@ export function MachineRuntimeConsole({
                     <div className="mc-diag-card">
                       <div className="mc-diag-card-head">
                         <span>支持能力</span>
-                        {verification && <span className="text-my-xs text-my-tertiary">{new Date(verification.checkedAt).toLocaleString()}</span>}
+                        {verification ? <span className="text-my-xs text-my-tertiary">本次握手{verification.ok ? '通过' : '失败'} · {new Date(verification.checkedAt).toLocaleString()}</span>
+                          : lastVerification && <span className="text-my-xs text-my-tertiary">上次握手{lastVerification.ok ? '通过' : '失败'} · {new Date(lastVerification.checkedAt).toLocaleString()}</span>}
                       </div>
                       <div className="mc-diag-card-body">
                         <div className="mc-cap-inline">

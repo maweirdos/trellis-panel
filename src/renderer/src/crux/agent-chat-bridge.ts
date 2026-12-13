@@ -198,7 +198,7 @@ export function resolveCatalogPresetOptions(
   const instance = catalog.instances.find((item) => item.instanceId === model.instanceId)
   if (!instance?.read || instance.read.status !== 'ready') return undefined
   const turnOptions = turnOptionsForModel(instance.read.descriptor, { ...model, displayName: model.id })
-  const reasoningOpt = turnOptions.find((opt) => opt.category === 'reasoning' || opt.id === 'reasoningEffort' || opt.id.endsWith(':effort'))
+  const reasoningOpt = turnOptions.find((opt) => opt.category === 'reasoning' || opt.category === 'thought_level' || opt.id === 'reasoningEffort' || opt.id.endsWith(':effort'))
   if (!reasoningOpt || reasoningOpt.choices.length === 0) return undefined
 
   const driverKind = instance.driverKind?.toLowerCase() ?? ''

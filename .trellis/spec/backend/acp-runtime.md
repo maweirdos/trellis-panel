@@ -140,7 +140,7 @@ Allow an in-flight check to finish native cleanup. Only the engine being tested
 shows handshake activity. Keep failures visible for explicit retry. Show the
 time and capabilities from matching `verification` evidence. `checkedAt` on
 the inventory row records local discovery only. Installation alone displays
-`已安装，待验证`. A handshake verifies protocol compatibility only.
+`已安装，按需连接`. A handshake verifies protocol compatibility only.
 
 Runtime activity uses a neutral status dot and label with a two-pixel dotted
 line anchored to the item text. A quiet baseline and end markers show the track
@@ -212,6 +212,10 @@ updated agent list with each test so the visible state changes immediately.
 Reject stale probe results after launch-source replacement. The generated
 Diagnostic Mock and its exact historical fixture copies are excluded from the
 Runtime catalog; other legacy custom definitions remain unavailable.
+
+运行引擎页和对话选择器被动读取同一后台目录。只有主动获取、刷新或实际会话操作才能新建引擎会话。普通新建会话缺少有效握手时按需核对所选实例。`lastVerification` 只显示上次握手时间和结果，不能恢复 `verification`、授权或登录状态。
+
+`driver-catalog-cache` 的 v2 条目按实例、驱动、用途与目录身份隔离，ACP 和受控任务目录另按工程隔离。身份无法稳定确认时用严格配置指纹。v1 条目仅在严格指纹匹配时迁移。跨工程、严格配置变化或超过 24 小时只保留同身份模型与选项，丢弃技能与能力证据。受控任务目录仍需在原授权范围核对。刷新失败后重新读取后台核实的目录，不从前端本地存储推断账号。
 
 Ordinary messages do not run a host knowledge search before dispatch. Keep the
 admitted project/turn scope available for actual native MCP calls. User messages

@@ -195,7 +195,7 @@ function localizeChoiceLabel(label: string, value?: string): string {
 
 function modelTurnOptions(catalog: ConversationModelCatalog, model: ComposerModel | null): readonly ConversationDriverOption[] {
   const read = catalog.instances.find((instance) => instance.instanceId === model?.instanceId)?.read
-  return model && read?.status === 'ready'
+  return model && read?.status === 'ready' && !read.descriptor.provisional
     ? turnOptionsForModel(read.descriptor, model).filter((option) => option.choices.length > 1)
     : []
 }
@@ -355,13 +355,16 @@ export function ConversationModelPicker({
 
   const activeInstance = instances.find((item) => item.instanceId === activeTab)
   const activeRead = activeInstance?.read
-  const loading = status === 'loading' || status === 'idle' || (needsAllInstances
-    ? instances.some((item) => !item.read || item.read.status === 'loading')
-    : Boolean(activeInstance && (!activeRead || activeRead.status === 'loading')))
+  const targets = useMemo(() => activeInstance ? [activeInstance] : instances, [activeInstance, instances])
+  const loading = status === 'loading' || status === 'idle' || targets.some(({ read }) =>
+    !read || read.status === 'loading' || read.status === 'ready' && read.refreshing)
+  const hasCatalog = targets.some(({ read }) => read?.status === 'ready' && !read.descriptor.provisional)
+  const failures = targets.flatMap(({ instanceId, read }) => {
+    const message = read?.status === 'ready' ? read.error ?? read.refreshError : read?.status === 'failed' ? read.error : undefined
+    return message ? [targets.length > 1 ? `${instanceLabel(instanceId)}：${message}` : message] : []
+  })
 
-  const activeError = error ?? (
-    !needsAllInstances && activeRead?.status === 'failed'
-      ? activeRead.error
+  const activeError = error ?? (failures.length ? failures.join('；')
       : !needsAllInstances && activeRead?.status === 'ready' && activeRead.descriptor.actions.chat.state === 'unsupported'
         ? activeRead.descriptor.actions.chat.detail
         : undefined
@@ -393,19 +396,15 @@ export function ConversationModelPicker({
   const recoveryActions = useMemo<ModelSelectionAction[]>(
     () => [{
       key: 'refresh',
-      label: '重新读取',
+      label: status === 'failed' ? '重试' : hasCatalog ? '刷新模型目录' : '获取模型',
       loading,
       disabled: loading,
       onClick: () => {
-        void refresh(true)
-        if (activeInstance) {
-          void ensure(activeInstance.instanceId, true)
-        } else {
-          for (const item of instances) void ensure(item.instanceId, true)
-        }
+        if (!targets.length) void refresh(true)
+        else for (const item of targets) void ensure(item.instanceId, true)
       }
     }],
-    [activeInstance, ensure, instances, loading, refresh]
+    [ensure, hasCatalog, loading, refresh, status, targets]
   )
 
   return (
@@ -429,13 +428,16 @@ export function ConversationModelPicker({
         : undefined}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen)
-        if (nextOpen && catalog.status !== 'loading') void refresh()
+        if (nextOpen && status !== 'loading') {
+          void refresh()
+          for (const item of instances) if (item.read) void ensure(item.instanceId, 'local')
+        }
       }}
-      onActiveTabChange={(tab) => {
+      onActiveTabChange={tab => {
         setActiveTab(tab)
         const item = instances.find(candidate => candidate.instanceId === tab)
-        if (item && (!item.read || item.read.status === 'ready' && item.read.descriptor.provisional)) {
-          void ensure(item.instanceId, true)
+        if (item && (!item.read || item.read.status !== 'ready' || item.read.descriptor.provisional || item.read.error)) {
+          void ensure(item.instanceId, 'local')
         }
       }}
       onQueryChange={setQuery}

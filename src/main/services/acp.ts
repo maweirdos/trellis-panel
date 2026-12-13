@@ -27,6 +27,7 @@ import { activeTaskExists, preparePromptMaterials, sourceBelongs } from './acp/m
 import { canAccessPrivateAcpRecord } from './private-conversations/private-acp-scope'
 import { resolveAuthorizedDocumentPath } from './documents/paths'
 import { launchArgv, LEGACY_CUSTOM_RUNTIME_ERROR, resolveAcpRuntimeLaunch, NATIVE_TOOLS_DIAGNOSTIC, runtimeProcessEnv } from './acp/setup'
+import { verifyAcpLaunch } from './acp/connection-probe'
 import { isRecoverableRuntimeRecord } from './acp/runtime-definitions'
 import { archiveAcpEvent, ensureAcpHistory, flushAcpHistory, historyPersistence, onHistoryPersistence, readAcpHandoffArchive, readAcpHistoryEvents, readAcpHistorySession, retryAcpHistory, stopAcpHistory, drainAcpHistory, deleteAcpHistoryArchive, readAcpTitleMaterial } from './acp/history-service'
 import { acpHistoryUpdateInputSchema, type AcpHistoryEventPage, type AcpHistorySummary, type AcpHistoryUpdateResult } from '../../shared/acp-history'
@@ -1807,7 +1808,7 @@ async function newOwnedAcpSession(projectRoot: string, input: unknown, handoff?:
     const runtimeId = handoff?.plan.config.id ?? profile?.runtimeId ?? agentId
     const launchOptionsSnapshot = platform ? structuredClone(platform.launch.options) : resolveAcpLaunchOptions(getSettings().acp?.runtimeDefaults?.[runtimeId], profile, process.platform)
     if (privateOwner?.planningPolicy) launchOptionsSnapshot.modelId = taskPlanningPolicySchema.parse(privateOwner.planningPolicy).modelId
-    const launch = await resolveAcpRuntimeLaunch(runtimeId)
+    const launch = await resolveAcpRuntimeLaunch(runtimeId, handoff || platform ? undefined : verifyAcpLaunch)
     if ('ok' in launch) return launch
     platform?.launch.assertCurrent(); platform?.owner.assertActive()
     if (platform && (JSON.stringify(platform.launch.config) !== JSON.stringify(launch.config) || JSON.stringify(platform.launch.argv) !== JSON.stringify(launch.argv))) throw new Error('Original product engine launch changed')

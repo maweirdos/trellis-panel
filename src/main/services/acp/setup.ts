@@ -13,7 +13,7 @@ import { resolveZcodeInstallation, resolveZcodeOverride } from './zcode-installa
 import { prepareBundledZcodeStartup } from './zcode-startup'
 import { piEngineAvailable, piEngineEntry, piRuntimeDefinition } from '../pi/catalog'
 import { PI_VERSION } from '../pi/protocol'
-import { applyRuntimeVerification, hasRuntimeVerification, runtimeVerificationEvidenceForLaunch, runtimeVerificationIdentity } from './runtime-verification'
+import { applyRuntimeVerification, hasRuntimeVerification, readRuntimeVerificationHistory, runtimeVerificationEvidenceForLaunch, runtimeVerificationIdentity } from './runtime-verification'
 import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, resolveAcpLaunchOptions } from '../../../shared/acp-launch-options'
 import type { AcpRuntimeDefaults } from '../../../shared/types'
 import { compareReleaseVersions, openCodeRelease, OPENCODE_MIGRATION_GUIDE, OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION, parseReleaseVersion } from './native-releases'
@@ -423,15 +423,17 @@ export async function listAcpAgents(refresh = false): Promise<{ ok: true; agents
     return JSON.stringify({ definitions: runtimeDefinitions(), nodePath: current?.nodePath, nativePaths: current?.nativePaths, zcode: current?.zcode, runtimeDefaults: current?.runtimeDefaults })
   }
   if (currentDiscoveryIdentity() !== discoveryIdentity) return listAcpAgents(refresh)
+  const history = readRuntimeVerificationHistory()
   const verified = await Promise.all(agents.map(async agent => {
-    if (!isSupportedRuntimeSnapshot(agent) || !hasRuntimeVerification(agent.id)) return agent
+    const checkHistory = history.size > 0 && agent.launchKind !== 'sdk' && agent.available
+    if (!isSupportedRuntimeSnapshot(agent) || (!checkHistory && !hasRuntimeVerification(agent.id))) return agent
     const current = definitions.find(config => config.id === agent.id)
     if (!current) return agent
     // Reconstruct the same launch identity without re-running Node for every
     // verified agent on every focus event and every status read.
     const launch = await runtimeLaunchSnapshot(current, 'inventory')
     if (currentDiscoveryIdentity() !== discoveryIdentity) return agent
-    return applyRuntimeVerification(agent, launch.identity)
+    return applyRuntimeVerification(agent, launch.identity, history)
   }))
   if (currentDiscoveryIdentity() !== discoveryIdentity) return listAcpAgents(refresh)
   return { ok: true, agents: verified }
@@ -460,7 +462,7 @@ export async function runtimeLaunchSnapshot(config: AcpAgentConfig, purpose: 'la
 
 /** Fresh selected-runtime admission. Full discovery/version queries belong to Settings,
  * not session startup. Native readiness and authentication still belong to the ACP agent. */
-export async function resolveAcpRuntimeLaunch(id: string): Promise<{ config: AcpAgentConfig; argv: string[] } | IpcFail> {
+export async function resolveAcpRuntimeLaunch(id: string, verify?: typeof import('./connection-probe').verifyAcpLaunch): Promise<{ config: AcpAgentConfig; argv: string[] } | IpcFail> {
   const config = runtimeDefinitions().find((item) => item.id === id)
   if (config && !isSupportedRuntimeSnapshot(config)) return ipcFail(IpcErrorCode.Unavailable, LEGACY_CUSTOM_RUNTIME_ERROR)
   if (!config?.enabled) return ipcFail(IpcErrorCode.InvalidArg, 'Runtime 未启用或不可用')
@@ -468,7 +470,13 @@ export async function resolveAcpRuntimeLaunch(id: string): Promise<{ config: Acp
     const argv = await launchArgv(config)
     if (config.launchKind !== 'sdk') {
       const launch = await runtimeLaunchSnapshot(config)
-      const evidence = launch.argv === undefined || launch.error !== undefined ? undefined : runtimeVerificationEvidenceForLaunch(id, launch.identity)
+      if (!launch.argv || launch.error) return ipcFail(IpcErrorCode.InvalidArg, launch.error ?? '无法解析启动命令')
+      let evidence = runtimeVerificationEvidenceForLaunch(id, launch.identity)
+      if (!evidence && verify) {
+        const result = await verify(config, launch)
+        if (!result.ok) return ipcFail(IpcErrorCode.Unavailable, result.error ?? 'ACP 握手失败')
+        evidence = runtimeVerificationEvidenceForLaunch(id, launch.identity)
+      }
       if (evidence?.ok !== true || evidence.protocolVersion !== 2) {
         return ipcFail(IpcErrorCode.Unavailable, 'Runtime 尚未通过 ACP v2 initialize 验证；请先测试连接，注册表或安装状态不能替代握手证据')
       }

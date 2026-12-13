@@ -23,6 +23,10 @@ interface CcSwitchAppState {
 interface CodexConfigMeta {
   modelProvider?: string
   modelCatalogJson?: string
+  model?: string
+  profile?: string
+  baseUrl?: string
+  providerKeys: Record<string, string>
   providerUrls: Record<string, string>
 }
 
@@ -103,8 +107,8 @@ function unquoteTomlString(raw: string): string | undefined {
   return undefined
 }
 
-function readCodexConfig(configHome: string): CodexConfigMeta {
-  const meta: CodexConfigMeta = { providerUrls: {} }
+export function readCodexConfig(configHome: string): CodexConfigMeta {
+  const meta: CodexConfigMeta = { providerUrls: Object.create(null), providerKeys: Object.create(null) }
   const raw = readSmallText(join(configHome, 'config.toml'))
   if (!raw) return meta
 
@@ -124,6 +128,10 @@ function readCodexConfig(configHome: string): CodexConfigMeta {
     const val = unquoteTomlString(kv[2])
     if (!val) continue
     if (inRoot && kv[1] === 'model_provider') meta.modelProvider = val
+    if (inRoot && kv[1] === 'model') meta.model = val
+    if (inRoot && kv[1] === 'profile') meta.profile = val
+    if (inRoot && kv[1] === 'openai_base_url') meta.baseUrl = val
+    if (currentProvider && kv[1] === 'env_key') meta.providerKeys[currentProvider] = val
     if (inRoot && kv[1] === 'model_catalog_json') meta.modelCatalogJson = val
     if (currentProvider && kv[1] === 'base_url') meta.providerUrls[currentProvider] = val
   }
@@ -283,6 +291,22 @@ export function readClaudeBindingMetadata(env: NodeJS.ProcessEnv = process.env):
     useVertex: env.CLAUDE_CODE_USE_VERTEX?.trim() || null,
     accountIdentity,
   }
+}
+
+export function catalogIdentity(app: 'codex' | 'claude', env: NodeJS.ProcessEnv): unknown[] | undefined {
+  const state = readCcSwitchApp(resolveUserHome(env), app)
+  const route = state?.attached ? [state.mode, state.proxy_route, state.stack] : null
+  if (app === 'claude') {
+    const identity = readClaudeBindingMetadata(env)
+    if (!identity.accountIdentity || identity.accountIdentity.startsWith('oauth::') || identity.useBedrock || identity.useVertex) return undefined
+    return [identity, route]
+  }
+  const identity = readCodexBindingMetadata(env)
+  const config = readCodexConfig(identity.configHome)
+  const providerKey = config.providerKeys[identity.activeProvider ?? '']
+  if (config.profile || (providerKey ? !env[providerKey] : !identity.accountIdentity)) return undefined
+  return [identity, route, config.baseUrl, config.providerUrls[identity.activeProvider ?? ''], config.modelCatalogJson,
+    providerKey, providerKey && env[providerKey]]
 }
 
 function safeHostLabel(rawUrl: string | undefined): string | undefined {
