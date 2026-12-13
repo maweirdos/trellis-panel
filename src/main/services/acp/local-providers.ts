@@ -9,6 +9,7 @@ import { readLocalProviderStore, writeLocalProviderStore } from './provider-stor
 const MAX_PROVIDERS = 64
 const RESERVED_PROVIDER_IDS = RESERVED_RUNTIME_IDS
 const WINDOWS_EXECUTABLE_EXTENSIONS = new Set(['.exe', '.cmd', '.bat'])
+const PREVIOUSLY_REGISTERABLE_IDS = new Set(['gemini', 'pi-acp'])
 
 export class LocalProviderValidationError extends Error {
   constructor(message: string) { super(message); this.name = 'LocalProviderValidationError' }
@@ -72,11 +73,30 @@ export function listLocalProviders(userData: string): AcpLocalProviderRecord[] {
   return structuredClone(readLocalProviderStore(userData).providers)
 }
 
+let reportedDiscoveryFailure = false
+
+export function discoverLocalProviders(userData: string): AcpLocalProviderRecord[] {
+  try {
+    const providers = listLocalProviders(userData)
+    reportedDiscoveryFailure = false
+    return providers
+  } catch {
+    if (!reportedDiscoveryFailure) {
+      process.emitWarning('本地 ACP 登记无法读取，已跳过本地实例。请检查 providers.json。', { code: 'CRUX_ACP_PROVIDER_STORE' })
+      reportedDiscoveryFailure = true
+    }
+    return []
+  }
+}
+
 export function saveLocalProvider(userData: string, input: unknown): { ok: true; provider: AcpLocalProviderRecord } | IpcFail {
   try {
     const value = normalize(input)
     const store = readLocalProviderStore(userData)
-    if (RESERVED_PROVIDER_IDS.has(value.agentId.toLowerCase())) return ipcFail(IpcErrorCode.InvalidArg, '本地 provider 不能覆盖内置执行引擎 ID')
+    const agentId = value.agentId.toLowerCase()
+    const retained = PREVIOUSLY_REGISTERABLE_IDS.has(agentId)
+      && store.providers.some(item => item.id === value.id && item.agentId.toLowerCase() === agentId)
+    if (RESERVED_PROVIDER_IDS.has(agentId) && !retained) return ipcFail(IpcErrorCode.InvalidArg, '本地 provider 不能覆盖内置执行引擎 ID')
     if (store.providers.some(item => item.agentId.toLowerCase() === value.agentId.toLowerCase() && item.id !== value.id)) return ipcFail(IpcErrorCode.Conflict, '本地 provider agent ID 与现有记录冲突')
     if (value.argv.some(arg => /\0/.test(arg))) return ipcFail(IpcErrorCode.InvalidArg, '启动参数不能包含空字节')
     const executable = canonicalExecutable(value.executable)
@@ -145,7 +165,8 @@ export function localProviderLaunchEnvironment(userData: string, runtime: LocalP
 }
 
 export function validateSavedProviderRecordShape(record: AcpLocalProviderRecord): void {
-  if (RESERVED_PROVIDER_IDS.has(record.agentId.toLowerCase())) throw new LocalProviderValidationError('本地 provider 记录覆盖了内置 ID，已拒绝执行')
+  const agentId = record.agentId.toLowerCase()
+  if (RESERVED_PROVIDER_IDS.has(agentId) && !PREVIOUSLY_REGISTERABLE_IDS.has(agentId)) throw new LocalProviderValidationError('本地 provider 记录覆盖了内置 ID，已拒绝执行')
   if (!isAbsolute(record.executable)) throw new LocalProviderValidationError('本地 provider 记录缺少绝对路径，已拒绝执行')
   if (parse(record.executable).root === '\\\\') throw new LocalProviderValidationError('本地 provider 记录使用远程路径，已拒绝执行')
 }

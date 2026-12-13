@@ -17,7 +17,8 @@ import {
 import { acpRegistryQuerySchema } from '../../../shared/acp-provider-ecosystem'
 import { proxiedFetch } from '../proxy'
 import { readLocalProviderStore } from './provider-store'
-import { runtimeVerificationEvidence } from './runtime-verification'
+import { hasRuntimeVerification, runtimeVerificationEvidenceForLaunch } from './runtime-verification'
+import { runtimeProtocolVersions } from './runtime-definitions'
 
 const MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 15_000
@@ -127,10 +128,21 @@ export function registryAgent(runtimeId: string): AcpRegistryAgent | undefined {
   return readCache()?.agents.find(agent => agent.id === runtimeId)
 }
 
-export function providerCapabilityMatrix(runtimeId: string): { registry?: AcpRegistryAgent; local?: AcpLocalProviderRecord; matrix: AcpCapabilityMatrixItem[] } {
-  const local = readLocalProviderStore(profileRoot(app)).providers.find(provider => provider.id === runtimeId)
+export async function providerCapabilityMatrix(runtimeId: string): Promise<{ registry?: AcpRegistryAgent; local?: AcpLocalProviderRecord; matrix: AcpCapabilityMatrixItem[] }> {
+  const local = /^local-/i.test(runtimeId)
+    ? readLocalProviderStore(profileRoot(app)).providers.find(provider => provider.id === runtimeId)
+    : undefined
   const registry = registryAgent(local ? local.agentId : runtimeId)
-  const evidence = runtimeVerificationEvidence(runtimeId)
+  let evidence
+  if (hasRuntimeVerification(runtimeId)) {
+    const { runtimeDefinitions, runtimeLaunchSnapshot } = await import('./setup')
+    const current = runtimeDefinitions().find(config => config.id === runtimeId && config.enabled)
+    if (current) {
+      const launch = await runtimeLaunchSnapshot(current, 'inventory')
+      const probe = launch.argv && runtimeVerificationEvidenceForLaunch(runtimeId, launch.identity)
+      if (probe?.ok && runtimeProtocolVersions(current).some(version => version === probe.protocolVersion)) evidence = probe
+    }
+  }
   const negotiatedCapabilities = evidence?.capabilitiesSummary ?? []
   const has = (label: string): boolean => negotiatedCapabilities.includes(label)
   const items: AcpCapabilityMatrixItem[] = [

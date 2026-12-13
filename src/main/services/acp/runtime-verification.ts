@@ -5,6 +5,7 @@ import { readBounded, writeAtomic } from '../../platform/files'
 import { hostPaths } from '../../platform/host-env'
 import { profileDirectory } from '../../platform/storage-paths'
 import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult, AcpRuntimeDefaults } from '../../../shared/types'
+import { runtimeProtocolVersions } from './runtime-definitions'
 
 export type RuntimeConnectionProbeResult = AcpConnectionProbeResult & { errorCode?: number }
 type Verification = { identity: string; checkedAt: number; probe: RuntimeConnectionProbeResult }
@@ -46,6 +47,7 @@ function currentVerification(id: string): Verification | undefined {
 
 export function runtimeVerificationIdentity(config: AcpAgentConfig, argv: string[] | undefined, selection: {
   nodePath?: string; nativePath?: string; enableAutomationTools?: boolean; runtimeDefaults?: AcpRuntimeDefaults; localProviderEnv?: Record<string, string>
+  builtinIdentity?: string
 }): string {
   const files = argv?.filter(isAbsolute).map(path => {
     try {
@@ -53,7 +55,7 @@ export function runtimeVerificationIdentity(config: AcpAgentConfig, argv: string
       return [path, realpathSync.native(path), String(file.dev), String(file.ino), String(file.size), String(file.mtimeNs), String(file.ctimeNs)]
     } catch { return [path, 'unavailable'] }
   })
-  return createHash('sha256').update(JSON.stringify({ config, argv, selection, files, platform: process.platform,
+  return createHash('sha256').update(JSON.stringify({ config, argv, selection, files, allowedVersions: runtimeProtocolVersions(config), platform: process.platform,
     path: process.env.PATH ?? process.env.Path, pathExt: process.env.PATHEXT, systemRoot: process.env.SystemRoot })).digest('hex')
 }
 
@@ -89,19 +91,17 @@ export function applyRuntimeVerification(agent: AcpAgentStatus, identity: string
     return agent
   }
   const { checkedAt, probe } = verification
-  const detail = probe.ok
+  const compatible = runtimeProtocolVersions(agent).some(version => version === probe.protocolVersion)
+  const ok = probe.ok && compatible
+  const detail = ok
     ? `ACP initialize 握手成功（协议 v${probe.protocolVersion}）；登录状态和模型请求尚未验证`
     : `连接验证失败：${probe.error ?? '未收到有效的 initialize 响应'}`
   return { ...agent,
-    verification: { checkedAt, ok: probe.ok, protocolVersion: probe.protocolVersion, capabilitiesSummary: probe.capabilitiesSummary },
-    health: !agent.available ? agent.health : probe.ok ? 'ready' : probe.errorCode === -32000 ? 'auth_required'
-      : probe.protocolVersion !== undefined && probe.protocolVersion !== 2 ? 'incompatible' : 'launch_error',
+    verification: { checkedAt, ok, protocolVersion: probe.protocolVersion, capabilitiesSummary: ok ? probe.capabilitiesSummary : undefined },
+    health: !agent.available ? agent.health : ok ? 'ready' : probe.errorCode === -32000 ? 'auth_required'
+      : probe.protocolVersion !== undefined && !compatible ? 'incompatible' : 'launch_error',
     diagnostics: [...(agent.diagnostics ?? []), `${new Date(checkedAt).toISOString()} · ${detail}`]
   }
-}
-
-export function runtimeVerificationEvidence(id: string): RuntimeConnectionProbeResult | undefined {
-  return currentVerification(id)?.probe
 }
 
 export function runtimeVerificationEvidenceForLaunch(id: string, identity: string): RuntimeConnectionProbeResult | undefined {

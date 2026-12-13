@@ -6,19 +6,19 @@ Read before changing `services/acp.ts`, `services/acp/`, ACP IPC/preload/types,
 the Agent workspace, dependency preparation, or Electron packaging. The managed
 pair is Codex adapter 2.9.0 and Claude adapter 0.109.1; Claude receives
 `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=1` unless an explicit environment override is
-configured. Every execution still requires a successful v2 initialize
-handshake. OpenCode 2.3.2 is unavailable as an ACP provider because its ACP
+configured. The managed pair and registered `local-*` providers require a
+successful v2 initialize handshake. OpenCode 2.3.2 is unavailable as an ACP provider because its ACP
 server negotiates v1; its HTTP v2 API is a separate provider surface. Legacy
 custom engine definitions and snapshots are retained for identification and
 reading only.
 ZCode installation and native startup also follow `zcode-managed-startup.md`.
 
-The live path uses the vendored T3 `effect-acp` core under
-`src/main/services/acp/t3-core/` behind the `src/main/services/acp/v2/` adapter
-and persistence boundary. A different negotiated major version yields
-`E_INCOMPATIBLE`. A malformed initialize response yields `E_PROTOCOL`. Only a
-valid v2 response admits session methods. Runtime requests, responses and
-notifications use the T3 v2 RPC groups and schema.
+`src/main/services/acp/core/` 共用 T3 的传输、请求关联、断连清理和按版本校验的
+RPC。`AcpV2Client.initialize(info, capabilities, allowedVersions = [2])`
+只协商一次，发送允许的最高版本。原始 `protocolVersion` 不在允许集合时报
+`E_INCOMPATIBLE`，握手字段损坏或混用两版结构时报 `E_PROTOCOL`。后续会话、
+权限、更新和终态都按返回版本校验。`src/main/services/acp/v2/persistence.ts`
+仅保存真实 v2 记录。
 `auth/login` requires the requested ID in the initialize response's
 `authMethods`. `auth/logout` requires a nonempty method list. The
 `capabilities.auth` tree describes authentication extensions.
@@ -32,8 +32,7 @@ inside the vendored RPC core, following T3 `AcpSessionRuntime`. Defaults
 (`ACP_V2_DEFAULT_TIMEOUTS`) are `initialize` 30s, session new/resume/list/
 delete/fork/close 90s, config/providers/auth/mcp control calls 30s, and
 `session/cancel` 15s; `AcpV2RuntimeOptions.timeouts` overrides any of them.
-`session/prompt` has no request deadline because it waits for idle completion;
-the turn-level guard below bounds it instead. A request timeout rejects with
+`session/prompt` uses the turn-level guard. A request timeout rejects with
 `AcpProtocolError` type `E_TIMEOUT` carrying `details.method`.
 
 The adapter accepts at most 64 outstanding RPC requests and rejects incoming
@@ -47,7 +46,13 @@ the handle after initializing, adopting the session, applying buffered updates
 for that session, and saving its native record. Failed setup closes the
 captured owner before rejecting.
 
-`session/prompt` keeps insertion and completion separate. The vendored core
+ACP v1 的 `session/prompt` 以合法 `stopReason` 结束回合。首次关联的正文、
+工具调用、权限请求或有效终态可以确认受理。目录、用量、回放和请求写出仅是
+状态信息。流式正文和审批在响应之前显示。取消请求发出后仍需核对原回合终态。
+恢复优先使用已声明的 `sessionCapabilities.resume`，只有 `loadSession`
+时调用 `session/load`。恢复期间的历史不得作为新回合输出。
+
+ACP v2 `session/prompt` keeps insertion and completion separate. The vendored core
 exposes an insertion callback (`AcpPromptOptions.onInsertion`) that fires once
 the agent acknowledges the write; the returned Effect still settles only on
 idle or failure. `AcpV2Turn.promptStarted` resolves at insertion, so the app
@@ -336,48 +341,40 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   recoverable when its snapshot is available. The Panel snapshot uses atomic rename
   without an fsync durability guarantee, so power loss can still leave the marker or
   either file unconfirmed; do not claim cross-file crash atomicity.
-- Native presets (`NATIVES` in `services/acp/runtime-definitions.ts`, currently `opencode` via
-  `acp` and `dsh` via `--profile acp`) are CLIs that ship their own ACP server
-  mode. Detection is read-only probe (settings `acp.nativePaths[id]` override,
-  then PATH via `findExecutable`, then version) and never installs; missing
-  CLIs render an actionable install hint with `executable_missing`. Native
-  launch argv is `[detectedPath, ...launchArgs]` re-resolved at launch time.
-  `AcpAgentStatus.adapterVersion` carries the CLI's own `--version` for native
-  entries, and diagnostics state the detection source (手动指定/自动检测).
-  Windows batch shims (`.cmd`/`.bat`) must never be fed to Node spawn or
-  `execFile` directly: route through `cmd.exe /d /s /c`, and `findExecutable` must prefer
-  extensioned executables over the extensionless POSIX sh shims npm also
-  installs.
-- ACP v1 providers are admitted only through the bundled `adapters/acp-v1-bridge`
-  process. The host launches the bridge as an ACP v2 server, and the bridge starts
-  the selected v1 command after `--`. The bridge normalizes initialization,
-  configuration option IDs, session updates, permissions and the v2 session
-  lifecycle. It must preserve provider errors and unsupported capabilities rather
-  than inventing v2 support. `dsh --profile acp` is the supported DeepSeek Harness
-  v1 entry. The ZCode adapter remains a private app-server-to-ACP v1 adapter and
-  is chained through the same bridge.
-- The bridge is a transport compatibility layer, not a second runtime or model
-  loop. Its target command and arguments are fixed by the admitted runtime
-  snapshot, and Windows batch targets use the existing `cmd.exe /d /s /c` tree
-  launch and cleanup rules. A v1 provider is ready only after the bridge itself
-  completes the host's ACP v2 initialize probe. Connection probes allocate 30
-  seconds to bridged v1 providers because the bridge and provider each load a
-  Node process, while direct v2 providers retain the 10-second budget.
-  ACP v1 grouped configuration choices use `group` and are recursively mapped
-  to the v2 `groupId` shape before session state is admitted.
+- `services/acp/runtime-catalog.ts` 的 `ACP_PRESETS` 定义四个允许 `[1, 2]`
+  的主对话实例。`gemini` 运行 `gemini --acp`，`dsh` 运行 `dsh --profile acp`，
+  `pi-acp` 运行社区适配器并锁定独立 Pi CLI，`zcode` 由随包 `zcode-acp`
+  连接所选 `zcode app-server --stdio`。原生 `pi` 只使用 SDK。新连接直接
+  协商，原 `acp-v1-bridge` 记录仅作历史证据，保留原进程的停止与回收权。
+- 设置探测和对话启动使用 `resolveBuiltinAcpLaunch`。手选路径失效时停止，
+  避免另一份同名程序接管。Windows npm 入口核实包名、`bin` 和物理脚本路径，
+  再交给独立 Node 启动。保持 `local-*` 的原生可执行文件及来源校验。每次
+  派发复核程序、依赖、允许版本、参数、配置和物理工程。空认证文件和 DSH
+  首次生成的默认配置不改变身份，账号或自定义配置变化时必须阻止复用。
+- v1 配置响应使用 `id`，写入使用 `configId`，分组 `group` 在驱动边界
+  转为 `groupId`。只接受唯一的模型选择器和不重复的候选值。仅有 `models`
+  时保留 `availableModels` 与 `currentModelId`。Gemini 指定模型用独立
+  `--model` 参数启动并核对当前值。`session/set_model` 返回空对象不能证明切换。
+  配置结果未知时冻结派发。审批携带原始 `optionId`，禁止按同类决定取首项。
+- ZCode 只展示原生目录中可用的模型。`zcode.thoughtLevel` 的候选值按模型 ID
+  匹配。回合结束后服务端可能递增 `stateRevision` 而不发配置通知。下一次
+  改配置或发送前用 `session/read` 核对原会话、模型和思考档位，再携带
+  `expectedRevision` 操作。版本冲突时保留原输入，禁止移除版本条件重发。
+- Gemini 的启动与目录指纹包含工程设置、可能生效的环境文件和信任配置。
+  本地登记文件损坏只影响本地扩展的发现，保留文件并报告原因。
 - Native install/upgrade is the same explicit Setup action
   (`setupAcpRuntime`): `npm install -g <npmPackage>` through the validated
   external Node's npm-cli with `--loglevel=error` and a 600s timeout; install
   equals upgrade (no version pin), and concurrent invocations reuse the
   `setups` dedupe map. Discovery and Start still never install.
 - `services/acp/connection-probe.ts` implements 测试连接: it spawns the real
-  launch argv, sends exactly one ACP `initialize` over NDJSON (10s handshake
-  timeout), collects agentInfo/protocolVersion/capability labels/authMethod
+  launch argv, sends exactly one ACP `initialize` over NDJSON (30s for the four
+  direct presets, 10s for other providers), collects agentInfo/protocolVersion/capability labels/authMethod
   ids, then confirms Windows Job cleanup or POSIX process exit. On POSIX,
   wait again within a bounded grace period after `SIGKILL` and fail the
   probe if exit remains unconfirmed. It must never send
-  `session/new` or any prompt — the probe has zero user-data side effects and
-  never authenticates; non-empty `authMethodIds` is surfaced as a hint only.
+  `session/new` or any prompt. A CLI may initialize its own profile on startup.
+  The probe never authenticates. Non-empty `authMethodIds` is surfaced as a hint only.
   Probe business failures return `{ok:true, probe:{ok:false}}`, not IpcFail.
 - Set host `ACPX_CLAUDE_INCLUDE_USER_SETTINGS=1` once before runtime construction.
   Inherit user/project/local vendor settings through the adapter; never harvest
@@ -1118,9 +1115,8 @@ provider names.
   executable identity plus recorded size/mtime/digest and reject drift.
 - Capability evidence remains one of registry-declared, negotiated initialize
   evidence, or unknown. Registry declarations never become runtime capabilities.
-- Every ACP provider must negotiate protocol version 2 through the strict
-  initialize probe before execution; registry metadata alone never provides that
-  evidence.
+- `runtimeProtocolVersions` 按预设和启动来源限定版本。目录登记不提供握手证据，
+  `resolveAcpRuntimeLaunch` 默认只接受 v2，主对话直连在实际启动时重新协商。
 
 ### 4. Validation / Error Matrix
 

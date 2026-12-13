@@ -1,6 +1,6 @@
 /**
  * 测试连接：以 Runtime 的真实 launch argv 拉起 ACP server，发送一次 NDJSON
- * `initialize`（protocolVersion 2），在超时内收集 agentInfo/协议版本/能力/登录方式后
+ * `initialize`，在超时内收集 agentInfo/协议版本/能力/登录方式后
  * 确认原进程容器完整清理后返回。只发 initialize，不发 session/new / prompt；
  * 探测不安装引擎，程序启动本身仍可能产生副作用。
  */
@@ -14,6 +14,7 @@ import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { batchShell, isSupportedRuntimeSnapshot, LEGACY_CUSTOM_RUNTIME_ERROR, listAcpAgents, runtimeDefinitions, runtimeLaunchSnapshot } from './setup'
 import { errorMessage, objectValue } from './types'
 import { rememberRuntimeVerification, type RuntimeConnectionProbeResult } from './runtime-verification'
+import { isBuiltinAcpPreset, runtimeProtocolVersions } from './runtime-definitions'
 import { AcpV2Client } from './v2/client'
 import { AcpProtocolError } from './v2/errors'
 import { hasAcpCapability } from './v2/normalize'
@@ -23,8 +24,7 @@ import { workcopyUseDirectory } from '../workcopy-use'
 import { assertRuntimeExecutionHost } from '../runtime-host'
 
 const HANDSHAKE_TIMEOUT_MS = 10_000
-/** v1 providers run through a second process and can spend several seconds loading Node and provider state. */
-const BRIDGED_HANDSHAKE_TIMEOUT_MS = 30_000
+const PRESET_HANDSHAKE_TIMEOUT_MS = 30_000
 /** 树终止后的兜底等待；taskkill /T 失败时保证探测调用仍然返回。 */
 const EXIT_GRACE_MS = 5_000
 const STDERR_TAIL_CHARS = 600
@@ -36,12 +36,14 @@ function stringField(value: unknown): string | undefined {
 }
 
 /** 精选能力白名单 → 中文标签；未知/缺失能力如实忽略，不做名称推断。 */
-function capabilityLabels(capabilities: Awaited<ReturnType<AcpV2Client['initialize']>>['capabilities']): string[] {
+function capabilityLabels({ capabilities, v1Capabilities, returnedVersion }: Awaited<ReturnType<AcpV2Client['initialize']>>): string[] {
   const session = capabilities.session
   const prompt = session?.prompt
   const mcp = session?.mcp
   const labels: string[] = []
   if (hasAcpCapability(session)) labels.push('会话基线')
+  if (returnedVersion === 1 ? v1Capabilities?.loadSession === true || hasAcpCapability(v1Capabilities?.sessionCapabilities?.resume)
+    : hasAcpCapability(session)) labels.push('会话恢复')
   if (hasAcpCapability(prompt?.image)) labels.push('图片输入')
   if (hasAcpCapability(prompt?.embeddedContext)) labels.push('内嵌上下文')
   if (hasAcpCapability(prompt?.audio)) labels.push('音频输入')
@@ -55,7 +57,7 @@ function authMethodIds(value: unknown): string[] {
 }
 
 function handshakeTimeoutMs(config: AcpAgentConfig): number {
-  return config.id === 'dsh' || config.id === 'zcode' ? BRIDGED_HANDSHAKE_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS
+  return isBuiltinAcpPreset(config) ? PRESET_HANDSHAKE_TIMEOUT_MS : HANDSHAKE_TIMEOUT_MS
 }
 
 function sanitizeStderr(value: string): string {
@@ -106,7 +108,7 @@ export async function verifyAcpLaunch(config: AcpAgentConfig, launch: Awaited<Re
     if (!launch.argv) probe = { ok: false, error: launch.error ?? '无法解析启动命令' }
     else if (config.launchKind === 'sdk') probe = { ok: false, error: 'Pi 使用原生 SDK 而非 ACP v2；不能凭 SDK 安装状态标记 ACP provider 可用' }
     else {
-      try { probe = await probeAcpConnection(config, launch.argv, launch.env) }
+      try { probe = await probeAcpConnection(config, launch) }
       catch (error) { probe = { ok: false, error: errorMessage(error) } }
     }
     const current = runtimeDefinitions().find(item => item.id === id)
@@ -120,16 +122,10 @@ export async function verifyAcpLaunch(config: AcpAgentConfig, launch: Awaited<Re
   try { return await task } finally { if (pendingProbes.get(launch.identity) === task) pendingProbes.delete(launch.identity) }
 }
 
-async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[], resolvedEnv?: Record<string, string>): Promise<RuntimeConnectionProbeResult> {
+async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<ReturnType<typeof runtimeLaunchSnapshot>>): Promise<RuntimeConnectionProbeResult> {
   assertRuntimeExecutionHost()
-  let argv: string[]
-  let env = resolvedEnv
-  try {
-    const launch = resolvedArgv && resolvedEnv ? { argv: resolvedArgv, env: resolvedEnv } : await runtimeLaunchSnapshot(config)
-    if (!launch.argv) return { ok: false, error: 'error' in launch ? launch.error : '无法解析启动命令' }
-    argv = resolvedArgv ?? launch.argv
-    env ??= launch.env
-  } catch (error) { return { ok: false, error: errorMessage(error) } }
+  const { argv } = snapshot
+  if (!argv) return { ok: false, error: snapshot.error ?? '无法解析启动命令' }
   const head = argv[0]
   if (!head) return { ok: false, error: '启动命令为空，请先完成检测或配置 CLI 路径' }
   const { target, argv: spawnArgv, batch } = batchShell(head, argv.slice(1))
@@ -142,10 +138,14 @@ async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[
   let result: RuntimeConnectionProbeResult
   let stderrTail = ''
   try {
+    const current = await runtimeLaunchSnapshot(config, 'inventory')
+    if (current.identity !== snapshot.identity || !current.env || JSON.stringify(current.argv) !== JSON.stringify(argv)) {
+      throw new Error('启动配置或程序已变化，请重新测试连接')
+    }
     const deadline = Date.now() + handshakeTimeoutMs(config)
     const options = {
       cwd,
-      env: acpSpawnEnv(process.env, env ?? {}, process.platform),
+      env: isBuiltinAcpPreset(config) ? current.env : acpSpawnEnv(process.env, current.env, process.platform),
       windowsHide: true,
       windowsVerbatimArguments: batch,
       stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe']
@@ -163,13 +163,16 @@ async function probeAcpConnection(config: AcpAgentConfig, resolvedArgv?: string[
     client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin }, {}, {
       initializeMs: Math.max(1, deadline - Date.now()),
     })
-    const { response, capabilities } = await client.initialize({ name: 'crux', version: '0.1.0' }, {})
+    const versions = runtimeProtocolVersions(config)
+    const handshake = await client.initialize({ name: 'crux', version: '0.1.0' }, {}, versions)
+    const { response, returnedVersion } = handshake
+    if (!versions.some(version => version === returnedVersion)) throw new AcpProtocolError('E_INCOMPATIBLE', 'ACP 版本不兼容', { returnedVersion })
     result = {
       ok: true,
       agentInfo: { name: stringField(response.info.name), version: stringField(response.info.version) },
-      protocolVersion: response.protocolVersion,
+      protocolVersion: returnedVersion,
       authMethodIds: authMethodIds(response.authMethods),
-      capabilitiesSummary: capabilityLabels(capabilities),
+      capabilitiesSummary: capabilityLabels(handshake),
     }
   } catch (error) {
     result = error instanceof AcpProtocolError ? {

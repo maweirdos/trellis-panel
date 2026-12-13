@@ -28,7 +28,7 @@ import { canAccessPrivateAcpRecord } from './private-conversations/private-acp-s
 import { resolveAuthorizedDocumentPath } from './documents/paths'
 import { launchArgv, LEGACY_CUSTOM_RUNTIME_ERROR, resolveAcpRuntimeLaunch, NATIVE_TOOLS_DIAGNOSTIC, runtimeProcessEnv } from './acp/setup'
 import { verifyAcpLaunch } from './acp/connection-probe'
-import { isRecoverableRuntimeRecord } from './acp/runtime-definitions'
+import { isRecoverableRuntimeRecord, isSupportedRuntimeRecord } from './acp/runtime-definitions'
 import { archiveAcpEvent, ensureAcpHistory, flushAcpHistory, historyPersistence, onHistoryPersistence, readAcpHandoffArchive, readAcpHistoryEvents, readAcpHistorySession, retryAcpHistory, stopAcpHistory, drainAcpHistory, deleteAcpHistoryArchive, readAcpTitleMaterial } from './acp/history-service'
 import { acpHistoryUpdateInputSchema, type AcpHistoryEventPage, type AcpHistorySummary, type AcpHistoryUpdateResult } from '../../shared/acp-history'
 import { snapshotHistoryEvents, snapshotHistorySession } from './acp/history-fallback'
@@ -851,9 +851,16 @@ export function listOwnedAcpSessionFacts(): OwnedAcpSessionFacts[] {
   }))
 }
 
+function canResumeSession(session: ActiveSession): boolean {
+  return isRecoverableRuntimeRecord(session.meta, (getSettings().acp?.agents ?? []).map(item => item.id), getUserDataPath(), session.raw)
+}
+
 export function listAcpSessions(projectRoot: string, limit = 20): { ok: true; sessions: AcpSessionRecord[] } | IpcFail {
   if (!projectRoot) return { ok: true, sessions: [] }
-  const active = [...sessions.values()].filter((session) => belongs(projectRoot, session.meta)).map((session) => { session.modelMetadata.project(session.meta, true); return session.meta })
+  const active = [...sessions.values()].filter((session) => belongs(projectRoot, session.meta)).map((session) => {
+    session.modelMetadata.project(session.meta, true)
+    return { ...session.meta, canResume: canResumeSession(session) }
+  })
   const history = readRecords().filter((record) => belongs(projectRoot, record) && !sessions.has(record.sessionId)).sort((a, b) => b.startedAt - a.startedAt).slice(0, Math.max(0, Math.min(limit, 100)))
   try {
     const preferences = readSessionPreferences(acpDataPath(), projectRoot)
@@ -874,7 +881,7 @@ function liveHistorySummary(summary: AcpHistorySummary): AcpHistorySummary {
   }
   live.modelMetadata.project(live.meta, true)
   const { events: _events, ...meta } = live.meta
-  const canResume = meta.canResume === true && runtimeRecordAvailable(meta)
+  const canResume = canResumeSession(live)
   return { ...summary, ...meta, canResume, title: summary.title ?? meta.title, titleProvenance: summary.titleProvenance,
     customTitle: summary.customTitle, pinnedAt: summary.pinnedAt, archivedAt: summary.archivedAt, historyPersistence: historyPersistence(summary.sessionId),
     pendingPermissions: [...live.pendingPermissions.values()].map((pending) => pending.payload), stateRevision: meta.stateRevision ?? 0 }
@@ -1539,7 +1546,7 @@ export function newWorkflowAcpSession(projectRoot: string, input: unknown): Prom
   return pending
 }
 function runtimeRecordAvailable(meta: Pick<AcpSessionRecord, 'agentId' | 'engine' | 'runtimeSnapshot'>): boolean {
-  return isRecoverableRuntimeRecord(meta, (getSettings().acp?.agents ?? []).map(item => item.id), getUserDataPath())
+  return isSupportedRuntimeRecord(meta, (getSettings().acp?.agents ?? []).map(item => item.id), getUserDataPath())
 }
 const readSessionCapability = (record: RuntimeRecord, capability: 'prompt' | 'mcp', field: string): unknown =>
   (record.negotiated.capabilities.session as Record<string, Record<string, unknown> | undefined> | undefined)?.[capability]?.[field]
@@ -2612,7 +2619,7 @@ async function resumeOwnedSession(projectRoot: string, sessionId: string, recove
     if (existing.closing || existing.accepting || existing.turn) return ipcFail(IpcErrorCode.Conflict, '此会话仍有未结束的操作，请等待或停止')
     if ((existing.meta.status === 'error' || existing.meta.status === 'disconnected') && !existing.meta.restorePending) {
       if (!runtimeRecordAvailable(existing.meta)) return ipcFail(IpcErrorCode.Unavailable, LEGACY_CUSTOM_RUNTIME_ERROR)
-      if (!existing.meta.canResume) return ipcFail(IpcErrorCode.InvalidArg, '此记录仅供查看，不支持原会话恢复')
+      if (!canResumeSession(existing)) return ipcFail(IpcErrorCode.InvalidArg, '此记录仅供查看，不支持原会话恢复')
       const stopped = await stopRuntimeOwner(existing, 'user', '停止旧连接，显式恢复原会话')
       if (!stopped.ok) return stopped
       return resumeOwnedSession(projectRoot, sessionId, recovery)

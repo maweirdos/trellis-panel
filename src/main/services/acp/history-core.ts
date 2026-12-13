@@ -254,8 +254,7 @@ export class AcpHistoryCore {
     const historyPersistence: AcpHistoryPersistence = { state: coverage.unarchivedCount ? 'degraded' : 'saved', pendingCount: coverage.unarchivedCount ?? 0, committedThroughEventId: latest?.eventId ?? null, committedThroughSeq: aggregate.seq,
       ...(coverage.unarchivedCount ? { error: coverage.reason, unarchivedCount: coverage.unarchivedCount } : {}) }
     const legacy = meta.schemaVersion !== 2
-    const canResume = !legacy && isRecoverableRuntimeRecord(meta, legacyIds, dirname(this.directory))
-      && meta.canResume === true && typeof meta.backendSessionId === 'string' && !!meta.backendSessionId.trim()
+    const canResume = isRecoverableRuntimeRecord(meta, legacyIds, dirname(this.directory))
     const preview = this.conversationPreview(row.root, row.sessionId)
     return { ...applySessionPreferences(meta, preferences), ...(preview ? { conversationPreview: preview.text, conversationPreviewAt: preview.at } : {}), status: legacy ? 'legacy' : ['closed', 'error'].includes(meta.status) ? meta.status : 'disconnected',
       canResume, historyKind: legacy ? 'legacy' : canResume ? 'resumable' : 'transcript', restorePending: false, connectionOwned: false, cleanupRequired: false,

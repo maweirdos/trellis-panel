@@ -129,7 +129,7 @@ async function serve(options) {
   let backendStarting = undefined
   let accountContext = undefined
   let accountStatus = undefined
-  let session = undefined // { acpSessionId, modes, modelOption, modelDefaults, baseSeq }
+  let session = undefined
   let restoringState
   let pendingPrompt = undefined // { id, settled }
   let permissionSeq = 0
@@ -474,7 +474,10 @@ async function serve(options) {
       const revision = translate.numberField(translate.asRecord(record.runtime), 'stateRevision')
       if ((fullCatalog || nativeId || 'stateRevision' in translate.asRecord(record.runtime)) && (!Number.isSafeInteger(revision) || revision < 0)) throw new AcpFault(-32000, 'ZCode snapshot has an invalid state revision', 'invalid_session')
       if (revision !== undefined && revision < (session.stateRevision ?? -1)) return
-      if (revision !== undefined) session.stateRevision = revision
+      if (revision !== undefined) {
+        session.stateRevision = revision
+        session.latestRevision = Math.max(session.latestRevision, revision)
+      }
       const prior = session.snapshot ?? {}
       const settings = { ...translate.asRecord(record.settings) }
       const nativeSession = { ...translate.asRecord(record.session) }
@@ -489,6 +492,7 @@ async function serve(options) {
       const priorSettings = translate.asRecord(prior.settings)
       const model = translate.asRecord(settings.model)
       const priorModel = translate.asRecord(priorSettings.model)
+      if ('model' in settings && !('thoughtLevel' in settings)) settings.thoughtLevel = undefined
       session.snapshot = { ...prior, ...record, session: { ...translate.asRecord(prior.session), ...nativeSession }, settings: {
         ...priorSettings, ...settings, model: { ...priorModel, ...model,
           ...('model' in settings ? { current: model.current ?? translate.asRecord(record.session).model } : {}),
@@ -497,13 +501,17 @@ async function serve(options) {
       if ('model' in settings) session.snapshot.session.model = model.current ?? translate.asRecord(record.session).model
       const modes = translate.modesFromSnapshot(session.snapshot)
       const modelOption = translate.modelConfigOptionFromSnapshot(session.snapshot)
+      const thoughtOption = translate.thoughtLevelConfigOptionFromSnapshot(session.snapshot)
       const changedMode = session.modes?.currentModeId !== modes.currentModeId
-      const changedModel = JSON.stringify(session.modelOption) !== JSON.stringify(modelOption)
+      const configOptions = modelOption ? [modelOption, ...(thoughtOption ? [thoughtOption] : [])] : []
+      const changedConfig = JSON.stringify(session.configOptions) !== JSON.stringify(configOptions)
       session.modes = modes
+      session.configOptions = configOptions
       session.modelOption = modelOption
+      session.thoughtOption = thoughtOption
       session.modelDefaults = translate.reasoningDefaultsFromSnapshot(session.snapshot)
       if (publish && changedMode) writeAcp({ method: 'session/update', params: { sessionId: session.acpSessionId, update: { sessionUpdate: 'current_mode_update', currentModeId: modes.currentModeId } } })
-      if (publish && changedModel) writeAcp({ method: 'session/update', params: { sessionId: session.acpSessionId, update: { sessionUpdate: 'config_option_update', configOptions: modelOption ? [modelOption] : [] } } })
+      if (publish && changedConfig) writeAcp({ method: 'session/update', params: { sessionId: session.acpSessionId, update: { sessionUpdate: 'config_option_update', configOptions } } })
     }
   }
 
@@ -511,6 +519,9 @@ async function serve(options) {
     debug(`notice ${method}`)
     if (method !== 'state.updated' || params.scope !== 'session') return
     if (params.revision !== undefined && (!Number.isSafeInteger(params.revision) || params.revision < 0)) return
+    if (session && params.sessionId === session.acpSessionId && params.revision !== undefined) {
+      session.latestRevision = Math.max(session.latestRevision, params.revision)
+    }
     const patch = translate.asRecord(params.patch)
     // 0.16.9 configuration patches are settings, not an entire snapshot.
     if (!CONFIG_FIELDS.some(field => field in patch)) return
@@ -531,6 +542,7 @@ async function serve(options) {
     // Partial patches at different revisions may arrive out of order. A newer
     // model patch must not consume an earlier, still-current mode patch.
     for (const field of CONFIG_FIELDS) if (field in patch && (params.revision === undefined || params.revision > Math.max(session.configRevisions.get(field) ?? -1, session.stateRevision ?? -1))) {
+      if (field === 'thoughtLevel' && params.revision < session.configRevisions.get('model')) continue
       settings[field] = patch[field]
       // Preserve legacy unversioned notices without inventing a watermark.
       if (params.revision !== undefined) session.configRevisions.set(field, params.revision)
@@ -540,8 +552,8 @@ async function serve(options) {
 
   const sessionResponse = () => ({
     modes: session?.modes,
-    configOptions: session?.modelOption ? [{ ...session.modelOption,
-      ...(accountStatus?.status === 'unavailable' ? { description: `BigModel 账户暂未就绪（${accountStatus.reason}）；模型清单以当前原生服务返回为准。` } : {}) }] : undefined
+    configOptions: session?.configOptions?.map(option => option.category === 'model' && accountStatus?.status === 'unavailable'
+      ? { ...option, description: `BigModel 账户暂未就绪（${accountStatus.reason}）；模型清单以当前原生服务返回为准。` } : option)
   })
 
   const emitSubscribedEvents = async (subscribed, { establishBaseline = false } = {}) => {
@@ -567,7 +579,7 @@ async function serve(options) {
     if (shuttingDown || session !== owned) throw new AcpFault(-32000, 'ZCode connection cancelled', 'cancelled')
   }
 
-  const newSessionState = (sessionId, baseSeq) => ({ acpSessionId: sessionId, baseSeq, queuedEvents: new Map(), toolInputs: new Map(), configRevisions: new Map(), subscribing: true })
+  const newSessionState = (sessionId, baseSeq) => ({ acpSessionId: sessionId, baseSeq, latestRevision: 0, queuedEvents: new Map(), toolInputs: new Map(), configRevisions: new Map(), subscribing: true })
 
   const subscribeSession = (sessionId, afterSeq, includeSnapshot = false) => {
     if (!backend) throw new AcpFault(-32000, 'ZCode app-server 未运行')
@@ -603,7 +615,7 @@ async function serve(options) {
   }
 
   const resumeSession = async (sessionId, workspacePath, mcpServers, timings) => {
-    if (pendingPrompt || session && session.acpSessionId !== sessionId) throw new AcpFault(-32010, 'Cannot replace an owned or active native session')
+    if (pendingPrompt || session?.changing || session && session.acpSessionId !== sessionId) throw new AcpFault(-32010, 'Cannot replace an owned or active native session')
     // Native pBn publishes state.updated independently of legacy subscriptions.
     // Capture before resume: notifications can precede its response (even in the
     // same stdout chunk), and must survive installing the returned snapshot.
@@ -642,20 +654,85 @@ async function serve(options) {
     }
     if (!backend || !backend.child) throw new AcpFault(-32000, 'ZCode app-server 未运行')
     if (shuttingDown || activeConnection || session.subscribing) throw new AcpFault(-32000, 'ZCode session subscription is not ready')
+    if (session.changing) throw new AcpFault(-32010, 'ZCode 正在确认原生配置。')
+    if (session.uncertain) throw new AcpFault(-32000, 'ZCode 配置变更未确认，请重新连接。')
   }
 
-  const setZcodeModel = async (encodedModelId) => {
+  const assertSelection = (modelId, level) => {
+    if (session.modelOption?.currentValue !== modelId || level !== undefined && session.thoughtOption?.currentValue !== level) {
+      throw new AcpFault(-32000, 'ZCode 模型或思考档位已变化，请重新核对。')
+    }
+  }
+
+  const refreshAfterTurn = async () => {
+    const owned = session
+    const expected = owned.expectedSelection ?? { modelId: owned.modelOption?.currentValue }
+    const snapshot = await backend.request('session/read', {
+      sessionId: owned.acpSessionId, deliveryKind: 'desktop-continuous', contentProfile: 'index', messageLimit: 1
+    })
+    const revision = snapshot?.runtime?.stateRevision
+    if (shuttingDown || session !== owned || snapshot?.session?.sessionId !== owned.acpSessionId
+      || !Number.isSafeInteger(revision) || revision < owned.latestRevision || !snapshot.settings?.model?.current) {
+      throw new AcpFault(-32009, '无法核对 ZCode 原会话的最新配置，请重新连接。')
+    }
+    applySnapshot({ session: snapshot.session, runtime: snapshot.runtime, settings: snapshot.settings }, { publish: true })
+    assertSelection(expected.modelId, expected.level)
+    owned.needsRefresh = false
+  }
+
+  const selectionLevel = (encodedModelId, requestedLevel) => {
+    const advertised = session.modelOption?.options.find(option => option.value === encodedModelId)
+    if (!advertised) throw new AcpFault(-32602, '所选模型不在 ZCode 原生目录中。')
+    const current = session.modelOption.currentValue === encodedModelId
+    if (requestedLevel !== undefined) {
+      if (!current || !session.thoughtOption?.options.some(option => option.value === requestedLevel)) {
+        throw new AcpFault(-32602, '此思考档位不在当前模型的可用选项中。')
+      }
+      return requestedLevel
+    }
+    if (current && session.thoughtOption?.currentValue) return session.thoughtOption.currentValue
+    const defaultLevel = session.modelDefaults?.[encodedModelId]
+    return advertised._meta?.cruxZcodeThoughtLevels.find(option => option.value === defaultLevel)?.value
+  }
+
+  const setZcodeModel = async (encodedModelId, requestedLevel) => {
     if (!backend || !session) throw new AcpFault(-32602, '会话未就绪')
+    if (pendingPrompt) throw new AcpFault(-32010, '已有 prompt 运行中，请先取消')
     backend.providerSource.assertCurrent()
     const model = translate.decodeModelId(encodedModelId)
-    if (!model) throw new AcpFault(-32602, `无法解析模型标识：${encodedModelId}（期望 providerId/modelId）`)
-    // 实测：部分模型（如 K3）setModel 必须带 options.reasoningLevel，取目录 defaultLevel 兜底。
-    const defaultLevel = session.modelDefaults?.[encodedModelId]
-    const params = { sessionId: session.acpSessionId, model: defaultLevel ? { ...model, options: { reasoningLevel: defaultLevel } } : model,
-      persistAsWorkspaceLastUsed: false }
-    const snapshot = await backend.request('session/setModel', params)
-    applySnapshot(snapshot, { publish: true })
-    if (session.modelOption?.currentValue !== encodedModelId) throw new AcpFault(-32000, 'ZCode did not acknowledge the requested model')
+    if (!model) throw new AcpFault(-32602, '无效的 ZCode 模型标识。')
+    let level = selectionLevel(encodedModelId, requestedLevel)
+    session.changing = true
+    try {
+      if (session.needsRefresh) {
+        await refreshAfterTurn()
+        backend.providerSource.assertCurrent()
+        level = selectionLevel(encodedModelId, requestedLevel)
+      }
+      const params = { sessionId: session.acpSessionId, expectedRevision: session.latestRevision, persistAsWorkspaceLastUsed: false }
+      const snapshot = requestedLevel !== undefined
+        ? await backend.request('session/setThoughtLevel', { ...params, thoughtLevel: requestedLevel })
+        : await backend.request('session/setModel', { ...params, model: level ? { ...model, options: { reasoningLevel: level } } : model })
+      const revision = snapshot?.runtime?.stateRevision
+      const matches = ref => ref?.providerId === model.providerId && ref.modelId === model.modelId
+      if (snapshot?.session?.sessionId !== params.sessionId || !Number.isSafeInteger(revision) || revision <= params.expectedRevision
+        || !matches(snapshot.settings?.model?.current) || snapshot.session.model && !matches(snapshot.session.model)
+        || level !== undefined && translate.thoughtLevelConfigOptionFromSnapshot(snapshot)?.currentValue !== level) {
+        throw new AcpFault(-32000, 'ZCode 回执未确认原会话、模型或思考档位。')
+      }
+      applySnapshot(snapshot, { publish: true })
+      assertSelection(encodedModelId, level)
+      session.expectedSelection = { modelId: encodedModelId, level }
+    } catch (error) {
+      if (error instanceof AcpFault && error.code === -32602) throw error
+      session.uncertain = true
+      if ([-32600, -32601, -32602].includes(error?.code)) {
+        throw new AcpFault(-32000, 'ZCode 原生服务未确认模型或思考档位，请重新连接。')
+      }
+      throw error
+    } finally {
+      session.changing = false
+    }
   }
 
   /* ----- ACP 方法分派 ----- */
@@ -687,6 +764,7 @@ async function serve(options) {
       const record = translate.asRecord(params)
       requireSession(translate.stringField(record, 'sessionId'))
       backend.providerSource.assertCurrent()
+      if (session.expectedSelection) assertSelection(session.expectedSelection.modelId, session.expectedSelection.level)
       if (pendingPrompt) throw new AcpFault(-32010, '已有 prompt 运行中，请先取消')
       let content
       try { content = translate.promptToZcodeContent(record.prompt) }
@@ -694,12 +772,22 @@ async function serve(options) {
       if (!content) throw new AcpFault(-32602, '仅支持文本输入（image=false）')
       // Native input IDs survive adapter restarts. A process-local counter would
       // collide with an earlier turn after loading the same native session.
-      const prompt = { id: acpRequestId, inputId: `acp-${randomUUID()}`, settled: false, accepted: false, toolStates: new Map() }
+      const prompt = { id: acpRequestId, inputId: `acp-${randomUUID()}`, settled: false, accepted: false, preparing: true, toolStates: new Map() }
       pendingPrompt = prompt
       session.toolInputs.clear()
       try {
-        const accepted = await backend.request('session/send', { sessionId: session.acpSessionId, content, inputId: prompt.inputId })
+        if (session.needsRefresh) await refreshAfterTurn()
+        if (prompt.cancelled) {
+          pendingPrompt = undefined
+          return { stopReason: 'cancelled' }
+        }
+        backend.providerSource.assertCurrent()
+        prompt.preparing = false
+        const accepted = await backend.request('session/send', { sessionId: session.acpSessionId, content, inputId: prompt.inputId,
+          expectedRevision: session.latestRevision })
         if (accepted?.accepted !== true || accepted.sessionId !== session.acpSessionId) throw new AcpFault(-32000, 'ZCode session/send returned invalid acknowledgement')
+        if (Number.isSafeInteger(accepted.stateRevision)) session.latestRevision = Math.max(session.latestRevision, accepted.stateRevision)
+        session.needsRefresh = true
         prompt.accepted = true
         if (prompt.terminal) settlePrompt(prompt.terminal)
       } catch (error) {
@@ -730,9 +818,11 @@ async function serve(options) {
       requireSession(translate.stringField(record, 'sessionId'))
       const configId = translate.stringField(record, 'configId')
       const value = translate.stringField(record, 'value')
-      if (configId !== translate.MODEL_CONFIG_ID || !value) throw new AcpFault(-32602, `不支持的配置项：${configId ?? '(缺失)'}`)
-      await setZcodeModel(value)
-      return { configOptions: session?.modelOption ? [session.modelOption] : [] }
+      if (!value || (record.type !== undefined && record.type !== 'id')) throw new AcpFault(-32602, '配置项必须指定原生选项值。')
+      if (configId === translate.MODEL_CONFIG_ID) await setZcodeModel(value)
+      else if (configId === translate.THOUGHT_LEVEL_CONFIG_ID) await setZcodeModel(session.modelOption?.currentValue, value)
+      else throw new AcpFault(-32602, '不支持的配置项。')
+      return { sessionId: session.acpSessionId, configId, configOptions: session.configOptions }
     }
   }
 
@@ -794,7 +884,11 @@ async function serve(options) {
     if (typeof message.method === 'string') {
       if (message.method === 'session/cancel' && (message.id === undefined || message.id === null)) {
         // ACP cancel 是通知：透传 session/stop；进行中 turn 将收到 turn.completed(cancelled) 收尾。
-        if (session && message.params?.sessionId === session.acpSessionId && backend?.child) {
+        if (session && message.params?.sessionId === session.acpSessionId && backend?.child && pendingPrompt) {
+          if (pendingPrompt.preparing) {
+            pendingPrompt.cancelled = true
+            return
+          }
           for (const entry of pendingPermissions.values()) if (!entry.settled) settlePermission(entry, { decision: 'deny', reason: 'ACP permission cancelled' })
           backend.request('session/stop', { sessionId: session.acpSessionId }).catch(error => {
             settlePrompt({ error: true, code: -32000, message: error.message })

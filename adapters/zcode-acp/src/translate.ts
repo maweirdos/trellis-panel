@@ -68,6 +68,15 @@ export interface AcpModelConfigOption {
   type: 'select'
   category: 'model'
   currentValue: string
+  options: (AcpSelectOption & { _meta?: { cruxZcodeThoughtLevels: AcpSelectOption[] } })[]
+}
+
+export interface AcpThoughtLevelOption {
+  id: string
+  name: string
+  type: 'select'
+  category: 'thought_level'
+  currentValue: string
   options: AcpSelectOption[]
 }
 
@@ -99,20 +108,56 @@ function effectiveMode(mode: string, planEnabled: boolean): string {
 }
 
 export const MODEL_CONFIG_ID = 'zcode.model'
+export const THOUGHT_LEVEL_CONFIG_ID = 'zcode.thoughtLevel'
+
+function levelChoices(raw: unknown): AcpSelectOption[] {
+  if (!Array.isArray(raw)) return []
+  const choices = new Map<string, AcpSelectOption>()
+  for (const item of raw) {
+    const record = asRecord(item)
+    const value = stringField(record, 'value')
+    const name = stringField(record, 'label')
+    if (!value || value !== value.trim() || /\p{Cc}/u.test(value) || !name?.trim() || choices.has(value)) return []
+    choices.set(value, { value, name })
+  }
+  return [...choices.values()]
+}
+
+export function thoughtLevelConfigOptionFromSnapshot(snapshot: unknown): AcpThoughtLevelOption | undefined {
+  const settings = asRecord(asRecord(snapshot).settings)
+  const model = asRecord(asRecord(settings.model).current)
+  const thought = asRecord(settings.thoughtLevel)
+  if (thought.enabled !== true || !stringField(model, 'providerId') || !stringField(model, 'modelId')) return undefined
+  const options = levelChoices(thought.available)
+  const current = stringField(thought, 'current')
+  const selected = asRecord(model.options).reasoningLevel
+  if (!options.length || (current !== undefined && !options.some(option => option.value === current))
+    || (selected !== undefined && selected !== current)) return undefined
+  return {
+    id: THOUGHT_LEVEL_CONFIG_ID, name: '思考强度', type: 'select', category: 'thought_level',
+    currentValue: current ?? '', options
+  }
+}
 
 export function modelConfigOptionFromSnapshot(snapshot: unknown): AcpModelConfigOption | undefined {
   const settings = asRecord(asRecord(snapshot).settings)
   const available = settings.model ? asRecord(settings.model).available : undefined
   if (!Array.isArray(available)) return undefined
-  const refs = new Map<string, { providerId: string; modelId: string; label: string; providerLabel: string }>()
+  const refs = new Map<string, { providerId: string; modelId: string; label: string; providerLabel: string; levels: AcpSelectOption[] }>()
   for (const entry of available) {
     const record = asRecord(entry)
     const ref = asRecord(record.ref)
     const providerId = stringField(ref, 'providerId')
     const modelId = stringField(ref, 'modelId')
-    if (!providerId || !modelId) continue
+    if (!providerId || !modelId || record.disabledReason) continue
     const value = encodeModelId({ providerId, modelId })
-    if (!refs.has(value)) refs.set(value, { providerId, modelId,
+    const levels = levelChoices(asRecord(record.reasoning).levels)
+    const previous = refs.get(value)
+    if (previous) {
+      if (JSON.stringify(previous.levels) !== JSON.stringify(levels)) previous.levels = []
+      continue
+    }
+    refs.set(value, { providerId, modelId, levels,
       label: stringField(record, 'label') ?? modelId,
       providerLabel: stringField(record, 'providerLabel') ?? providerId })
   }
@@ -129,8 +174,12 @@ export function modelConfigOptionFromSnapshot(snapshot: unknown): AcpModelConfig
       ? `${ref.providerLabel} › ${ref.label}` : ref.label }))
   const names = new Map<string, number>()
   for (const option of qualified) names.set(option.name, (names.get(option.name) ?? 0) + 1)
-  const options: AcpSelectOption[] = qualified.map(option => ({ ...option,
-    name: (names.get(option.name) ?? 0) > 1 ? `${option.name} · ${option.value}` : option.name }))
+  const options = qualified.map(option => {
+    const levels = refs.get(option.value)?.levels
+    return { ...option,
+      name: (names.get(option.name) ?? 0) > 1 ? `${option.name} · ${option.value}` : option.name,
+      ...(levels?.length ? { _meta: { cruxZcodeThoughtLevels: levels } } : {}) }
+  })
   const session = asRecord(asRecord(snapshot).session)
   // Native settings.current is the acknowledged selection; lastUsed is only a preference.
   const model = asRecord(asRecord(settings.model).current ?? session.model)
@@ -161,7 +210,9 @@ export function reasoningDefaultsFromSnapshot(snapshot: unknown): Record<string,
     const modelId = stringField(ref, 'modelId')
     const reasoning = asRecord(record.reasoning)
     const defaultLevel = stringField(reasoning, 'defaultLevel')
-    if (providerId && modelId && defaultLevel) defaults[encodeModelId({ providerId, modelId })] = defaultLevel
+    if (providerId && modelId && defaultLevel && levelChoices(reasoning.levels).some(choice => choice.value === defaultLevel)) {
+      defaults[encodeModelId({ providerId, modelId })] = defaultLevel
+    }
   }
   return defaults
 }
