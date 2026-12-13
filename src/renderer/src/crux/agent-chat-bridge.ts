@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { CruxAgent, CruxRuntimeKind, CruxSnapshot } from '@shared/crux'
 import {
@@ -10,7 +11,7 @@ import { useLocalExecutionSlot } from './local-execution-slot'
 import { useCrux, type CruxModule } from './store'
 import type { ComposerModel } from '../conversation-workbench/useComposerSend'
 import { turnOptionsForModel, type ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import type { RuntimeLaunchConfig } from './collaboration-platform-store'
+import { useCollaborationPlatform, type RuntimeLaunchConfig } from './collaboration-platform-store'
 
 export interface ConversationAgentContext {
   readonly id: string
@@ -23,6 +24,7 @@ export interface ConversationAgentContext {
   readonly skills: ReadonlyArray<{ id: string; name: string; content: string }>
   readonly repositories: ReadonlyArray<{ name: string; url?: string }>
   readonly runtimeKind: CruxRuntimeKind
+  readonly instanceId?: string
   readonly preferredModel: string
   readonly approvalPolicy: string
   readonly workingDirectory: 'repo' | 'temp'
@@ -143,10 +145,18 @@ export function buildCruxAgentContext(snapshot: CruxSnapshot | null, agentId: st
     skills,
     repositories: agent.repositories,
     runtimeKind: slot.runtimeKind,
+    instanceId: slot.runtimeId,
     preferredModel: slot.model,
     approvalPolicy: slot.approvalPolicy,
     workingDirectory: slot.workingDirectory
   }
+}
+
+export function useCruxAgentContext(snapshot: CruxSnapshot | null, agentId: string | null): ConversationAgentContext | null {
+  const defaults = useLocalExecutionSlot(state => agentId ? state.defaultSlot : undefined)
+  const override = useLocalExecutionSlot(state => agentId ? state.agentOverrides[agentId] : undefined)
+  const template = useCollaborationPlatform(state => agentId ? state.agentMeta[agentId]?.customRuntimeId : undefined)
+  return useMemo(() => buildCruxAgentContext(snapshot, agentId), [snapshot, agentId, defaults, override, template])
 }
 
 export function listChatEligibleAgents(snapshot: CruxSnapshot | null): Array<{ agent: CruxAgent; spaceName: string; spaceKey: string }> {
@@ -201,49 +211,27 @@ export function resolveCatalogPresetOptions(
   const reasoningOpt = turnOptions.find((opt) => opt.category === 'reasoning' || opt.category === 'thought_level' || opt.id === 'reasoningEffort' || opt.id.endsWith(':effort'))
   if (!reasoningOpt || reasoningOpt.choices.length === 0) return undefined
 
-  const driverKind = instance.driverKind?.toLowerCase() ?? ''
-  const lookupKeys = [
-    model.instanceId,
-    driverKind === 'claudeagent' || driverKind === 'claudecode' ? 'claude-code' : driverKind,
-    driverKind === 'claudeagent' || driverKind === 'claudecode' ? 'claude' : '',
-  ].filter(Boolean)
-
-  let presetEffort: string | undefined
-  for (const key of lookupKeys) {
-    const cfg = runtimeLaunchConfigs[key]
-    const candidate = cfg?.reasoningEffortByModel?.[model.id] ?? cfg?.defaultReasoningEffort
-    if (candidate && reasoningOpt.choices.some((choice) => choice.value === candidate)) {
-      presetEffort = candidate
-      break
-    }
-  }
-  if (!presetEffort) return undefined
+  const cfg = runtimeLaunchConfigs[model.instanceId] ?? (model.instanceId === 'claude' ? runtimeLaunchConfigs['claude-code'] : undefined)
+  const presetEffort = cfg?.reasoningEffortByModel?.[model.id] ?? cfg?.defaultReasoningEffort
+  if (!presetEffort || !reasoningOpt.choices.some(choice => choice.value === presetEffort)) return undefined
   return [{ id: reasoningOpt.id, value: presetEffort }]
 }
 
-/** 根据 Agent 本机执行槽指定的 Runtime 与模型偏好，从真实可用模型目录中自动匹配最佳实例并带入思考程度预设。 */
 export function matchCatalogModelForRuntime(
   catalog: ConversationModelCatalog,
-  runtimeKind: CruxRuntimeKind,
+  instanceId: string | undefined,
   preferredModel: string,
   runtimeLaunchConfigs?: Readonly<Record<string, RuntimeLaunchConfig>>,
+  defaultModelId?: string,
 ): ComposerModel | null {
-  if (catalog.models.length === 0) return null
-  const matchesKind = (instanceId: string): boolean => {
-    const instance = catalog.instances.find((item) => item.instanceId === instanceId)
-    const token = `${instance?.driverKind ?? ''} ${instanceId}`.toLowerCase()
-    if (runtimeKind === 'codex') return token.includes('codex')
-    if (runtimeKind === 'claude-code') return token.includes('claude')
-    return token.includes('pi') || (!token.includes('codex') && !token.includes('claude'))
-  }
-  const byRuntime = catalog.models.filter((model) => matchesKind(model.instanceId))
-  const pool = byRuntime.length > 0 ? byRuntime : catalog.models
-  let picked = pool[0]
-  if (preferredModel && preferredModel !== 'follow-runtime') {
-    const exact = pool.find((model) => model.id.toLowerCase() === preferredModel.toLowerCase() || model.displayName.toLowerCase().includes(preferredModel.toLowerCase()))
-    if (exact) picked = exact
-  }
-  if (!picked) return null
+  if (!instanceId || !preferredModel || catalog.status !== 'ready') return null
+  const read = catalog.instances.find(instance => instance.instanceId === instanceId)?.read
+  if (read?.status !== 'ready' || read.refreshing || read.error || read.descriptor.provisional ||
+    read.descriptor.actions.chat.state === 'unsupported') return null
+  const wanted = preferredModel === 'follow-runtime' ? defaultModelId : preferredModel
+  const candidates = catalog.models.filter(model => model.instanceId === instanceId && (wanted ? model.id === wanted : model.isDefault))
+  if (candidates.length !== 1) return null
+  const [picked] = candidates
   const presetOptions = resolveCatalogPresetOptions(catalog, picked, runtimeLaunchConfigs)
   return {
     instanceId: picked.instanceId,

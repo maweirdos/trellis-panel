@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverOption, ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
+import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
@@ -23,9 +23,7 @@ export interface ConversationModelOption extends ConversationDriverModel, Compos
   readonly driverKind: string
 }
 
-export interface ConversationInstanceCatalog {
-  readonly instanceId: string
-  readonly driverKind: string
+export interface ConversationInstanceCatalog extends ConversationDriverSummary {
   readonly read?: DescriptorRead
 }
 

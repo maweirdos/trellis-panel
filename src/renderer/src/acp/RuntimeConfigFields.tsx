@@ -5,12 +5,13 @@ import { Select } from '../components/Select'
 import { Button } from '../my/ui'
 import { useApp } from '../store'
 import { runtimeModelOptions, type RuntimeConfigValue } from './runtime-config'
+import type { ConversationInstanceCatalog } from '../conversation-workbench/useConversationModelCatalog'
 import './runtime-panel.css'
 
 export type RuntimeConfigSection = 'model' | 'env' | 'args'
 
 /** Engine defaults and role overrides share the same editable fields. */
-export function RuntimeConfigFields({ value, runtimeId, launchKind, onChange, disabled = false, role = false, section }: {
+export function RuntimeConfigFields({ value, runtimeId, launchKind, onChange, disabled = false, role = false, section, modelCatalog, onRefreshModels }: {
   value: RuntimeConfigValue
   runtimeId: string
   launchKind?: AcpAgentStatus['launchKind']
@@ -18,12 +19,20 @@ export function RuntimeConfigFields({ value, runtimeId, launchKind, onChange, di
   disabled?: boolean
   role?: boolean
   section?: RuntimeConfigSection
+  modelCatalog?: ConversationInstanceCatalog['read']
+  onRefreshModels?: () => void
 }): JSX.Element {
   const id = useId()
   const ai = useApp(state => state.settings?.ai)
   const defaults = useApp(state => state.settings?.acp?.runtimeDefaults?.[runtimeId])
   const sdk = launchKind === 'sdk'
-  const modelOptions = runtimeModelOptions(ai, launchKind)
+  const loading = modelCatalog?.status === 'loading' || modelCatalog?.status === 'ready' && modelCatalog.refreshing
+  const error = modelCatalog?.status === 'ready' ? modelCatalog.error ?? modelCatalog.refreshError
+    : modelCatalog?.status === 'failed' ? modelCatalog.error : undefined
+  const descriptor = modelCatalog?.status === 'ready' && !modelCatalog.descriptor.provisional && !error ? modelCatalog.descriptor : undefined
+  const modelOptions = descriptor
+    ? descriptor.models.map(model => ({ value: model.id, label: model.displayName }))
+    : runtimeModelOptions(ai, launchKind)
   const mode = value.modelId === undefined ? role ? 'inherit' : 'automatic' : value.modelId === null ? 'automatic' : 'custom'
   const inheritedModel = defaults?.modelId ? modelOptions.find(option => option.value === defaults.modelId)?.label ?? defaults.modelId : '引擎自动'
   const visible = (key: RuntimeConfigSection): boolean => !section || section === key
@@ -34,17 +43,27 @@ export function RuntimeConfigFields({ value, runtimeId, launchKind, onChange, di
         options={[...(role ? [{ value: 'inherit', label: `继承引擎默认 · ${inheritedModel}` }] : []), { value: 'automatic', label: '引擎自动' }, { value: 'custom', label: '指定模型' }]}
         onChange={next => onChange({ modelId: next === 'inherit' ? undefined : next === 'automatic' ? role ? null : undefined : '' })} />
       {mode === 'custom' && <div className="mt-2 space-y-2">
-        {modelOptions.length > 0 && <Select ariaLabel="已配置的 Pi 模型" className="w-full" disabled={disabled} value={value.modelId ?? ''} placeholder="选择已启用的供应商模型"
+        {modelOptions.length > 0 && <Select ariaLabel="引擎可用模型" className="w-full" disabled={disabled} value={value.modelId ?? ''} placeholder="选择模型"
           options={[...(!modelOptions.some(option => option.value === value.modelId) && value.modelId ? [{ value: value.modelId, label: value.modelId }] : []), ...modelOptions]}
           onChange={modelId => onChange({ modelId })} />}
         <label className="block text-my-xs text-my-tertiary" htmlFor={`${id}-model-id`}>模型 ID</label>
         <input id={`${id}-model-id`} className="my-input w-full font-mono" disabled={disabled} value={value.modelId ?? ''} maxLength={512} spellCheck={false} autoComplete="off"
           placeholder={sdk ? 'provider:model' : '执行引擎的准确模型 ID'} onChange={event => onChange({ modelId: event.target.value })} />
       </div>}
+      {onRefreshModels && <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button size="sm" type="button" variant="outline" disabled={disabled || loading} onClick={onRefreshModels}>
+          {loading ? '正在读取模型…' : descriptor ? '刷新模型目录' : '获取模型'}
+        </Button>
+        <span role="status" className="my-item-description">{error ?? (descriptor?.actions.chat.state === 'unsupported'
+          ? descriptor.actions.chat.detail : descriptor && value.modelId && !modelOptions.some(option => option.value === value.modelId)
+            ? '原模型已不在目录中，请重新选择。' : descriptor ? `${modelOptions.length} 个模型` : '')}</span>
+      </div>}
     </section>}
     {visible('env') && <section className="runtime-config-field" aria-labelledby={`${id}-env`}>
       <h3 id={`${id}-env`} className="my-item-title">环境变量{role && <span className="runtime-config-inherited">继承 {defaults?.env?.length ?? 0} 项 · 同名覆盖</span>}</h3>
-      <p className="mt-1 text-my-xs text-my-tertiary">明文保存在本机；新会话生效。</p>
+      <p className="mt-1 text-my-xs text-my-tertiary">明文保存在本机。{role
+        ? '主对话使用引擎设置中的环境变量和启动参数，角色中的这两项仅用于独立 ACP 会话。'
+        : '新会话生效。'}</p>
       <RuntimeKeyValues rows={value.env ?? []} disabled={disabled} kind="env" onChange={env => onChange({ env })} />
     </section>}
     {visible('args') && <section className="runtime-config-field" aria-labelledby={`${id}-args`}>

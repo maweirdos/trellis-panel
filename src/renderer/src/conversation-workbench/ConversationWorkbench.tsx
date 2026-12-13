@@ -35,9 +35,9 @@ import { AgentAvatar } from '../crux/AgentAvatar'
 import { BrandMark } from '../my/BrandMark'
 import { BrandWordmark } from '../my/BrandWordmark'
 import { useCrux } from '../crux/store'
-import { buildCruxAgentContext, listChatEligibleAgents, matchCatalogModelForRuntime, resolveCatalogPresetOptions, useAgentChatBridge } from '../crux/agent-chat-bridge'
+import { buildCruxAgentContext, listChatEligibleAgents, matchCatalogModelForRuntime, resolveCatalogPresetOptions, useAgentChatBridge, useCruxAgentContext } from '../crux/agent-chat-bridge'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { runtimeKindLabel, useLocalExecutionSlot } from '../crux/local-execution-slot'
+import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '../crux/local-execution-slot'
 import { closeGitWorkspace } from '../git-workspace/useGitWorkspace'
 import { ProjectConversationIntake } from '../knowledge/ProjectConversationIntake'
 import { FeedbackNotice, isDaemonOutdatedError, summarizeFeedbackMessage } from '../my/FeedbackNotice'
@@ -111,7 +111,7 @@ import { conversationArtifactSurface, conversationCheckpointsSurface, conversati
 import { SideThreadPane } from './SideThreadPane'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import { conversationError } from './conversation-error'
-import { useComposerSend, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
+import { useComposerSend, type ComposerModel, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
 import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
@@ -257,14 +257,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }))
   }, [cruxSnapshot])
   const lockedThread = embeddedCrux?.lockedThread
-  const effectiveAgentId = lockedThread ? (lockedThread.agentId ?? null) : selectedAgentId
-  const activeAgentContext = useMemo(
-    () => (source === 'work' || source === 'code') && !taskScope && !compact ? buildCruxAgentContext(cruxSnapshot, effectiveAgentId) : null,
-    [source, taskScope, compact, cruxSnapshot, effectiveAgentId]
-  )
-  const activeAgentAvatarId = activeAgentContext
-    ? cruxSnapshot?.agents.find((agent) => agent.id === activeAgentContext.id)?.avatarId
-    : undefined
+  const supportsAgent = (source === 'work' || source === 'code') && !taskScope && !compact
+  const effectiveAgentId = !supportsAgent ? null : lockedThread ? (lockedThread.agentId ?? null) : selectedAgentId
+  const agentContext = useCruxAgentContext(cruxSnapshot, effectiveAgentId)
   const task = taskScope?.locator
   const rootKey = taskScope ? JSON.stringify([
     source, taskScope.actorId, taskScope.spaceId, taskScope.locator, taskScope.binding.assigneeGeneration,
@@ -354,6 +349,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   })
   const [projectRole, setProjectRole] = useState(() => supportsProjectRole ? savedProjectRole(rootKey) : undefined)
   const draftRole = supportsProjectRole && !target ? projectRole : undefined
+  const activeAgentContext = draftRole ? null : agentContext
+  const activeAgentAvatarId = activeAgentContext
+    ? cruxSnapshot?.agents.find((agent) => agent.id === activeAgentContext.id)?.avatarId
+    : undefined
   const [optimistic, setOptimistic] = useState(() => emptyOptimisticUserMessages(''))
   const targetRef = useRef(target)
   const composerRef = useRef<ComposerPromptEditorHandle>(null)
@@ -574,19 +573,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return undefined
   }, [projection?.runs])
   const [settingsCatalogId, setSettingsCatalogId] = useState<string>()
-  const catalog = useConversationModelCatalog(root, writable, JSON.stringify([rootKey, settingsCatalogId, settingsRevision]), task)
+  const catalog = useConversationModelCatalog(root, writable, JSON.stringify([readScopeKey, settingsCatalogId, settingsRevision]), task)
   const instanceId = selectedThread?.modelSelection.instanceId
   const instance = catalog.instances.find(item => item.instanceId === instanceId)
   const descriptor = instance?.read?.status === 'ready' ? instance.read.descriptor : undefined
-  const usableModels = useMemo(() => {
-    const ready = new Set(catalog.instances.filter(item => item.read?.status === 'ready' &&
-      !item.read.descriptor.provisional && item.read.descriptor.actions.chat.state !== 'unsupported').map(item => item.instanceId))
-    return catalog.models.filter(model => ready.has(model.instanceId))
-  }, [catalog.instances, catalog.models])
+  const usableModels = catalog.models
   const runtimeDefaults = useApp(state => state.settings?.acp?.runtimeDefaults)
   const primarySlot = useLocalExecutionSlot(state => state.defaultSlot)
   const explicitPrimary = !taskScope && Boolean(primarySlot.runtimeId || primarySlot.runtimeKind !== 'codex' || primarySlot.model !== 'follow-runtime')
-  const primaryRuntime = explicitPrimary ? primarySlot.runtimeId || (primarySlot.runtimeKind === 'claude-code' ? 'claude' : primarySlot.runtimeKind) : undefined
+  const primaryRuntime = explicitPrimary ? resolveRuntimeInstanceId(primarySlot.runtimeKind, primarySlot.runtimeId) : undefined
   const canSteer = Boolean(activeRun && descriptor?.actions.steer?.state === 'verified')
   const [sideCleanup, setSideCleanup] = useState<{ owner: string; threadId: string; commandId: string; reason: string }>()
   const [sideInputFailure, setSideInputFailure] = useState<{ owner: string; reason: string }>()
@@ -1110,8 +1105,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   useLayoutEffect(() => {
     if (!supportsProjectRole || !writable || !projectRoleRequest) return
     openDraft('', projectRoleRequest)
+    void catalog.ensure(projectRoleRequest.instanceId, 'local')
     onProjectRoleOpened?.()
-  }, [onProjectRoleOpened, projectRoleRequest, supportsProjectRole, writable])
+  }, [onProjectRoleOpened, projectRoleRequest, supportsProjectRole, writable, catalog.ensure])
 
   const composer = useComposerSend({
     root, threadId: target?.threadId ?? null, scopeKey: draftScopeKey, interactive: writable, task,
@@ -1119,6 +1115,24 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     runtimeMode: supportsPersonalModes && !target ? draftRuntimeMode : undefined,
     interactionMode: supportsPersonalModes && !target ? draftInteractionMode : undefined,
     agentContext: activeAgentContext,
+    validateSelection: selection => {
+      const unavailable = unavailableModelReason(catalog, selection)
+      if (unavailable || target || draftRole || !supportsAgent || lockedThread) return unavailable
+      const currentId = useAgentChatBridge.getState().selectedAgentId
+      if (currentId !== effectiveAgentId) return '对话对象已变更，请确认后再发送。'
+      if (!currentId) return undefined
+      const current = buildCruxAgentContext(useCrux.getState().snapshot, currentId)
+      if (!current || !activeAgentContext || current.spaceId !== activeAgentContext.spaceId ||
+        current.instanceId !== activeAgentContext.instanceId || current.preferredModel !== activeAgentContext.preferredModel) {
+        return 'Agent 或其本机引擎配置已变更，请重新选择对话对象。'
+      }
+      const defaultId = useApp.getState().settings?.acp?.runtimeDefaults?.[selection.instanceId]?.modelId
+      const expected = matchCatalogModelForRuntime(catalog, current.instanceId, current.preferredModel, undefined, defaultId)
+      if (!expected || selection.instanceId !== expected.instanceId || selection.id !== expected.id) {
+        return '无法确认 Agent 的原模型，请刷新模型目录或修改本机引擎设置。'
+      }
+      return undefined
+    },
     workTaskSource: source === 'work' && !taskScope,
     running: Boolean(activeRun), canSteer, onAccepted,
     onSideChat: projection && !archivedThread ? input => { setSideInputFailure(undefined); return sideChat.open(input) } : undefined,
@@ -1293,7 +1307,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (startChatNonce === lastHandledStartNonce.current) return
     lastHandledStartNonce.current = startChatNonce
     if ((source === 'work' || source === 'code') && !taskScope && !compact) {
-      select(null)
+      openDraft()
       requestAnimationFrame(() => {
         if (!targetRef.current && canInteract()) composerRef.current?.focus()
       })
@@ -1319,21 +1333,28 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     })
   }, [pendingDraftNonce, pendingDraftText, pendingDraftMode, composer.draftKey, canInteract])
 
-  // 选定空间 Agent 后，自动根据其本机执行槽偏好匹配对应真实 Runtime 实例模型与预设思考强度
   const runtimeLaunchConfigs = useCollaborationPlatform((state) => state.runtimeLaunchConfigs)
-  const appliedAgentModelRef = useRef<string | null>(null)
-  useEffect(() => {
-    if (!activeAgentContext || target || catalog.models.length === 0) return
-    const key = `${activeAgentContext.id}:${activeAgentContext.runtimeKind}:${activeAgentContext.preferredModel}`
-    if (appliedAgentModelRef.current === key) return
-    const matched = matchCatalogModelForRuntime(catalog, activeAgentContext.runtimeKind, activeAgentContext.preferredModel, runtimeLaunchConfigs)
-    if (matched) {
-      appliedAgentModelRef.current = key
-      composer.setModel(matched)
-    }
-  }, [activeAgentContext, target, catalog, composer, runtimeLaunchConfigs])
+  const [assignedOverride, setAssignedOverride] = useState<{ key: string; model: ComposerModel }>()
+  const assignedDraft = !target && Boolean(draftRole || effectiveAgentId)
+  const assignedInstanceId = assignedDraft ? draftRole?.instanceId ?? activeAgentContext?.instanceId : undefined
+  const assignedInstance = catalog.instances.find(item => item.instanceId === assignedInstanceId)
+  const assignedDefault = assignedInstanceId && draftRole?.modelId !== null ? runtimeDefaults?.[assignedInstanceId]?.modelId : undefined
+  const preferredModel = draftRole ? draftRole.modelId ?? 'follow-runtime' : activeAgentContext?.preferredModel
+  const assignedModel = assignedDraft && preferredModel
+    ? matchCatalogModelForRuntime(catalog, assignedInstanceId, preferredModel, runtimeLaunchConfigs, assignedDefault)
+    : null
+  const assignedRead = assignedInstance?.read
+  const assignedIssue = !assignedDraft || assignedModel ? undefined
+    : !draftRole && !activeAgentContext ? '原 Agent 或其空间不可用，请重新选择对话对象。'
+    : !assignedInstanceId ? '请先为这个 Agent 选择本机引擎。'
+      : catalog.status === 'failed' ? catalog.error
+        : catalog.status === 'ready' && !assignedInstance ? '原引擎未登记或已停用，请检查引擎设置。'
+          : !assignedRead || assignedRead.status === 'loading' || assignedRead.status === 'ready' && assignedRead.refreshing ? '正在读取角色模型…'
+            : assignedRead.error ?? (assignedRead.status === 'ready' ? assignedRead.refreshError : undefined) ?? (assignedRead.status === 'ready' && assignedRead.descriptor.provisional
+              ? '请打开模型选择器，获取该引擎的模型。' : '无法确认角色的模型，请刷新目录或修改角色设置。')
+  const assignedKey = assignedModel && JSON.stringify([composer.draftKey, draftRole?.revision, activeAgentContext?.id,
+    assignedModel.instanceId, assignedModel.id, assignedModel.options])
 
-  // 进入工作台只读取目录预览，选择引擎或明确刷新时再请求实时目录。
   const catalogRefresh = catalog.refresh
   const catalogEnsure = catalog.ensure
   const modelSettingsResumeDraft = useApp(state => state.modelSettingsResumeDraft)
@@ -1360,15 +1381,22 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (!writable || catalog.status !== 'ready') return
     if (resumingAfterModelSettings && (settingsCatalogId !== modelSettingsResumeDraft?.id || target && !instanceId)) return
     if (catalog.instances.length === 0) return
+    if (assignedDraft) {
+      if (assignedInstance && !assignedInstance.read) void catalogEnsure(assignedInstance.instanceId)
+      return
+    }
+    const fixedInstance = instanceId ?? composer.model?.instanceId ?? primaryRuntime
+    if (fixedInstance || explicitPrimary) {
+      const entry = catalog.instances.find(item => item.instanceId === fixedInstance)
+      if (entry && !entry.read) void catalogEnsure(entry.instanceId)
+      return
+    }
     const preferredInstances = new Set<string>()
-    if (instanceId) preferredInstances.add(instanceId)
-    else if (composer.model) preferredInstances.add(composer.model.instanceId)
-    else if (primaryRuntime) preferredInstances.add(primaryRuntime)
     const normalizedRoot = projectRootKey(root)
     if (normalizedRoot) {
       const prefs = readModelPickerPreferences(normalizedRoot)
       const latestRecent = prefs.recent[0]?.split('\u0000', 1)[0]
-      if (!primaryRuntime && latestRecent) preferredInstances.add(latestRecent)
+      if (latestRecent) preferredInstances.add(latestRecent)
     }
     if (preferredInstances.size === 0) {
       const codexInstance = catalog.instances.find(item => item.instanceId === 'codex')
@@ -1389,72 +1417,39 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         if (next) void catalogEnsure(next.instanceId)
       }
     }
-  }, [writable, root, target, instanceId, primaryRuntime, composer.model, catalog.status, catalog.instances, catalogEnsure,
+  }, [writable, root, target, instanceId, assignedDraft, assignedInstance, primaryRuntime, explicitPrimary, composer.model, catalog.status, catalog.instances, catalogEnsure,
     resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft?.id, usableModels.length])
 
-  // 自动选模依据实例真实目录。较早返回的实例可先提供默认模型，待最近使用的目录就绪后再恢复偏好。
-  const autoSelectedDraftRef = useRef<{ scopeToken: string; pendingRecentUpgrade: boolean; selectedKey: string } | null>(null)
   useEffect(() => {
-    if (!writable || activeAgentContext || usableModels.length === 0) return
-    if (composer.state.phase !== 'idle' && !(composer.state.phase === 'rejected' && composer.state.restored)) return
-    const scopeToken = `${rootKey}:${composer.draftKey}`
-    const prevAuto = autoSelectedDraftRef.current
-    const currentKey = composer.model ? modelPickerKey(composer.model.instanceId, composer.model.id) : null
-    const normalizedRoot = projectRootKey(root)
-    const prefs = normalizedRoot ? readModelPickerPreferences(normalizedRoot) : undefined
-    const models = instanceId ? usableModels.filter(model => model.instanceId === instanceId) : usableModels
-    const matchedRecent = prefs?.recent
-      .map(key => models.find(model => modelPickerKey(model.instanceId, model.id) === key))
-      .find(model => model !== undefined)
-    if (resumingAfterModelSettings && modelSettingsResumeDraft) {
-      if (settingsCatalogId !== modelSettingsResumeDraft.id || target && !instanceId) return
-      const selected = composer.model ?? (selectedThread ? {
-        instanceId: selectedThread.modelSelection.instanceId, id: selectedThread.modelSelection.model,
-        displayName: selectedThread.modelSelection.model, options: selectedThread.modelSelection.options,
-      } : null)
-      const matching = selected && models.find(model => model.instanceId === selected.instanceId && model.id === selected.id)
-      const chosen = matching || matchedRecent || models.find(model => model.isDefault) || models[0]
-      if (!chosen || !useApp.getState().consumeModelSettingsResume(composer.draftKey, modelSettingsOwner(code), modelSettingsResumeDraft.id)) return
-      if (!matching || selected && unavailableModelReason(catalog, selected)) {
-        composer.setModel({ instanceId: chosen.instanceId, id: chosen.id, displayName: chosen.displayName })
-      }
-      return
-    }
-    if (target) return
-    if (composer.model && (!prevAuto || prevAuto.scopeToken !== scopeToken || prevAuto.selectedKey !== currentKey ||
-      !(prevAuto.pendingRecentUpgrade || unavailableModelReason(catalog, composer.model)))) return
+    if (!writable || !resumingAfterModelSettings || !modelSettingsResumeDraft || settingsCatalogId !== modelSettingsResumeDraft.id) return
+    useApp.getState().consumeModelSettingsResume(composer.draftKey, modelSettingsOwner(code), modelSettingsResumeDraft.id)
+  }, [writable, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft, composer.draftKey, code])
 
-    const recentInstance = prefs?.recent[0]?.split('\u0000', 1)[0]
-    const recentRead = catalog.instances.find(item => item.instanceId === recentInstance)?.read
-    const preferredInstance = primaryRuntime ?? recentInstance ?? 'codex'
-    const configured = primaryRuntime && primarySlot.model !== 'follow-runtime'
-      ? primarySlot.model : runtimeDefaults?.[preferredInstance]?.modelId
-    const chosen = models.find(model => model.instanceId === preferredInstance && model.id === configured)
-      ?? (primaryRuntime ? models.find(model => model.instanceId === primaryRuntime && model.isDefault) : undefined)
-      ?? matchedRecent
-      ?? models.find(model => model.instanceId === 'codex' && model.isDefault)
-      ?? models.find(model => model.isDefault)
-      ?? models[0]
-    if (chosen) {
-      const nextKey = modelPickerKey(chosen.instanceId, chosen.id)
-      autoSelectedDraftRef.current = {
-        scopeToken,
-        pendingRecentUpgrade: Boolean(recentInstance && nextKey !== prefs?.recent[0] && (!recentRead ||
-          recentRead.status === 'loading' || recentRead.status === 'ready' && recentRead.descriptor.provisional)),
-        selectedKey: nextKey,
-      }
-      if (nextKey !== currentKey) {
-        const presetOptions = resolveCatalogPresetOptions(catalog, chosen, runtimeLaunchConfigs)
-        composer.setModel({
-          instanceId: chosen.instanceId,
-          id: chosen.id,
-          displayName: chosen.displayName,
-          ...(presetOptions?.length ? { options: presetOptions } : {}),
-        })
-      }
-    }
-  }, [writable, target, instanceId, selectedThread, composer.model, composer.state, composer.draftKey, composer.setModel, activeAgentContext,
-    catalog, usableModels, root, rootKey, code, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft, runtimeLaunchConfigs, primaryRuntime, primarySlot.model, runtimeDefaults])
+  const usePrimary = !target && !assignedDraft && !composer.model && explicitPrimary
+  const primaryModel = usePrimary && primaryRuntime
+    ? matchCatalogModelForRuntime(catalog, primaryRuntime, primarySlot.model, runtimeLaunchConfigs, runtimeDefaults?.[primaryRuntime]?.modelId)
+    : null
+  const primaryIssue = usePrimary && !primaryModel && catalog.status === 'ready'
+    ? '无法确认主力引擎的默认模型，请获取模型目录或手动选择其他模型。' : undefined
+  useEffect(() => {
+    if (!writable || target || assignedDraft || explicitPrimary || composer.model || !usableModels.length || resumingAfterModelSettings) return
+    if (composer.state.phase !== 'idle' && !(composer.state.phase === 'rejected' && composer.state.restored)) return
+    const normalizedRoot = projectRootKey(root)
+    const recent = normalizedRoot ? readModelPickerPreferences(normalizedRoot).recent[0] : undefined
+    const previous = recent && usableModels.find(model => modelPickerKey(model.instanceId, model.id) === recent)
+    const preferred = previous || usableModels.find(model => model.isDefault)
+    if (!preferred || recent && !previous && !taskScope) return
+    const configured = runtimeDefaults?.[preferred.instanceId]?.modelId
+    const chosen = configured
+      ? usableModels.find(model => model.instanceId === preferred.instanceId && model.id === configured)
+      : preferred
+    if (!chosen) return
+    composer.setModel({
+      instanceId: chosen.instanceId, id: chosen.id, displayName: chosen.displayName,
+      options: resolveCatalogPresetOptions(catalog, chosen, runtimeLaunchConfigs),
+    })
+  }, [writable, target, assignedDraft, explicitPrimary, composer.model, composer.state, composer.setModel,
+    catalog, usableModels, root, taskScope, resumingAfterModelSettings, runtimeLaunchConfigs, runtimeDefaults])
   const canPreselectTask = composer.state.phase === 'idle' || (composer.state.phase === 'rejected' && composer.state.restored)
   const workTask = useWorkTaskActions({
     root, threadId: hostThreadId, isWork: source === 'work', enabled: source === 'work' && writable && !archivedThread && (!target || Boolean(projection)),
@@ -1474,13 +1469,18 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       current.state.phase === 'idle' || current.state.phase === 'rejected' && current.state.restored
         ? { ...current, codeTask: undefined } : current),
   })
-  const selectedModel = composer.model ?? (selectedThread ? {
+  const threadModel = selectedThread ? {
     instanceId: selectedThread.modelSelection.instanceId,
     id: selectedThread.modelSelection.model,
     options: selectedThread.modelSelection.options,
     displayName: catalog.models.find(model => model.instanceId === selectedThread.modelSelection.instanceId
       && model.id === selectedThread.modelSelection.model)?.displayName ?? selectedThread.modelSelection.model,
-  } : null)
+  } : null
+  const selectedModel = assignedDraft
+    ? assignedOverride && assignedOverride.key === assignedKey ? assignedOverride.model : assignedModel
+    : composer.model ?? threadModel ?? primaryModel
+  const acpSelection = catalog.instances.some(item => item.instanceId === selectedModel?.instanceId && item.driverKind === 'acp')
+  const acpPlanIssue = acpSelection && effectiveInteractionMode === 'plan' ? '当前引擎无法保证只读，请退出规划模式后再发送。' : undefined
   const submission = composer.state.phase === 'idle' ? undefined : composer.state.submission
   const submitting = composer.state.phase === 'submitting' || composer.state.phase === 'accepted'
   const outcomeUnknown = composer.state.phase === 'unknown'
@@ -1553,6 +1553,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       useConversationNavigation.getState().setActiveCodeTarget(null)
     }
     if (supportsProjectRole) {
+      if (role) selectChatAgent(null)
       rememberProjectRole(rootKey, role)
       setProjectRole(role)
     }
@@ -1754,7 +1755,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const startNewConversation = useCallback((agentId?: string | null): void => {
     if (agentId !== undefined) {
       selectChatAgent(agentId)
-      appliedAgentModelRef.current = null
+      setAssignedOverride(undefined)
       if (agentId && cruxSnapshot) {
         const agent = cruxSnapshot.agents.find((item) => item.id === agentId)
         if (agent) {
@@ -2081,30 +2082,30 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onOpenRelatedThread={openRelatedThread}
     onStopSubagent={writable ? handleStopSubagent : undefined}
     stoppingChildThreadId={stoppingSubagentId} />
-  const agentPickerControl = !lockedThread && (source === 'work' || source === 'code') && !taskScope && !compact && !target ? (
+  const agentPickerControl = !lockedThread && supportsAgent && !target && !draftRole ? (
     <Dropdown width={300} className="min-w-0 max-w-52" trigger={({ open, toggle }) => (
       <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-primary"
         aria-label="选择对话对象" aria-expanded={open} onClick={toggle}>
         {activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : <BrandMark size={16} />}
-        <span className="min-w-0 truncate font-medium">{activeAgentContext ? activeAgentContext.name : 'CruxBot'}</span>
+        <span className="min-w-0 truncate font-medium">{activeAgentContext?.name ?? (effectiveAgentId ? '重新选择 Agent' : 'CruxBot')}</span>
         <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
       </button>
     )}>
       {(close) => (
         <div className="flex flex-col gap-0.5 p-1">
           <DropdownHeader>选择对话对象</DropdownHeader>
-          <button type="button" onClick={() => { selectChatAgent(null); appliedAgentModelRef.current = null; close() }}
+          <button type="button" onClick={() => { selectChatAgent(null); setAssignedOverride(undefined); close() }}
             className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
             <BrandMark size={16} />
             <span className="min-w-0 flex-1 truncate">CruxBot（通用自由对话）</span>
-            {!activeAgentContext && <Check size={14} className="shrink-0 text-my-icon-accent" />}
+            {!effectiveAgentId && <Check size={14} className="shrink-0 text-my-icon-accent" />}
           </button>
           {chatEligibleAgents.length > 0 && <div className="my-menu-divider" role="separator" />}
           {chatEligibleAgents.length > 0 && <DropdownHeader>空间 Agent（自动注入指令与技能）</DropdownHeader>}
           {chatEligibleAgents.map(({ agent, spaceName }) => {
             const selected = activeAgentContext?.id === agent.id
             return (
-              <button key={agent.id} type="button" onClick={() => { selectChatAgent(agent.id); appliedAgentModelRef.current = null; close() }}
+              <button key={agent.id} type="button" onClick={() => { selectChatAgent(agent.id); setAssignedOverride(undefined); close() }}
                 className="flex min-h-9 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
                 <AgentAvatar avatarId={agent.avatarId} size={20} />
                 <span className="min-w-0 flex-1">
@@ -2426,6 +2427,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         } : {}),
       }
     }
+    if (!target && acpSelection) {
+      return {
+        id: `acp-permissions:${selectedModel?.instanceId}`,
+        tone: 'neutral',
+        title: '工具权限由本机引擎控制，部分文件修改或命令可能直接执行。',
+      }
+    }
     return null
   })()
 
@@ -2601,7 +2609,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     {queueTray}
     <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
   </div> : <ConversationComposer
-    interactive={writable && !read?.error} send={composer} catalog={catalog} model={selectedModel}
+    interactive={writable && !read?.error} send={composer} model={selectedModel}
+    catalog={assignedDraft ? { ...catalog, models: catalog.models.filter(model => model.instanceId === assignedModel?.instanceId && model.id === assignedModel.id) } : catalog}
     root={root}
     placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
@@ -2610,11 +2619,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     quietDisabled={isChassisUnavailable}
     suppressModelStatusHint={isChassisUnavailable}
     onOpenModelSettings={aggregatedMode ? () => useApp.getState().openModelSettingsFromChat(composer.draftKey, code, modelSettingsOwner(code)) : undefined}
-    onCurrentModelSelected={() => { autoSelectedDraftRef.current = null }}
-    onModelChange={(nextModel) => {
-      autoSelectedDraftRef.current = null
-      composer.setModel(nextModel)
-    }} lockedInstanceId={instanceId}
+    onCurrentModelSelected={() => { if (primaryModel) composer.setModel(primaryModel) }}
+    onModelChange={next => {
+      if (!assignedDraft) composer.setModel(next)
+      else if (assignedKey && next && next.instanceId === assignedModel?.instanceId && next.id === assignedModel.id) {
+        setAssignedOverride({ key: assignedKey, model: next })
+      }
+    }} lockedInstanceId={instanceId ?? assignedInstanceId}
     running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
     canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
     onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
@@ -2629,9 +2640,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
       onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
     contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
+      allowProviderChange={supportsPersonalModes && projection.relations.parent?.access !== 'read-only' && !lockedThread}
       compactAvailable={descriptor?.actions.compact.state === 'verified' ||
         (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
-      modelOptions={catalog.models}
+      catalog={catalog}
       onHandoffAccepted={() => setListRevision(value => value + 1)}
       onProviderSwitched={nextModel => {
         composer.setModel(nextModel)
@@ -2654,7 +2666,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }] : []),
       ] }),
     } : undefined}
-    disabledReason={target && !projection && !read?.error ? '正在读取原会话…' : undefined}
+    disabledReason={target && !projection && !read?.error ? '正在读取原会话…' : assignedIssue ?? primaryIssue ?? acpPlanIssue}
     editorRef={composerRef} previousPrompt={previousPrompt?.text}
     promptHistoryMessages={projection?.messages}
     promptSuggestion={projection && !archivedThread && !read?.error ? deriveNextPromptSuggestion({
@@ -2669,16 +2681,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       .map(({ id, title }) => ({ id, title }))}
     runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
     interactionMode={supportsPersonalModes ? effectiveInteractionMode : undefined}
-    onRuntimeModeChange={supportsPersonalModes ? (next) => {
+    onRuntimeModeChange={supportsPersonalModes && !acpSelection ? (next) => {
       if (projection) applyControl(controller.setRuntimeMode(next))
       else setDraftRuntimeMode(next)
     } : undefined}
-    onInteractionModeChange={supportsPersonalModes ? (next) => {
+    onInteractionModeChange={supportsPersonalModes && (!acpSelection || effectiveInteractionMode === 'plan') ? (next) => {
       if (projection) applyControl(controller.setInteractionMode(next))
       else setDraftInteractionMode(next)
     } : undefined}
     modesDisabled={!writable || Boolean(read?.error)}
-    multiModel={!target && !taskScope && writable ? {
+    multiModel={!target && !taskScope && !assignedDraft && writable ? {
       selectedModels: multiModel.selectedModels,
       sending: multiModel.sending,
       issue: multiModel.issue,
@@ -3685,7 +3697,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </span>
               <span className="inline-flex items-center gap-1 rounded-my-base border border-my-line bg-my-panel px-2.5 py-1">
                 <Cpu size={12} aria-hidden="true" />
-                <span>{runtimeKindLabel(activeAgentContext.runtimeKind)}</span>
+                <span>{assignedInstance?.displayName ?? activeAgentContext.instanceId ?? '未选择本机引擎'}</span>
               </span>
               {activeAgentContext.skills.length > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-my-base border border-my-line bg-my-panel px-2.5 py-1 tabular-nums">

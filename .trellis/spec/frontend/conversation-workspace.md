@@ -42,7 +42,11 @@ Use `conversation-storage.ts` for work-root selection and `workbench-persistence
 
 Personal conversations use the `chat` route and a real configured assistant by default. The editable draft requires no team membership, logical project, profile chooser, Git repository or Trellis initialization. Native execution starts only on Send. Missing configuration preserves the draft and offers the actual model/runtime settings.
 
-Profiles remain named local project-scoped assistant roles in the engineering console. Its role-library action opens the existing chooser; Codex/Claude Code and Pi are execution engines beneath roles. Install in the relevant panel, refresh from actual returned runtime state, and distinguish installed-awaiting-connection from missing installation. Model controls consume actual connected-session capabilities and acknowledged configuration; the current profile DTO has no persisted default model. Do not simulate team sharing or per-role tool/knowledge isolation. Additional project skills can be selected per role through skillPaths; retain native inherited skills, missing selections and failed-save drafts. Use real Studio metadata and reject stale/hidden/root-changed scan results. Keep current session snapshots separate from edits to defaults for future sessions. Consume the application sidebar width/resize component, including collapsed/mobile reopen behavior.
+工程角色保存 `runtimeId` 和 `modelId`。缺省继承该实例默认模型，`null` 使用原生默认值，字符串按完整 ID 匹配。角色版本覆盖指令、引擎和模型配置。启动时 daemon 从授权工程复核版本与实际目标，首轮确认自动模型，后续使用会话快照。更换引擎时清除旧模型覆盖。保留 `skillPaths`、缺失项和保存失败的草稿。
+
+空间 Agent 使用本机绑定的 `instanceId`、原生模型 ID 和支持的参数。只有 `custom` 分类的旧记录需要补选本机实例。目标目录加载中、缺少匹配项或配置变化时保留草稿并提示处理。不得依靠名称子串、目录顺序、其他实例或同名模型代选。角色和 Agent 的初始选择只用于新对话，已有对话的切换和接力使用原有显式入口。
+
+空间 Agent 的模型参数按当前草稿和绑定独立保存，切回普通对话时保留原有选择。发送前重查 Agent、空间、实例和模型。主力实例或显式模型不可用时等待用户重选，不能改用其他目录的首项。ACP 实时刷新失败后，打开选择器或切换标签不能使旧目录重新可选。首次发送前说明工具权限由本机引擎控制。
 
 ### Private conversation ownership
 

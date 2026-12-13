@@ -108,7 +108,9 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
     try {
       const reply = await client.catalog({ instanceId })
       if (!live.current || !currentSource.current.owns()) return
-      if (!reply.ok || !reply.value.descriptor) throw Error(reply.ok ? '原实例未提供只读规划目录。' : reply.error)
+      if (!reply.ok || !reply.value.descriptor || reply.value.purpose || !reply.value.drivers.some(driver => driver.instanceId === instanceId)) {
+        throw Error(reply.ok ? '原实例未提供只读规划目录。' : reply.error)
+      }
       const descriptor = reply.value.descriptor
       setDescriptions(previous => ({ ...previous, [instanceId]: { status: 'ready', descriptor } }))
     } catch (cause) {

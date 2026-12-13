@@ -22,10 +22,12 @@ import { ProfileMcpServers } from './ProfileMcpServers'
 import { RuntimeConfigFields } from './RuntimeConfigFields'
 import { cleanRuntimeConfig, runtimeConfigError } from './runtime-config'
 import type { AcpAgentProfile, AcpAgentStatus } from '../../../shared/types'
+import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 
-export function ProfileEditor({ initial, agents, root, isNew = false, inline = false, isCurrent, onAgentsChange, onSaved, onDeleted, onClose }: {
+export function ProfileEditor({ initial, agents, catalog, root, isNew = false, inline = false, isCurrent, onAgentsChange, onSaved, onDeleted, onClose }: {
   initial: AcpAgentProfile
   agents: AcpAgentStatus[]
+  catalog: ConversationModelCatalog
   root: string
   isNew?: boolean
   inline?: boolean
@@ -38,6 +40,11 @@ export function ProfileEditor({ initial, agents, root, isNew = false, inline = f
   const formId = useId()
   const [draft, setDraft] = useState(initial)
   const selectedEngine = agents.find(agent => (agent.runtimeId ?? agent.id) === draft.runtimeId)
+  const driver = catalog.instances.find(instance => instance.instanceId === draft.runtimeId)
+  const ensure = catalog.ensure
+  useEffect(() => {
+    if (driver && !driver.read) void ensure(driver.instanceId)
+  }, [driver, ensure])
   const launchKind = selectedEngine?.launchKind
   const sdk = launchKind === 'sdk'
   const canInteract = useInteractionGuard()
@@ -85,12 +92,18 @@ export function ProfileEditor({ initial, agents, root, isNew = false, inline = f
       <form id={formId} className="my-scrollbar min-h-0 space-y-3 overflow-y-auto p-4" onSubmit={(event) => { event.preventDefault(); void save() }}>
         <label className="block text-my-sm text-my-secondary">角色名称<input autoFocus required maxLength={100} placeholder="例如：产品助手、前端研发" className="my-input mt-1 w-full" value={draft.name} disabled={pending} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
         <label className="block text-my-sm text-my-secondary">角色职责<input placeholder="用一句话说明这个角色负责什么" className="my-input mt-1 w-full" value={draft.description} disabled={pending} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-        <label className="block text-my-sm text-my-secondary">执行引擎<Select ariaLabel="角色执行引擎" className="mt-1 w-full" value={draft.runtimeId} disabled={pending} onChange={(runtimeId) => setDraft({ ...draft, runtimeId })} options={[
-          ...(!agents.some((agent) => (agent.runtimeId ?? agent.id) === draft.runtimeId) ? [{ value: draft.runtimeId, label: draft.runtimeId || '选择执行引擎' }] : []),
-          ...agents.map((agent) => ({ value: agent.runtimeId ?? agent.id, label: `${agent.name} · ${runtimeHealthLabel(agent)}` }))
+        <label className="block text-my-sm text-my-secondary">执行引擎<Select ariaLabel="角色执行引擎" className="mt-1 w-full" value={draft.runtimeId} disabled={pending} onChange={(runtimeId) => {
+          if (runtimeId !== draft.runtimeId) setDraft({ ...draft, runtimeId, modelId: undefined })
+        }} options={[
+          ...(!driver ? [{ value: draft.runtimeId, label: selectedEngine?.name || draft.runtimeId || '选择执行引擎', disabled: true }] : []),
+          ...catalog.instances.map(instance => ({ value: instance.instanceId, label: instance.displayName
+            ?? agents.find(agent => (agent.runtimeId ?? agent.id) === instance.instanceId)?.name ?? instance.instanceId }))
         ]} /></label>
+        {!driver && catalog.status === 'ready' && <p className="my-item-description" role="status">原引擎未登记或已停用，请在设置中检查，或选择其他引擎。</p>}
         {onAgentsChange && <ProfileDisclosure title="引擎安装与本机环境" subtitle={runtimeHealthLabel(agents.find((agent) => (agent.runtimeId ?? agent.id) === draft.runtimeId))} defaultOpen={!agents.find((agent) => (agent.runtimeId ?? agent.id) === draft.runtimeId)?.available}><RuntimePanel agents={agents} onChange={onAgentsChange} isCurrent={isCurrent} runtimeId={draft.runtimeId} heading={false} /></ProfileDisclosure>}
-        <RuntimeConfigFields role runtimeId={draft.runtimeId} launchKind={launchKind} value={draft} disabled={pending} onChange={patch => setDraft(previous => ({ ...previous, ...patch }))} />
+        <RuntimeConfigFields role runtimeId={draft.runtimeId} launchKind={launchKind} value={draft} disabled={pending}
+          modelCatalog={driver?.read} onRefreshModels={driver ? () => void ensure(driver.instanceId, true) : undefined}
+          onChange={patch => setDraft(previous => ({ ...previous, ...patch }))} />
         <label className="block text-my-sm text-my-secondary">角色指令<textarea rows={5} className="my-input mt-1 !h-auto w-full resize-y py-2" value={draft.instructions} disabled={pending} placeholder="写明工作边界、处理步骤和输出要求。例如：先澄清需求，完成 PRD 后等待我确认。" onChange={(event) => setDraft({ ...draft, instructions: event.target.value })} /></label>
         <ProfileDisclosure title="项目技能" subtitle={`已选 ${draft.skillPaths?.length ?? 0} / 32`}><ProfileSkills root={root} value={draft.skillPaths ?? []} disabled={pending} isCurrent={isCurrent} onChange={(skillPaths) => setDraft({ ...draft, skillPaths })} /></ProfileDisclosure>
         {sdk && <ProfileMcpServers value={draft.mcpServerNames ?? []} disabled={pending} onChange={(mcpServerNames) => setDraft({ ...draft, mcpServerNames })} />}

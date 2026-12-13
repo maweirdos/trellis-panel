@@ -242,6 +242,7 @@ export interface ProjectMeta {
 }
 
 export interface ProjectSnapshot {
+  projectGeneration?: number
   meta: ProjectMeta
   tasks: TaskInfo[]
   archived: TaskInfo[]

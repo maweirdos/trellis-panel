@@ -11,6 +11,7 @@ import { useMy } from '../my/store'
 import { Button, DisclosureGrid, Dropdown, ModalPresence, SearchInput } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
+import { useConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 import { ProfileEditor } from './ProfileEditor'
 import { isStarterRole, rolesForDisplay } from './role-presentation'
 import { RuntimePanel } from './RuntimePanel'
@@ -44,12 +45,16 @@ export function ConversationRoles({ root, onStart }: {
     setLoading(false)
   }, [isCurrent])
   const [revision, setRevision] = useState(0)
+  const settingsRevision = useApp(state => state.settingsRevision)
+  const catalog = useConversationModelCatalog(root, active && hasIpc, `roles:${revision}:${settingsRevision}`)
+  const refreshCatalog = catalog.refresh
   useEffect(() => {
     if (!active || !hasIpc) return
     const controller = new AbortController()
     void refresh(controller.signal)
+    void refreshCatalog()
     return () => controller.abort()
-  }, [active, refresh, revision])
+  }, [active, refresh, refreshCatalog, revision])
 
   const filter = query.trim().toLowerCase()
   const visible = rolesForDisplay(profiles.filter(role =>
@@ -63,7 +68,7 @@ export function ConversationRoles({ root, onStart }: {
     try {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(conversationRoleRevisionText(role)))
       const revision = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-      if (current()) onStart({ id: role.id, name: role.name, revision })
+      if (current()) onStart({ id: role.id, name: role.name, revision, instanceId: role.runtimeId, modelId: role.modelId })
     } catch {
       if (current()) setError('无法确认角色版本，请重新选择。')
     }
@@ -81,10 +86,10 @@ export function ConversationRoles({ root, onStart }: {
     </article>
   )
   const createRole = (): void => {
-    const engines = agents.filter(agent => agent.id === 'codex' || agent.id === 'claude')
-    const engine = engines.find(agent => agent.enabled && agent.available && agent.health === 'ready') ?? engines[0] ?? agents[0]
+    const engines = agents.filter(agent => agent.enabled && catalog.instances.some(driver => driver.instanceId === (agent.runtimeId ?? agent.id)))
+    const engine = engines.find(agent => agent.available && agent.health === 'ready') ?? engines.find(agent => agent.available)
     setEditor({ id: crypto.randomUUID(), name: '', description: '', instructions: '',
-      runtimeId: engine?.runtimeId ?? engine?.id ?? '', maxTurnMinutes: 30 })
+      runtimeId: engine?.runtimeId ?? engine?.id ?? catalog.instances[0]?.instanceId ?? '', maxTurnMinutes: 30 })
   }
 
   return <section className="acp-catalogue my-scrollbar h-full" aria-label="角色管理">
@@ -110,7 +115,7 @@ export function ConversationRoles({ root, onStart }: {
       <div className="acp-catalogue-tools">
         <SearchInput value={query} onChange={setQuery} size="sm" placeholder="搜索角色" />
       </div>
-      {error && <FeedbackNotice variant="bar" title="无法读取角色" description={error}
+      {(error || catalog.error) && <FeedbackNotice variant="bar" title="无法读取角色或引擎" description={error || catalog.error}
         actions={<Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>重试</Button>} />}
       <div className="acp-agent-grid">{custom.map(renderRole)}</div>
       {!visible.length && !error && <p className="my-item-description" role="status">
@@ -120,7 +125,8 @@ export function ConversationRoles({ root, onStart }: {
         <div className="acp-agent-grid">{starter.map(renderRole)}</div>
       </StarterRolesDisclosure>}
       <ModalPresence value={editor}>{(activeEditor) => <ProfileEditor key={activeEditor.id} initial={activeEditor} isNew={!profiles.some(role => role.id === activeEditor.id)}
-        agents={agents} root={root} isCurrent={isCurrent} onAgentsChange={setAgents} onClose={() => setEditor(undefined)}
+        agents={agents} catalog={catalog} root={root} isCurrent={isCurrent}
+        onAgentsChange={next => { setAgents(next); void catalog.refresh(true) }} onClose={() => setEditor(undefined)}
         onSaved={saved => {
           setProfiles(current => [...current.filter(role => role.id !== saved.id), saved])
           setEditor(undefined)

@@ -5,21 +5,25 @@ import {
   Download, ExternalLink, Eye, EyeOff, FolderOpen, Globe, HardDrive, Layers, Loader2, LocateFixed, Lock, Monitor,
   Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { DesktopTeamConnection } from '@shared/team-desktop'
 import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
 import { isDaemonVersionError } from '../../../shared/daemon/health-errors'
 import { api, hasIpc } from '../api'
 import { useDaemonRecoveryEffect } from '../daemon/useDaemonHealth'
 import { cleanRuntimeConfig, runtimeConfigError } from '../acp/runtime-config'
-import { runtimeConnectionState, runtimeHealthLabel } from '../acp/runtime-status'
+import { runtimeConnectionState } from '../acp/runtime-status'
+import {
+  canInstallRuntime, canTestRuntime, openLocalProviders, runtimeInstanceId, runtimeIssue,
+  runtimeSettingsState, useRuntimeSettingsCatalog
+} from '../acp/runtime-settings'
 import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
 import { useInteractionActive, useInteractionSignal } from '../utils/interaction-scope'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { confirmDialog } from '../components/Dialogs'
 import { Select } from '../components/Select'
 import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { useConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
+import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import {
   useCollaborationPlatform,
   type CustomRuntimeConfig,
@@ -27,7 +31,7 @@ import {
 } from '../crux/collaboration-platform-store'
 import {
   APPROVAL_OPTIONS_BY_RUNTIME,
-  resolveRuntimeBrandId,
+  resolveRuntimeInstanceId,
   toCruxRuntimeKind,
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS,
@@ -63,7 +67,8 @@ interface UnifiedRuntimeItem {
   protocolLabel: string
   agent?: AcpAgentStatus
   custom?: CustomRuntimeConfig
-  ready: boolean
+  details?: ReturnType<typeof runtimeSettingsState>
+  probeError?: string
   awaitingVerification: boolean
   needsAttention: boolean
   updateAvailable: boolean
@@ -181,10 +186,6 @@ function resolveSetupStepState(
   return 'pending'
 }
 
-function isSupportedBuiltin(agent: AcpAgentStatus): boolean {
-  return agent.launchKind !== 'custom' && agent.id !== 'opencode'
-}
-
 function middleTruncatePath(raw: string, maxLen = 46): string {
   if (!raw || raw.length <= maxLen) return raw
   const sep = raw.includes('\\') ? '\\' : '/'
@@ -201,36 +202,17 @@ function extractBinaryLabel(raw: string, fallback: string): string {
   return segments[segments.length - 1] || fallback
 }
 
-function protocolLabelFor(agent: AcpAgentStatus): string {
-  if (agent.launchKind === 'sdk') return '内置 SDK'
-  if (agent.launchKind === 'bundled') return '托管 CLI'
-  if (agent.releaseChannel === 'v2') return 'ACP v2'
-  return '本地 CLI'
-}
-
-function railStatusLabel(agent: AcpAgentStatus, ready: boolean, updateAvailable: boolean): string {
-  if (agent.launchKind === 'sdk') return agent.enabled ? '已就绪' : '已停用'
-  if (updateAvailable) return '有新版本'
-  if (runtimeConnectionState(agent) === 'detected') return '已安装，按需连接'
-  if (ready) return '已就绪'
-  if (agent.setupRequired || !agent.available) return '未安装'
-  const raw = runtimeHealthLabel(agent)
-  if (/不兼容/.test(raw)) return '待升级'
-  if (/失败|异常|错误/.test(raw)) return '启动异常'
-  if (/待验证/.test(raw)) return '待测速'
-  return raw
-}
-
-function heroStatusLabel(agent: AcpAgentStatus, updateAvailable: boolean): string {
-  if (agent.launchKind === 'sdk') return agent.enabled ? '内置直连 · 已就绪' : '已停用'
-  if (updateAvailable && agent.latestVersion) return `可升级至 v${agent.latestVersion}`
-  return runtimeHealthLabel(agent)
-}
-
 function runtimeIndicator(item: UnifiedRuntimeItem, stopped: boolean): string {
   if (item.needsAttention) return 'is-warn'
   if (stopped) return 'is-offline'
   return item.awaitingVerification ? '' : 'is-ready'
+}
+
+function probeSource(agent: AcpAgentStatus): string {
+  return JSON.stringify([
+    runtimeInstanceId(agent), agent.enabled, agent.command, agent.executable, agent.args, agent.nodePath, agent.adapterVersion,
+    agent.available, agent.setupRequired, agent.verification?.checkedAt, agent.lastVerification?.checkedAt
+  ])
 }
 
 function parseModelDisplay(id: string, displayName: string): {
@@ -378,14 +360,6 @@ function classifyDriverModelSource(
   return { sourceKind: 'native', sourceLabel: fallbackLabel, groupKey: `native:${fallbackLabel}`, groupLabel: fallbackLabel }
 }
 
-function classifyAiProviderSource(provider: { name: string; baseUrl: string; id: string }): { sourceKind: ModelSourceKind; sourceLabel: string } {
-  const hint = `${provider.name} ${provider.baseUrl} ${provider.id}`
-  if (/magpie/i.test(hint)) {
-    return { sourceKind: 'magpie', sourceLabel: provider.name || 'Magpie' }
-  }
-  return { sourceKind: 'provider', sourceLabel: provider.name || 'AI 供应商' }
-}
-
 type HostVisualState = 'online' | 'busy' | 'warn' | 'offline'
 
 const consoleTabs = [
@@ -436,11 +410,7 @@ function useRuntimeRoles(runtime: UnifiedRuntimeItem | null, models: readonly Mo
       if (agent.archived) continue
       const customId = agentMeta[agent.id]?.customRuntimeId
       const { slot } = state.resolveAgentSlot(agent.id, agent)
-      const runtimeId = resolveRuntimeBrandId(slot)
-      const matches = customId ? customId === runtime.custom?.id
-        : runtimeId === runtime.id || runtimeId === runtime.agent?.id
-          || (runtimeId === 'claude-code' && runtime.id === 'claude')
-          || (runtimeId === 'claude' && runtime.id === 'claude-code')
+      const matches = customId ? customId === runtime.custom?.id : slot.runtimeId === runtime.id
       if (matches) assigned.set(agent, slot.model)
     }
     return assigned
@@ -623,6 +593,7 @@ export function MachineRuntimeConsole({
   const [pendingAction, setPendingAction] = useState<string | null>(null)
   const [checkingRuntimeId, setCheckingRuntimeId] = useState<string | null>(null)
   const [rowError, setRowError] = useState<Record<string, string>>({})
+  const [probeErrors, setProbeErrors] = useState<Record<string, { source: string; message: string }>>({})
   const [setupTasks, setSetupTasks] = useState<Record<string, SetupTaskView>>({})
   const [setupLastPhase, setSetupLastPhase] = useState<Record<string, AcpRuntimeSetupPhase>>({})
   const [setupLogsOpen, setSetupLogsOpen] = useState<Record<string, boolean>>({})
@@ -653,25 +624,31 @@ export function MachineRuntimeConsole({
   const [argDraft, setArgDraft] = useState('')
   const [envKeyDraft, setEnvKeyDraft] = useState('')
   const [envValDraft, setEnvValDraft] = useState('')
-  const [workRoot, setWorkRoot] = useState<string | null>(null)
-
   const activeProjectRoot = useApp((s) => s.snapshot?.meta.root ?? '')
+  const workOwner = useMemo(() => ({ project: activeProjectRoot }), [activeProjectRoot, workspaceContext.key, workspaceContext.actorId,
+    workspaceContext.instanceId, workspaceContext.epoch, workspaceContext.authorizationRevision])
+  const currentWorkOwner = useRef(workOwner)
+  currentWorkOwner.current = workOwner
+  const [workDirectory, setWorkDirectory] = useState<{ owner: typeof workOwner; root: string; error?: string }>()
+  const workRoot = workDirectory?.owner === workOwner ? workDirectory.root : null
   useEffect(() => {
     if (!hasIpc || !active || workRoot !== null) return
     let current = true
-    void api.conversationWorkRoot?.().then((res) => {
-      if (current) setWorkRoot(res.ok ? res.root : '')
-    }).catch(() => { if (current) setWorkRoot('') })
+    if (typeof api.conversationWorkRoot !== 'function') {
+      setWorkDirectory({ owner: workOwner, root: workOwner.project })
+      return
+    }
+    void api.conversationWorkRoot().then((res) => {
+      if (current) setWorkDirectory(res.ok ? { owner: workOwner, root: res.root } : { owner: workOwner, root: '', error: res.error })
+    }).catch((cause: unknown) => {
+      if (current) setWorkDirectory({ owner: workOwner, root: '', error: cause instanceof Error ? cause.message : '无法读取本机对话目录' })
+    })
     return () => { current = false }
-  }, [active, workRoot])
-  const catalogRoot = workRoot === null ? '' : workRoot || activeProjectRoot
+  }, [active, workOwner, workRoot])
+  const catalogRoot = workRoot ?? ''
   const daemonStopped = Boolean(hasIpc && daemon && !daemon.running && !daemonBusy)
-  const catalogActive = active && hasIpc && Boolean(catalogRoot) && stageTab === 'models' && !daemonStopped
-  const modelCatalog = useConversationModelCatalog(catalogRoot, catalogActive, 'runtime-console')
-
-  useEffect(() => {
-    if (catalogActive) void modelCatalog.refresh()
-  }, [catalogActive, modelCatalog.refresh])
+  const catalogActive = active && hasIpc && Boolean(catalogRoot) && !daemonStopped && !daemonBusy
+  const modelCatalog = useRuntimeSettingsCatalog(catalogRoot, catalogActive, agents, 'runtime-console')
 
   const liveRef = useRef(true)
   useEffect(() => active ? ensureExecutionsSubscribed() : undefined, [active, ensureExecutionsSubscribed])
@@ -752,33 +729,34 @@ export function MachineRuntimeConsole({
   }, [])
 
   const unifiedRuntimes = useMemo<UnifiedRuntimeItem[]>(() => {
-    const builtins: UnifiedRuntimeItem[] = agents.filter(isSupportedBuiltin).map((agent) => {
-      const id = agent.runtimeId ?? agent.id
-      const conn = runtimeConnectionState(agent)
-      const updateAvailable = agent.launchKind === 'native' && agent.available && agent.updateStatus === 'available'
-      const ready = agent.launchKind === 'sdk' ? agent.enabled : conn === 'ready'
-      const awaitingVerification = agent.launchKind !== 'sdk' && conn === 'detected'
-      const needsAttention = (!ready && !awaitingVerification) || updateAvailable
-      const rawCmd = agent.launchKind === 'sdk' ? '应用内置 SDK' : (agent.executable || agent.command || id)
-      const binary = extractBinaryLabel(rawCmd, id)
+    const builtins: UnifiedRuntimeItem[] = agents.filter(agent => agent.launchKind !== 'custom').map((agent) => {
+      const id = runtimeInstanceId(agent)
+      const details = runtimeSettingsState(agent, modelCatalog, settings?.acp?.runtimeDefaults?.[id]?.modelId)
+      const updateAvailable = canInstallRuntime(agent) && agent.available && agent.updateStatus === 'available'
+      const probeError = probeErrors[id]?.source === probeSource(agent) ? probeErrors[id].message : undefined
+      const needsAttention = details.needsAttention || updateAvailable || Boolean(probeError)
+      const awaitingVerification = !details.modelReady && !needsAttention
+      const rawCmd = agent.executable || agent.command || id
+      const binary = agent.executable ? agent.executable.split(/[\\/]/).at(-1) || id : extractBinaryLabel(rawCmd, id)
       const suffix = agent.adapterVersion ? `@${agent.adapterVersion.replace(/^v/, '')}` : ''
       return {
         id,
-        brand: id,
-        name: agent.name,
+        brand: id === 'pi-acp' ? 'pi' : id,
+        name: details.name,
         kind: 'builtin',
-        protocolLabel: protocolLabelFor(agent),
+        protocolLabel: details.source,
         agent,
-        ready,
+        details,
+        probeError,
         awaitingVerification,
         needsAttention,
         updateAvailable,
         version: agent.adapterVersion,
-        railStatus: railStatusLabel(agent, ready, updateAvailable),
-        statusText: heroStatusLabel(agent, updateAvailable),
+        railStatus: details.status,
+        statusText: [details.source, details.detection, details.status].join(' · '),
         commandDisplay: rawCmd,
-        binaryLabel: agent.launchKind === 'sdk' ? 'crux-sdk' : suffix && binary.endsWith(suffix) ? binary.slice(0, -suffix.length) : binary,
-        nodeLabel: agent.launchKind === 'sdk' || id === 'zcode' ? '应用内置' : (agent.nodePath ? middleTruncatePath(agent.nodePath, 26) : '由引擎管理')
+        binaryLabel: agent.launchKind === 'sdk' ? 'Pi SDK' : suffix && binary.endsWith(suffix) ? binary.slice(0, -suffix.length) : binary,
+        nodeLabel: agent.nodePath ? middleTruncatePath(agent.nodePath, 26) : '未确认'
       }
     })
     const customs: UnifiedRuntimeItem[] = customRuntimes
@@ -788,31 +766,23 @@ export function MachineRuntimeConsole({
         brand: customRuntimeBrand(rt),
         name: rt.displayName,
         kind: 'custom',
-        protocolLabel: `自定义 ${rt.base.toUpperCase()}`,
+        protocolLabel: '本机命令模板',
         custom: rt,
-        ready: Boolean(rt.command.trim()),
-        awaitingVerification: false,
+        awaitingVerification: true,
         needsAttention: !rt.command.trim(),
         updateAvailable: false,
-        railStatus: rt.command.trim() ? '已配置' : '待配置',
-        statusText: rt.command.trim() ? '已配置' : '待补命令',
+        railStatus: rt.command.trim() ? '仅命令模板' : '待补命令',
+        statusText: '命令模板未登记为对话引擎',
         commandDisplay: rt.command,
         binaryLabel: extractBinaryLabel(rt.command, rt.displayName),
         nodeLabel: '本地命令'
       }))
     return [...builtins, ...customs]
-  }, [agents, customRuntimes])
+  }, [agents, customRuntimes, modelCatalog.instances, modelCatalog.status, modelCatalog.error, probeErrors, settings?.acp?.runtimeDefaults])
 
   const defaultRuntimeId = useMemo(() => {
-    if (defaultSlot.runtimeId && unifiedRuntimes.some((item) => item.id === defaultSlot.runtimeId)) {
-      return defaultSlot.runtimeId
-    }
-    const matched = unifiedRuntimes.find((item) => {
-      if (defaultSlot.runtimeKind === 'codex') return item.id.toLowerCase().includes('codex')
-      if (defaultSlot.runtimeKind === 'claude-code') return item.id.toLowerCase().includes('claude')
-      return item.id.toLowerCase().includes('pi')
-    })
-    return matched?.id ?? unifiedRuntimes[0]?.id ?? null
+    const id = resolveRuntimeInstanceId(defaultSlot.runtimeKind, defaultSlot.runtimeId)
+    return unifiedRuntimes.find(item => item.id === id && item.kind === 'builtin')?.id ?? null
   }, [defaultSlot.runtimeId, defaultSlot.runtimeKind, unifiedRuntimes])
 
   const waitingForInventory = inventory.reading && !agents.length && !daemonStopped
@@ -835,7 +805,7 @@ export function MachineRuntimeConsole({
       }
     }
     if (waitingForInventory || (selectedId && unifiedRuntimes.some((item) => item.id === selectedId))) return
-    setSelectedId(defaultRuntimeId)
+    setSelectedId(defaultRuntimeId ?? unifiedRuntimes[0]?.id ?? null)
   }, [active, engineTarget, defaultRuntimeId, selectedId, unifiedRuntimes, pushToast, searchQuery, statusFilter, waitingForInventory])
 
   const filteredRuntimes = useMemo(() => {
@@ -856,10 +826,42 @@ export function MachineRuntimeConsole({
   const availableSpaces = snapshot?.spaces.filter((space) => !space.archived) ?? []
   const machineTitle = activeConnections[0]?.deviceName || workspaceContext.projectName || '本机'
 
-  const recordProbe = (id: string, ms: number | null, error?: string): void => {
-    if (!liveRef.current) return
-    const sample = { at: Date.now(), ms, error }
-    setLatencyHistory(previous => ({ ...previous, [id]: [...(previous[id] ?? []).slice(-39), sample] }))
+  const recordProbe = (id: string, agents: AcpAgentStatus[] | undefined, previousAgent: AcpAgentStatus | undefined, ms: number | null, error?: string): void => {
+    const result = agents?.find(agent => (agent.runtimeId ?? agent.id) === id)?.verification
+    if (!liveRef.current || !result || result.ok !== (ms !== null) || result.checkedAt === previousAgent?.verification?.checkedAt) return
+    const sample = { at: result.checkedAt, ms, error }
+    setLatencyHistory(previous => {
+      const samples = previous[id] ?? []
+      const continuous = samples.at(-1)?.at === (previousAgent?.verification ?? previousAgent?.lastVerification)?.checkedAt
+      return { ...previous, [id]: [...(continuous ? samples.slice(-39) : []), sample] }
+    })
+  }
+
+  const testRuntime = async (agent: AcpAgentStatus, current: () => boolean) => {
+    const id = runtimeInstanceId(agent)
+    setProbeErrors(previous => {
+      const next = { ...previous }
+      delete next[id]
+      return next
+    })
+    const started = performance.now()
+    let result: Awaited<ReturnType<typeof api.acpRuntimeTestConnection>>
+    try {
+      result = await api.acpRuntimeTestConnection(id)
+    } catch (cause) {
+      result = { ok: false, error: cause instanceof Error ? cause.message : '连接检测异常，请重试' }
+    }
+    const elapsed = Math.round(performance.now() - started)
+    if (!current()) return
+    const updated = result.agents?.find(item => runtimeInstanceId(item) === id)
+    const message = !result.ok || !result.probe?.ok
+      ? normalizeFeedbackDiagnostic(result.probe?.error || result.error || '未收到有效的 ACP 握手结果，请重试')
+      : !updated?.verification?.ok ? '未取得当前配置的握手记录，请重新检测' : undefined
+    if (message) {
+      setProbeErrors(previous => ({ ...previous, [id]: { source: probeSource(updated ?? agent), message } }))
+    }
+    recordProbe(id, result.agents, agent, message ? null : elapsed, message)
+    return { agents: updated ? result.agents : undefined, message }
   }
 
   const handleGlobalRefresh = async (): Promise<void> => {
@@ -867,7 +869,7 @@ export function MachineRuntimeConsole({
     inventory.invalidate()
     setPendingAction('refresh')
     let source = getRuntimeInventorySnapshot()
-    const current = (): boolean => liveRef.current && !interactionSignal?.aborted
+    const current = (): boolean => liveRef.current && !interactionSignal?.aborted && currentWorkOwner.current === workOwner
       && document.visibilityState === 'visible' && source === getRuntimeInventorySnapshot()
     try {
       if (!hasIpc) {
@@ -883,20 +885,14 @@ export function MachineRuntimeConsole({
       // The explicit scan visits one engine at a time. Each response can replace the list.
       for (const candidate of res.agents) {
         if (!current()) return
-        const agent = source.find(item => item.id === candidate.id)
-        if (!agent || runtimeConnectionState(agent) !== 'detected'
+        const id = runtimeInstanceId(candidate)
+        const agent = source.find(item => runtimeInstanceId(item) === id)
+        if (!agent || !canTestRuntime(agent) || runtimeConnectionState(agent) !== 'detected'
           || !['managed', 'native', 'bundled'].includes(agent.launchKind ?? '')) continue
-        const id = agent.runtimeId ?? agent.id
         setCheckingRuntimeId(id)
-        const started = performance.now()
-        const checked = await api.acpRuntimeTestConnection(id)
-        if (!current()) return
-        if (!checked.ok || !checked.probe?.ok) {
-          failures.push(agent.name)
-          recordProbe(id, null, checked.probe?.error ?? checked.error)
-        } else {
-          recordProbe(id, Math.max(1, Math.round(performance.now() - started)))
-        }
+        const checked = await testRuntime(agent, current)
+        if (!checked || !current()) return
+        if (checked.message) failures.push(agent.name)
         if (checked.agents) {
           source = checked.agents
           publishRuntimeInventorySnapshot(source)
@@ -906,7 +902,7 @@ export function MachineRuntimeConsole({
       await loadInfrastructure()
       if (current()) pushToast(failures.length
         ? { kind: 'error', title: '部分引擎未通过连接验证', body: failures.join('、') }
-        : { kind: 'success', title: '已完成本机 Runtime 重新探测' })
+        : { kind: 'success', title: '本机引擎检测完成' })
     } catch (error) {
       if (current()) pushToast({ kind: 'error', title: '探测未完成', body: error instanceof Error ? error.message : '请稍后重试' })
     } finally {
@@ -918,29 +914,17 @@ export function MachineRuntimeConsole({
   }
 
   const handleTestConnection = async (item: UnifiedRuntimeItem): Promise<void> => {
-    if (!hasIpc || pendingAction || item.kind !== 'builtin' || item.agent?.launchKind === 'sdk') return
+    if (!hasIpc || pendingAction || !item.agent || !canTestRuntime(item.agent)) return
+    inventory.invalidate()
+    const source = getRuntimeInventorySnapshot()
+    const current = (): boolean => liveRef.current && !interactionSignal?.aborted && currentWorkOwner.current === workOwner
+      && source === getRuntimeInventorySnapshot()
     setPendingAction(`test:${item.id}`)
-    setRowError((prev) => { const next = { ...prev }; delete next[item.id]; return next })
-    const started = performance.now()
     try {
-      const res = await api.acpRuntimeTestConnection(item.id)
-      const elapsed = Math.max(1, Math.round(performance.now() - started))
-      if (!liveRef.current || interactionSignal?.aborted) return
+      const res = await testRuntime(item.agent, current)
+      if (!res || !current()) return
       if (res.agents) publishRuntimeInventorySnapshot(res.agents)
-      if (!res.ok || !res.probe?.ok) {
-        const msg = res.probe?.error ?? res.error ?? '握手探测失败，请检查可执行路径或登录凭据。'
-        recordProbe(item.id, null, msg)
-        if (liveRef.current) setRowError((prev) => ({ ...prev, [item.id]: msg }))
-        pushToast({ kind: 'error', title: `${item.name} 连接失败`, body: msg })
-        return
-      }
-      recordProbe(item.id, elapsed)
-    } catch (error) {
-      if (!liveRef.current || interactionSignal?.aborted) return
-      const msg = error instanceof Error ? error.message : '连接探测异常'
-      recordProbe(item.id, null, msg)
-      if (liveRef.current) setRowError((prev) => ({ ...prev, [item.id]: msg }))
-      pushToast({ kind: 'error', title: `${item.name} 探测异常`, body: msg })
+      if (res.message && currentEngine.current !== item.id) pushToast({ kind: 'error', title: `${item.name} 连接检测失败`, body: res.message })
     } finally {
       if (liveRef.current) setPendingAction(null)
     }
@@ -1043,7 +1027,7 @@ export function MachineRuntimeConsole({
   }, [active, activeSetupRuntimeId, syncSetupStatus])
 
   const handleSetupRuntime = async (item: UnifiedRuntimeItem): Promise<void> => {
-    if (!hasIpc || pendingAction || item.kind !== 'builtin') return
+    if (!hasIpc || pendingAction || !item.agent || !canInstallRuntime(item.agent)) return
     const intent: 'install' | 'upgrade' = item.updateAvailable ? 'upgrade' : 'install'
     const startedAt = Date.now()
     activeSetupCallRef.current = item.id
@@ -1234,7 +1218,8 @@ export function MachineRuntimeConsole({
     setPendingAction(`path:${item.id}`)
     try {
       const res = await api.acpRuntimePathPick(item.id)
-      if (res.agents && liveRef.current) setAgents(res.agents)
+      if (!liveRef.current || interactionSignal?.aborted) return
+      if (res.agents) publishRuntimeInventorySnapshot(res.agents)
       if (!res.cancelled && res.ok) {
         setLatencyHistory(previous => ({ ...previous, [item.id]: [] }))
         triggerCmdFlash()
@@ -1242,6 +1227,8 @@ export function MachineRuntimeConsole({
       } else if (!res.cancelled && !res.ok) {
         pushToast({ kind: 'error', title: '路径更新失败', body: res.error ?? '请重新选择可执行文件' })
       }
+    } catch (error) {
+      if (liveRef.current && !interactionSignal?.aborted) pushToast({ kind: 'error', title: '路径更新失败', body: error instanceof Error ? error.message : '请重试' })
     } finally {
       if (liveRef.current) setPendingAction(null)
     }
@@ -1252,8 +1239,12 @@ export function MachineRuntimeConsole({
     setPendingAction('node')
     try {
       const res = await api.acpRuntimeNodePick()
-      if (res.agents && liveRef.current) setAgents(res.agents)
+      if (!liveRef.current || interactionSignal?.aborted) return
+      if (res.agents) publishRuntimeInventorySnapshot(res.agents)
       if (!res.cancelled && res.ok) pushToast({ kind: 'success', title: '全局 Node 路径已更新' })
+      if (!res.cancelled && !res.ok) pushToast({ kind: 'error', title: 'Node 路径更新失败', body: res.error ?? '请重新选择 Node' })
+    } catch (error) {
+      if (liveRef.current && !interactionSignal?.aborted) pushToast({ kind: 'error', title: 'Node 路径更新失败', body: error instanceof Error ? error.message : '请重试' })
     } finally {
       if (liveRef.current) setPendingAction(null)
     }
@@ -1332,7 +1323,6 @@ export function MachineRuntimeConsole({
         if (refreshed?.agents && liveRef.current) setAgents(refreshed.agents)
         if (catalogRoot) {
           void modelCatalog.refresh(true)
-          if (selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
         }
         await loadInfrastructure().catch(() => undefined)
       })()
@@ -1390,10 +1380,8 @@ export function MachineRuntimeConsole({
   }
 
   const handleSetPrimary = (item: UnifiedRuntimeItem): void => {
-    const kind: CruxRuntimeKind = item.kind === 'custom'
-      ? (item.custom?.base === 'acp' ? 'custom' : (item.custom?.base ?? 'custom'))
-      : toCruxRuntimeKind(item.id)
-    setDefaultSlot({ runtimeKind: kind, runtimeId: item.id })
+    if (!item.details?.modelReady || item.details.refreshing || daemonStopped) return
+    setDefaultSlot({ runtimeKind: toCruxRuntimeKind(item.id), runtimeId: item.id, model: 'follow-runtime' })
     pushToast({ kind: 'success', title: `已将「${item.name}」设为默认主力引擎` })
   }
 
@@ -1428,18 +1416,7 @@ export function MachineRuntimeConsole({
     return selectedBuiltinDefaults?.env ?? []
   }, [selected, selectedBuiltinDefaults?.env])
 
-  const selectedDriverInstanceId = useMemo<string | null>(() => {
-    if (!selected || selected.kind !== 'builtin') return null
-    const idLower = selected.id.toLowerCase()
-    const exact = modelCatalog.instances.find((item) => item.instanceId.toLowerCase() === idLower)
-    if (exact) return exact.instanceId
-    if (idLower.includes('codex')) return modelCatalog.instances.find((item) => item.driverKind === 'codex')?.instanceId ?? null
-    if (idLower.includes('claude')) return modelCatalog.instances.find((item) => item.driverKind === 'claudeCode')?.instanceId ?? null
-    if (idLower === 'pi' || selected.agent?.launchKind === 'sdk') {
-      return modelCatalog.instances.find((item) => item.instanceId === 'pi')?.instanceId ?? null
-    }
-    return null
-  }, [modelCatalog.instances, selected])
+  const selectedDriverInstanceId = selected?.details?.driver?.instanceId
 
   useLayoutEffect(() => {
     setModelSourceFilter('all')
@@ -1493,37 +1470,24 @@ export function MachineRuntimeConsole({
     return undefined
   }, [railSearchOpen])
 
-  const selectedDriverInstance = useMemo(
-    () => selectedDriverInstanceId ? modelCatalog.instances.find((item) => item.instanceId === selectedDriverInstanceId) : undefined,
-    [modelCatalog.instances, selectedDriverInstanceId]
-  )
-  const selectedDriverRead = selectedDriverInstance?.read
-  const descriptor = selectedDriverRead?.status === 'ready' ? selectedDriverRead.descriptor : undefined
-  const selectedDescriptor = descriptor?.provisional ? undefined : descriptor
-  const canReadLive = Boolean(selected?.agent?.enabled && selected.agent.available && !selected.agent.setupRequired)
+  const details = selected?.details
+  const selectedDescriptor = details?.descriptor
+  const previewMissing = details?.canRead && !details.driver?.read
   useEffect(() => {
-    if (catalogActive && modelCatalog.status === 'ready' && selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
-  }, [catalogActive, modelCatalog.ensure, modelCatalog.status, selectedDriverInstanceId])
+    if (catalogActive && previewMissing && selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
+  }, [catalogActive, previewMissing, modelCatalog.ensure, selectedDriverInstanceId])
 
-  const modelCatalogError = selectedDriverRead?.status === 'failed'
-    ? selectedDriverRead.error
-    : (selected?.agent && modelCatalog.status === 'failed' ? modelCatalog.error : undefined)
-  const modelCatalogDaemonOffline = daemonStopped || isDaemonUnavailableMessage(modelCatalogError)
-  const isModelCatalogLoading = Boolean(
-    catalogActive && selected?.kind === 'builtin' && !modelCatalogDaemonOffline && !modelCatalogError && (
-      modelCatalog.status === 'loading' ||
-      modelCatalog.status === 'idle' ||
-      (selectedDriverInstanceId && !selectedDriverRead) ||
-      selectedDriverRead?.status === 'loading' || selectedDriverRead?.status === 'ready' && selectedDriverRead.refreshing
-    )
-  )
-  const needsLiveCatalog = !modelCatalogDaemonOffline && descriptor?.provisional && canReadLive
+  const modelCatalogError = details?.error ?? (details && workDirectory?.owner === workOwner ? workDirectory.error : undefined)
+  const modelCatalogDaemonOffline = daemonStopped || (!selectedDescriptor && isDaemonUnavailableMessage(modelCatalogError))
+  const refreshingCatalog = details?.refreshing
+  const isModelCatalogLoading = Boolean(details && (details.loading || workRoot === null && hasIpc))
+  const needsLiveCatalog = !modelCatalogDaemonOffline && details?.canRead && !selectedDescriptor
 
   const handleRefreshModelCatalog = async (): Promise<void> => {
-    if (!hasIpc || !catalogRoot) return
-    if (selectedDriverInstanceId) {
+    if (!catalogActive || interactionSignal?.aborted || isModelCatalogLoading || refreshingCatalog) return
+    if (selectedDriverInstanceId && details?.canRead) {
       await modelCatalog.ensure(selectedDriverInstanceId, true)
-    } else {
+    } else if (!selectedDriverInstanceId) {
       await modelCatalog.refresh(true)
     }
   }
@@ -1535,7 +1499,7 @@ export function MachineRuntimeConsole({
     const effortByModel = new Map<string, { choices: ModelEffortChoice[]; defaultEffort?: string }>()
     if (selectedDescriptor) {
       for (const opt of selectedDescriptor.options) {
-        if (opt.category !== 'reasoning' || opt.choices.length === 0) continue
+        if ((opt.category !== 'reasoning' && !(opt.category === 'thought_level' && opt.turnSelectable)) || opt.choices.length === 0) continue
         const normalized = normalizeEffortChoices(opt.choices)
         const def = typeof opt.current === 'string' ? opt.current : undefined
         if (opt.modelId) effortByModel.set(opt.modelId, { choices: normalized, defaultEffort: def })
@@ -1544,77 +1508,35 @@ export function MachineRuntimeConsole({
     }
 
     const pushItem = (item: ModelCatalogCardItem): void => {
-      const cleanId = item.id.trim()
-      if (!cleanId || seen.has(cleanId)) return
-      seen.add(cleanId)
-      const effort = effortByModel.get(cleanId)
-      items.push({ ...item, id: cleanId, effortChoices: effort?.choices, defaultEffort: effort?.defaultEffort })
+      if (!item.id.trim() || seen.has(item.id)) return
+      seen.add(item.id)
+      const effort = effortByModel.get(item.id)
+      items.push({ ...item, effortChoices: effort?.choices, defaultEffort: effort?.defaultEffort })
     }
 
-    if (selected.kind === 'builtin' && selected.agent?.launchKind === 'sdk') {
-      const ai = settings?.ai
-      if (ai?.providers?.length) {
-        for (const provider of ai.providers) {
-          if (!provider.enabled) continue
-          const src = classifyAiProviderSource(provider)
-          for (const model of provider.models) {
-            if (!model.enabled) continue
-            const id = `${provider.id}:${model.id}`
-            const parsed = parseModelDisplay(model.id, model.name || model.id)
-            pushItem({
-              id,
-              displayName: parsed.cleanName,
-              sourceKind: src.sourceKind,
-              sourceLabel: src.sourceLabel,
-              groupKey: `${src.sourceKind}:${provider.id}`,
-              groupLabel: src.sourceLabel,
-              contextTag: model.contextWindow?.trim() || parsed.contextTag
-            })
+    if (selected.kind === 'builtin') {
+      if (selectedDescriptor) {
+        const nativeAliases = selected.details?.driver?.driverKind === 'codex' || selected.details?.driver?.driverKind === 'claudeCode'
+        for (const model of selectedDescriptor.models) {
+          const parsed = nativeAliases ? parseModelDisplay(model.id, model.displayName) : undefined
+          const provider = selected.agent?.launchKind === 'sdk'
+            ? settings?.ai?.providers?.find(item => item.id === model.providerId) : undefined
+          const label = model.group || model.providerId || selected.protocolLabel
+          const src = parsed ? classifyDriverModelSource(model, selected.protocolLabel, parsed) : {
+            sourceKind: model.providerId ? 'provider' as const : 'acp' as const,
+            sourceLabel: label,
+            groupKey: JSON.stringify([model.group, model.providerId]),
+            groupLabel: label
           }
-        }
-      } else if (ai?.enabled && ai.model) {
-        const parsed = parseModelDisplay(ai.model, ai.model)
-        const isMagpie = /magpie/i.test(ai.baseUrl ?? '')
-        pushItem({
-          id: `default:${ai.model}`,
-          displayName: parsed.cleanName,
-          sourceKind: isMagpie ? 'magpie' : 'provider',
-          sourceLabel: isMagpie ? 'Magpie' : '默认 AI 供应商',
-          groupKey: isMagpie ? 'magpie:default' : 'provider:default',
-          groupLabel: isMagpie ? 'Magpie' : '默认 AI 供应商',
-          contextTag: parsed.contextTag
-        })
-      }
-      if (selectedDescriptor) {
-        for (const model of selectedDescriptor.models) {
-          const parsed = parseModelDisplay(model.id, model.displayName)
-          const src = classifyDriverModelSource(model, 'AI 供应商', parsed)
           pushItem({
             id: model.id,
-            displayName: parsed.cleanName,
+            displayName: parsed?.cleanName || model.displayName || model.id,
             sourceKind: src.sourceKind,
             sourceLabel: src.sourceLabel,
             groupKey: src.groupKey,
             groupLabel: src.groupLabel,
             isEngineDefault: model.isDefault,
-            contextTag: parsed.contextTag
-          })
-        }
-      }
-    } else if (selected.kind === 'builtin') {
-      if (selectedDescriptor) {
-        for (const model of selectedDescriptor.models) {
-          const parsed = parseModelDisplay(model.id, model.displayName)
-          const src = classifyDriverModelSource(model, '原生账号', parsed)
-          pushItem({
-            id: model.id,
-            displayName: parsed.cleanName,
-            sourceKind: src.sourceKind,
-            sourceLabel: src.sourceLabel,
-            groupKey: src.groupKey,
-            groupLabel: src.groupLabel,
-            isEngineDefault: model.isDefault,
-            contextTag: parsed.contextTag
+            contextTag: provider?.models.find(item => `${provider.id}:${item.id}` === model.id)?.contextWindow?.trim() || parsed?.contextTag
           })
         }
       }
@@ -1624,9 +1546,9 @@ export function MachineRuntimeConsole({
           id: manual,
           displayName: parsed.cleanName,
           sourceKind: 'manual',
-          sourceLabel: '手动声明',
+          sourceLabel: '手动声明，未核验',
           groupKey: 'manual:default',
-          groupLabel: '手动声明',
+          groupLabel: '手动声明，未核验',
           isManual: true,
           contextTag: parsed.contextTag
         })
@@ -1653,9 +1575,9 @@ export function MachineRuntimeConsole({
         id: selectedModelId,
         displayName: parsed.cleanName,
         sourceKind: 'manual',
-        sourceLabel: '已保存配置',
+        sourceLabel: '已保存，待核验',
         groupKey: 'manual:saved',
-        groupLabel: '已保存配置',
+        groupLabel: '已保存，待核验',
         contextTag: parsed.contextTag
       })
     }
@@ -1749,34 +1671,14 @@ export function MachineRuntimeConsole({
     [selectedEnv]
   )
 
-  const capabilities = useMemo<Array<{ label: string; ok: boolean }>>(() => {
-    if (!selected) return []
-    const items: Array<{ label: string; ok: boolean }> = [{ label: selected.protocolLabel, ok: selected.ready }]
-    const probeCaps = selected.agent?.verification?.capabilitiesSummary ?? []
-    for (const label of probeCaps) items.push({ label, ok: true })
-    if (probeCaps.length === 0) {
-      if (selected.agent?.launchKind === 'sdk') items.push({ label: '多供应商路由', ok: true })
-      items.push({ label: selectedIsolation === 'worktree' ? 'Worktree 隔离' : '原地目录执行', ok: true })
-    }
-    if (selected.updateAvailable && selected.agent?.latestVersion) {
-      items.push({ label: `可升级 v${selected.agent.latestVersion}`, ok: false })
-    }
-    return items
-  }, [selected, selectedIsolation])
-
   const fullCommandString = useMemo(() => {
     if (!selected) return ''
     const envPrefix = selectedEnv.map(pair => `${pair.key}=${/KEY|TOKEN|SECRET|PASS|CREDENTIAL|AUTH/i.test(pair.key) ? '***' : pair.value}`).join(' ')
     const argParts = selectedArgs.map((a) => (a.value ? `${a.name} ${a.value}` : a.name)).join(' ')
-    const modelFlag = selectedModelId ? `--model ${selectedModelId}` : ''
-    return [envPrefix, selected.commandDisplay, argParts, modelFlag].filter(Boolean).join(' ')
-  }, [selected, selectedArgs, selectedEnv, selectedModelId])
+    const fixedArgs = selected.agent?.executable ? selected.agent.args?.join(' ') : ''
+    return [envPrefix, selected.commandDisplay, fixedArgs, argParts].filter(Boolean).join(' ')
+  }, [selected, selectedArgs, selectedEnv])
   const commandCopy = useCopyFeedback(fullCommandString)
-
-  const enabledProviderCount = useMemo(
-    () => (settings?.ai?.providers ?? []).filter((p) => p.enabled).length,
-    [settings?.ai?.providers]
-  )
 
   const modelState = useMemo<ModelState>(() => ({
     modelId: selectedModelId,
@@ -1788,7 +1690,7 @@ export function MachineRuntimeConsole({
   const edits = useMemo<ModelHistory>(() => savedHistory && sameModelState(savedHistory.current, modelState)
     ? savedHistory : { before: [], after: [], current: modelState }, [modelState, savedHistory])
   const defaultsLocked = savingDefaults && selected?.kind === 'builtin'
-  const modelLocked = defaultsLocked || modelCatalogDaemonOffline || isModelCatalogLoading
+  const modelLocked = defaultsLocked || modelCatalogDaemonOffline || isModelCatalogLoading || Boolean(refreshingCatalog)
   const currentEngine = useRef(selected?.id)
   currentEngine.current = selected?.id
 
@@ -1856,10 +1758,19 @@ export function MachineRuntimeConsole({
     if (!selected || !clean) return
     const manual = selectedModelCards.some(item => item.id === clean)
       ? modelState.manual : [...modelState.manual, clean]
-    if (await selectModel(clean, manual) && selected.id === currentEngine.current && liveRef.current && !interactionSignal?.aborted) {
+    const matchesCatalog = !modelCatalogError && selectedDescriptor?.actions.chat.state !== 'unsupported'
+      && selectedDescriptor?.models.some(item => item.id === clean)
+    const saved = selected.custom || matchesCatalog
+      ? await selectModel(clean, manual)
+      : await writeModels({ ...modelState, manual })
+    if (saved && selected.id === currentEngine.current && liveRef.current && !interactionSignal?.aborted) {
       setManualModelDraft('')
       setAddingModel(false)
-      locateModel()
+      if (selected.custom || matchesCatalog) locateModel()
+      else {
+        setModelSearchQuery('')
+        setModelSourceFilter('all')
+      }
     }
   }
 
@@ -1963,15 +1874,21 @@ export function MachineRuntimeConsole({
   const selectedSetupTask = selected ? setupTasks[selected.id] : undefined
   const isSelectedSettingUp = Boolean(selected && (pendingAction === `setup:${selected.id}` || selectedSetupTask?.state === 'running'))
   const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
-  const canTestSelected = Boolean(selected?.agent?.enabled && selected.agent.available && !selected.agent.setupRequired && selected.agent.launchKind !== 'sdk')
+  const canTestSelected = Boolean(selected?.agent && canTestRuntime(selected.agent))
+  const canPickPath = selected?.agent?.launchKind === 'native' || selected?.agent?.launchKind === 'bundled'
+  const needsInstall = selected?.agent?.setupRequired || selected?.agent?.launchKind === 'native' && !selected.agent.available
   const verification = selected?.agent?.verification
-  const lastVerification = selected?.agent?.lastVerification
   const migration = selected?.agent?.availableMigration
+  const diagnostics = selected?.agent?.diagnostics ?? []
+  const sourceVersion = details?.native ? selectedDescriptor?.version : selected?.version
   const customRuntime = selected?.custom
-  const selectedSamples = selected ? latencyHistory[selected.id] ?? [] : []
+  const lastVerification = selected?.agent?.lastVerification
+  const samples = selected ? latencyHistory[selected.id] ?? [] : []
+  const selectedSamples = samples.at(-1)?.at === (verification ?? lastVerification)?.checkedAt ? samples : []
   const lastProbe = selectedSamples.at(-1)
-  const failedProbe = verification?.ok === false
-  const selectedLatestMs = verification?.ok && !daemonStopped && !isSelectedTesting && !isSelectedSettingUp ? lastProbe?.ms : null
+  const probeError = selected?.probeError ?? (verification?.ok === false ? lastProbe?.error : undefined)
+  const failedProbe = verification?.ok === false || Boolean(probeError)
+  const selectedLatestMs = verification?.ok && !failedProbe && !daemonStopped && !isSelectedTesting && !isSelectedSettingUp ? lastProbe?.ms : null
   const currentLevel = effectiveModel?.effortChoices?.findIndex(choice => choice.value === activeEffortValue) ?? -1
   const showModelFilters = modelSourceSummary.length > 1 || hasEndpointEnvOverride
   const modelSearch = (selectedModelCards.length > 6 || modelSearchQuery) && (
@@ -1981,11 +1898,11 @@ export function MachineRuntimeConsole({
         onChange={event => setModelSearchQuery(event.target.value)} />
     </label>
   )
-  const canAddModel = selected?.agent?.launchKind !== 'sdk' && !modelCatalogDaemonOffline
+  const canAddModel = Boolean(selected?.custom || details?.canRead && selected?.agent?.launchKind !== 'sdk') && !modelCatalogDaemonOffline
   const hasEffort = selectedModelCards.some(item => (item.effortChoices?.length ?? 0) > 1)
-  const statusLabel = daemonStopped ? '已停止' : isSelectedSettingUp ? '处理中' : isSelectedTesting ? '测速中'
-    : failedProbe ? '连接失败' : selected?.awaitingVerification ? '按需连接'
-      : selected?.agent?.health === 'ready' && selected.ready ? '已连接' : selected?.railStatus
+  const statusLabel = daemonStopped ? '已停止' : isSelectedSettingUp ? '处理中' : isSelectedTesting ? '检测中'
+    : failedProbe ? '检测失败' : canTestSelected ? verification?.ok ? '握手通过' : '按需连接'
+      : details?.native ? details.modelReady ? '已获目录' : '原生对话' : details?.detection ?? selected?.railStatus
   const StatusIcon = isSelectedSettingUp ? Loader2 : daemonStopped || selected?.awaitingVerification
     ? CircleDashed : failedProbe || selected?.needsAttention ? CircleAlert : CircleCheck
   const selectedLogsVisible = Boolean(selected && setupLogsOpen[selected.id])
@@ -2074,15 +1991,17 @@ export function MachineRuntimeConsole({
             const current = selected?.id === item.id
             const busy = setupTasks[item.id]?.state === 'running' || pendingAction === `setup:${item.id}`
               || pendingAction === `test:${item.id}` || checkingRuntimeId === item.id
-            const failed = latencyHistory[item.id]?.at(-1)?.ms === null
+            const failed = item.agent?.verification?.ok === false || Boolean(item.probeError)
+            const qualifier = item.kind === 'custom' ? '模板' : unifiedRuntimes.some(other => other.id !== item.id && other.name === item.name)
+              ? item.agent?.launchKind === 'local' ? item.id : item.protocolLabel : ''
             const Icon = busy ? Loader2 : failed || item.needsAttention ? CircleAlert
               : daemonStopped || item.awaitingVerification ? CircleDashed : CircleCheck
-            const status = busy ? '处理中' : failed ? '连接失败' : daemonStopped ? '后台已停止' : item.railStatus
+            const status = busy ? '处理中' : daemonStopped ? '后台已停止' : failed ? '握手失败' : item.railStatus
             const model = defaultModelName(item, settings?.acp?.runtimeDefaults)
             return (
               <button type="button" key={item.id} className="mc-engine" aria-pressed={current}
-                title={[item.name, model, status].filter(Boolean).join(' · ')}
-                aria-label={`${item.name}，${status}${item.id === defaultRuntimeId ? '，主力' : ''}`}
+                title={[item.name, qualifier, model, item.statusText].filter(Boolean).join(' · ')}
+                aria-label={[item.name, qualifier, status, item.id === defaultRuntimeId && '主力'].filter(Boolean).join('，')}
                 ref={element => {
                   if (element) cartButtonRefs.current.set(item.id, element)
                   else cartButtonRefs.current.delete(item.id)
@@ -2103,6 +2022,7 @@ export function MachineRuntimeConsole({
                 </span>
                 <span className="mc-engine-title">
                   <span className="truncate">{item.name}</span>
+                  {qualifier && <span className="my-item-description truncate">{qualifier}</span>}
                   {!current && item.id === defaultRuntimeId && <Zap size={11} fill="currentColor" />}
                 </span>
                 <Icon size={13} aria-hidden="true" className={busy ? 'motion-safe:animate-spin' : failed ? 'is-warn' : runtimeIndicator(item, daemonStopped)} />
@@ -2404,7 +2324,7 @@ export function MachineRuntimeConsole({
               探测
             </Button>
             <Button size="sm" variant={daemonStopped || daemonNeedsRestart ? 'outline' : 'soft'} onClick={() => setCustomModal('new')}>
-              <Plus size={13} />接入
+              <Plus size={13} />添加
             </Button>
           </div>
         </header>
@@ -2418,7 +2338,7 @@ export function MachineRuntimeConsole({
                 <div className="min-w-0">
                   <div className="mc-daemon-banner-title">后台守护进程版本已更新，需要重启服务</div>
                   <div className="mc-daemon-banner-desc">
-                    应用构建已变化，当前常驻进程仍运行旧版本，导致测速与最新多源模型识别受限。
+                    后台服务仍在运行旧版本，请重启后重新检测引擎和模型目录。
                     {(daemon?.activeJobs ?? 0) > 0 ? ` 当前有 ${daemon?.activeJobs} 个运行中任务，重启前将再次确认。` : ''}
                   </div>
                   {daemonError && (
@@ -2480,16 +2400,16 @@ export function MachineRuntimeConsole({
                     <RuntimeChip brand={selected.brand} onClick={() => setStageTab('env')} />
                     <div className="min-w-0">
                       <div className="mc-engine-headline">
-                        <h2 className="truncate" title={selected.name}>{selected.name}</h2>
+                        <h2 className="truncate text-my-primary" title={selected.name}>{selected.name}</h2>
                         {isSelectedPrimary ? (
                           <span className="mc-main-badge"><Zap size={12} fill="currentColor" />主力</span>
-                        ) : (
+                        ) : details?.modelReady && (!failedProbe || details.native) && !modelCatalogError && !refreshingCatalog && !daemonStopped && (
                           <button type="button" className="mc-main-badge" onClick={() => handleSetPrimary(selected)}><Star size={12} />设为主力</button>
                         )}
                       </div>
                       <button type="button" className="mc-binary" title="查看环境与参数" onClick={() => setStageTab('env')}>
-                        <span className="truncate">{selected.binaryLabel}</span>
-                        {selected.version && <span className="mc-version">v{selected.version.replace(/^v/, '')}</span>}
+                        <span className="truncate">{selected.protocolLabel}</span>
+                        {sourceVersion && <span className="mc-version">v{sourceVersion.replace(/^v/, '')}</span>}
                         <ChevronRight size={13} />
                       </button>
                     </div>
@@ -2498,21 +2418,23 @@ export function MachineRuntimeConsole({
                     onPreview={setPreviewAgentId} onManage={onManageAgents} />
                   <div className="mc-telemetry">
                     <div className="mc-meter" data-busy={active && isSelectedTesting} data-testable={canTestSelected}>
-                      <button type="button" className="mc-reading" title={selected.updateAvailable ? selected.statusText : '查看诊断记录'} onClick={() => setStageTab('diag')}>
+                      <button type="button" className="mc-reading" title={canTestSelected ? '连接检测耗时包含程序启动、握手和清理，点击查看记录' : '查看诊断记录'} onClick={() => setStageTab('diag')}>
                         <span className={isSelectedTesting || isSelectedSettingUp ? 'is-busy' : failedProbe ? 'is-warn' : runtimeIndicator(selected, daemonStopped)} role="status">
                           {isSelectedTesting ? <Activity size={13} /> : <StatusIcon size={13} className={isSelectedSettingUp ? 'motion-safe:animate-spin' : undefined} />}
                           {statusLabel}
                         </span>
-                        {!verification && lastVerification && canTestSelected && <small title={new Date(lastVerification.checkedAt).toLocaleString()}>上次{lastVerification.ok ? '通过' : '失败'}</small>}
                         {selectedLatestMs != null && canTestSelected && (
-                          <strong key={lastProbe?.at} aria-live="polite">{selectedLatestMs} <small>ms</small></strong>
+                          <strong key={lastProbe?.at} aria-live="polite"><small>检测 </small>{selectedLatestMs} <small>ms</small></strong>
                         )}
+                        {!verification && lastVerification && canTestSelected && <small title={new Date(lastVerification.checkedAt).toLocaleString()}>上次{lastVerification.ok ? '通过' : '失败'}</small>}
                       </button>
                       {canTestSelected && (
                         <>
                           <RuntimeSignal samples={selectedSamples} busy={active && isSelectedTesting} time={sampleTime}
                             onTime={setSampleTime} onLocate={time => { setStageTab('diag'); setFocusSample(time) }} />
-                          <Button variant="soft" className="mc-action" disabled={!hasIpc || !!pendingAction || daemonStopped || isSelectedSettingUp}
+                          <Button variant="soft" className="mc-action" disabled={!hasIpc || (!!pendingAction && !isSelectedTesting) || daemonStopped || isSelectedSettingUp}
+                            aria-label={`${selected.name} · ${failedProbe ? '重试' : '验证'} ACP 连接`} aria-disabled={isSelectedTesting} aria-busy={isSelectedTesting}
+                            title="仅验证 ACP 握手，不发送模型请求"
                             onClick={() => void handleTestConnection(selected)}>
                             <svg className="mc-gauge" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"
                               fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
@@ -2520,13 +2442,13 @@ export function MachineRuntimeConsole({
                               <path className="mc-needle" d="M12 15l4-4" />
                               <circle cx="12" cy="15" r="1.5" fill="currentColor" stroke="none" />
                             </svg>
-                            {!isSelectedTesting && failedProbe ? '重试' : selected.ready ? '测速' : '验证'}
+                            {isSelectedTesting ? '检测中' : failedProbe ? '重试' : '验证'}
                           </Button>
                         </>
                       )}
                     </div>
-                    {selected.agent && (selected.agent.setupRequired || selected.updateAvailable || isSelectedSettingUp) && !selected.agent.setupBlockedReason && (
-                      <Button size="sm" variant="outline" disabled={!hasIpc || !!pendingAction || isSelectedSettingUp} onClick={() => void handleSetupRuntime(selected)}>
+                    {selected.agent && (needsInstall || selected.updateAvailable || isSelectedSettingUp) && canInstallRuntime(selected.agent) && (
+                      <Button size="sm" variant="outline" disabled={!hasIpc || !!pendingAction || daemonStopped || isSelectedSettingUp} onClick={() => void handleSetupRuntime(selected)}>
                         <Download size={14} />{selected.updateAvailable ? '升级' : '安装'}
                       </Button>
                     )}
@@ -2547,6 +2469,26 @@ export function MachineRuntimeConsole({
                     )}
                   </div>
                 </header>
+                <div className="flex flex-wrap items-center gap-2 pt-2">
+                  {details && (details.native || !verification?.ok) && (
+                    <span className="my-item-description">
+                      {details.native && selected.id !== 'opencode' ? 'ACP 适配器 · ' : ''}{details.detection}
+                    </span>
+                  )}
+                  {details?.taskAccess && <span className="my-item-description">{details.taskAccess}</span>}
+                  {customRuntime && <span className="my-item-description">仅保存命令和模型名称。用于对话前，请登记本地 ACP 程序。</span>}
+                  {(customRuntime || selected.agent?.launchKind === 'local') && hasIpc && (
+                    <Button size="sm" variant="ghost" onClick={openLocalProviders}>管理本地 Provider</Button>
+                  )}
+                  {selected.agent && !selected.agent.available && canPickPath && (
+                    <Button size="sm" variant="ghost" disabled={!hasIpc || !!pendingAction || daemonStopped} onClick={() => void handlePickPath(selected)}>
+                      <FolderOpen size={13} />{selected.id === 'zcode' ? '选择安装目录' : selected.id === 'opencode' ? '配置 ACP 路径' : '配置路径'}
+                    </Button>
+                  )}
+                  {selected.agent && !selected.agent.available && !selected.agent.nodePath && !canPickPath && selected.agent.launchKind !== 'local' && (
+                    <Button size="sm" variant="ghost" disabled={!hasIpc || !!pendingAction || daemonStopped} onClick={() => void handlePickGlobalNode()}>选择 Node</Button>
+                  )}
+                </div>
                 {selectedSetupTask && (() => {
                   const task = selectedSetupTask
                   const isRunning = task.state === 'running'
@@ -2740,6 +2682,8 @@ export function MachineRuntimeConsole({
                   )
                 })()}
 
+                {probeError && !isSelectedTesting && <FeedbackNotice variant="bar" title="连接检测失败"
+                  description={runtimeIssue(selected.id, probeError)} diagnostic={probeError} />}
                 {rowError[selected.id] && !isDaemonOutdatedMessage(rowError[selected.id]) && selectedSetupTask?.state !== 'failed' && (
                   <p role="alert" className="mc-error-note">{rowError[selected.id]}</p>
                 )}
@@ -2782,15 +2726,13 @@ export function MachineRuntimeConsole({
                       {effectiveModel && (selectedModelCards.length > 6 || modelSourceFilter !== 'all') && (
                         <button type="button" className="mc-icon mc-locate" title="定位默认模型" onClick={locateModel}><LocateFixed size={14} /></button>
                       )}
-                      {hasIpc && selectedDriverInstanceId && !needsLiveCatalog && (
-                        <button type="button" className="mc-icon" title="刷新模型目录"
-                          disabled={isModelCatalogLoading || modelCatalogDaemonOffline} onClick={() => void handleRefreshModelCatalog()}>
-                          <RefreshCw size={15} className={isModelCatalogLoading ? 'motion-safe:animate-spin' : undefined} />
-                        </button>
-                      )}
-                      {needsLiveCatalog && <Button variant="outline" className="mc-action" onClick={() => void handleRefreshModelCatalog()}>
-                        <RefreshCw size={14} />获取模型
+                      {catalogActive && (details?.canRead || selected.agent?.enabled && !selectedDriverInstanceId) && <Button variant="outline" className="mc-action"
+                        aria-disabled={isModelCatalogLoading || refreshingCatalog} aria-busy={isModelCatalogLoading || refreshingCatalog} onClick={() => void handleRefreshModelCatalog()}>
+                        <RefreshCw size={14} className={isModelCatalogLoading || refreshingCatalog ? 'motion-safe:animate-spin' : undefined} />
+                        {!selectedDriverInstanceId ? '刷新登记' : modelCatalogError ? '重试读取模型' : selectedDescriptor ? '刷新模型' : '获取模型'}
                       </Button>}
+                      {selected.agent?.launchKind === 'sdk' && onOpenModels &&
+                        <Button variant="outline" size="sm" onClick={onOpenModels}>配置供应商</Button>}
                       {hasEffort && <RuntimeEffortPicker appearance={appearance} />}
                       {canAddModel && <Button variant={needsLiveCatalog ? 'ghost' : 'soft'} className="mc-action" disabled={modelLocked} onClick={() => setAddingModel(true)}>
                         <Plus size={15} />添加模型
@@ -2801,27 +2743,41 @@ export function MachineRuntimeConsole({
                 <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${stageTab}`} className="mc-tab-panel">
                 {stageTab === 'models' && (
                   <div ref={modelListRef} className="mc-models">
-                    {selectedDriverRead?.status === 'ready' && selectedDriverRead.refreshError && (
-                      <div role="status" className="mc-error-note">{selectedDriverRead.refreshError}
-                        <Button size="sm" variant="ghost" onClick={() => void handleRefreshModelCatalog()}>重试</Button>
+                    {details && !daemonStopped && (
+                      <div className="flex flex-wrap items-center gap-2 pb-2" role="status">
+                        {selectedModelCards.length > 0 && <span className="my-item-description">{details.status}</span>}
+                        {details.driver?.driverKind === 'acp' && details.canRead &&
+                          <span className="my-item-description">手动获取或刷新模型可能创建临时会话。</span>}
+                        {modelCatalogError && selectedDescriptor && <span className="my-item-description">仅显示上次读取的目录</span>}
+                        {selected.agent?.health === 'auth_required' && !modelCatalogError && (
+                          <span className="my-item-description">{runtimeIssue(selected.id, '需要登录')}</span>
+                        )}
+                        {selected.agent && !selected.agent.available && !details.native && (
+                          <span className="my-item-description break-words">{selected.agent.setupBlockedReason || selected.agent.diagnostics?.[0]}</span>
+                        )}
                       </div>
                     )}
-                    {modelCatalogError && !modelCatalogDaemonOffline && !isDaemonOutdatedMessage(modelCatalogError) && (
-                      <div className="mc-error-note" role="status">{modelCatalogError}
-                        <Button size="sm" variant="ghost" onClick={() => void handleRefreshModelCatalog()}>重试</Button>
-                      </div>
+                    {details?.refreshError && !daemonStopped && (
+                      <FeedbackNotice variant="bar" title="刷新失败，仍可使用上次的模型列表"
+                        description={runtimeIssue(selected.id, details.refreshError)} diagnostic={details.refreshError} />
                     )}
-                    <div className="mc-model-panel" aria-busy={defaultsLocked || isModelCatalogLoading}>
-                      {groupedModelSections.length === 0 && (!modelCatalogError || modelCatalogDaemonOffline) && (
+                    {modelCatalogError && !daemonStopped && !isDaemonOutdatedMessage(modelCatalogError) && (
+                      <FeedbackNotice variant="bar" title={!catalogRoot ? '无法读取本机对话目录' : selectedDriverInstanceId ? '模型目录读取失败' : '对话登记读取失败'}
+                        description={runtimeIssue(selected.id, modelCatalogError)} diagnostic={modelCatalogError}
+                        actions={!catalogRoot && <Button variant="ghost" size="sm" onClick={() => setWorkDirectory(undefined)}>重新读取</Button>} />
+                    )}
+                    <div className="mc-model-panel" aria-busy={defaultsLocked || isModelCatalogLoading || refreshingCatalog}>
+                      {groupedModelSections.length === 0 && (
                         <div className="mc-empty" role="status">
                           {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? '正在读取模型…'
                             : modelSearchQuery || modelSourceFilter !== 'all' ? '未找到匹配的模型'
-                            : selected.agent?.launchKind === 'sdk' && !enabledProviderCount ? '尚未启用模型供应商'
-                            : needsLiveCatalog ? '尚未读取本机目录' : '暂无可用模型'}
+                            : selected.custom ? '未填写模型名称'
+                            : !catalogRoot ? '无法读取本机对话目录'
+                            : details?.status}
+                          {!catalogRoot && hasIpc && workRoot !== null && !selected.custom && !modelCatalogError &&
+                            <Button variant="ghost" size="sm" onClick={() => setWorkDirectory(undefined)}>重新读取</Button>}
                           {(modelSearchQuery || modelSourceFilter !== 'all') && <Button variant="ghost" size="sm"
                             onClick={() => { setModelSearchQuery(''); setModelSourceFilter('all') }}>清除筛选</Button>}
-                          {selected.agent?.launchKind === 'sdk' && !enabledProviderCount && onOpenModels &&
-                            <Button variant="outline" size="sm" onClick={onOpenModels}>配置供应商</Button>}
                         </div>
                       )}
                       {groupedModelSections.map((group, groupIndex) => {
@@ -2858,7 +2814,9 @@ export function MachineRuntimeConsole({
                               const checked = item.id === selectedModelId
                               const automatic = !selectedModelId && item === effectiveModel
                               const qualifier = modelQualifiers.get(item.id)
-                              const modelLabel = qualifier ? `${item.displayName}，${qualifier}` : item.displayName
+                              const modelLabel = [item.displayName, qualifier, item.sourceLabel].filter(Boolean).join('，')
+                              const unavailable = !selected.custom && (item.sourceKind === 'manual' || !details?.canRead || Boolean(modelCatalogError)
+                                || selectedDescriptor?.actions.chat.state === 'unsupported')
                               const levels = item.effortChoices
                               const current = resolveEffortForModel(item)
                               const readout = item.id === effortPreview?.modelId ? levels?.[effortPreview.index] : levels?.find(level => level.value === current)
@@ -2868,9 +2826,9 @@ export function MachineRuntimeConsole({
                                   data-role-preview={item.id === roleModelId || undefined}>
                                   <div className="mc-model-cell">
                                     <button type="button" className="mc-model-name" aria-pressed={checked} aria-current={automatic || undefined}
-                                      aria-label={automatic ? `${modelLabel}，引擎默认` : undefined}
-                                      disabled={isModelCatalogLoading || modelCatalogDaemonOffline} aria-disabled={modelLocked}
-                                      title={detail} onClick={() => { if (!checked) void selectModel(item.id) }}>
+                                      aria-label={automatic ? `${modelLabel}，引擎默认` : modelLabel}
+                                      aria-disabled={modelLocked || unavailable}
+                                      title={detail} onClick={() => { if (!checked && !unavailable && !modelLocked) void selectModel(item.id) }}>
                                       <span className="mc-model-check" data-auto={automatic}>{!automatic && <Check size={12} strokeWidth={2.5} />}</span>
                                       <span className="my-item-title truncate">{item.displayName}</span>
                                       {qualifier && <span className="truncate text-my-xs text-my-tertiary">{qualifier}</span>}
@@ -2885,7 +2843,7 @@ export function MachineRuntimeConsole({
                                       {(appearance.look.style !== 'classic' || levels.length === 1) && <span className="mc-level">{readout?.label}</span>}
                                       {levels.length > 1 && <RuntimeEffort key={levels.map(level => level.value).join('|')}
                                         label={modelLabel} choices={levels} value={current} active={checked || automatic}
-                                        disabled={modelLocked} appearance={appearance} onSelect={value => changeEffort(item, value)}
+                                        disabled={modelLocked || unavailable} appearance={appearance} onSelect={value => changeEffort(item, value)}
                                         onPreview={index => setEffortPreview(previous => index !== null ? { modelId: item.id, index }
                                           : previous?.modelId === item.id ? null : previous)} />}
                                     </div>
@@ -2903,13 +2861,13 @@ export function MachineRuntimeConsole({
                   <div className="mc-patch-grid">
                     {selected.agent?.launchKind !== 'sdk' && (
                       <div className="mc-patch-row" data-flash={flashCmd}>
-                        <span className="mc-patch-k">启动命令</span>
+                        <span className="mc-patch-k">{customRuntime ? '命令模板' : 'ACP 启动配置'}</span>
                         <code className="mc-command" title={selected.commandDisplay}>{fullCommandString}</code>
                         <div className="flex items-center gap-2">
                           <Button size="sm" variant="ghost" disabled={commandCopy.status === 'copying'} onClick={() => void commandCopy.copy(fullCommandString)}>
                             <Copy size={13} />{commandCopy.status === 'copied' ? '已复制' : commandCopy.status === 'error' ? '复制失败' : '复制'}
                           </Button>
-                          {!customRuntime && (
+                          {canPickPath && (
                             <Button size="sm" variant="outline" disabled={!hasIpc || pendingAction !== null} onClick={() => void handlePickPath(selected)}>
                               <FolderOpen size={12} />配置路径
                             </Button>
@@ -3047,19 +3005,17 @@ export function MachineRuntimeConsole({
                       onParams={() => setStageTab('env')} onModel={locateModel} />
                     <div className="mc-diag-card">
                       <div className="mc-diag-card-head">
-                        <span>支持能力</span>
+                        <span>引擎与对话</span>
                         {verification ? <span className="text-my-xs text-my-tertiary">本次握手{verification.ok ? '通过' : '失败'} · {new Date(verification.checkedAt).toLocaleString()}</span>
                           : lastVerification && <span className="text-my-xs text-my-tertiary">上次握手{lastVerification.ok ? '通过' : '失败'} · {new Date(lastVerification.checkedAt).toLocaleString()}</span>}
                       </div>
                       <div className="mc-diag-card-body">
-                        <div className="mc-cap-inline">
-                          {capabilities.map((cap) => (
-                            <span key={cap.label} className="mc-cap-mini">
-                              <span className={`mc-cap-dot${cap.ok ? '' : ' is-warn'}`} aria-hidden="true" />
-                              <span>{cap.label}</span>
-                            </span>
-                          ))}
-                        </div>
+                        <p className="my-item-title">{selected.protocolLabel} · {details?.status ?? selected.statusText}</p>
+                        {details && <p className="my-item-description">{details.detection} · {details.account} · 模型回复未验证</p>}
+                        {details?.taskAccess && <p className="my-item-description">{details.taskAccess}</p>}
+                        {verification?.ok && Boolean(verification.capabilitiesSummary?.length) && (
+                          <p className="my-item-description">握手返回的能力包括{verification.capabilitiesSummary?.join('、')}</p>
+                        )}
                         {selected.agent?.setupBlockedReason && (
                           <div className="mc-diag-warn-strip">{selected.agent.setupBlockedReason}</div>
                         )}
@@ -3067,14 +3023,14 @@ export function MachineRuntimeConsole({
                     </div>
 
                     {/* 结构化握手诊断时间线 */}
-                    {(selected.agent?.diagnostics?.length ?? 0) > 0 && (
+                    {diagnostics.length > 0 && (
                       <div className="mc-diag-card">
                         <div className="mc-diag-card-head">
                           <span>握手与环境诊断记录</span>
-                          <span className="font-mono text-my-2xs text-my-tertiary">{selected.agent!.diagnostics!.length} 条记录</span>
+                          <span className="font-mono text-my-2xs text-my-tertiary">{diagnostics.length} 条记录</span>
                         </div>
                         <ol className="mc-diag-timeline">
-                          {selected.agent!.diagnostics!.map((line, idx) => {
+                          {diagnostics.map((line, idx) => {
                             const tsMatch = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s*·\s*(.+)$/.exec(line.trim())
                             const timeLabel = tsMatch ? new Date(tsMatch[1]).toLocaleTimeString('zh-CN', { hour12: false }) : undefined
                             const message = tsMatch ? tsMatch[2] : line
@@ -3111,7 +3067,10 @@ export function MachineRuntimeConsole({
               </div>
               <footer className="mc-modal-foot">
                 <Button variant="ghost" type="button" onClick={() => setAddingModel(false)}>取消</Button>
-                <Button variant="primary" type="submit" disabled={!manualModelDraft.trim() || modelLocked}>添加并选用</Button>
+                <Button variant="primary" type="submit" disabled={!manualModelDraft.trim() || modelLocked}>
+                  {selected?.custom || !modelCatalogError && selectedDescriptor?.actions.chat.state !== 'unsupported'
+                    && selectedDescriptor?.models.some(item => item.id === manualModelDraft.trim()) ? '添加并选用' : '保存名称'}
+                </Button>
               </footer>
             </form>
           </Modal>
@@ -3276,7 +3235,7 @@ export function MachineRuntimeConsole({
               setRailSearchOpen(false)
               setStatusFilter('all')
               setSelectedId(saved.id)
-              pushToast({ kind: 'success', title: `${saved.displayName} 已${data.id ? '更新' : '添加'}` })
+              pushToast({ kind: 'success', title: `${saved.displayName} 命令模板已${data.id ? '更新' : '添加'}` })
             }}
           />
         )}
@@ -3381,15 +3340,21 @@ function CustomRuntimeDialog({
   }
 
   return (
-    <Modal open placement="center" onClose={onClose} width={564} ariaLabel={existing ? '编辑引擎' : '接入引擎'}>
+    <Modal open placement="center" onClose={onClose} width={564} ariaLabel={existing ? '编辑命令模板' : '添加本机引擎或命令模板'}>
       <div className="mc-modal-shell mc-connect">
         <header className="mc-modal-head">
           {!existing && !choosing && <button type="button" className="my-icon-control" aria-label="返回选择引擎" onClick={() => setChoosing(true)}><ArrowLeft size={16} /></button>}
           {!choosing && (presetId ? <ToolBrandIcon brand={presetId} size={22} /> : <Terminal size={18} />)}
-          <h2 className="text-my-md font-medium text-my-primary">{existing ? '编辑引擎' : choosing ? '接入引擎' : '配置引擎'}</h2>
+          <h2 className="text-my-md font-medium text-my-primary">{existing ? '编辑命令模板' : choosing ? '添加本机引擎或命令模板' : '配置命令模板'}</h2>
           <button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}><X size={15} /></button>
         </header>
-        {choosing ? <RuntimeCatalog choose={choose} /> : <>
+        {choosing ? <>
+          {hasIpc && <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+            <Button size="sm" variant="outline" onClick={() => { onClose(); openLocalProviders() }}>登记本地 ACP 引擎</Button>
+            <span className="my-item-description">下方模板只保存命令，无法直接用于对话。</span>
+          </div>}
+          <RuntimeCatalog choose={choose} />
+        </> : <>
         <div className="mc-modal-body my-scrollbar">
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-my-xs text-my-secondary">
@@ -3448,7 +3413,7 @@ function CustomRuntimeDialog({
         <footer className="mc-modal-foot">
           <Button size="sm" variant="ghost" onClick={onClose}>取消</Button>
           <Button size="sm" variant="primary" disabled={!displayName.trim() || !command.trim()} onClick={submit}>
-            {existing ? '保存修改' : '添加引擎'}
+            {existing ? '保存修改' : '保存模板'}
           </Button>
         </footer>
         </>}

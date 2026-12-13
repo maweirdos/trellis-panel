@@ -12,7 +12,7 @@ interface RuntimePreset {
 }
 
 export const runtimePresets: readonly RuntimePreset[] = [
-  { id: 'gemini-cli', name: 'Gemini CLI', base: 'acp', command: 'gemini', args: '--experimental-acp' },
+  { id: 'gemini-cli', name: 'Gemini CLI', base: 'acp', command: 'gemini', args: '--acp\n--approval-mode\ndefault' },
   { id: 'opencode', name: 'OpenCode', base: 'acp', command: 'opencode', args: 'acp' },
   { id: 'qwen-code', name: 'Qwen Code', base: 'acp', command: 'qwen', args: '--acp' },
   { id: 'cursor', name: 'Cursor CLI', base: 'custom', command: 'cursor-agent', args: '' },

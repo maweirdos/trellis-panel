@@ -4,6 +4,8 @@ import { getToolBrand } from '@shared/tool-brands'
 import type { ConversationDriverOption } from '../../../shared/conversation/driverCatalog'
 import { projectRootKey } from '../my/navigation'
 import { useApp } from '../store'
+import { resolveCatalogPresetOptions } from '../crux/agent-chat-bridge'
+import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import {
   ModelSelectionPanel,
   modelSelectionKey,
@@ -303,7 +305,7 @@ export function ConversationModelPicker({
   const runtimes = useMemo<ModelSelectionRuntime[]>(
     () => instances.map((item) => ({
       id: item.instanceId,
-      name: instanceLabel(item.instanceId),
+      name: item.displayName ?? instanceLabel(item.instanceId),
       brand: resolveDriverBrand(item.driverKind, item.instanceId)
     })),
     [instances]
@@ -336,12 +338,12 @@ export function ConversationModelPicker({
         name: model.displayName,
         brand: resolveDriverBrand(model.driverKind, model.instanceId),
         providerLabel: resolveModelProviderLabel(model, configuredProviderMap),
-        sourceLabel: instanceLabel(model.instanceId),
+        sourceLabel: instances.find(item => item.instanceId === model.instanceId)?.displayName ?? instanceLabel(model.instanceId),
         disabled: Boolean(reason),
         disabledReason: reason
       }
     }),
-    [catalog, configuredProviderMap, visibleModels]
+    [catalog, configuredProviderMap, instances, visibleModels]
   )
 
   const recentKeys = useMemo(
@@ -390,7 +392,7 @@ export function ConversationModelPicker({
     return unavailableModelReason(catalog, value)
   }, [catalog, lockedInstanceId, suppressStatusHint, value])
   const triggerDescription = value
-    ? `当前模型：${triggerLabel}，来源：${instanceLabel(value.instanceId)}${selectedStatusHint ? `。提示：${selectedStatusHint}` : ''}`
+    ? `当前模型：${triggerLabel}，来源：${selectedInstance?.displayName ?? instanceLabel(value.instanceId)}${selectedStatusHint ? `。提示：${selectedStatusHint}` : ''}`
     : '尚未选择可用模型'
 
   const recoveryActions = useMemo<ModelSelectionAction[]>(
@@ -445,7 +447,9 @@ export function ConversationModelPicker({
         const picked = visibleModels.find((item) => item.instanceId === option.runtimeId && item.id === option.modelId)
         if (!picked) return
         if (rootKey) recordModelUsed(rootKey, picked.instanceId, picked.id)
-        if (!isSameComposerModel(value, picked)) onChange(picked)
+        if (!isSameComposerModel(value, picked)) onChange({
+          ...picked, options: resolveCatalogPresetOptions(catalog, picked, useCollaborationPlatform.getState().runtimeLaunchConfigs)
+        })
         else onCurrentModelSelected?.()
         close()
       }}

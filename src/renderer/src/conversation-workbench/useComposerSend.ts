@@ -91,6 +91,7 @@ export interface ComposerSendInput {
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
   readonly agentContext?: ConversationAgentContext | null
+  readonly validateSelection?: (selection: ComposerModel) => string | undefined
   readonly workTaskSource?: boolean
   readonly interactive: boolean
   readonly running: boolean
@@ -179,7 +180,7 @@ export function parseSideChatCommand(text: string): { readonly prompt: string } 
 }
 
 export function useComposerSend({
-  root, threadId, scopeKey, task, role, runtimeMode, interactionMode, agentContext, workTaskSource, interactive, running, canSteer, onAccepted, onSideChat, onSideChatError,
+  root, threadId, scopeKey, task, role, runtimeMode, interactionMode, agentContext, validateSelection, workTaskSource, interactive, running, canSteer, onAccepted, onSideChat, onSideChatError,
 }: ComposerSendInput) {
   const key = composerDraftKey(root, threadId, !threadId && role ? JSON.stringify([scopeKey, 'project-role', role.id]) : scopeKey)
   const currentKey = useRef(key)
@@ -289,6 +290,13 @@ export function useComposerSend({
       message: { id: crypto.randomUUID(), role: 'user',
         text: text || [...current.attachments.map(item => item.name), ...current.references.map(item => item.label)].join('、'),
         createdAt: new Date().toISOString() },
+    }
+    const selectionError = validateSelection?.(selection)
+    if (selectionError) {
+      updateComposerDraft(key, latest => latest === current
+        ? { ...latest, state: { phase: 'rejected', submission, reason: selectionError, restored: true } }
+        : latest)
+      return
     }
     const submitting = { phase: 'submitting', submission } as const
     const started = updateComposerDraft(key, (latest) => latest === current
