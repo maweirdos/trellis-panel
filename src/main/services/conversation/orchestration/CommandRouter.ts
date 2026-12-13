@@ -69,7 +69,7 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
   assertCurrent(threadId: string, authority: TAuthority, includeDeleted?: boolean): Promise<void>
   isOrdinaryTask(authority: Pick<ConversationAuthority, 'binding'>): boolean
   requireDriver(instanceId: string, ordinaryTask: boolean): ConversationDriverRegistration
-  bindingFingerprint(registration: ConversationDriverRegistration): string
+  bindingFingerprint(registration: ConversationDriverRegistration, cwd: string): string
   bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean
   withUnsettledTerminal(state: ConversationThreadCommandState): ConversationThreadCommandState
   deleteThread(command: Extract<ConversationThreadCommand, { type: 'thread.delete' }>, authority: TAuthority): Promise<ConversationThreadCommandState>
@@ -202,7 +202,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         const portableHistory = (command.references ?? [{ threadId: command.threadId }])
           .map(reference => this.p.contextHandoff.capture(reference, authority, undefined, false, true))
         const result = this.p.commands.appendMessage(command, authority, {
-          driverKind: registration.driverKind, modelSelection, configurationFingerprint: this.p.bindingFingerprint(registration),
+          driverKind: registration.driverKind, modelSelection, configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
         }, undefined, undefined, portableHistory, this.p.relations)
         this.p.authorizations.set(command.commandId, authority)
         this.p.scheduleNext(command.threadId, authority)
@@ -293,7 +293,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     this.p.idleCompaction.cancel(command.threadId)
     this.p.runtimeRequests.clearSessionApprovals(command.threadId)
     const existingBinding = this.p.projections.readNativeBindingOrRunFallback(command.threadId)
-    const targetFingerprint = this.p.bindingFingerprint(registration)
+    const targetFingerprint = this.p.bindingFingerprint(registration, authority.cwd)
     const currentThreadRow = this.p.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
       .get(command.threadId) as { default_provider: string } | undefined
     const clearNativeBinding = Boolean(
@@ -357,7 +357,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     const selection = {
       driverKind: registration.driverKind,
       modelSelection: decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options }),
-      configurationFingerprint: this.p.bindingFingerprint(registration),
+      configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
     }
     if (command.deliveryIntent === 'steer') {
       if (command.references?.length) throw new DaemonError('E_UNAVAILABLE', '带历史引用的消息请正常发送或加入队列。')
@@ -498,7 +498,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       const selection = {
         driverKind: registration.driverKind,
         modelSelection,
-        configurationFingerprint: this.p.bindingFingerprint(registration),
+        configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
       }
       const receipt = this.p.commands.appendEditAndRerun(
         command,

@@ -47,7 +47,7 @@ import { LifecycleService, type RuntimeBlocker, type RuntimeStatus } from './lif
 import { ConversationRuntime, type PersonalConversationSend } from './conversation'
 import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
 import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences-core'
-import { createNativeConversationDriverRegistry } from '../../services/conversation/providers/registry'
+import { createNativeConversationDriverRegistry, summarizeConversationDriver } from '../../services/conversation/providers/registry'
 import { loadDriverFingerprintKey } from '../../services/conversation/providers/core/catalog'
 import { createPiDriverRegistration } from '../../services/conversation/providers/pi/driver'
 import type { ConversationAuthority } from '../../../shared/conversation/desktop'
@@ -58,7 +58,7 @@ import { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-
 import { observePlanningConversation, startPlanningConversation } from './planning-conversations'
 import type { TaskPlanningRuntimeCatalog } from '../../../shared/conversation/task-planning-runtime'
 import { managedTaskConversationPort } from './managed-task-conversation'
-import { readProjectRoleInstructions } from '../../services/conversation/project-role'
+import { resolveProjectRole } from '../../services/conversation/project-role'
 
 export type { RuntimeDispatchContext } from './admission'
 
@@ -172,7 +172,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     onWorkspaceActivity: root => events.notifyActivity(root),
   })
   const managedConversation = managedTaskConversationPort({
-    kernel: conversation, drivers: conversationDrivers, adapterVersion: BUILTINS.codex.version,
+    kernel: conversation, drivers: conversationDrivers,
     assertOwner: () => { ports.assertOwner(); ports.assertAuthority() },
   })
   const taskExecutions = new NativeTaskExecutions({ directory: ports.directory, workcopies, preparation: taskPreparation,
@@ -463,8 +463,8 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       if (pathKey(cwd) !== pathKey(checkedDirectory(profileData(profile).workspace))) {
         throw new DaemonError('E_DENIED', '规划模型查询需要宿主管理的查询授权。')
       }
-      const drivers = conversationDrivers.list().filter(driver => purpose === 'execution' ? driver.executionAccess : driver.planningAccess)
-        .map(({ instanceId, driverKind }) => ({ instanceId, driverKind }))
+      const drivers = conversationDrivers.list().map(summarizeConversationDriver)
+        .filter(driver => driver.taskAccess?.[purpose ?? 'planning'])
       if (!instanceId) return { drivers, ...(purpose && { purpose }) } satisfies TaskPlanningRuntimeCatalog
       if (!drivers.some(driver => driver.instanceId === instanceId)) {
         throw new DaemonError('E_UNAVAILABLE', purpose === 'execution'
@@ -480,7 +480,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       }
       const projectId = createHash('sha256').update(JSON.stringify([userId, pathKey(catalogRoot), identity, 'planning-catalog'])).digest('hex')
       const nativeDescriptor = await conversation.describeDriver(catalogRoot, projectId, instanceId, assertCatalog, {
-        ordinaryTask: true, ownerScope: 'planning-catalog'
+        ordinaryTask: true, ownerScope: 'planning-catalog', purpose: purpose ?? 'planning'
       })
       assertCatalog()
       const descriptor = purpose === 'execution' ? {
@@ -529,7 +529,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       const authority = await scopedConversation()
       return conversationDrivers.list()
         .filter(driver => authority.binding.kind === 'personal' || driver.ordinaryTaskAccess)
-        .map(({ instanceId, driverKind }) => ({ instanceId, driverKind }))
+        .map(summarizeConversationDriver)
     }
     if (method === 'runtime.conversationDescribeDriver') {
       const { instanceId, refresh } = runtimeBodies[method].parse(raw)
@@ -550,7 +550,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
         throw new DaemonError('E_DENIED', '项目角色只能从当前工程开始对话。')
       }
       return conversation.createThread({ ...input, ...authority, knowledgePageId: input.knowledgePageId,
-        ...(role && { role: { selection: role, readInstructions: () => readProjectRoleInstructions(authority.cwd, role) } }),
+        ...(role && { role: { selection: role, resolve: () => resolveProjectRole(authority.cwd, role, input) } }),
         personalPreference: personalSend(personalPreferences, authority, input.commandId, 'create'),
         assertCurrent: authority.assertSpawnCurrent,
         assertAuthorityCurrent: authority.assertCurrent,
@@ -587,7 +587,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       if (authority.taskWritable !== false) {
         conversation.activateRestartContinuations(authority, { threadId: input.threadId, artifactMcp: input.artifactMcp })
       }
-      return conversation.readThread(input.threadId, authority.ownerId, authority.spaceId, authority.projectId)
+      return conversation.readThread(input.threadId, authority.ownerId, authority.spaceId, authority.projectId, authority.cwd)
     }
     if (method === 'runtime.conversationCommand') {
       const input = runtimeBodies[method].parse(raw)

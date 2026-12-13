@@ -324,7 +324,8 @@ CREATE TABLE IF NOT EXISTS conversation_v2_native_bindings (
   thread_id TEXT PRIMARY KEY REFERENCES conversation_v2_projection_threads(thread_id),
   instance_id TEXT NOT NULL,
   native_thread_id TEXT NOT NULL,
-  configuration_fingerprint TEXT NOT NULL
+  configuration_fingerprint TEXT NOT NULL,
+  acp_protocol_version INTEGER CHECK(acp_protocol_version IN (1, 2))
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS conversation_v2_runtime_request_bindings (

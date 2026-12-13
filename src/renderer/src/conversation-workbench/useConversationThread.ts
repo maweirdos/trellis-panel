@@ -335,6 +335,7 @@ export interface ConversationThreadController {
 
 interface ConversationRequestAnswer {
   readonly decision?: string
+  readonly optionId?: string
   readonly answers?: Record<string, string | string[]>
   readonly draftId?: string
   readonly attachmentIds?: string[]
@@ -1021,7 +1022,7 @@ export function useConversationThread(
         requestId: request.requestId,
         generation: request.generation,
         commandId: crypto.randomUUID(),
-        ...(response.decision ? { decision: response.decision as ConversationRuntimeRequestDecision } : {}),
+        ...(response.decision ? { decision: response.decision as ConversationRuntimeRequestDecision, optionId: response.optionId } : {}),
         ...(response.answers ? { answers: response.answers } : {}),
         ...(response.draftId && response.attachmentIds?.length ? {
           draftId: response.draftId, attachmentIds: response.attachmentIds,

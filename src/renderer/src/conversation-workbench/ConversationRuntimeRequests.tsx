@@ -67,7 +67,9 @@ export function partitionApprovalOptions(options: readonly ApprovalOption[]): {
 export function approvalButtonVariant(
   decision: ApprovalOption['decision'],
   highRisk = false,
+  choices: readonly ApprovalOption[] = [],
 ): 'primary' | 'danger' | 'soft' | 'outline' | 'ghost' {
+  if (decision === 'accept' && choices.filter(option => option.decision === decision).length > 1) return 'outline'
   if (decision === 'accept') return highRisk ? 'danger' : 'primary'
   if (decision === 'acceptForSession' || decision === 'acceptAlways') return highRisk ? 'outline' : 'soft'
   if (decision === 'decline') return 'outline'
@@ -322,7 +324,7 @@ function ApprovalRequest({
               onClick={() => {
                 const chosen = confirmingOption
                 setConfirmingOption(null)
-                void onRespond(request, { decision: chosen.decision })
+                void onRespond(request, chosen)
               }}
             >
               <ShieldAlert size={13} aria-hidden="true" />
@@ -335,11 +337,11 @@ function ApprovalRequest({
           <div className="conversation-request-actions-group">
             {secondary.map((option) => (
               <Button
-                key={option.decision}
+                key={JSON.stringify([option.decision, option.optionId])}
                 size="sm"
                 variant={approvalButtonVariant(option.decision, isHighRisk)}
                 disabled={disabled}
-                onClick={() => void onRespond(request, { decision: option.decision })}
+                onClick={() => void onRespond(request, option)}
               >
                 {option.label}
               </Button>
@@ -348,15 +350,15 @@ function ApprovalRequest({
           <div className="conversation-request-actions-group">
             {confirm.map((option) => (
               <Button
-                key={option.decision}
+                key={JSON.stringify([option.decision, option.optionId])}
                 size="sm"
-                variant={approvalButtonVariant(option.decision, isHighRisk)}
+                variant={approvalButtonVariant(option.decision, isHighRisk, confirm)}
                 disabled={disabled}
                 onClick={() => {
                   if (isHighRisk) {
                     setConfirmingOption(option)
                   } else {
-                    void onRespond(request, { decision: option.decision })
+                    void onRespond(request, option)
                   }
                 }}
               >

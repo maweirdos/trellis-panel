@@ -7,11 +7,10 @@ import type { ConversationAuthority } from '../../../shared/conversation/desktop
 import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
 import { nativeConversationTaskSchema } from '../../../shared/conversation/task-native'
 import type { TaskPlanningRuntimeCatalog } from '../../../shared/conversation/task-planning-runtime'
-import { BUILTINS } from '../../services/acp/runtime-definitions'
 import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences-core'
-import { readProjectRoleInstructions } from '../../services/conversation/project-role'
+import { resolveProjectRole } from '../../services/conversation/project-role'
 import { loadDriverFingerprintKey } from '../../services/conversation/providers/core/catalog'
-import { createNativeConversationDriverRegistry } from '../../services/conversation/providers/registry'
+import { createNativeConversationDriverRegistry, summarizeConversationDriver } from '../../services/conversation/providers/registry'
 import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '../../services/conversation/task-scope-daemon'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../services/private-conversations/files'
 import { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
@@ -50,7 +49,6 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
   const managedConversation = managedTaskConversationPort({
     kernel: conversation,
     drivers: conversationDrivers,
-    adapterVersion: BUILTINS.codex.version,
     assertOwner: () => { ports.assertOwner(); ports.assertReady() }
   })
 
@@ -163,8 +161,8 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
         if (pathKey(cwd) !== pathKey(checkedDirectory(profileData(profile).workspace))) {
           throw new DaemonError('E_DENIED', '规划模型查询需要宿主管理的查询授权。')
         }
-        const drivers = conversationDrivers.list().filter(driver => purpose === 'execution' ? driver.executionAccess : driver.planningAccess)
-          .map(({ instanceId: id, driverKind }) => ({ instanceId: id, driverKind }))
+        const drivers = conversationDrivers.list().map(summarizeConversationDriver)
+          .filter(driver => driver.taskAccess?.[purpose ?? 'planning'])
         if (!instanceId) return { drivers, ...(purpose && { purpose }) } satisfies TaskPlanningRuntimeCatalog
         if (!drivers.some(driver => driver.instanceId === instanceId)) {
           throw new DaemonError('E_UNAVAILABLE', purpose === 'execution' ? '此引擎没有托管工作副本执行能力。' : '此引擎没有原工程只读规划能力。')
@@ -179,7 +177,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
         }
         const projectId = createHash('sha256').update(JSON.stringify([userId, pathKey(catalogRoot), identity, 'planning-catalog'])).digest('hex')
         const nativeDescriptor = await conversation.describeDriver(catalogRoot, projectId, instanceId, assertCatalog, {
-          ordinaryTask: true, ownerScope: 'planning-catalog'
+          ordinaryTask: true, ownerScope: 'planning-catalog', purpose: purpose ?? 'planning'
         })
         assertCatalog()
         const descriptor = purpose === 'execution' ? {
@@ -236,7 +234,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
           const authority = await scopedConversation()
           return conversationDrivers.list()
             .filter(driver => authority.binding.kind === 'personal' || driver.ordinaryTaskAccess)
-            .map(({ instanceId, driverKind }) => ({ instanceId, driverKind }))
+            .map(summarizeConversationDriver)
         }
         case 'runtime.conversationDescribeDriver': {
           const { instanceId, refresh } = runtimeBodies[method].parse(raw)
@@ -259,7 +257,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
             ...input,
             ...authority,
             knowledgePageId: input.knowledgePageId,
-            ...(role && { role: { selection: role, readInstructions: () => readProjectRoleInstructions(authority.cwd, role) } }),
+            ...(role && { role: { selection: role, resolve: () => resolveProjectRole(authority.cwd, role, input) } }),
             personalPreference: personalSend(personalPreferences, authority, input.commandId, 'create'),
             assertCurrent: authority.assertSpawnCurrent,
             assertAuthorityCurrent: authority.assertCurrent
@@ -295,7 +293,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
           if (authority.taskWritable !== false) {
             conversation.activateRestartContinuations(authority, { threadId: input.threadId, artifactMcp: input.artifactMcp })
           }
-          return conversation.readThread(input.threadId, authority.ownerId, authority.spaceId, authority.projectId)
+          return conversation.readThread(input.threadId, authority.ownerId, authority.spaceId, authority.projectId, authority.cwd)
         }
         case 'runtime.conversationCommand': {
           const input = runtimeBodies[method].parse(raw)

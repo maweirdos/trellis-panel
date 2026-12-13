@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { modelSelectionIdSchema } from '../model-selection'
 import { conversationModelOptionsSchema } from './command-runtime'
-import type { ConversationDriverDescriptor } from './driverCatalog'
+import type { ConversationDriverDescriptor, ConversationDriverSummary } from './driverCatalog'
 
 export const taskPlanningRuntimeSelection = z.object({
   instanceId: z.string().min(1).max(64).regex(/^[\w.-]+$/),
@@ -29,7 +29,7 @@ export type TaskPlanningRuntimeIdentity = z.infer<typeof original>
 export type TaskPlanningRuntimeSelection = z.infer<typeof taskPlanningRuntimeSelection>
 export type TaskPlanningRuntimeCatalogRequest = z.infer<typeof taskPlanningRuntimeBodies['runtime.taskPlanningCatalog']>
 export type TaskPlanningRuntimeCatalog = {
-  readonly drivers: ReadonlyArray<{ readonly instanceId: string; readonly driverKind: string }>
+  readonly drivers: ReadonlyArray<ConversationDriverSummary>
   readonly descriptor?: ConversationDriverDescriptor
   readonly purpose?: 'execution'
 }

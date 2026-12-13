@@ -93,7 +93,8 @@ export class RuntimeRequestService<TTurn extends RuntimeRequestTurnRef = Runtime
   }
 
   shouldAutoApprove(threadId: string, payload: ConversationDriverRuntimeRequest): boolean {
-    return payload.kind === 'approval' && Boolean(payload.approvalScopeKey) && this.isSessionApproved(threadId, payload.approvalScopeKey)
+    return payload.kind === 'approval' && !payload.options.some(option => option.optionId !== undefined)
+      && Boolean(payload.approvalScopeKey) && this.isSessionApproved(threadId, payload.approvalScopeKey)
   }
 
   rememberDecisionIfSessionScoped(
@@ -101,7 +102,7 @@ export class RuntimeRequestService<TTurn extends RuntimeRequestTurnRef = Runtime
     request: ConversationRuntimeRequest,
     selectedDecision?: ProviderApprovalDecision,
   ): void {
-    if (request.payload.kind !== 'approval') return
+    if (request.payload.kind !== 'approval' || request.payload.options.some(option => option.optionId !== undefined)) return
     if (selectedDecision !== 'acceptForSession' && selectedDecision !== 'acceptAlways') return
     this.rememberSessionApproval(threadId, request.payload.approvalScopeKey)
   }
@@ -258,9 +259,13 @@ export class RuntimeRequestService<TTurn extends RuntimeRequestTurnRef = Runtime
     request: ConversationRuntimeRequest,
     response: Extract<ConversationThreadCommand, { type: 'runtime-request.respond' }> | ConversationRuntimeRequestResponse,
   ): ConversationRuntimeResponse {
-    if (request.payload.kind === 'approval' && 'decision' in response && response.decision
-      && request.payload.options.some(option => option.decision === response.decision)) {
-      return { kind: 'approval', decision: response.decision }
+    if (request.payload.kind === 'approval' && 'decision' in response && response.decision) {
+      const choices = request.payload.options.filter(option => response.optionId !== undefined
+        ? option.optionId === response.optionId
+        : option.optionId === undefined && option.decision === response.decision)
+      if (choices.length === 1 && choices[0].decision === response.decision) {
+        return { kind: 'approval', decision: response.decision, optionId: response.optionId }
+      }
     }
     if (request.payload.kind === 'user-input' && 'answers' in response && response.answers) {
       const questions = new Set(request.payload.questions.map(question => question.id))

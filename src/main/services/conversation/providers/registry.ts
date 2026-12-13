@@ -10,7 +10,8 @@ import type { ConversationRuntimeQuestion } from '../../../../shared/conversatio
 import type { ConversationDelegationCall, ConversationDelegationReply, ConversationNativeSubagentEvent } from '../../../../shared/conversation/thread-relations'
 import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
 import { DaemonError } from '../../../platform/errors'
-import type { ConversationDriverDescriptor, ConversationDriverModel } from '../../../../shared/conversation/driverCatalog'
+import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverSummary } from '../../../../shared/conversation/driverCatalog'
+import { BUILTINS } from '../../acp/runtime-catalog'
 import type { ProviderAdapterV2, ProviderAdapterV2Event } from './core/ProviderAdapter'
 import { RASTER_ATTACHMENTS, type ConversationPromptAttachmentSupport } from './core/attachment-input'
 import { codexBindingKey, codexConfigurationKey } from './codex/config'
@@ -53,7 +54,7 @@ export interface ConversationSteerTurnInput extends ConversationInterruptTurnInp
 }
 
 export type ConversationRuntimeResponse =
-  | { readonly kind: 'approval'; readonly decision: ProviderApprovalDecision; readonly feedback?: string }
+  | { readonly kind: 'approval'; readonly decision: ProviderApprovalDecision; readonly optionId?: string; readonly feedback?: string }
   | { readonly kind: 'user-input'; readonly answers: ProviderUserInputAnswers; readonly attachments?: {
       readonly questionId: string; readonly contents: readonly ConversationAttachmentContent[]
     } }
@@ -178,6 +179,10 @@ export interface ConversationCompactThreadInput {
 export type ConversationThreadDetachConfirmation = 'unsubscribed' | 'notSubscribed' | 'notLoaded'
 
 export interface ConversationDriverSession {
+  readonly protocolVersion?: 1 | 2
+  canUseLaunchModel?(model: string): boolean
+  canUseThread?(nativeThreadId?: string): boolean
+  assertBoundModel?(nativeThreadId: string, model: string): void
   readonly supportsDeveloperInstructions?: true
   isAvailable(): boolean
   close(): Effect.Effect<void, Error>
@@ -199,6 +204,7 @@ export interface ConversationDriverSession {
 
 export interface ConversationDriverOpenInput {
   readonly instanceId: string
+  readonly model?: string
   readonly ownerScope?: string
   readonly fingerprintKey?: Buffer
   readonly managedExecution?: true
@@ -214,8 +220,10 @@ export interface ConversationDriverOpenInput {
 export interface ConversationDriverRegistration {
   readonly instanceId: AdapterIdentity['instanceId']
   readonly driverKind: AdapterIdentity['driver']
-  readonly configurationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
-  readonly bindingKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer) => string
+  readonly displayName?: string
+  readonly modelAtLaunch?: true
+  readonly configurationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string) => string
+  readonly bindingKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string) => string
   readonly catalogKey?: (fingerprintKey?: Buffer, cwd?: string) => string | undefined
   /** Drivers with a local catalog can describe it without opening a session. */
   readonly localCatalog?: () => ConversationDriverDescriptor
@@ -223,6 +231,7 @@ export interface ConversationDriverRegistration {
   readonly ordinaryTaskAccess?: 'native-read-only' | 'tools-disabled'
   readonly planningAccess?: 'native-read-only'
   readonly executionAccess?: 'native-workspace-write'
+  readonly executionAdapterVersion?: string
   readonly delegatedWorktreeAccess?: 'native-workspace-write'
   readonly reconcileOwnerClosure?: (input: {
     readonly directory: string; readonly cwd: string; readonly instanceId: string; readonly ownerScope: string
@@ -238,6 +247,19 @@ export interface ConversationDriverRegistry {
   list(): readonly ConversationDriverRegistration[]
 }
 
+export function summarizeConversationDriver(driver: ConversationDriverRegistration): ConversationDriverSummary {
+  return {
+    instanceId: driver.instanceId,
+    driverKind: driver.driverKind,
+    ...(driver.displayName && { displayName: driver.displayName }),
+    taskAccess: {
+      discussion: Boolean(driver.ordinaryTaskAccess),
+      planning: Boolean(driver.planningAccess),
+      execution: Boolean(driver.executionAccess && driver.executionAdapterVersion),
+    },
+  }
+}
+
 function nativeCatalogKey(app: 'codex' | 'claude'): ConversationDriverRegistration['catalogKey'] {
   return fingerprintKey => {
     const identity = catalogIdentity(app, process.env)
@@ -248,6 +270,7 @@ function nativeCatalogKey(app: 'codex' | 'claude'): ConversationDriverRegistrati
 const codex: ConversationDriverRegistration = {
   instanceId: ProviderInstanceId.make('codex'),
   driverKind: ProviderDriverKind.make('codex'),
+  displayName: 'Codex',
   configurationKey: codexConfigurationKey,
   catalogKey: nativeCatalogKey('codex'),
   bindingKey: codexBindingKey,
@@ -255,6 +278,7 @@ const codex: ConversationDriverRegistration = {
   ordinaryTaskAccess: 'native-read-only',
   planningAccess: 'native-read-only',
   executionAccess: 'native-workspace-write',
+  executionAdapterVersion: BUILTINS.codex.version,
   delegatedWorktreeAccess: 'native-workspace-write',
   reconcileOwnerClosure: reconcileCodexProcessClosed,
   promptAttachments: RASTER_ATTACHMENTS,
@@ -267,6 +291,7 @@ const codex: ConversationDriverRegistration = {
 const claude: ConversationDriverRegistration = {
   instanceId: ProviderInstanceId.make('claude'),
   driverKind: ProviderDriverKind.make('claudeCode'),
+  displayName: 'Claude Code',
   configurationKey: claudeConfigurationKey,
   catalogKey: nativeCatalogKey('claude'),
   bindingKey: claudeBindingKey,
@@ -280,6 +305,7 @@ const claude: ConversationDriverRegistration = {
 const opencode: ConversationDriverRegistration = {
   instanceId: ProviderInstanceId.make('opencode'),
   driverKind: ProviderDriverKind.make('opencode'),
+  displayName: 'OpenCode',
   configurationKey: openCodeConfigurationKey,
   bindingKey: openCodeBindingKey,
   ordinaryTaskAccess: 'tools-disabled',
@@ -303,8 +329,8 @@ export function createConversationDriverRegistry(
     return {
       ...registration,
       ...(catalog && { catalogKey: (_key, cwd) => catalog(fingerprintKey, cwd) }),
-      ...(configuration && { configurationKey: env => configuration(env, fingerprintKey) }),
-      ...(binding && { bindingKey: env => binding(env, fingerprintKey) }),
+      ...(configuration && { configurationKey: (env, _key, cwd) => configuration(env, fingerprintKey, cwd) }),
+      ...(binding && { bindingKey: (env, _key, cwd) => binding(env, fingerprintKey, cwd) }),
       open: input => registration.open({ ...input, fingerprintKey }),
     }
   }

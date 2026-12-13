@@ -21,6 +21,7 @@ const evidenceSchema = z.object({
 const descriptorSchema = z.object({
   provisional: z.never().optional(),
   version: z.string().optional(),
+  protocolVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   configurationKey: z.string(),
   observedAt: z.string(),
   source: z.enum(['native-catalog', 'native-session']),

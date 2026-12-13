@@ -21,6 +21,7 @@ export interface ChildThreadApprovalsProps {
 }
 
 type WaitingChildRelation = ConversationThreadRelation & { readonly childThreadId: string }
+type ApprovalOption = Extract<ConversationRuntimeRequest['payload'], { kind: 'approval' }>['options'][number]
 
 interface ChildPendingEntry {
   readonly relation: WaitingChildRelation
@@ -47,7 +48,7 @@ export function ChildThreadApprovals({
   const waitingKey = waitingChildren.map((child) => `${child.childThreadId}:${child.question?.requestId ?? ''}`).join('|')
   const [entries, setEntries] = useState<readonly ChildPendingEntry[]>([])
   const [respondingKey, setRespondingKey] = useState<string | null>(null)
-  const [confirmingByKey, setConfirmingByKey] = useState<Readonly<Record<string, { decision: 'accept' | 'acceptForSession' | 'acceptAlways' | 'decline' | 'cancel'; label: string }>>>({})
+  const [confirmingByKey, setConfirmingByKey] = useState<Readonly<Record<string, ApprovalOption>>>({})
   const [errorByKey, setErrorByKey] = useState<Readonly<Record<string, string>>>({})
   const mounted = useRef(true)
 
@@ -107,7 +108,7 @@ export function ChildThreadApprovals({
   const respondApproval = async (
     childThreadId: string,
     request: ConversationRuntimeRequest,
-    decision: 'accept' | 'acceptForSession' | 'acceptAlways' | 'decline' | 'cancel',
+    option: ApprovalOption,
   ): Promise<void> => {
     const key = `${childThreadId}:${request.requestId}:${request.generation}`
     if (disabled || respondingKey) return
@@ -126,7 +127,8 @@ export function ChildThreadApprovals({
           threadId: childThreadId,
           requestId: request.requestId,
           generation: request.generation,
-          decision,
+          decision: option.decision,
+          optionId: option.optionId,
         },
         ...(task ? { task } : {}),
       })
@@ -256,7 +258,7 @@ export function ChildThreadApprovals({
                       disabled={disabled || busy}
                       onClick={() => {
                         clearConfirm()
-                        void respondApproval(relation.childThreadId, active, confirming.decision)
+                        void respondApproval(relation.childThreadId, active, confirming)
                       }}
                     >
                       <ShieldAlert size={13} aria-hidden="true" />
@@ -271,11 +273,11 @@ export function ChildThreadApprovals({
                       <div className="conversation-request-actions-group">
                         {approvalGroups.secondary.map((option) => (
                           <Button
-                            key={option.decision}
+                            key={JSON.stringify([option.decision, option.optionId])}
                             size="sm"
                             variant={approvalButtonVariant(option.decision, isHighRisk)}
                             disabled={disabled || busy}
-                            onClick={() => void respondApproval(relation.childThreadId, active, option.decision)}
+                            onClick={() => void respondApproval(relation.childThreadId, active, option)}
                           >
                             {option.label}
                           </Button>
@@ -284,15 +286,15 @@ export function ChildThreadApprovals({
                       <div className="conversation-request-actions-group">
                         {approvalGroups.confirm.map((option) => (
                           <Button
-                            key={option.decision}
+                            key={JSON.stringify([option.decision, option.optionId])}
                             size="sm"
-                            variant={approvalButtonVariant(option.decision, isHighRisk)}
+                            variant={approvalButtonVariant(option.decision, isHighRisk, approvalGroups.confirm)}
                             disabled={disabled || busy}
                             onClick={() => {
                               if (isHighRisk) {
-                                setConfirmingByKey((current) => ({ ...current, [key]: { decision: option.decision, label: option.label } }))
+                                setConfirmingByKey((current) => ({ ...current, [key]: option }))
                               } else {
-                                void respondApproval(relation.childThreadId, active, option.decision)
+                                void respondApproval(relation.childThreadId, active, option)
                               }
                             }}
                           >

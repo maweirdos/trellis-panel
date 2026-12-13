@@ -1,3 +1,14 @@
+export interface ConversationDriverSummary {
+  readonly instanceId: string
+  readonly driverKind: string
+  readonly displayName?: string
+  readonly taskAccess?: {
+    readonly discussion: boolean
+    readonly planning: boolean
+    readonly execution: boolean
+  }
+}
+
 export interface ConversationDriverModel {
   readonly id: string
   readonly displayName: string
@@ -36,6 +47,7 @@ export interface ConversationDriverEvidence {
 
 export interface ConversationDriverDescriptor {
   readonly version?: string
+  readonly protocolVersion?: 1 | 2
   readonly configurationKey: string
   readonly observedAt: string
   readonly source: 'native-catalog' | 'native-session'

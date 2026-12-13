@@ -12,6 +12,7 @@ import { conversationAttachmentDraftScope } from '../../services/conversation/at
 import { prepareConversationKnowledge } from '../../services/conversation/attachments/knowledge'
 import type { ConversationKnowledgeAttachment } from '../../../shared/conversation/knowledge-reference'
 import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
+import type { ProjectRoleSnapshot } from '../../services/conversation/project-role'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
 import { expandAssistantCitationsForProvider } from '../../../shared/conversation/assistantCitationText'
@@ -259,11 +260,10 @@ export class ConversationRuntime {
       shutdownSignal: this.shutdownController.signal,
       isClosing: () => this.closing,
       assertOwner: () => this.ports.assertOwner(),
-      hasActiveTurnForDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver),
-      hasPendingNativeRequestForDriver: driver => this.runtimeRequests.hasPendingNativeRequestMatching(turn => turn.driver === driver),
-      hasInFlightDispatchForDriver: (_root, driver) =>
-        this.dispatches.size > 0
+      hasActiveTurnForDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver)
         || [...this.unsettledTerminals.values()].some(entry => entry.turn.driver === driver),
+      hasPendingNativeRequestForDriver: driver => this.runtimeRequests.hasPendingNativeRequestMatching(turn => turn.driver === driver),
+      hasInFlightDispatchForDriver: () => this.dispatches.size > 0,
     })
     this.runtimeRequests = new RuntimeRequestService<ActiveTurn>(this.projections, this.eventSink, this.commands, this.relations)
     this.ingestor = new ProviderEventIngestor<ActiveTurn>(
@@ -385,7 +385,7 @@ export class ConversationRuntime {
       isClosing: () => this.closing,
       hasActiveThread: id => this.activeTurns.has(id),
       hasActiveDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver),
-      bindingFingerprint: registration => this.bindingFingerprint(registration),
+      bindingFingerprint: (registration, cwd) => this.bindingFingerprint(registration, cwd),
       bindingFingerprintMatches: (stored, expected) => this.bindingFingerprintMatches(stored, expected),
     })
     this.commandRouter = new CommandRouter<ActiveTurn, CommandAuthority>({
@@ -414,7 +414,7 @@ export class ConversationRuntime {
       assertCurrent: (threadId, authority, includeDeleted) => this.assertCurrent(threadId, authority, includeDeleted),
       isOrdinaryTask: authority => this.isOrdinaryTask(authority),
       requireDriver: (instanceId, ordinaryTask) => this.requireDriver(instanceId, ordinaryTask),
-      bindingFingerprint: registration => this.bindingFingerprint(registration),
+      bindingFingerprint: (registration, cwd) => this.bindingFingerprint(registration, cwd),
       bindingFingerprintMatches: (stored, expected) => this.bindingFingerprintMatches(stored, expected),
       withUnsettledTerminal: state => this.withUnsettledTerminal(state),
       deleteThread: (command, authority) => this.deleteThread(command, authority),
@@ -465,13 +465,8 @@ export class ConversationRuntime {
     }
   }
 
-  private ensureDriver(cwd: string, projectId: string, registration: ConversationDriverRegistration, assertCurrent: () => void, ordinaryTask = false,
-    ownerScope?: string, managedExecution?: true, worktreeWriter?: DriverIdentity['worktreeWriter'], background = false) {
-    return this.sessions.ensureDriver(cwd, projectId, registration, assertCurrent, ordinaryTask, ownerScope, managedExecution, worktreeWriter, background)
-  }
-
-  private bindingFingerprint(registration: ConversationDriverRegistration): string {
-    return this.sessions.bindingFingerprint(registration)
+  private bindingFingerprint(registration: ConversationDriverRegistration, cwd: string | undefined): string {
+    return this.sessions.bindingFingerprint(registration, cwd)
   }
 
   private bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean {
@@ -595,7 +590,7 @@ export class ConversationRuntime {
     readonly artifactMcp?: OpenArtifactMcpGrant
     readonly personalPreference?: PersonalConversationSend
     readonly workTaskSourceText?: string
-    readonly role?: { readonly selection: ConversationProjectRoleSelection; readonly readInstructions: () => string }
+    readonly role?: { readonly selection: ConversationProjectRoleSelection; readonly resolve: () => ProjectRoleSnapshot }
   }): ConversationCommandState {
     this.ports.assertOwner()
     if (this.closing) throw new DaemonError('E_UNAVAILABLE', 'Conversation admission is closed.')
@@ -634,8 +629,8 @@ export class ConversationRuntime {
       ...(input.role && { role: input.role.selection }),
       ...(input.tags?.length ? { tags: input.tags } : {}),
       ...(input.attachmentIds !== undefined ? { attachmentIds: input.attachmentIds, draftId: input.draftId } : {}),
-    }, input, registration ? this.bindingFingerprint(registration) : undefined, registration?.promptAttachments,
-    input.role?.readInstructions)
+    }, input, registration ? this.bindingFingerprint(registration, input.cwd) : undefined, registration?.promptAttachments,
+    input.role?.resolve)
     if ('conflict' in accepted) throw new DaemonError('E_CONFLICT', accepted.conflict)
     if (!accepted.committed) return this.commandState(accepted.receipt)
     const authority = { ...input, assertCurrent: input.assertAuthorityCurrent ?? input.assertCurrent }
@@ -804,7 +799,7 @@ export class ConversationRuntime {
     if (active ? !active.driver.compactThread : !['codex', 'pi'].includes(registration.instanceId)) {
       throw new DaemonError('E_UNAVAILABLE', '原引擎未提供可用的原生压缩。')
     }
-    const configurationFingerprint = this.bindingFingerprint(registration)
+    const configurationFingerprint = this.bindingFingerprint(registration, authority.cwd)
     this.assertNativeBindingConfiguration(command.threadId, configurationFingerprint, modelSelection.instanceId)
     const result = this.commands.compact(command, authority, { driverKind: registration.driverKind, modelSelection, configurationFingerprint },
       { trigger, ...(command.instructions && { instructions: command.instructions }) })
@@ -926,7 +921,7 @@ export class ConversationRuntime {
           && peer.driver === loaded.driver && peer.nativeThreadId === loaded.nativeThreadId)) {
         throw new DaemonError('E_CONFLICT', '会话原生订阅的归属无法核实。')
       }
-      this.assertBindingFingerprint(instanceId, fingerprint)
+      this.assertBindingFingerprint(instanceId, fingerprint, cwd)
       if (authority.assertSpawnCurrent) authority.assertSpawnCurrent()
       else {
         const current = authority.assertCurrent()
@@ -1096,7 +1091,7 @@ export class ConversationRuntime {
   ): ConversationThreadCommandState {
     return this.runtimeRequests.respondToAsyncUserInput(command, authority, request, {
       requireDriver: (instanceId, auth) => this.requireDriver(instanceId, this.isOrdinaryTask(auth)),
-      bindingFingerprint: registration => this.bindingFingerprint(registration),
+      bindingFingerprint: registration => this.bindingFingerprint(registration, authority.cwd),
       authorizeAndSchedule: (commandId, threadId, auth) => {
         this.authorizations.set(commandId, auth)
         this.scheduleNext(threadId, auth)
@@ -1295,8 +1290,8 @@ export class ConversationRuntime {
     }
   }
 
-  private assertBindingFingerprint(instanceId: string, expected: string): void {
-    this.sessions.assertBindingFingerprint(instanceId, expected)
+  private assertBindingFingerprint(instanceId: string, expected: string, cwd: string): void {
+    this.sessions.assertBindingFingerprint(instanceId, expected, cwd)
   }
 
   private pinPreparation(driver: ConversationDriverSession): () => void {
@@ -1331,14 +1326,14 @@ export class ConversationRuntime {
       if (completion) this.assertDelegatedCompletionCurrent(threadId, completion, authority, runId)
       else this.delegationContinuationParents.delete(threadId)
       const selection = decodeModelSelection(JSON.parse(run.payload_json).modelSelection)
-      const intent = JSON.parse(row.payload_json) as { handoff?: true; portableHistory?: readonly PortableHistory[]; hiddenContext?: string }
+      const intent = JSON.parse(row.payload_json) as { handoff?: true; portableHistory?: readonly PortableHistory[]; hiddenContext?: string; requireDefaultModel?: true }
       const ordinaryTask = this.isOrdinaryTask(authority)
       const planning = authority.binding.kind === 'planning' ? authority.binding : undefined
       const related = this.relations.restrictedParent(threadId)
       const restricted = ordinaryTask || Boolean(planning || related)
       const worktree = related?.access === 'worktree-write' ? this.delegatedWork.worktree(related.id) : undefined
       const managedExecution = worktree || authority.binding.kind === 'task' && authority.binding.mode === 'execution' ? true : undefined
-      const registration = this.requireDriver(selection.instanceId, restricted)
+      const registration = this.requireDriver(selection.instanceId, ordinaryTask || Boolean(related && !worktree))
       if (planning && !registration.planningAccess) throw new DaemonError('E_UNAVAILABLE', '此引擎没有原工程只读规划能力。')
       if (managedExecution && !registration.executionAccess) throw new DaemonError('E_UNAVAILABLE', '此引擎没有正式任务托管执行能力。')
       if (related?.access === 'worktree-write' && (!worktree || !registration.delegatedWorktreeAccess || !this.ports.workcopies)) {
@@ -1363,7 +1358,7 @@ export class ConversationRuntime {
       if (selection.options?.length && !registration.turnModelOptions) {
         throw new ConversationTurnRejectedError('原引擎已无法应用排队回合的模型参数。')
       }
-      const expectedFingerprint = this.bindingFingerprint(registration)
+      const expectedFingerprint = this.bindingFingerprint(registration, cwd)
       const admittedFingerprint = this.worker.configurationFingerprint(row)
       if (admittedFingerprint && !this.bindingFingerprintMatches(admittedFingerprint, expectedFingerprint)) {
         throw new DaemonError('E_CONFLICT', '排队时选定的引擎配置已失效。')
@@ -1374,7 +1369,7 @@ export class ConversationRuntime {
       if (!intent.handoff) this.assertNativeBindingConfiguration(threadId, expectedFingerprint, selection.instanceId)
       const prepareFence = (): void => {
         this.assertSpawnAuthority(threadId, authority)
-        this.assertBindingFingerprint(selection.instanceId, expectedFingerprint)
+        this.assertBindingFingerprint(selection.instanceId, expectedFingerprint, cwd)
         this.worker.assertAttempt(row, attemptId)
         if (completion && !turn?.completionAccepted) this.assertDelegatedCompletionCurrent(threadId, completion, authority, runId)
       }
@@ -1414,13 +1409,24 @@ export class ConversationRuntime {
         prepareFence()
         if (worktree?.child) verifyDelegatedWorktree(worktree.child)
       }
-      const reservation = await this.ensureDriver(cwd, projectId, registration, fence, restricted, ownerScope, managedExecution, worktreeWriter)
+      const originalBinding = intent.handoff ? undefined : this.projections.readNativeBindingOrRunFallback(threadId)
+      const reservation = await this.sessions.ensureDriver(cwd, projectId, registration, fence, restricted, ownerScope, managedExecution, worktreeWriter,
+        false, { model: intent.requireDefaultModel ? null : selection.model, nativeThreadId: originalBinding?.native_thread_id })
       const { driver } = reservation
       unpin = reservation.unpin
       await this.assertCurrent(threadId, authority)
       fence()
       if (compaction && !driver.compactThread) throw new ConversationTurnRejectedError('原引擎未提供可用的原生压缩。')
       if (message.attachments?.length) driver.validatePromptAttachments?.(message.attachments)
+      if (intent.requireDefaultModel) {
+        const models = await this.sessions.driverFence.run(fence, () =>
+          runBounded(driver.listModels(), this.deadlines.thread, '核对角色默认模型', this.shutdownController.signal))
+        fence()
+        const defaults = models.filter(model => model.isDefault)
+        if (defaults.length !== 1 || defaults[0].id !== selection.model) {
+          throw new ConversationTurnRejectedError('引擎没有确认这个默认模型，请刷新目录或在工程角色中指定模型。')
+        }
+      }
       for (const history of histories) this.contextHandoff.assertSource(history.sourceThreadId, authority)
       const handoffSource = intent.handoff ? await this.turnStart.prepareHandoffSource(threadId, cwd, ownerScope, fence, driver) : undefined
       const artifactMcp = this.threadArtifactMcps.get(threadId)
@@ -1551,7 +1557,7 @@ export class ConversationRuntime {
           this.projections.updateThreadProvider(threadId, selection.instanceId, startedAt, JSON.stringify(newThread))
         }
         if (recoveryNotice) this.projections.insertTurnItemIfAbsent(recoveryNotice, startedAt)
-        this.projections.upsertNativeBinding(threadId, selection.instanceId, nativeThreadId, expectedFingerprint)
+        this.projections.upsertNativeBinding(threadId, selection.instanceId, nativeThreadId, expectedFingerprint, driver.protocolVersion)
         if (pendingMergeBacks.length > 0) {
           this.relations.markMergeBacksDelivered(pendingMergeBacks.map(item => item.mergeId), runId)
         }
@@ -1786,7 +1792,7 @@ export class ConversationRuntime {
     if (!binding || !this.bindingFingerprintMatches(binding.configuration_fingerprint, configurationFingerprint)) {
       throw new DaemonError('E_DENIED', '原委派的原生会话归属已变化。')
     }
-    this.assertBindingFingerprint(binding.instance_id, configurationFingerprint)
+    this.assertBindingFingerprint(binding.instance_id, configurationFingerprint, turn.executionRoot)
   }
 
   private delegatedCompletionSource(turn: ActiveTurn) {
@@ -1820,7 +1826,7 @@ export class ConversationRuntime {
     if (!fingerprint || !binding || !this.bindingFingerprintMatches(binding.configuration_fingerprint, fingerprint)) {
       throw new DaemonError('E_CONFLICT', '原委派的父会话绑定已变化。')
     }
-    this.assertBindingFingerprint(run.provider_instance_id, fingerprint)
+    this.assertBindingFingerprint(run.provider_instance_id, fingerprint, authority.cwd)
     return { run, fingerprint, payload: JSON.parse(run.payload_json) as OrchestrationV2Run }
   }
 
@@ -2193,7 +2199,7 @@ export class ConversationRuntime {
     this.commands.appendMessage(retryCommand, authority, {
       driverKind: registration.driverKind,
       modelSelection: selection,
-      configurationFingerprint: this.bindingFingerprint(registration),
+      configurationFingerprint: this.bindingFingerprint(registration, authority.cwd),
     }, undefined, registration.promptAttachments, undefined, this.relations)
     this.authorizations.set(commandId, authority)
     this.scheduleNext(threadId, authority)
@@ -2561,7 +2567,7 @@ export class ConversationRuntime {
     if (!registration || (restricted && !registration.ordinaryTaskAccess)) {
       return { status: 'skipped', reason: '原引擎当前不可用或已禁用。' }
     }
-    const configurationFingerprint = this.bindingFingerprint(registration)
+    const configurationFingerprint = this.bindingFingerprint(registration, authority.cwd)
     if (binding.configuration_fingerprint && !this.bindingFingerprintMatches(binding.configuration_fingerprint, configurationFingerprint)) {
       return { status: 'skipped', reason: '原引擎配置指纹已变化。' }
     }
@@ -2622,12 +2628,12 @@ export class ConversationRuntime {
     return this.checkpoints.readCheckpointDiff(input)
   }
 
-  readThread(threadId: string, ownerId: string, spaceId: string, projectId: string): ConversationThreadSnapshot | null {
+  readThread(threadId: string, ownerId: string, spaceId: string, projectId: string, cwd?: string): ConversationThreadSnapshot | null {
     this.ports.assertOwner()
-    return this.hasThread(threadId, ownerId, spaceId, projectId) ? this.snapshot(threadId) : null
+    return this.hasThread(threadId, ownerId, spaceId, projectId) ? this.snapshot(threadId, cwd) : null
   }
 
-  private snapshot(threadId: string): ConversationThreadSnapshot | null {
+  private snapshot(threadId: string, cwd: string | undefined): ConversationThreadSnapshot | null {
     const projection = this.intake.readThread(threadId)
     if (!projection) return null
     const sequence = this.eventSink.latestSequence(threadId)
@@ -2650,19 +2656,24 @@ export class ConversationRuntime {
       goal: this.continuation.readGoal(threadId),
       usageLimitRecovery: this.usageLimitRecovery.readScheduled(threadId),
       checkpoints: this.projections.listCheckpoints(threadId),
-      bindingCompatibility: this.readBindingCompatibility(threadId),
+      bindingCompatibility: this.readBindingCompatibility(threadId, cwd),
     }
   }
 
-  private readBindingCompatibility(threadId: string): 'compatible' | 'legacy-upgradable' | 'mismatch' {
+  private readBindingCompatibility(threadId: string, cwd: string | undefined): 'compatible' | 'legacy-upgradable' | 'mismatch' {
     const stored = this.projections.readNativeBindingOrRunFallback(threadId)
     if (!stored?.configuration_fingerprint) return 'compatible'
     const registration = this.driverRegistry.get(stored.instance_id)
     if (!registration) return 'compatible'
     if (!stored.configuration_fingerprint.startsWith('v2:')) return 'legacy-upgradable'
-    return this.bindingFingerprintMatches(stored.configuration_fingerprint, this.bindingFingerprint(registration))
-      ? 'compatible'
-      : 'mismatch'
+    try {
+      return this.bindingFingerprintMatches(stored.configuration_fingerprint, this.bindingFingerprint(registration, cwd))
+        ? 'compatible'
+        : 'mismatch'
+    } catch (error) {
+      if (registration.driverKind !== 'acp') throw error
+      return 'mismatch'
+    }
   }
 
   private hasThread(threadId: string, ownerId: string, spaceId: string, projectId: string): boolean {
@@ -2688,12 +2699,12 @@ export class ConversationRuntime {
     if (!budget || decideThreadResume({
       afterSequence: cursor.sequence, highWater, replayEventCount: budget.count, replayEncodedBytes: budget.bytes,
     }).mode === 'snapshot') {
-      const snapshot = this.snapshot(threadId)
+      const snapshot = this.snapshot(threadId, authority.cwd)
       return snapshot && { kind: 'reset', snapshot }
     }
     const page = this.eventSink.readLifecyclePage(threadId, cursor.sequence, this.pageLimit(input.limit, THREAD_RESUME_MAX_REPLAY_EVENTS))
     if (page.events.some(entry => entry.event.type === 'crux.lifecycle' && entry.event.payload.kind === 'thread-reset')) {
-      const snapshot = this.snapshot(threadId)
+      const snapshot = this.snapshot(threadId, authority.cwd)
       return snapshot && { kind: 'reset', snapshot }
     }
     return { ...page, kind: 'events', cursor: { storageId: this.storageId, threadId, sequence: page.nextSequence } }
@@ -2878,7 +2889,7 @@ export class ConversationRuntime {
       this.commands.appendMessage(dispatchCommand, leasedAuthority, {
         driverKind: registration.driverKind,
         modelSelection,
-        configurationFingerprint: this.bindingFingerprint(registration),
+        configurationFingerprint: this.bindingFingerprint(registration, leasedAuthority.cwd),
       }, undefined, registration.promptAttachments, undefined, this.relations)
       this.authorizations.set(input.commandId, leasedAuthority)
       this.scheduleNext(input.threadId, leasedAuthority)

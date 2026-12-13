@@ -487,6 +487,7 @@ export function createPiDriverRegistration(): ConversationDriverRegistration {
   return {
     instanceId: ProviderInstanceId.make('pi'),
     driverKind: ProviderDriverKind.make('pi'),
+    displayName: 'Pi SDK',
     promptAttachments: PI_ATTACHMENTS,
     localCatalog: piModelCatalog,
     configurationKey: () => { try { return piConfiguredModels().revision } catch { return 'pi-unconfigured' } },

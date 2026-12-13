@@ -22,7 +22,7 @@ export interface ProviderTurnStartPorts {
   isClosing(): boolean
   hasActiveThread(threadId: string): boolean
   hasActiveDriver(driver: ConversationDriverSession): boolean
-  bindingFingerprint(registration: ConversationDriverRegistration): string
+  bindingFingerprint(registration: ConversationDriverRegistration, cwd: string): string
   bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean
 }
 
@@ -221,14 +221,20 @@ export class ProviderTurnStartService {
     const loaded = this.ports.sessions.loadedThreads.get(threadId)
     const existing = fresh ? undefined : this.ports.projections.readNativeBindingOrRunFallback(threadId)
     const registration = this.ports.driverRegistry.get(instanceId)
-    const targetFingerprint = expectedBindingFingerprint ?? (registration ? this.ports.bindingFingerprint(registration) : '')
+    const targetFingerprint = expectedBindingFingerprint ?? (registration ? this.ports.bindingFingerprint(registration, cwd) : '')
+    if (existing && registration?.driverKind === 'acp') {
+      const previousVersion = existing.acp_protocol_version ?? (existing.instance_id.startsWith('local-') ? 2 : undefined)
+      if (!previousVersion || previousVersion !== driver.protocolVersion || existing.configuration_fingerprint !== targetFingerprint) {
+        throw new DaemonError('E_CONFLICT', '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置，或新建对话。')
+      }
+    }
     const decision = decideProviderSessionTransition({
       driverAvailable: driver.isAvailable(),
       isHandoffCommand: fresh,
       targetInstanceId: instanceId,
       targetBindingFingerprint: targetFingerprint,
       driverSupportsResume: Boolean(driver.resumeThread),
-      allowResumeFallback,
+      allowResumeFallback: allowResumeFallback && registration?.driverKind !== 'acp',
       ...(existing ? {
         storedBinding: {
           instanceId: existing.instance_id,
@@ -252,6 +258,7 @@ export class ProviderTurnStartService {
       throw new DaemonError('E_CONFLICT', decision.reason)
     }
     if (decision.type === 'reuse') {
+      driver.assertBoundModel?.(decision.nativeThreadId, model)
       return { nativeThreadId: decision.nativeThreadId }
     }
 

@@ -70,7 +70,7 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('queued-message.promote-to-steer'), queuedRunId: id, targetRunId: id }).strict(),
   z.object({
     ...base, ...conversationAttachmentReferenceFields, type: z.literal('runtime-request.respond'), requestId: id, generation: z.number().int().positive().safe(),
-    decision: decision.optional(), answers: answers.optional(), attachmentQuestionId: id.optional(),
+    decision: decision.optional(), optionId: z.string().min(1).max(512).optional(), answers: answers.optional(), attachmentQuestionId: id.optional(),
   }).strict(),
   z.strictObject({
     ...base, type: z.literal('checkpoint.rollback'), targetRunId: id, boundary: z.enum(['before', 'after']), restoreFiles: z.boolean(),
@@ -125,6 +125,9 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   if (input.type === 'runtime-request.respond' && input.attachmentQuestionId && !input.attachmentIds?.length) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'An attachment question requires an attachment.' })
   }
+  if (input.type === 'runtime-request.respond' && input.optionId !== undefined && input.decision === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'An approval option requires a decision.' })
+  }
   if (input.type === 'runtime-request.respond' && (input.decision === undefined) === (input.answers === undefined)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: 'Provide exactly one decision or set of answers.' })
   }
@@ -134,7 +137,7 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
 })
 
 export type ConversationThreadCommand = z.infer<typeof conversationThreadCommandSchema>
-export type ConversationRuntimeRequestResponse = { readonly decision: z.infer<typeof decision> } | { readonly answers: z.infer<typeof answers> }
+export type ConversationRuntimeRequestResponse = { readonly decision: z.infer<typeof decision>; readonly optionId?: string } | { readonly answers: z.infer<typeof answers> }
 
 export interface ConversationRollbackArtifactsReport {
   readonly restoredIds: readonly string[]
@@ -174,7 +177,7 @@ export interface ConversationRuntimeRequest {
         readonly approvalScopeKey?: string
         readonly title: string
         readonly details?: string
-        readonly options: readonly { readonly decision: z.infer<typeof decision>; readonly label: string }[]
+        readonly options: readonly { readonly decision: z.infer<typeof decision>; readonly label: string; readonly optionId?: string }[]
       }
     | {
         readonly kind: 'user-input'

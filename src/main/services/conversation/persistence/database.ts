@@ -32,6 +32,9 @@ export function openConversationDatabase(directory: string): DatabaseSync {
     if (!bindingColumns.some(column => column.name === 'configuration_fingerprint')) {
       database.exec('ALTER TABLE conversation_v2_native_bindings ADD COLUMN configuration_fingerprint TEXT')
     }
+    if (!bindingColumns.some(column => column.name === 'acp_protocol_version')) {
+      database.exec('ALTER TABLE conversation_v2_native_bindings ADD COLUMN acp_protocol_version INTEGER CHECK(acp_protocol_version IN (1, 2))')
+    }
     const threadColumns = database.prepare('PRAGMA table_info(conversation_v2_projection_threads)').all()
     if (!threadColumns.some(column => column.name === 'last_visited_sequence')) {
       database.exec('ALTER TABLE conversation_v2_projection_threads ADD COLUMN last_visited_sequence INTEGER NOT NULL DEFAULT 0')

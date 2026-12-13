@@ -1,189 +1,250 @@
-import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { extname } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import * as Effect from 'effect/Effect'
-import type { ContentBlock, SessionConfigOption } from '@agentclientprotocol/sdk/experimental/v2'
+import type { ContentBlock } from '@agentclientprotocol/sdk/experimental/v2'
 import type { ChatAttachment } from '../../../../../shared/conversation/chatAttachment'
+import { classifyConversationFailure } from '../../../../../shared/conversation/failure-taxonomy'
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
-import type { ConversationDriverDescriptor, ConversationDriverOption } from '../../../../../shared/conversation/driverCatalog'
-import type { ProviderApprovalDecision } from '../../../../../shared/conversation/providerPolicy'
 import { DaemonError } from '../../../../platform/errors'
-import { listLocalProviders, resolveAdmittedLocalProvider } from '../../../acp/local-providers'
-import { AcpProtocolError, AcpV2Client, ACP_V2_METHODS, normalizeSessionConfigOption } from '../../../acp/v2'
-import type { AcpClientNotification, AcpClientRequest, AcpVersionedInitialize } from '../../../acp/v2'
-import { acpContentBlockDisplayText, sessionUpdateIsReplay } from '../../../acp/core/runtime-model'
+import { resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch, type BuiltinAcpLaunch } from '../../../acp/builtin-launch'
+import { discoverLocalProviders, resolveAdmittedLocalProvider } from '../../../acp/local-providers'
+import { ACP_PRESETS, type AcpPresetId } from '../../../acp/runtime-catalog'
+import { sessionUpdateIsReplay } from '../../../acp/core/runtime-model'
+import { AcpProtocolError, AcpV2Client, ACP_V2_METHODS, applySessionUpdate, createSessionState, incompatibleVersionError } from '../../../acp/v2'
+import type { AcpClientNotification, AcpClientRequest, AcpVersionedInitialize, NormalizedSessionState } from '../../../acp/v2'
+import { nativeConfigOptions } from '../../../acp/v2/client'
+import { directoryIdentity, pathKey } from '../../../private-conversations/files'
 import { type CodexOwnedProcess, spawnCodexOwnedProcess } from '../codex/process-owner'
 import { driverActionEvidence, driverConfigurationKey, hostUnsupported, type MutableDriverActions } from '../core/catalog'
 import { ACP_ATTACHMENTS, assertPromptAttachments, nativeImageAttachment, nativeTextAttachment, TEXT_ATTACHMENTS } from '../core/attachment-input'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
 import type {
-  ConversationDriverEventListener, ConversationDriverOpenInput, ConversationDriverRegistration,
-  ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverTurnEvent, ConversationInterruptTurnInput,
-  ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationRuntimeResponse, ConversationStartTurnContext,
+  ConversationDriverDescriptor, ConversationDriverEventListener, ConversationDriverOpenInput, ConversationDriverRegistration,
+  ConversationDriverSession, ConversationInterruptTurnInput, ConversationRespondToRuntimeRequestInput,
+  ConversationResumeThreadInput, ConversationStartTurnContext,
 } from '../registry'
+import { AcpSessionConfig, type SessionResult } from './session-config'
+import { AcpTurn } from './turn'
 
-let acpSdkV2Promise: Promise<typeof import('@agentclientprotocol/sdk/experimental/v2')> | undefined
-function loadAcpSdkV2(): Promise<typeof import('@agentclientprotocol/sdk/experimental/v2')> {
-  if (!acpSdkV2Promise) {
-    acpSdkV2Promise = import('@agentclientprotocol/sdk/experimental/v2').catch((error) => {
-      acpSdkV2Promise = undefined
-      throw error
-    })
+const TURN_TIMEOUT_MS = 30 * 60_000
+const CANCEL_GRACE_MS = 10_000
+const supportsThoughtLevel = (instanceId: string): boolean => instanceId === 'dsh' || instanceId === 'pi-acp' || instanceId === 'zcode'
+
+function protocolMessage(error: AcpProtocolError, instanceId?: string): string {
+  const { failureClass } = classifyConversationFailure({ error })
+  if (failureClass === 'usage_limit' || error.details.code === 429) return '引擎请求已限流或额度不足，请核对该账号的用量。'
+  const missingCredentials = /auth_required|authentication required|not authenticated|no authentication is configured|set an auth method|api[ _-]?key (?:is )?(?:missing|not configured|required)/i
+  if (failureClass === 'auth_required' || missingCredentials.test(error.message) || error.details.code === 401
+    || (instanceId === 'gemini' && error.details.code === -32000)) {
+    return '引擎未登录或凭据不可用，请在对应的本机客户端登录或配置 API 密钥。'
   }
-  return acpSdkV2Promise
+  switch (error.type) {
+    case 'E_INCOMPATIBLE': return '引擎返回的 ACP 协议版本与所选实例不兼容。'
+    case 'E_TIMEOUT': return '等待 ACP 引擎确认超时。'
+    case 'E_DISCONNECTED': return 'ACP 引擎连接已断开。'
+    case 'E_REMOTE': return 'ACP 引擎拒绝了请求，请检查本机引擎的账号和配置。'
+    default: return 'ACP 引擎未返回有效的协议响应。'
+  }
 }
 
-const toEffect = <Value>(run: () => Promise<Value>): Effect.Effect<Value, Error> =>
-  Effect.tryPromise({ try: run, catch: error => error instanceof Error ? error : new Error(String(error)) })
-
-type AcpSessionConfig = { readonly sessionId: string; options: readonly SessionConfigOption[] }
-type PendingRuntimeResponse = { readonly resolve: (response: ConversationRuntimeResponse) => void; readonly reject: (error: Error) => void }
-type Turn = {
-  readonly turnId: string
-  readonly publish: ConversationDriverEventListener
-  readonly fallbackItemId: string
-  readonly buffered: ConversationDriverTurnEvent[]
-  cancelRequested: boolean
-  acknowledged: boolean
-  overflow: boolean
-  readonly runtimeRequests: Map<string, PendingRuntimeResponse>
-}
-
-const permissionDecision = (kind: string): ProviderApprovalDecision =>
-  kind === 'allow_once' ? 'accept' : kind === 'allow_always' ? 'acceptAlways' : kind === 'reject_once' ? 'decline' : 'cancel'
-
-function toNativeResponse(
-  method: string,
-  response: ConversationRuntimeResponse,
-  options: readonly { readonly decision: ProviderApprovalDecision; readonly label: string; readonly optionId: string }[],
-): unknown {
-  if (method === ACP_V2_METHODS.clientCreateElicitation) {
-    if (response.kind !== 'user-input') return { action: 'cancel' }
-    if (!response.attachments) return { action: 'accept', content: response.answers }
-    const { questionId, contents } = response.attachments
-    const answer = response.answers[questionId]
-    if (typeof answer !== 'string') return { action: 'cancel' }
-    return { action: 'accept', content: { ...response.answers, [questionId]: [answer, ...contents.map(nativeTextAttachment)].join('\n\n') } }
-  }
-  if (method === ACP_V2_METHODS.clientRequestPermission) {
-    if (response.kind !== 'approval' || response.decision === 'cancel') return { outcome: { outcome: 'cancelled' } }
-    const option = options?.find(candidate => candidate.decision === response.decision)
-      ?? (response.decision === 'acceptForSession'
-        ? options?.find(candidate => candidate.decision === 'acceptAlways' || candidate.decision === 'accept')
-        : undefined)
-    return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
-  }
-  return { outcome: { outcome: 'cancelled' } }
-}
-
-function modelOption(options: readonly SessionConfigOption[]) {
-  const modelOptions = options.map(normalizeSessionConfigOption).filter(option => option?.category === 'model')
-  if (modelOptions.length !== 1 || modelOptions[0]?.type !== 'select') {
-    throw new DaemonError('E_UNAVAILABLE', 'ACP v2 实例未报告唯一可核对的模型选项。')
-  }
-  return modelOptions[0]
-}
-
-function catalogOptions(options: readonly SessionConfigOption[]): ConversationDriverOption[] {
-  return options.flatMap(raw => {
-    const option = normalizeSessionConfigOption(raw)
-    if (!option) return []
-    const grouped = new Map<string, string>()
-    if ('options' in raw && Array.isArray(raw.options)) {
-      for (const entry of raw.options) {
-        if ('options' in entry && 'name' in entry && typeof entry.name === 'string' && Array.isArray(entry.options)) {
-          for (const choice of entry.options) {
-            if (typeof choice.value === 'string') grouped.set(choice.value, entry.name)
-          }
-        }
-      }
-    }
-    return [{
-      id: option.id,
-      label: option.name,
-      category: option.category,
-      current: option.currentValue,
-      choices: option.options.map(choice => ({ value: choice.value, label: choice.name, group: grouped.get(choice.value) })),
-    }]
+const toEffect = <Value>(run: (signal: AbortSignal) => Promise<Value>): Effect.Effect<Value, Error> =>
+  Effect.tryPromise({
+    try: run,
+    catch: error => error instanceof AcpProtocolError
+      ? Object.assign(new DaemonError('E_UNAVAILABLE', protocolMessage(error)), { cause: error })
+      : error instanceof Error ? error : new Error(String(error)),
   })
+
+type Session = {
+  readonly config: AcpSessionConfig
+  readonly state: NormalizedSessionState
+  verifiedModel?: string
+  turn?: AcpTurn
+  cancelling?: Promise<void>
+  cancelDeadline?: NodeJS.Timeout
+}
+
+type LaunchSource = {
+  readonly instanceId: string
+  readonly displayName: string
+  readonly allowedVersions: readonly (1 | 2)[]
+  readonly resolve: (env?: NodeJS.ProcessEnv, model?: string, cwd?: string) => BuiltinAcpLaunch | {
+    readonly command: string
+    readonly args: readonly string[]
+    readonly env: NodeJS.ProcessEnv
+    readonly identity: unknown
+  }
 }
 
 class RegisteredAcpDriver implements ConversationDriverSession {
-  private client: AcpV2Client | undefined
-  private handshake: AcpVersionedInitialize | undefined
+  private client?: AcpV2Client
+  private handshake?: AcpVersionedInitialize
   private stopped = false
-  private catalogSession: Promise<AcpSessionConfig> | undefined
-  private readonly sessions = new Map<string, AcpSessionConfig>()
-  private readonly turns = new Map<string, Turn>()
-  private controlBarrier: Promise<void> = Promise.resolve()
+  private closing?: Promise<void>
+  private preview?: Promise<Session>
+  private recent?: Session
+  private readonly sessions = new Map<string, Session>()
+  private readonly creating = new Set<Promise<Session>>()
+  private readonly restoring = new Set<string>()
+  private readonly startupOptions = new Map<string, ReturnType<typeof nativeConfigOptions>>()
+  private startupOverflow = false
   private readonly observedAction: MutableDriverActions = {}
 
   constructor(
-    private readonly process: CodexOwnedProcess,
+    private readonly owned: CodexOwnedProcess,
     private readonly input: ConversationDriverOpenInput,
     private readonly configurationKey: string,
+    private readonly allowedVersions: readonly (1 | 2)[],
   ) {}
 
-  async initialize(): Promise<void> {
-    this.process.child.stderr.resume()
-    this.process.child.on('error', () => { this.stopped = true })
-    this.process.child.once('exit', () => { this.stopped = true })
-    this.process.child.stdin.on('error', () => { this.stopped = true })
-    this.input.onSpawn(this)
-    await this.process.ready
-    this.input.assertCanSpawn()
-    this.client = await AcpV2Client.connect({ input: this.process.child.stdout, output: this.process.child.stdin }, {
-      onNotification: notification => this.notify(notification),
-      onRequest: async request => this.respond(request),
-      onProtocolError: () => { this.stopped = true },
-    })
-    this.handshake = await this.client.initialize({ name: 'crux', version: '0.1.0' }, { elicitation: { form: {} } })
-    if (!this.handshake.capabilities.session) throw new DaemonError('E_UNAVAILABLE', '该 ACP v2 实例未声明会话能力。')
+  get protocolVersion(): 1 | 2 | undefined {
+    const version = this.handshake?.returnedVersion
+    return version === 1 || version === 2 ? version : undefined
   }
 
-  isAvailable(): boolean { return !this.stopped && this.handshake !== undefined }
+  async initialize(): Promise<void> {
+    const { child } = this.owned
+    child.stderr.resume()
+    child.on('error', this.disconnect)
+    child.once('exit', this.disconnect)
+    child.stdin.on('error', this.disconnect)
+    child.stderr.on('error', this.disconnect)
+    this.input.onSpawn(this)
+    await this.owned.ready
+    this.input.assertCanSpawn()
+    const client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin }, {
+      onNotification: notification => this.notify(notification),
+      onRequest: request => this.respond(request),
+      onProtocolError: this.disconnect,
+    })
+    if (this.stopped) {
+      await client.close()
+      throw new DaemonError('E_UNAVAILABLE', 'ACP 引擎在握手前已断开。')
+    }
+    this.client = client
+    const handshake = await client.initialize({ name: 'crux', version: '0.1.0' }, { elicitation: { form: {} } }, this.allowedVersions)
+    if (!this.allowedVersions.some(version => version === handshake.returnedVersion)) {
+      throw incompatibleVersionError(handshake.requestedVersion, handshake.returnedVersion)
+    }
+    if (!handshake.capabilities.session) throw new DaemonError('E_UNAVAILABLE', '该 ACP 实例未声明会话能力。')
+    this.input.assertCanSpawn()
+    this.handshake = handshake
+    this.connection()
+  }
+
+  private readonly disconnect = (): void => {
+    this.stopped = true
+    for (const session of this.sessions.values()) session.turn?.requests.close()
+  }
+
+  isAvailable(): boolean { return !this.stopped && this.protocolVersion !== undefined }
 
   private connection(): AcpV2Client {
-    if (!this.client || !this.isAvailable()) throw new DaemonError('E_UNAVAILABLE', 'ACP v2 实例尚未完成握手或已经断开。')
+    if (!this.client || !this.isAvailable()) throw new DaemonError('E_UNAVAILABLE', 'ACP 实例尚未完成握手或已经断开。')
     return this.client
   }
 
   private directory(cwd: string): string {
     this.input.assertCanSpawn()
     const actual = realpathSync.native(cwd)
-    const original = realpathSync.native(this.input.cwd)
-    if (process.platform === 'win32' ? actual.toLowerCase() !== original.toLowerCase() : actual !== original) {
-      throw new DaemonError('E_DENIED', 'ACP 会话目录不属于原工程绑定。')
-    }
+    if (pathKey(actual) !== pathKey(this.input.cwd)) throw new DaemonError('E_DENIED', 'ACP 会话目录不属于原工程绑定。')
     return actual
   }
 
-  private async create(cwd: string): Promise<AcpSessionConfig> {
-    const result = await this.connection().newSession({ cwd: this.directory(cwd), mcpServers: [] })
-    const config = { sessionId: result.sessionId, options: result.configOptions ?? [] }
-    this.sessions.set(result.sessionId, config)
-    return config
+  canUseLaunchModel(model: string): boolean {
+    if (this.input.instanceId !== 'gemini') return true
+    if (!this.recent) return this.input.model === model
+    try { return this.recent.config.assertBoundModel(model).selectedModel === model }
+    catch { return false }
   }
 
-  private preview(): Promise<AcpSessionConfig> {
-    return this.catalogSession ??= this.create(this.input.cwd).catch(error => { this.catalogSession = undefined; throw error })
+  canUseThread(nativeThreadId?: string): boolean {
+    if (this.input.instanceId !== 'zcode') return true
+    const empty = !this.sessions.size && !this.creating.size && !this.restoring.size
+    if (nativeThreadId === undefined) return Boolean(this.preview) || empty
+    return this.sessions.has(nativeThreadId) || empty
+  }
+
+  assertBoundModel(nativeThreadId: string, model: string): void {
+    const session = this.sessions.get(nativeThreadId)
+    if (!session) throw new DaemonError('E_CONFLICT', 'ACP 原会话已经断开，请重新连接。')
+    session.config.assertBoundModel(model)
+  }
+
+  private async register(sessionId: string, result: SessionResult): Promise<Session> {
+    this.connection()
+    if (this.startupOverflow) throw new DaemonError('E_CONFLICT', 'ACP 启动期间收到过多未知会话的配置，请重新连接。')
+    if (this.sessions.has(sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了已在使用的会话标识。')
+    const config = new AcpSessionConfig(sessionId, result, supportsThoughtLevel(this.input.instanceId), this.protocolVersion === 1,
+      !this.input.model && !this.restoring.has(sessionId))
+    const pending = this.startupOptions.get(sessionId)
+    if (pending) config.update(pending)
+    this.startupOptions.delete(sessionId)
+    const session = { config, state: createSessionState() }
+    this.sessions.set(sessionId, session)
+    await setImmediate()
+    this.connection()
+    this.recent = session
+    return session
+  }
+
+  private create(cwd: string): Promise<Session> {
+    const creation = this.createSession(cwd).finally(() => {
+      this.creating.delete(creation)
+      this.clearStartupOptions()
+    })
+    this.creating.add(creation)
+    return creation
+  }
+
+  private clearStartupOptions(): void {
+    if (this.creating.size || this.restoring.size) return
+    this.startupOptions.clear()
+    this.startupOverflow = false
+  }
+
+  private async createSession(cwd: string): Promise<Session> {
+    if (!this.canUseThread()) throw new DaemonError('E_BUSY', '该 ZCode 进程已绑定其他会话，需先重新连接。')
+    const result = await this.connection().newSession({ cwd: this.directory(cwd), mcpServers: [] }).catch(error => {
+      if (!(error instanceof AcpProtocolError)) throw error
+      throw Object.assign(new DaemonError('E_UNAVAILABLE', protocolMessage(error, this.input.instanceId)), { cause: error })
+    })
+    this.directory(cwd)
+    if (this.restoring.has(result.sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了正在恢复的会话标识。')
+    return this.register(result.sessionId, result)
+  }
+
+  private async catalogSession(): Promise<Session> {
+    if (this.recent) return this.recent
+    const creating = this.creating.values().next().value
+    if (creating) return creating
+    if (this.restoring.size) throw new DaemonError('E_BUSY', 'ACP 正在恢复原会话，请稍后刷新模型。')
+    return this.preview ??= this.create(this.input.cwd).catch(error => {
+      this.preview = undefined
+      throw error
+    })
   }
 
   readonly describe = () => toEffect(async (): Promise<ConversationDriverDescriptor> => {
-    const config = await this.preview()
-    const model = modelOption(config.options)
-    const options = catalogOptions(config.options)
-    const choices = options.find(option => option.id === model.id)?.choices ?? []
+    this.connection()
+    this.directory(this.input.cwd)
+    const session = await this.catalogSession()
+    this.directory(this.input.cwd)
+    const { configId, ...catalog } = session.config.description(this.input.instanceId)
+    const source = configId ? '模型选择器' : '原生模型列表'
+    const verified = session.verifiedModel !== undefined && session.verifiedModel === catalog.selectedModel
     return {
-      source: 'native-session', configurationKey: this.configurationKey, observedAt: new Date().toISOString(),
-      version: this.handshake?.response.info.version,
-      models: choices.map(choice => ({ id: choice.value, displayName: choice.label, isDefault: choice.value === model.currentValue, group: choice.group })),
-      options, selectedModel: model.currentValue,
+      source: 'native-session', configurationKey: this.configurationKey, observedAt: session.config.observedAt,
+      version: this.handshake?.response.info.version, protocolVersion: this.protocolVersion, ...structuredClone(catalog),
       actions: driverActionEvidence({
-        chat: { state: 'verified', source: 'native-session', detail: 'ACP v2 握手及原生模型目录已经确认。' },
-        planning: hostUnsupported('ACP 扩展未提供 crux 可强制执行的只读边界。'),
-        execution: hostUnsupported('ACP 扩展的工具权限无法按团队执行授权逐项确认。'),
-        toolApproval: hostUnsupported('当前会话自动拒绝客户端权限请求。'),
+        chat: {
+          state: verified ? 'verified' : 'unknown', source: 'native-session',
+          detail: verified ? '当前模型已在原生会话中完成回复。' : `已从 ACP v${this.protocolVersion} 会话的${source}读取模型，尚未确认实际回复。`,
+        },
+        planning: hostUnsupported('该 ACP 实例无法强制执行任务规划的只读限制。'),
+        readOnly: hostUnsupported('该 ACP 实例未提供可核对的只读或禁工具环境。'),
+        execution: hostUnsupported('该 ACP 实例无法强制限制任务的写入范围和工具权限。'),
         ...this.observedAction,
       }),
     }
@@ -191,277 +252,284 @@ class RegisteredAcpDriver implements ConversationDriverSession {
 
   readonly listModels = () => this.describe().pipe(Effect.map(descriptor => descriptor.models))
 
-  private async applyModel(session: AcpSessionConfig, model: string): Promise<string> {
-    const option = modelOption(session.options)
-    if (!option.options.some(choice => choice.value === model)) throw new DaemonError('E_UNAVAILABLE', `ACP v2 实例未报告模型 ${model}。`)
-    if (option.currentValue !== model) {
-      const result = await this.connection().setConfigOption({ sessionId: session.sessionId, configId: option.id, type: 'id', value: model })
-      if (modelOption(result.configOptions).currentValue !== model) throw new DaemonError('E_UNAVAILABLE', 'ACP v2 实例没有确认选中的模型。')
-      session.options = result.configOptions
-      this.observedAction.modelSwitch = { state: 'verified', source: 'native-session', detail: '原生配置回执确认所选模型。' }
-    }
-    return session.sessionId
+  private async bind(session: Session, model: string, cwd: string): Promise<string> {
+    if (session.turn) throw new DaemonError('E_BUSY', 'ACP 原会话已有运行。')
+    const check = (): void => { this.directory(cwd) }
+    check()
+    const changed = await session.config.select(this.connection(), model, [], check)
+    check()
+    session.config.assertReady(model)
+    if (changed) this.recordModelSwitch()
+    this.recent = session
+    return session.config.sessionId
+  }
+
+  private recordModelSwitch(): void {
+    this.observedAction.modelSwitch = { state: 'verified', source: 'native-session', detail: '原生配置回执确认了所选模型。' }
   }
 
   readonly startThread = (model: string, cwd: string) => toEffect(async () => {
     this.directory(cwd)
-    const pending = this.catalogSession
-    this.catalogSession = undefined
-    return this.applyModel(pending ? await pending : await this.create(cwd), model)
+    const prepared = this.preview
+    this.preview = undefined
+    const session = await (prepared ?? this.create(cwd))
+    return this.bind(session, model, cwd)
   })
 
   readonly resumeThread = ({ nativeThreadId: id, model, cwd }: ConversationResumeThreadInput) => toEffect(async () => {
+    if (!id.trim() || this.restoring.has(id) || !this.canUseThread(id)) {
+      throw new DaemonError('E_CONFLICT', 'ACP 原会话身份冲突，请先重新连接。')
+    }
+    const client = this.connection()
+    const params = { sessionId: id, cwd: this.directory(cwd), mcpServers: [] }
     const previous = this.sessions.get(id)
-    if (previous) { this.directory(cwd); return this.applyModel(previous, model) }
-    if (!this.handshake?.capabilities.session) throw new DaemonError('E_UNAVAILABLE', '该 ACP v2 实例未声明原生会话能力。')
-    const result = await this.connection().resumeSession({ sessionId: id, cwd: this.directory(cwd), mcpServers: [] })
-    const session = { sessionId: id, options: result.configOptions ?? [] }
-    this.sessions.set(id, session)
-    const resumed = await this.applyModel(session, model)
-    this.observedAction.resume = { state: 'verified', source: 'native-session', detail: '原生 ACP 会话恢复已确认。' }
-    return resumed
+    if (previous) return this.bind(previous, model, cwd)
+    this.restoring.add(id)
+    try {
+      const capabilities = this.handshake?.v1Capabilities
+      const resume = this.protocolVersion === 2 || capabilities?.sessionCapabilities?.resume != null
+      if (!resume && !capabilities?.loadSession) {
+        throw new DaemonError('E_CONFLICT', '此 ACP 引擎不支持恢复原会话，历史已保留，请显式新建会话。')
+      }
+      const result = resume ? await client.resumeSession(params) : await client.loadSession(params)
+      this.directory(cwd)
+      const session = await this.register(id, result)
+      const resumed = await this.bind(session, model, cwd)
+      this.observedAction.resume = { state: 'verified', source: 'native-session', detail: '原生 ACP 会话已恢复并确认模型。' }
+      return resumed
+    } catch (cause) {
+      if (cause instanceof DaemonError && cause.code === 'E_CONFLICT') throw cause
+      const detail = cause instanceof AcpProtocolError ? protocolMessage(cause, this.input.instanceId) : '原会话或所选模型未能通过核对。'
+      throw Object.assign(new DaemonError('E_CONFLICT', `ACP 无法恢复原会话。${detail}历史已保留。`), { cause })
+    } finally {
+      this.restoring.delete(id)
+      this.clearStartupOptions()
+    }
   })
 
   readonly validatePromptAttachments = (attachments: readonly ChatAttachment[]): void => {
     assertPromptAttachments(attachments, this.handshake?.capabilities.session?.prompt?.image ? ACP_ATTACHMENTS : TEXT_ATTACHMENTS)
   }
 
-  readonly startTurn = (id: string, cwd: string, text: string, model: string, publish: ConversationDriverEventListener, context?: ConversationStartTurnContext) => toEffect(async () => {
-    this.directory(cwd)
-    const client = this.connection()
-    if (this.turns.has(id)) throw new ConversationTurnRejectedError('ACP v2 原会话已有运行。')
-    const turn: Turn = {
-      turnId: randomUUID(), publish, fallbackItemId: `acp-item-${randomUUID()}`, buffered: [], cancelRequested: false, acknowledged: false, overflow: false,
-      runtimeRequests: new Map(),
+  readonly startTurn = (
+    id: string, cwd: string, text: string, model: string, publish: ConversationDriverEventListener, context?: ConversationStartTurnContext,
+  ) => toEffect(async signal => {
+    if (context?.interactionMode === 'plan') {
+      throw new ConversationTurnRejectedError('该 ACP 引擎无法保证只读规划。请切换到普通对话，或选择支持只读规划的引擎。')
     }
-    const identity = { turnId: turn.turnId, turnIdSource: 'host' as const }
-    const effectiveText = context?.interactionMode === 'plan'
-      ? `[规划模式] 请只读分析现状并提出分步实施方案，不要执行文件改动或危险操作。\n\n${text}`
-      : text
-    const prompt: ContentBlock[] = [{ type: 'text', text: effectiveText }]
+    const session = this.sessions.get(id)
+    const version = this.protocolVersion
+    if (!session || !version || !this.isAvailable()) throw new ConversationTurnRejectedError('ACP 原会话不可用。')
+    if (session.turn) throw new ConversationTurnRejectedError('ACP 原会话已有运行。')
+    const turn = new AcpTurn(id, version, session.state, publish)
+    session.turn = turn
+    const check = (): void => {
+      signal.throwIfAborted()
+      context?.assertCurrent()
+      this.directory(cwd)
+      if (!this.isAvailable() || session.turn !== turn || turn.cancelRequested) throw new ConversationTurnRejectedError('ACP 回合在派发前已经停止。')
+    }
+    let deadline: NodeJS.Timeout | undefined
     try {
+      const client = this.connection()
+      const prompt: ContentBlock[] = [{ type: 'text', text }]
       this.validatePromptAttachments((context?.attachments ?? []).map(content => content.attachment))
       for (const content of context?.attachments ?? []) {
         prompt.push(content.attachment.type === 'image'
           ? { type: 'image', ...nativeImageAttachment(content) }
           : { type: 'text', text: nativeTextAttachment(content) })
       }
-    } catch (cause) { throw new ConversationTurnRejectedError(cause instanceof Error ? cause.message : String(cause), { cause }) }
-    this.turns.set(id, turn)
-    try {
-      const session = this.sessions.get(id)
-      if (!session) throw new ConversationTurnRejectedError('ACP v2 原会话不可用。')
-      await this.applyModel(session, model).catch(cause => { throw new ConversationTurnRejectedError('ACP v2 未确认所选模型。', { cause }) })
-      await this.controlBarrier
-      if (!this.isAvailable() || this.turns.get(id) !== turn || turn.cancelRequested) {
-        throw new ConversationTurnRejectedError('ACP v2 回合在派发前已经停止。')
-      }
-    } catch (cause) {
-      this.turns.delete(id)
-      throw cause
-    }
-    let dispatched = false
-    const deadline = setTimeout(() => { this.stopped = true; void this.close().pipe(Effect.runPromise).catch(() => undefined) }, 30 * 60_000)
-    this.input.assertCanSpawn()
-    try {
+      await session.cancelling
+      await context?.assertAuthorized?.()
+      check()
+      if (await session.config.select(client, model, context?.modelOptions, check)) this.recordModelSwitch()
+      await setImmediate()
+      check()
+      session.config.assertReady(model, context?.modelOptions)
+      this.recent = session
+      deadline = setTimeout(() => {
+        if (session.turn === turn) void this.cancel(session, turn).catch(this.disconnect)
+      }, TURN_TIMEOUT_MS)
+      deadline.unref()
       const result = await client.prompt({ sessionId: id, prompt }, {
-        onDispatch: () => { dispatched = true },
-        onInsertion: () => {
-          if (this.turns.get(id) !== turn || turn.cancelRequested) return
-          turn.acknowledged = true
-          turn.publish({ type: 'turn-accepted', ...identity })
-          for (const event of turn.buffered) turn.publish(event)
+        onDispatch: () => {
+          check()
+          session.config.assertReady(model, context?.modelOptions)
+          turn.onDispatch()
         },
+        onInsertion: turn.onInsertion, acceptIdle: turn.acceptIdle,
       })
-      if (!turn.acknowledged || turn.overflow) throw new ConversationTurnOutcomeUnknownError('')
-      const cancelled = turn.cancelRequested && result.stopReason === 'cancelled'
-      this.observedAction.cancel = {
-        state: cancelled ? 'verified' : 'unknown', source: 'native-session',
-        detail: cancelled ? '原生 idle 明确返回 cancelled。' : '当前实例尚未证明可按回合停止。',
+      if (session.turn !== turn || !this.isAvailable()) throw new ConversationTurnOutcomeUnknownError('')
+      turn.complete(result)
+      if (turn.hasOutput && result.stopReason === 'end_turn' && !result.error && !turn.cancelRequested) session.verifiedModel = model
+      if (turn.cancelRequested && result.stopReason === 'cancelled' && !result.error) {
+        this.observedAction.cancel = { state: 'verified', source: 'native-session', detail: '原生回合明确返回已取消。' }
       }
-      turn.publish({ type: 'turn-completed', ...identity,
-        status: result.error ? 'failed' : result.stopReason === 'cancelled' ? 'cancelled' : 'completed',
-        ...(result.error ? { error: result.error.message } : {}),
-      })
-      if (turn.runtimeRequests.size) this.observedAction.toolApproval = { state: 'verified', source: 'native-session', detail: '原生权限或输入请求已按请求 ID 关联并答复。' }
-      return ''
+      return turn.turnId
     } catch (cause) {
-      if (!dispatched || (this.turns.get(id) === turn && !turn.acknowledged && !turn.buffered.length && cause instanceof AcpProtocolError && cause.details.promptRejected)) {
-        throw new ConversationTurnRejectedError(cause instanceof Error ? cause.message : 'ACP v2 拒绝了本轮请求。', { cause })
+      if (!turn.dispatched) {
+        throw new ConversationTurnRejectedError(cause instanceof Error ? cause.message : 'ACP 派发前核对失败。', { cause })
+      }
+      if (cause instanceof AcpProtocolError && cause.type === 'E_REMOTE' && (version === 1 || cause.details.promptRejected)) {
+        publish({ type: 'turn-completed', ...turn.identity, status: 'failed', error: protocolMessage(cause) })
+        return turn.turnId
       }
       throw new ConversationTurnOutcomeUnknownError('', { cause })
     } finally {
       clearTimeout(deadline)
-      for (const pending of turn.runtimeRequests.values()) pending.reject(new DaemonError('E_CONFLICT', 'ACP v2 回合已经结束。'))
-      turn.runtimeRequests.clear()
-      this.turns.delete(id)
+      clearTimeout(session.cancelDeadline)
+      turn.close()
+      session.turn = undefined
     }
   })
 
   private async respond(request: AcpClientRequest): Promise<unknown> {
-    if (!('requestId' in request)) return { outcome: { outcome: 'cancelled' } }
-    const cancelled = request.method === ACP_V2_METHODS.clientCreateElicitation
-      ? { action: 'cancel' }
-      : { outcome: { outcome: 'cancelled' } }
-    const { params } = request
-    if (request.requestId === null || !('sessionId' in params) || typeof params.sessionId !== 'string') return cancelled
-    const sessionId = params.sessionId
-    const turn = this.turns.get(sessionId)
-    if (!this.isAvailable() || !this.sessions.has(sessionId) || !turn || turn.cancelRequested) return cancelled
-    const nativeRequestId = String(request.requestId)
-    if (turn.runtimeRequests.has(nativeRequestId)) return cancelled
-
-    const options = request.method === ACP_V2_METHODS.clientRequestPermission
-      ? request.params.options.flatMap(option => {
-          const decision = permissionDecision(option.kind)
-          return decision === 'cancel' ? [] : [{ decision, label: option.name, optionId: option.optionId }]
-        })
-      : []
-    let payload: ConversationDriverRuntimeRequest
-    if (request.method === ACP_V2_METHODS.clientRequestPermission) {
-      if (!options.length) return cancelled
-      payload = {
-        kind: 'approval',
-        requestKind: 'permission',
-        approvalScopeKey: `acp:${request.params.title.replace(/\s+/g, ' ').trim().slice(0, 80).toLowerCase()}`,
-        title: request.params.title,
-        details: request.params.description ?? undefined,
-        options: [...options, { decision: 'cancel', label: '取消' }],
-      }
-    } else {
-      const { CreateElicitationRequest, ElicitationPropertySchema } = await loadAcpSdkV2()
-      if (!CreateElicitationRequest.isForm(request.params)) return cancelled
-      const questions = []
-      for (const [id, property] of Object.entries(request.params.requestedSchema.properties ?? {})) {
-        if (!ElicitationPropertySchema.isString(property)) return cancelled
-        const choices = property.oneOf?.map(option => ({ value: option.const, label: option.title }))
-          ?? property.enum?.map(value => ({ value, label: value }))
-        const acceptsTextAttachments = !choices && property.minLength == null && property.maxLength == null && property.pattern == null && property.format == null
-        questions.push({
-          id, prompt: property.description ?? property.title ?? id, ...(choices ? { choices } : {}),
-          ...(acceptsTextAttachments ? { acceptsTextAttachments: true as const } : {}),
-        })
-      }
-      if (!questions.length) return cancelled
-      payload = { kind: 'user-input', title: request.params.message, questions }
-    }
-    const answer = new Promise<ConversationRuntimeResponse>((resolve, reject) => {
-      turn.runtimeRequests.set(nativeRequestId, { resolve, reject })
-      turn.publish({ type: 'runtime-request', turnId: turn.turnId, turnIdSource: 'host', nativeRequestId, request: payload })
-    })
-    try {
-      const response = await answer
-      if (!this.isAvailable() || this.turns.get(sessionId) !== turn || turn.cancelRequested) return cancelled
-      return toNativeResponse(request.method, response, options)
-    } catch {
-      return cancelled
-    }
-    finally { turn.runtimeRequests.delete(nativeRequestId) }
+    const cancelled = request.method === ACP_V2_METHODS.clientCreateElicitation ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } }
+    if (!('requestId' in request) || !('sessionId' in request.params) || typeof request.params.sessionId !== 'string') return cancelled
+    const turn = this.sessions.get(request.params.sessionId)?.turn
+    if (!this.isAvailable() || !turn?.dispatched || turn.cancelRequested || turn.idle.terminal) return cancelled
+    const response = await turn.request(request)
+    return this.isAvailable() && this.sessions.get(turn.sessionId)?.turn === turn && !turn.cancelRequested && !turn.idle.terminal
+      ? response : cancelled
   }
 
   private notify(notification: AcpClientNotification): void {
-    if (notification.method !== ACP_V2_METHODS.clientSessionUpdate || sessionUpdateIsReplay(notification.params)) return
+    if (this.stopped || notification.method !== ACP_V2_METHODS.clientSessionUpdate) return
     const { sessionId, update } = notification.params
-    const turn = this.turns.get(sessionId)
-    if (!turn) return
-    const identity = { turnId: turn.turnId, turnIdSource: 'host' as const }
-    let event: ConversationDriverTurnEvent | undefined
-    if (update.sessionUpdate === 'agent_message_chunk') {
-      event = { type: 'text-delta', ...identity, itemId: update.messageId ?? turn.fallbackItemId, text: acpContentBlockDisplayText(update.content) ?? '' }
-    } else if (update.sessionUpdate === 'agent_message' && update.content) {
-      event = { type: 'text-final', ...identity, itemId: update.messageId, text: update.content.map(acpContentBlockDisplayText).filter(Boolean).join('\n') }
-    } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-      const toolId = update.toolCallId
-      if (toolId) {
-        const title = ('title' in update && typeof update.title === 'string' ? update.title : undefined)
-          ?? ('name' in update && typeof update.name === 'string' ? update.name : undefined)
-          ?? '执行工具'
-        const status = update.status === 'completed'
-          ? 'completed'
-          : update.status === 'failed'
-            ? 'failed'
-            : update.status === 'cancelled'
-              ? 'cancelled'
-              : 'running'
-        const kind = 'kind' in update ? update.kind : undefined
-        const workItem: import('../registry').ConversationDriverWorkItem = kind === 'execute'
-          ? { kind: 'command-execution', nativeItemId: toolId, command: title, status }
-          : kind === 'search'
-            ? { kind: 'file-search', nativeItemId: toolId, pattern: title, status }
-            : kind === 'fetch'
-              ? { kind: 'web-search', nativeItemId: toolId, query: title, status }
-              : { kind: 'tool', nativeItemId: toolId, label: title, status }
-        event = { type: 'work-item', ...identity, item: workItem }
+    const session = this.sessions.get(sessionId)
+    if (update.sessionUpdate === 'config_option_update' && !sessionUpdateIsReplay(notification.params)) {
+      if (session) session.config.update(nativeConfigOptions(update.configOptions))
+      else if (this.creating.size || this.restoring.has(sessionId)) {
+        if (!this.startupOptions.has(sessionId) && this.startupOptions.size >= this.creating.size + this.restoring.size) this.startupOverflow = true
+        else this.startupOptions.set(sessionId, nativeConfigOptions(update.configOptions))
       }
+      return
     }
-    if (!event) return
-    if (turn.acknowledged) turn.publish(event)
-    else if (turn.buffered.length < 256) turn.buffered.push(event)
-    else turn.overflow = true
+    if (!session) return
+    if (update.sessionUpdate === 'state_update') {
+      applySessionUpdate(session.state, notification.params)
+      if (session.turn?.idle.terminal) session.turn.requests.close()
+    } else session.turn?.notify(notification.params)
   }
 
-  readonly interruptTurn = ({ nativeThreadId: id, turnId }: ConversationInterruptTurnInput) => toEffect(async () => {
-    const turn = this.turns.get(id)
-    if (!turn || turn.turnId !== turnId) throw new DaemonError('E_CONFLICT', 'ACP 控制请求与当前活动回合不一致。')
+  private cancel(session: Session, turn: AcpTurn): Promise<void> {
+    if (turn.cancelRequested) return session.cancelling ?? Promise.resolve()
     turn.cancelRequested = true
-    // Serialize behind an earlier cancel so a late notification cannot reach the next turn.
-    const operation = this.controlBarrier.then(async () => {
-      if (this.turns.get(id) !== turn) return
-      await this.connection().cancelSession({ sessionId: id })
+    turn.requests.close()
+    if (!turn.dispatched || turn.idle.terminal) return Promise.resolve()
+    session.cancelDeadline = setTimeout(() => {
+      if (session.turn !== turn || [...this.sessions.values()].some(other => other !== session && other.turn)) return
+      void Effect.runPromise(this.close()).catch(this.disconnect)
+    }, CANCEL_GRACE_MS)
+    session.cancelDeadline.unref()
+    const operation = Promise.resolve().then(async () => {
+      if (session.turn === turn && !turn.idle.terminal) await this.connection().cancelSession({ sessionId: turn.sessionId })
     })
-    this.controlBarrier = operation.catch(() => undefined)
-    await operation
+    session.cancelling = operation.catch(() => undefined)
+    return operation
+  }
+
+  readonly interruptTurn = ({ nativeThreadId, turnId }: ConversationInterruptTurnInput) => toEffect(async () => {
+    const session = this.sessions.get(nativeThreadId)
+    if (!session?.turn || session.turn.turnId !== turnId) throw new DaemonError('E_CONFLICT', 'ACP 控制请求与当前活动回合不一致。')
+    await this.cancel(session, session.turn)
   })
 
-  readonly respondToRuntimeRequest = ({ nativeThreadId: id, turnId, nativeRequestId, response }: ConversationRespondToRuntimeRequestInput) => toEffect(async () => {
-    const turn = this.turns.get(id)
-    if (!turn || turn.turnId !== turnId) throw new DaemonError('E_CONFLICT', 'ACP 运行请求与当前活动回合不一致。')
-    const pending = turn.runtimeRequests.get(nativeRequestId)
-    if (!pending) throw new DaemonError('E_CONFLICT', 'ACP 运行请求已经结束或不存在。')
-    pending.resolve(response)
+  readonly respondToRuntimeRequest = ({ nativeThreadId, turnId, nativeRequestId, response }: ConversationRespondToRuntimeRequestInput) => toEffect(async () => {
+    const turn = this.sessions.get(nativeThreadId)?.turn
+    if (!this.isAvailable() || !turn || turn.turnId !== turnId || turn.cancelRequested || turn.idle.terminal) {
+      throw new DaemonError('E_CONFLICT', 'ACP 运行请求与当前活动回合不一致。')
+    }
+    if (response.kind !== 'approval' || response.decision !== 'cancel') this.input.assertCanSpawn()
+    turn.requests.answer(nativeRequestId, response)
+    if (response.kind === 'approval' && response.decision !== 'cancel') {
+      this.observedAction.toolApproval = { state: 'verified', source: 'native-session', detail: '已按原请求和选项标识答复工具审批。' }
+    }
   })
 
   readonly canConfirmWindowsJobClose = (nativeThreadId: string): boolean =>
     process.platform === 'win32' && this.sessions.has(nativeThreadId)
 
   readonly close = () => toEffect(async () => {
-    this.stopped = true
-    try { await this.client?.close() }
-    finally { await this.process.close() }
+    this.disconnect()
+    return this.closing ??= this.shutdown().catch(error => { this.closing = undefined; throw error })
   })
+
+  private async shutdown(): Promise<void> {
+    try { await this.client?.close() }
+    finally { await this.owned.close() }
+  }
+}
+
+function registration(source: LaunchSource): ConversationDriverRegistration {
+  const { instanceId, displayName, allowedVersions } = source
+  const configurationKey = (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string): string =>
+    driverConfigurationKey(source.resolve(env, undefined, cwd).identity, fingerprintKey)
+  return {
+    instanceId: ProviderInstanceId.make(instanceId), displayName, driverKind: ProviderDriverKind.make('acp'),
+    promptAttachments: ACP_ATTACHMENTS, configurationKey,
+    catalogKey: (fingerprintKey, cwd) => {
+      const launch = source.resolve(undefined, undefined, cwd)
+      return driverConfigurationKey('catalogIdentity' in launch ? launch.catalogIdentity : launch.identity, fingerprintKey)
+    },
+    ...(instanceId === 'gemini' && { modelAtLaunch: true }),
+    ...(supportsThoughtLevel(instanceId) && { turnModelOptions: true }),
+    open: input => toEffect(async signal => {
+      if (input.instanceId !== instanceId || input.ordinaryTask || input.managedExecution || input.worktreeWriter || input.ownerScope === 'planning-catalog') {
+        throw new DaemonError('E_DENIED', '所选 ACP 实例未获准在此任务范围启动。')
+      }
+      input.assertCanSpawn()
+      const cwd = realpathSync.native(input.cwd)
+      const rootIdentity = directoryIdentity(cwd)
+      const model = instanceId === 'gemini' ? input.model : undefined
+      const launch = source.resolve(input.env, model, cwd)
+      const expected = driverConfigurationKey(launch.identity, input.fingerprintKey)
+      const catalogKey = model ? configurationKey(input.env, input.fingerprintKey, cwd) : expected
+      const assertCanSpawn = (): void => {
+        input.assertCanSpawn()
+        if (pathKey(realpathSync.native(input.cwd)) !== pathKey(cwd) || directoryIdentity(cwd) !== rootIdentity
+          || driverConfigurationKey(source.resolve(input.env, model, cwd).identity, input.fingerprintKey) !== expected) {
+          throw new DaemonError('E_CONFLICT', 'ACP 启动来源或工程目录已变化，请重新连接。')
+        }
+      }
+      if ('cli' in launch) await validateBuiltinAcpLaunch(launch)
+      const owned = await spawnCodexOwnedProcess({
+        ...input, cwd, ownerKind: 'acp-v2', command: launch.command, args: launch.args, env: launch.env,
+        assertCanSpawn: () => { signal.throwIfAborted(); assertCanSpawn() },
+      })
+      const session = new RegisteredAcpDriver(owned, { ...input, cwd, assertCanSpawn }, catalogKey, allowedVersions)
+      try {
+        await session.initialize()
+        signal.throwIfAborted()
+        return session
+      } catch (error) {
+        await Effect.runPromise(session.close())
+        throw error
+      }
+    }),
+  }
 }
 
 export function listRegisteredAcpDrivers(userData: string): readonly ConversationDriverRegistration[] {
-  return listLocalProviders(userData).filter(provider => provider.enabled).map(provider => {
-    const resolve = () => resolveAdmittedLocalProvider(userData, provider.id)
-    const configurationKey = (_env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer): string => {
-      const record = resolve()
-      return driverConfigurationKey([record.provenance, record.argv, record.env], fingerprintKey)
-    }
-    return {
-      instanceId: ProviderInstanceId.make(provider.id),
-      driverKind: ProviderDriverKind.make('acp'),
-      promptAttachments: ACP_ATTACHMENTS,
-      configurationKey,
-      open: input => toEffect(async () => {
-        const record = resolve()
-        if (input.instanceId !== record.id) throw new DaemonError('E_DENIED', 'ACP 进程来源与所选实例不一致。')
-        if (process.platform === 'win32' && extname(record.executable).toLowerCase() !== '.exe') {
-          throw new DaemonError('E_UNAVAILABLE', 'ACP v2 扩展需要已登记的本地原生可执行文件。')
-        }
-        const expected = configurationKey(input.env, input.fingerprintKey)
-        const owned = await spawnCodexOwnedProcess({
-          ...input, ownerKind: 'acp-v2', command: record.executable, args: record.argv,
-          env: { ...(input.env ?? process.env), ...Object.fromEntries(record.env.map(entry => [entry.key, entry.value])) },
-          assertCanSpawn() {
-            input.assertCanSpawn()
-            if (configurationKey(input.env, input.fingerprintKey) !== expected) throw new DaemonError('E_CONFLICT', 'ACP 扩展来源已变化。')
-          },
-        })
-        const session = new RegisteredAcpDriver(owned, input, expected)
-        try { await session.initialize(); return session }
-        catch (error) { await Effect.runPromise(session.close()); throw error }
-      }),
-    }
+  const presets = (Object.keys(ACP_PRESETS) as AcpPresetId[]).map(instanceId => {
+    const preset = ACP_PRESETS[instanceId]
+    return registration({
+      instanceId, displayName: preset.name, allowedVersions: preset.allowedVersions,
+      resolve: (env, model, cwd) => resolveBuiltinAcpLaunch(userData, instanceId, env, model, cwd),
+    })
   })
+  const local = discoverLocalProviders(userData).filter(provider => provider.enabled).map(provider => registration({
+    instanceId: provider.id, displayName: provider.name, allowedVersions: [2],
+    resolve: env => {
+      const record = resolveAdmittedLocalProvider(userData, provider.id)
+      if (process.platform === 'win32' && extname(record.executable).toLowerCase() !== '.exe') {
+        throw new DaemonError('E_UNAVAILABLE', 'ACP v2 扩展需要已登记的本地原生可执行文件。')
+      }
+      return {
+        command: record.executable, args: record.argv, identity: [record.provenance, record.argv, record.env],
+        env: { ...(env ?? process.env), ...Object.fromEntries(record.env.map(entry => [entry.key, entry.value])) },
+      }
+    },
+  }))
+  return [...presets, ...local]
 }

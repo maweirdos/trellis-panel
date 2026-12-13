@@ -77,7 +77,6 @@ export interface ManagedTaskConversationPort {
 export function managedTaskConversationPort(input: {
   readonly kernel: ConversationRuntime
   readonly drivers: ConversationDriverRegistry
-  readonly adapterVersion: string
   assertOwner(): void
 }): ManagedTaskConversationPort {
   const { kernel, drivers } = input
@@ -89,7 +88,8 @@ export function managedTaskConversationPort(input: {
       const selection = engine.conversation
       if (!selection || engine.profileId) throw new DaemonError('E_UNAVAILABLE', '正式执行需要原生实例及其真实模型。')
       const registration = drivers.require(selection.instanceId)
-      if (registration.driverKind !== engine.agentId || !registration.executionAccess ||
+      const adapterVersion = registration.executionAdapterVersion
+      if (registration.driverKind !== engine.agentId || !registration.executionAccess || !adapterVersion ||
         selection.options?.length && !registration.turnModelOptions) {
         throw new DaemonError('E_UNAVAILABLE', '所选实例没有原工作副本的托管执行能力。')
       }
@@ -98,13 +98,15 @@ export function managedTaskConversationPort(input: {
       const assertRouteCurrent = (): void => {
         input.assertOwner()
         const current = drivers.get(selection.instanceId)
-        if (directoryIdentity(cwd) !== identity || (current?.bindingKey?.() ?? current?.configurationKey?.()) !== configuration) {
+        if (directoryIdentity(cwd) !== identity || !current?.executionAccess || current.driverKind !== registration.driverKind
+          || current.executionAdapterVersion !== adapterVersion || selection.options?.length && !current.turnModelOptions
+          || (current.bindingKey?.() ?? current.configurationKey?.()) !== configuration) {
           throw new DaemonError('E_CONFLICT', '原工作副本或引擎配置已变化。')
         }
       }
       return {
-        digest: createHash('sha256').update(JSON.stringify([pathKey(cwd), identity, engine, configuration, input.adapterVersion])).digest('hex'),
-        adapterVersion: input.adapterVersion, capabilities: ['embeddedContext'], assertRouteCurrent,
+        digest: createHash('sha256').update(JSON.stringify([pathKey(cwd), identity, engine, configuration, adapterVersion])).digest('hex'),
+        adapterVersion, capabilities: ['embeddedContext'], assertRouteCurrent,
       }
     },
     async launch({ authority, commandId, instanceId, model, options, text }) {

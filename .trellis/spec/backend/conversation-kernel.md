@@ -51,6 +51,13 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 ## 持久引擎配置身份
 
 同一受保护的 daemon 状态目录使用同一个 `conversation-driver-fingerprint.v1` 密钥计算引擎配置指纹。把指纹写入新库，密钥留在 daemon。配置、凭据身份或物理工程变化时拒绝复用原绑定。损坏或被重定向的密钥阻止准入，不重新生成。纯读取无需启动引擎。
+
+`conversation_v2_native_bindings.acp_protocol_version` 为可空整数，ACP 写入真实协商值 `1` 或 `2`，其他驱动写 `NULL`。旧库增加可空列。仅原本限定 v2 的 `local-*` 可按旧规则核对缺版本记录。核对实例、原生会话、配置指纹与版本后才可恢复。恢复失败保留历史，禁止自动另开 ACP 会话或重复发送。ZCode 进程只绑定一个原生会话，切换时等待在途回合与审批收尾。
+
+`runtime.conversationDrivers` 返回 `instanceId`、`driverKind`、显示名与 `taskAccess`。普通讨论要求 `ordinaryTaskAccess`，只读规划要求 `planningAccess`，托管执行要求 `executionAccess` 和 `executionAdapterVersion`。受控目录只可在授权的空目录内按用途查询。设置中的安装、握手、角色和选模均不能改变这些权限。
+
+`runtime-request.respond` 的审批选项带原始 `optionId` 时，检查回合、请求、代次及唯一的 `decision` 和 `optionId` 组合。缺失、重复或不匹配均拒绝。引擎提供的永久许可不写成宿主自动批准规则。对照验证同类多选项、过期请求、跨会话回复与取消。
+
 ## Code 本地任务关联
 
 **适用范围**。Code 输入框的加号列出、绑定和打开当前物理工程的 Trellis 任务。关联保存在当前桌面 profile，供原会话查询。

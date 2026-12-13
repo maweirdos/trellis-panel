@@ -22,6 +22,7 @@ import type { ConversationThreadSnapshot } from '../../../../shared/conversation
 import type { ConversationThreadSummary } from '../../../../shared/conversation/agent-binding'
 import type { ConversationAttachmentReferences } from '../../../../shared/conversation/attachments'
 import type { ConversationProjectRoleSelection } from '../../../../shared/conversation/project-role'
+import type { ProjectRoleSnapshot } from '../project-role'
 import type { ConversationAttachmentStore } from '../attachments'
 import { prepareConversationAttachmentClaim } from '../attachments/claims'
 import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '../providers/core/attachment-input'
@@ -76,7 +77,7 @@ export class ThreadMessageIntake {
   ) {}
 
   launchThread(input: NewThreadRequest & { readonly commandId: string }, authority?: ConversationAuthority, configurationFingerprint?: string,
-    promptAttachments?: ConversationPromptAttachmentSupport, readRoleInstructions?: () => string): IntakeResult {
+    promptAttachments?: ConversationPromptAttachmentSupport, resolveRole?: () => ProjectRoleSnapshot): IntakeResult {
     const digest = commandPayloadDigest({ ...input, commandId: undefined })
     const existing = this.eventSink.readReceipt(input.commandId)
     if (existing) {
@@ -89,7 +90,7 @@ export class ThreadMessageIntake {
       if (!receipt) return { conflict: 'The original command has no readable thread.' }
       return { receipt, committed: false }
     }
-    const roleInstructions = readRoleInstructions?.()
+    const role = resolveRole?.()
     const timestamp = DateTime.nowUnsafe()
     const iso = DateTime.formatIso(timestamp)
     const threadId = newId('thr')
@@ -127,7 +128,7 @@ export class ThreadMessageIntake {
       { id: randomUUID() as never, threadId: threadId as never, runId: runId as never, occurredAt: timestamp, type: 'message.updated', payload: message },
     ]
     const resultSequence = this.commitCommand(input.commandId, digest, thread, run, message, events, iso, input, authority,
-      configurationFingerprint, attachmentClaim?.commit, roleInstructions)
+      configurationFingerprint, attachmentClaim?.commit, role)
     this.database.prepare('UPDATE conversation_v2_projection_threads SET last_visited_sequence = ? WHERE thread_id = ?').run(resultSequence, threadId)
     return { receipt: { threadId, runId, commandId: input.commandId, messageId, acceptedAt: iso, resultSequence }, committed: true }
   }
@@ -144,7 +145,7 @@ export class ThreadMessageIntake {
     authority?: ConversationAuthority,
     configurationFingerprint?: string,
     claimAttachments?: () => void,
-    roleInstructions?: string,
+    role?: ProjectRoleSnapshot,
   ): number {
     const threadId = thread.id
     const runId = run.id
@@ -182,7 +183,8 @@ export class ThreadMessageIntake {
         JSON.stringify({
           runId,
           configurationFingerprint,
-          roleInstructions,
+          roleInstructions: role?.instructions,
+          ...(role?.automaticModel && { requireDefaultModel: true }),
           ...(scope.standingInstructions?.trim() ? { standingInstructions: scope.standingInstructions } : {}),
           ...(scope.hiddenContext?.trim() ? { hiddenContext: scope.hiddenContext } : {}),
         }),
