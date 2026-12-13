@@ -5,6 +5,7 @@ import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import type { CruxSnapshot, CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
+import { matchesCollaborationApproval } from '../../../src/shared/team-collaboration-policy'
 import { type TaskInputRead } from '../../../src/shared/team-task-inputs'
 import { teamExecutionCommandSchema, teamExecutionRecordSchema, teamExecutionReceiptSchema, teamExecutionViewSchema,
   teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionRecord,
@@ -116,7 +117,8 @@ export class TeamTaskExecutions {
     try {
       const ctx = this.context(row.actor, row.record.task, true)
       if (row.record.epoch !== this.host.identity().epoch || ctx.fence !== row.fence) return false
-      this.checkInputs(ctx, row.record.inputBundle)
+      const inputs = this.checkInputs(ctx, row.record.inputBundle)
+      if (row.record.collaboration && !this.collaborationCurrent(ctx, inputs, row.record.collaboration)) return false
       return true
     } catch (error) {
       if (error instanceof TeamServiceError && !['CORRUPT_STORE', 'STORE_UNAVAILABLE'].includes(error.code)) return false
@@ -213,10 +215,35 @@ export class TeamTaskExecutions {
     if (row.record.authority !== 'active' || row.record.finalization || row.record.generation !== generation || head.generation !== generation || head.activeExecutionId !== id || !this.valid(row)) fail('EXECUTION_GENERATION_CONFLICT', 'Original execution is no longer usable')
     return row.record
   }
-  private checkInputs(ctx: Context, inputBundle: TeamExecutionRecord['inputBundle']): void {
+  private checkInputs(ctx: Context, inputBundle: TeamExecutionRecord['inputBundle']): TaskInputRead {
     const inputs = this.host.inputs(ctx.principal, ctx.ref)
     const current = inputs.current ? { bundleId: inputs.current.bundleId, revision: inputs.current.revision, digest: inputs.current.digest } : null
     if (inputs.admission.status !== 'ready' || taskInputCanonical(current) !== taskInputCanonical(inputBundle)) fail('EXECUTION_INPUT_CONFLICT', 'Original adopted inputs are unavailable or changed')
+    return inputs
+  }
+  private collaborationCurrent(ctx: Context, inputs: TaskInputRead, source: NonNullable<TeamExecutionRecord['collaboration']>): boolean {
+    const { task, principal } = ctx
+    const workflow = task.workflow, delivery = workflow?.deliveryState
+    const approved = workflow?.history.findLast(event => event.action === 'approve_plan')
+    const plans = inputs.current?.documents.filter(item => item.kind === 'implement') ?? []
+    if (principal.actor.kind !== 'device' || !principal.deviceId || workflow?.stage !== 'developing'
+      || task.updatedAt !== source.taskUpdatedAt || (task.assigneeGeneration ?? 1) !== source.assignmentGeneration
+      || this.host.identity().authorizationRevision !== source.authorizationRevision
+      || task.workKind !== 'general' && (!approved?.body?.trim() || plans.length > 1
+        || delivery && (delivery.approvedBaselineId !== delivery.currentBaselineId
+        || approved.deliveryLinks?.baselineId !== delivery.currentBaselineId))) return false
+    const fixed = plans[0]
+    if (task.workKind === 'code' && fixed && fixed.bodyDigest !== hash(approved?.body ?? '')) {
+      const { documentId, versionId, bodyDigest } = fixed
+      const material = this.host.dependency(principal, ctx.ref, { kind: 'confirmed-document', documentId, versionId, bodyDigest })
+      if (material.withdrawn || hash(material.text) !== bodyDigest || !matchesCollaborationApproval(material.text, approved?.body)) return false
+    }
+    const template = inputs.current?.template?.settings
+    if (template && (template.kind !== 'workflow-template' || !template.nodes.some(node => node.stage === 'developing')
+      || template.nodes.some(node => node.stage === 'developing' && node.inputs.some(kind => !inputs.current?.documents.some(doc => doc.kind === kind))
+        || task.workKind === 'code' && node.stage === 'planning' && node.outputs.includes('implement') && !fixed)
+      || template.execution && !template.collaboration)) return false
+    return hash(taskInputCanonical(template?.collaboration ?? null)) === source.policyDigest
   }
   private receiptContext(actor: StoreActor, command: TeamExecutionCommand, receipt: TeamExecutionReceipt): void {
     const ctx = this.context(actor, command.task)
@@ -265,13 +292,20 @@ export class TeamTaskExecutions {
           const progress = this.host.get('SELECT epoch,fence,bindingJson FROM crux_task_progress WHERE projectId=? AND taskId=?', ctx.ref.projectId, ctx.ref.taskId)
           if (progress?.bindingJson && progress.epoch === command.expectedEpoch && progress.fence === taskProgressFence(this.host, ctx.ref.projectId, ctx.task).fence) fail('EXECUTION_WRITER_CONFLICT', 'A v1 reporting binding already owns this task')
           this.host.assertCutoverClaim(principal, command)
-          this.checkInputs(ctx, command.inputBundle)
+          const inputs = this.checkInputs(ctx, command.inputBundle)
+          if (command.collaboration || command.executor.engine === 'model-collaboration') {
+            if (!command.collaboration || command.executor.engine !== 'model-collaboration' || command.ownership !== 'product-managed'
+              || command.nodeId !== 'collaboration' || !this.collaborationCurrent(ctx, inputs, command.collaboration)) {
+              fail('EXECUTION_INPUT_CONFLICT', 'Collaboration requires the current approved task, device and adopted workflow')
+            }
+          }
           if (command.predecessorExecutionId) {
             const previous = this.history(actor, ctx.ref, command.predecessorExecutionId)
             if (previous.authority === 'active') fail('EXECUTION_WRITER_CONFLICT', 'Predecessor still owns this task')
           }
           record = { contractVersion: 2, executionId: randomUUID(), task: ctx.ref, epoch: command.expectedEpoch, generation: next(head.generation),
             actorId: principal.person.userId, deviceId: principal.deviceId, ownership: command.ownership, workflow: command.workflow, executor: command.executor,
+            ...(command.collaboration ? { collaboration: command.collaboration } : {}),
             inputBundle: command.inputBundle, predecessorExecutionId: command.predecessorExecutionId, source: command.source, nodeId: command.nodeId, attempt: command.attempt,
             authority: 'active', revocationReason: null, nativeState: 'unknown', nativeVerification: 'owner-reported', progress: null, finalization: null, createdAt: Date.now(), updatedAt: Date.now() }
           record.nodeAttempts = [{ nodeId: command.nodeId, maxAttempt: command.attempt }]
@@ -287,9 +321,15 @@ export class TeamTaskExecutions {
           if ((command.kind === 'save-artifact' || command.kind === 'seal-delivery' || command.kind === 'checkpoint')
             && (command.expectedNodeId !== record.nodeId || command.expectedAttempt !== record.attempt)) fail('EXECUTION_PRODUCER_CONFLICT', 'Original output-producing node or attempt changed')
           if (command.kind === 'save-artifact' || command.kind === 'seal-delivery' || command.kind === 'checkpoint') record = { ...record, nodeAttempts: this.producerAttempts(record) }
+          if ((command.kind === 'transition' ? undefined : command.collaborationInputDigest) !== record.collaboration?.inputDigest) {
+            fail('EXECUTION_GENERATION_CONFLICT', 'Collaboration commands must retain the original input and cannot transition the task')
+          }
           if (command.kind !== 'release') this.checkInputs(ctx, record.inputBundle)
           if (record.finalization && ['save-artifact', 'seal-delivery', 'checkpoint'].includes(command.kind)) fail('EXECUTION_FINALIZATION_CONFLICT', 'Finalized execution artifacts are immutable')
           if (command.kind === 'report') {
+            if (record.collaboration && (command.nodeId !== record.nodeId || command.attempt !== record.attempt)) {
+              fail('EXECUTION_PRODUCER_CONFLICT', 'Collaboration progress must retain the original producer')
+            }
             if (record.finalization || command.seq <= (record.progress?.seq ?? 0)) fail('EXECUTION_SEQUENCE_CONFLICT', 'Finalized or older progress cannot replace confirmed progress')
             const visits = this.producerAttempts(record), visited = visits.find(item => item.nodeId === command.nodeId)
             const allowed = command.nodeId === record.nodeId
@@ -309,6 +349,13 @@ export class TeamTaskExecutions {
               progress: { seq: command.seq, state: command.state, step: command.step, blockingReason: command.blockingReason, updatedAt: Date.now() } }
           } else if (command.kind === 'finalize') {
             if (record.finalization) fail('EXECUTION_FINALIZATION_CONFLICT', 'Execution already has a finalization boundary')
+            if (record.collaboration && command.finalization.outcome === 'completed') {
+              const checkpoint = record.checkpoints?.find(item => item.versionId === command.finalization.checkpoint?.versionId)
+              if (!command.finalization.manifest || !checkpoint || !command.finalization.outputs.length
+                || ctx.task.workKind === 'code' && (checkpoint.source.kind === 'none' || !checkpoint.observation)) {
+                fail('EXECUTION_DELIVERY_CONFLICT', 'Collaboration requires a fixed delivery and observed implementation when delivering code')
+              }
+            }
             this.host.fixedInput(principal, record)
             for (const ref of command.finalization.outputs) if (this.resolveOutput(principal, ctx.ref, ref).withdrawn) fail('EXECUTION_DEPENDENCY_CONFLICT', 'Required output was withdrawn')
             record = { ...record, finalization: command.finalization, nativeState: command.finalization.outcome }
@@ -325,6 +372,9 @@ export class TeamTaskExecutions {
             const selected = record.checkpoints?.at(-1)
             if (selected) receiptVersion = { versionId: selected.versionId, digest: selected.digest }
           } else if (command.kind === 'release') {
+            if (record.collaboration && command.nativeState !== (record.finalization?.outcome === 'completed' ? 'completed' : 'stopped')) {
+              fail('EXECUTION_GENERATION_CONFLICT', 'Collaboration release does not match its original input and terminal state')
+            }
             record = { ...record, authority: 'released', nativeState: command.nativeState }
             this.host.run('UPDATE team_task_execution_heads SET generation=?,activeExecutionId=NULL WHERE projectId=? AND taskId=?', next(head.generation), ctx.ref.projectId, ctx.ref.taskId)
           } else {
@@ -433,6 +483,9 @@ export class TeamTaskExecutions {
     if (boundary?.successor) return
     // A manager's forced reassignment and cancellation revoke writes before native shutdown is known.
     if (forced) return
+    if (record.collaboration && (record.authority !== 'released' || record.nativeState !== 'completed')) {
+      fail('EXECUTION_FINALIZATION_REQUIRED', 'Confirm collaboration delivery and release before ordinary handoff')
+    }
     if (record.finalization?.outcome !== 'completed' || record.finalization.outputs.length === 0) fail('EXECUTION_FINALIZATION_REQUIRED', 'Ordinary handoff requires completed finalization and confirmed output versions')
     this.host.fixedInput(principal, record)
     this.artifacts.validateFinalization(principal, record)

@@ -35,6 +35,10 @@ export const teamExecutionSourceRefSchema = z.object({ sourceProjectId: name, so
 export const teamExecutionBundleRefSchema = z.object({ bundleId: teamIdSchema, revision: serial, digest: teamDigestSchema }).strict()
 export const teamExecutionWorkflowRefSchema = z.object({ definitionId: name, revision: serial, digest: teamDigestSchema }).strict()
 export const teamExecutionExecutorSchema = z.object({ engine: name, adapterVersion: name }).strict()
+export const teamExecutionCollaborationSchema = z.strictObject({
+  assignmentGeneration: serial, authorizationRevision: counter, taskUpdatedAt: z.string().min(1).max(100),
+  policyDigest: teamDigestSchema, inputDigest: teamDigestSchema,
+})
 export const teamExecutionDependencySchema = executionOutputRefSchema
 export const teamExecutionFinalizationSchema = z.object({
   outcome: z.enum(['completed', 'interrupted', 'unknown']), evidenceRef: name,
@@ -47,24 +51,26 @@ const envelope = {
   expectedEpoch: teamIdSchema, expectedActorId: teamIdSchema, expectedDeviceId: teamIdSchema.nullable(),
   expectedGeneration: counter, expectedExecutionId: teamIdSchema.nullable()
 }
-const artifactProducer = { expectedNodeId: teamExecutionNodeIdSchema, expectedAttempt: serial }
+const writer = { ...envelope, collaborationInputDigest: teamDigestSchema.optional() }
+const artifactProducer = { ...writer, expectedNodeId: teamExecutionNodeIdSchema, expectedAttempt: serial }
 export const teamExecutionCommandSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('claim'), ownership: z.enum(['product-managed', 'editor-owned']),
     workflow: teamExecutionWorkflowRefSchema, executor: teamExecutionExecutorSchema,
     inputBundle: teamExecutionBundleRefSchema.nullable(), predecessorExecutionId: teamIdSchema.nullable(),
     source: teamExecutionSourceRefSchema.nullable(), nodeId: teamExecutionNodeIdSchema, attempt: serial,
+    collaboration: teamExecutionCollaborationSchema.optional(),
     cutoverAdmission: z.object({ operationId: teamIdSchema, manifestDigest: teamDigestSchema }).strict().optional() }).strict(),
-  z.object({ ...envelope, kind: z.literal('report'), seq: serial, nodeId: teamExecutionNodeIdSchema, attempt: serial,
+  z.object({ ...writer, kind: z.literal('report'), seq: serial, nodeId: teamExecutionNodeIdSchema, attempt: serial,
     state: teamTaskProgressRecordSchema.shape.state, step: teamTaskProgressRecordSchema.shape.step,
     blockingReason: teamTaskProgressRecordSchema.shape.blockingReason, nativeState: teamExecutionNativeStateSchema }).strict(),
-  z.object({ ...envelope, kind: z.literal('finalize'), finalization: teamExecutionFinalizationSchema }).strict(),
-  z.object({ ...envelope, kind: z.literal('release'), nativeState: teamExecutionNativeStateSchema }).strict(),
-  z.object({ ...envelope, ...artifactProducer, kind: z.literal('save-artifact'), artifactId: teamIdSchema, previousVersionId: teamIdSchema.nullable(),
+  z.object({ ...writer, kind: z.literal('finalize'), finalization: teamExecutionFinalizationSchema }).strict(),
+  z.object({ ...writer, kind: z.literal('release'), nativeState: teamExecutionNativeStateSchema }).strict(),
+  z.object({ ...artifactProducer, kind: z.literal('save-artifact'), artifactId: teamIdSchema, previousVersionId: teamIdSchema.nullable(),
     artifactKind: executionArtifactKindSchema, title: z.string().min(1).max(300), text: z.string().max(1024 * 1024),
     expectedDigest: teamDigestSchema, disposition: z.enum(['draft', 'confirmed']) }).strict(),
-  z.object({ ...envelope, ...artifactProducer, kind: z.literal('seal-delivery'), previous: executionVersionRefSchema.nullable(),
+  z.object({ ...artifactProducer, kind: z.literal('seal-delivery'), previous: executionVersionRefSchema.nullable(),
     entries: z.array(executionDeliveryEntrySchema).min(1).max(16) }).strict(),
-  z.object({ ...envelope, ...artifactProducer, kind: z.literal('checkpoint'), previous: executionVersionRefSchema.nullable(), manifest: executionVersionRefSchema,
+  z.object({ ...artifactProducer, kind: z.literal('checkpoint'), previous: executionVersionRefSchema.nullable(), manifest: executionVersionRefSchema,
     remainingWork: z.string().max(8192), source: executionCodeSourceSchema, observation: executionSourceObservationSchema.nullable() }).strict(),
   z.object({ ...envelope, kind: z.literal('transition'), expectedRevision: counter, transition: cruxTransitionTaskInputSchema }).strict()
 ])
@@ -73,6 +79,7 @@ export const teamExecutionRecordSchema = z.object({
   contractVersion: z.literal(2), executionId: teamIdSchema, task: teamTaskRefSchema, epoch: teamIdSchema, generation: serial,
   actorId: teamIdSchema, deviceId: teamIdSchema.nullable(), ownership: z.enum(['product-managed', 'editor-owned']),
   workflow: teamExecutionWorkflowRefSchema, executor: teamExecutionExecutorSchema, inputBundle: teamExecutionBundleRefSchema.nullable(),
+  collaboration: teamExecutionCollaborationSchema.optional(),
   predecessorExecutionId: teamIdSchema.nullable(), source: teamExecutionSourceRefSchema.nullable(), nodeId: teamExecutionNodeIdSchema, attempt: serial,
   authority: z.enum(['active', 'released', 'revoked']), revocationReason: z.string().max(200).nullable(),
   nativeState: teamExecutionNativeStateSchema, nativeVerification: z.literal('owner-reported'),
@@ -100,6 +107,9 @@ export const teamExecutionReadQuerySchema = z.object({ contractVersion: z.coerce
   spaceId: teamTaskProgressResourceIdSchema, taskCreatedAt: z.string().min(1).max(100) }).strict()
 export const desktopExecutionScopeSchema = z.object({ connectionId: teamIdSchema, task: teamTaskRefSchema }).strict()
 export const desktopExecutionCommandSchema = desktopExecutionScopeSchema.extend({ command: teamExecutionCommandSchema }).strict()
+  .refine(({ command }) => command.kind === 'claim'
+    ? !command.collaboration && command.executor.engine !== 'model-collaboration'
+    : command.kind === 'transition' || !command.collaborationInputDigest, '团队协作执行只能由原后台运行操作。')
 export const desktopExecutionHistorySchema = desktopExecutionScopeSchema.extend({ executionId: teamIdSchema }).strict()
 export const desktopExecutionIntentSchema = z.object({ connectionId: teamIdSchema, command: teamExecutionCommandSchema,
   state: z.enum(['dispatching', 'acknowledgement-unknown', 'committed', 'rejected']),

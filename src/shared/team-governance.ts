@@ -7,6 +7,7 @@ import type { TaskInputBundle, TaskInputCandidates, TaskInputCommand, TaskInputR
 import type { TaskMaterialInputReference } from './task-material-inputs'
 import { portableWorkflowDefinitionSchema } from './workflow/portable-definition'
 import { teamTaskRefSchema } from './team-task-execution'
+import { collaborationPolicySchema } from './model-collaboration'
 import { executionArtifactRefSchema } from './team-execution-artifacts'
 
 const counter = z.number().int().nonnegative().safe()
@@ -28,7 +29,7 @@ export const governanceNodeSchema = z.object({
 }).strict()
 export const governanceSettingsSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('rule'), applicability: governanceApplicabilitySchema, obligation: z.enum(['required', 'recommended']), priority: z.number().int().min(0).max(1000), conflictKey: z.string().trim().max(100) }).strict(),
-  z.object({ kind: z.literal('workflow-template'), preset: z.enum(['small-change', 'standard', 'custom']), execution: portableWorkflowDefinitionSchema.optional(), nodes: z.array(governanceNodeSchema).min(1).max(11).refine(nodes => new Set(nodes.map(node => node.stage)).size === nodes.length, 'Duplicate formal stage').refine(nodes => nodes.every((node, index) => index === 0 || cruxTaskStageSchema.options.indexOf(nodes[index - 1].stage) < cruxTaskStageSchema.options.indexOf(node.stage)), 'Nodes must retain the existing formal stage order') }).strict()
+  z.object({ kind: z.literal('workflow-template'), preset: z.enum(['small-change', 'standard', 'custom']), execution: portableWorkflowDefinitionSchema.optional(), collaboration: collaborationPolicySchema.optional(), nodes: z.array(governanceNodeSchema).min(1).max(11).refine(nodes => new Set(nodes.map(node => node.stage)).size === nodes.length, 'Duplicate formal stage').refine(nodes => nodes.every((node, index) => index === 0 || cruxTaskStageSchema.options.indexOf(nodes[index - 1].stage) < cruxTaskStageSchema.options.indexOf(node.stage)), 'Nodes must retain the existing formal stage order') }).strict()
 ])
 export const GOVERNANCE_PRESETS = {
   'small-change': [
