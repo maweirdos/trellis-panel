@@ -1781,3 +1781,25 @@ Work、Code 与普通任务统一到 v2。最终 Windows 安装包已生成，�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 56: 运行引擎状态与模型目录持久化
+<!-- trellis-session: v=2 fp=ac77dc9f3b30ae33 -->
+
+**Date**: 2026-12-13
+**Task**: 运行引擎状态与模型目录持久化
+**Branch**: `codex/team-task-execution`
+
+### Summary
+
+按引擎身份恢复模型目录和默认偏好，区分历史握手与当前连接，普通会话按需验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3d570199` | fix(runtime): 重启后恢复引擎模型目录、默认偏好和握手历史 |
+
+### Status
+
+[OK] **Completed**
