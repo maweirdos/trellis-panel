@@ -10,6 +10,7 @@ import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 import { productTaskApi } from '../development/product-task-api'
 import { useInteractionGuard } from '../../utils/interaction-scope'
 import { CorrectionLessonQueue } from './CorrectionLessonQueue'
+import { CollaborationPolicyEditor, CollaborationPolicySummary, collaborationPolicyError } from './CollaborationPolicyEditor'
 
 export type GovernanceLessonSource = Pick<GovernanceLessonOrigin, 'task' | 'artifact'> & { title: string }
 export type GovernanceEditorDraft = { base: GovernancePackage | null; epoch: string; title: string; text: string; settings: GovernanceSettings; maintainerIds: string[]; approverIds: string[];
@@ -28,6 +29,8 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   const [packages, setPackages] = useState<GovernancePackage[]>([]), [epoch, setEpoch] = useState(''), [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [localEditor, setLocalEditor] = useState<Editor | null>(null), [accessLocked, setAccessLocked] = useState(false)
   const editor = onLessonDraftChange ? lessonDraft ?? null : localEditor
+  const workflow = editor?.settings.kind === 'workflow-template' ? editor.settings : undefined
+  const policyError = collaborationPolicyError(workflow?.collaboration)
   const setEditor = (value: Editor | null): void => { if (onLessonDraftChange) onLessonDraftChange(value); else setLocalEditor(value) }
   const [preview, setPreview] = useState<{ version: GovernanceVersion; text: string; pkg: GovernancePackage; epoch: string } | null>(null), [withdraw, setWithdraw] = useState<GovernancePackage | null>(null), [reason, setReason] = useState('')
   const [selecting, setSelecting] = useState(false), [sourceReady, setSourceReady] = useState(false)
@@ -79,7 +82,7 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   }
   const create = (kind: 'rule' | 'workflow-template'): void => { setEditor({ base: null, epoch, title: '', text: '', settings: kind === 'rule' ? emptyRule() : preset('small-change'), maintainerIds: [actorId], approverIds: [actorId] }); setPreview(null) }
   const save = async (): Promise<void> => {
-    if (!owns() || accessLocked || selecting || !editor || lessonSource && (!sourceReady || !editor.base || editor.settings.kind !== 'rule' || !editor.lessonOrigin) || commands.locked || stale || !editor.title.trim() || !editor.text.trim() || !editor.approverIds.length || !editor.maintainerIds.length) return
+    if (!owns() || accessLocked || selecting || !editor || policyError || lessonSource && (!sourceReady || !editor.base || editor.settings.kind !== 'rule' || !editor.lessonOrigin) || commands.locked || stale || !editor.title.trim() || !editor.text.trim() || !editor.approverIds.length || !editor.maintainerIds.length) return
     const generation = alive.current, selected = ++selectId.current
     const base = { commandId: crypto.randomUUID(), expectedEpoch: editor.epoch, spaceId, title: editor.title, text: editor.text, settings: editor.settings }
     const command: GovernanceCommand = editor.base ? { ...base, action: 'saveDraft', packageId: editor.base.packageId, expectedRevision: editor.base.revision,
@@ -99,7 +102,12 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     const versionId = action === 'publish' ? pkg.submittedVersionId ?? pkg.draft.versionId : pkg.draft.versionId
     void commands.submit(action === 'disable' ? { ...base, action } : { ...base, action, versionId })
   }
-  const updateSettings = (settings: GovernanceSettings): void => { if (editor) setEditor({ ...editor, settings }) }
+  const updateSettings = (settings: GovernanceSettings): void => {
+    if (!editor) return
+    setEditor({ ...editor, settings: settings.kind === 'workflow-template' && workflow?.collaboration
+      ? { ...settings, collaboration: workflow.collaboration }
+      : settings })
+  }
   const locked = !active || loading || selecting || commands.locked || Boolean(error) || accessLocked
   const visiblePackages = useMemo(
     () => packages.filter(pkg => !lessonSource || pkg.kind === 'rule' && (!editor || pkg.packageId === editor.base?.packageId)),
@@ -213,15 +221,23 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     )}
     {cursor && <Button size="sm" disabled={loading || commands.busy} onClick={() => void load(true)}>加载更多</Button>}
     {lessonSource && !loading && !packages.some(pkg => pkg.kind === 'rule') && <p role="status" className="text-my-sm text-my-secondary">此空间尚无可更新的规范，请先在空间设置中建立规则。</p>}
-    {preview && <div className="space-y-2 rounded-my-base border border-my-line p-4"><header className="flex items-center gap-2"><h4 className="flex-1 text-my-sm font-medium text-my-primary">{preview.version.title} · v{preview.version.number}</h4><Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭预览</Button></header><div className="my-scrollbar max-h-96 overflow-auto"><TeamMarkdown text={preview.text} identity={`${spaceId}:${preview.version.packageId}:${preview.version.versionId}`} /></div><>{preview.version.lessonOrigin && <LessonEvidence origin={preview.version.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}</><SummaryDisclosure summary="固定版本信息"><p className="break-all">{preview.version.bodyDigest}</p><p>{preview.version.byteLength} 字节</p></SummaryDisclosure></div>}
+    {preview && <div className="space-y-2 rounded-my-base border border-my-line p-4"><header className="flex items-center gap-2"><h4 className="flex-1 text-my-sm font-medium text-my-primary">{preview.version.title} · v{preview.version.number}</h4><Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭预览</Button></header>
+      {preview.version.settings.kind === 'workflow-template' && preview.version.settings.collaboration && <CollaborationPolicySummary policy={preview.version.settings.collaboration} />}
+      <div className="my-scrollbar max-h-96 overflow-auto"><TeamMarkdown text={preview.text} identity={`${spaceId}:${preview.version.packageId}:${preview.version.versionId}`} /></div><>{preview.version.lessonOrigin && <LessonEvidence origin={preview.version.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}</><SummaryDisclosure summary="固定版本信息"><p className="break-all">{preview.version.bodyDigest}</p><p>{preview.version.byteLength} 字节</p></SummaryDisclosure></div>}
     {editor && !accessLocked && <form ref={form} aria-label={editor.base ? '编辑规则或流程' : '创建规则或流程'} className="space-y-3 border-t border-my-line pt-4" onSubmit={event => { event.preventDefault(); void save() }}>
       <fieldset disabled={commands.busy || !active} className="min-w-0 space-y-3"><Field label="名称"><input className={inputClass} aria-label="规则或流程名称" required maxLength={300} value={editor.title} onChange={event => setEditor({ ...editor, title: event.target.value })} /></Field>
         {editor.settings.kind === 'rule' ? <RuleSettings settings={editor.settings} change={updateSettings} /> : <WorkflowSettings settings={editor.settings} change={updateSettings} />}
+        {workflow && <CollaborationPolicyEditor policy={workflow.collaboration} spaceId={spaceId} change={collaboration => {
+          const settings = { ...workflow }
+          if (collaboration) settings.collaboration = collaboration
+          else delete settings.collaboration
+          setEditor({ ...editor, settings })
+        }} />}
         {!editor.base && <div className="grid gap-3 md:grid-cols-2"><PeoplePicker label="维护人" people={people} selected={editor.maintainerIds} change={maintainerIds => setEditor({ ...editor, maintainerIds })} /><PeoplePicker label="发布审批人" people={people} selected={editor.approverIds} change={approverIds => setEditor({ ...editor, approverIds })} /></div>}
         {!lessonSource && editor.lessonOrigin && <LessonEvidence origin={editor.lessonOrigin} workspaceKey={workspaceKey} active={active && !accessLocked} />}
         <Field label={lessonSource ? '规范修订建议' : '正文'}><textarea className={`${textareaClass} min-h-48 font-mono`} aria-label={lessonSource ? '规范修订建议' : '规则或流程正文'} required maxLength={1024 * 1024} rows={10} value={editor.text} onChange={event => setEditor({ ...editor, text: event.target.value })} /></Field>
         {stale && <div role="alert" className="space-y-2 text-my-xs text-my-warning-text"><p>共享版本已变化，编辑内容仍保留。请先比较当前版本。</p>{editor.base && <Button size="sm" onClick={() => { const pkg = packages.find(item => item.packageId === editor.base?.packageId); if (pkg) void select(pkg, false) }}>比较当前草稿</Button>}{preview && editor.base && preview.version.packageId === editor.base.packageId && preview.version.versionId === preview.pkg.draft.versionId && preview.version.versionId === packages.find(pkg => pkg.packageId === editor.base?.packageId)?.draft.versionId && preview.pkg.revision === packages.find(pkg => pkg.packageId === editor.base?.packageId)?.revision && <Button disabled={commands.locked || !active} size="sm" onClick={() => { if (!owns() || commands.locked) return; setEditor({ ...editor, base: preview.pkg, epoch: preview.epoch, compared: { version: preview.version, text: preview.text }, ...(editor.promoting && editor.lessonOrigin ? { lessonOrigin: { ...editor.lessonOrigin, base: { packageId: preview.pkg.packageId, versionId: preview.version.versionId, bodyDigest: preview.version.bodyDigest, revision: preview.pkg.revision } } } : {}) }) }}>已核对，保留编辑并使用当前修订</Button>}</div>}
-        <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" disabled={locked || stale || Boolean(lessonSource && !sourceReady) || !editor.text.trim() || !editor.title.trim() || !editor.approverIds.length || !editor.maintainerIds.length} onClick={() => void save()}>{commands.busy ? '保存中…' : '保存共享草稿'}</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { setEditor(null); setPreview(null) }}>{lessonSource && editor.promoting ? '放弃编辑，重新选择' : '关闭编辑'}</Button></div>
+        <div className="flex flex-wrap gap-2"><Button size="sm" variant="primary" disabled={locked || stale || Boolean(policyError) || Boolean(lessonSource && !sourceReady) || !editor.text.trim() || !editor.title.trim() || !editor.approverIds.length || !editor.maintainerIds.length} onClick={() => void save()}>{commands.busy ? '保存中…' : '保存共享草稿'}</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { setEditor(null); setPreview(null) }}>{lessonSource && editor.promoting ? '放弃编辑，重新选择' : '关闭编辑'}</Button></div>
       </fieldset>
     </form>}
     {withdraw?.published && <div className="space-y-3 rounded-my-base border border-my-line p-3" aria-label="撤回已发布版本"><p className="text-my-sm text-my-primary">撤回「{withdraw.published.title}」v{withdraw.published.number}，采用该版的任务将要求重新审阅。</p><Field label="撤回原因"><textarea className={textareaClass} aria-label="撤回原因" value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} /></Field><div className="flex gap-2"><Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => { if (withdraw.published) void commands.submit({ action: 'withdrawVersion', commandId: crypto.randomUUID(), expectedEpoch: epoch, spaceId, packageId: withdraw.packageId, expectedRevision: withdraw.revision, versionId: withdraw.published.versionId, reason }) }}>确认撤回</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setWithdraw(null)}>取消</Button></div></div>}

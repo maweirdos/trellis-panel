@@ -34,6 +34,7 @@ import {
 } from './launch-helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchModal } from './TaskLaunchModal'
+import { useTaskCollaboration } from './TaskCollaboration'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 
@@ -172,6 +173,7 @@ export function TaskLaunchPopover({
 
   const [search, setSearch] = useState('')
   const [launchingKey, setLaunchingKey] = useState<string | null>(null)
+  const collaboration = useTaskCollaboration(taskProp, undefined, disabled || Boolean(launchingKey))
   const [modalState, setModalState] = useState<ModalLaunchState>({ open: false })
 
   const { openCreateAgent, createModalNode } = useInlineAgentCreator((agentId) => {
@@ -274,6 +276,7 @@ export function TaskLaunchPopover({
         trigger={({ open, toggle }) => trigger({ open, toggle, hasExecutors })}
       >
         {(close) =>
+          collaboration.visible ? collaboration.menuItems(close) :
           scopeError ? <p role="status" className="te-modal-hint px-2 py-1">{scopeError}</p> : allChoices.length === 0 ? (
             <div className="te-quick-empty">
               <div className="te-quick-empty-title">请先创建执行 Agent</div>
@@ -402,6 +405,7 @@ export function TaskLaunchPopover({
         }
       </Dropdown>
 
+      {collaboration.dialog}
       <TaskLaunchModal
         open={modalState.open}
         onClose={() => setModalState((prev) => ({ ...prev, open: false, error: null, autoPickRepo: false }))}

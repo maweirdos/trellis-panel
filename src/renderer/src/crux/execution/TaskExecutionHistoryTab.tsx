@@ -14,6 +14,7 @@ import { taskExecutionApi } from './api'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskExecutionStage } from './TaskExecutionStage'
+import { TaskCollaborationActions } from './TaskCollaboration'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
 import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
 import { useCrux } from '../store'
@@ -154,10 +155,11 @@ export function TaskExecutionHistoryTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-my-xs text-my-secondary">
-          共 {taskSessions.length} 条执行记录
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="mr-auto text-my-xs text-my-secondary">
+          执行会话 {taskSessions.length} 条
         </span>
+        {task && <TaskCollaborationActions task={task} disabled={disabled} historyOnly />}
         {onLaunchNew ? (
           <Button size="sm" variant="soft" disabled={disabled} onClick={onLaunchNew}>
             <Play size={12} aria-hidden="true" />
@@ -195,8 +197,7 @@ export function TaskExecutionHistoryTab({
       {taskSessions.length === 0 ? (
         <EmptyState
           icon={<History size={22} />}
-          title="暂无执行记录"
-          description="启动工作区后，执行会话与交付记录会汇集在这里。"
+          title="暂无执行会话"
         />
       ) : (
         <div className="flex flex-col divide-y divide-[var(--my-border-subtle)]">

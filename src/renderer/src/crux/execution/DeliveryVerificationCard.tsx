@@ -11,6 +11,7 @@ import {
   Share2,
   XCircle,
 } from 'lucide-react'
+import type { CruxTask } from '@shared/crux'
 import type {
   TaskExecutionCheckResult,
   TaskExecutionDiffFile,
@@ -21,9 +22,11 @@ import type {
 } from '@shared/task-execution-session'
 import { Select } from '../../components/Select'
 import { Button } from '../../my/ui'
+import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
 import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
 
 export interface DeliveryVerificationCardProps {
+  task?: CruxTask
   session: TaskExecutionSession
   onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
@@ -93,6 +96,7 @@ function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Ele
 }
 
 export function DeliveryVerificationCard({
+  task,
   session,
   onRunChecks,
   onRevertTurn,
@@ -105,6 +109,7 @@ export function DeliveryVerificationCard({
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [selection, setSelection] = useState<TaskExecutionMessage>()
+  const collaboration = useTaskCollaboration(task, session, busyAction !== null)
 
   const active = isSessionActive(session)
   const delivery = session.delivery
@@ -162,6 +167,7 @@ export function DeliveryVerificationCard({
         onChange={id => setSelection(replies.find(reply => reply.id === id))} />
       {selection && !selected && <p role="alert" className="text-my-xs text-my-warning-text">已选回复发生变化，请重新选择方案。</p>}
       {selected && <div className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{selected.text}</div>}
+      {selected && collaboration.visible && <p className="my-item-description">团队执行使用已采用或已批准的同版方案，私人回复不随任务共享。</p>}
       <div className="flex flex-wrap items-center gap-2">
         {onLaunchImplementFromPlan && (
           <Button size="sm" variant="primary" disabled={!selected || busyAction !== null} onClick={() => void handleImplementFromPlan()}>
@@ -169,6 +175,7 @@ export function DeliveryVerificationCard({
             <span>{busyAction === 'implement' ? '正在启动编码…' : '按此版在独立工作树开发'}</span>
           </Button>
         )}
+        {collaboration.button('implement', selected)}
       </div>
     </div>
   )
@@ -180,6 +187,13 @@ export function DeliveryVerificationCard({
           <span>打开独立复核</span>
         </button>
       )}
+      {(isPlan || session.intent === 'implement' && (files.length > 0 || hasAssistantOutput)) && (
+        session.workspaceKey === 'local'
+          ? <LocalSessionReview session={session} selected={selected} disabled={busyAction !== null} />
+          : collaboration.button('review', selected)
+      )}
+      {collaboration.button('runs')}
+      {collaboration.dialog}
     </>
   )
 

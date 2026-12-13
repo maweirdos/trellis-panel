@@ -338,7 +338,14 @@ function TaskDetails({
   const [starPopKey, setStarPopKey] = useState(0)
   const [inputsOpen, setInputsOpen] = useState(false)
   const inputsToggleRef = useRef<HTMLButtonElement>(null)
+  const workflowRef = useRef<HTMLDivElement>(null)
   const space = snapshot.spaces.find((candidate) => candidate.id === task.spaceId)
+
+  useEffect(() => {
+    if (context.state === 'connected' && (task.workflow?.stage === 'planning' || task.workflow?.stage === 'developing')) {
+      setInputsOpen(true)
+    }
+  }, [context.state, task.workflow?.stage])
 
   useEffect(() => {
     if (!focusTarget || !source.available || !space) return
@@ -886,11 +893,12 @@ function TaskDetails({
                         </div>
                       )}
                       {section === 'workflow' && (
-                        <div className="flex flex-col gap-4">
+                        <div className="flex flex-col gap-4" ref={workflowRef} tabIndex={-1}>
                           <TaskWorkflow
                             snapshot={snapshot}
                             task={task}
                             source={source}
+                            collaborationDisabled={disabled}
                             resourceRefresh={resourceRefresh}
                             workflowInputs={context.state === 'local' ? undefined : workflowInputs}
                             onMaterialCommitted={() => { if (source.owns()) { setMaterialRefresh((value) => value + 1); setResourceRefresh((value) => value + 1) } }}
@@ -920,7 +928,17 @@ function TaskDetails({
                                 workspaceRevision={context.revision}
                                 canAdopt={canAdoptInputs}
                                 onRead={setWorkflowInputs}
-                                onAdopted={() => { if (source.owns()) setResourceRefresh((value) => value + 1) }}
+                                onAdopted={bundle => {
+                                  if (!source.owns()) return
+                                  setResourceRefresh(value => value + 1)
+                                  if (task.workflow?.stage === 'planning' && bundle.documents.some(document => document.kind === 'implement')) {
+                                    requestAnimationFrame(() => {
+                                      if (!source.owns()) return
+                                      workflowRef.current?.focus({ preventScroll: true })
+                                      workflowRef.current?.scrollIntoView({ block: 'start' })
+                                    })
+                                  }
+                                }}
                               />
                             </DetailDisclosure>
                           )}

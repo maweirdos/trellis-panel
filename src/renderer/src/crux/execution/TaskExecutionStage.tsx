@@ -23,6 +23,7 @@ import { useAgentChatBridge } from '../agent-chat-bridge'
 import { useCrux } from '../store'
 import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
 import { DeliveryVerificationCard } from './DeliveryVerificationCard'
+import { TaskCollaborationActions } from './TaskCollaboration'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { localizeEffortLabel, rerunPanelSession } from './launch-helpers'
 import { openExecutionSessionConversation } from './navigation'
@@ -391,6 +392,7 @@ export function TaskExecutionStage({
 
       {contextOpen && (
         <div className="te-context-inspector">
+          {liveTask && <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />}
           <div className="te-context-inspector-grid">
             <div className="te-context-inspector-item">
               <span className="te-context-inspector-label">引擎</span>
@@ -504,6 +506,7 @@ export function TaskExecutionStage({
         <div className="te-context-bar-delivery">
           <DeliveryVerificationCard
             key={session.id}
+            task={liveTask}
             session={session}
             onRunChecks={runChecks}
             onRevertTurn={revertTurn}

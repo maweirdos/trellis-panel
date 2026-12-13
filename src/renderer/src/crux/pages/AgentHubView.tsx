@@ -60,6 +60,7 @@ import { openExecutionSessionConversation, openFocusedConversationInHome } from 
 import { taskExecutionApi } from '../execution/api'
 import { launchAssignedTask, rerunPanelSession } from '../execution/launch-helpers'
 import { useTaskExecutions } from '../execution/useTaskExecutions'
+import { CollaborationPresetSettings } from './CollaborationPresetSettings'
 import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
@@ -1666,6 +1667,7 @@ function AgentInspectorDrawer({
         <div className="flex flex-col gap-2.5 p-4">
           {tab === 'settings' && (
             <>
+              <CollaborationPresetSettings agent={agent} slot={slot} />
               {/* 1. 指令 */}
               <div ref={(el) => { sectionRefs.current.instructions = el }}>
                 <AccordionCard
@@ -3060,6 +3062,7 @@ function CrewInspectorDrawer({
 
         {tab === 'overview' ? (
           <div className="flex flex-col gap-3">
+            <CollaborationPresetSettings crew={crew} />
             <div className="space-y-2 rounded-my-base border border-my-line bg-my-panel p-3">
               <div className="text-my-xs font-medium text-my-primary">小队阵容 ({roster.length})</div>
               {roster.map((ref) => {
