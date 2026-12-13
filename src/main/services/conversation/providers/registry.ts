@@ -9,6 +9,7 @@ import type { ChatAttachment } from '../../../../shared/conversation/chatAttachm
 import type { ConversationRuntimeQuestion } from '../../../../shared/conversation/command-runtime'
 import type { ConversationDelegationCall, ConversationDelegationReply, ConversationNativeSubagentEvent } from '../../../../shared/conversation/thread-relations'
 import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
+import type { WorkcopyOwner } from '../../../../shared/workcopy-use'
 import { DaemonError } from '../../../platform/errors'
 import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverSummary } from '../../../../shared/conversation/driverCatalog'
 import { BUILTINS } from '../../acp/runtime-catalog'
@@ -178,8 +179,15 @@ export interface ConversationCompactThreadInput {
 
 export type ConversationThreadDetachConfirmation = 'unsubscribed' | 'notSubscribed' | 'notLoaded'
 
+export interface ConversationThreadSelection {
+  readonly modelId: string
+  readonly providerId?: string
+  readonly effort?: string
+}
+
 export interface ConversationDriverSession {
   readonly protocolVersion?: 1 | 2
+  readonly processOwner?: WorkcopyOwner
   canUseLaunchModel?(model: string): boolean
   canUseThread?(nativeThreadId?: string): boolean
   assertBoundModel?(nativeThreadId: string, model: string): void
@@ -189,7 +197,8 @@ export interface ConversationDriverSession {
   listModels(): Effect.Effect<readonly ConversationDriverModel[], Error>
   describe?(): Effect.Effect<ConversationDriverDescriptor, Error>
   validatePromptAttachments?(attachments: readonly ChatAttachment[]): void
-  startThread(model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode, developerInstructions?: string): Effect.Effect<string, Error>
+  startThread(model: string, cwd: string, artifactMcp?: OpenArtifactMcpGrant, runtimeMode?: RuntimeMode, developerInstructions?: string,
+    onStarted?: (nativeThreadId: string, selection: ConversationThreadSelection) => void): Effect.Effect<string, Error>
   resumeThread?(input: ConversationResumeThreadInput): Effect.Effect<string, Error>
   forkThread?(input: ConversationForkThreadInput): Effect.Effect<string, Error>
   detachThread?(input: { readonly nativeThreadId: string; assertCurrent(): void }): Effect.Effect<ConversationThreadDetachConfirmation, Error>
@@ -235,6 +244,7 @@ export interface ConversationDriverRegistration {
   readonly delegatedWorktreeAccess?: 'native-workspace-write'
   readonly reconcileOwnerClosure?: (input: {
     readonly directory: string; readonly cwd: string; readonly instanceId: string; readonly ownerScope: string
+    readonly expected?: { owner: WorkcopyOwner; identityId: string }
     assertCurrent(): void
   }) => Promise<boolean>
   readonly promptAttachments?: ConversationPromptAttachmentSupport

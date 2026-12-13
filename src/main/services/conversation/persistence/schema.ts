@@ -4,7 +4,20 @@
  */
 export const CONVERSATION_SCHEMA_VERSION = 2
 
+export const COLLABORATION_DDL = `
+CREATE TABLE IF NOT EXISTS conversation_v2_collaborations (
+  id TEXT PRIMARY KEY, scope TEXT NOT NULL, revision INTEGER NOT NULL,
+  updated INTEGER NOT NULL, state TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS conversation_v2_collaborations_recent
+  ON conversation_v2_collaborations(scope, updated DESC);
+CREATE TABLE IF NOT EXISTS conversation_v2_collaboration_commands (
+  command_id TEXT PRIMARY KEY, scope TEXT NOT NULL, digest TEXT NOT NULL, run_id TEXT NOT NULL
+) STRICT;
+`
+
 export const CONVERSATION_DDL = `
+${COLLABORATION_DDL}
 CREATE TABLE IF NOT EXISTS conversation_meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

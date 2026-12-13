@@ -6,6 +6,7 @@ import type {
   ConversationDriverRegistration,
   ConversationDriverRegistry,
   ConversationDriverSession,
+  ConversationThreadSelection,
 } from '../providers/registry'
 import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
 import { ConversationDeadlineError, runBounded } from './EffectWorker'
@@ -28,6 +29,7 @@ export interface ProviderTurnStartPorts {
 
 export interface OpenedNativeThreadResult {
   readonly nativeThreadId: string
+  readonly threadSelection?: ConversationThreadSelection
   readonly usedNativeFork?: boolean
   readonly recoveredFrom?: {
     readonly instance_id: string
@@ -297,6 +299,10 @@ export class ProviderTurnStartService {
     }
 
     try {
+      let started: OpenedNativeThreadResult | undefined
+      const onStarted = (nativeThreadId: string, threadSelection: ConversationThreadSelection): void => {
+        started = { nativeThreadId, threadSelection }
+      }
       const nativeThreadId = decision.type === 'resume_existing' && driver.resumeThread
         ? await runBounded(
           driver.resumeThread({
@@ -310,12 +316,14 @@ export class ProviderTurnStartService {
           '恢复原生会话',
           this.ports.shutdownSignal,
         )
-        : await runBounded(driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions), this.ports.deadlines.thread, '建立原生会话', this.ports.shutdownSignal)
-      if (!nativeThreadId || (decision.type === 'resume_existing' && nativeThreadId !== decision.nativeThreadId)) {
+        : await runBounded(driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions, onStarted),
+          this.ports.deadlines.thread, '建立原生会话', this.ports.shutdownSignal)
+      if (!nativeThreadId || (decision.type === 'resume_existing' && nativeThreadId !== decision.nativeThreadId) ||
+        (started && started.nativeThreadId !== nativeThreadId)) {
         this.ports.sessions.uncertainDrivers.add(driver)
         throw new DaemonError('E_CONFLICT', '引擎没有确认原生会话身份。')
       }
-      return { nativeThreadId }
+      return started ?? { nativeThreadId }
     } catch (error) {
       if (decision.type === 'resume_existing' && decision.allowDeterministicFallback && this.canFallbackFromResumeFailure(error)) {
         return startRecoveredThread(error)

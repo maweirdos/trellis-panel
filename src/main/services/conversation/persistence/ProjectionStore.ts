@@ -249,10 +249,10 @@ export class ConversationProjectionStore {
     ).get(threadId) as { ordinal: number }).ordinal
   }
 
-  readTurnItemBudget(runId: string, excludeId: string): { count: number; bytes: number } {
+  readTurnItemBudget(runId: string, excludeId: string, plan: boolean): { count: number; bytes: number } {
     return this.database.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(payload_json AS BLOB))), 0) AS bytes
-      FROM conversation_v2_projection_turn_items WHERE run_id = ? AND turn_item_id <> ?`)
-      .get(runId, excludeId) as { count: number; bytes: number }
+      FROM conversation_v2_projection_turn_items WHERE run_id = ? AND turn_item_id <> ? AND (type='proposed_plan')=?`)
+      .get(runId, excludeId, Number(plan)) as { count: number; bytes: number }
   }
 
   upsertTurnItem(item: ConversationProjectedWorkItem, status: string, updatedAt: string, payloadJson: string): void {

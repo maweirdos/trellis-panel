@@ -118,6 +118,7 @@ export class ConversationEffectWorker {
       WHERE effect.effect_type = 'provider-turn.start' AND effect.status = 'running'`).all() as unknown as RecoveryEffectRow[]
     let prepared = 0
     for (const row of running) {
+      if (this.isCollaborationStart(row)) continue
       const runId = this.runId(row)
       if (!runId) continue
       if (!this.isEligibleForShutdownContinuation(row, runId)) continue
@@ -180,7 +181,8 @@ export class ConversationEffectWorker {
     const runningStarts = unsettled.filter(row =>
       row.effect_type === 'provider-turn.start' && row.status === 'running')
 
-    const stoppedStarts: RecoveryEffectRow[] = []
+    const stoppedStarts = unsettled.filter(row => row.status === 'pending' && this.isCollaborationStart(row))
+    const uncertainStarts: RecoveryEffectRow[] = []
     const unacceptedStarts: RecoveryEffectRow[] = []
     const interruptedStarts: Array<{ readonly row: RecoveryEffectRow; readonly runId: string; readonly legacyUnknown: boolean }> = []
 
@@ -188,6 +190,11 @@ export class ConversationEffectWorker {
       const runId = this.runId(row)
       if (!runId) {
         controlEffects.push(row)
+        continue
+      }
+      if (this.isCollaborationStart(row)) {
+        if (row.phase === 'preparing') stoppedStarts.push(row)
+        else if (row.phase !== 'unknown') uncertainStarts.push(row)
         continue
       }
       if (row.stop_requested === 1) {
@@ -255,6 +262,7 @@ export class ConversationEffectWorker {
       continuationRunning.length === 0
       && controlEffects.length === 0
       && stoppedStarts.length === 0
+      && uncertainStarts.length === 0
       && unacceptedStarts.length === 0
       && interruptedStarts.length === 0
       && updatedRequests.length === 0
@@ -403,6 +411,10 @@ export class ConversationEffectWorker {
       void cancelledWork
     }
 
+    for (const row of uncertainStarts) {
+      pauseThreadIds.add(row.thread_id)
+      hostEvents.push(lifecycleEvent(row.thread_id, { kind: 'dispatch', status: 'unknown' }, this.runId(row), occurredAt))
+    }
     for (const threadId of pauseThreadIds) {
       hostEvents.push(lifecycleEvent(threadId, { kind: 'queue', paused: true }, undefined, occurredAt))
     }
@@ -421,6 +433,12 @@ export class ConversationEffectWorker {
     }
 
     this.sink.commit({ events, hostEvents }, () => {
+      for (const row of uncertainStarts) {
+        this.database.prepare("UPDATE conversation_v2_dispatch_attempts SET phase = 'unknown' WHERE effect_id = ?").run(row.effect_id)
+        this.database.prepare(`UPDATE conversation_v2_effect_outbox SET last_error = ?, updated_at = ?,
+          lease_owner = NULL, lease_expires_at = NULL WHERE effect_id = ?`)
+          .run('协作步骤的原引擎回执待核对，未重新发送。', occurredAt, row.effect_id)
+      }
       for (const row of continuationRunning) {
         this.database.prepare(`UPDATE conversation_v2_effect_outbox
           SET status = 'pending', updated_at = ?, lease_owner = NULL, lease_expires_at = NULL
@@ -608,6 +626,10 @@ export class ConversationEffectWorker {
     }
 
     return cancelledWork
+  }
+
+  private isCollaborationStart(row: RecoveryEffectRow): boolean {
+    return row.effect_type === 'provider-turn.start' && JSON.parse(row.payload_json).collaboration === true
   }
 
   private wasAcceptedByEngine(row: RecoveryEffectRow, runId: string): boolean {

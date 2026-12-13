@@ -4,6 +4,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import type { BotConversationPort, BotTurnSettledEvent } from '../bot-domain/adopted-thread-driver'
+import { collaborationFollowUp, collaborationQuestion } from './collaboration/worker-control'
+import type { WorkerScope } from './collaboration/worker'
+import type { CollaborationWriter } from './collaboration/worker-workspace'
 import { openConversationDatabase } from '../../services/conversation/persistence/database'
 import { ConversationProjectionStore } from '../../services/conversation/persistence/ProjectionStore'
 import { ConversationSearchIndex } from '../../services/conversation/persistence/SearchIndex'
@@ -71,11 +74,12 @@ import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, nativeTextAttachm
 import {
   conversationDriverRegistry, ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
   type ConversationDriverDescriptor, type ConversationDriverModel, type ConversationDriverRegistration, type ConversationDriverRegistry,
-  type ConversationDriverSession, type ConversationDriverTurnEvent, type ConversationRuntimeResponse,
+  type ConversationDriverSession, type ConversationDriverTurnEvent, type ConversationRuntimeResponse, type ConversationThreadSelection,
 } from '../../services/conversation/providers/registry'
 import type { ResourceTier } from '../../../shared/resource-tier'
 import { DaemonError } from '../../platform/errors'
 import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
+import type { WorkcopyOwner } from '../../../shared/workcopy-use'
 import { resolveWorkcopy } from '../../services/workcopy-use/identity'
 import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '../../services/conversation/orchestration/DelegatedWorktree'
 import { pathKey } from '../../services/task-conversations/lib/paths'
@@ -122,6 +126,11 @@ export interface ConversationRuntimePorts {
 type CommandAuthority = ConversationAuthority & {
   readonly taskContext?: string
   readonly personalPreference?: PersonalConversationSend
+  readonly collaboration?: {
+    readonly writer?: DriverIdentity['worktreeWriter']
+    verifyCatalog(descriptor: ConversationDriverDescriptor, selection: ModelSelection): CollaborationWriter | undefined
+    wake(): void
+  }
   assertCurrent(): void | Promise<void>
   assertReadable?(): Promise<void>
   assertSpawnCurrent?(): void
@@ -135,6 +144,10 @@ export interface PersonalConversationSend {
 }
 
 function nativeTaskOwnerScope(authority: ConversationAuthority): string | undefined {
+  if (authority.binding.kind === 'collaboration') {
+    const access = authority.binding.access === 'workspace-write' ? 'delegated' : 'planning'
+    return `${access}:collaboration:${authority.projectId}`
+  }
   if (authority.binding.kind === 'planning') return `planning:${authority.binding.planningId}`
   if (authority.binding.kind === 'task' && authority.binding.mode === 'execution') return `execution:${authority.projectId}`
   if (authority.binding.kind === 'work-task-draft') return 'work-task-drafts'
@@ -151,6 +164,7 @@ interface ActiveTurn {
   readonly authority: CommandAuthority
   readonly configurationFingerprint: string
   readonly writerSlot?: string
+  readonly collaborationSteer?: boolean
   readonly completion?: DelegatedCompletionIntent
   completionAccepted?: boolean
   controlTurnId?: string
@@ -236,8 +250,8 @@ export class ConversationRuntime {
       if (!notify) return
       const roots = new Set<string>()
       for (const threadId of threadIds) {
-        const root = this.activeTurns.get(threadId)?.authority.cwd ?? this.threadAuthorities.get(threadId)?.cwd
-        if (root) roots.add(root)
+        const authority = this.activeTurns.get(threadId)?.authority ?? this.threadAuthorities.get(threadId)
+        if (authority?.cwd && !authority.collaboration) roots.add(authority.cwd)
       }
       for (const root of roots) {
         try { notify(root) } catch { /* 失效推送回调绝不反向影响回合状态 */ }
@@ -497,6 +511,40 @@ export class ConversationRuntime {
     return this.sessions.describeDriver(...args)
   }
 
+  private async collaborationCatalog(driver: ConversationDriverSession, fence: () => void): Promise<ConversationDriverDescriptor> {
+    if (!driver.describe || !driver.interruptTurn || !driver.isAvailable()) {
+      throw new DaemonError('E_UNAVAILABLE', '协作需要可核对模型目录、可停止的引擎。')
+    }
+    const describe = driver.describe.bind(driver)
+    const catalog = await this.sessions.driverFence.run(fence, () =>
+      runBounded(describe(), this.deadlines.thread, '核对协作模型', this.shutdownController.signal))
+    fence()
+    return catalog
+  }
+
+  async withCollaborationCatalog<Result>(
+    authority: ConversationAuthority, instanceId: string, fence: () => void,
+    verify: (catalog: ConversationDriverDescriptor) => Promise<Result>,
+  ): Promise<Result> {
+    if (authority.binding.kind !== 'collaboration') throw new DaemonError('E_DENIED', '需要原协作步骤的授权。')
+    const registration = this.requireDriver(instanceId, true)
+    const reuse = authority.binding.access === 'read-only' && registration.ordinaryTaskAccess === 'native-read-only'
+    const ownerScope = reuse ? nativeTaskOwnerScope(authority) : `planning:collaboration:catalog:${authority.projectId}`
+    const { driver, unpin } = await this.sessions.ensureDriver(authority.cwd, authority.projectId, registration, fence, true, ownerScope)
+    let keep = false
+    try {
+      const result = await verify(await this.collaborationCatalog(driver, fence))
+      keep = reuse
+      return result
+    } finally {
+      unpin()
+      const key = driverSlotKey(instanceId, authority.cwd, ownerScope)
+      const owned = this.sessions.processes.get(key)
+      if (!keep && owned?.driver === driver && !this.sessions.preparingDrivers.has(driver) &&
+        ![...this.activeTurns.values()].some(turn => turn.driver === driver)) await this.closeOwned(key, owned)
+    }
+  }
+
   private async attachmentDraftAuthority(target: ConversationAttachmentDraftTarget, authority: CommandAuthority) {
     if ((target.requestId === undefined) !== (target.generation === undefined) || (target.requestId && !target.threadId)) {
       throw new DaemonError('E_INVALID_ARG', '提问附件需要原会话、请求和代次。')
@@ -583,6 +631,7 @@ export class ConversationRuntime {
     readonly assertAuthorityCurrent?: () => void | Promise<void>
     readonly assertSpawnCurrent?: () => void
     readonly beforeManagedSend?: CommandAuthority['beforeManagedSend']
+    readonly collaboration?: CommandAuthority['collaboration']
     readonly taskContext?: string
     readonly standingInstructions?: string
     readonly hiddenContext?: string
@@ -597,6 +646,10 @@ export class ConversationRuntime {
     input.assertCurrent()
     if (input.binding.kind !== 'personal' && (!input.assertAuthorityCurrent || !input.assertSpawnCurrent)) {
       throw new DaemonError('E_DENIED', '任务会话须通过受控任务入口。')
+    }
+    if (input.binding.kind === 'collaboration' && (!input.collaboration || input.artifactMcp || input.attachmentIds?.length ||
+      (input.binding.access === 'workspace-write') !== Boolean(input.collaboration.writer))) {
+      throw new DaemonError('E_DENIED', '协作回合缺少原步骤的权限或工作副本。')
     }
     if (!input.text.trim() && !input.attachmentIds?.length) throw new DaemonError('E_INVALID_ARG', '请输入文字或添加附件。')
     const existing = this.eventSink.readReceipt(input.commandId)
@@ -651,10 +704,77 @@ export class ConversationRuntime {
   }
 
   async command(input: ConversationThreadCommand, authority: CommandAuthority, artifactMcp?: OpenArtifactMcpGrant): Promise<ConversationThreadCommandState> {
+    if (authority.binding.kind === 'collaboration' && (input.type !== 'run.interrupt' || artifactMcp)) {
+      throw new DaemonError('E_DENIED', '协作回合仅允许按原命令停止。')
+    }
     if (authority.binding.kind === 'personal' && !this.relations.restrictedParent(input.threadId)) {
       this.threadAuthorities.set(input.threadId, authority)
     }
     return this.commandRouter.dispatch(input, authority, artifactMcp)
+  }
+
+  private collaborationRequests(threadId: string, runId: string): ConversationRuntimeRequest[] {
+    return this.commands.requests(threadId).filter(item =>
+      item.runId === runId && ['pending', 'responding', 'pending-reconciliation'].includes(item.status))
+  }
+
+  private collaborationControlBusy(threadId: string): boolean {
+    return this.commands.isPaused(threadId) || Boolean(this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
+      WHERE thread_id = ? AND effect_type IN ('provider-turn.steer', 'runtime-request.respond') AND status IN ('pending','running') LIMIT 1`)
+      .get(threadId))
+  }
+
+  async steerCollaborationTurn(
+    { originalId, commandId, text, questionId }: { originalId: string; commandId: string; text: string; questionId?: string },
+    authority: CommandAuthority,
+  ): Promise<void> {
+    this.ports.assertOwner()
+    const original = this.commands.read(originalId, authority)
+    if (authority.binding.kind !== 'collaboration' || !original?.runId ||
+      this.eventSink.readReceipt(originalId)?.commandType !== 'thread.create') {
+      throw new DaemonError('E_DENIED', '找不到原协作步骤的回合。')
+    }
+    const { threadId, runId } = original
+    await this.assertCurrent(threadId, authority)
+    const prior = this.commands.read(commandId, authority)
+    const requests = prior ? [] : this.collaborationRequests(threadId, runId)
+    const request = prior?.requestId ? this.commands.request(threadId, prior.requestId) : requests[0]
+    const run = this.commands.run(threadId, runId)
+    if (!run || requests.length > 1 || requests.some(item => item.status !== 'pending') ||
+      prior?.requestId && !request || request && request.runId !== runId) {
+      throw new DaemonError('E_CONFLICT', '原协作步骤的提问已变化或存在多项待处理请求。')
+    }
+    const { instanceId, model } = decodeModelSelection(JSON.parse(run.payload_json).modelSelection)
+    const command = collaborationFollowUp({ commandId, threadId, text, instanceId, model }, request, questionId)
+    if (!this.commands.replay(command, authority)) {
+      const turn = this.activeTurns.get(threadId)
+      if (!turn || turn.runId !== runId || turn.row.command_id !== originalId || !turn.authority.collaboration ||
+        original.dispatch !== 'running' || (!request && !turn.collaborationSteer)) {
+        throw new DaemonError('E_UNAVAILABLE', '原协作回合尚未受理、已结束或不支持实时补充。')
+      }
+      if (this.collaborationControlBusy(threadId)) throw new DaemonError('E_BUSY', '原补充指令尚待核对，请勿重复发送。')
+      const verify = (): void => {
+        this.assertSpawnAuthority(threadId, turn.authority)
+        const current = this.collaborationRequests(threadId, runId)
+        if (this.activeTurns.get(threadId) !== turn || turn.terminal || this.commands.read(originalId, authority)?.dispatch !== 'running' ||
+          (request ? current.length !== 1 || current[0].status === 'pending-reconciliation' ||
+            collaborationQuestion(current[0])?.id !== questionId || this.runtimeRequests.getNativeRequest(request.requestId)?.turn !== turn
+            : current.length !== 0)) {
+          throw new DaemonError('E_CONFLICT', '协作回合或原提问已变化，未发送补充指令。')
+        }
+      }
+      await this.commandRouter.dispatch(command, {
+        ...authority, assertSpawnCurrent: verify, assertCurrent: async () => { await authority.assertCurrent(); verify() },
+      })
+    }
+    const pending = this.dispatches.get(commandId)
+    if (pending) await awaitDeadline(pending.work, this.deadlines.control * 3, '等待协作补充回执').catch(error => {
+      if (!(error instanceof ConversationDeadlineError)) throw error
+    })
+    const receipt = this.commands.read(commandId, authority)
+    if (receipt?.dispatch === 'completed') return
+    if (receipt?.dispatch === 'failed') throw new DaemonError('E_CONFLICT', receipt.detail ?? '引擎拒绝了补充指令。')
+    throw new DaemonError('E_UNKNOWN', '原补充指令尚待核对，请勿重复发送。', 'unknown')
   }
 
   private workTaskDraftAuthority(threadId: string, authority: CommandAuthority): CommandAuthority {
@@ -718,19 +838,95 @@ export class ConversationRuntime {
   /** Private to the managed task owner. Read the exact run even if it left the recent history page. */
   readManagedTaskRun(authority: ConversationAuthority, commandId: string) {
     this.ports.assertOwner()
-    if (authority.binding.kind !== 'task' || authority.binding.mode !== 'execution') return null
+    if (authority.binding.kind !== 'collaboration' && (authority.binding.kind !== 'task' || authority.binding.mode !== 'execution')) return null
     const original = this.eventSink.readReceipt(commandId)
     if (original?.commandType !== 'thread.create' && original?.commandType !== 'message.dispatch') return null
     const receipt = this.commands.read(commandId, authority)
     if (!receipt?.runId) return null
     const projected = this.commands.run(receipt.threadId, receipt.runId)
     if (!projected) return null
-    const page = this.historyPage(receipt.threadId, this.intake.readHistory(receipt.threadId, projected.ordinal + 1, 1))
+    const page = this.intake.readHistory(receipt.threadId, projected.ordinal + 1, 1)
     const run = page.runs.find(item => item.id === receipt.runId)
     if (!run) return null
-    const metadata = JSON.parse(projected.payload_json) as { managedPromptDigest?: string }
+    const metadata = JSON.parse(projected.payload_json) as {
+      managedPromptDigest?: string; collaborationWriter?: WorkcopyOwner; threadSelection?: ConversationThreadSelection
+      collaborationStoppedAt?: string
+    }
+    const requests = authority.binding.kind === 'collaboration' ? this.collaborationRequests(receipt.threadId, run.id) : []
+    const pending = requests.length === 1 && requests[0].status === 'pending' ? requests[0] : undefined
+    const turn = pending && this.runtimeRequests.getNativeRequest(pending.requestId)?.turn
+    const question = pending && turn && turn.row.command_id === commandId && turn.runId === run.id &&
+      this.activeTurns.get(receipt.threadId) === turn && turn.controlTurnId && !turn.terminal && turn.driver.respondToRuntimeRequest &&
+      receipt.dispatch === 'running' && !this.collaborationControlBusy(receipt.threadId) ? collaborationQuestion(pending) : undefined
     return { receipt: this.withUnsettledTerminal(receipt), run, messages: page.messages.filter(item => item.runId === receipt.runId),
-      turnItems: page.turnItems ?? [], promptDigest: metadata.managedPromptDigest }
+      turnItems: authority.binding.kind === 'collaboration' ? [] : this.historyPage(receipt.threadId, page).turnItems ?? [],
+      promptDigest: metadata.managedPromptDigest, writerOwner: metadata.collaborationWriter,
+      threadSelection: authority.binding.kind === 'collaboration' ? metadata.threadSelection : undefined,
+      locallyStopped: authority.binding.kind === 'collaboration' && receipt.dispatch === 'cancelled' &&
+        run.status === 'cancelled' && Boolean(metadata.collaborationStoppedAt),
+      hasPendingRequest: requests.length > 0, question }
+  }
+
+  async settleStoppedCollaboration(scope: WorkerScope, authority: CommandAuthority): Promise<boolean> {
+    const ownerScope = nativeTaskOwnerScope(authority)
+    if (authority.binding.kind !== 'collaboration' || !ownerScope || !authority.assertSpawnCurrent ||
+      (authority.binding.access === 'workspace-write') !== (scope.kind === 'implement') || scope.cwd !== authority.cwd ||
+      !this.ports.workcopies || process.platform !== 'win32') return false
+    const { commandId, target } = scope
+    const evidence = this.readManagedTaskRun(authority, commandId)
+    if (!evidence || this.eventSink.readReceipt(commandId)?.commandType !== 'thread.create') return false
+    const { threadId } = evidence.receipt
+    const runId = evidence.run.id
+    const stopId = `collaboration-stop:${commandId}`
+    const stopRequested = () => this.commands.replay({ type: 'run.interrupt', commandId: stopId, threadId, runId }, authority)?.runId === runId
+    if (!stopRequested()) return false
+    if (evidence.locallyStopped) return true
+    const registration = this.driverRegistry.get(target.instanceId)
+    if (registration?.driverKind !== 'codex' || !registration.reconcileOwnerClosure ||
+      evidence.receipt.dispatch !== 'pending-reconciliation') return false
+    const { stoppedCollaborationAttempt, stoppedCollaborationWorkspace } = await import('./collaboration/worker-recovery')
+    const key = driverSlotKey(target.instanceId, authority.cwd, ownerScope)
+    const inspect = () => {
+      this.assertSpawnAuthority(threadId, authority)
+      if (!stopRequested() || this.activeTurns.has(threadId) || this.unsettledTerminals.has(commandId) || this.dispatches.has(commandId) ||
+        this.sessions.processes.has(key) || this.sessions.driverOpenings.has(key) || this.sessions.loadedThreads.has(threadId)) return
+      return stoppedCollaborationAttempt(this.database, scope, threadId, runId)
+    }
+    const original = inspect()
+    if (!original) return false
+    const workspace = stoppedCollaborationWorkspace(scope, this.ports.directory, this.ports.workcopies, original.owner, original.leaseId)
+    const verify = (): void => {
+      const current = inspect()
+      if (!current || current.effect_id !== original.effect_id || current.attempt_id !== original.attempt_id ||
+        current.payload_json !== original.payload_json) throw new DaemonError('E_CONFLICT', '原协作回合或进程归属已变化。')
+      workspace.verify()
+    }
+    const closed = await registration.reconcileOwnerClosure({
+      directory: this.ports.directory, cwd: authority.cwd, instanceId: target.instanceId, ownerScope,
+      expected: { owner: original.owner, identityId: workspace.identityId }, assertCurrent: verify,
+    })
+    if (!closed) return false
+    verify()
+    if (!workspace.release()) return false
+    const now = new Date().toISOString()
+    const detail = '原协作进程已停止并完成本地清理，模型结果未知，未重新发送。'
+    const payload = { ...JSON.parse(original.payload_json), status: 'cancelled', completedAt: now,
+      collaborationStoppedAt: now, outcomeUnknown: true, outcomeUnknownAt: evidence.run.outcomeUnknownAt ?? now, failure: detail }
+    this.eventSink.commit({
+      commandId: stopId,
+      events: [decodeEvent({ type: 'run.updated', id: randomUUID(), threadId, runId, occurredAt: now, payload })],
+      hostEvents: [lifecycleEvent(threadId, { kind: 'run', phase: 'settled' }, runId, now)],
+    }, () => {
+      verify()
+      this.database.prepare(`UPDATE conversation_v2_effect_outbox SET status = 'cancelled', last_error = ?, completed_at = ?,
+        updated_at = ? WHERE effect_id = ?`).run(detail, now, now, original.effect_id)
+      this.database.prepare(`UPDATE conversation_v2_dispatch_attempts SET phase = 'settled', background_running = 0
+        WHERE effect_id = ? AND attempt_id = ?`).run(original.effect_id, original.attempt_id)
+      this.database.prepare(`UPDATE conversation_v2_command_targets SET detail = NULL WHERE command_id = ? AND run_id = ?`)
+        .run(stopId, runId)
+      this.projections.settleRunProjection(threadId, runId, 'cancelled', now, payload)
+    })
+    return true
   }
 
   async cleanupTaskConversation(
@@ -754,6 +950,9 @@ export class ConversationRuntime {
       const run = this.commands.run(threadId, runId)
       if (!run || decodeModelSelection(JSON.parse(run.payload_json).modelSelection).instanceId !== instanceId) {
         throw new DaemonError('E_DENIED', '找不到同一任务会话的原回合与实例。')
+      }
+      if (authority.binding.kind === 'collaboration' && run.status === 'cancelled' && JSON.parse(run.payload_json).collaborationStoppedAt) {
+        return true
       }
       const operation = this.commands.effectForRun(threadId, runId)
       if (!this.closing && operation && ['pending', 'running'].includes(operation.status)) {
@@ -780,6 +979,15 @@ export class ConversationRuntime {
     verify()
     if (this.sessions.processes.has(key) || this.sessions.driverOpenings.has(key)) return false
     const registration = this.driverRegistry.get(instanceId)
+    if (authority.binding.kind === 'collaboration' && authority.binding.access === 'read-only' &&
+      (process.platform !== 'win32' || !registration?.reconcileOwnerClosure)) {
+      const effect = receipt && this.commands.effectForRun(receipt.threadId, receipt.runId)
+      if (!effect) return false
+      if (!owned) return JSON.parse(effect.payload_json).collaborationClosed === true
+      this.database.prepare(`UPDATE conversation_v2_effect_outbox SET payload_json = json_set(payload_json, '$.collaborationClosed', json('true'))
+        WHERE effect_id = ?`).run(effect.effect_id)
+      return true
+    }
     return registration?.reconcileOwnerClosure?.({
       directory: this.ports.directory, cwd: authority.cwd, instanceId, ownerScope, assertCurrent: verify,
     }) ?? false
@@ -1110,7 +1318,9 @@ export class ConversationRuntime {
   private scheduleControl(command: ConversationThreadCommand, authority: CommandAuthority, target: ActiveTurn, steerRunId?: string): void {
     const turn = this.activeTurns.get(command.threadId)
     if (!turn || turn.attemptId !== target.attemptId) return
-    this.scheduleWork(command.commandId, authority, () => this.drainControl(command, authority, turn, steerRunId))
+    this.scheduleWork(command.commandId, authority, () => this.drainControl(command, authority, turn, steerRunId),
+      turn.authority.collaboration?.wake)
+    turn.authority.collaboration?.wake()
   }
 
   private async drainControl(command: ConversationThreadCommand, authority: CommandAuthority, turn: ActiveTurn, steerRunId?: string): Promise<void> {
@@ -1138,7 +1348,8 @@ export class ConversationRuntime {
         invoke = () => interruptTurn(input)
       } else if ((command.type === 'message.dispatch' || command.type === 'queued-message.promote-to-steer') && steerRunId && turn.driver.steerTurn) {
         const steerTurn = turn.driver.steerTurn.bind(turn.driver)
-        const baseSteerText = expandAssistantCitationsForProvider(this.commands.readUserMessage(steerRunId).text)
+        const originalText = this.commands.readUserMessage(steerRunId).text
+        const baseSteerText = authority.binding.kind === 'collaboration' ? originalText : expandAssistantCitationsForProvider(originalText)
         const steerHidden = command.type === 'message.dispatch' ? command.hiddenContext?.trim() : undefined
         const text = steerHidden ? `${steerHidden}\n\n${baseSteerText}` : baseSteerText
         invoke = () => steerTurn({ ...input, text })
@@ -1159,6 +1370,7 @@ export class ConversationRuntime {
         invoke = () => respond({ ...input, nativeRequestId: bound.nativeRequestId, response })
       }
       if (!invoke) throw new DaemonError('E_UNAVAILABLE', '当前引擎未提供此项操作。')
+      if (authority.binding.kind === 'collaboration' && command.type !== 'run.interrupt') this.assertSpawnAuthority(threadId, authority)
       this.worker.markDispatched(effect, controlAttemptId, input.nativeThreadId, () => {}, turn.hasNativeTurnId ? turnId : undefined)
       dispatched = true
       const operation = invoke
@@ -1260,6 +1472,7 @@ export class ConversationRuntime {
       })
       .then(completed => {
         this.dispatches.delete(commandId)
+        authority.collaboration?.wake()
         if (completed) after?.()
       })
     this.dispatches.set(commandId, { root: authority.cwd, work })
@@ -1329,11 +1542,18 @@ export class ConversationRuntime {
       const intent = JSON.parse(row.payload_json) as { handoff?: true; portableHistory?: readonly PortableHistory[]; hiddenContext?: string; requireDefaultModel?: true }
       const ordinaryTask = this.isOrdinaryTask(authority)
       const planning = authority.binding.kind === 'planning' ? authority.binding : undefined
+      const collaboration = authority.binding.kind === 'collaboration' ? authority.binding : undefined
       const related = this.relations.restrictedParent(threadId)
-      const restricted = ordinaryTask || Boolean(planning || related)
+      const restricted = ordinaryTask || Boolean(planning || related) || collaboration?.access === 'read-only'
       const worktree = related?.access === 'worktree-write' ? this.delegatedWork.worktree(related.id) : undefined
-      const managedExecution = worktree || authority.binding.kind === 'task' && authority.binding.mode === 'execution' ? true : undefined
+      const managedExecution = worktree || collaboration?.access === 'workspace-write' ||
+        authority.binding.kind === 'task' && authority.binding.mode === 'execution' ? true : undefined
       const registration = this.requireDriver(selection.instanceId, ordinaryTask || Boolean(related && !worktree))
+      if (collaboration && (!authority.collaboration || run.ordinal !== 1 || (managedExecution
+        ? !registration.delegatedWorktreeAccess || !authority.collaboration.writer
+        : !registration.planningAccess && registration.ordinaryTaskAccess !== 'tools-disabled'))) {
+        throw new DaemonError('E_DENIED', '原引擎无法保证协作步骤的权限范围。')
+      }
       if (planning && !registration.planningAccess) throw new DaemonError('E_UNAVAILABLE', '此引擎没有原工程只读规划能力。')
       if (managedExecution && !registration.executionAccess) throw new DaemonError('E_UNAVAILABLE', '此引擎没有正式任务托管执行能力。')
       if (related?.access === 'worktree-write' && (!worktree || !registration.delegatedWorktreeAccess || !this.ports.workcopies)) {
@@ -1375,7 +1595,8 @@ export class ConversationRuntime {
       }
       const ownerScope = nativeTaskOwnerScope(authority) ?? (related
         ? `${related.kind === 'delegated' ? 'delegated' : 'read-only'}:${related.id}` : undefined)
-      let worktreeWriter: DriverIdentity['worktreeWriter']
+      let worktreeWriter = collaboration && authority.collaboration?.writer
+      if (worktreeWriter) writerSlot = driverSlotKey(registration.instanceId, cwd, ownerScope)
       const registry = this.ports.workcopies
       if (worktree && related && registry) {
         if (!worktree.child) {
@@ -1469,6 +1690,19 @@ export class ConversationRuntime {
       const usedNativeFork = Boolean(opened.usedNativeFork)
       const nativeThreadId = opened.nativeThreadId
       if (!nativeThreadId) throw new ConversationTurnRejectedError('引擎未返回接力会话身份。')
+      let collaborationSteer: boolean | undefined
+      let collaborationWriter: CollaborationWriter | undefined
+      if (collaboration && authority.collaboration) {
+        fence()
+        const catalog = await this.collaborationCatalog(driver, fence)
+        collaborationWriter = authority.collaboration.verifyCatalog(catalog, selection)
+        if (managedExecution && !collaborationWriter) throw new DaemonError('E_DENIED', '原工作副本尚无受控写入登记。')
+        if (collaborationWriter && driver.processOwner && (collaborationWriter.owner.id !== driver.processOwner.id ||
+          collaborationWriter.owner.generation !== driver.processOwner.generation)) {
+          throw new DaemonError('E_DENIED', '工作副本的写入登记不属于原协作进程。')
+        }
+        collaborationSteer = catalog.actions.steer.state === 'verified'
+      }
       if (completion && nativeThreadId !== completion.nativeThreadId) throw new ConversationTurnRejectedError('引擎没有接回原委派的父会话。')
       const activeHistories = usedNativeFork && fork ? histories.filter(history => history !== fork) : histories
       if ((opened.recoveredFrom || (!intent.handoff && !compaction && !hadExistingNativeBinding && run.ordinal > 1))
@@ -1526,13 +1760,16 @@ export class ConversationRuntime {
         ...(goal?.status === 'active' ? [`当前会话的用户目标（crux）\n${goal.objective}`] : []),
         ...(pendingMergeBacks.length > 0 ? [`以下内容来自已回并到当前会话的子会话结论，请作为本轮参考：\n\n${pendingMergeBacks.map(item => item.summaryText).join('\n\n')}`] : []),
         ...(injected?.text ? [injected.text] : []),
-        `${contextText}${managedExecution ? message.text : expandAssistantCitationsForProvider(message.text)}`,
+        `${contextText}${managedExecution || collaboration ? message.text : expandAssistantCitationsForProvider(message.text)}`,
       ].filter(Boolean).join('\n\n')
       const managedPromptDigest = managedExecution
         ? createHash('sha256').update(prompt, 'utf8').digest('hex') : undefined
       if (managedPromptDigest) authority.beforeManagedSend?.({ runId, nativeThreadId, promptDigest: managedPromptDigest })
       const startedAt = new Date().toISOString()
       const payload = { ...JSON.parse(run.payload_json), status: 'running', providerThreadId: nativeThreadId, startedAt,
+        ...(collaboration && opened.threadSelection && { threadSelection: opened.threadSelection }),
+        ...(collaboration && driver.processOwner && { collaborationProcess: driver.processOwner }),
+        ...(collaborationWriter && { collaborationWriter: collaborationWriter.owner, collaborationLeaseId: collaborationWriter.leaseId }),
         ...(managedPromptDigest && { managedPromptDigest }),
         ...(handoff && { handoff }) }
       const relation = compaction ? undefined : this.relations.childUpdate(threadId, 'running', runId, startedAt)
@@ -1570,15 +1807,19 @@ export class ConversationRuntime {
       [...(relation?.hostEvents ?? []), ...(handoff ? [lifecycleEvent(threadId, { kind: 'handoff', handoff }, runId, startedAt)] : [])])
       this.sessions.loadedThreads.set(threadId, { driver, nativeThreadId })
       const active: ActiveTurn = { row, runId, ordinal: run.ordinal, attemptId, driver, nativeThreadId, executionRoot: cwd, authority,
-        configurationFingerprint: expectedFingerprint, completion, writerSlot }
+        configurationFingerprint: expectedFingerprint, completion, writerSlot, collaborationSteer }
       active.waitForControlTurn = new Promise(resolve => { active.signalControlTurn = resolve })
       turn = active
       this.activeTurns.set(threadId, active)
       unpin()
       unpin = undefined
+      if (opened.threadSelection) authority.collaboration?.wake()
       let preferenceUsageRecorded = false
       const onEvent = (event: ConversationDriverTurnEvent): void => {
         this.observeTurn(active, event)
+        if (event.type === 'turn-accepted' || event.type === 'runtime-request' || event.type === 'background-work') {
+          authority.collaboration?.wake()
+        }
         if (preferences && injected?.applied.length && !preferenceUsageRecorded && event.type === 'turn-accepted' &&
           active.controlTurnId === event.turnId) {
           const accepted = this.commands.run(threadId, runId)

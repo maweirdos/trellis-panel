@@ -23,6 +23,7 @@ export interface ConversationProjectScope {
 
 export type ConversationBinding =
   | { readonly kind: 'personal' }
+  | { readonly kind: 'collaboration'; readonly access: 'read-only' | 'workspace-write' }
   | { readonly kind: 'work-task-draft'; readonly sourceThreadId: string }
   | ConversationTaskBinding
   | {

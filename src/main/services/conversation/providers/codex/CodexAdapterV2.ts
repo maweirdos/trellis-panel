@@ -4,6 +4,7 @@ import type { OrchestrationV2ProviderTurn } from '../../../../../shared/conversa
 import type { ConversationAttachmentContent } from '../../../../../shared/conversation/attachments'
 import type { ConversationRuntimeQuestion } from '../../../../../shared/conversation/command-runtime'
 import { COMMAND_SUMMARY_LIMIT, readCommandFile, stripShellWrapper } from '../../../../../shared/conversation/command-summary'
+import { PROPOSED_PLAN_LIMIT } from '../../../../../shared/conversation/proposed-plan'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
 import type { ConversationNativeSubagentEvent } from '../../../../../shared/conversation/thread-relations'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
@@ -211,7 +212,7 @@ function mapCodexWorkItem(item: CodexThreadItem, complete: boolean): Conversatio
       return { kind: 'tool', nativeItemId, label: '查看图片', ...(detail ? { detail, mono: true } : {}), status: complete ? 'completed' : 'running' }
     }
     case 'plan': {
-      const markdown = complete && clipText(item.text, 8_000)
+      const markdown = complete && item.text.slice(0, PROPOSED_PLAN_LIMIT + 1)
       return markdown ? { kind: 'proposed-plan', nativeItemId, markdown } : undefined
     }
     case 'reasoning': {

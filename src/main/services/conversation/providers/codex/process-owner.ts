@@ -30,6 +30,7 @@ type CodexProcessOptions = {
 export type CodexOwnedProcess = {
   readonly child: ChildProcessWithoutNullStreams
   readonly ready: Promise<void>
+  readonly owner?: WorkcopyOwner
   close(): Promise<void>
 }
 
@@ -59,12 +60,14 @@ function ownedProcess(
   child: ChildProcessWithoutNullStreams,
   ready: Promise<void>,
   cleanup: () => Promise<void>,
+  owner?: WorkcopyOwner,
 ): CodexOwnedProcess {
   void ready.catch(() => undefined)
   let closing: Promise<void> | undefined
   return {
     child,
     ready,
+    owner,
     close() {
       return closing ??= cleanup().catch(error => {
         closing = undefined
@@ -133,6 +136,7 @@ export async function reconcileCodexProcessClosed(input: {
   readonly cwd: string
   readonly instanceId: string
   readonly ownerScope: string
+  readonly expected?: { owner: WorkcopyOwner; identityId: string }
   assertCurrent(): void
 }): Promise<boolean> {
   if (process.platform !== 'win32') return false
@@ -143,6 +147,14 @@ export async function reconcileCodexProcessClosed(input: {
   windowsOpenings.add(key)
   try {
     input.assertCurrent()
+    if (input.expected) {
+      const { owner, identityId } = input.expected
+      if (owner.kind !== 'agent' || owner.id !== id || owner.taskKey || failedStartupCleanups.has(key) ||
+        !existsSync(pointer) || readGeneration(pointer) !== owner.generation) return false
+      if (!await recoverAcpJobOwner(directory, owner, false, { root: cwd, identityId, requireAgentLaunch: true })) return false
+      input.assertCurrent()
+      return readGeneration(pointer) === owner.generation && isAcpJobOwnerCleaned(directory, owner)
+    }
     await failedStartupCleanups.get(key)?.()
     input.assertCurrent()
     if (!existsSync(pointer)) return true
@@ -210,7 +222,7 @@ async function spawnWindowsProcess(options: CodexProcessOptions): Promise<CodexO
       }
       const child = jobs.spawn(launch, { cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams
       const ready = observeSpawn(child).then(pid => jobs.spawned({ ...launch, pid, startedAt: new Date().toISOString() }))
-      return ownedProcess(child, ready, cleanup)
+      return ownedProcess(child, ready, cleanup, owner)
     } catch (error) {
       failedStartupCleanups.set(key, cleanup)
       await cleanup()

@@ -183,6 +183,7 @@ export class ThreadMessageIntake {
         JSON.stringify({
           runId,
           configurationFingerprint,
+          ...(authority?.binding.kind === 'collaboration' && { collaboration: true }),
           roleInstructions: role?.instructions,
           ...(role?.automaticModel && { requireDefaultModel: true }),
           ...(scope.standingInstructions?.trim() ? { standingInstructions: scope.standingInstructions } : {}),

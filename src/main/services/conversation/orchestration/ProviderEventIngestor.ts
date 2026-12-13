@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
 import { ModelSelection, OrchestrationV2DomainEventJson, RunId } from '../../../../shared/conversation/contracts'
 import { COMMAND_SUMMARY_LIMIT } from '../../../../shared/conversation/command-summary'
+import { PROPOSED_PLAN_LIMIT } from '../../../../shared/conversation/proposed-plan'
 import type {
   ConversationHandoff,
   ConversationLifecycleEvent,
@@ -25,6 +26,7 @@ const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const decodeModelSelection = Schema.decodeUnknownSync(ModelSelection)
 const MAX_WORK_ITEMS_PER_RUN = 48
 const MAX_WORK_ITEM_BYTES_PER_RUN = 48 * 1024
+const MAX_PLAN_ITEM_BYTES = 256 * 1024
 const MAX_COMMAND_OUTPUT_CHARS = 6_000
 
 const clipCommandOutputTail = (output: string | undefined): string | undefined => {
@@ -458,7 +460,8 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       id, threadId, runId, binding, nativeItemId, status, occurredAt, previous, executionRoot: turn.executionRoot, item,
     })
     if (!payload) return
-    const budget = this.projections.readTurnItemBudget(runId, id)
+    const plan = payload.type === 'proposed_plan'
+    const budget = this.projections.readTurnItemBudget(runId, id, plan)
     let finalPayload = payload
     let stored = JSON.stringify(finalPayload)
     if (finalPayload.type === 'file_change' && previous?.type === 'dynamic_tool'
@@ -467,7 +470,8 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       stored = JSON.stringify(finalPayload)
     }
     if (previous && JSON.stringify({ ...finalPayload, updatedAt: previous.updatedAt }) === existing?.payload_json) return
-    if (budget.count >= MAX_WORK_ITEMS_PER_RUN || budget.bytes + Buffer.byteLength(stored) > MAX_WORK_ITEM_BYTES_PER_RUN) return
+    if (budget.count >= (plan ? 4 : MAX_WORK_ITEMS_PER_RUN) ||
+      budget.bytes + Buffer.byteLength(stored) > (plan ? MAX_PLAN_ITEM_BYTES : MAX_WORK_ITEM_BYTES_PER_RUN)) return
     const event = decodeEvent({ id: randomUUID(), threadId, runId, occurredAt, type: 'turn-item.updated', payload: finalPayload })
     this.eventSink.commit({ events: [event] }, () => {
       this.projections.upsertTurnItem(finalPayload, status, occurredAt, stored)
@@ -549,7 +553,11 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       return text ? { ...base, type: 'reasoning', title: '思考过程', text, streaming: input.item.streaming } : undefined
     }
     if (input.item.kind === 'proposed-plan') {
-      const markdown = clip(input.item.markdown, 8_000)
+      if (input.item.markdown.length > PROPOSED_PLAN_LIMIT) {
+        return { ...base, type: 'system_notice', title: '方案过长', level: 'info',
+          message: '方案超过 60,000 字，未生成可执行的方案卡。请让模型拆分方案后再交接。' }
+      }
+      const markdown = clip(input.item.markdown, PROPOSED_PLAN_LIMIT)
       return markdown ? { ...base, type: 'proposed_plan', title: '计划建议', planId: input.id, markdown, streaming: false } : undefined
     }
     const explanation = input.item.explanation && clip(input.item.explanation, 1_000)

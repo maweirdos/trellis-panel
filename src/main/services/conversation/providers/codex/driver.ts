@@ -22,7 +22,7 @@ import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } fr
 import type { ConversationDriverEventListener, ConversationDriverModel, ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverTurnEvent } from '../registry'
 import type {
   ConversationCompactThreadInput, ConversationForkThreadInput, ConversationInterruptTurnInput, ConversationResumeThreadInput,
-  ConversationStartTurnContext, ConversationSteerTurnInput,
+  ConversationStartTurnContext, ConversationSteerTurnInput, ConversationThreadSelection,
 } from '../registry'
 import type { ConversationDriverDescriptor, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSkillSource } from '../../../../../shared/conversation/driverCatalog'
 import { DaemonError } from '../../../../platform/errors'
@@ -181,6 +181,7 @@ export class CodexDriver implements ConversationDriverSession {
   }
 
   isAvailable(): boolean { return !this.stopped }
+  get processOwner() { return this.owned.owner }
 
   /** The live child process, when one has been spawned. */
   process(): ChildProcessWithoutNullStreams { return this.owned.child }
@@ -378,6 +379,7 @@ export class CodexDriver implements ConversationDriverSession {
   readonly startThread = (
     model: string, cwd: string, _artifactMcp?: unknown, runtimeMode?: import('../../../../../shared/conversation/providerPolicy').RuntimeMode,
     developerInstructions?: string,
+    onStarted?: (nativeThreadId: string, selection: ConversationThreadSelection) => void,
   ): Effect.Effect<string, Error> => {
     const client = this.requireClient()
     const policy = this.resolveThreadPolicy(runtimeMode)
@@ -392,8 +394,14 @@ export class CodexDriver implements ConversationDriverSession {
       Effect.flatMap(response => Effect.try({
         try: () => this.verifyThread(response, model, cwd),
         catch: asError,
-      })),
-      Effect.flatMap(threadId => this.verifyTaskTools(threadId)),
+      }).pipe(
+        Effect.flatMap(threadId => this.verifyTaskTools(threadId)),
+        Effect.tap(threadId => Effect.sync(() => onStarted?.(threadId, {
+          modelId: response.model,
+          ...(response.modelProvider && { providerId: response.modelProvider }),
+          ...(response.reasoningEffort && { effort: response.reasoningEffort }),
+        }))),
+      )),
       Effect.mapError(asError),
     )
   }

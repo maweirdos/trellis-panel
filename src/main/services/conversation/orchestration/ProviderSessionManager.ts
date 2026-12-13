@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Effect from 'effect/Effect'
 import type { ResourceTier } from '../../../../shared/resource-tier'
 import { DaemonError } from '../../../platform/errors'
+import { ownedDirectory } from '../../private-conversations/files'
 import { pathKey } from '../../task-conversations/lib/paths'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
 import { driverActionEvidence } from '../providers/core/catalog'
@@ -337,7 +338,9 @@ export class ProviderSessionManager {
         ownerScope: identity.ownerScope,
         managedExecution: identity.managedExecution,
         worktreeWriter: identity.worktreeWriter,
-        directory: this.ports.directory,
+        directory: identity.ownerScope?.startsWith('planning:collaboration:') && registration.ordinaryTaskAccess === 'tools-disabled'
+          ? ownedDirectory(this.ports.directory, `collaboration-processes/${createHash('sha256').update(identity.ownerScope).digest('hex')}`)
+          : this.ports.directory,
         cwd,
         ...(identity.ordinaryTask && { ordinaryTask: true as const }),
         assertCanSpawn: () => {

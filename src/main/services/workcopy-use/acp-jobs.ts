@@ -109,7 +109,7 @@ function registerLaunch(base: string, owner: OwnerState, record: LaunchState): v
   }
   owner.launches.push(record.launchId)
 }
-function checkedSpec(base: string, state: OwnerState, record: LaunchState): { file: string; jobName: string } {
+function checkedSpec(base: string, state: OwnerState, record: LaunchState): { file: string; jobName: string; root: string } {
   const directory = join(base, record.launchId), file = join(directory, 'launch.json')
   const spec = z.object({ executable: z.string(), args: z.array(z.string()), root: z.string(), jobName: z.string(),
     resultPath: z.string(), proofPath: z.string(), nonce: uuid, launchId: uuid, timeoutMs: z.literal(0), hostPid: z.number(), hostStart: ticks, windowsVerbatimArguments: z.boolean() }).strict()
@@ -124,7 +124,7 @@ function checkedSpec(base: string, state: OwnerState, record: LaunchState): { fi
     const value = proofSchema.parse(JSON.parse(readBounded(proof, 4096)))
     if (value.nonce !== record.nonce || value.launchId !== record.launchId) throw new DaemonError('E_DENIED', '原进程 kernel 见证不属于此 Job。')
   }
-  return { file, jobName: spec.jobName }
+  return { file, jobName: spec.jobName, root: spec.root }
 }
 async function cleanLaunch(directory: string, state: OwnerState, launchId: string): Promise<void> {
   const base = ownerDirectory(directory, state.owner), record = readLaunch(base, launchId)
@@ -244,11 +244,19 @@ export async function shutdownAcpJobs(directory?: string): Promise<void> {
   if (results.some(item => item.status === 'rejected')) throw new DaemonError('E_UNKNOWN', '原生执行或连接探测的 Job 清理尚未确认，原所有者已保留。', 'unknown')
 }
 /** No PID adoption: only the original durable Job names/nonces can be reconciled. */
-export async function recoverAcpJobOwner(directory: string, owner: WorkcopyOwner, allowCurrentOwner = false, expected?: { root: string; identityId?: string }): Promise<boolean> {
+export async function recoverAcpJobOwner(directory: string, owner: WorkcopyOwner, allowCurrentOwner = false,
+  expected?: { root: string; identityId?: string; requireAgentLaunch?: boolean }): Promise<boolean> {
   const state = readOwner(directory, owner)
   if (!state) return false
   if (expected && (resolve(state.root).toLowerCase() !== resolve(expected.root).toLowerCase()
     || expected.identityId !== undefined && state.identityId !== expected.identityId)) throw new DaemonError('E_DENIED', '原 Job 与待清理的工作副本不一致。')
+  if (expected?.requireAgentLaunch) {
+    if (state.launches.length !== 1) return false
+    const base = ownerDirectory(directory, owner)
+    const record = readLaunch(base, state.launches[0])
+    if (record.purpose !== 'agent' || record.state === 'prepared' || !existsSync(join(base, record.launchId, 'proof.json'))) return false
+    if (resolve(checkedSpec(base, state, record).root).toLowerCase() !== resolve(expected.root).toLowerCase()) return false
+  }
   const host = await processIdentity(state.host.pid)
   if (host && sameOwner(host, state.host) && !(allowCurrentOwner && host.pid === process.pid)) throw new DaemonError('E_CONFLICT', '原运行所有者仍存活，请由原所有者清理。')
   const kernel = await kernelLifetime().catch(() => undefined)
