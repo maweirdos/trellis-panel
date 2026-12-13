@@ -32,6 +32,8 @@ process; releasing that reference does not stop it.
 
 ## Views
 
+For planning, parallel development, review and explicit handoff, see [多模型协作](model-collaboration.md).
+
 Use **协作** for team spaces and tasks without engineering controls in the header.
 Use **开发** to show the local engineering selector, Git branch and run controls.
 The choice is a presentation preference. It does not transfer tasks, change
