@@ -22,12 +22,11 @@ export function normalizeSettings(s: Settings): Settings {
 }
 
 export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
-  let projectOpenRevision = 0
   const openProject = async (root: string, resetNavigation: boolean): Promise<void> => {
-    const revision = ++projectOpenRevision
-    set({ openError: null })
+    const revision = get().projectOpenRevision + 1
+    set({ openError: null, projectOpenRevision: revision })
     const res = await api.openProject(root)
-    if (revision !== projectOpenRevision) return
+    if (revision !== get().projectOpenRevision) return
     if (res.ok && res.snapshot) {
       const rootPath = (res.snapshot as ProjectSnapshot).meta.root
       const rawInbox = loadInbox(rootPath)
@@ -52,7 +51,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
       // Main persists recents while opening. Refresh only that setting after the
       // snapshot is visible, without overwriting theme edits or a newer project.
       void api.getSettings().then((settings) => {
-        if (revision !== projectOpenRevision || get().snapshot?.meta.root !== rootPath) return
+        if (revision !== get().projectOpenRevision || get().snapshot?.meta.root !== rootPath) return
         const refreshed = normalizeSettings(settings)
         set((state) => ({
           settings: state.settings ? { ...state.settings, recentProjects: refreshed.recentProjects } : refreshed
@@ -66,6 +65,7 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
   }
   return {
     snapshot: null,
+    projectOpenRevision: 0,
     settings: null,
     settingsRevision: 0,
     openError: null,
@@ -145,9 +145,10 @@ export const sessionSlice: AppSlice<SessionSlice> = (set, get) => {
     },
 
     closeProject: async () => {
-      const revision = ++projectOpenRevision
+      const revision = get().projectOpenRevision + 1
+      set({ projectOpenRevision: revision })
       await api.closeProject()
-      if (revision !== projectOpenRevision) return
+      if (revision !== get().projectOpenRevision) return
       // S0 G2：关闭项目同样清空全部阅读会话（快照不跨项目/重启）；
       // S0 G3：观测 scope/健康状态同步清空（停读）
       set({ snapshot: null, openTaskDir: null, taskExpandOrigin: null, inboxProjectRoot: null, inbox: {}, todos: [], viewerTabs: [], viewerActive: null, readingSessions: {}, observationScopes: {}, observationStatus: null })

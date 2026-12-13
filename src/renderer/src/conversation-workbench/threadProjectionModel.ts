@@ -95,7 +95,7 @@ export type ConversationTimelineReasoningEntry = {
 type ConversationTimelineEntry =
   | { readonly kind: 'message'; readonly id: string; readonly message: ConversationMessage
       readonly section?: 'answer'
-      readonly forkRunId?: string; readonly showAssistantMeta?: boolean; readonly withdrawn?: boolean }
+      readonly forkRunId?: string; readonly showAssistantMeta?: boolean; readonly withdrawn?: boolean; readonly completedReply?: boolean }
   | ConversationTimelineWorkEntry
   | ConversationTimelineReasoningEntry
   | {
@@ -645,7 +645,8 @@ export function deriveTimelineRows(
         if (assistantPlaced.has(message.id)) continue
         assistantPlaced.add(message.id)
         placedAssistantIds.push(message.id)
-        append({ kind: 'message', id: message.id, message, ...(stable && { forkRunId: run.id }) }, message.createdAt)
+        append({ kind: 'message', id: message.id, message, ...(stable && { forkRunId: run.id }),
+          ...(stable && run.status === 'completed' && !run.lifecycle?.backgroundRunning && { completedReply: true }) }, message.createdAt)
       }
     }
     const dated = turn.flatMap(entry => entry.time === undefined ? [] : [{ row: entry.row, time: entry.time }])

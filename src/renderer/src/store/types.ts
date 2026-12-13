@@ -67,6 +67,7 @@ export interface InboxEntry extends InboxItem {
 
 export interface SessionSlice {
   snapshot: ProjectSnapshot | null
+  projectOpenRevision: number
   setSnapshot: (snapshot: ProjectSnapshot) => void
   settings: Settings | null
   settingsRevision: number

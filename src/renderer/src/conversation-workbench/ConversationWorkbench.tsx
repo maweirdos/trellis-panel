@@ -112,6 +112,8 @@ import { SideThreadPane } from './SideThreadPane'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import { conversationError } from './conversation-error'
 import { useComposerSend, type ComposerModel, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
+import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
+import { isCollaborationApi } from '@shared/collaboration-file-scope'
 import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
@@ -121,6 +123,7 @@ const OpenArtifactFrame = lazy(() => import('../open-artifact/OpenArtifactFrame'
 const ConversationCheckpointsPanel = lazy(() => import('./ConversationCheckpointsPanel').then((m) => ({ default: m.ConversationCheckpointsPanel })))
 const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
 const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
+const CollaborationWorkbench = lazy(() => import('../model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
 const EMPTY_RECENT_PROJECTS: string[] = []
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
@@ -314,6 +317,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [dismissedRollbackUnrestoredId, setDismissedRollbackUnrestoredId] = useState<string | null>(null)
   const [dismissedFailedRunId, setDismissedFailedRunId] = useState<string | null>(null)
   const [implementingPlan, setImplementingPlan] = useState(false)
+  const [collaboration, setCollaboration] = useState<{
+    owner: string; goal: string; source?: CollaborationSource; initialModel?: CollaborationTarget
+  }>()
   const [rollbackDialog, setRollbackDialog] = useState<{
     readonly threadId: string
     readonly targetRunId: string
@@ -1619,10 +1625,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     })
   }
 
-  const handleImplementPlan = useCallback((_planMarkdown: string): void => {
+  const handleImplementPlan = useCallback((planMarkdown: string): void => {
     const threadId = targetRef.current?.threadId
     if (!threadId || !writable || !canInteract() || implementingPlan || !projection || activeRun) return
-    const dispatchPrompt = '请按上述方案开始实施。'
+    const dispatchPrompt = `请按以下选定的方案开始实施。\n\n${planMarkdown}`
     if (!selectedModel) {
       composer.setDraft(dispatchPrompt)
       focusComposerStable()
@@ -2605,6 +2611,34 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         draft.state.phase === 'idle' && !hasComposerDraftContent(draft) && !draft.workTask && !draft.codeTask
           ? { ...draft, text: userMessageText(text) } : draft)
     }} />
+  const collaborationAvailable = Boolean(writable && api.modelCollaboration && supportsPersonalModes && !lockedThread &&
+    !compact && !assignedDraft && !read?.error && !projection?.relations.parent)
+  const collaborationOwner = JSON.stringify([readScopeKey, rootKey, hostThreadId, composer.draftKey])
+  useEffect(() => {
+    if (collaboration && (!collaborationAvailable || collaboration.owner !== collaborationOwner)) setCollaboration(undefined)
+  }, [collaboration, collaborationAvailable, collaborationOwner])
+  const openCollaboration = (goal: string, selected?: ComposerModel, origin?: CollaborationSource): void => {
+    if (!canInteract() || !collaborationAvailable) return
+    const pick = selected ?? selectedModel
+    const instance = catalog.instances.find(candidate => candidate.instanceId === pick?.instanceId)
+    const rows = instance?.read?.status === 'ready' ? instance.read.descriptor.models.filter(row => row.id === pick?.id) : []
+    const configured = isCollaborationApi(pick?.instanceId)
+    const initialModel = pick && (configured || rows.length === 1) ? {
+      instanceId: pick.instanceId, modelId: pick.id, providerId: configured ? pick.instanceId.slice(4) : rows[0].providerId,
+      ...(pick.options?.length ? { options: pick.options.map(option => ({ id: option.id, value: option.value })) } : {}),
+    } : undefined
+    setCollaboration({ owner: collaborationOwner, goal, source: origin, initialModel })
+  }
+  const collaborationRef = useRef({ openCollaboration, projection, source, activeRun })
+  collaborationRef.current = { openCollaboration, projection, source, activeRun }
+  const collaborateFromReply = useCallback((messageId: string, text: string, runId: string, kind?: 'message') => {
+    const current = collaborationRef.current
+    const threadId = current.projection?.thread.id
+    if (!threadId || current.activeRun) return
+    current.openCollaboration('按选定方案实施，并核对验收条件。', undefined, {
+      threadId, messageId, text, runId, kind, managed: current.source === 'work' ? true : undefined
+    })
+  }, [])
   const composerNode = taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
     {queueTray}
     <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
@@ -2690,6 +2724,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       else setDraftInteractionMode(next)
     } : undefined}
     modesDisabled={!writable || Boolean(read?.error)}
+    onCollaborate={collaborationAvailable ? openCollaboration : undefined}
     multiModel={!target && !taskScope && !assignedDraft && writable ? {
       selectedModels: multiModel.selectedModels,
       sending: multiModel.sending,
@@ -2896,6 +2931,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           }
         }}
       />
+    )}
+    {collaborationAvailable && collaboration?.owner === collaborationOwner && (
+      <Suspense fallback={null}>
+        <CollaborationWorkbench open cwd={root} source={collaboration.source} goal={collaboration.goal}
+          initialModel={collaboration.initialModel} onClose={() => { setCollaboration(undefined); focusComposer() }} />
+      </Suspense>
     )}
     {preferencesOpen && <Suspense fallback={null}><PersonalPreferencesPanel onClose={() => setPreferencesOpen(false)} /></Suspense>}
     {aggregatedMode && quickSearchOpen && (
@@ -3655,6 +3696,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           matchedRowIds={matchedFindRowSet}
           scrollToRowRequest={scrollToRowRequest}
           onImplementPlan={writable && projection && !archivedThread && !activeRun && !read?.error ? handleImplementPlan : undefined}
+          onCollaboratePlan={collaborationAvailable && projection && !activeRun ? collaborateFromReply : undefined}
           implementingPlan={implementingPlan}
           turnItems={projection?.turnItems}
           taskLaunchCard={taskLaunchCard}

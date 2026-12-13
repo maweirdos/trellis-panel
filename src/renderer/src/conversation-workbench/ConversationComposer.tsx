@@ -7,6 +7,7 @@ import type { ConversationDriverSkill } from '../../../shared/conversation/drive
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenAssistantCitation } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
+import { collaborationApiCatalog } from '../model-collaboration/api-models'
 import { ComposerDockedTray, type ComposerDockedNotice } from './ComposerDockedTray'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
@@ -92,6 +93,7 @@ export interface ConversationComposerProps {
   readonly interactionMode?: ProviderInteractionMode
   readonly onRuntimeModeChange?: (mode: RuntimeMode) => void
   readonly onInteractionModeChange?: (mode: ProviderInteractionMode) => void
+  readonly onCollaborate?: (goal: string, target?: ComposerModel) => void
   readonly modesDisabled?: boolean
   readonly multiModel?: {
     readonly selectedModels: readonly ComposerModel[]
@@ -179,6 +181,7 @@ export function ConversationComposer({
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
   runtimeMode = 'approval-required', interactionMode = 'default', onRuntimeModeChange, onInteractionModeChange, modesDisabled = false,
   multiModel,
+  onCollaborate,
 }: ConversationComposerProps): JSX.Element {
   const toolbar = useRef<HTMLDivElement>(null)
   const localEditor = useRef<ComposerPromptEditorHandle>(null)
@@ -289,8 +292,16 @@ export function ConversationComposer({
   const skills = catalog.scopeAllowsSkills && selectedInstanceId
     ? catalog.suggestionSkills?.(selectedInstanceId) ?? noSkills : noSkills
   const files = useComposerProjectPaths(projectPaths, activeTrigger)
+  const settings = useApp(state => state.settings?.ai)
+  const suggestModels = Boolean(onCollaborate && activeTrigger?.kind === 'path' && activeTrigger.query.trim())
+  const collaborationModels = useMemo(() => {
+    if (!suggestModels) return []
+    const native = catalog.models.filter(model => catalog.instances.some(instance =>
+      instance.instanceId === model.instanceId && instance.taskAccess?.discussion !== false))
+    return [...native, ...collaborationApiCatalog(settings).models]
+  }, [catalog.instances, catalog.models, settings, suggestModels])
   const menuItems = useComposerMenuItems(activeTrigger, skills, mentionableThreads, attachmentAvailable && !attachmentPending,
-    { available: interactive && send.sideChatAvailable }, files)
+    { available: interactive && send.sideChatAvailable }, files, collaborationModels)
   const menuOpen = activeTrigger !== null
   const visibleSuggestion = !running && !send.hasContent && interactive && !menuOpen
     && promptSuggestion && dismissedSuggestionKey !== promptSuggestion.key
@@ -542,6 +553,12 @@ export function ConversationComposer({
     const position = rangeStart + replacement.length
     dismissTrigger(triggerKey)
     setReferenceError(undefined)
+    if (item.type === 'collaboration') {
+      if (onCollaborate && collaborationModels.filter(model => model.instanceId === item.model.instanceId && model.id === item.model.id).length === 1) {
+        onCollaborate(next, item.model)
+      }
+      return
+    }
     if (item.type === 'thread') {
       if (!mentionableThreads.some(thread => thread.id === item.threadId)) return
       const key = send.draftKey
@@ -794,6 +811,7 @@ export function ConversationComposer({
             pick: () => void intake.pick(),
           }}
           taskSection={taskSection}
+          onCollaborate={onCollaborate ? () => onCollaborate(send.readDraft()) : undefined}
           planMode={onInteractionModeChange ? {
             active: interactionMode === 'plan',
             disabled: modesDisabled,

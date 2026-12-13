@@ -77,7 +77,7 @@ let lastCommandTooltipClosedAt = 0
 
 function groupKeyOf(item: ComposerMenuItem): CommandGroupKey {
   if (item.type === 'artifacts') return 'artifacts'
-  if (item.type === 'model' || item.type === 'side') return 'actions'
+  if (item.type === 'model' || item.type === 'side' || item.type === 'collaboration') return 'actions'
   if (item.type === 'skill') return 'skills'
   if (item.type === 'file') return 'files'
   if (item.type === 'thread') return 'threads'
@@ -544,6 +544,7 @@ function ComposerCommandMenuItem({
   readonly onSelect: (item: ComposerMenuItem) => void
 }) {
   const Icon = item.type === 'thread' ? MessagesSquare
+    : item.type === 'collaboration' ? resolveSlashMenuCommandIcon('model')
     : item.type === 'attachment' ? Paperclip
     : item.type === 'file' ? (item.kind === 'directory' ? Folder : FileText)
     : resolveSlashMenuCommandIcon(item.type, item.type === 'artifacts' ? item.commandText : undefined)

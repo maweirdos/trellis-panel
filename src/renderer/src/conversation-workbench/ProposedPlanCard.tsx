@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Check, ChevronDown, ChevronUp, Copy, Download, ListChecks, Play, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Copy, Download, ListChecks, Network, Play, TriangleAlert } from 'lucide-react'
 import { Button } from '../my/ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -13,6 +13,7 @@ export interface ProposedPlanCardProps {
   readonly forceExpanded?: boolean
   readonly implementing?: boolean
   readonly onImplementPlan?: (markdown: string) => void
+  readonly onCollaborate?: () => void
 }
 
 function downloadMarkdown(id: string, markdown: string): void {
@@ -37,6 +38,7 @@ export function ProposedPlanCard({
   forceExpanded = false,
   implementing = false,
   onImplementPlan,
+  onCollaborate,
 }: ProposedPlanCardProps): JSX.Element {
   const lineCount = markdown.split(/\r?\n/).length
   const collapsible = lineCount > COLLAPSE_LINE_THRESHOLD
@@ -96,13 +98,19 @@ export function ProposedPlanCard({
           <ChatMarkdown text={markdown} />
         </div>
       </div>
-      {(collapsible || onImplementPlan) && (
+      {(collapsible || onImplementPlan || onCollaborate) && (
         <footer className="conversation-plan-card-footer">
           {collapsible ? (
             <Button size="sm" variant="ghost" onClick={() => setExpanded((value) => !value)}>
               {expanded ? '收起方案' : `展开完整方案（共 ${lineCount} 行）`}
             </Button>
           ) : <span />}
+          {onCollaborate && (
+            <Button size="sm" variant="ghost" disabled={implementing} onClick={onCollaborate}>
+              <Network size={13} aria-hidden="true" />
+              多模型协作
+            </Button>
+          )}
           {onImplementPlan && (
             <Button
               size="sm"

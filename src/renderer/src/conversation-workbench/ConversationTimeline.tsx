@@ -241,6 +241,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   matchedRowIds,
   scrollToRowRequest,
   onImplementPlan,
+  onCollaboratePlan,
   onQuotePlanStep,
   implementingPlan,
   turnItems,
@@ -299,10 +300,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   }, [turnItems])
   const rowRenderState = useMemo(() => ({
     workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
-    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
   }), [
     workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
-    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep,
+    inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
   ])
   const interactionActive = useInteractionActive()
   const canInteract = useInteractionGuard()
@@ -756,7 +757,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
               onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
               forceExpandPlan={highlightedRowId === item.id} onQuotePlanStep={onQuotePlanStep}
-              onImplementPlan={onImplementPlan} implementingPlan={implementingPlan}
+              onImplementPlan={onImplementPlan} onCollaboratePlan={onCollaboratePlan} implementingPlan={implementingPlan}
               changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile}
               taskLaunchCard={!hasOlderHistory && item.kind === 'message' && item.message.role === 'user' && item.message.id === firstUserMessageId ? taskLaunchCard : undefined} />}
           </WorkSearchQuery.Provider>
@@ -824,6 +825,7 @@ function ConversationRow({
   forceExpandPlan,
   onQuotePlanStep,
   onImplementPlan,
+  onCollaboratePlan,
   implementingPlan,
   changedFilesByRun,
   onOpenTurnDiff,
@@ -849,6 +851,7 @@ function ConversationRow({
   readonly forceExpandPlan?: boolean
   readonly onQuotePlanStep?: ConversationTimelineProps['onQuotePlanStep']
   readonly onImplementPlan?: ConversationTimelineProps['onImplementPlan']
+  readonly onCollaboratePlan?: ConversationTimelineProps['onCollaboratePlan']
   readonly implementingPlan?: boolean
   readonly changedFilesByRun?: ReadonlyMap<string, readonly TurnChangedFileEntry[]>
   readonly onOpenTurnDiff?: ConversationTimelineProps['onOpenTurnDiff']
@@ -883,7 +886,9 @@ function ConversationRow({
           markdown={item.markdown}
           forceExpanded={forceExpandPlan}
           implementing={implementingPlan}
-          onImplementPlan={onImplementPlan}
+          onImplementPlan={item.streaming ? undefined : onImplementPlan}
+          onCollaborate={!item.streaming && item.status === 'completed' && row.run.status === 'completed' && onCollaboratePlan
+            ? () => onCollaboratePlan(item.id, item.markdown, row.run.id) : undefined}
         />
       )
     }
@@ -897,7 +902,7 @@ function ConversationRow({
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined
   return <>
-    <AssistantTimelineRow row={row} onQuote={onQuote} onCite={onCite} sourceThreadId={sourceThreadId}
+    <AssistantTimelineRow row={row} onQuote={onQuote} onCite={onCite} sourceThreadId={sourceThreadId} onCollaboratePlan={onCollaboratePlan}
       onForkFromRun={onForkFromRun} onRollbackRun={onRollbackRun} />
     {runFiles && runFiles.length > 0 && row.forkRunId && (
       <ChangedFilesTree

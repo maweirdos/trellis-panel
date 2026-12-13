@@ -1,5 +1,5 @@
 import { useRef, useState, type JSX } from 'react'
-import { Columns2, Compass, FolderKanban, Gauge, Link2, Paperclip, Plus, SlidersHorizontal } from 'lucide-react'
+import { Columns2, Compass, FolderKanban, Gauge, Link2, Network, Paperclip, Plus, SlidersHorizontal } from 'lucide-react'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
 import { ComposerMultiModelView, type ComposerMultiModelConfig } from './ComposerMultiModelPicker'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
@@ -31,6 +31,7 @@ export interface ComposerAddMenuProps {
   readonly taskSection?: ComposerTaskSection
   readonly planMode?: ComposerPlanModeConfig
   readonly multiModel?: ComposerMultiModelConfig
+  readonly onCollaborate?: () => void
   readonly activeProvider?: string
 }
 
@@ -42,6 +43,7 @@ export function ComposerAddMenu({
   taskSection,
   planMode,
   multiModel,
+  onCollaborate,
   activeProvider,
 }: ComposerAddMenuProps): JSX.Element {
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -50,7 +52,7 @@ export function ComposerAddMenu({
 
   const showMultiModel = Boolean(multiModel && multiModel.models.length >= 2)
   const compareCount = multiModel?.selectedModels.length ?? 0
-  const hasModeOrTools = Boolean(planMode || showMultiModel || usage.available)
+  const hasModeOrTools = Boolean(planMode || showMultiModel || usage.available || onCollaborate)
   const usageBadge = usage.highestPercent !== null ? `${Math.round(usage.highestPercent)}%` : null
 
   const activeView: AddMenuView =
@@ -156,6 +158,15 @@ export function ComposerAddMenu({
                       onClick={() => setView('compare')}
                     >
                       模型对比
+                    </DropdownItem>
+                  )}
+                  {onCollaborate && (
+                    <DropdownItem
+                      icon={<Network size={14} aria-hidden="true" />}
+                      disabled={!interactive}
+                      onClick={() => choose(close, onCollaborate)}
+                    >
+                      多模型协作
                     </DropdownItem>
                   )}
                   {usage.available && (

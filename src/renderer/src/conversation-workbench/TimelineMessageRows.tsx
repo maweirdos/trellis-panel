@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ArrowUpRight, Check, CheckSquare, Clock, Copy, FolderGit2, GitBranch, GitFork, LoaderCircle, Paperclip, Pencil, Reply, RotateCcw, RotateCw, Ticket, TriangleAlert } from 'lucide-react'
+import { ArrowUp, ArrowUpRight, Check, CheckSquare, Clock, Copy, FolderGit2, GitBranch, GitFork, LoaderCircle, Network, Paperclip, Pencil, Reply, RotateCcw, RotateCw, Ticket, TriangleAlert } from 'lucide-react'
+import { PROPOSED_PLAN_LIMIT } from '../../../shared/conversation/proposed-plan'
 import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
 import { userMessageText } from './threadProjectionModel'
@@ -45,6 +46,7 @@ export interface TaskLaunchCardMeta {
 }
 
 export interface TimelineMessageActions {
+  readonly onCollaboratePlan?: (itemId: string, markdown: string, runId: string, kind?: 'message') => void
   readonly onQuote?: (message: ConversationMessage, text: string) => void
   readonly onEdit?: (message: ConversationMessage) => void
   readonly onEditAndRerun?: (message: ConversationMessage) => void
@@ -458,7 +460,7 @@ export const UserMessageRow = memo(function UserMessageRow({
   )
 })
 
-export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId }: MessageRowProps) {
+export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId, onCollaboratePlan }: MessageRowProps) {
   const { message, forkRunId, showAssistantMeta = !message.streaming } = row
   const isCitationSource = message.role === 'assistant' && !message.streaming && Boolean(sourceThreadId)
   const canCite = isCitationSource && Boolean(onCite)
@@ -474,6 +476,14 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
       </div>
       {showAssistantMeta && <MessageActions>
         {message.text && <MessageCopyButton message={message} user={false} />}
+        {isCitationSource && row.completedReply && forkRunId && onCollaboratePlan && message.text.trim() && (
+          <button type="button" className="my-icon-control" aria-label="将这条回复用作多模型协作方案"
+            disabled={message.text.length > PROPOSED_PLAN_LIMIT}
+            title={message.text.length > PROPOSED_PLAN_LIMIT ? '回复超过 60,000 字，请先拆分方案' : '将这条回复用作多模型协作方案'}
+            onClick={() => onCollaboratePlan(message.id, message.text, forkRunId, 'message')}>
+            <Network size={13} aria-hidden="true" />
+          </button>
+        )}
         {forkRunId && onRollbackRun && <button type="button" className="my-icon-control" title="回滚到此回合结果"
           aria-label="回滚到此回合结果" onClick={() => onRollbackRun(forkRunId, 'after')}>
           <RotateCcw size={12} aria-hidden="true" />

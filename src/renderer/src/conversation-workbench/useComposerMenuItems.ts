@@ -3,6 +3,7 @@ import type { ConversationDriverSkill, ConversationDriverSkillSource } from '../
 import type { ProjectWorkbenchFileEntry } from '../../../shared/conversation/project-workbench'
 import { composerSearchScore, searchSlashCommandItems } from './composerSlashCommandSearch'
 import { formatProviderSkillDisplayName, isCurrencyAmountQuery } from './inlineSkills'
+import type { ComposerModel } from './useComposerSend'
 
 export interface ComposerMentionableThread {
   readonly id: string
@@ -18,6 +19,7 @@ export interface ComposerTrigger {
 }
 
 export type ComposerMenuItem =
+  | { type: 'collaboration'; id: string; name: string; label: string; description: string; model: ComposerModel }
   | { type: 'model'; id: string; name: string; label: string; description?: string }
   | { type: 'side'; id: string; name: string; label: string; description?: string }
   | { type: 'artifacts'; id: string; name: string; label: string; description?: string; commandText: string }
@@ -52,6 +54,7 @@ export function useComposerMenuItems(
   canAttach: boolean,
   sideChat: { readonly available: boolean; readonly disabledReason?: string } = { available: false },
   files?: { readonly entries: readonly ProjectWorkbenchFileEntry[]; readonly query: string },
+  models?: readonly (ComposerModel & { group?: string; providerId?: string })[],
 ): readonly ComposerMenuItem[] {
   return useMemo(() => {
     if (!trigger) return []
@@ -70,7 +73,13 @@ export function useComposerMenuItems(
         .sort((left, right) => left.score - right.score || left.order - right.order)
         .slice(0, attach ? MAX_MENU_ITEMS - 1 : MAX_MENU_ITEMS)
         .map(({ thread }) => ({ type: 'thread' as const, id: `thread:${thread.id}`, threadId: thread.id, label: thread.title, description: '引用此会话' }))
-      const candidates: ComposerMenuItem[] = [...fileMatches, ...matches]
+      const requested = query ? models?.filter(model =>
+        [model.displayName, model.instanceId, model.id, model.group, model.providerId].some(field => field?.toLowerCase().includes(query))) : undefined
+      const suggestions = requested?.slice(0, 4).map(model => ({
+        type: 'collaboration' as const, id: JSON.stringify(['collaborate', model.instanceId, model.id]),
+        name: model.id, label: model.displayName, description: `多模型协作 · ${model.group || model.instanceId} · ${model.id}`, model,
+      }))
+      const candidates: ComposerMenuItem[] = [...(suggestions ?? []), ...fileMatches, ...matches]
       if (attach) candidates.push({ type: 'attachment', id: 'attachment', name: 'attachment', label: '添加附件', description: '添加文件或图片' })
       return candidates.slice(0, MAX_MENU_ITEMS)
     }
@@ -95,5 +104,5 @@ export function useComposerMenuItems(
     return searchSlashCommandItems(
       trigger.kind === 'slash-command' ? [...builtIn, ...skillItems] : skillItems, trigger.query)
       .slice(0, MAX_MENU_ITEMS)
-  }, [canAttach, skills, threads, trigger, sideChat.available, sideChat.disabledReason, files?.entries, files?.query])
+  }, [canAttach, skills, threads, trigger, sideChat.available, sideChat.disabledReason, files?.entries, files?.query, models])
 }
