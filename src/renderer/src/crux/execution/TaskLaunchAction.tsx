@@ -5,7 +5,6 @@ import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
   TASK_EXECUTION_STATUS_META,
-  sameTaskExternalRef,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { formatRelativeTime } from '../../acp/conversation-selection'
@@ -21,6 +20,7 @@ import {
 } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
+import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 
@@ -72,6 +72,7 @@ export function TaskLaunchAction({
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const sessions = useTaskExecutions((state) => state.sessions)
   const storeSnapshot = useCrux((state) => state.snapshot)
+  const workspaceKey = useCrux(state => state.workspaceContext.key)
   const resolvedSnapshot = snapshot ?? storeSnapshot ?? undefined
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
@@ -79,17 +80,10 @@ export function TaskLaunchAction({
   const taskId = subject?.taskId ?? task?.id ?? ''
   const taskTitle = subject?.taskTitle ?? task?.title ?? ''
 
-  const taskSessions = useMemo(
-    () => (
-      taskId
-        ? sessions.filter(
-            (item) =>
-              item.taskId === taskId || sameTaskExternalRef(item.externalRef, subject?.externalRef),
-          )
-        : []
-    ),
-    [sessions, subject?.externalRef, taskId],
-  )
+  const taskSessions = useMemo(() => {
+    const target = resolveLaunchSubject(subject, task, resolvedSnapshot, workspaceKey)
+    return taskId ? sessions.filter(item => matchesPanelTask(item, target)) : []
+  }, [resolvedSnapshot, sessions, subject, task, taskId, workspaceKey])
 
   const preferredSession = useMemo(() => {
     if (taskSessions.length === 0) return undefined

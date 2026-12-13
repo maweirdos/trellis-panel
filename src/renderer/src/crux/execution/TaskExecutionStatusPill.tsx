@@ -2,6 +2,7 @@ import { useEffect, useMemo, type JSX } from 'react'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { executorDisplayName, pickPreferredTaskSession, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { useTaskExecutions } from './useTaskExecutions'
+import { useCrux } from '../store'
 import './task-execution.css'
 
 export interface TaskExecutionStatusPillProps {
@@ -17,12 +18,15 @@ export function TaskExecutionStatusPill({
 }: TaskExecutionStatusPillProps): JSX.Element | null {
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const sessions = useTaskExecutions((state) => state.sessions)
+  const workspaceKey = useCrux(state => state.workspaceContext.key)
+  const task = useCrux(state => state.snapshot?.tasks.find(item => item.id === taskId))
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   const session = useMemo(
-    () => pickPreferredTaskSession(sessions, taskId),
-    [sessions, taskId],
+    () => pickPreferredTaskSession(sessions.filter(item => item.workspaceKey === workspaceKey &&
+      (!task || (item.spaceId === task.spaceId && (!item.taskCreatedAt || item.taskCreatedAt === task.createdAt)))), taskId),
+    [sessions, task, taskId, workspaceKey],
   )
 
   if (!session) return null

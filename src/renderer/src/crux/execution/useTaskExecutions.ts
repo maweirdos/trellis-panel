@@ -6,6 +6,7 @@ import type {
   TaskExecutionEngineChoice,
   TaskExecutionHandToBotInput,
   TaskExecutionLaunchRequest,
+  TaskExecutionListEnginesInput,
   TaskExecutionRemoveInput,
   TaskExecutionRepoInspection,
   TaskExecutionRespondApprovalInput,
@@ -55,7 +56,7 @@ export interface TaskExecutionsState {
   ) => Promise<TaskExecutionResult<TaskExecutionSession>>
   startReview: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   inspectRepo: (repoRoot?: string) => Promise<TaskExecutionResult<TaskExecutionRepoInspection>>
-  listEngines: (repoRoot?: string) => Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>>
+  listEngines: (input: TaskExecutionListEnginesInput) => Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>>
   pickRepo: () => Promise<TaskExecutionResult<TaskExecutionRepoInspection | null>>
   preflightRemove: (
     input: TaskExecutionDeletePreflightInput,
@@ -247,8 +248,8 @@ export const useTaskExecutions = create<TaskExecutionsState>((set, get) => {
       return runWithClient((client) => client.inspectRepo(repoRoot))
     },
 
-    listEngines(repoRoot) {
-      return runWithClient((client) => client.listEngines(repoRoot))
+    listEngines(input) {
+      return runWithClient((client) => client.listEngines(input))
     },
 
     pickRepo() {

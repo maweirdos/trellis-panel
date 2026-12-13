@@ -137,7 +137,7 @@ function formatWorkspaceIsolationNotice(workspace: TaskExecutionWorkspace): stri
     lines.push(`基准分支: ${sanitizeUntrustedBlockText(workspace.baseBranch)}`)
   }
   if (workspace.isolation === 'worktree') {
-    lines.push('隔离模式: worktree（独立隔离工作树，不会直接污染主仓库分支）')
+    lines.push('工作目录为独立 Git 工作树。请只在该工作树内修改文件。')
     if (workspace.worktreePath) {
       lines.push(`工作树目录: ${sanitizeUntrustedBlockText(workspace.worktreePath)}`)
     }
@@ -325,7 +325,7 @@ export function buildContextInspectionSnapshot(
   driverKind: TaskExecutionEngine['driverKind'],
 ): TaskExecutionContextSnapshot {
   const deliveryChannel: TaskExecutionContextSnapshot['deliveryChannel'] =
-    driverKind === 'codex' || driverKind === 'claude'
+    driverKind === 'codex' || driverKind === 'claudeCode' || driverKind === 'claude'
       ? 'developer_instructions'
       : 'user_prompt_fallback'
   const executorLabel =

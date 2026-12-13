@@ -8,6 +8,7 @@ import type { CruxAgentAvatarId, CruxCrewInput, CruxRuntimeKind, CruxWorkingDire
 import type { AcpAgentStatus } from '../../../../shared/types'
 import { api, hasIpc } from '../../api'
 import { Button, Checkbox, Modal, useRetainedValue } from '../../my/ui'
+import { useApp } from '../../store'
 import { AgentAvatarPicker } from '../AgentAvatar'
 import { identityTone } from '@workspace/collaboration/identity-tone'
 import {
@@ -18,10 +19,14 @@ import {
 } from '../collaboration-platform-store'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import {
+  isAgentLocalPath,
+  resolveRuntimeInstanceId,
+  RUNTIME_KIND_OPTIONS,
+  toCruxRuntimeKind,
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS
 } from '../local-execution-slot'
-import { RuntimePicker } from '../RuntimePicker'
+import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '../RuntimePicker'
 import { statusOf, useCrux } from '../store'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
 
@@ -110,7 +115,7 @@ export function CreateAgentModal({
 }): JSX.Element | null {
   const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
   const setAgentSlotOverride = useLocalExecutionSlot((s) => s.setAgentOverride)
-  const { customRuntimes, updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform(useShallow((s) => ({ customRuntimes: s.customRuntimes, updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion })))
+  const { updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform(useShallow((s) => ({ updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion })))
 
   const [scenarioId, setScenarioId] = useState<ScenarioPreset['id']>('code')
   const [avatarId, setAvatarId] = useState<CruxAgentAvatarId>()
@@ -118,9 +123,12 @@ export function CreateAgentModal({
   const [firstName, setFirstName] = useState('')
   const [roleTitle, setRoleTitle] = useState('')
   const [visibility, setVisibility] = useState<AgentVisibility>('space')
-  const [runtimeKind, setRuntimeKind] = useState<CruxRuntimeKind>('codex')
-  const [runtimeId, setRuntimeId] = useState<string>('codex')
-  const [customRuntimeId, setCustomRuntimeId] = useState<string | undefined>(undefined)
+  const [binding, setBinding] = useState<{ runtimeId: string; model: string }>()
+  const defaultRuntime = useLocalExecutionSlot(state => state.defaultSlot.runtimeId)
+  const currentScenario = SCENARIO_PRESETS.find(item => item.id === scenarioId) ?? SCENARIO_PRESETS[0]
+  const runtimeId = binding?.runtimeId ?? resolveRuntimeInstanceId(currentScenario.runtimeKind, hasAgentRuntimeCatalog ? defaultRuntime : undefined)
+  const runtimeKind = runtimeId ? toCruxRuntimeKind(runtimeId) : 'custom'
+  const model = binding?.model ?? 'follow-runtime'
   const [workingDirectory, setWorkingDirectory] = useState<CruxWorkingDirectoryMode>('repo')
   const [isolationMode, setIsolationMode] = useState<IsolationMode>('worktree')
   const [approvalMode, setApprovalMode] = useState<AgentApprovalMode>('auto')
@@ -128,20 +136,18 @@ export function CreateAgentModal({
   const [localWorkdirPath, setLocalWorkdirPath] = useState<string>(() => initialRepoPath?.trim() ?? '')
   const [instructions, setInstructions] = useState('')
   const [instructionsExpanded, setInstructionsExpanded] = useState(false)
-  const [repos, setRepos] = useState<string[]>(() => (initialRepoPath?.trim() ? [initialRepoPath.trim()] : []))
+  const [repos, setRepos] = useState<string[]>([])
   const [addingRepo, setAddingRepo] = useState(false)
   const [repoDraft, setRepoDraft] = useState('')
+  const selection = useAgentRuntimeSelection(open && Boolean(snapshot), { runtimeId, runtimeKind, model, workingDirectory }, detectedRuntimes)
+  const canSubmit = Boolean(firstName.trim() && !busy && (!hasAgentRuntimeCatalog || (selection.match && !selection.loading && !selection.message)))
 
   if (!open || !snapshot) return null
 
   const activeSpaces = snapshot.spaces.filter((s) => !s.archived)
-  const currentScenario = SCENARIO_PRESETS.find((item) => item.id === scenarioId) ?? SCENARIO_PRESETS[0]
 
   const selectScenario = (preset: ScenarioPreset): void => {
     setScenarioId(preset.id)
-    setRuntimeKind(preset.runtimeKind)
-    setRuntimeId(preset.runtimeKind === 'custom' ? 'pi' : preset.runtimeKind)
-    setCustomRuntimeId(undefined)
     setWorkingDirectory(preset.workingDirectory)
     setIsolationMode(preset.isolationMode)
     setConcurrency(preset.isolationMode === 'worktree' ? 2 : 1)
@@ -161,19 +167,15 @@ export function CreateAgentModal({
     if (trimmed) {
       setLocalWorkdirPath(trimmed)
       setWorkingDirectory('repo')
-      if (!repos.includes(trimmed)) {
-        setRepos((prev) => [...prev, trimmed])
-      }
     }
   }
 
   const commitRepoDraft = (): void => {
     const trimmed = repoDraft.trim()
     if (trimmed) {
-      if (!localWorkdirPath.trim() && /^(?:[A-Za-z]:[\\/]|\/)/.test(trimmed)) {
+      if (isAgentLocalPath(trimmed)) {
         setLocalWorkdirPath(trimmed)
-      }
-      if (!repos.includes(trimmed)) {
+      } else if (!repos.includes(trimmed)) {
         setRepos((prev) => [...prev, trimmed])
       }
       setWorkingDirectory('repo')
@@ -184,7 +186,7 @@ export function CreateAgentModal({
 
   const submit = async (): Promise<void> => {
     const name = firstName.trim()
-    if (!name || busy) return
+    if (!canSubmit) return
     const desc = roleTitle.trim() || currentScenario.defaultRole
     const finalInstructions = instructions.trim() || currentScenario.instructions
     const res = await run('创建 Agent', () => api.crux.saveAgent({
@@ -203,10 +205,11 @@ export function CreateAgentModal({
     if (res?.ok) {
       const created = [...res.data.agents].reverse().find((a) => a.spaceId === spaceId && a.name === name)
       if (created) {
-        updateAgentMeta(created.id, { visibility, isolationMode, approvalMode, concurrency, customRuntimeId })
-        setAgentSlotOverride(created.id, {
+        updateAgentMeta(created.id, { visibility, isolationMode, approvalMode, concurrency })
+        if (hasAgentRuntimeCatalog) setAgentSlotOverride(created.id, {
           runtimeKind,
           runtimeId,
+          model,
           workingDirectory,
           localWorkdirPath: localWorkdirPath.trim()
         })
@@ -300,24 +303,19 @@ export function CreateAgentModal({
             </div>
           </div>
 
-          {/* Runtime（带真实品牌图标的分组选择器） */}
-          <div className="collab-form-field">
-            <span className="collab-form-label">Runtime</span>
-            <RuntimePicker
-              fullWidth
-              valueKind={runtimeKind}
-              valueRuntimeId={runtimeId}
-              customRuntimeId={customRuntimeId}
-              detectedRuntimes={detectedRuntimes}
-              customRuntimes={customRuntimes}
-              machineName={machineName}
-              onSelect={(next) => {
-                setRuntimeKind(next.runtimeKind)
-                setRuntimeId(next.runtimeId)
-                setCustomRuntimeId(next.customRuntimeId)
-              }}
-            />
-          </div>
+          {hasAgentRuntimeCatalog ? <RuntimePicker
+            selection={selection}
+            machineName={machineName}
+            onChange={setBinding}
+            disabled={busy}
+            onOpenMore={() => useApp.getState().setPage('machines')}
+          /> : (
+            <div className="collab-form-field">
+              <span className="my-item-title">引擎分类</span>
+              <Select className="w-full" ariaLabel="引擎分类" value={runtimeKind} options={[...RUNTIME_KIND_OPTIONS]}
+                onChange={value => setBinding({ runtimeId: value, model: 'follow-runtime' })} />
+            </div>
+          )}
 
           {/* Agent 指令（默认 1 行收起，避免撑出滚动条） */}
           <div className="collab-form-field">
@@ -469,7 +467,7 @@ export function CreateAgentModal({
 
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-my-line px-6 py-3">
           <Button size="sm" variant="ghost" onClick={onClose}>取消</Button>
-          <Button size="sm" variant="primary" disabled={!firstName.trim() || busy} onClick={() => void submit()}>
+          <Button size="sm" variant="primary" disabled={!canSubmit} onClick={() => void submit()}>
             创建
           </Button>
         </footer>

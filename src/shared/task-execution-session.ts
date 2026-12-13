@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { formatBotErrorForUser } from './bot-error-copy'
+import { conversationModelOptionsSchema } from './conversation/command-runtime'
+import { modelSelectionIdSchema } from './model-selection'
 
 /**
  * 任务执行器定义：必须指向已定义的岗位 Agent 或协作小队 Crew（严禁使用无归属的幽灵执行器）。
@@ -174,6 +176,8 @@ export const taskExecutionApprovalOptionSchema = z.object({
 
 export const taskExecutionApprovalSchema = z.object({
   requestId: z.string().min(1),
+  runId: z.string().min(1).optional(),
+  generation: z.number().int().positive().optional(),
   tool: z.string().min(1),
   command: z.string().optional(),
   cwd: z.string().optional(),
@@ -267,6 +271,8 @@ export type TaskExecutionChildWorktree = z.infer<typeof taskExecutionChildWorktr
 
 export const taskExecutionWorkspaceSchema = z.object({
   repoRoot: z.string().min(1),
+  repoIdentity: z.string().min(1).optional(),
+  worktreeIdentity: z.string().min(1).optional(),
   repoName: z.string().min(1),
   baseBranch: z.string().min(1).optional(),
   isolation: taskExecutionIsolationSchema,
@@ -302,8 +308,9 @@ export const taskExecutionEngineOptionSchema = z.object({
 export type TaskExecutionEngineOption = z.infer<typeof taskExecutionEngineOptionSchema>
 
 export const taskExecutionEngineSchema = z.object({
-  driverKind: z.enum(['claude', 'codex', 'pi']),
+  driverKind: z.string().min(1),
   instanceId: z.string().min(1),
+  configurationKey: z.string().min(1).optional(),
   model: z.string().min(1),
   modelOptions: z.array(taskExecutionModelOptionSelectionSchema).optional(),
   supportsManagedSandbox: z.boolean(),
@@ -319,8 +326,9 @@ export const taskExecutionEngineModelSchema = z.object({
 
 export const taskExecutionEngineChoiceSchema = z.object({
   instanceId: z.string().min(1),
-  driverKind: z.enum(['claude', 'codex', 'pi']),
+  driverKind: z.string().min(1),
   displayName: z.string().min(1),
+  configurationKey: z.string().min(1).optional(),
   supportsManagedSandbox: z.boolean(),
   provisional: z.boolean().optional(),
   models: z.array(taskExecutionEngineModelSchema),
@@ -332,6 +340,8 @@ export type TaskExecutionEngineChoice = z.infer<typeof taskExecutionEngineChoice
 
 export const taskExecutionSessionSchema = z.object({
   id: z.string().min(1),
+  sourceDigest: z.string().min(1).optional(),
+  manualStartReady: z.literal(true).optional(),
   workspaceKey: z.string().min(1),
   spaceId: z.string().min(1),
   taskId: z.string().min(1),
@@ -380,6 +390,7 @@ export type TaskExecutionChildRepo = z.infer<typeof taskExecutionChildRepoSchema
 
 export const taskExecutionRepoInspectionSchema = z.object({
   repoRoot: z.string().min(1),
+  repoIdentity: z.string().min(1),
   repoName: z.string().min(1),
   isGit: z.boolean(),
   currentBranch: z.string().min(1).optional(),
@@ -392,12 +403,14 @@ export const taskExecutionRepoInspectionSchema = z.object({
 })
 export type TaskExecutionRepoInspection = z.infer<typeof taskExecutionRepoInspectionSchema>
 
-export const taskExecutionLaunchRequestSchema = z.object({
+const panelInstanceId = z.string().min(1).max(64).regex(/^[\w.-]+$/)
+export const taskExecutionLaunchRequestSchema = z.strictObject({
   workspaceKey: z.string().min(1),
   spaceId: z.string().min(1),
   spaceName: z.string().min(1).optional(),
   taskId: z.string().min(1),
   taskCreatedAt: z.string().min(1).optional(),
+  taskUpdatedAt: z.string().min(1).optional(),
   taskTitle: z.string().min(1),
   taskDescription: z.string().optional(),
   acceptanceCriteria: z.array(z.string()).optional(),
@@ -416,13 +429,15 @@ export const taskExecutionLaunchRequestSchema = z.object({
     .optional(),
   intent: taskExecutionIntentSchema,
   isolation: taskExecutionIsolationSchema,
-  repoRoot: z.string().min(1).optional(),
+  repoRoot: z.string().min(1),
+  repoIdentity: z.string().min(1),
   baseBranch: z.string().min(1).optional(),
-  preferredRuntimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(),
-  instanceId: z.string().min(1).optional(),
-  model: z.string().min(1).optional(),
-  modelOptions: z.array(taskExecutionModelOptionSelectionSchema).optional(),
-  runtimeMode: taskExecutionRuntimeModeSchema.optional(),
+  instanceId: panelInstanceId,
+  driverKind: z.string().min(1).max(64),
+  configurationKey: z.string().min(1),
+  model: modelSelectionIdSchema.refine(value => value === value.trim() && !/\p{Cc}/u.test(value)),
+  modelOptions: conversationModelOptionsSchema.optional(),
+  runtimeMode: taskExecutionRuntimeModeSchema,
   maxConcurrency: z.number().int().min(1).max(8).optional(),
   userNote: z.string().optional(),
   reviewContext: taskExecutionReviewContextSchema.optional(),
@@ -435,6 +450,38 @@ export const taskExecutionLaunchRequestSchema = z.object({
     .optional(),
 })
 export type TaskExecutionLaunchRequest = z.infer<typeof taskExecutionLaunchRequestSchema>
+
+export const PANEL_READONLY_UNAVAILABLE = '个人工作区无法强制只读，暂不支持分析方案或代码审查。'
+export const PANEL_TEAM_UNAVAILABLE = '团队任务需要核对处理人和工作副本，请从任务的技术规划或托管执行入口启动。'
+
+export function isExternalPanelTask(
+  subject: Pick<TaskExecutionLaunchRequest, 'spaceId' | 'taskId' | 'taskCreatedAt' | 'externalRef'>,
+): boolean {
+  return Boolean(subject.externalRef && !subject.taskCreatedAt &&
+    subject.spaceId === `external:${subject.externalRef.providerId}` &&
+    subject.taskId === subject.externalRef.displayKey)
+}
+
+export function panelSelectionError(
+  engine: TaskExecutionEngineChoice | null | undefined,
+  model: string,
+  options?: readonly TaskExecutionModelOptionSelection[],
+): string | undefined {
+  if (!engine) return '所选引擎实例未在本机登记，请重新选择。'
+  if (engine.unavailableReason) return engine.unavailableReason
+  if (engine.provisional || !engine.configurationKey) return '尚未核实引擎配置和原生模型目录，请重新加载。'
+  if (!model || engine.models.filter(item => item.id === model).length !== 1) {
+    return '所选模型不可用或名称重复，请重新选择。'
+  }
+  for (const selection of options ?? []) {
+    const declared = engine.options?.filter(option => option.turnSelectable && option.id === selection.id &&
+      (!option.modelId || option.modelId === model))
+    if (declared?.length !== 1 || declared[0].choices.filter(choice => choice.value === selection.value).length !== 1) {
+      return '所选模型参数不可用，请重新选择。'
+    }
+  }
+  return undefined
+}
 
 export const taskExecutionEventSchema = z.discriminatedUnion('type', [
   z.object({
@@ -496,7 +543,11 @@ export type TaskExecutionRemoveInput = z.infer<typeof taskExecutionRemoveInputSc
 
 export const taskExecutionInspectRepoInputSchema = z.string().min(1).optional()
 
-export const taskExecutionListEnginesInputSchema = z.string().min(1).optional()
+export const taskExecutionListEnginesInputSchema = z.union([
+  z.string().min(1),
+  z.strictObject({ repoRoot: z.string().min(1), instanceId: panelInstanceId.optional() }),
+])
+export type TaskExecutionListEnginesInput = z.infer<typeof taskExecutionListEnginesInputSchema>
 
 export const taskExecutionSteerInputSchema = z.object({
   sessionId: z.string().min(1),
@@ -540,7 +591,7 @@ export interface TaskExecutionApi {
   list(filter?: TaskExecutionListFilter): Promise<TaskExecutionResult<TaskExecutionSession[]>>
   get(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
   inspectRepo(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionRepoInspection>>
-  listEngines(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>>
+  listEngines(input: TaskExecutionListEnginesInput): Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>>
   pickRepo(): Promise<TaskExecutionResult<TaskExecutionRepoInspection | null>>
   launch(req: TaskExecutionLaunchRequest): Promise<TaskExecutionResult<TaskExecutionSession>>
   steer(input: TaskExecutionSteerInput): Promise<TaskExecutionResult<TaskExecutionSession>>

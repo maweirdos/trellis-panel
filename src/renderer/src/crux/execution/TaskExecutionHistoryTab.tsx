@@ -3,7 +3,6 @@ import { GitBranch, History, Play, Trash2 } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
-  sameTaskExternalRef,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { Button, EmptyState, Modal, Tooltip, formatDate } from '../../my/ui'
@@ -16,6 +15,8 @@ import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspac
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskExecutionStage } from './TaskExecutionStage'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
+import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
+import { useCrux } from '../store'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 
@@ -50,16 +51,11 @@ export function TaskExecutionHistoryTab({
 
   const taskId = subject?.taskId ?? task?.id ?? ''
   const taskTitle = subject?.taskTitle ?? task?.title ?? ''
-  const externalRef = subject?.externalRef ?? task?.externalRef
-
-  const taskSessions = useMemo(
-    () => (
-      taskId || externalRef
-        ? sessions.filter((item) => item.taskId === taskId || sameTaskExternalRef(item.externalRef, externalRef))
-        : []
-    ),
-    [externalRef, sessions, taskId],
-  )
+  const workspaceKey = useCrux(state => state.workspaceContext.key)
+  const taskSessions = useMemo(() => {
+    const target = resolveLaunchSubject(subject, task, snapshot, workspaceKey)
+    return taskId ? sessions.filter(item => matchesPanelTask(item, target)) : []
+  }, [sessions, snapshot, subject, task, taskId, workspaceKey])
 
   const handleOpenSession = (session: TaskExecutionSession): void => {
     if (companion) {

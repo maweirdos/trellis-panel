@@ -1,12 +1,11 @@
 import { profileRoot } from '../../platform/storage-paths'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { TaskSessionStore } from './session-store'
 import { OrphanReconciler } from './orphan-reconciler'
 import { basename, join } from 'node:path'
 import { app, dialog, type BrowserWindow } from 'electron'
 import type {
-  ConversationRuntimeRequest,
   ConversationThreadCommand,
   ConversationThreadEventCursor,
   ConversationThreadEventPage,
@@ -19,7 +18,7 @@ import {
   encodeConversationOriginTags,
   stripConversationAgentWirePrefix,
 } from '../../../shared/conversation/agent-binding'
-import { DEFAULT_RUNTIME_MODE } from '../../../shared/conversation/runtime-modes'
+import type { ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
 import { BOT_DAEMON } from '../../../shared/bot-domain'
 import { providerIdSchema } from '../../../shared/integrations'
 import { ipcEvent } from '../../../shared/ipc-channels'
@@ -34,12 +33,12 @@ import {
   type TaskExecutionEvent,
   type TaskExecutionHandToBotInput,
   type TaskExecutionLaunchRequest,
+  type TaskExecutionListEnginesInput,
   type TaskExecutionListFilter,
   type TaskExecutionMessage,
   type TaskExecutionRepoInspection,
   type TaskExecutionRespondApprovalInput,
   type TaskExecutionResult,
-  type TaskExecutionReviewContext,
   type TaskExecutionRunChecksInput,
   type TaskExecutionSession,
   type TaskExecutionStatus,
@@ -49,12 +48,14 @@ import {
   type TaskExecutionWorkspace,
   formatUserFacingExecutionError,
   isActiveTaskExecutionStatus,
+  panelSelectionError,
+  PANEL_READONLY_UNAVAILABLE,
+  taskExecutionLaunchRequestSchema,
 } from '../../../shared/task-execution-session'
 import { broadcastToWindows } from '../bridge'
 import {
   extractMessageText,
   extractRunFailureMessage,
-  mapApprovalOptionToDecision,
   mapRuntimeRequestToApproval,
   projectWorkItemToStep,
   stepsEqual,
@@ -71,14 +72,20 @@ import {
   createConversationThread,
   describeConversationDriver,
   listConversationDrivers,
-  listConversationModels,
   readConversationEventDelta,
   readConversationThread,
 } from '../daemon-client/conversation'
 import { daemonManager } from '../daemon-client/manager'
 import { observeConversationWorkspace } from '../daemon-client/runtime'
 import { createExternalWorkClient } from '../daemon-client/provider-workspaces'
-import { checkedDirectory, pathKey } from '../private-conversations/files'
+import { checkedDirectory, directoryIdentity, pathKey } from '../private-conversations/files'
+import {
+  assertPanelDirectories,
+  assertPanelPurpose,
+  capturePanelSource,
+  panelExecutionDirectory,
+  workspaceIdentity,
+} from './panel-admission'
 import { getProjectGeneration, getProjectRoot } from '../../state'
 import { getSettings } from '../store'
 import {
@@ -101,7 +108,6 @@ import {
   verifyArtifactPaths,
 } from './worktree-manager'
 
-const FALLBACK_WORKSPACES_DIRNAME = 'task-execution-workspaces'
 /**
  * 兜底心跳间隔：正常流式事件由 Daemon push-events（~25ms 合并推送）实时驱动，
  * 仅保留低频心跳用于兜底 Bot 托管状态变化与订阅握手窗口，较旧版 280ms 轮询降低约 90% 空闲 IPC 开销。
@@ -133,79 +139,44 @@ function succeed<T>(data: T): TaskExecutionResult<T> {
   return { ok: true, data }
 }
 
-function formatEngineDisplayName(
-  driverKind: TaskExecutionEngine['driverKind'],
-  instanceId: string,
-): string {
-  if (driverKind === 'claude') return instanceId === 'claude' ? 'Claude Code' : `Claude (${instanceId})`
-  if (driverKind === 'pi') return instanceId === 'pi' ? 'Pi Agent' : `Pi (${instanceId})`
-  return instanceId === 'codex' ? 'Codex' : `Codex (${instanceId})`
-}
+const personalModeDrivers = new Set(['codex', 'claudeCode', 'pi', 'opencode'])
 
-function sanitizeSafeKey(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'task'
-}
-
-function normalizeDriverKind(rawDriver: string | undefined): TaskExecutionEngine['driverKind'] {
-  const lower = (rawDriver ?? '').toLowerCase()
-  if (lower.includes('claude')) return 'claude'
-  if (lower.includes('pi')) return 'pi'
-  return 'codex'
-}
-
-function resolvePreferredInstanceOrder(req: TaskExecutionLaunchRequest): string[] {
-  const candidates: string[] = []
-  if (req.instanceId?.trim()) {
-    candidates.push(req.instanceId.trim())
+function engineSummary(driver: ConversationDriverSummary): TaskExecutionEngineChoice {
+  return {
+    instanceId: driver.instanceId,
+    driverKind: driver.driverKind,
+    displayName: driver.displayName || driver.instanceId,
+    supportsManagedSandbox: driver.taskAccess?.execution === true,
+    ...(!personalModeDrivers.has(driver.driverKind) && {
+      unavailableReason: '该驱动未接入个人工作区的执行权限设置，请选择其他引擎。',
+    }),
+    models: [],
   }
-  if (req.preferredRuntimeKind === 'claude-code') {
-    candidates.push('claude', 'codex', 'pi')
-  } else if (req.preferredRuntimeKind === 'codex') {
-    candidates.push('codex', 'claude', 'pi')
-  } else if (req.preferredRuntimeKind === 'custom') {
-    candidates.push('pi', 'codex', 'claude')
-  } else {
-    candidates.push('codex', 'claude', 'pi')
-  }
-  return Array.from(new Set(candidates))
-}
-
-function resolveFallbackModel(driverKind: TaskExecutionEngine['driverKind']): string {
-  if (driverKind === 'claude') return 'claude-sonnet-4-5'
-  if (driverKind === 'pi') return 'default'
-  return 'gpt-5-codex'
-}
-
-interface CachedRuntimeRequestMeta {
-  generation: number
-  kind: 'approval' | 'user-input'
-  firstQuestionId?: string
 }
 
 export class TaskExecutionOrchestrator {
   private sessions!: TaskSessionStore
   private readonly pollers = new Map<string, SessionPoller>()
-  private readonly requestMetaCache = new Map<string, Map<string, CachedRuntimeRequestMeta>>()
   private readonly runFailureCache = new Map<string, Map<string, string>>()
   private readonly pendingQueuedRequests = new Map<
     string,
-    { req: TaskExecutionLaunchRequest; parentSessionId?: string }
+    { req: TaskExecutionLaunchRequest; current: () => boolean }
   >()
   private readonly writeLocks = new Map<string, Promise<void>>()
-  private readonly trustedRoots = new Map<string, string>()
+  private readonly trustedRoots = new Map<string, { root: string; identity: string }>()
   private drainingQueue = false
   private initialized = false
   private disposed = false
 
-  private registerTrustedRoot(candidate?: string): string | null {
+  private registerTrustedRoot(candidate?: string, expectedIdentity?: string): string | null {
     const raw = candidate?.trim()
     if (!raw || raw === 'pending') return null
     try {
       const verified = checkedDirectory(raw)
       const key = pathKey(verified)
-      if (!this.trustedRoots.has(key)) {
-        this.trustedRoots.set(key, verified)
-      }
+      const identity = directoryIdentity(verified)
+      if (expectedIdentity && expectedIdentity !== identity) return null
+      this.trustedRoots.set(key, { root: verified, identity })
       return verified
     } catch {
       return null
@@ -214,11 +185,29 @@ export class TaskExecutionOrchestrator {
 
   listTrustedExecutionRoots(): string[] {
     this.ensureInitialized()
+    const roots = new Set<string>()
     for (const session of this.sessions.values()) {
-      this.registerTrustedRoot(session.workspace.repoRoot)
-      this.registerTrustedRoot(session.workspace.worktreePath)
+      if (!session.threadId) continue
+      try {
+        assertPanelPurpose(session)
+        roots.add(assertPanelDirectories(session.workspace))
+      } catch {
+        continue
+      }
     }
-    return Array.from(this.trustedRoots.values())
+    for (const [key, { root, identity }] of this.trustedRoots) {
+      try {
+        if (directoryIdentity(root) === identity) {
+          roots.add(root)
+          continue
+        }
+      } catch {
+        this.trustedRoots.delete(key)
+        continue
+      }
+      this.trustedRoots.delete(key)
+    }
+    return [...roots]
   }
 
   findTrustedExecutionRoot(requestedRoot: string): string | null {
@@ -230,13 +219,23 @@ export class TaskExecutionOrchestrator {
       return null
     }
     const targetKey = pathKey(requestedChecked)
-    const direct = this.trustedRoots.get(targetKey)
-    if (direct) return direct
-    for (const session of this.sessions.values()) {
-      this.registerTrustedRoot(session.workspace.repoRoot)
-      this.registerTrustedRoot(session.workspace.worktreePath)
+    try {
+      const direct = this.trustedRoots.get(targetKey)
+      if (direct && directoryIdentity(requestedChecked) === direct.identity) return direct.root
+    } catch {
+      return null
     }
-    return this.trustedRoots.get(targetKey) ?? null
+    for (const session of this.sessions.values()) {
+      if (!session.threadId) continue
+      try {
+        if (pathKey(this.executionCwdFor(session)) !== targetKey) continue
+        assertPanelPurpose(session)
+        return assertPanelDirectories(session.workspace)
+      } catch {
+        continue
+      }
+    }
+    return null
   }
 
   private ensureInitialized(): void {
@@ -247,8 +246,6 @@ export class TaskExecutionOrchestrator {
     this.initialized = true
     const activeDirNames = new Set<string>()
     for (const session of this.sessions.values()) {
-      this.registerTrustedRoot(session.workspace.repoRoot)
-      this.registerTrustedRoot(session.workspace.worktreePath)
       activeDirNames.add(session.id)
       if (session.workspace.worktreePath) {
         activeDirNames.add(basename(session.workspace.worktreePath))
@@ -288,10 +285,7 @@ export class TaskExecutionOrchestrator {
   }
 
   private executionCwdFor(session: TaskExecutionSession): string {
-    if (session.workspace.isolation === 'worktree' && session.workspace.worktreePath) {
-      return session.workspace.worktreePath
-    }
-    return session.workspace.repoRoot
+    return panelExecutionDirectory(session.workspace)
   }
 
   private async ensureDaemonReady(): Promise<void> {
@@ -301,224 +295,91 @@ export class TaskExecutionOrchestrator {
     }
   }
 
-  private async resolveDefaultEngineCwd(repoRoot?: string): Promise<string> {
-    const raw = repoRoot?.trim()
-    if (raw) {
-      return raw
-    }
-    const recent = getSettings().recentProjects[0]?.trim()
-    if (recent && existsSync(recent)) {
-      return recent
-    }
-    const userHome = process.env.USERPROFILE?.trim() || process.env.HOME?.trim()
-    if (userHome && existsSync(userHome)) {
-      return userHome
-    }
-    return process.cwd()
-  }
-
-  private engineChoicesCache = new Map<
-    string,
-    { readonly expiresAt: number; readonly choices: TaskExecutionEngineChoice[] }
-  >()
   /** 仅在用户主动删除会话时记录：准备完成后回滚并销毁工作树与线程。 */
   private deletedDuringPreparation = new Set<string>()
   /** 用户在首轮准备期间点击「停止/打断」时记录：保留已就绪工作区但不自动发出或立即温和打断首轮回合。 */
   private stopRequestedDuringPreparation = new Set<string>()
+  private readonly stopping = new Set<string>()
 
   private async describeSingleDriverChoice(
     executionCwd: string,
-    driver: { readonly instanceId: string; readonly driverKind?: string },
+    driver: ConversationDriverSummary,
+    current: () => boolean,
   ): Promise<TaskExecutionEngineChoice> {
-    const driverKind = normalizeDriverKind(driver.driverKind || driver.instanceId)
-    const descRes = await describeConversationDriver(
-      executionCwd,
-      { instanceId: driver.instanceId },
-      () => !this.disposed,
-    )
-
-    let models: TaskExecutionEngineChoice['models'] = []
-    let options: NonNullable<TaskExecutionEngineChoice['options']> = []
-    let provisional = false
-    let descSelectedModel: string | undefined
-    let unavailableReason: string | undefined
-
-    if (descRes.ok && 'descriptor' in descRes && descRes.descriptor) {
-      provisional = Boolean(descRes.descriptor.provisional)
-      models = descRes.descriptor.models.map((m) => ({
-        id: m.id,
-        displayName: m.displayName || m.id,
-        isDefault: Boolean(m.isDefault),
-      }))
-      options = (descRes.descriptor.options ?? [])
-        .filter((opt) => opt.choices.length > 0)
-        .map((opt) => ({
-          id: opt.id,
-          label: opt.label,
-          ...(opt.category ? { category: opt.category } : {}),
-          ...(opt.modelId ? { modelId: opt.modelId } : {}),
-          ...(opt.turnSelectable ? { turnSelectable: true } : {}),
-          ...(typeof opt.current === 'string' && opt.current.trim() ? { current: opt.current } : {}),
-          choices: opt.choices.map((c) => ({ value: c.value, label: c.label })),
-        }))
-      descSelectedModel = descRes.descriptor.selectedModel?.trim() || undefined
-    } else if (!descRes.ok) {
-      unavailableReason = formatUserFacingExecutionError(descRes, '当前执行引擎暂不可用')
+    const summary = engineSummary(driver)
+    if (summary.unavailableReason) return summary
+    const result = await describeConversationDriver(executionCwd, { instanceId: driver.instanceId, refresh: true }, current)
+    if (!result.ok) {
+      return { ...summary, unavailableReason: formatUserFacingExecutionError(result, '无法读取该实例的原生模型目录。') }
     }
-
-    if (models.length === 0 && (driverKind === 'codex' || driver.instanceId === 'codex')) {
-      const modelsRes = await listConversationModels(executionCwd, () => !this.disposed)
-      if (modelsRes.ok) {
-        models = modelsRes.models.map((m) => ({
-          id: m.id,
-          displayName: m.displayName || m.id,
-          isDefault: Boolean(m.isDefault),
-        }))
-      }
+    const descriptor = result.descriptor
+    if (descriptor.provisional || !descriptor.configurationKey || !descriptor.models.length) {
+      return { ...summary, unavailableReason: '没有可核实的原生模型，请检查该实例的配置或登录状态。' }
     }
-
-    const settingsModel = getSettings().acp?.runtimeDefaults?.[driver.instanceId]?.modelId?.trim()
-    const validIds = new Set(models.map((m) => m.id))
-    const pickValid = (candidate?: string): string | undefined => {
-      if (!candidate) return undefined
-      if (provisional || validIds.size === 0) return candidate
-      return validIds.has(candidate) ? candidate : undefined
+    if (descriptor.actions.chat.state === 'unsupported' || descriptor.actions.toolApproval.state !== 'verified') {
+      return { ...summary, unavailableReason: '该实例尚未验证个人工作区的工具权限控制，不能执行编码任务。' }
     }
-
-    const selectedModel =
-      pickValid(settingsModel) ??
-      pickValid(descSelectedModel) ??
-      models.find((m) => m.isDefault)?.id ??
-      models[0]?.id
-
+    const selectedModel = getSettings().acp?.runtimeDefaults?.[driver.instanceId]?.modelId || descriptor.selectedModel
     return {
-      instanceId: driver.instanceId,
-      driverKind,
-      displayName: formatEngineDisplayName(driverKind, driver.instanceId),
-      supportsManagedSandbox: driverKind === 'codex',
-      ...(provisional ? { provisional: true } : {}),
-      models,
-      ...(options.length > 0 ? { options } : {}),
-      ...(selectedModel ? { selectedModel } : {}),
-      ...(unavailableReason ? { unavailableReason } : {}),
+      ...summary,
+      configurationKey: descriptor.configurationKey,
+      models: descriptor.models.map(model => ({ ...model, displayName: model.displayName || model.id })),
+      options: descriptor.options.filter(option => option.turnSelectable).map(option => ({
+        ...option,
+        current: typeof option.current === 'string' ? option.current : undefined,
+        choices: [...option.choices],
+      })),
+      selectedModel,
     }
   }
 
   private async discoverEngineChoices(
     executionCwd: string,
-    options?: { readonly onlyInstanceId?: string; readonly bypassCache?: boolean },
+    instanceId: string | undefined,
+    current: () => boolean,
+    expectedDriver?: string,
   ): Promise<TaskExecutionEngineChoice[]> {
-    const cacheKey = `${this.normalizeRepoKey(executionCwd)}::${options?.onlyInstanceId ?? '*'}`
-    if (!options?.bypassCache) {
-      const cached = this.engineChoicesCache.get(cacheKey)
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.choices
-      }
-      // 如果已有全量缓存，按需筛选单引擎直接 0ms 命中
-      if (options?.onlyInstanceId) {
-        const fullCached = this.engineChoicesCache.get(`${this.normalizeRepoKey(executionCwd)}::*`)
-        if (fullCached && fullCached.expiresAt > Date.now()) {
-          const hit = fullCached.choices.filter((c) => c.instanceId === options.onlyInstanceId)
-          if (hit.length > 0) return hit
-        }
-      }
-    }
-
     await this.ensureDaemonReady()
-    const driversRes = await listConversationDrivers(executionCwd, () => !this.disposed)
+    if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
+    const driversRes = await listConversationDrivers(executionCwd, current)
     if (!driversRes.ok) {
       throw new Error(formatUserFacingExecutionError(driversRes, '查询可用对话引擎失败'))
     }
-
-    const targetDrivers = options?.onlyInstanceId
-      ? driversRes.drivers.filter((d) => d.instanceId === options.onlyInstanceId)
-      : driversRes.drivers
-    const effectiveDrivers = targetDrivers.length > 0 ? targetDrivers : driversRes.drivers
-
-    // 全部目标驱动并行探测，彻底消除串行冷启动等待
-    const choices = await Promise.all(
-      effectiveDrivers.map((driver) => this.describeSingleDriverChoice(executionCwd, driver)),
-    )
-
-    if (choices.length > 0 && choices.some((c) => c.models.length > 0 && !c.provisional)) {
-      this.engineChoicesCache.set(cacheKey, { expiresAt: Date.now() + 30_000, choices })
+    if (new Set(driversRes.drivers.map(driver => driver.instanceId)).size !== driversRes.drivers.length) {
+      throw new Error('存在重复的引擎实例标识，请检查引擎配置。')
     }
+    if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
+    const choices = await Promise.all(driversRes.drivers.map(driver => driver.instanceId === instanceId &&
+      (!expectedDriver || driver.driverKind === expectedDriver)
+      ? this.describeSingleDriverChoice(executionCwd, driver, current)
+      : engineSummary(driver)))
+    if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
     return choices
   }
 
   private async resolveEngine(
     executionCwd: string,
-    req: TaskExecutionLaunchRequest,
-    catalogRepoRoot?: string,
+    req: TaskExecutionLaunchRequest | TaskExecutionEngine,
+    current: () => boolean,
   ): Promise<TaskExecutionEngine> {
-    const probeCwd = catalogRepoRoot || executionCwd
-    const order = resolvePreferredInstanceOrder(req)
-    const preferredInstanceId = req.instanceId?.trim() || order[0]
-
-    // 快速直连路径：先仅探测目标引擎（如 Codex），不再拖累扫描全部无关引擎
-    let choices = await this.discoverEngineChoices(probeCwd, {
-      ...(preferredInstanceId ? { onlyInstanceId: preferredInstanceId } : {}),
-    })
-    let chosen =
-      order
-        .map((id) => choices.find((c) => c.instanceId === id && !c.unavailableReason))
-        .find((c): c is NonNullable<typeof c> => Boolean(c)) ??
-      choices.find((c) => !c.unavailableReason)
-
-    if (!chosen && preferredInstanceId) {
-      choices = await this.discoverEngineChoices(probeCwd)
-      chosen =
-        order
-          .map((id) => choices.find((c) => c.instanceId === id))
-          .find((c): c is NonNullable<typeof c> => Boolean(c)) ?? choices[0]
-    } else if (!chosen) {
-      chosen = choices[0]
+    const driverKind = !req.configurationKey && req.instanceId === 'claude' && req.driverKind === 'claude'
+      ? 'claudeCode' : req.driverKind
+    const choices = await this.discoverEngineChoices(executionCwd, req.instanceId, current, driverKind)
+    const chosen = choices.find(choice => choice.instanceId === req.instanceId)
+    if (chosen && chosen.driverKind !== driverKind) throw new Error('原引擎驱动已变化，请重新选择。')
+    const error = panelSelectionError(chosen, req.model, req.modelOptions)
+    if (!chosen || error) throw new Error(error || '原引擎实例不可用。')
+    if (req.configurationKey && req.configurationKey !== chosen.configurationKey) {
+      throw new Error('引擎驱动或配置已变化，请重新选择原实例和模型。')
     }
-
-    if (!chosen) {
-      throw new Error('当前未检测到可用的本地 Agent 驱动（Codex / Claude / Pi）')
-    }
-
-    const validIds = new Set(chosen.models.map((m) => m.id))
-    const pickValid = (candidate?: string): string | undefined => {
-      const trimmed = candidate?.trim()
-      if (!trimmed) return undefined
-      // 严禁用冷启动临时兜底清单（provisional）去否决用户显式选择或 Runtime 预设的真实模型
-      if (chosen.provisional || validIds.size === 0) return trimmed
-      return validIds.has(trimmed) ? trimmed : undefined
-    }
-
-    const settingsModel = getSettings().acp?.runtimeDefaults?.[chosen.instanceId]?.modelId?.trim()
-    const model =
-      pickValid(req.model) ??
-      pickValid(settingsModel) ??
-      pickValid(chosen.selectedModel) ??
-      chosen.models.find((m) => m.isDefault)?.id ??
-      chosen.models[0]?.id ??
-      resolveFallbackModel(chosen.driverKind)
-
-    const turnSelectableOptions = (chosen.options ?? []).filter(
-      (opt) => opt.turnSelectable && (!opt.modelId || opt.modelId === model),
-    )
-    const resolvedModelOptions = (req.modelOptions ?? []).filter((item) => {
-      if (turnSelectableOptions.length > 0) {
-        return turnSelectableOptions.some(
-          (opt) =>
-            opt.id === item.id &&
-            (typeof item.value !== 'string' || opt.choices.some((c) => c.value === item.value)),
-        )
-      }
-      return Boolean(chosen.provisional && chosen.driverKind === 'codex' && item.id === 'reasoningEffort' && typeof item.value === 'string')
-    })
-
-    const runtimeMode = req.runtimeMode ?? DEFAULT_RUNTIME_MODE
     return {
       driverKind: chosen.driverKind,
       instanceId: chosen.instanceId,
-      model,
-      ...(resolvedModelOptions.length > 0 ? { modelOptions: resolvedModelOptions } : {}),
-      supportsManagedSandbox: chosen.supportsManagedSandbox,
-      runtimeMode,
+      configurationKey: chosen.configurationKey,
+      model: req.model,
+      modelOptions: req.modelOptions,
+      supportsManagedSandbox: false,
+      runtimeMode: req.runtimeMode,
     }
   }
 
@@ -624,7 +485,7 @@ export class TaskExecutionOrchestrator {
 
         const [sessionId, entry] = nextEntry
         this.pendingQueuedRequests.delete(sessionId)
-        const result = await this.startPreparedSession(sessionId, entry.req, entry.parentSessionId)
+        const result = await this.startPreparedSession(sessionId, entry.req, entry.current)
         if (!result.ok) {
           const existing = this.sessions.get(sessionId)
           if (existing && existing.status === 'queued') {
@@ -648,34 +509,19 @@ export class TaskExecutionOrchestrator {
   private async prepareWorkspace(
     sessionId: string,
     req: TaskExecutionLaunchRequest,
+    current: () => boolean,
   ): Promise<{ workspace: TaskExecutionWorkspace; baseSha?: string }> {
-    const rawRepo = req.repoRoot?.trim()
+    const inspection = await inspectRepository(req.repoRoot, { bypassCache: true })
+    if (!current() || inspection.repoIdentity !== req.repoIdentity || pathKey(inspection.repoRoot) !== pathKey(req.repoRoot)) {
+      throw new Error('任务来源或原仓库已变化，请重新选择。')
+    }
 
     if (req.isolation === 'worktree') {
-      if (!rawRepo) {
-        throw new Error('选择 Worktree 隔离模式时，必须指定有效的 Git 代码仓库目录')
-      }
-      const inspection = await inspectRepository(rawRepo)
       if (!inspection.safeForWorktree) {
-        // 非 Git 目录或尚无提交记录时安全降级为当前目录直接执行，不让一键派发中断
-        let baselineTreeSha: string | undefined
-        if (inspection.isGit) {
-          const childRelPaths = (inspection.childRepos ?? []).map((child) => child.relPath)
-          const captured = await captureWorkspaceBaselineTree(inspection.repoRoot, childRelPaths).catch(
-            () => undefined,
-          )
-          baselineTreeSha = captured?.treeSha
-        }
-        return {
-          workspace: {
-            repoRoot: inspection.repoRoot,
-            repoName: inspection.repoName,
-            baseBranch: inspection.currentBranch,
-            isolation: 'direct',
-            dirtyAtStart: inspection.dirty,
-          },
-          baseSha: baselineTreeSha,
-        }
+        throw new Error(inspection.warning || '该目录无法创建独立工作树，请重新选择仓库。')
+      }
+      if (req.baseBranch && !inspection.branches.includes(req.baseBranch)) {
+        throw new Error('所选基线分支已不可用，请重新选择。')
       }
       const provisioned = await provisionWorktree(
         inspection.repoRoot,
@@ -687,10 +533,12 @@ export class TaskExecutionOrchestrator {
       return {
         workspace: {
           repoRoot: inspection.repoRoot,
+          repoIdentity: inspection.repoIdentity,
           repoName: inspection.repoName,
           baseBranch: provisioned.baseBranch,
           isolation: 'worktree',
           worktreePath: provisioned.worktreePath,
+          worktreeIdentity: workspaceIdentity(provisioned.worktreePath, provisioned.childWorktrees),
           worktreeBranch: provisioned.worktreeBranch,
           baseDriftCommits: provisioned.baseDriftCommits,
           dirtyAtStart: provisioned.dirtyAtStart,
@@ -705,38 +553,22 @@ export class TaskExecutionOrchestrator {
       }
     }
 
-    if (rawRepo) {
-      const inspection = await inspectRepository(rawRepo)
-      let baselineTreeSha: string | undefined
-      if (inspection.isGit) {
-        const childRelPaths = (inspection.childRepos ?? []).map((child) => child.relPath)
-        const captured = await captureWorkspaceBaselineTree(inspection.repoRoot, childRelPaths)
-        baselineTreeSha = captured.treeSha
-      }
-      return {
-        workspace: {
-          repoRoot: inspection.repoRoot,
-          repoName: inspection.repoName,
-          baseBranch: inspection.currentBranch,
-          isolation: req.isolation,
-          dirtyAtStart: inspection.dirty,
-        },
-        baseSha: baselineTreeSha,
-      }
+    if (req.isolation !== 'direct') throw new Error(PANEL_READONLY_UNAVAILABLE)
+    if (req.baseBranch && req.baseBranch !== inspection.currentBranch) {
+      throw new Error('原地执行的当前分支已变化，请重新确认。')
     }
-
-    const fallbackRoot = join(
-      profileRoot(app),
-      FALLBACK_WORKSPACES_DIRNAME,
-      sanitizeSafeKey(req.taskId),
-    )
-    mkdirSync(fallbackRoot, { recursive: true })
+    const childRelPaths = inspection.childRepos?.map(child => child.relPath)
+    const baseline = inspection.isGit ? await captureWorkspaceBaselineTree(inspection.repoRoot, childRelPaths) : undefined
     return {
       workspace: {
-        repoRoot: fallbackRoot,
-        repoName: basename(fallbackRoot),
-        isolation: req.isolation,
+        repoRoot: inspection.repoRoot,
+        repoIdentity: inspection.repoIdentity,
+        repoName: inspection.repoName,
+        baseBranch: inspection.currentBranch,
+        isolation: 'direct',
+        dirtyAtStart: inspection.dirty,
       },
+      baseSha: baseline?.treeSha,
     }
   }
 
@@ -809,15 +641,9 @@ export class TaskExecutionOrchestrator {
     }
 
     const approvalsById = new Map(next.approvals.map((a) => [a.requestId, a]))
-    const reqMetaMap = this.requestMetaCache.get(next.id) ?? new Map<string, CachedRuntimeRequestMeta>()
     let approvalsChanged = false
 
     for (const req of snapshot.runtimeRequests) {
-      reqMetaMap.set(req.requestId, {
-        generation: req.generation > 0 ? req.generation : 1,
-        kind: req.kind,
-        firstQuestionId: req.payload.kind === 'user-input' ? req.payload.questions[0]?.id : undefined,
-      })
       const existing = approvalsById.get(req.requestId)
       if (req.status === 'pending') {
         if (!existing) {
@@ -833,7 +659,6 @@ export class TaskExecutionOrchestrator {
         approvalsChanged = true
       }
     }
-    this.requestMetaCache.set(next.id, reqMetaMap)
 
     const updatedApprovals = Array.from(approvalsById.values())
     const hasPendingApproval = updatedApprovals.some((a) => !a.resolvedAt)
@@ -890,8 +715,6 @@ export class TaskExecutionOrchestrator {
     const messages = next.messages.slice()
     const steps = next.steps.slice()
     const approvals = next.approvals.slice()
-    const reqMetaMap =
-      this.requestMetaCache.get(next.id) ?? new Map<string, CachedRuntimeRequestMeta>()
     const failureMap =
       this.runFailureCache.get(next.id) ?? new Map<string, string>()
 
@@ -938,12 +761,6 @@ export class TaskExecutionOrchestrator {
         const lc = ev.payload
         if (lc.kind === 'request') {
           const req = lc.request
-          reqMetaMap.set(req.requestId, {
-            generation: req.generation > 0 ? req.generation : 1,
-            kind: req.kind,
-            firstQuestionId:
-              req.payload.kind === 'user-input' ? req.payload.questions[0]?.id : undefined,
-          })
           const idx = approvals.findIndex((a) => a.requestId === req.requestId)
           if (req.status === 'pending') {
             if (idx < 0) {
@@ -1078,7 +895,6 @@ export class TaskExecutionOrchestrator {
       }
     }
 
-    this.requestMetaCache.set(next.id, reqMetaMap)
     this.runFailureCache.set(next.id, failureMap)
 
     const hasPendingApproval = approvals.some((a) => !a.resolvedAt)
@@ -1447,18 +1263,24 @@ export class TaskExecutionOrchestrator {
 
   async inspectRepo(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionRepoInspection>> {
     try {
-      const candidate = repoRoot?.trim() || (await this.resolveDefaultEngineCwd())
-      const inspection = await inspectRepository(candidate)
+      if (!repoRoot) return fail('请先选择工作目录。')
+      const inspection = await inspectRepository(repoRoot)
       return succeed(inspection)
     } catch (error) {
       return fail(formatUserFacingExecutionError(error, '检查代码仓库状态失败'))
     }
   }
 
-  async listEngines(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>> {
+  async listEngines(
+    input: TaskExecutionListEnginesInput,
+    current: () => boolean = () => true,
+  ): Promise<TaskExecutionResult<TaskExecutionEngineChoice[]>> {
     try {
-      const cwd = await this.resolveDefaultEngineCwd(repoRoot)
-      const engines = await this.discoverEngineChoices(cwd)
+      const { repoRoot, instanceId } = typeof input === 'string' ? { repoRoot: input, instanceId: undefined } : input
+      const cwd = checkedDirectory(repoRoot)
+      const identity = directoryIdentity(cwd)
+      const engines = await this.discoverEngineChoices(cwd, instanceId,
+        () => !this.disposed && current() && directoryIdentity(cwd) === identity)
       return succeed(engines)
     } catch (error) {
       return fail(formatUserFacingExecutionError(error, '读取可用执行引擎与模型列表失败'))
@@ -1480,8 +1302,8 @@ export class TaskExecutionOrchestrator {
       if (picked.canceled || picked.filePaths.length === 0) {
         return succeed(null)
       }
-      const inspection = await inspectRepository(picked.filePaths[0]!)
-      this.registerTrustedRoot(inspection.repoRoot)
+      const inspection = await inspectRepository(picked.filePaths[0])
+      this.registerTrustedRoot(inspection.repoRoot, inspection.repoIdentity)
       return succeed(inspection)
     } catch (error) {
       return fail(formatUserFacingExecutionError(error, '选择代码仓库目录失败'))
@@ -1489,112 +1311,53 @@ export class TaskExecutionOrchestrator {
   }
 
   async launch(
-    req: TaskExecutionLaunchRequest,
-    parentSessionId?: string,
+    input: TaskExecutionLaunchRequest,
+    current: () => boolean = () => true,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
+    const parsed = taskExecutionLaunchRequestSchema.safeParse(input)
+    if (!parsed.success) return fail('请明确选择工作目录、引擎实例、模型和权限，并核对参数。', 'INVALID_ARGS')
+    const req = parsed.data
+    let source: Awaited<ReturnType<typeof capturePanelSource>>
+    let engine: TaskExecutionEngine
+    try {
+      source = await capturePanelSource(req, () => !this.disposed && current() &&
+        directoryIdentity(req.repoRoot) === req.repoIdentity)
+      if (req.reviewContext) return fail(PANEL_READONLY_UNAVAILABLE)
+      if (req.isolation === 'worktree') {
+        const inspection = await inspectRepository(req.repoRoot, { bypassCache: true })
+        if (!inspection.safeForWorktree || inspection.childRepos?.some(child => !child.safeForWorktree)) {
+          return fail('所选仓库无法创建完整工作树，请重新选择仓库或明确选择原地执行。')
+        }
+        if (inspection.repoIdentity !== req.repoIdentity || pathKey(inspection.repoRoot) !== pathKey(req.repoRoot)) {
+          return fail('原仓库已变化，请重新选择。')
+        }
+      }
+      engine = await this.resolveEngine(req.repoRoot, req, source.isCurrent)
+      if (!source.isCurrent()) return fail('任务来源或工作目录已变化，请重新确认。')
+    } catch (error) {
+      return fail(formatUserFacingExecutionError(error, '核对引擎、任务和工作目录失败。'))
+    }
+
     this.ensureInitialized()
     const sessionId = randomUUID()
     const blocker = this.checkQueueBlocker(req)
-    if (blocker) {
-      const createdAt = new Date().toISOString()
-      const rawRepo = req.repoRoot?.trim() || ''
-      const fallbackDriver =
-        req.preferredRuntimeKind === 'claude-code'
-          ? 'claude'
-          : req.preferredRuntimeKind === 'custom'
-            ? 'pi'
-            : 'codex'
-      const queuedSession: TaskExecutionSession = {
-        id: sessionId,
-        workspaceKey: req.workspaceKey,
-        spaceId: req.spaceId,
-        taskId: req.taskId,
-        taskCreatedAt: req.taskCreatedAt,
-        executor: req.executor,
-        intent: req.intent,
-        status: 'queued',
-        engine: {
-          driverKind: fallbackDriver,
-          instanceId: req.instanceId || fallbackDriver,
-          model: req.model || 'pending',
-          supportsManagedSandbox: fallbackDriver === 'codex',
-          runtimeMode: req.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-        },
-        workspace: {
-          repoRoot: rawRepo || 'pending',
-          repoName: rawRepo ? basename(rawRepo) : '托管目录',
-          ...(req.baseBranch ? { baseBranch: req.baseBranch } : {}),
-          isolation: req.isolation,
-        },
-        brief: {
-          taskId: req.taskId,
-          spaceId: req.spaceId,
-          taskTitle: req.taskTitle,
-          acceptanceCriteria: req.acceptanceCriteria ?? [],
-          confirmedNotes: req.confirmedNotes ?? [],
-          pinnedMaterials: (req.pinnedMaterials ?? []).map((m) => ({
-            id: m.id,
-            title: m.title,
-            version: m.version,
-          })),
-          matchedRuleTitles: req.matchedRuleTitles ?? [],
-          intent: req.intent,
-          userNote: req.userNote?.trim() || undefined,
-          ...(req.reviewContext ? { reviewContext: req.reviewContext } : {}),
-          contextDigest: randomUUID(),
-        },
-        ...(req.externalRef ? { externalRef: req.externalRef } : {}),
-        messages: [],
-        steps: [
-          {
-            id: `queue-${sessionId}`,
-            kind: 'status',
-            title: blocker,
-            status: 'running',
-            startedAt: createdAt,
-          },
-        ],
-        approvals: [],
-        parentSessionId,
-        queueReason: blocker,
-        maxConcurrency: req.maxConcurrency,
-        createdAt,
-        updatedAt: createdAt,
-      }
-      this.saveAndEmit(queuedSession)
-      this.pendingQueuedRequests.set(sessionId, { req, parentSessionId })
-      return succeed(queuedSession)
-    }
-
-    // 同步创建 preparing 会话 (<5ms) 并立刻返回给前端切入工作台，后台并行完成 Worktree 与建线程
     const createdAt = new Date().toISOString()
-    const rawRepo = req.repoRoot?.trim() || ''
-    const fallbackDriver =
-      req.instanceId === 'claude' || req.preferredRuntimeKind === 'claude-code'
-        ? 'claude'
-        : req.instanceId === 'pi' || req.preferredRuntimeKind === 'custom'
-          ? 'pi'
-          : 'codex'
     const preparingSession: TaskExecutionSession = {
       id: sessionId,
+      sourceDigest: source.digest,
       workspaceKey: req.workspaceKey,
       spaceId: req.spaceId,
       taskId: req.taskId,
       taskCreatedAt: req.taskCreatedAt,
       executor: req.executor,
       intent: req.intent,
-      status: 'preparing',
-      engine: {
-        driverKind: fallbackDriver,
-        instanceId: req.instanceId || fallbackDriver,
-        model: req.model || '自动选择',
-        ...(req.modelOptions?.length ? { modelOptions: req.modelOptions } : {}),
-        supportsManagedSandbox: fallbackDriver === 'codex',
-        runtimeMode: req.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-      },
+      status: blocker ? 'queued' : 'preparing',
+      queueReason: blocker,
+      engine,
       workspace: {
-        repoRoot: rawRepo || 'pending',
-        repoName: rawRepo ? basename(rawRepo) : '托管目录',
+        repoRoot: req.repoRoot,
+        repoIdentity: req.repoIdentity,
+        repoName: basename(req.repoRoot) || req.repoRoot,
         ...(req.baseBranch ? { baseBranch: req.baseBranch } : {}),
         isolation: req.isolation,
       },
@@ -1622,74 +1385,63 @@ export class TaskExecutionOrchestrator {
         {
           id: `prepare-workspace-${sessionId}`,
           kind: 'status',
-          title:
-            req.isolation === 'worktree'
-              ? '正在并行创建隔离工作树并连接执行引擎…'
-              : '正在检查工作目录并连接执行引擎…',
+          title: blocker ?? (req.isolation === 'worktree' ? '正在创建独立工作树…' : '正在检查工作目录…'),
           status: 'running',
           startedAt: createdAt,
         },
       ],
       approvals: [],
-      parentSessionId,
       maxConcurrency: req.maxConcurrency,
       createdAt,
       updatedAt: createdAt,
     }
     this.saveAndEmit(preparingSession)
-    void this.startPreparedSession(sessionId, req, parentSessionId)
+    if (blocker) this.pendingQueuedRequests.set(sessionId, { req, current: source.isCurrent })
+    else void this.startPreparedSession(sessionId, req, source.isCurrent)
     return succeed(preparingSession)
   }
 
   private async startPreparedSession(
     sessionId: string,
     req: TaskExecutionLaunchRequest,
-    parentSessionId?: string,
+    current: () => boolean,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
-    const createdAt = this.sessions.get(sessionId)?.createdAt ?? new Date().toISOString()
+    const original = this.sessions.get(sessionId)
+    if (!original) return fail('已取消任务启动。')
+    const { createdAt, sourceDigest } = original
 
-    let provisionedWorktreePath: string | undefined
-    let provisionedChildWorktrees: TaskExecutionWorkspace['childWorktrees']
-    let nonGitParent = false
-    let workspaceRepoRoot: string | undefined
+    let prepared: TaskExecutionWorkspace | undefined
+    let submitted = false
+    const discardPreparedWorktree = async (): Promise<void> => {
+      if (!prepared?.worktreePath || !prepared.worktreeIdentity || submitted) return
+      assertPanelDirectories(prepared)
+      await removeWorktree(prepared.repoRoot, prepared.worktreePath, true, prepared.childWorktrees, isNonGitParent(prepared))
+      prepared = undefined
+    }
 
     try {
-      // 并行准备工作区（含并行子仓 Worktree）与目标引擎探测，端到端耗时减半
-      const engineProbeCwd = req.repoRoot?.trim() || (await this.resolveDefaultEngineCwd())
-      const [{ workspace, baseSha }, engine] = await Promise.all([
-        this.prepareWorkspace(sessionId, req),
-        this.resolveEngine(engineProbeCwd, req, req.repoRoot?.trim() || undefined),
-      ])
-      workspaceRepoRoot = workspace.repoRoot
-      nonGitParent = isNonGitParent(workspace)
-      provisionedWorktreePath =
-        workspace.isolation === 'worktree' ? workspace.worktreePath : undefined
-      provisionedChildWorktrees =
-        workspace.isolation === 'worktree' ? workspace.childWorktrees : undefined
+      if (!current()) throw new Error('排队期间任务或原目录已变化，请重新确认。')
+      if (original.status === 'queued') {
+        this.saveAndEmit({ ...original, status: 'preparing', queueReason: undefined,
+          steps: original.steps.map(step => ({ ...step, title: '正在核对执行引擎和工作目录…' })) })
+        await this.resolveEngine(req.repoRoot, req, current)
+      }
+      const { workspace, baseSha } = await this.prepareWorkspace(sessionId, req, current)
+      prepared = workspace
 
       // 若用户在准备期间主动删除会话，立即原子回滚已建 Worktree
       if (this.deletedDuringPreparation.has(sessionId) || !this.sessions.has(sessionId)) {
         this.deletedDuringPreparation.delete(sessionId)
         this.stopRequestedDuringPreparation.delete(sessionId)
-        if (provisionedWorktreePath && workspaceRepoRoot) {
-          await removeWorktree(
-            workspaceRepoRoot,
-            provisionedWorktreePath,
-            true,
-            provisionedChildWorktrees,
-            nonGitParent,
-          ).catch(() => undefined)
-        }
+        await discardPreparedWorktree()
         return fail('已取消任务启动', 'CANCELLED')
       }
 
-      const executionCwd = provisionedWorktreePath ?? workspace.repoRoot
-      this.registerTrustedRoot(workspace.repoRoot)
-      this.registerTrustedRoot(executionCwd)
-      for (const child of workspace.childWorktrees ?? []) {
-        this.registerTrustedRoot(child.worktreePath)
-      }
-      const runtimeMode = engine.runtimeMode ?? req.runtimeMode ?? DEFAULT_RUNTIME_MODE
+      const executionCwd = assertPanelDirectories(workspace)
+      const isCurrent = (): boolean => current() && this.sessions.has(sessionId) &&
+        !this.deletedDuringPreparation.has(sessionId) && assertPanelDirectories(workspace) === executionCwd
+      const engine = await this.resolveEngine(executionCwd, req, isCurrent)
+      if (!isCurrent()) throw new Error('任务或执行目录已变化，已取消发送。')
       const wire = buildInitialWirePayload(req, workspace)
       const contextSnapshot = buildContextInspectionSnapshot(req, workspace, wire, engine.driverKind)
 
@@ -1706,6 +1458,7 @@ export class TaskExecutionOrchestrator {
           executor: req.executor,
           intent: req.intent,
           status: 'stopped',
+          manualStartReady: true,
           engine,
           workspace,
           brief: {
@@ -1746,7 +1499,7 @@ export class TaskExecutionOrchestrator {
           delivery: baseSha
             ? { baseSha, files: [], checks: [], artifacts: [] }
             : undefined,
-          parentSessionId,
+          sourceDigest,
           queueReason: undefined,
           maxConcurrency: req.maxConcurrency,
           createdAt,
@@ -1827,7 +1580,7 @@ export class TaskExecutionOrchestrator {
         delivery: baseSha
           ? { baseSha, files: [], checks: [], artifacts: [] }
           : undefined,
-        parentSessionId,
+        sourceDigest,
         queueReason: undefined,
         maxConcurrency: req.maxConcurrency,
         createdAt,
@@ -1836,13 +1589,12 @@ export class TaskExecutionOrchestrator {
 
       this.saveAndEmit(initialSession)
 
-      const interactionMode =
-        req.intent === 'plan' || req.isolation === 'readonly' ? 'plan' : 'default'
       const agentTags = this.extractAgentTags(req)
       const originTags = this.extractOriginTags(req)
       const botOwnerTags = req.delegatedByBot
         ? encodeConversationBotOwnerTags(req.delegatedByBot.botName)
         : []
+      submitted = true
       const threadRes = await createConversationThread(
         executionCwd,
         {
@@ -1855,8 +1607,8 @@ export class TaskExecutionOrchestrator {
           instanceId: engine.instanceId,
           commandId: randomUUID(),
           messageId: initialMessageId,
-          runtimeMode,
-          interactionMode,
+          runtimeMode: req.runtimeMode,
+          interactionMode: 'default',
           tags: [
             'crux-task-execution',
             `task:${req.taskId}`,
@@ -1865,24 +1617,27 @@ export class TaskExecutionOrchestrator {
             ...botOwnerTags,
           ],
         },
-        () => !this.disposed,
+        () => isCurrent() && !this.stopping.has(sessionId) && !this.stopRequestedDuringPreparation.has(sessionId),
       )
 
       if (!threadRes.ok) {
+        const notAdmitted = 'outcome' in threadRes && threadRes.outcome === 'not-admitted'
         if (this.deletedDuringPreparation.has(sessionId) || !this.sessions.has(sessionId)) {
           this.deletedDuringPreparation.delete(sessionId)
           this.stopRequestedDuringPreparation.delete(sessionId)
-          if (provisionedWorktreePath && workspaceRepoRoot) {
-            await removeWorktree(workspaceRepoRoot, provisionedWorktreePath, true, provisionedChildWorktrees, nonGitParent).catch(() => undefined)
-          }
+          submitted = !notAdmitted
+          await discardPreparedWorktree()
           return fail('已取消任务启动', 'CANCELLED')
         }
+        const stopped = this.stopRequestedDuringPreparation.delete(sessionId) && notAdmitted
         const failedAt = new Date().toISOString()
         const translatedError = formatUserFacingExecutionError(threadRes, '创建执行线程失败')
         this.saveAndEmit({
           ...initialSession,
-          status: 'failed',
-          error: translatedError,
+          status: stopped ? 'stopped' : 'failed',
+          ...(stopped && { manualStartReady: true as const }),
+          messages: notAdmitted ? [] : initialSession.messages,
+          error: stopped ? undefined : translatedError,
           updatedAt: failedAt,
           finishedAt: failedAt,
         })
@@ -1893,7 +1648,7 @@ export class TaskExecutionOrchestrator {
       if (this.deletedDuringPreparation.has(sessionId) || !this.sessions.has(sessionId)) {
         this.deletedDuringPreparation.delete(sessionId)
         this.stopRequestedDuringPreparation.delete(sessionId)
-        await applyConversationCommand(
+        const removed = await applyConversationCommand(
           executionCwd,
           {
             command: {
@@ -1904,10 +1659,9 @@ export class TaskExecutionOrchestrator {
             },
           },
           () => !this.disposed,
-        ).catch(() => undefined)
-        if (provisionedWorktreePath && workspaceRepoRoot) {
-          await removeWorktree(workspaceRepoRoot, provisionedWorktreePath, true, provisionedChildWorktrees, nonGitParent).catch(() => undefined)
-        }
+        )
+        submitted = !removed.ok
+        await discardPreparedWorktree()
         return fail('已取消任务启动', 'CANCELLED')
       }
 
@@ -1973,25 +1727,17 @@ export class TaskExecutionOrchestrator {
       this.startPoller(sessionId)
       return succeed(runningSession)
     } catch (error) {
-      if (provisionedWorktreePath && workspaceRepoRoot) {
-        try {
-          await removeWorktree(
-            workspaceRepoRoot,
-            provisionedWorktreePath,
-            true,
-            provisionedChildWorktrees,
-            nonGitParent,
-          )
-        } catch {
-          // 忽略失败清理异常
-        }
-      }
+      this.stopRequestedDuringPreparation.delete(sessionId)
+      this.deletedDuringPreparation.delete(sessionId)
+      const cleaned = await discardPreparedWorktree().then(() => true, () => false)
       const existing = this.sessions.get(sessionId)
-      const translated = formatUserFacingExecutionError(error, '启动任务执行会话失败')
+      const translated = formatUserFacingExecutionError(error, '启动任务执行会话失败') +
+        (cleaned ? '' : ' 原工作树未能安全回收，请核对目录。')
       if (existing && (existing.status === 'preparing' || existing.status === 'queued')) {
         const failedAt = new Date().toISOString()
         this.saveAndEmit({
           ...existing,
+          ...(prepared && { workspace: prepared }),
           status: 'failed',
           queueReason: undefined,
           error: translated,
@@ -2004,7 +1750,40 @@ export class TaskExecutionOrchestrator {
     }
   }
 
-  async steer(input: TaskExecutionSteerInput): Promise<TaskExecutionResult<TaskExecutionSession>> {
+  private async authorizeInput(session: TaskExecutionSession, current: () => boolean) {
+    assertPanelPurpose(session)
+    if (!session.threadId && (session.status !== 'stopped' || !session.manualStartReady || !session.brief.contextSnapshot ||
+      !session.engine.configurationKey || !session.workspace.repoIdentity || !session.sourceDigest ||
+      (session.workspace.isolation === 'worktree' && !session.workspace.worktreeIdentity))) {
+      throw new Error('原工作区尚未就绪或缺少身份记录，请重新启动。')
+    }
+    const executionCwd = assertPanelDirectories(session.workspace)
+    const source = await capturePanelSource(session, () => {
+      this.sessions.assertCurrent(session.id)
+      return !this.disposed && current() && !this.stopping.has(session.id) &&
+        !this.stopRequestedDuringPreparation.has(session.id) && assertPanelDirectories(session.workspace) === executionCwd
+    })
+    const isCurrent = (expected = session): boolean => this.sessions.get(session.id) === expected && source.isCurrent()
+    if (!isCurrent()) throw new Error('原任务或会话已变化，已取消发送。')
+    let snapshot: ConversationThreadSnapshot | undefined
+    if (session.threadId) {
+      const read = await readConversationThread(executionCwd, session.threadId, isCurrent)
+      if (!read.ok) throw new Error(formatUserFacingExecutionError(read, '无法核对原执行线程。'))
+      const thread = read.thread
+      if (thread.id !== session.threadId || thread.providerInstanceId !== session.engine.instanceId ||
+        thread.modelSelection.instanceId !== session.engine.instanceId || thread.modelSelection.model !== session.engine.model ||
+        (session.engine.runtimeMode && thread.runtimeMode !== session.engine.runtimeMode) ||
+        JSON.stringify(thread.modelSelection.options ?? []) !== JSON.stringify(session.engine.modelOptions ?? [])) {
+        throw new Error('原线程已切换引擎、模型、参数或权限，请在原会话中核对。')
+      }
+      snapshot = read
+    }
+    await this.resolveEngine(executionCwd, session.engine, isCurrent)
+    if (!isCurrent()) throw new Error('原任务或会话已变化，已取消发送。')
+    return { executionCwd, snapshot, isCurrent }
+  }
+
+  async steer(input: TaskExecutionSteerInput, current: () => boolean = () => true): Promise<TaskExecutionResult<TaskExecutionSession>> {
     this.ensureInitialized()
     return this.withSessionLock(input.sessionId, async () => {
       try {
@@ -2012,19 +1791,14 @@ export class TaskExecutionOrchestrator {
         if (!session) {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
         }
-        const executionCwd = this.executionCwdFor(session)
+        const { executionCwd, isCurrent } = await this.authorizeInput(session, current)
 
         // 若用户在准备期打断了首轮自动发送，此时工作树已就绪但尚未建线程：直接以用户当前输入作为干净首轮建线程
         if (!session.threadId) {
-          if (session.status === 'preparing' || session.workspace.repoRoot === 'pending') {
-            return fail('工作区仍在准备中，请稍候片刻后再发送指令')
-          }
+          if (!session.engine.runtimeMode) return fail('原任务没有明确的执行权限，请重新选择。')
           const now = new Date().toISOString()
           const messageId = randomUUID()
           const snapshot = session.brief.contextSnapshot
-          const runtimeMode = session.engine.runtimeMode ?? DEFAULT_RUNTIME_MODE
-          const interactionMode =
-            session.intent === 'plan' || session.workspace.isolation === 'readonly' ? 'plan' : 'default'
           const agentTags = encodeConversationAgentTags(
             session.executor.kind === 'defined_agent'
               ? {
@@ -2053,6 +1827,7 @@ export class TaskExecutionOrchestrator {
                   scope: session.spaceId,
                 },
           )
+          const starting = this.saveAndEmit({ ...session, status: 'preparing', manualStartReady: undefined, updatedAt: now })
           const threadRes = await createConversationThread(
             executionCwd,
             {
@@ -2065,17 +1840,25 @@ export class TaskExecutionOrchestrator {
               instanceId: session.engine.instanceId,
               commandId: randomUUID(),
               messageId,
-              runtimeMode,
-              interactionMode,
+              runtimeMode: session.engine.runtimeMode,
+              interactionMode: 'default',
               tags: ['crux-task-execution', `task:${session.taskId}`, ...agentTags, ...originTags],
             },
-            () => !this.disposed,
+            () => isCurrent(starting),
           )
           if (!threadRes.ok) {
+            const notAdmitted = 'outcome' in threadRes && threadRes.outcome === 'not-admitted'
+            this.saveAndEmit({
+              ...starting,
+              status: notAdmitted ? 'stopped' : 'failed',
+              ...(notAdmitted && { manualStartReady: true as const }),
+              error: formatUserFacingExecutionError(threadRes, '启动执行线程失败'),
+              updatedAt: new Date().toISOString(),
+            })
             return fail(formatUserFacingExecutionError(threadRes, '启动执行线程失败'), threadRes.code)
           }
           const nextSession = this.saveAndEmit({
-            ...session,
+            ...starting,
             status: 'running',
             threadId: threadRes.threadId,
             activeRunId: threadRes.runId ?? undefined,
@@ -2155,7 +1938,7 @@ export class TaskExecutionOrchestrator {
               deliveryIntent: isCurrentlyActive ? 'steer' : 'auto',
             },
           },
-          () => !this.disposed,
+          isCurrent,
         )
 
         if (!dispatchRes.ok) {
@@ -2226,6 +2009,7 @@ export class TaskExecutionOrchestrator {
 
   async respondApproval(
     input: TaskExecutionRespondApprovalInput,
+    current: () => boolean = () => true,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
     this.ensureInitialized()
     return this.withSessionLock(input.sessionId, async () => {
@@ -2243,44 +2027,44 @@ export class TaskExecutionOrchestrator {
           return fail('未找到对应的审批请求', 'NOT_FOUND')
         }
 
-        const targetApproval = session.approvals[approvalIdx]!
-        if (targetApproval.resolvedAt) {
-          return succeed(session)
+        const targetApproval = session.approvals[approvalIdx]
+        if (targetApproval.resolvedAt || session.status !== 'awaiting_approval' || !session.activeRunId ||
+          session.botDelegation?.state === 'driving') return fail('审批已处理、停止或转交，请刷新原会话。')
+        const choices = targetApproval.options.filter(option => option.optionId === input.optionId)
+        if (choices.length !== 1) return fail('该选项不属于原审批请求，或选项标识重复。')
+        const { executionCwd, snapshot, isCurrent } = await this.authorizeInput(session, current)
+        const requests = snapshot?.runtimeRequests.filter(request => request.requestId === input.requestId)
+        const request = requests?.length === 1 ? requests[0] : undefined
+        const run = snapshot?.runs.find(item => item.id === session.activeRunId)
+        if (!request || request.status !== 'pending' || request.runId !== session.activeRunId ||
+          targetApproval.runId !== request.runId || targetApproval.generation !== request.generation ||
+          !run || run.lifecycle?.stopRequested || !['starting', 'running'].includes(run.status) ||
+          JSON.stringify(mapRuntimeRequestToApproval(request).options) !== JSON.stringify(targetApproval.options)) {
+          return fail('审批请求已失效，请在原会话中核对。')
         }
-
-        const chosenOption = targetApproval.options.find((opt) => opt.optionId === input.optionId)
-        const meta = this.requestMetaCache.get(session.id)?.get(input.requestId)
-        const generation = meta?.generation && meta.generation > 0 ? meta.generation : 1
-        const executionCwd = this.executionCwdFor(session)
-
+        const canRespond = (): boolean => isCurrent() && (!request.expiresAt || Date.parse(request.expiresAt) > Date.now())
+        if (!canRespond()) return fail('审批请求已过期或原任务发生变化。')
+        const base = {
+          type: 'runtime-request.respond' as const, commandId: randomUUID(), threadId: session.threadId,
+          requestId: request.requestId, generation: request.generation,
+        }
         let command: ConversationThreadCommand
-        if (meta?.kind === 'user-input' && meta.firstQuestionId && input.optionId !== 'cancel' && input.optionId !== 'decline') {
-          command = {
-            type: 'runtime-request.respond',
-            commandId: randomUUID(),
-            threadId: session.threadId,
-            requestId: input.requestId,
-            generation,
-            answers: {
-              [meta.firstQuestionId]: chosenOption?.name ?? input.optionId,
-            },
-          }
+        if (request.payload.kind === 'approval') {
+          const option = request.payload.options.find(item => (item.optionId ?? item.decision) === input.optionId)
+          if (!option) return fail('原请求没有提供该审批选项。')
+          command = { ...base, decision: option.decision, ...(option.optionId && { optionId: option.optionId }) }
+        } else if (choices[0].kind === 'cancel') {
+          command = { ...base, decision: 'cancel' }
         } else {
-          const decision = mapApprovalOptionToDecision(input.optionId, chosenOption?.kind)
-          command = {
-            type: 'runtime-request.respond',
-            commandId: randomUUID(),
-            threadId: session.threadId,
-            requestId: input.requestId,
-            generation,
-            decision,
-          }
+          const questions = request.payload.questions
+          if (questions.length !== 1) return fail('请在原会话中完整回答问题。')
+          command = { ...base, answers: { [questions[0].id]: input.optionId } }
         }
 
         const res = await applyConversationCommand(
           executionCwd,
           { command },
-          () => !this.disposed,
+          canRespond,
         )
         if (!res.ok) {
           return fail(formatUserFacingExecutionError(res, '提交审批决策失败'), res.code)
@@ -2291,7 +2075,7 @@ export class TaskExecutionOrchestrator {
         updatedApprovals[approvalIdx] = {
           ...targetApproval,
           resolvedOptionId: input.optionId,
-          resolvedOptionName: chosenOption?.name ?? input.optionId,
+          resolvedOptionName: choices[0].name,
           resolvedAt: now,
         }
         const stillPending = updatedApprovals.some((a) => !a.resolvedAt)
@@ -2313,6 +2097,7 @@ export class TaskExecutionOrchestrator {
 
   async stop(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>> {
     this.ensureInitialized()
+    this.stopping.add(sessionId)
     return this.withSessionLock(sessionId, async () => {
       try {
         const session = this.sessions.get(sessionId)
@@ -2322,11 +2107,10 @@ export class TaskExecutionOrchestrator {
 
         this.pendingQueuedRequests.delete(sessionId)
         this.stopPoller(sessionId)
-        const executionCwd = this.executionCwdFor(session)
-
-        if (session.status === 'queued' || (session.status === 'preparing' && !session.threadId)) {
+        if (!session.threadId) {
+          if (session.status !== 'queued' && session.status !== 'preparing') return succeed(session)
           // 标记「停止首轮」而非删除会话：后台准备完成后将保留就绪工作区并停在 stopped，方便用户直接发自己的指令
-          this.stopRequestedDuringPreparation.add(sessionId)
+          if (session.status === 'preparing') this.stopRequestedDuringPreparation.add(sessionId)
           const now = new Date().toISOString()
           const stoppedQueued = this.saveAndEmit({
             ...session,
@@ -2339,6 +2123,7 @@ export class TaskExecutionOrchestrator {
           return succeed(stoppedQueued)
         }
 
+        const executionCwd = this.executionCwdFor(session)
         if (session.threadId) {
           // 优先发温和的 run.interrupt（保留 Codex app-server 热进程与已加载线程，次轮追问毫秒级响应），
           // 仅在无 activeRunId 或温和打断未受理时再升级为 thread.stop 强制止损。
@@ -2359,7 +2144,7 @@ export class TaskExecutionOrchestrator {
             interrupted = interruptRes.ok
           }
           if (!interrupted) {
-            await applyConversationCommand(
+            const stopped = await applyConversationCommand(
               executionCwd,
               {
                 command: {
@@ -2371,6 +2156,10 @@ export class TaskExecutionOrchestrator {
               },
               () => !this.disposed,
             )
+            if (!stopped.ok) {
+              this.startPoller(sessionId)
+              return fail(formatUserFacingExecutionError(stopped, '原会话尚未确认停止，请重试。'), stopped.code)
+            }
           }
         }
 
@@ -2412,12 +2201,15 @@ export class TaskExecutionOrchestrator {
         return succeed(stoppedSession)
       } catch (error) {
         return fail(formatUserFacingExecutionError(error, '停止任务执行会话失败'))
+      } finally {
+        this.stopping.delete(sessionId)
       }
     })
   }
 
   async handToBot(
     input: TaskExecutionHandToBotInput,
+    current: () => boolean = () => true,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
     this.ensureInitialized()
     return this.withSessionLock(input.sessionId, async () => {
@@ -2430,7 +2222,7 @@ export class TaskExecutionOrchestrator {
           return fail('当前会话尚未生成可执行线程，无法转交值守机器人')
         }
 
-        const executionCwd = this.executionCwdFor(session)
+        const { executionCwd, isCurrent } = await this.authorizeInput(session, current)
         const botSnapshot = await callBotDaemon(BOT_DAEMON.assistantSnapshot, {})
         const botId = input.botId?.trim() || botSnapshot.profile.botId
         const botName = input.botName?.trim() || botSnapshot.profile.name
@@ -2439,6 +2231,7 @@ export class TaskExecutionOrchestrator {
           `继续推进任务「${session.brief.taskTitle}」（模式: ${session.intent}），遇到高风险审批或交付关键点时暂停交还人工确认。`
         const objective = rawObjective.slice(0, 4000)
 
+        if (!isCurrent()) return fail('原任务或执行目录已变化，无法转交。')
         const adopted = await callBotDaemon(BOT_DAEMON.assistantAdoptThread, {
           threadId: session.threadId,
           objective,
@@ -2580,7 +2373,8 @@ export class TaskExecutionOrchestrator {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
         }
 
-        const executionCwd = this.executionCwdFor(session)
+        await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
+        const executionCwd = assertPanelDirectories(session.workspace)
         const checkResults = await runHostVerificationChecks(
           executionCwd,
           input.commands,
@@ -2649,7 +2443,8 @@ export class TaskExecutionOrchestrator {
           return fail('当前会话暂无可回退的轮次检查点')
         }
 
-        const executionCwd = this.executionCwdFor(session)
+        await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
+        const executionCwd = assertPanelDirectories(session.workspace)
         await revertLastTurn(
           executionCwd,
           checkpointSha,
@@ -2720,6 +2515,8 @@ export class TaskExecutionOrchestrator {
           return fail('仅 Worktree 隔离模式的会话需要执行采纳到主仓库操作')
         }
 
+        await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
+        assertPanelDirectories(session.workspace)
         const result = await adoptWorktreeChanges(
           session.workspace.worktreePath,
           session.workspace.repoRoot,
@@ -2767,7 +2564,7 @@ export class TaskExecutionOrchestrator {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
         }
 
-        const executionCwd = this.executionCwdFor(session)
+        const executionCwd = assertPanelDirectories(session.workspace)
         const collected = await collectDelivery(
           executionCwd,
           session.delivery?.baseSha,
@@ -2823,8 +2620,8 @@ export class TaskExecutionOrchestrator {
           }
 
           const { snapshot, context } = await cruxWorkspaceSnapshot()
-          const taskExists = snapshot.tasks.some(
-            (task) => task.id === session.taskId && task.spaceId === session.spaceId,
+          const taskExists = context.key === session.workspaceKey && snapshot.tasks.some(
+            task => task.id === session.taskId && task.spaceId === session.spaceId && task.createdAt === session.taskCreatedAt,
           )
           if (!taskExists) {
             return fail('在当前 crux 工作区中未找到对应任务，无法写入评论进展', 'NOT_FOUND')
@@ -2900,100 +2697,8 @@ export class TaskExecutionOrchestrator {
 
   async startReview(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>> {
     this.ensureInitialized()
-    try {
-      const parent = this.sessions.get(sessionId)
-      if (!parent) {
-        return fail('未找到对应的任务执行会话', 'NOT_FOUND')
-      }
-      if (isActiveTaskExecutionStatus(parent.status)) {
-        return fail('原执行会话仍在运行中，请等待本轮停稳后再发起独立审查')
-      }
-
-      const executionCwd = this.executionCwdFor(parent)
-      const collected = await collectDelivery(
-        executionCwd,
-        parent.delivery?.baseSha,
-        parent.workspace.isolation !== 'worktree',
-        parent.workspace.childWorktrees,
-      )
-      const hasAssistantOutput = parent.messages.some(
-        (m) => m.role === 'assistant' && m.text.trim().length > 0,
-      )
-      if (collected.files.length === 0 && !hasAssistantOutput) {
-        return fail('当前执行未产生代码改动或方案输出，暂无可独立审查的内容')
-      }
-
-      const parentExecutorName =
-        parent.executor.kind === 'defined_agent'
-          ? parent.executor.agentName
-          : parent.executor.crewName
-
-      const reviewContext: TaskExecutionReviewContext = {
-        parentSessionId: parent.id,
-        parentExecutorName,
-        files: collected.files.map((f) => ({
-          path: f.path,
-          status: f.status,
-          additions: f.additions,
-          deletions: f.deletions,
-        })),
-        checks: (parent.delivery?.checks ?? []).map((c) => ({
-          command: c.command,
-          passed: c.passed,
-          exitCode: c.exitCode,
-        })),
-      }
-
-      const childReq: TaskExecutionLaunchRequest = {
-        workspaceKey: parent.workspaceKey,
-        spaceId: parent.spaceId,
-        taskId: parent.taskId,
-        taskCreatedAt: parent.taskCreatedAt,
-        taskTitle: `[独立审查] ${parent.brief.taskTitle}`,
-        acceptanceCriteria: parent.brief.acceptanceCriteria,
-        confirmedNotes: parent.brief.confirmedNotes,
-        pinnedMaterials: parent.brief.pinnedMaterials,
-        matchedRuleTitles: parent.brief.matchedRuleTitles,
-        executor: parent.executor,
-        intent: 'review',
-        isolation: 'readonly',
-        repoRoot: executionCwd,
-        baseBranch: parent.workspace.worktreeBranch ?? parent.workspace.baseBranch,
-        instanceId: parent.engine.instanceId,
-        model: parent.engine.model,
-        ...(parent.engine.modelOptions?.length ? { modelOptions: parent.engine.modelOptions } : {}),
-        runtimeMode: parent.engine.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-        reviewContext,
-        externalRef: parent.externalRef,
-      }
-
-      const launched = await this.launch(childReq, parent.id)
-      if (!launched.ok) {
-        return launched
-      }
-
-      await this.withSessionLock(parent.id, async () => {
-        const latestParent = this.sessions.get(parent.id)
-        if (!latestParent) return
-        const now = new Date().toISOString()
-        this.saveAndEmit({
-          ...latestParent,
-          delivery: {
-            ...latestParent.delivery,
-            baseSha: latestParent.delivery?.baseSha ?? collected.baseSha,
-            files: collected.files,
-            checks: latestParent.delivery?.checks ?? [],
-            artifacts: collected.artifacts,
-            reviewSessionId: launched.data.id,
-          },
-          updatedAt: now,
-        })
-      })
-
-      return launched
-    } catch (error) {
-      return fail(formatUserFacingExecutionError(error, '发起独立审查会话失败'))
-    }
+    if (!this.sessions.has(sessionId)) return fail('未找到对应的任务执行会话', 'NOT_FOUND')
+    return fail(PANEL_READONLY_UNAVAILABLE, 'READONLY_UNAVAILABLE')
   }
 
   findSessionByThreadId(threadId: string): TaskExecutionSession | null {
@@ -3068,7 +2773,7 @@ export class TaskExecutionOrchestrator {
 
   private readonly orphans = new OrphanReconciler({
     current: id => this.disposed ? undefined : this.sessions.get(id),
-    directory: session => this.executionCwdFor(session),
+    directory: session => assertPanelDirectories(session.workspace),
     read: readConversationThread,
     retire: (id, current) => this.removeSession(id, { skipThreadDelete: true, detachIfDirty: true }, current)
   })
@@ -3139,6 +2844,7 @@ export class TaskExecutionOrchestrator {
         this.sessions.assertCurrent(sessionId)
         const hasWorktree =
           session.workspace.isolation === 'worktree' && Boolean(session.workspace.worktreePath)
+        if (hasWorktree && session.workspace.worktreeIdentity) assertPanelDirectories(session.workspace)
         const adopted = Boolean(session.delivery?.adoptedAt)
         let preserveDirtyWorktree = false
 
@@ -3216,6 +2922,7 @@ export class TaskExecutionOrchestrator {
         }
 
         if (hasWorktree && session.workspace.worktreePath && !preserveDirtyWorktree) {
+          if (session.workspace.worktreeIdentity) assertPanelDirectories(session.workspace)
           await removeWorktree(
             session.workspace.repoRoot,
             session.workspace.worktreePath,
@@ -3235,7 +2942,6 @@ export class TaskExecutionOrchestrator {
         this.deletedDuringPreparation.add(sessionId)
         this.stopRequestedDuringPreparation.delete(sessionId)
         this.stopPoller(sessionId)
-        this.requestMetaCache.delete(sessionId)
         this.runFailureCache.delete(sessionId)
 
         this.emitEvent({ type: 'session_removed', sessionId })

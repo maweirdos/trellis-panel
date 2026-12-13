@@ -1,4 +1,4 @@
-import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { isExternalPanelTask, type TaskExecutionSession } from '@shared/task-execution-session'
 import { useConversationNavigation } from '../../conversation-workbench/conversation-navigation-store'
 import { openExternalWorkItemInMyTasks } from '../../external-work/store'
 import { useMy } from '../../my/store'
@@ -43,8 +43,10 @@ export function openExecutionSessionConversation(
   session: TaskExecutionSession,
   mode: 'home' | 'global' = 'home',
 ): void {
-  const cwd = session.workspace.worktreePath ?? session.workspace.repoRoot
-  if (session.threadId && cwd) {
+  const cwd = session.workspace.isolation === 'worktree' ? session.workspace.worktreePath : session.workspace.repoRoot
+  if (session.threadId && cwd && session.intent === 'implement' && session.workspace.isolation !== 'readonly' &&
+    (session.workspaceKey === 'local' || isExternalPanelTask(session)) &&
+    useCrux.getState().workspaceContext.key === session.workspaceKey) {
     if (mode === 'global') {
       openConversationInGlobalChat({ threadId: session.threadId, cwd, source: 'code' })
       return

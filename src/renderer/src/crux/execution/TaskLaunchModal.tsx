@@ -26,10 +26,10 @@ import type {
   TaskExecutionEngineChoice,
   TaskExecutionIntent,
   TaskExecutionIsolation,
-  TaskExecutionLaunchRequest,
   TaskExecutionRepoInspection,
   TaskExecutionSession,
 } from '@shared/task-execution-session'
+import { panelSelectionError, PANEL_READONLY_UNAVAILABLE } from '@shared/task-execution-session'
 import { Select } from '../../components/Select'
 import {
   Button,
@@ -49,17 +49,18 @@ import { useCollaborationPlatform } from '../collaboration-platform-store'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { useLocalExecutionSlot } from '../local-execution-slot'
 import { useCrux } from '../store'
-import { projectRepoMemoryKey, resolveAgentBoundRepo, resolveAgentRuntimeMode } from '@workspace/collaboration/execution/agent-config'
+import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import {
   INTENT_OPTIONS,
-  buildExecutorPayload,
+  buildPanelLaunch,
   countActiveForChoice,
-  fetchApprovedRuleTitles,
   listLaunchExecutors,
   localizeEffortLabel,
+  panelPermissionLabel,
+  panelRuntimeMode,
+  panelScopeError,
   pickPreferredEngineAndModel,
   resolveCandidateRepo,
-  resolveDefaultModelForEngine,
   resolveInitialChoiceKey,
   resolveLaunchSubject,
   resolvePolicyAgent,
@@ -178,18 +179,16 @@ function TaskLaunchModalBody({
   const [useWorktree, setUseWorktree] = useState(true)
   const [syncRepoToAgent, setSyncRepoToAgent] = useState(true)
   const [repoManuallyPicked, setRepoManuallyPicked] = useState(false)
-  const [engines, setEngines] = useState<TaskExecutionEngineChoice[]>([])
-  const [enginesLoading, setEnginesLoading] = useState(false)
   const [selectedInstanceId, setSelectedInstanceId] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [selectedEffort, setSelectedEffort] = useState('')
   const [delegateToBot, setDelegateToBot] = useState(false)
   const [userNote, setUserNote] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [ruleTitles, setRuleTitles] = useState<string[]>([])
   const [launching, setLaunching] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(initialError ?? null)
   const autoPickedRef = useRef(false)
+  const repoRequest = useRef(0)
   const noteInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -207,7 +206,7 @@ function TaskLaunchModalBody({
     setDelegateToBot(false)
     setAdvancedOpen(false)
     setParentUmbrellaRepo(null)
-  }, [defaultChoiceKey, initialChoiceKey, initialError, open, subject.defaultIntent, subject.taskId])
+  }, [initialChoiceKey, initialError, open, subject.defaultIntent, subject.taskId, subject.taskCreatedAt, subject.workspaceKey])
 
   const selectedChoice: ExecutorChoice | null = useMemo(() => {
     if (choiceKey.startsWith('agent:')) {
@@ -227,16 +226,19 @@ function TaskLaunchModalBody({
     () => resolvePolicyAgent(selectedChoice, resolvedSnapshot),
     [resolvedSnapshot, selectedChoice],
   )
+  const defaults = useLocalExecutionSlot(state => state.defaultSlot)
+  const override = useLocalExecutionSlot(state => policyAgent && state.agentOverrides[policyAgent.id])
+  const agentSettings = useCollaborationPlatform(state => policyAgent && state.agentMeta[policyAgent.id])
   const agentSlot = useMemo(() => {
     if (!policyAgent) return undefined
     return resolveAgentSlot(policyAgent.id, {
       runtimeKind: policyAgent.runtimeKind,
       workingDirectory: policyAgent.workingDirectory,
     }).slot
-  }, [policyAgent, resolveAgentSlot])
+  }, [policyAgent, resolveAgentSlot, defaults, override, agentSettings])
   const agentMeta = useMemo(
     () => (policyAgent ? getAgentMeta(policyAgent.id) : undefined),
-    [getAgentMeta, policyAgent],
+    [getAgentMeta, policyAgent, agentSettings],
   )
   const boundRepoPath = useMemo(
     () => resolveAgentBoundRepo(policyAgent, agentSlot),
@@ -244,32 +246,40 @@ function TaskLaunchModalBody({
   )
 
   useEffect(() => {
-    if (agentMeta) {
-      setUseWorktree(agentMeta.isolationMode !== 'in_place')
-    }
-  }, [agentMeta?.isolationMode, policyAgent?.id])
+    setUseWorktree(agentMeta?.isolationMode !== 'in_place')
+  }, [agentMeta?.isolationMode, choiceKey, open])
 
-  const refreshEngines = useCallback(async (repoRoot?: string): Promise<void> => {
-    setEnginesLoading(true)
-    const result = await listEngines(repoRoot)
-    setEnginesLoading(false)
-    if (!result.ok) return
-    setEngines(result.data)
-    const picked = pickPreferredEngineAndModel(
-      result.data,
-      selectedInstanceId,
-      agentSlot,
-      policyAgent?.runtimeKind,
-      runtimeLaunchConfigs,
-    )
-    setSelectedInstanceId(picked.instanceId)
-    setSelectedModel(picked.model)
-    setSelectedEffort(picked.effortValue)
-  }, [agentSlot, listEngines, policyAgent?.runtimeKind, runtimeLaunchConfigs, selectedInstanceId])
+  const scopeError = panelScopeError(subject)
+  const requestedId = selectedInstanceId || agentSlot?.runtimeId
+  const catalogOwner = useMemo(() => open && intent === 'implement' && !scopeError && repoInfo && !repoLoading
+    ? { repoRoot: repoInfo.repoRoot, instanceId: requestedId }
+    : null, [open, intent, scopeError, repoInfo, repoLoading, requestedId, choiceKey, subject.workspaceKey])
+  const [catalog, setCatalog] = useState<{
+    owner: typeof catalogOwner
+    engines: TaskExecutionEngineChoice[]
+    error?: string
+  }>()
+  const enginesLoading = Boolean(catalogOwner && catalog?.owner !== catalogOwner)
+  const engines = useMemo(() => catalog?.owner === catalogOwner ? catalog.engines : [], [catalog, catalogOwner])
+  const catalogError = catalog?.owner === catalogOwner ? catalog.error : undefined
+  useEffect(() => {
+    if (!catalogOwner) return
+    let cancelled = false
+    void listEngines(catalogOwner).then(result => {
+      if (cancelled) return
+      setCatalog(result.ok ? { owner: catalogOwner, engines: result.data }
+        : { owner: catalogOwner, engines: [], error: result.error })
+    })
+    return () => { cancelled = true }
+  }, [catalogOwner, listEngines])
 
   const handlePickRepo = useCallback(async (): Promise<void> => {
+    const request = ++repoRequest.current
     setErrorText(null)
+    setRepoLoading(true)
     const result = await pickRepo()
+    if (request !== repoRequest.current) return
+    setRepoLoading(false)
     if (!result.ok) {
       setErrorText(result.error)
       return
@@ -277,21 +287,20 @@ function TaskLaunchModalBody({
     if (result.data) {
       setRepoInfo(result.data)
       setParentUmbrellaRepo(null)
-      setSelectedBranch(result.data.currentBranch ?? result.data.branches[0] ?? '')
-      setUseWorktree(Boolean(result.data.safeForWorktree) && agentMeta?.isolationMode !== 'in_place')
+      setSelectedBranch(result.data.currentBranch ?? '')
       setRepoManuallyPicked(true)
       setSyncRepoToAgent(true)
-      rememberProjectRepo(repoMemKey, result.data.repoRoot)
-      void refreshEngines(result.data.repoRoot)
     }
-  }, [agentMeta?.isolationMode, pickRepo, refreshEngines, rememberProjectRepo, repoMemKey])
+  }, [pickRepo])
 
   const handleFocusSubRepo = useCallback(async (childRepoRoot: string): Promise<void> => {
     if (!repoInfo) return
+    const request = ++repoRequest.current
     setErrorText(null)
     setRepoLoading(true)
     const umbrella = parentUmbrellaRepo ?? repoInfo
     const result = await inspectRepo(childRepoRoot)
+    if (request !== repoRequest.current) return
     setRepoLoading(false)
     if (!result.ok) {
       setErrorText(result.error)
@@ -299,31 +308,29 @@ function TaskLaunchModalBody({
     }
     setParentUmbrellaRepo(umbrella)
     setRepoInfo(result.data)
-    setSelectedBranch(result.data.currentBranch ?? result.data.branches[0] ?? '')
-    setUseWorktree(Boolean(result.data.safeForWorktree) && agentMeta?.isolationMode !== 'in_place')
-    void refreshEngines(result.data.repoRoot)
-  }, [agentMeta?.isolationMode, inspectRepo, parentUmbrellaRepo, refreshEngines, repoInfo])
+    setSelectedBranch(result.data.currentBranch ?? '')
+  }, [inspectRepo, parentUmbrellaRepo, repoInfo])
 
   const handleRestoreUmbrellaRepo = useCallback((): void => {
     if (!parentUmbrellaRepo) return
+    repoRequest.current++
+    setRepoLoading(false)
     setErrorText(null)
     setRepoInfo(parentUmbrellaRepo)
     setParentUmbrellaRepo(null)
-    setSelectedBranch(parentUmbrellaRepo.currentBranch ?? parentUmbrellaRepo.branches[0] ?? '')
-    setUseWorktree(Boolean(parentUmbrellaRepo.safeForWorktree) && agentMeta?.isolationMode !== 'in_place')
-    void refreshEngines(parentUmbrellaRepo.repoRoot)
-  }, [agentMeta?.isolationMode, parentUmbrellaRepo, refreshEngines])
+    setSelectedBranch(parentUmbrellaRepo.currentBranch ?? '')
+  }, [parentUmbrellaRepo])
 
   useEffect(() => {
-    if (!open) return
-    let cancelled = false
+    const request = ++repoRequest.current
+    if (!open || scopeError) return
+    setParentUmbrellaRepo(null)
+    setRepoInfo(null)
+    setSelectedBranch('')
     const candidate = resolveCandidateRepo(sessions, subject, policyAgent, agentSlot, getProjectRepo)
 
     if (!candidate) {
-      setRepoInfo(null)
-      setSelectedBranch('')
       setRepoLoading(false)
-      void refreshEngines()
       if (autoPickRepoOnMissing && !autoPickedRef.current) {
         autoPickedRef.current = true
         void handlePickRepo()
@@ -333,66 +340,46 @@ function TaskLaunchModalBody({
 
     setRepoLoading(true)
     void inspectRepo(candidate).then((result) => {
-      if (cancelled) return
+      if (request !== repoRequest.current) return
       setRepoLoading(false)
       if (result.ok) {
         setRepoInfo(result.data)
-        setSelectedBranch(result.data.currentBranch ?? result.data.branches[0] ?? '')
-        setUseWorktree(Boolean(result.data.safeForWorktree) && agentMeta?.isolationMode !== 'in_place')
+        setSelectedBranch(result.data.currentBranch ?? '')
         setSyncRepoToAgent(!boundRepoPath)
         setRepoManuallyPicked(false)
-        void refreshEngines(result.data.repoRoot)
       } else {
-        setRepoInfo(null)
-        void refreshEngines()
+        setErrorText(result.error)
         if (autoPickRepoOnMissing && !autoPickedRef.current) {
           autoPickedRef.current = true
           void handlePickRepo()
         }
       }
     })
-    return () => {
-      cancelled = true
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, boundRepoPath, policyAgent?.id, repoMemKey])
+    return () => { repoRequest.current++ }
+  }, [open, boundRepoPath, choiceKey, repoMemKey, scopeError, subject.taskId, subject.taskCreatedAt, subject.workspaceKey])
 
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    void fetchApprovedRuleTitles(isExternalSubject, subject.spaceId, workspaceContext).then((titles) => {
-      if (!cancelled) setRuleTitles(titles)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isExternalSubject, open, subject.spaceId, workspaceContext])
-
+  const picked = pickPreferredEngineAndModel(engines, selectedInstanceId, agentSlot, runtimeLaunchConfigs)
+  const model = selectedModel || picked.model
   const selectedEngine = useMemo(
-    () => engines.find((item) => item.instanceId === selectedInstanceId) ?? engines[0] ?? null,
-    [engines, selectedInstanceId],
+    () => engines.find(item => item.instanceId === requestedId) ?? null,
+    [engines, requestedId],
   )
   const engineOptions = useMemo(
     () =>
       engines.map((item) => ({
         value: item.instanceId,
         label: item.displayName,
-        disabled: Boolean(item.unavailableReason) && item.models.length === 0,
       })),
     [engines],
   )
-  const modelOptions = useMemo(() => {
-    const base = (selectedEngine?.models ?? []).map((item) => ({ value: item.id, label: item.displayName }))
-    if (selectedModel && !base.some((item) => item.value === selectedModel)) {
-      return [{ value: selectedModel, label: selectedModel }, ...base]
-    }
-    return base
-  }, [selectedEngine?.models, selectedModel])
+  const modelOptions = useMemo(() => (selectedEngine?.models ?? [])
+    .map(item => ({ value: item.id, label: item.displayName })), [selectedEngine?.models])
 
   const reasoningOption = useMemo(
-    () => resolveReasoningOptionForModel(selectedEngine, selectedModel),
-    [selectedEngine, selectedModel],
+    () => resolveReasoningOptionForModel(selectedEngine, model),
+    [selectedEngine, model],
   )
+  const effort = selectedEffort || resolvePresetReasoningEffort(selectedEngine, model, runtimeLaunchConfigs).value
   const effortOptions = useMemo(
     () =>
       (reasoningOption?.choices ?? []).map((choice) => ({
@@ -413,34 +400,43 @@ function TaskLaunchModalBody({
   )
 
   const handleEngineChange = (instanceId: string): void => {
+    setErrorText(null)
     setSelectedInstanceId(instanceId)
-    const nextEngine = engines.find((item) => item.instanceId === instanceId)
-    if (nextEngine) {
-      const nextModel = resolveDefaultModelForEngine(nextEngine)
-      setSelectedModel(nextModel)
-      setSelectedEffort(resolvePresetReasoningEffort(nextEngine, nextModel, runtimeLaunchConfigs).value)
-    } else {
-      setSelectedEffort('')
-    }
+    setSelectedModel('')
+    setSelectedEffort('')
   }
 
   const handleModelChange = (nextModel: string): void => {
+    setErrorText(null)
     setSelectedModel(nextModel)
-    setSelectedEffort(resolvePresetReasoningEffort(selectedEngine, nextModel, runtimeLaunchConfigs).value)
+    setSelectedEffort('')
   }
 
-  const isReadonlyIntent = intent === 'plan' || intent === 'review'
-  const canUseWorktree = Boolean(repoInfo?.safeForWorktree)
+  const isReadonlyIntent = intent !== 'implement'
   const effectiveIsolation: TaskExecutionIsolation = isReadonlyIntent
     ? 'readonly'
-    : useWorktree && canUseWorktree
+    : useWorktree
       ? 'worktree'
       : 'direct'
 
-  const resolvedRuntimeMode = useMemo(() => {
-    if (agentMeta && agentSlot) return resolveAgentRuntimeMode(agentMeta, agentSlot)
-    return 'full-access' as const
-  }, [agentMeta, agentSlot])
+  const resolvedRuntimeMode = requestedId && requestedId === agentSlot?.runtimeId
+    ? panelRuntimeMode(policyAgent?.id, agentSlot)
+    : 'approval-required'
+  const activeEffortOption = reasoningOption && effort ? [{ id: reasoningOption.id, value: effort }] : undefined
+  const pending = repoLoading || enginesLoading
+  const blocker = ((): string | undefined => {
+    if (scopeError) return scopeError
+    if (isReadonlyIntent) return PANEL_READONLY_UNAVAILABLE
+    if (!policyAgent) return '请选择可用的 Agent 或有 Agent 队长的小队。'
+    if (pending) return undefined
+    if (!repoInfo) return '请先选择工作目录。'
+    if (useWorktree && (!repoInfo.safeForWorktree || repoInfo.childRepos?.some(child => !child.safeForWorktree))) {
+      return '无法创建完整工作树。请选择其他仓库，或在高级选项中明确选择原地执行。'
+    }
+    if (catalogError) return catalogError
+    if (!requestedId) return '请选择本机引擎和模型。'
+    return panelSelectionError(selectedEngine, model, activeEffortOption)
+  })()
 
   const maxConcurrency = agentMeta?.concurrency ?? (effectiveIsolation === 'worktree' ? 2 : 1)
   const activeCount = useMemo(
@@ -455,66 +451,34 @@ function TaskLaunchModalBody({
   }, [currentSpaceId, isExternalSubject, resolvedSnapshot?.spaces, subject.spaceId])
 
   const handleSubmit = async (): Promise<void> => {
-    if (launching || !selectedChoice) return
-    if (!repoInfo?.repoRoot && !isReadonlyIntent) {
-      setErrorText('需先选择本地代码仓库才能编码实现。')
+    if (!open || launching || pending || blocker || !selectedChoice || !repoInfo || !selectedEngine) return
+    const request = buildPanelLaunch({
+      subject, snapshot: resolvedSnapshot, choice: selectedChoice, repo: repoInfo, engine: selectedEngine,
+      model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode, maxConcurrency,
+      intent, isolation: effectiveIsolation, baseBranch: selectedBranch, userNote,
+      ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
+    })
+    if (!request.ok) {
+      setErrorText(request.error)
       return
     }
-    const payloadExecutor = buildExecutorPayload(selectedChoice, resolvedSnapshot)
-    if (!payloadExecutor) return
 
     setErrorText(null)
     setLaunching(true)
-
-    if (repoInfo?.repoRoot) {
-      rememberProjectRepo(repoMemKey, repoInfo.repoRoot)
-      if (policyAgent && syncRepoToAgent && (repoManuallyPicked || !boundRepoPath)) {
-        setAgentSlotOverride(policyAgent.id, {
-          workingDirectory: 'repo',
-          localWorkdirPath: repoInfo.repoRoot,
-        })
-      }
-    }
-
-    const trimmedNote = userNote.trim()
-    const spaceName = resolvedSnapshot?.spaces.find((s) => s.id === subject.spaceId)?.name
-    const activeEffortOption = reasoningOption && selectedEffort
-      ? [{ id: reasoningOption.id, value: selectedEffort }]
-      : undefined
-    const request: TaskExecutionLaunchRequest = {
-      workspaceKey: subject.workspaceKey ?? workspaceContext.key,
-      spaceId: subject.spaceId,
-      ...(spaceName ? { spaceName } : {}),
-      taskId: subject.taskId,
-      ...(subject.taskCreatedAt ? { taskCreatedAt: subject.taskCreatedAt } : {}),
-      taskTitle: subject.taskTitle,
-      ...(subject.taskDescription ? { taskDescription: subject.taskDescription } : {}),
-      ...(subject.acceptanceCriteria.length > 0 ? { acceptanceCriteria: subject.acceptanceCriteria } : {}),
-      ...(subject.confirmedNotes.length > 0 ? { confirmedNotes: subject.confirmedNotes } : {}),
-      ...(subject.pinnedMaterials.length > 0 ? { pinnedMaterials: subject.pinnedMaterials } : {}),
-      ...(ruleTitles.length > 0 ? { matchedRuleTitles: ruleTitles } : {}),
-      ...payloadExecutor,
-      intent,
-      isolation: effectiveIsolation,
-      ...(repoInfo?.repoRoot ? { repoRoot: repoInfo.repoRoot } : {}),
-      ...(selectedBranch ? { baseBranch: selectedBranch } : {}),
-      ...(selectedEngine?.instanceId ? { instanceId: selectedEngine.instanceId } : {}),
-      ...(selectedModel ? { model: selectedModel } : {}),
-      ...(activeEffortOption ? { modelOptions: activeEffortOption } : {}),
-      runtimeMode: resolvedRuntimeMode,
-      maxConcurrency,
-      ...(trimmedNote ? { userNote: trimmedNote } : {}),
-      ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
-      ...(subject.externalRef ? { externalRef: subject.externalRef } : {}),
-    }
-
-    const result = await launch(request)
+    const result = await launch(request.data)
     setLaunching(false)
     if (!result.ok) {
       setErrorText(result.error)
       return
     }
 
+    rememberProjectRepo(repoMemKey, repoInfo.repoRoot)
+    if (policyAgent && syncRepoToAgent && (repoManuallyPicked || !boundRepoPath)) {
+      setAgentSlotOverride(policyAgent.id, {
+        workingDirectory: 'repo',
+        localWorkdirPath: repoInfo.repoRoot,
+      })
+    }
     onClose()
     companion?.openTaskExecution({
       sessionId: result.data.id,
@@ -534,10 +498,10 @@ function TaskLaunchModalBody({
   }
 
   const isolationSummary = effectiveIsolation === 'worktree'
-    ? '独立 Worktree'
+    ? '独立工作树'
     : effectiveIsolation === 'readonly'
-      ? '只读模式'
-      : '当前目录'
+      ? '只读不可用'
+      : '直接修改原目录'
   const advancedSummary = [
     isolationSummary,
     delegateToBot ? 'CruxBot 关注' : null,
@@ -560,7 +524,7 @@ function TaskLaunchModalBody({
         </button>
       </header>
 
-      <div className="te-modal-body">
+      <div className="te-modal-body my-scrollbar">
         <div className="te-modal-source-pill" title={`${subject.taskId} · ${subject.taskTitle}`}>
           <span className="shrink-0 font-mono text-my-tertiary">{subject.taskId}</span>
           <span className="min-w-0 flex-1 truncate text-my-primary">{subject.taskTitle}</span>
@@ -746,19 +710,20 @@ function TaskLaunchModalBody({
 
           <div className="te-popover-field min-w-0">
             <span className="te-field-label">基线分支</span>
-            {branchOptions.length > 0 ? (
+            {useWorktree && branchOptions.length > 0 ? (
               <Select
                 size="sm"
                 value={selectedBranch}
                 options={branchOptions}
                 onChange={setSelectedBranch}
                 ariaLabel="基线分支"
+                placeholder="当前 HEAD"
                 className="w-full"
               />
             ) : (
               <div className="te-modal-readonly-box">
                 <GitBranch size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                <span className="truncate text-my-tertiary">{repoInfo ? '复合工作区' : '未选仓库'}</span>
+                <span className="truncate text-my-tertiary">{repoInfo?.currentBranch ?? (repoInfo ? '当前目录' : '未选仓库')}</span>
               </div>
             )}
           </div>
@@ -817,12 +782,13 @@ function TaskLaunchModalBody({
         <div className={effortOptions.length > 0 ? 'te-modal-grid-engine te-modal-grid-engine--with-effort' : 'te-modal-grid-engine'}>
           <div className="te-popover-field min-w-0">
             <span className="te-field-label">Runtime</span>
-            {engines.length > 1 ? (
+            {engines.length > 0 ? (
               <Select
                 size="sm"
                 value={selectedEngine?.instanceId ?? ''}
                 options={engineOptions}
                 onChange={handleEngineChange}
+                placeholder="选择实例"
                 ariaLabel="选择 Runtime"
                 className="w-full"
               />
@@ -832,7 +798,7 @@ function TaskLaunchModalBody({
                 <span className="truncate text-my-primary">
                   {enginesLoading && engines.length === 0
                     ? '探测中…'
-                    : selectedEngine?.displayName ?? '自动选用'}
+                    : isReadonlyIntent ? '只读不可用' : repoInfo ? '无可用实例' : '待选目录'}
                 </span>
               </div>
             )}
@@ -843,7 +809,7 @@ function TaskLaunchModalBody({
             {modelOptions.length > 0 ? (
               <Select
                 size="sm"
-                value={selectedModel}
+                value={model}
                 options={modelOptions}
                 onChange={handleModelChange}
                 ariaLabel="选择可用模型"
@@ -854,7 +820,7 @@ function TaskLaunchModalBody({
                 <span className="truncate text-my-tertiary">
                   {enginesLoading && engines.length === 0
                     ? '探测中…'
-                    : selectedEngine?.unavailableReason ?? '默认模型'}
+                    : '待选模型'}
                 </span>
               </div>
             )}
@@ -865,9 +831,10 @@ function TaskLaunchModalBody({
               <span className="te-field-label">思考程度</span>
               <Select
                 size="sm"
-                value={selectedEffort}
+                value={effort}
                 options={effortOptions}
-                onChange={setSelectedEffort}
+                onChange={value => { setSelectedEffort(value); setErrorText(null) }}
+                placeholder="跟随引擎"
                 ariaLabel="选择思考程度"
                 className="w-full"
               />
@@ -886,7 +853,7 @@ function TaskLaunchModalBody({
                 title={option.hint}
                 className="my-segment my-segment-label flex-1"
                 aria-pressed={intent === option.value}
-                onClick={() => setIntent(option.value)}
+                onClick={() => { setIntent(option.value); setErrorText(null) }}
               >
                 {option.label}
               </button>
@@ -895,11 +862,13 @@ function TaskLaunchModalBody({
         </div>
 
         {/* 仅阻塞提示 */}
-        {!repoInfo && !repoLoading && !isReadonlyIntent && (
+        {!isReadonlyIntent && repoInfo && (
           <p className="te-modal-hint" role="status">
-            需先选定本地代码仓库才能编码实现。
+            {useWorktree ? '在独立工作树中运行，工具权限仍由个人引擎控制。' : '直接修改原目录。'}
+            {panelPermissionLabel(resolvedRuntimeMode)}。
           </p>
         )}
+        {blocker && <p className="te-modal-hint" role="status">{blocker}</p>}
         {selectedChoice && activeCount >= maxConcurrency && (
           <p className="te-modal-hint" role="status">
             并发已满（{activeCount}/{maxConcurrency}），将自动排队。
@@ -936,12 +905,11 @@ function TaskLaunchModalBody({
             <div className="te-modal-advanced-panel">
               {!isReadonlyIntent && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-my-xs text-my-secondary">启用独立 Worktree 隔离</span>
+                  <span className="text-my-xs text-my-secondary">使用独立工作树</span>
                   <Switch
-                    checked={useWorktree && canUseWorktree}
-                    disabled={!canUseWorktree}
-                    label="启用独立 Worktree 隔离"
-                    onChange={setUseWorktree}
+                    checked={useWorktree}
+                    label="使用独立工作树"
+                    onChange={value => { setUseWorktree(value); setErrorText(null) }}
                   />
                 </div>
               )}
@@ -986,7 +954,7 @@ function TaskLaunchModalBody({
           </DisclosureGrid>
         </div>
 
-        {errorText && (
+        {errorText && errorText !== blocker && (
           <div className="te-alert-inline" role="alert">
             {errorText}
           </div>
@@ -1006,7 +974,7 @@ function TaskLaunchModalBody({
           <Button
             size="sm"
             variant="primary"
-            disabled={launching || !selectedChoice || (!repoInfo?.repoRoot && !isReadonlyIntent)}
+            disabled={launching || pending || Boolean(blocker) || !selectedChoice || !selectedEngine || !repoInfo}
             onClick={() => void handleSubmit()}
           >
             {launching

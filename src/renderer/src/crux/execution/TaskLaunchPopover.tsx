@@ -1,11 +1,7 @@
 import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
-import type {
-  TaskExecutionIsolation,
-  TaskExecutionLaunchRequest,
-  TaskExecutionSession,
-} from '@shared/task-execution-session'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { getRuntimeInventorySnapshot } from '../../acp/useRuntimeInventoryRefresh'
 import {
   Button,
@@ -19,17 +15,18 @@ import {
 import { AgentAvatar } from '../AgentAvatar'
 import { useCollaborationPlatform } from '../collaboration-platform-store'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { useLocalExecutionSlot } from '../local-execution-slot'
+import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '../local-execution-slot'
 import { CreateAgentModal } from '../pages/AgentModals'
 import { useCrux } from '../store'
-import { projectRepoMemoryKey, resolveAgentRuntimeMode } from '@workspace/collaboration/execution/agent-config'
 import {
-  buildExecutorPayload,
   compactBasename,
   countActiveForChoice,
-  fetchApprovedRuleTitles,
   hasLaunchExecutors,
+  launchQuickPanel,
   listLaunchExecutors,
+  panelPermissionLabel,
+  panelRuntimeMode,
+  panelScopeError,
   resolveCandidateRepo,
   resolveLaunchSubject,
   resolvePolicyAgent,
@@ -137,13 +134,10 @@ export function TaskLaunchPopover({
   const setModule = useCrux((state) => state.setModule)
 
   const sessions = useTaskExecutions((state) => state.sessions)
-  const launch = useTaskExecutions((state) => state.launch)
 
   const resolveAgentSlot = useLocalExecutionSlot((state) => state.resolveAgentSlot)
   const getAgentMeta = useCollaborationPlatform((state) => state.getAgentMeta)
   const getProjectRepo = useCollaborationPlatform((state) => state.getProjectRepo)
-  const rememberProjectRepo = useCollaborationPlatform((state) => state.rememberProjectRepo)
-  const runtimeLaunchConfigs = useCollaborationPlatform((state) => state.runtimeLaunchConfigs)
 
   const resolvedSnapshot = snapshotProp ?? storeSnapshot
   const subject = useMemo(
@@ -151,6 +145,7 @@ export function TaskLaunchPopover({
     [resolvedSnapshot, subjectProp, taskProp, workspaceContext.key],
   )
   const isExternalSubject = subject.spaceId.startsWith('external:')
+  const scopeError = panelScopeError(subject)
   const hasExecutors = useMemo(
     () => hasLaunchExecutors(resolvedSnapshot, subjectProp, taskProp),
     [resolvedSnapshot, subjectProp, taskProp],
@@ -210,7 +205,8 @@ export function TaskLaunchPopover({
     const meta = policyAgent ? getAgentMeta(policyAgent.id) : undefined
     const candidateRepo = resolveCandidateRepo(sessions, subject, policyAgent, slot, getProjectRepo)
     const active = countActiveForChoice(sessions, choice)
-    const parts: string[] = []
+    const parts: string[] = [slot?.runtimeId ? resolveRuntimeDisplayName(slot, getRuntimeInventorySnapshot()) : '待选引擎']
+    if (slot?.runtimeId) parts.push(slot.model === 'follow-runtime' ? '默认模型' : slot.model)
     if (candidateRepo) {
       parts.push(compactBasename(candidateRepo))
     } else if (choice.kind === 'crew') {
@@ -220,6 +216,10 @@ export function TaskLaunchPopover({
     }
     if (active > 0) {
       parts.push(`工作中 ${active}/${meta?.concurrency ?? 2}`)
+    }
+    if (subject.defaultIntent === 'implement' && candidateRepo && slot?.runtimeId) {
+      parts.push(meta?.isolationMode === 'in_place' ? '原地执行' : '独立工作树')
+      parts.push(panelPermissionLabel(panelRuntimeMode(policyAgent?.id, slot)))
     }
     return parts.join(' · ')
   }
@@ -238,101 +238,24 @@ export function TaskLaunchPopover({
 
   const handleQuickLaunch = async (choice: ExecutorChoice, closeMenu: () => void): Promise<void> => {
     if (launchingKey) return
-    const policyAgent = resolvePolicyAgent(choice, resolvedSnapshot)
-    const slot = policyAgent
-      ? resolveAgentSlot(policyAgent.id, {
-          runtimeKind: policyAgent.runtimeKind,
-          workingDirectory: policyAgent.workingDirectory,
-        }).slot
-      : undefined
-    const agentMeta = policyAgent ? getAgentMeta(policyAgent.id) : undefined
-    const intent = subject.defaultIntent
-    const isReadonly = intent === 'plan' || intent === 'review'
-    const candidateRepo = resolveCandidateRepo(sessions, subject, policyAgent, slot, getProjectRepo)
-
-    if (!candidateRepo && !isReadonly) {
-      closeMenu()
-      openConfigModal(choice.key, { autoPickRepo: true })
-      return
-    }
-
-    const payloadExecutor = buildExecutorPayload(choice, resolvedSnapshot)
-    if (!payloadExecutor) return
-
     setLaunchingKey(choice.key)
-    // 秒开架构：不再在下拉菜单里同步阻塞等 inspectRepo + listEngines！
-    // 直接根据 Agent 预设槽位与 Runtime 默认配置组装请求，立即切入执行舞台，由后台并行准备工作树与单引擎探测。
-    const runtimeKey = slot?.runtimeKind ?? payloadExecutor.preferredRuntimeKind ?? 'codex'
-    const preferredInstanceId =
-      runtimeKey === 'claude-code' ? 'claude' : runtimeKey === 'custom' ? 'pi' : 'codex'
-    const runtimeCfg =
-      runtimeLaunchConfigs[preferredInstanceId]
-      ?? runtimeLaunchConfigs[runtimeKey]
-      ?? (preferredInstanceId === 'claude' ? runtimeLaunchConfigs['claude-code'] : undefined)
-    const presetModel =
-      slot?.model && slot.model !== 'follow-runtime' ? slot.model : undefined
-    const presetEffort =
-      (presetModel ? runtimeCfg?.reasoningEffortByModel?.[presetModel] : undefined)
-      ?? runtimeCfg?.defaultReasoningEffort
-    const modelOptions =
-      presetEffort && preferredInstanceId === 'codex'
-        ? [{ id: 'reasoningEffort', value: presetEffort }]
-        : undefined
-
-    const ruleTitles = isExternalSubject
-      ? []
-      : await fetchApprovedRuleTitles(isExternalSubject, subject.spaceId, workspaceContext).catch(() => [])
-    const isolation: TaskExecutionIsolation = isReadonly
-      ? 'readonly'
-      : agentMeta?.isolationMode === 'in_place'
-        ? 'direct'
-        : 'worktree'
-    const runtimeMode =
-      agentMeta && slot ? resolveAgentRuntimeMode(agentMeta, slot) : ('full-access' as const)
-    const spaceName = resolvedSnapshot?.spaces.find((item) => item.id === subject.spaceId)?.name
-
-    if (candidateRepo) {
-      rememberProjectRepo(projectRepoMemoryKey(subject), candidateRepo)
+    try {
+      const result = await launchQuickPanel(subject, resolvedSnapshot, choice)
+      closeMenu()
+      if (!result.ok) {
+        openConfigModal(choice.key, { error: result.error, autoPickRepo: result.code === 'REPO_REQUIRED' })
+        return
+      }
+      companion?.openTaskExecution({
+        sessionId: result.data.id,
+        taskId: subject.taskId,
+        title: `${subject.taskId} · ${subject.taskTitle}`,
+      })
+      onSessionLaunched?.(result.data)
+      onOpenSession?.(result.data)
+    } finally {
+      setLaunchingKey(null)
     }
-
-    const request: TaskExecutionLaunchRequest = {
-      workspaceKey: subject.workspaceKey ?? workspaceContext.key,
-      spaceId: subject.spaceId,
-      ...(spaceName ? { spaceName } : {}),
-      taskId: subject.taskId,
-      ...(subject.taskCreatedAt ? { taskCreatedAt: subject.taskCreatedAt } : {}),
-      taskTitle: subject.taskTitle,
-      ...(subject.taskDescription ? { taskDescription: subject.taskDescription } : {}),
-      ...(subject.acceptanceCriteria.length > 0 ? { acceptanceCriteria: subject.acceptanceCriteria } : {}),
-      ...(subject.confirmedNotes.length > 0 ? { confirmedNotes: subject.confirmedNotes } : {}),
-      ...(subject.pinnedMaterials.length > 0 ? { pinnedMaterials: subject.pinnedMaterials } : {}),
-      ...(ruleTitles.length > 0 ? { matchedRuleTitles: ruleTitles } : {}),
-      ...payloadExecutor,
-      intent,
-      isolation,
-      ...(candidateRepo ? { repoRoot: candidateRepo } : {}),
-      instanceId: preferredInstanceId,
-      ...(presetModel ? { model: presetModel } : {}),
-      ...(modelOptions?.length ? { modelOptions } : {}),
-      runtimeMode,
-      maxConcurrency: agentMeta?.concurrency ?? (isolation === 'worktree' ? 2 : 1),
-      ...(subject.externalRef ? { externalRef: subject.externalRef } : {}),
-    }
-
-    const result = await launch(request)
-    setLaunchingKey(null)
-    closeMenu()
-    if (!result.ok) {
-      openConfigModal(choice.key, { error: result.error })
-      return
-    }
-    companion?.openTaskExecution({
-      sessionId: result.data.id,
-      taskId: subject.taskId,
-      title: `${subject.taskId} · ${subject.taskTitle}`,
-    })
-    onSessionLaunched?.(result.data)
-    onOpenSession?.(result.data)
   }
 
   return (
@@ -341,7 +264,7 @@ export function TaskLaunchPopover({
         align={align}
         placement={placement}
         gap={6}
-        width={272}
+        width={340}
         layoutKey={filteredChoices.length}
         disabled={disabled}
         className={className}
@@ -351,7 +274,7 @@ export function TaskLaunchPopover({
         trigger={({ open, toggle }) => trigger({ open, toggle, hasExecutors })}
       >
         {(close) =>
-          allChoices.length === 0 ? (
+          scopeError ? <p role="status" className="te-modal-hint px-2 py-1">{scopeError}</p> : allChoices.length === 0 ? (
             <div className="te-quick-empty">
               <div className="te-quick-empty-title">请先创建执行 Agent</div>
               <p className="te-quick-empty-desc">
@@ -396,7 +319,7 @@ export function TaskLaunchPopover({
                 </div>
               ) : null}
 
-              <DropdownHeader>指派并立即启动</DropdownHeader>
+              <DropdownHeader>{subject.defaultIntent === 'implement' ? '启动个人工作区' : '选择工作区参数'}</DropdownHeader>
 
               {filteredChoices.length > 0 ? (
                 <div className="te-quick-list">
@@ -423,7 +346,7 @@ export function TaskLaunchPopover({
                               </span>
                             )}
                           </span>
-                          <span className="te-quick-row-text">
+                          <span className="te-quick-row-text" title={subText}>
                             <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
                             <span className="te-quick-row-sub">{subText}</span>
                           </span>
@@ -460,7 +383,7 @@ export function TaskLaunchPopover({
                 icon={<SlidersHorizontal size={13} aria-hidden="true" />}
                 onClick={() => {
                   close()
-                  openConfigModal(allChoices[0]?.key)
+                  openConfigModal()
                 }}
               >
                 自定义工作区参数…

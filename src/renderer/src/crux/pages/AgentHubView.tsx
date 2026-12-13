@@ -5,9 +5,9 @@ import {
   FolderGit2, GitBranch, Globe, History, Loader2, Lock, Maximize2, MessageCircle,
   Minimize2, Monitor, MoreHorizontal, PauseCircle, Pencil, PlayCircle, Plug, Plus,
   RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles, Square,
-  Star, Trash2, Users2, Wifi, Workflow, Wrench, X, Zap
+  Star, Trash2, Users2, Workflow, Wrench, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxRuntimeKind, CruxSnapshot, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxWorkingDirectoryMode } from '@shared/crux'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
@@ -21,7 +21,7 @@ import { useConversationNavigation } from '../../conversation-workbench/conversa
 import { openWorkOrigin } from '../../conversation-workbench/ConversationOriginChip'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../../conversation-workbench/SessionDeleteConfirmModal'
 import { formatRelativeTime } from '../../acp/conversation-selection'
-import { runtimeHealthLabel } from '../../acp/runtime-status'
+import { runtimeHealthLabel } from '../../acp/runtime-settings'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { ToolBrandIcon } from '../../components/ToolBrandIcon'
 import { Button, Checkbox, EmptyState, Switch, Tooltip } from '../../my/ui'
@@ -40,30 +40,27 @@ import {
 } from '../collaboration-platform-store'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import {
+  isAgentLocalPath,
   matchDetectedRuntime,
-  MODEL_PRESET_OPTIONS,
   resolveRuntimeBrandId,
   resolveRuntimeDisplayName,
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS
 } from '../local-execution-slot'
-import { RuntimePicker } from '../RuntimePicker'
+import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '../RuntimePicker'
 import { statusOf, useCrux } from '../store'
 import {
   AGENT_PRESENCE_META,
   computeAgentPresenceFromSessions,
   isActiveTaskExecutionStatus,
   TASK_EXECUTION_STATUS_META,
-  type TaskExecutionExecutor,
   type TaskExecutionSession
 } from '@shared/task-execution-session'
 import { openExecutionSessionConversation, openFocusedConversationInHome } from '../execution/navigation'
 import { taskExecutionApi } from '../execution/api'
+import { launchAssignedTask, rerunPanelSession } from '../execution/launch-helpers'
 import { useTaskExecutions } from '../execution/useTaskExecutions'
-import {
-  resolveAgentBoundRepo,
-  resolveAgentRuntimeMode,
-} from '@workspace/collaboration/execution/agent-config'
+import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
 
@@ -125,43 +122,11 @@ function buildAgentInput(agent: CruxAgent): CruxAgentInput & { id: string } {
     description: agent.description,
     instructions: agent.instructions,
     skillIds: agent.skillIds,
-    repositories: agent.repositories,
     runtimeKind: agent.runtimeKind,
     workingDirectory: agent.workingDirectory,
     enabled: agent.enabled,
     archived: agent.archived
   }
-}
-
-/**
- * 解析执行器（Agent 或 Crew）对应的指令文本与关联技能列表，供派发与重跑共用。
- */
-function resolveExecutorContext(
-  snapshot: Pick<CruxSnapshot, 'agents' | 'crews' | 'skills'>,
-  executor: TaskExecutionExecutor
-): {
-  agent?: CruxAgent
-  executorInstructions?: string
-  executorSkills: Array<{ name: string; content: string }>
-} {
-  const crew = executor.kind === 'crew'
-    ? snapshot.crews.find((item) => item.id === executor.crewId)
-    : undefined
-  const agent = executor.kind === 'defined_agent'
-    ? snapshot.agents.find((item) => item.id === executor.agentId)
-    : crew?.captain.kind === 'agent'
-      ? snapshot.agents.find((item) => item.id === crew.captain.id)
-      : executor.kind === 'crew' && executor.captainAgentId
-        ? snapshot.agents.find((item) => item.id === executor.captainAgentId)
-        : undefined
-  const executorSkills = (agent?.skillIds ?? [])
-    .map((id) => snapshot.skills.find((skill) => skill.id === id))
-    .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill))
-    .map((skill) => ({ name: skill.name, content: skill.content }))
-  const executorInstructions = crew
-    ? [crew.instructions, agent?.instructions].filter((val): val is string => Boolean(val?.trim())).join('\n\n') || undefined
-    : agent?.instructions?.trim() || undefined
-  return { agent, executorInstructions, executorSkills }
 }
 
 /**
@@ -177,9 +142,10 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
   const setInspectAgentId = useAgentChatBridge((s) => s.setInspectAgentId)
   const sessions = useTaskExecutions((s) => s.sessions)
   const ensureSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
-  const launchExecution = useTaskExecutions((s) => s.launch)
   const stopExecution = useTaskExecutions((s) => s.stop)
-  const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
+  const { resolveAgentSlot } = useLocalExecutionSlot(useShallow(state => ({
+    resolveAgentSlot: state.resolveAgentSlot, agentOverrides: state.agentOverrides, defaultSlot: state.defaultSlot
+  })))
   const setAgentSlotOverride = useLocalExecutionSlot((s) => s.setAgentOverride)
   const {
     favorites,
@@ -206,13 +172,13 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
   const [createAgentOpen, setCreateAgentOpen] = useState(false)
   const [createCrewOpen, setCreateCrewOpen] = useState(false)
-  const [assignTarget, setAssignTarget] = useState<{ kind: 'agent' | 'crew'; id: string; name: string; spaceId: string; runtimeKind: CruxRuntimeKind; workingDirectory: CruxWorkingDirectoryMode } | null>(null)
+  const [assignTarget, setAssignTarget] = useState<{ kind: 'agent' | 'crew'; id: string; name: string; spaceId: string } | null>(null)
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetectedRuntimes)
-    void ensureRuntimeInventoryLoaded()
+    if (hasAgentRuntimeCatalog) void ensureRuntimeInventoryLoaded()
     return unsubscribe
   }, [])
 
@@ -303,6 +269,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
   const duplicateAgent = async (agent: CruxAgent): Promise<void> => {
     if (busy) return
+    const { slot } = resolveAgentSlot(agent.id, agent)
     const res = await run(`克隆 ${agent.name}`, () => api.crux.saveAgent({
       spaceId: agent.spaceId,
       name: `${agent.name} 副本`,
@@ -310,9 +277,9 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       avatarId: agent.avatarId,
       instructions: agent.instructions,
       skillIds: [...agent.skillIds],
-      repositories: agent.repositories.map((r) => ({ ...r })),
-      runtimeKind: agent.runtimeKind,
-      workingDirectory: agent.workingDirectory,
+      repositories: agent.repositories.filter(repo => !isAgentLocalPath(repo.name) && !isAgentLocalPath(repo.url ?? '')),
+      runtimeKind: slot.runtimeKind,
+      workingDirectory: slot.workingDirectory,
       enabled: true,
       archived: false
     }))
@@ -320,6 +287,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       const created = [...res.data.agents].reverse().find((item) => item.spaceId === agent.spaceId && item.name === `${agent.name} 副本`)
       if (created) {
         updateAgentMeta(created.id, { ...getAgentMeta(agent.id) })
+        setAgentSlotOverride(created.id, { ...slot, localWorkdirPath: resolveAgentBoundRepo(agent, slot) })
         selectEntity({ kind: 'agent', id: created.id })
       }
     }
@@ -341,9 +309,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
 
   const delegateExistingTask = async (
     taskId: string,
-    executorRef: { kind: 'agent' | 'crew'; id: string; name: string },
-    runtimeKind: CruxRuntimeKind,
-    _workingDirectory: CruxWorkingDirectoryMode
+    executorRef: { kind: 'agent' | 'crew'; id: string; name: string }
   ): Promise<void> => {
     const task = snapshot.tasks.find((t) => t.id === taskId)
     if (!task || busy) return
@@ -351,92 +317,15 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       id: task.id,
       patch: { executor: executorRef }
     }))
-    const execApi = taskExecutionApi()
-    if (!res?.ok || !execApi) return
-
-    const execCrew = executorRef.kind === 'crew'
-      ? snapshot.crews.find((c) => c.id === executorRef.id)
-      : undefined
-    const execAgent = executorRef.kind === 'agent'
-      ? snapshot.agents.find((a) => a.id === executorRef.id)
-      : undefined
-    const executor: TaskExecutionExecutor = execCrew
-      ? {
-          kind: 'crew',
-          crewId: execCrew.id,
-          crewName: execCrew.name,
-          ...(execCrew.captain.kind === 'agent' ? { captainAgentId: execCrew.captain.id } : {}),
-          memberAgentIds: execCrew.members.filter((m) => m.kind === 'agent').map((m) => m.id)
-        }
-      : {
-          kind: 'defined_agent',
-          agentId: executorRef.id,
-          agentName: executorRef.name,
-          ...(execAgent?.avatarId ? { avatarId: execAgent.avatarId } : {})
-        }
-    const { agent: slotAgent, executorInstructions, executorSkills } = resolveExecutorContext(snapshot, executor)
-    const slotAgentId = slotAgent?.id ?? executorRef.id
-    const slot = resolveAgentSlot(
-      slotAgentId,
-      slotAgent ? { runtimeKind: slotAgent.runtimeKind, workingDirectory: slotAgent.workingDirectory } : undefined
-    ).slot
-    const agentMeta = getAgentMeta(slotAgentId)
-    const candidateRepo =
-      resolveAgentBoundRepo(slotAgent, slot) ||
-      useCollaborationPlatform.getState().getProjectRepo(`space:${task.spaceId}`) ||
-      ''
-    const isGeneralWork = task.workKind === 'general'
-    const spaceName = snapshot.spaces.find((sp) => sp.id === task.spaceId)?.name
+    if (!res?.ok || !taskExecutionApi()) return
 
     try {
-      let repoRoot: string | undefined
-      let baseBranch: string | undefined
-      let isolation: 'worktree' | 'direct' | 'readonly' = 'readonly'
-      let intent: 'plan' | 'implement' = 'plan'
-      if (candidateRepo) {
-        const inspected = await execApi.inspectRepo(candidateRepo)
-        if (inspected.ok) {
-          repoRoot = inspected.data.repoRoot
-          baseBranch = inspected.data.currentBranch
-          if (!isGeneralWork && inspected.data.isGit && inspected.data.safeForWorktree && agentMeta.isolationMode === 'worktree') {
-            isolation = 'worktree'
-            intent = 'implement'
-          } else if (!isGeneralWork) {
-            isolation = 'direct'
-            intent = 'implement'
-          }
-        }
+      const assigned = res.data.tasks.find(item => item.id === task.id && item.createdAt === task.createdAt)
+      if (assigned?.executor?.kind !== executorRef.kind || assigned.executor.id !== executorRef.id) {
+        throw new Error('任务或执行者已变化，请重新确认。')
       }
-
-      const launchRes = await launchExecution({
-        workspaceKey: workspaceContext.key,
-        spaceId: task.spaceId,
-        ...(spaceName ? { spaceName } : {}),
-        taskId: task.id,
-        taskCreatedAt: task.createdAt,
-        taskTitle: task.title,
-        taskDescription: task.description,
-        acceptanceCriteria: task.acceptanceCriteria,
-        confirmedNotes: task.clarifications?.filter((note) => !note.withdrawn).map((note) => note.body),
-        executor,
-        executorInstructions,
-        executorSkills,
-        intent,
-        isolation,
-        repoRoot,
-        baseBranch,
-        preferredRuntimeKind: runtimeKind,
-        ...(slot.model && slot.model !== 'follow-runtime' ? { model: slot.model } : {}),
-        runtimeMode: resolveAgentRuntimeMode(agentMeta, slot),
-        maxConcurrency: agentMeta.concurrency
-      })
-      if (!launchRes.ok) {
-        useApp.getState().pushToast({
-          kind: 'warn',
-          title: `已指派给 ${executorRef.name}，但未能启动执行`,
-          body: launchRes.error
-        })
-      }
+      const launchRes = await launchAssignedTask(assigned, res.data, workspaceContext.key)
+      if (!launchRes.ok) throw new Error(launchRes.error)
     } catch (cause) {
       useApp.getState().pushToast({
         kind: 'warn',
@@ -608,9 +497,8 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                         const meta = getAgentMeta(agent.id)
                         const slot = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
                         const brandId = resolveRuntimeBrandId(slot)
-                        const runtimeLabel = slot.model === 'follow-runtime'
-                          ? resolveRuntimeDisplayName(slot, detectedRuntimes)
-                          : slot.model
+                        const runtimeName = resolveRuntimeDisplayName(slot, detectedRuntimes)
+                        const runtimeLabel = slot.model === 'follow-runtime' ? runtimeName : `${runtimeName} · ${slot.model}`
                         const boundRepo = resolveAgentBoundRepo(agent, slot)
                         const boundRepoName = boundRepo ? (boundRepo.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean).at(-1) ?? boundRepo) : ''
                         const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived)
@@ -663,9 +551,9 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                                 )}
                               </div>
                               <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-my-2xs text-my-tertiary">
-                                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-my-secondary">
+                                <span className="inline-flex min-w-0 items-center gap-1 text-my-secondary" title={runtimeLabel}>
                                   <ToolBrandIcon brand={brandId} size={13} />
-                                  <span>{runtimeLabel}</span>
+                                  <span className="truncate">{runtimeLabel}</span>
                                 </span>
                                 {boundRepoName && (
                                   <>
@@ -695,12 +583,12 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                               onClick={(e) => e.stopPropagation()}
                               onKeyDown={(e) => e.stopPropagation()}
                             >
-                              <Tooltip label="发起对话">
+                              <Tooltip label={slot.runtimeId ? '发起对话' : '先选择本机引擎'}>
                                 <button
                                   type="button"
-                                  aria-label={`与 ${agent.name} 对话`}
+                                  aria-label={slot.runtimeId ? `与 ${agent.name} 对话` : `为 ${agent.name} 选择本机引擎`}
                                   disabled={!agent.enabled || agent.archived}
-                                  onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
+                                  onClick={() => slot.runtimeId ? useAgentChatBridge.getState().startAgentChat(agent.id, agent) : selectEntity({ kind: 'agent', id: agent.id })}
                                   className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary disabled:opacity-40"
                                 >
                                   <MessageCircle size={14} />
@@ -861,17 +749,12 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
               starred={favorites.some((f) => f.kind === 'agent' && f.id === selectedAgent.id)}
               onToggleStar={() => toggleFavorite('agent', selectedAgent.id, selectedAgent.spaceId)}
               onDuplicate={() => void duplicateAgent(selectedAgent)}
-              onOpenAssignModal={() => {
-                const activeSlot = resolveAgentSlot(selectedAgent.id, { runtimeKind: selectedAgent.runtimeKind, workingDirectory: selectedAgent.workingDirectory }).slot
-                setAssignTarget({
-                  kind: 'agent',
-                  id: selectedAgent.id,
-                  name: selectedAgent.name,
-                  spaceId: selectedAgent.spaceId,
-                  runtimeKind: activeSlot.runtimeKind,
-                  workingDirectory: activeSlot.workingDirectory
-                })
-              }}
+              onOpenAssignModal={() => setAssignTarget({
+                kind: 'agent',
+                id: selectedAgent.id,
+                name: selectedAgent.name,
+                spaceId: selectedAgent.spaceId
+              })}
               onOpenTask={openTask}
               customRuntimes={customRuntimes}
               runtimeLaunchConfigs={runtimeLaunchConfigs}
@@ -881,32 +764,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
               stopSession={(sessionId) => { void stopExecution(sessionId) }}
               rerunSession={(entry) => {
                 if (!taskExecutionApi()) return
-                const task = snapshot.tasks.find((t) => t.id === entry.taskId)
-                const { executorInstructions, executorSkills } = resolveExecutorContext(snapshot, entry.executor)
-                void launchExecution({
-                  workspaceKey: workspaceContext.key,
-                  spaceId: entry.spaceId,
-                  taskId: entry.taskId,
-                  taskCreatedAt: task?.createdAt ?? entry.taskCreatedAt,
-                  taskTitle: task?.title ?? entry.brief.taskTitle,
-                  taskDescription: task?.description,
-                  acceptanceCriteria: task?.acceptanceCriteria ?? entry.brief.acceptanceCriteria,
-                  confirmedNotes: task?.clarifications?.filter((n) => !n.withdrawn).map((n) => n.body) ?? entry.brief.confirmedNotes,
-                  executor: entry.executor,
-                  executorInstructions,
-                  executorSkills,
-                  intent: entry.intent,
-                  isolation: entry.workspace.isolation,
-                  repoRoot: entry.workspace.repoRoot,
-                  baseBranch: entry.workspace.baseBranch,
-                  instanceId: entry.engine.instanceId,
-                  model: entry.engine.model,
-                  ...(entry.engine.modelOptions?.length ? { modelOptions: entry.engine.modelOptions } : {}),
-                  runtimeMode: entry.engine.runtimeMode,
-                  maxConcurrency: entry.maxConcurrency,
-                  externalRef: entry.externalRef,
-                  userNote: entry.brief.userNote
-                }).then((res) => {
+                void rerunPanelSession(entry, snapshot, workspaceContext.key).then((res) => {
                   if (!res.ok) {
                     useApp.getState().pushToast({
                       kind: 'warn',
@@ -937,9 +795,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                 kind: 'crew',
                 id: selectedCrew.id,
                 name: selectedCrew.name,
-                spaceId: selectedCrew.spaceId,
-                runtimeKind: 'codex',
-                workingDirectory: 'repo'
+                spaceId: selectedCrew.spaceId
               })}
               onOpenTask={openTask}
               quickReplies={getCrewQuickReplies(selectedCrew.id)}
@@ -988,9 +844,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
           if (!assignTarget) return
           void delegateExistingTask(
             taskId,
-            { kind: assignTarget.kind, id: assignTarget.id, name: assignTarget.name },
-            assignTarget.runtimeKind,
-            assignTarget.workingDirectory
+            { kind: assignTarget.kind, id: assignTarget.id, name: assignTarget.name }
           )
         }}
       />
@@ -1043,7 +897,7 @@ function AgentInspectorDrawer({
 }): JSX.Element | null {
   const { snapshot, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
   const sessions = useTaskExecutions((s) => s.sessions)
-  const resolveAgentSlot = useLocalExecutionSlot((s) => s.resolveAgentSlot)
+  const slot = useLocalExecutionSlot(useShallow(state => state.resolveAgentSlot(agent.id, agent).slot))
   const meta = useCollaborationPlatform((s) => s.getAgentMeta(agent.id))
   const updateAgentMeta = useCollaborationPlatform((s) => s.updateAgentMeta)
 
@@ -1053,7 +907,8 @@ function AgentInspectorDrawer({
   const stickyTabRefs = useRef<Partial<Record<AccordionSectionId, HTMLButtonElement | null>>>({})
   const [stickyVisible, setStickyVisible] = useState(false)
   const [activeAnchor, setActiveAnchor] = useState<AccordionSectionId>('instructions')
-  const [openSections, setOpenSections] = useState<Partial<Record<AccordionSectionId, boolean>>>({})
+  const [openSections, setOpenSections] = useState<Partial<Record<AccordionSectionId, boolean>>>(() => ({ runtime: !slot.runtimeId }))
+  const selection = useAgentRuntimeSelection(tab === 'settings' && Boolean(openSections.runtime), slot, detectedRuntimes)
 
   // 零抖动就地单字段编辑
   const [editingField, setEditingField] = useState<'name' | 'bio' | null>(null)
@@ -1257,12 +1112,13 @@ function AgentInspectorDrawer({
 
   if (!snapshot) return null
   const space = snapshot.spaces.find((s) => s.id === agent.spaceId)
-  const slot = resolveAgentSlot(agent.id, { runtimeKind: agent.runtimeKind, workingDirectory: agent.workingDirectory }).slot
   const runtimeBrandId = resolveRuntimeBrandId(slot)
-  const runtimeName = resolveRuntimeDisplayName(slot, detectedRuntimes)
+  const runtimeName = selection.selected?.name ?? resolveRuntimeDisplayName(slot, detectedRuntimes)
   const matchedRuntime = matchDetectedRuntime(detectedRuntimes, slot.runtimeKind, slot.runtimeId)
-  const runtimeHealthy = Boolean(matchedRuntime && matchedRuntime.available && !matchedRuntime.setupRequired)
-  const launchCfg = runtimeLaunchConfigs[runtimeBrandId] ?? runtimeLaunchConfigs[slot.runtimeKind] ?? { args: [], env: [], manualModels: [], isolationMode: meta.isolationMode }
+  const runtimeHealthy = selection.catalog.status === 'ready'
+    ? Boolean(selection.match)
+    : Boolean(matchedRuntime?.enabled && matchedRuntime.available && !matchedRuntime.setupRequired && matchedRuntime.health === 'ready')
+  const launchCfg = runtimeLaunchConfigs[runtimeBrandId] ?? { args: [], env: [], manualModels: [], isolationMode: meta.isolationMode }
 
   const agentSessions = sessions.filter((s) =>
     (s.executor.kind === 'defined_agent' && s.executor.agentId === agent.id)
@@ -1391,8 +1247,8 @@ function AgentInspectorDrawer({
   const agentAutomations = snapshot.automations.filter((a) => a.target.kind === 'agent' && a.target.id === agent.id)
   const availableSkills = snapshot.skills.filter((sk) => !sk.spaceId || sk.spaceId === agent.spaceId)
   const distinctRole = agent.description && agent.description.trim() !== agent.name.trim() ? agent.description.trim() : ''
-  const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived && (matchedRuntime ? runtimeHealthy : true))
-  const runtimeLabel = slot.model === 'follow-runtime' ? runtimeName : slot.model
+  const presence = computeAgentPresenceFromSessions(sessions, agent.id, 'agent', agent.enabled && !agent.archived)
+  const runtimeLabel = slot.model === 'follow-runtime' ? runtimeName : `${runtimeName} · ${selection.match?.displayName ?? slot.model}`
 
   const saveAgentPatch = async (patch: Partial<CruxAgentInput>): Promise<void> => {
     await run('保存 Agent', () => api.crux.saveAgent({ ...buildAgentInput(agent), ...patch }))
@@ -1488,6 +1344,13 @@ function AgentInspectorDrawer({
   const addGitRepo = async (repoName: string): Promise<void> => {
     const trimmed = repoName.trim()
     if (!trimmed) return
+    if (isAgentLocalPath(trimmed)) {
+      setAgentSlotOverride(agent.id, { workingDirectory: 'repo', localWorkdirPath: trimmed })
+      setRepoDraft('')
+      setAddingRepo(false)
+      jumpToSection('runtime')
+      return
+    }
     if (agent.repositories.some((r) => r.name === trimmed)) return
     await saveAgentPatch({ repositories: [...agent.repositories, { name: trimmed }] })
     setRepoDraft('')
@@ -1690,7 +1553,7 @@ function AgentInspectorDrawer({
 
               {/* 轻量无框元数据：引擎 · 机器 | 空间 | 可见范围（与头像下半部齐平） */}
               <div className="collab-agent-meta-inline mt-0.5">
-                <Tooltip label={matchedRuntime ? `${runtimeHealthLabel(matchedRuntime)} · 点击配置引擎与机器` : '点击配置执行引擎与模型'}>
+                <Tooltip label={selection.catalog.status === 'ready' ? selection.message || runtimeLabel : matchedRuntime ? runtimeHealthLabel(matchedRuntime) : '选择本机引擎与模型'}>
                   <button
                     type="button"
                     onClick={() => jumpToSection('runtime')}
@@ -1700,8 +1563,8 @@ function AgentInspectorDrawer({
                     <span className="truncate">{runtimeLabel}</span>
                     <span className="text-my-tertiary">·</span>
                     <span className="truncate text-my-tertiary">{machineName}</span>
-                    {matchedRuntime && !runtimeHealthy && (
-                      <Wifi size={11} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+                    {!runtimeHealthy && (
+                      <AlertCircle size={11} className="shrink-0 text-my-warning-text" aria-hidden="true" />
                     )}
                   </button>
                 </Tooltip>
@@ -1779,9 +1642,9 @@ function AgentInspectorDrawer({
               variant="outline"
               className="flex-1 justify-center"
               disabled={!agent.enabled || agent.archived}
-              onClick={() => useAgentChatBridge.getState().startAgentChat(agent.id, { runtimeKind: slot.runtimeKind, workingDirectory: slot.workingDirectory })}
+              onClick={() => slot.runtimeId ? useAgentChatBridge.getState().startAgentChat(agent.id, agent) : jumpToSection('runtime')}
             >
-              <MessageCircle size={14} />对话
+              <MessageCircle size={14} />{slot.runtimeId ? '对话' : '选择引擎'}
             </Button>
           </div>
         </div>
@@ -2228,36 +2091,25 @@ function AgentInspectorDrawer({
                   onToggle={() => toggleSection('runtime')}
                 >
                   <div className="flex flex-col gap-3">
-                    <ConfigRow label="Runtime">
-                      <RuntimePicker
-                        valueKind={slot.runtimeKind}
-                        valueRuntimeId={slot.runtimeId}
-                        customRuntimeId={meta.customRuntimeId}
-                        detectedRuntimes={detectedRuntimes}
-                        customRuntimes={customRuntimes}
-                        machineName={machineName}
-                        onSelect={(next) => {
-                          setAgentSlotOverride(agent.id, {
-                            runtimeKind: next.runtimeKind,
-                            runtimeId: next.runtimeId
-                          })
-                          updateAgentMeta(agent.id, { customRuntimeId: next.customRuntimeId })
-                          if (next.runtimeKind !== agent.runtimeKind) {
-                            void api.crux.saveAgent({ ...buildAgentInput(agent), runtimeKind: next.runtimeKind }).catch(() => undefined)
-                          }
-                        }}
-                        onOpenMore={() => setModule('runtimes')}
-                      />
-                    </ConfigRow>
-
-                    <ConfigRow label="默认模型">
-                      <Select
-                        className="w-48"
-                        value={slot.model}
-                        onChange={(model) => setAgentSlotOverride(agent.id, { ...slot, model })}
-                        options={[...MODEL_PRESET_OPTIONS]}
-                      />
-                    </ConfigRow>
+                    <RuntimePicker
+                      selection={selection}
+                      disabled={busy}
+                      templateName={customRuntimes.find(item => item.id === meta.customRuntimeId)?.displayName ?? meta.customRuntimeId}
+                      machineName={machineName}
+                      onChange={next => {
+                        if (next.runtimeId !== slot.runtimeId) {
+                          setAddingEnv(false)
+                          setAddingArg(false)
+                          setEnvKey('')
+                          setEnvVal('')
+                          setArgDraft('')
+                        }
+                        if (meta.customRuntimeId) updateAgentMeta(agent.id, { customRuntimeId: undefined })
+                        setAgentSlotOverride(agent.id, next)
+                        if (next.runtimeKind !== agent.runtimeKind) void saveAgentPatch({ runtimeKind: next.runtimeKind })
+                      }}
+                      onOpenMore={() => setModule('runtimes')}
+                    />
 
                     <ConfigRow label="审批模式默认" icon={<ShieldCheck size={13} />}>
                       <Select
@@ -2298,7 +2150,7 @@ function AgentInspectorDrawer({
                       />
                     </ConfigRow>
 
-                    {/* 环境变量 */}
+                    {slot.runtimeId && <>
                     <div className="border-t border-my-line pt-3">
                       <div className="text-my-xs font-medium text-my-primary">环境变量</div>
                       <p className="mt-0.5 text-my-2xs text-my-tertiary">在 Agent 进程启动时注入，例如 ANTHROPIC_BASE_URL。</p>
@@ -2378,6 +2230,7 @@ function AgentInspectorDrawer({
                       )}
                     </div>
 
+                    </>}
                     {/* 默认工作目录 */}
                     <div className="space-y-2.5 border-t border-my-line pt-3">
                       <ConfigRow label="默认工作目录">
@@ -2387,7 +2240,7 @@ function AgentInspectorDrawer({
                           onChange={(val) => {
                             const wd = val as CruxWorkingDirectoryMode
                             setAgentSlotOverride(agent.id, { workingDirectory: wd })
-                            void api.crux.saveAgent({ ...buildAgentInput(agent), workingDirectory: wd }).catch(() => undefined)
+                            void saveAgentPatch({ workingDirectory: wd })
                           }}
                           options={[...WORKDIR_MODE_OPTIONS]}
                         />
@@ -2413,9 +2266,6 @@ function AgentInspectorDrawer({
                                     const nextPath = picked?.trim()
                                     if (!nextPath) return
                                     setAgentSlotOverride(agent.id, { workingDirectory: 'repo', localWorkdirPath: nextPath })
-                                    if (!agent.repositories.some((r) => r.name === nextPath)) {
-                                      void saveAgentPatch({ repositories: [...agent.repositories, { name: nextPath }] })
-                                    }
                                   })
                                 }}
                               >
@@ -2441,7 +2291,7 @@ function AgentInspectorDrawer({
                           onChange={(val) => {
                             const nextMode = val as IsolationMode
                             updateAgentMeta(agent.id, { isolationMode: nextMode })
-                            setRuntimeLaunchConfig(runtimeBrandId, { isolationMode: nextMode })
+                            if (slot.runtimeId) setRuntimeLaunchConfig(slot.runtimeId, { isolationMode: nextMode })
                           }}
                           options={[
                             { value: 'worktree', label: 'worktree 独立工作树' },

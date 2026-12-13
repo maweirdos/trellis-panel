@@ -288,7 +288,7 @@ export function mapRuntimeRequestToApproval(request: ConversationRuntimeRequest)
   if (payload.kind === 'approval') {
     for (const opt of payload.options) {
       options.push({
-        optionId: opt.decision,
+        optionId: opt.optionId ?? opt.decision,
         name: opt.label,
         kind: opt.decision,
       })
@@ -315,47 +315,17 @@ export function mapRuntimeRequestToApproval(request: ConversationRuntimeRequest)
     }
   }
 
-  if (options.length === 0) {
-    options.push(
-      { optionId: 'accept', name: '允许本次', kind: 'accept' },
-      { optionId: 'acceptForSession', name: '本会话始终允许', kind: 'acceptForSession' },
-      { optionId: 'decline', name: '拒绝', kind: 'decline' },
-    )
-  }
-
   const tool =
     payload.title.trim() ||
     (payload.kind === 'approval' && payload.requestKind ? payload.requestKind : request.kind)
 
   return {
     requestId: request.requestId,
+    runId: request.runId,
+    generation: request.generation,
     tool,
     command,
     options,
     createdAt: request.createdAt || new Date().toISOString(),
   }
-}
-
-export function mapApprovalOptionToDecision(
-  optionId: string,
-  optionKind?: string,
-): 'accept' | 'acceptForSession' | 'acceptAlways' | 'decline' | 'cancel' {
-  const normalized = optionId.trim()
-  if (
-    normalized === 'accept' ||
-    normalized === 'acceptForSession' ||
-    normalized === 'acceptAlways' ||
-    normalized === 'decline' ||
-    normalized === 'cancel'
-  ) {
-    return normalized
-  }
-  const lower = `${normalized}:${optionKind ?? ''}`.toLowerCase()
-  if (lower.includes('cancel')) return 'cancel'
-  if (lower.includes('reject') || lower.includes('decline') || lower.includes('deny')) {
-    return 'decline'
-  }
-  if (lower.includes('always')) return 'acceptAlways'
-  if (lower.includes('session')) return 'acceptForSession'
-  return 'accept'
 }

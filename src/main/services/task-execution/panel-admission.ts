@@ -1,0 +1,123 @@
+import { effectiveTaskDescription } from '../../../shared/crux'
+import {
+  isExternalPanelTask,
+  PANEL_READONLY_UNAVAILABLE,
+  PANEL_TEAM_UNAVAILABLE,
+  type TaskExecutionLaunchRequest,
+  type TaskExecutionSession,
+  type TaskExecutionWorkspace,
+} from '../../../shared/task-execution-session'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
+import { peekSnapshot } from '../crux/store'
+import { checkedDirectory, directoryIdentity, hash, pathKey } from '../private-conversations/files'
+
+type Source = TaskExecutionLaunchRequest | TaskExecutionSession
+
+export function assertPanelPurpose(source: Source): void {
+  const isolation = 'workspace' in source ? source.workspace.isolation : source.isolation
+  if (source.workspaceKey !== 'local' && !isExternalPanelTask(source)) throw new Error(PANEL_TEAM_UNAVAILABLE)
+  if (source.intent !== 'implement' || isolation === 'readonly') throw new Error(PANEL_READONLY_UNAVAILABLE)
+}
+
+function localSourceDigest(source: Source): string {
+  const snapshot = peekSnapshot()
+  const executor = source.executor
+  const crew = executor.kind === 'crew' ? snapshot.crews.find(item => item.id === executor.crewId) : undefined
+  if (executor.kind === 'crew' && (!crew || crew.archived || crew.captain.kind !== 'agent' ||
+    crew.captain.id !== executor.captainAgentId)) throw new Error('小队或队长已变化，请重新选择执行者。')
+  const agentId = executor.kind === 'defined_agent' ? executor.agentId : executor.captainAgentId
+  const agent = snapshot.agents.find(item => item.id === agentId)
+  if (!agent?.enabled || agent.archived || (agent.exclusiveCrewId && agent.exclusiveCrewId !== crew?.id)) {
+    throw new Error('执行 Agent 不可用，请重新选择。')
+  }
+  const skills = agent.skillIds.map(id => snapshot.skills.find(skill => skill.id === id))
+  if (!('workspace' in source)) {
+    const instructions = crew ? [crew.instructions, agent.instructions].filter(value => value?.trim()).join('\n\n')
+      : agent.instructions.trim() ? agent.instructions : ''
+    const expectedSkills = skills.flatMap(skill => skill ? [{ name: skill.name, content: skill.content }] : [])
+    if (instructions !== (source.executorInstructions ?? '') ||
+      JSON.stringify(expectedSkills) !== JSON.stringify(source.executorSkills ?? [])) {
+      throw new Error('Agent 指令或技能已变化，请重新选择执行者。')
+    }
+  }
+  const owner = snapshot.members.find(member => member.role === 'owner')?.id
+  if (isExternalPanelTask(source)) return hash(JSON.stringify([owner, source.externalRef, agent, crew, skills]))
+  const task = snapshot.tasks.find(item => item.id === source.taskId && item.spaceId === source.spaceId)
+  if (!task || !source.taskCreatedAt || task.createdAt !== source.taskCreatedAt ||
+    !snapshot.spaces.some(space => space.id === source.spaceId && !space.archived)) {
+    throw new Error('原任务或空间已不可用，请重新打开任务。')
+  }
+  if (!('workspace' in source)) {
+    const criteria = (task.acceptanceCriteria ?? []).filter(item => item.trim())
+    const notes = (task.clarifications ?? []).filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim())
+    const materials = (task.sharedMaterials ?? []).map(material => ({
+      id: `${material.documentId}:${material.versionId}`, title: material.title, version: material.versionLabel,
+      ...(material.localBody && { excerpt: material.localBody }),
+    }))
+    if (source.taskUpdatedAt !== task.updatedAt || source.taskTitle !== task.title ||
+      (source.taskDescription ?? '') !== effectiveTaskDescription(task).trim() ||
+      JSON.stringify(source.acceptanceCriteria ?? []) !== JSON.stringify(criteria) ||
+      JSON.stringify(source.confirmedNotes ?? []) !== JSON.stringify(notes) ||
+      JSON.stringify(source.pinnedMaterials ?? []) !== JSON.stringify(materials)) {
+      throw new Error('任务内容或固定材料已变化，请重新确认。')
+    }
+  }
+  return hash(JSON.stringify([owner, task.id, task.createdAt, task.assigneeIds, task.assigneeGeneration,
+    task.executor, task.workflow?.handlerId, task.workflow?.stage, task.sharedMaterials, task.externalRef,
+    task.title, effectiveTaskDescription(task), task.acceptanceCriteria, task.clarifications, agent, crew, skills]))
+}
+
+export async function capturePanelSource(
+  source: Source,
+  current: () => boolean,
+): Promise<{ digest: string; isCurrent: () => boolean }> {
+  assertPanelPurpose(source)
+  const generation = cruxStableWorkspaceGeneration()
+  const context = await cruxWorkspaceStatus()
+  if (!current() || generation !== cruxStableWorkspaceGeneration() || context.key !== source.workspaceKey ||
+    (context.state !== 'local' && !(context.state === 'connected' && isExternalPanelTask(source)))) {
+    throw new Error('工作区或账号已切换，请返回原工作区。')
+  }
+  const digestForSource = (): string => context.state === 'local'
+    ? localSourceDigest(source)
+    : hash(JSON.stringify([context.key, context.actorId, context.epoch, source.externalRef, source.executor]))
+  const digest = digestForSource()
+  if ('sourceDigest' in source && source.sourceDigest && source.sourceDigest !== digest) {
+    throw new Error('任务处理人、材料或执行者已变化，请重新确认。')
+  }
+  return {
+    digest,
+    isCurrent: () => {
+      try {
+        return current() && generation === cruxStableWorkspaceGeneration() && digestForSource() === digest
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+export function workspaceIdentity(root: string, children: TaskExecutionWorkspace['childWorktrees']): string {
+  return hash(JSON.stringify([directoryIdentity(root), ...(children ?? []).map(child => [
+    child.relPath, directoryIdentity(child.repoRoot), directoryIdentity(child.worktreePath),
+  ])]))
+}
+
+export function panelExecutionDirectory(workspace: TaskExecutionWorkspace): string {
+  if (workspace.isolation !== 'worktree') return workspace.repoRoot
+  if (!workspace.worktreePath || pathKey(workspace.worktreePath) === pathKey(workspace.repoRoot)) {
+    throw new Error('没有独立工作树，无法在原仓库代为执行。')
+  }
+  return workspace.worktreePath
+}
+
+export function assertPanelDirectories(workspace: TaskExecutionWorkspace): string {
+  const cwd = checkedDirectory(panelExecutionDirectory(workspace))
+  if (workspace.repoIdentity && directoryIdentity(workspace.repoRoot) !== workspace.repoIdentity) {
+    throw new Error('原仓库目录已被替换，请重新选择。')
+  }
+  if (workspace.worktreeIdentity && workspaceIdentity(cwd, workspace.childWorktrees) !== workspace.worktreeIdentity) {
+    throw new Error('原工作树或子仓库已被替换，无法继续执行。')
+  }
+  return cwd
+}

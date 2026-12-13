@@ -31,7 +31,7 @@ import {
   type ExternalWorkPriority,
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
-import { sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
+import { PANEL_READONLY_UNAVAILABLE, sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
 import type { CruxStatusCategory } from '@shared/crux'
 import { api, hasIpc } from '../api'
 import { MarkdownView } from '../components/MarkdownView'
@@ -42,13 +42,7 @@ import {
   externalWorkToLaunchSubject,
   useTaskExecutions,
 } from '../crux/execution'
-import {
-  projectRepoMemoryKey,
-  resolveAgentBoundRepo,
-  resolveAgentRuntimeMode,
-} from '@workspace/collaboration/execution/agent-config'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { useLocalExecutionSlot } from '../crux/local-execution-slot'
 import { useCrux } from '../crux/store'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
 import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
@@ -349,7 +343,6 @@ export function ExternalWorkDrawer({
   const activeItem = detail?.item ?? summaryItem
   const showRail = !companion.isSplit && propertiesOpen
   const cruxSnapshot = useCrux((state) => state.snapshot)
-  const workspaceKey = useCrux((state) => state.workspaceContext.key)
   const pendingOpenSession = useTaskExecutions((state) => state.pendingOpenSession)
   const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
   const spaceSettings = useCollaborationPlatform((state) => state.spaceSettings)
@@ -467,85 +460,6 @@ export function ExternalWorkDrawer({
     })
     consumePendingOpenSession(pendingOpenSession.nonce)
   }, [companion, consumePendingOpenSession, launchSubject.taskId, pendingOpenSession])
-
-  const launchImageAnalysisExecution = useCallback(
-    async (filename: string): Promise<void> => {
-      const store = useTaskExecutions.getState()
-      const agents = (cruxSnapshot?.agents ?? []).filter((a) => a.enabled && !a.archived && !a.exclusiveCrewId)
-      const chosenAgent = agents[0]
-      if (!chosenAgent) {
-        useApp.getState().pushToast({
-          kind: 'warn',
-          title: '请先创建执行 Agent',
-          body: '请先在「全部 Agent」中创建至少一个 Agent 并绑定目标业务代码目录。',
-        })
-        return
-      }
-      const slot = useLocalExecutionSlot.getState().resolveAgentSlot(chosenAgent.id, {
-        runtimeKind: chosenAgent.runtimeKind,
-        workingDirectory: chosenAgent.workingDirectory,
-      }).slot
-      const meta = useCollaborationPlatform.getState().getAgentMeta(chosenAgent.id)
-      const candidateRepo =
-        resolveAgentBoundRepo(chosenAgent, slot) ||
-        useCollaborationPlatform.getState().getProjectRepo(projectRepoMemoryKey(launchSubject)) ||
-        ''
-      const repoRes = candidateRepo ? await store.inspectRepo(candidateRepo) : null
-      const repo = repoRes && repoRes.ok ? repoRes.data : null
-      const skills = chosenAgent.skillIds
-        .map((id) => cruxSnapshot?.skills.find((s) => s.id === id))
-        .filter((s): s is NonNullable<typeof s> => Boolean(s))
-        .map((s) => ({ name: s.name, content: s.content }))
-
-      const result = await store.launch({
-        workspaceKey,
-        spaceId: launchSubject.spaceId,
-        taskId: launchSubject.taskId,
-        taskTitle: launchSubject.taskTitle,
-        ...(launchSubject.taskDescription ? { taskDescription: launchSubject.taskDescription } : {}),
-        ...(launchSubject.acceptanceCriteria.length > 0
-          ? { acceptanceCriteria: launchSubject.acceptanceCriteria }
-          : {}),
-        ...(launchSubject.confirmedNotes.length > 0
-          ? { confirmedNotes: launchSubject.confirmedNotes }
-          : {}),
-        ...(launchSubject.pinnedMaterials.length > 0
-          ? { pinnedMaterials: launchSubject.pinnedMaterials }
-          : {}),
-        executor: {
-          kind: 'defined_agent',
-          agentId: chosenAgent.id,
-          agentName: chosenAgent.name,
-          ...(chosenAgent.avatarId ? { avatarId: chosenAgent.avatarId } : {}),
-        },
-        ...(chosenAgent.instructions.trim() ? { executorInstructions: chosenAgent.instructions } : {}),
-        ...(skills.length > 0 ? { executorSkills: skills } : {}),
-        preferredRuntimeKind: chosenAgent.runtimeKind,
-        intent: 'plan',
-        isolation: 'readonly',
-        ...(repo?.repoRoot ? { repoRoot: repo.repoRoot } : {}),
-        ...(repo?.currentBranch ? { baseBranch: repo.currentBranch } : {}),
-        runtimeMode: resolveAgentRuntimeMode(meta, slot),
-        maxConcurrency: meta.concurrency,
-        userNote: `请重点分析截图「${filename}」并定位相关代码`,
-        ...(launchSubject.externalRef ? { externalRef: launchSubject.externalRef } : {}),
-      })
-      if (!result.ok) {
-        useApp.getState().pushToast({
-          kind: 'error',
-          title: '无法启动截图分析执行',
-          body: result.error,
-        })
-        return
-      }
-      companion.openTaskExecution({
-        sessionId: result.data.id,
-        taskId: launchSubject.taskId,
-        title: `${launchSubject.taskId} · ${launchSubject.taskTitle}`,
-      })
-    },
-    [companion, cruxSnapshot?.agents, cruxSnapshot?.skills, launchSubject, workspaceKey],
-  )
 
   const openDocTab = useCallback((doc: ExternalDocReference, initialPreview?: ExternalLinkPreview | null): void => {
     const key = `ew-doc:${activeItem.ref.remoteId}:${doc.id}`
@@ -1359,7 +1273,6 @@ export function ExternalWorkDrawer({
         </div>
       </Modal>
 
-      {/* 全屏居中图片灯箱：滚轮缩放 + 拖拽平移 + 键盘左右切图 + 一键引用问 Agent */}
       <ExternalImageLightbox
         open={Boolean(lightboxAttachmentId)}
         scope={source.scope}
@@ -1370,9 +1283,7 @@ export function ExternalWorkDrawer({
         initialAttachmentId={lightboxAttachmentId}
         cachedThumbs={thumbs}
         onClose={() => setLightboxAttachmentId(null)}
-        onAskAgent={(att) => {
-          void launchImageAnalysisExecution(att.filename)
-        }}
+        askAgentUnavailableReason={PANEL_READONLY_UNAVAILABLE}
       />
     </div>
   )

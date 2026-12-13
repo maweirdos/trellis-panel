@@ -20,6 +20,7 @@ import { temporaryRoot } from '../../platform/temporary.mts'
 import { hostPaths } from '../../platform/host-env'
 import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
 import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
+import { checkedDirectory, directoryIdentity } from '../private-conversations/files'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type {
   TaskExecutionArtifact,
@@ -1024,11 +1025,11 @@ export async function inspectRepository(
     throw new Error(`路径不是有效目录: ${raw}`)
   }
 
-  const resolvedInput = realpathSync.native(raw)
+  const resolvedInput = checkedDirectory(raw)
   const cacheKey = process.platform === 'win32' ? resolvedInput.toLowerCase() : resolvedInput
   if (!options?.bypassCache) {
     const cached = repoInspectionCache.get(cacheKey)
-    if (cached && cached.expiresAt > Date.now()) {
+    if (cached && cached.expiresAt > Date.now() && cached.result.repoIdentity === directoryIdentity(cached.result.repoRoot)) {
       return cached.result
     }
   }
@@ -1049,14 +1050,17 @@ export async function inspectRepository(
     }
   }
 
+  const repoIdentity = directoryIdentity(topLevel)
   const quickSubmodules = isGit ? readGitmodulesSubmodulePaths(topLevel) : new Set<string>()
   const childCandidates = scanChildRepositoryCandidates(topLevel, quickSubmodules)
 
   if (!isGit) {
     const childRepos = await discoverChildRepositories(topLevel, false, childCandidates)
     const hasSafeChildRepo = childRepos.some((child) => child.safeForWorktree)
+    if (repoIdentity !== directoryIdentity(topLevel)) throw new Error('检测期间目录已被替换，请重新选择。')
     const result: TaskExecutionRepoInspection = {
       repoRoot: topLevel,
+      repoIdentity,
       repoName: basename(topLevel) || topLevel,
       isGit: false,
       branches: [],
@@ -1065,7 +1069,7 @@ export async function inspectRepository(
       ...(childRepos.length > 0 ? { childRepos } : {}),
       warning: hasSafeChildRepo
         ? undefined
-        : '当前目录不是 Git 仓库，无法创建 Worktree 隔离工作区，仅可使用直接或只读模式。',
+        : '当前目录不是 Git 仓库，无法创建独立工作树。',
     }
     repoInspectionCache.set(cacheKey, { expiresAt: Date.now() + REPO_INSPECTION_CACHE_TTL_MS, result })
     return result
@@ -1096,10 +1100,12 @@ export async function inspectRepository(
   const { hasHead, currentBranch, changedCount: ownChangedCount } = parentStatus
   const branches = rawBranches ?? (currentBranch ? [currentBranch] : [])
   const dirty = ownChangedCount > 0 || childRepos.some((child) => child.dirty)
+  if (repoIdentity !== directoryIdentity(topLevel)) throw new Error('检测期间仓库已被替换，请重新选择。')
 
   const result: TaskExecutionRepoInspection = !hasHead
     ? {
         repoRoot: topLevel,
+        repoIdentity,
         repoName: basename(topLevel) || topLevel,
         isGit: true,
         currentBranch,
@@ -1112,6 +1118,7 @@ export async function inspectRepository(
       }
     : {
         repoRoot: topLevel,
+        repoIdentity,
         repoName: basename(topLevel) || topLevel,
         isGit: true,
         currentBranch,
@@ -1165,6 +1172,10 @@ export async function provisionWorktree(
   const inspection = preInspected ?? (await inspectRepository(repoRoot))
   if (!inspection.safeForWorktree) {
     throw new Error(inspection.warning ?? '目标仓库当前不支持创建 Worktree 隔离工作区')
+  }
+  if (inspection.repoIdentity !== directoryIdentity(inspection.repoRoot)) throw new Error('原仓库已被替换，请重新选择。')
+  if (inspection.childRepos?.some(child => !child.safeForWorktree)) {
+    throw new Error('部分子仓库无法创建工作树，请选择可独立创建工作树的仓库。')
   }
 
   if (inspection.isGit) {
@@ -1237,11 +1248,11 @@ export async function provisionWorktree(
       if (existsSync(childDest)) {
         const existingStat = lstatSync(childDest)
         if (!existingStat.isDirectory() || existingStat.isSymbolicLink()) {
-          return
+          throw new Error(`子仓库目标不是普通目录，无法创建工作树。${child.relPath}`)
         }
         // 父仓库 git worktree add 会为 submodule 留出空目录占位；仅当目录为空时移除以便挂载真实子工作树
         if (readdirSync(childDest).length > 0) {
-          return
+          throw new Error(`子仓库目标目录已有内容，无法创建工作树。${child.relPath}`)
         }
         rmdirSync(childDest)
       } else {
@@ -1254,7 +1265,7 @@ export async function provisionWorktree(
       ])
       const childBaseSha = childRev.stdout.trim()
       if (!childBaseSha) {
-        return
+        throw new Error(`无法核对以下子仓库的基线提交。${child.relPath}`)
       }
 
       await execGitText(

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import type { CruxTask } from '@shared/crux'
-import { TASK_EXECUTION_INTENT_META } from '@shared/task-execution-session'
+import { isExternalPanelTask, PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE, TASK_EXECUTION_INTENT_META, type TaskExecutionMessage } from '@shared/task-execution-session'
 import { hasIpc } from '../../api'
 import { CommitHistoryModal } from '../../my/git/CommitHistoryModal'
 import type { GitRepoChoice } from '../../my/git/types'
@@ -24,7 +24,7 @@ import { useCrux } from '../store'
 import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
 import { DeliveryVerificationCard } from './DeliveryVerificationCard'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
-import { localizeEffortLabel } from './launch-helpers'
+import { localizeEffortLabel, rerunPanelSession } from './launch-helpers'
 import { openExecutionSessionConversation } from './navigation'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
@@ -53,19 +53,17 @@ export function TaskExecutionStage({
 }: TaskExecutionStageProps): JSX.Element {
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const fetchSession = useTaskExecutions((state) => state.fetchSession)
-  const launch = useTaskExecutions((state) => state.launch)
   const steer = useTaskExecutions((state) => state.steer)
-  const inspectRepo = useTaskExecutions((state) => state.inspectRepo)
   const stop = useTaskExecutions((state) => state.stop)
   const runChecks = useTaskExecutions((state) => state.runChecks)
   const revertTurn = useTaskExecutions((state) => state.revertTurn)
   const adoptChanges = useTaskExecutions((state) => state.adoptChanges)
   const syncOutputs = useTaskExecutions((state) => state.syncOutputs)
-  const startReview = useTaskExecutions((state) => state.startReview)
   const session = useTaskExecutions((state) =>
     state.sessions.find((item) => item.id === sessionId),
   )
   const snapshot = useCrux((state) => state.snapshot)
+  const workspaceKey = useCrux(state => state.workspaceContext.key)
   const setInspectAgentId = useAgentChatBridge((state) => state.setInspectAgentId)
   const setModule = useCrux((state) => state.setModule)
 
@@ -109,10 +107,8 @@ export function TaskExecutionStage({
     }
   }, [fetchSession, session, sessionId])
 
-  const liveTask = useMemo(
-    () => taskProp ?? snapshot?.tasks.find((item) => item.id === session?.taskId),
-    [session?.taskId, snapshot?.tasks, taskProp],
-  )
+  const liveTask = taskProp ?? snapshot?.tasks.find(item => item.id === session?.taskId &&
+    item.spaceId === session.spaceId && item.createdAt === session.taskCreatedAt)
 
   const fileCount = session?.delivery?.files.length ?? 0
   const settled = session ? !isSessionActive(session) : false
@@ -141,51 +137,18 @@ export function TaskExecutionStage({
     setManualPrompt('')
   }, [manualPrompt, session, steer])
 
-  const handleLaunchImplementFromPlan = useCallback(async (): Promise<void> => {
-    if (!session) return
+  const handleLaunchImplementFromPlan = useCallback(async (selected: TaskExecutionMessage): Promise<void> => {
+    if (!session || session.intent !== 'plan' || session.status !== 'completed' || !selected.text.trim() ||
+      !session.messages.some(item => item.id === selected.id && item.role === 'assistant' && item.text === selected.text)) return
     setActionError(null)
-    const latestPlanText = [...session.messages]
-      .reverse()
-      .find((msg) => msg.role === 'assistant' && msg.text.trim())
-      ?.text.trim()
-
-    const repoCheck = await inspectRepo(session.workspace.repoRoot)
-    const canWorktree = repoCheck.ok ? repoCheck.data.safeForWorktree : false
-    const nextNotes = [
-      ...session.brief.confirmedNotes,
-      ...(latestPlanText ? [`[已确认实施方案]\n${latestPlanText}`] : []),
-    ]
-
-    const launched = await launch({
-      workspaceKey: session.workspaceKey,
-      spaceId: session.spaceId,
-      taskId: session.taskId,
-      taskCreatedAt: session.taskCreatedAt,
-      taskTitle: session.brief.taskTitle,
-      taskDescription: liveTask?.description,
-      acceptanceCriteria:
-        liveTask?.acceptanceCriteria ?? session.brief.acceptanceCriteria,
-      confirmedNotes: nextNotes,
-      pinnedMaterials: session.brief.pinnedMaterials,
-      matchedRuleTitles: session.brief.matchedRuleTitles,
-      executor: session.executor,
-      intent: 'implement',
-      isolation: canWorktree ? 'worktree' : 'direct',
-      repoRoot: session.workspace.repoRoot,
-      baseBranch: session.workspace.baseBranch,
-      instanceId: session.engine.instanceId,
-      model: session.engine.model,
-      ...(session.engine.modelOptions?.length ? { modelOptions: session.engine.modelOptions } : {}),
-      runtimeMode: session.engine.runtimeMode,
-      maxConcurrency: session.maxConcurrency,
-      externalRef: session.externalRef,
-    })
+    const { workspaceContext, snapshot: current } = useCrux.getState()
+    const launched = await rerunPanelSession(session, current, workspaceContext.key, `按所选方案实施\n${selected.text}`)
     if (!launched.ok) {
       setActionError(launched.error)
       return
     }
     onOpenSession?.(launched.data.id)
-  }, [inspectRepo, launch, liveTask, onOpenSession, session])
+  }, [onOpenSession, session])
 
   const handleOpenSettings = useCallback(
     (agentId: string) => {
@@ -229,9 +192,13 @@ export function TaskExecutionStage({
   const statusInfo = statusToneLabel(session)
   const intentMeta = TASK_EXECUTION_INTENT_META[session.intent]
   const executionCwd =
-    session.workspace.isolation === 'worktree' && session.workspace.worktreePath
-      ? session.workspace.worktreePath
+    session.workspace.isolation === 'worktree'
+      ? session.workspace.worktreePath ?? ''
       : session.workspace.repoRoot
+  const historyReason = session.workspaceKey !== 'local' && !isExternalPanelTask(session) ? PANEL_TEAM_UNAVAILABLE
+    : session.workspaceKey !== workspaceKey ? '请返回原工作区查看会话。'
+    : session.workspace.isolation === 'readonly' || session.intent !== 'implement' ? PANEL_READONLY_UNAVAILABLE
+    : session.threadId && !executionCwd ? '未找到原工作树，无法继续执行。' : undefined
   const lockedAgentId =
     session.executor.kind === 'defined_agent'
       ? session.executor.agentId
@@ -240,9 +207,9 @@ export function TaskExecutionStage({
         : undefined
   const isolationLabel =
     session.workspace.isolation === 'worktree'
-      ? 'Worktree 隔离'
+      ? '独立工作树'
       : session.workspace.isolation === 'readonly'
-        ? '只读勘察'
+        ? '历史只读请求'
         : '原地目录'
 
   const effortTag = (() => {
@@ -259,7 +226,7 @@ export function TaskExecutionStage({
     session.brief.matchedRuleTitles.length
 
   const childWorktrees = session.workspace.childWorktrees ?? []
-  const sessionGitChoices = useMemo<GitRepoChoice[]>(() => {
+  const sessionGitChoices = ((): GitRepoChoice[] => {
     const list: GitRepoChoice[] = []
     if (session.workspace.isolation === 'worktree' && session.workspace.worktreePath) {
       list.push({
@@ -291,15 +258,9 @@ export function TaskExecutionStage({
       })
     }
     return list
-  }, [session.workspace, session.taskId, session.brief.taskTitle, childWorktrees])
+  })()
 
-  const knownTaskIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const item of snapshot?.tasks ?? []) {
-      if (item.spaceId === session.spaceId) ids.add(item.id)
-    }
-    return ids
-  }, [snapshot?.tasks, session.spaceId])
+  const knownTaskIds = new Set(snapshot?.tasks.filter(task => task.spaceId === session.spaceId).map(task => task.id))
 
   const workspaceTooltip = [
     executionCwd,
@@ -353,7 +314,7 @@ export function TaskExecutionStage({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {hasIpc && executionCwd && (
+          {hasIpc && executionCwd && !historyReason && (
             <Tooltip label={fileCount > 0 ? `查看当前任务仓库 Git（${fileCount} 个改动）` : '查看当前任务仓库提交历史与工作区'}>
               <button
                 type="button"
@@ -383,7 +344,7 @@ export function TaskExecutionStage({
             </button>
           </Tooltip>
 
-          {session.threadId && (
+          {session.threadId && !historyReason && (
             <Tooltip label="在全局对话页打开">
               <button
                 type="button"
@@ -542,19 +503,34 @@ export function TaskExecutionStage({
       {settled && deliveryOpen && (
         <div className="te-context-bar-delivery">
           <DeliveryVerificationCard
+            key={session.id}
             session={session}
             onRunChecks={runChecks}
             onRevertTurn={revertTurn}
             onAdoptChanges={adoptChanges}
             onSyncOutputs={syncOutputs}
-            onStartReview={startReview}
-            onLaunchImplementFromPlan={handleLaunchImplementFromPlan}
+            onLaunchImplementFromPlan={session.workspaceKey === 'local' || isExternalPanelTask(session) ? handleLaunchImplementFromPlan : undefined}
             onOpenSession={onOpenSession}
           />
         </div>
       )}
     </div>
   )
+
+  if (historyReason) {
+    return (
+      <div className="te-stage">
+        {headerExtra}
+        <p className="te-modal-hint px-4" role="status">{historyReason}</p>
+        <div className="my-scrollbar min-h-0 flex-1 overflow-auto px-4">
+          {session.messages.map(message => (
+            <p key={message.id} className="whitespace-pre-wrap break-words text-my-sm text-my-primary">{message.text}</p>
+          ))}
+        </div>
+        {!hideCloseButton && onClose && <Button size="sm" variant="ghost" onClick={onClose}>关闭</Button>}
+      </div>
+    )
+  }
 
   // 排队或前置准备工作树阶段（尚未生成 Daemon threadId）：展示轻量状态态
   if (!session.threadId) {
@@ -585,7 +561,7 @@ export function TaskExecutionStage({
               description={session.error ?? '请检查 Agent 绑定目录、可用引擎或模型后重试。'}
             />
           ) : session.status === 'stopped' ? (
-            session.workspace.repoRoot !== 'pending' ? (
+            executionCwd && session.manualStartReady ? (
               <div className="te-manual-start-card">
                 <div className="te-manual-start-head">
                   <span className="my-item-title">工作区已就绪</span>

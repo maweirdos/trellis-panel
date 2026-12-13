@@ -29,7 +29,12 @@ export class OrphanReconciler {
       const thread = session.threadId
       if (!thread || this.pending.has(session.id) || inventory?.liveThreadIds.has(thread)) continue
       if (isActiveTaskExecutionStatus(session.status) || session.botDelegation?.state === 'driving') continue
-      const root = this.ports.directory(session)
+      let root: string
+      try {
+        root = this.ports.directory(session)
+      } catch {
+        continue
+      }
       if (inventory && !inventory.succeededRootKeys.has(pathKey(root))) continue
       this.pending.add(session.id)
       void this.verify(session, root, thread)

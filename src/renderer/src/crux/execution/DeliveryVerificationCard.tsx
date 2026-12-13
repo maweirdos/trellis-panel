@@ -14,10 +14,12 @@ import {
 import type {
   TaskExecutionCheckResult,
   TaskExecutionDiffFile,
+  TaskExecutionMessage,
   TaskExecutionResult,
   TaskExecutionSession,
   TaskExecutionSyncOutputsInput,
 } from '@shared/task-execution-session'
+import { Select } from '../../components/Select'
 import { Button } from '../../my/ui'
 import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
 
@@ -27,8 +29,7 @@ export interface DeliveryVerificationCardProps {
   onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onAdoptChanges: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onStartReview: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onLaunchImplementFromPlan?: () => Promise<void>
+  onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
   onOpenSession?: (sessionId: string) => void
 }
 
@@ -97,13 +98,13 @@ export function DeliveryVerificationCard({
   onRevertTurn,
   onAdoptChanges,
   onSyncOutputs,
-  onStartReview,
   onLaunchImplementFromPlan,
   onOpenSession,
 }: DeliveryVerificationCardProps): JSX.Element | null {
   const [expandedFile, setExpandedFile] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
+  const [selection, setSelection] = useState<TaskExecutionMessage>()
 
   const active = isSessionActive(session)
   const delivery = session.delivery
@@ -117,9 +118,12 @@ export function DeliveryVerificationCard({
   const verifiedArtifacts = (delivery?.artifacts ?? []).filter((item) => item.verifiedExists)
   const reviewSessionId = delivery?.reviewSessionId
   const syncTargetLabel = session.externalRef?.displayKey ?? '任务'
-  const hasAssistantOutput = session.messages.some(
-    (msg) => msg.role === 'assistant' && msg.text.trim().length > 0,
-  )
+  const replies = session.messages.filter(message => message.role === 'assistant' && message.text.trim())
+  const hasAssistantOutput = replies.length > 0
+  const isPlan = session.intent === 'plan' && session.status === 'completed' && hasAssistantOutput
+  const selected = isPlan && selection && replies.filter(reply => reply.id === selection.id).length === 1 &&
+    replies.some(reply => reply.id === selection.id && reply.text === selection.text && reply.createdAt === selection.createdAt)
+    ? selection : undefined
 
   const runAction = async (
     key: string,
@@ -136,26 +140,48 @@ export function DeliveryVerificationCard({
     return result.data
   }
 
-  const handleStartReview = async (): Promise<void> => {
-    const updated = await runAction('review', () => onStartReview(session.id))
-    if (!updated) return
-    const nextReviewId =
-      updated.id !== session.id ? updated.id : updated.delivery?.reviewSessionId
-    if (nextReviewId) {
-      onOpenSession?.(nextReviewId)
-    }
-  }
-
   const handleImplementFromPlan = async (): Promise<void> => {
-    if (!onLaunchImplementFromPlan) return
+    if (!onLaunchImplementFromPlan || !selected || busyAction) return
     setErrorText(null)
     setBusyAction('implement')
     try {
-      await onLaunchImplementFromPlan()
+      await onLaunchImplementFromPlan(selected)
     } finally {
       setBusyAction((current) => (current === 'implement' ? null : current))
     }
   }
+
+  const planPicker = isPlan && (
+    <div className="min-w-0 space-y-2">
+      <Select ariaLabel="选择方案版本" className="w-full" size="sm" disabled={Boolean(busyAction)}
+        placeholder="选择一版方案…" value={selected?.id ?? ''}
+        options={replies.map((reply, index) => ({
+          value: reply.id,
+          label: `第 ${index + 1} 版 · ${formatClockTime(reply.createdAt)} · ${reply.text.trim().replace(/\s+/g, ' ').slice(0, 60)}`,
+        }))}
+        onChange={id => setSelection(replies.find(reply => reply.id === id))} />
+      {selection && !selected && <p role="alert" className="text-my-xs text-my-warning-text">已选回复发生变化，请重新选择方案。</p>}
+      {selected && <div className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{selected.text}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        {onLaunchImplementFromPlan && (
+          <Button size="sm" variant="primary" disabled={!selected || busyAction !== null} onClick={() => void handleImplementFromPlan()}>
+            <Code2 size={13} aria-hidden="true" />
+            <span>{busyAction === 'implement' ? '正在启动编码…' : '按此版在独立工作树开发'}</span>
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+  const reviews = (
+    <>
+      {reviewSessionId && (
+        <button type="button" className="te-chip-btn" onClick={() => onOpenSession?.(reviewSessionId)}>
+          <Eye size={12} aria-hidden="true" />
+          <span>打开独立复核</span>
+        </button>
+      )}
+    </>
+  )
 
   // 零文件改动时的轻量结果条：绝不展示空洞的差异/自检大框
   if (files.length === 0) {
@@ -170,11 +196,6 @@ export function DeliveryVerificationCard({
               ? '独立审查已完成'
               : '本轮已完成'
 
-    const subtitleText =
-      session.intent === 'plan' && session.status !== 'failed'
-        ? '可一键按此方案创建隔离 Worktree 开始编码，或同步结论到任务'
-        : '本轮未产生工作区文件改动'
-
     return (
       <section className="te-outcome-bar" aria-label="本轮结果">
         <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -183,7 +204,7 @@ export function DeliveryVerificationCard({
               <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
               <span className="text-my-sm font-medium text-my-primary">{headingText}</span>
             </div>
-            <p className="mt-1 text-my-xs text-my-tertiary">{subtitleText}</p>
+            {!isPlan && <p className="mt-1 text-my-xs text-my-tertiary">本轮未产生工作区文件改动</p>}
           </div>
         </div>
 
@@ -217,21 +238,8 @@ export function DeliveryVerificationCard({
           </div>
         )}
 
+        {planPicker}
         <div className="flex items-center gap-2 flex-wrap">
-          {session.intent === 'plan' &&
-            session.status !== 'failed' &&
-            onLaunchImplementFromPlan && (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busyAction !== null}
-                onClick={() => void handleImplementFromPlan()}
-              >
-                <Code2 size={13} aria-hidden="true" />
-                <span>{busyAction === 'implement' ? '正在启动编码…' : '按此方案编码实现'}</span>
-              </Button>
-            )}
-
           {delivery?.syncedToTaskAt ? (
             <span
               className="te-tone-pill"
@@ -255,35 +263,7 @@ export function DeliveryVerificationCard({
             )
           )}
 
-          {reviewSessionId ? (
-            <button
-              type="button"
-              className="te-chip-btn"
-              onClick={() => onOpenSession?.(reviewSessionId)}
-            >
-              <Eye size={12} aria-hidden="true" />
-              <span>打开独立复核</span>
-            </button>
-          ) : (
-            hasAssistantOutput &&
-            session.intent !== 'review' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busyAction !== null}
-                onClick={() => void handleStartReview()}
-              >
-                <Eye size={13} aria-hidden="true" />
-                <span>
-                  {busyAction === 'review'
-                    ? '启动审查中…'
-                    : session.intent === 'plan'
-                      ? '独立审查方案'
-                      : '请独立审阅复核'}
-                </span>
-              </Button>
-            )
-          )}
+          {reviews}
         </div>
       </section>
     )
@@ -302,28 +282,10 @@ export function DeliveryVerificationCard({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {reviewSessionId ? (
-            <button
-              type="button"
-              className="te-chip-btn"
-              onClick={() => onOpenSession?.(reviewSessionId)}
-            >
-              <Eye size={12} aria-hidden="true" />
-              <span>打开独立复核</span>
-            </button>
-          ) : (
-            <Button
-              size="sm"
-              variant="soft"
-              disabled={busyAction !== null}
-              onClick={() => void handleStartReview()}
-            >
-              <Eye size={13} aria-hidden="true" />
-              <span>{busyAction === 'review' ? '启动复核中…' : '请独立审阅复核'}</span>
-            </Button>
-          )}
+          {reviews}
         </div>
       </div>
+      {planPicker}
 
       {/* 代码改动文件列表 */}
       <div className="te-delivery-section">

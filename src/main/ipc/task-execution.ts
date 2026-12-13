@@ -25,7 +25,7 @@ import { handle } from './registry'
 function assertTrustedMainFrame(
   deps: WindowDeps,
   event: IpcMainInvokeEvent,
-): { ok: true; window: BrowserWindow } | { ok: false; result: TaskExecutionResult<never> } {
+): { ok: true; window: BrowserWindow; current: () => boolean } | { ok: false; result: TaskExecutionResult<never> } {
   const win = deps.getMain()
   if (!win || win.isDestroyed()) {
     return {
@@ -33,12 +33,13 @@ function assertTrustedMainFrame(
       result: { ok: false, code: 'FORBIDDEN', error: '主窗口不可用，拒绝执行任务操作' },
     }
   }
+  const current = captureAppWindowDocument(win, event)
   if (
     event.sender !== win.webContents ||
     !event.senderFrame ||
     event.senderFrame.parent !== null ||
     event.senderFrame !== win.webContents.mainFrame ||
-    !captureAppWindowDocument(win, event)
+    !current
   ) {
     return {
       ok: false,
@@ -49,14 +50,14 @@ function assertTrustedMainFrame(
       },
     }
   }
-  return { ok: true, window: win }
+  return { ok: true, window: win, current: () => deps.getMain() === win && current() }
 }
 
 function registerValidated<S extends z.ZodTypeAny, R>(
   channel: string,
   deps: WindowDeps,
   schema: S,
-  executor: (input: z.infer<S>, window: BrowserWindow) => Promise<TaskExecutionResult<R>>,
+  executor: (input: z.infer<S>, window: BrowserWindow, current: () => boolean) => Promise<TaskExecutionResult<R>>,
 ): void {
   handle(channel, async (event, rawInput: unknown) => {
     const auth = assertTrustedMainFrame(deps, event)
@@ -72,11 +73,13 @@ function registerValidated<S extends z.ZodTypeAny, R>(
       return {
         ok: false,
         code: 'INVALID_ARGS',
-        error: `参数校验失败 (${issueDetail})`,
+        error: channel === ipcInvoke.taskExecution.launch
+          ? '请明确选择工作目录、引擎实例、模型和权限，并核对参数。'
+          : `参数校验失败 (${issueDetail})`,
       } satisfies TaskExecutionResult<never>
     }
     try {
-      return await executor(parsed.data, auth.window)
+      return await executor(parsed.data, auth.window, auth.current)
     } catch (error) {
       const code =
         error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
@@ -119,7 +122,7 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     ipcInvoke.taskExecution.listEngines,
     deps,
     taskExecutionListEnginesInputSchema,
-    (repoRoot) => orchestrator.listEngines(repoRoot),
+    (input, _window, current) => orchestrator.listEngines(input, current),
   )
 
   registerValidated(
@@ -133,21 +136,21 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     ipcInvoke.taskExecution.launch,
     deps,
     taskExecutionLaunchRequestSchema,
-    (req) => orchestrator.launch(req),
+    (req, _window, current) => orchestrator.launch(req, current),
   )
 
   registerValidated(
     ipcInvoke.taskExecution.steer,
     deps,
     taskExecutionSteerInputSchema,
-    (input) => orchestrator.steer(input),
+    (input, _window, current) => orchestrator.steer(input, current),
   )
 
   registerValidated(
     ipcInvoke.taskExecution.respondApproval,
     deps,
     taskExecutionRespondApprovalInputSchema,
-    (input) => orchestrator.respondApproval(input),
+    (input, _window, current) => orchestrator.respondApproval(input, current),
   )
 
   registerValidated(
@@ -161,7 +164,7 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     ipcInvoke.taskExecution.handToBot,
     deps,
     taskExecutionHandToBotInputSchema,
-    (input) => orchestrator.handToBot(input),
+    (input, _window, current) => orchestrator.handToBot(input, current),
   )
 
   registerValidated(
