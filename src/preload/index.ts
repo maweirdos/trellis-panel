@@ -130,6 +130,12 @@ async function invokeCrux<K extends CruxInvokeMethod>(method: K, input?: unknown
 
 const api = {
   speech,
+  modelCollaboration: {
+    start: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationStart, input),
+    list: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationList, input),
+    control: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationControl, input),
+    onChanged: listener => subscribe<void>(ipcEvent.collaborationChanged, listener),
+  } satisfies import('../shared/model-collaboration').ModelCollaborationApi,
   taskExecution: {
     list: (filter) => ipcRenderer.invoke(ipcInvoke.taskExecution.list, filter),
     get: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.get, sessionId),

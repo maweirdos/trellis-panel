@@ -29,6 +29,7 @@ import { CONVERSATION_READ_PAGE_LIMIT } from './conversation/desktop'
 import { conversationTaskLocatorSchema } from './conversation/task-scope'
 import { nativeConversationTaskSchema } from './conversation/task-native'
 import { taskPlanningRuntimeBodies } from './conversation/task-planning-runtime'
+import { collaborationControlSchema, collaborationListSchema, collaborationStartSchema } from './model-collaboration'
 import { openArtifactMcpGrantSchema } from './open-artifact'
 import {
   ConversationAttachmentDraftTargetSchema, ConversationAttachmentIdSchema, ConversationAttachmentReadSchema,
@@ -49,6 +50,9 @@ const taskConversation = z.object({ task: nativeConversationTaskSchema.optional(
 export const desktopConversationTaskFields = { task: conversationTaskLocatorSchema.optional() }
 const session = z.object({ sessionId: id }).strict()
 export const runtimeBodies = {
+  'runtime.collaborationStart': collaborationStartSchema.extend({ ticket: z.uuid().optional() }),
+  'runtime.collaborationList': collaborationListSchema.extend({ ticket: z.uuid().optional() }),
+  'runtime.collaborationControl': collaborationControlSchema.extend({ ticket: z.uuid().optional() }),
   ...taskPlanningRuntimeBodies,
   'runtime.workflowCutover': nativeWorkflowCutoverRequestSchema,
   'runtime.taskPreparation': nativeTaskPreparationRequestSchema,

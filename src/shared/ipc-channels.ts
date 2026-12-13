@@ -560,6 +560,9 @@ export const ipcInvoke = {
     openLocalDocument: 'shell:openLocalDocument'
   },
   conversation: {
+    collaborationStart: 'conversation:collaboration-start',
+    collaborationList: 'conversation:collaboration-list',
+    collaborationControl: 'conversation:collaboration-control',
     workRoot: 'conversation:work-root',
     taskScope: 'conversation:task-scope',
     models: 'conversation:models',
@@ -645,6 +648,7 @@ export const ipcEvent = {
   appRuntimeOutput: 'appRuntime:output',
   appRuntimeDone: 'appRuntime:done',
   conversationDefaultsChanged: 'settings:conversationDefaultsChanged',
+  collaborationChanged: 'conversation:collaboration-changed',
   integrationsChanged: 'integration:changed',
   /** 项目快照刷新（全量推送） */
   snapshotUpdated: 'project:snapshot',

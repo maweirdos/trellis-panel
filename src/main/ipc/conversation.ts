@@ -30,6 +30,7 @@ import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '..
 import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import { registerProjectWorkbenchIpc } from './project-workbench'
+import { registerModelCollaborationIpc } from './model-collaboration'
 import { openArtifactService } from '../services/open-artifact/service'
 import { parseArtifactsSlashCommand } from '../services/open-artifact/intent'
 import { personalPreferenceScope } from '../services/conversation/personal-preferences'
@@ -259,6 +260,7 @@ async function inScope<T extends { ok: boolean }>(scope: ConversationScope, requ
 }
 
 export function registerConversationIpc(getMain: () => BrowserWindow | null): void {
+  registerModelCollaborationIpc(getMain, (event, cwd) => captureScope(getMain(), event, getMain, cwd, undefined, true))
   registerProjectWorkbenchIpc(getMain, (event, cwd, task) => captureScope(getMain(), event, getMain, cwd, task))
   handle(ipcInvoke.conversation.workRoot, (event, ...args: unknown[]) => {
     const window = getMain()

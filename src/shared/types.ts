@@ -998,6 +998,7 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   conversations: import('./private-conversations').ConversationApi
   designWorkspace: import('./design-workspace').DesignWorkspaceApi
   productTask?: import('./product-task-entry').ProductTaskApi
+  modelCollaboration?: import('./model-collaboration').ModelCollaborationApi
   taskPlanning?: import('./task-planning').TaskPlanningApi
   cruxWork?: import('./crux-work').CruxWorkApi
   cruxProgress?: import('./crux-task-progress').CruxProgressApi

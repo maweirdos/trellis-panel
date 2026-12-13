@@ -45,6 +45,7 @@ import { ConversationReadService } from './conversation-read'
 import { RuntimeSessionService } from './session-runtime'
 import { LifecycleService, type RuntimeBlocker, type RuntimeStatus } from './lifecycle'
 import { ConversationRuntime, type PersonalConversationSend } from './conversation'
+import { collaborationBridge } from './collaboration/bridge'
 import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
 import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences-core'
 import { createNativeConversationDriverRegistry, summarizeConversationDriver } from '../../services/conversation/providers/registry'
@@ -171,6 +172,10 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     shouldContinueThreadsAfterRestart: ports.shouldContinueThreadsAfterRestart,
     onWorkspaceActivity: root => events.notifyActivity(root),
   })
+  const collaboration = collaborationBridge({
+    profile: ports.userData ?? ports.directory, directory: ports.directory, kernel: conversation,
+    drivers: conversationDrivers, registry: workcopies, notify: root => events.notifyActivity(root),
+  })
   const managedConversation = managedTaskConversationPort({
     kernel: conversation, drivers: conversationDrivers,
     assertOwner: () => { ports.assertOwner(); ports.assertAuthority() },
@@ -202,7 +207,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
     workcopies,
     materialTimers,
     watchers,
-    conversation,
+    conversation: collaboration,
     stopKnowledgeReads: () => knowledge.stopReads(),
     workflow: {
       countOwned: countOwnedWorkflowApplications,
@@ -518,6 +523,9 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       return startPlanningConversation(conversation, launch)
     }
     const scopedConversation = (): Promise<ScopedConversationAuthority> => conversationAuthority(context, raw, method)
+    if (method === 'runtime.collaborationStart' || method === 'runtime.collaborationList' || method === 'runtime.collaborationControl') {
+      return collaboration.dispatch(method, raw, await scopedConversation(), context.commandId)
+    }
     if (method === 'runtime.conversationModels') {
       const { instanceId } = runtimeBodies[method].parse(raw)
       const authority = await scopedConversation()
@@ -788,6 +796,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
             admission.assertCommand(bodyMethod, context.commandId, input)
             if (mutation) {
               value = method === 'runtime.workcopyUse' || method === 'runtime.conversationCreate' || method === 'runtime.conversationApply' ||
+                method === 'runtime.collaborationStart' || method === 'runtime.collaborationControl' ||
                 method === 'runtime.conversationWorkTaskDraftStart' ||
                 method === 'runtime.taskPlanningLaunch' || method === 'runtime.taskPlanningStop' ||
                 method === 'runtime.conversationAttachmentStage' || method === 'runtime.conversationAttachmentRelease' ? await action() : await commands.run(root, context.commandId as string, method, input, action,

@@ -18,6 +18,7 @@ import { DaemonError } from '../../platform/errors'
 import type { RuntimeDispatchContext } from '../runtime/admission'
 import { ConversationRuntime, type PersonalConversationSend } from '../runtime/conversation'
 import { managedTaskConversationPort } from '../runtime/managed-task-conversation'
+import { collaborationBridge } from '../runtime/collaboration/bridge'
 import { observePlanningConversation, startPlanningConversation } from '../runtime/planning-conversations'
 import type { ConversationCapability, DaemonCapabilityKernelPorts } from './ports'
 
@@ -45,6 +46,10 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
     workcopies: ports.workcopies,
     shouldContinueThreadsAfterRestart: () => ports.shouldContinueThreadsAfterRestart(),
     onWorkspaceActivity: root => ports.events.notifyActivity(root)
+  })
+  const collaboration = collaborationBridge({
+    profile, directory: ports.context.directory, kernel: conversation, drivers: conversationDrivers,
+    registry: ports.workcopies, notify: root => ports.events.notifyActivity(root),
   })
   const managedConversation = managedTaskConversationPort({
     kernel: conversation,
@@ -136,12 +141,12 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
     onThreadDeleted: listener => conversation.onThreadDeleted(listener),
     botConversationPort: () => conversation.botConversationPort(),
     managedTaskConversationPort: () => managedConversation,
-    activityCount: () => conversation.activityCount(),
-    ownsWorkspace: within => conversation.ownsWorkspace(within),
+    activityCount: collaboration.activityCount,
+    ownsWorkspace: collaboration.ownsWorkspace,
     quiesce(tier) {
       conversation.quiesce(tier)
     },
-    shutdown: () => conversation.shutdown(),
+    shutdown: collaboration.shutdown,
     async dispatchRuntime(method, raw, root, context) {
       if (method === 'runtime.conversationTaskScope') {
         const native = context.native
@@ -223,6 +228,10 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
 
       const scopedConversation = (): Promise<ScopedConversationAuthority> => conversationAuthority(context, raw, method)
       switch (method) {
+        case 'runtime.collaborationStart':
+        case 'runtime.collaborationList':
+        case 'runtime.collaborationControl':
+          return collaboration.dispatch(method, raw, await scopedConversation(), context.commandId)
         case 'runtime.conversationModels': {
           const { instanceId } = runtimeBodies[method].parse(raw)
           const authority = await scopedConversation()

@@ -65,6 +65,7 @@ const CLOSED_RUNTIME_EXEMPTIONS: ReadonlySet<string> = new Set([
 ])
 const DIRECT_MUTATION_METHODS: ReadonlySet<string> = new Set([
   'runtime.workcopyUse', 'runtime.conversationCreate', 'runtime.conversationApply',
+  'runtime.collaborationStart', 'runtime.collaborationControl',
   'runtime.conversationWorkTaskDraftStart', 'runtime.taskPlanningLaunch', 'runtime.taskPlanningStop',
   'runtime.conversationAttachmentStage', 'runtime.conversationAttachmentRelease'
 ])

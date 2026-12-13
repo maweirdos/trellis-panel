@@ -57,6 +57,9 @@ const KERNEL_BODY_METHODS = [
 export const RUNTIME_KERNEL_METHODS = [...RUNTIME_CONTROL_METHOD_NAMES, ...KERNEL_BODY_METHODS] as const
 
 export const CONVERSATION_CAP_METHODS = [
+  'runtime.collaborationStart',
+  'runtime.collaborationList',
+  'runtime.collaborationControl',
   'runtime.conversationTaskScope',
   'runtime.conversationModels',
   'runtime.conversationDrivers',
@@ -420,6 +423,8 @@ export const BOT_MUTATING_METHOD_NAMES = [
 ] as const
 
 export const RUNTIME_MUTATING_METHOD_NAMES = [
+  'runtime.collaborationStart',
+  'runtime.collaborationControl',
   'runtime.taskPlanningLaunch',
   'runtime.taskPlanningStop',
   'runtime.workflowCutover',
