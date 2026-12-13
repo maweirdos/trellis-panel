@@ -23,7 +23,8 @@ import { proxiedFetch } from '../proxy'
 import { teamTaskCodeResourceDtoSchema } from '../../../shared/team-code-resources'
 import { TaskMaterialsTransport, taskMaterialTransportPinSchema } from '../team-platform/task-materials-transport'
 import type { TeamTaskMaterialCommand } from '../../../shared/team-task-materials'
-import { teamTaskRefSchema, teamTaskIdentity, teamExecutionCommandSchema, type TeamTaskRef } from '../../../shared/team-task-execution'
+import { teamTaskRefSchema, teamTaskIdentity, teamExecutionCommandSchema, teamExecutionViewSchema, type TeamTaskRef, type TeamExecutionCommand } from '../../../shared/team-task-execution'
+import { taskInputCanonical } from '../../../shared/team-canonical'
 import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import { teamTaskDevelopmentContextSchema } from '../../../shared/team-task-development'
 import { jiraBusinessRouteCommandSchema, jiraBusinessRouteSchema, jiraBusinessDispatchSchema, jiraBusinessDispatchReadSchema, jiraBusinessDispatchReceiptSchema, type JiraBusinessRoute, type JiraBusinessDispatch, jiraBusinessEffectSchema, jiraBusinessEventCommandSchema, jiraBusinessMappingCommandSchema, jiraBusinessMappingQuerySchema, jiraBusinessTaskMappingSchema, type JiraBusinessEffect, type JiraBusinessTaskMapping } from '../../../shared/jira-business-hooks'
@@ -136,7 +137,9 @@ export class NativeTaskProgressSender {
   }
   private route(): string { return `/api/projects/${this.pin.projectId}/crux/tasks/${encodeURIComponent(this.pin.taskId)}/progress` }
   async taskConversationContext() {
-    const credential = await this.authorized()
+    return this.readTaskContext(await this.authorized())
+  }
+  private async readTaskContext(credential: ReturnType<NativeTaskProgressSender['credential']>) {
     const result = await this.http.request(this.pin.origin,
       `/api/projects/${this.pin.projectId}/crux/tasks/${encodeURIComponent(this.pin.taskId)}/development-context`,
       teamTaskDevelopmentContextSchema, credential.value.token)
@@ -148,6 +151,32 @@ export class NativeTaskProgressSender {
       throw new DesktopTeamError('BINDING_CHANGED', '任务对话来源与原团队凭据不一致。')
     }
     return { context: result, assertCredential: () => this.current(credential.fingerprint) }
+  }
+  async collaborationAuthority(raw: TeamTaskRef, guard: () => void, verifyRepository?: () => Promise<void>) {
+    const task = teamTaskRefSchema.parse(raw)
+    if (task.instanceId !== this.pin.instanceId || task.projectId !== this.pin.projectId || task.taskId !== this.pin.taskId
+      || task.spaceId !== this.pin.spaceId) throw new DesktopTeamError('BINDING_CHANGED', '协作任务与原始设备凭据不符。')
+    guard()
+    const [credential] = await Promise.all([this.authorized(), verifyRepository?.()])
+    guard()
+    this.current(credential.fingerprint)
+    const query = new URLSearchParams({ contractVersion: '2', instanceId: task.instanceId, spaceId: task.spaceId, taskCreatedAt: task.taskCreatedAt })
+    const [source, view] = await Promise.all([
+      this.readTaskContext(credential),
+      this.http.request(this.pin.origin, `/api/projects/${task.projectId}/crux/tasks/${encodeURIComponent(task.taskId)}/executions?${query}`,
+        teamExecutionViewSchema, credential.value.token),
+    ])
+    guard()
+    source.assertCredential()
+    if (source.context.inputs.taskCreatedAt !== task.taskCreatedAt || teamTaskIdentity(view.task) !== teamTaskIdentity(task)
+      || view.epoch !== this.pin.epoch || view.authorizationRevision !== source.context.snapshot.authorizationRevision
+      || view.latest && (teamTaskIdentity(view.latest.task) !== teamTaskIdentity(task) || view.latest.epoch !== view.epoch
+        || view.latest.generation > view.generation)
+      || view.active && (teamTaskIdentity(view.active.task) !== teamTaskIdentity(task) || view.active.epoch !== view.epoch
+        || view.active.generation !== view.generation || view.active.authority !== 'active')) {
+      throw new DesktopTeamError('BINDING_CHANGED', '团队任务和执行权不属于原服务、授权或任务代次。')
+    }
+    return { ...source, view }
   }
   async status() {
     const c = await this.authorized()
@@ -214,6 +243,17 @@ export class NativeTaskProgressSender {
   }
   /** Task-scoped v2 port using the same issued credential, with no second SQLite owner. */
   executionRequest(raw: TeamTaskRef, assertCurrent: () => Promise<void>, recovery?: TaskReadRecovery): TeamContentRequest {
+    return this.taskExecutionRequest(raw, assertCurrent, recovery)
+  }
+  collaborationOwnershipRequest(raw: TeamTaskRef, original: Extract<TeamExecutionCommand, { kind: 'claim' | 'release' }>, assertCurrent: () => Promise<void>): TeamContentRequest {
+    const command = teamExecutionCommandSchema.parse(original)
+    if (command.kind === 'claim' ? !command.collaboration || command.ownership !== 'product-managed' || command.executor.engine !== 'model-collaboration'
+      : command.kind !== 'release' || !command.collaborationInputDigest || !['stopped', 'completed'].includes(command.nativeState)) {
+      throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', '协作只能按原启动或已确认的结束命令办理执行权。')
+    }
+    return this.taskExecutionRequest(raw, assertCurrent, undefined, taskInputCanonical(command))
+  }
+  private taskExecutionRequest(raw: TeamTaskRef, assertCurrent: () => Promise<void>, recovery?: TaskReadRecovery, ownership?: string): TeamContentRequest {
     const task = teamTaskRefSchema.parse(raw)
     if (task.instanceId !== this.pin.instanceId || task.projectId !== this.pin.projectId || task.taskId !== this.pin.taskId || task.spaceId !== this.pin.spaceId) throw new DesktopTeamError('BINDING_CHANGED', 'Original v2 task differs from the protected sender')
     const base = `/api/projects/${task.projectId}/crux/tasks/${encodeURIComponent(task.taskId)}`
@@ -237,7 +277,9 @@ export class NativeTaskProgressSender {
       if (write) {
         const command = teamExecutionCommandSchema.parse(body)
         if (teamTaskIdentity(command.task) !== teamTaskIdentity(task) || command.expectedEpoch !== this.pin.epoch || command.expectedActorId !== this.pin.ownerId
-          || command.expectedDeviceId !== this.pin.deviceId || ['claim', 'transition', 'release'].includes(command.kind)) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Native sender cannot change task ownership or business state')
+          || command.expectedDeviceId !== this.pin.deviceId || (ownership ? taskInputCanonical(command) !== ownership
+            : ['claim', 'transition', 'release'].includes(command.kind))) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Native sender cannot change task ownership or business state')
+        body = command
       }
       await assertCurrent()
       const get: TaskRead | undefined = recovery && read ? (path, schema, token) => this.recoverTaskRead(path, schema, token, recovery, assertCurrent) : undefined

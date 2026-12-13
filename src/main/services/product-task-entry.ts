@@ -1187,6 +1187,13 @@ export class ProductTaskEntryService {
       && inputBundle.revision === execution.inputBundle.revision && inputBundle.digest === execution.inputBundle.digest
       ? projectRuleDelivery({ execution, inputDigest: row.inputDigest, native: row.native, rules: inputBundle.rules }) : []
     const ruleHistory = await this.ruleDeliveryResults(scope, [execution, previous], localRules, Boolean(predecessorId && !previous))
+    const canFinish = Boolean(row?.start && scope.handlerId === scope.actorId && execution?.authority === 'active')
+    const collaborationReady = Boolean(!retained && !head.active && execution?.collaboration && execution.authority === 'released'
+      && execution.ownership === 'product-managed' && execution.executor.engine === 'model-collaboration'
+      && execution.actorId === scope.actorId && scope.handlerId === scope.actorId && execution.generation + 1 === head.generation
+      && execution.finalization?.outcome === 'completed' && manifest && fixedCheckpoint && fixedCheckpoint.observation
+      && execution.finalization.manifest?.versionId === manifest.versionId && execution.finalization.manifest.digest === manifest.digest
+      && execution.finalization.checkpoint?.versionId === fixedCheckpoint.versionId && execution.finalization.checkpoint.digest === fixedCheckpoint.digest)
     return productTaskResultsSchema.parse({
       executionId: execution?.executionId ?? null, sync: row?.native?.outputSync ?? null,
       artifacts: (execution?.artifacts ?? []).filter(item => item.disposition === 'confirmed').map(item => ({
@@ -1197,9 +1204,9 @@ export class ProductTaskEntryService {
       checkpoint: execution?.checkpoints?.at(-1) ? { versionId: execution.checkpoints.at(-1)?.versionId, digest: execution.checkpoints.at(-1)?.digest } : null,
       finalized: execution?.finalization?.outcome === 'completed' || row?.native?.finalized === true,
       nativeCleanupConfirmed: row?.native?.cleanupConfirmed ?? null,
-      canFinish: Boolean(row?.start && scope.handlerId === scope.actorId && execution?.authority === 'active'),
+      canFinish,
       repositoryId: row?.source.context.codeResource.resource?.source.repositoryId ?? null,
-      handoffPreflight: this.handoffPreflight(Boolean(row?.start && scope.handlerId === scope.actorId && execution?.authority === 'active'),
+      handoffPreflight: this.handoffPreflight(canFinish || collaborationReady,
         execution?.finalization?.outcome === 'completed' || row?.native?.finalized === true,
         manifest, fixedCheckpoint, deliveredArtifacts, row?.native?.outputSync ?? null),
       ...(correctionLesson ? { correctionLesson } : {}),
