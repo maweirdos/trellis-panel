@@ -12,10 +12,15 @@ const HEALTH_LABEL: Record<AcpRuntimeHealth, string> = {
 export function runtimeHealthLabel(agent: AcpAgentStatus | undefined): string {
   if (!agent) return '执行引擎未配置'
   if (agent.launchKind === 'custom') return '不再支持'
-  if (agent.id === 'opencode' && agent.health === 'incompatible') return 'OpenCode 不可用于 ACP v2'
   if (!agent.enabled) return '未启用'
+  if (agent.id === 'opencode') {
+    if (agent.openCodeServerConfigured) return agent.available ? '已配置 HTTP 服务' : '缺少服务密码'
+    if (agent.health === 'incompatible') return 'CLI 版本不兼容'
+    if (agent.health === 'launch_error') return '无法核实 CLI 版本'
+    return agent.available ? '已检测到 CLI' : '未检测到 CLI'
+  }
   if (agent.health && !['ready', 'not_checked'].includes(agent.health)) return HEALTH_LABEL[agent.health] ?? '状态未知'
-  if (agent.launchKind === 'sdk') return '不适用 ACP v2'
+  if (agent.launchKind === 'sdk') return agent.available ? '已内置 SDK' : 'SDK 未就绪'
   if (agent.available && !agent.setupRequired) return agent.health === 'ready' ? 'ACP v2 已验证' : '已安装，待验证'
   return agent.setupRequired ? '尚未安装' : '未探测到程序'
 }

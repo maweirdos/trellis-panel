@@ -1,14 +1,24 @@
 import { clipboard, shell } from 'electron'
+import { z } from 'zod'
 import { ipcInvoke } from '../../shared/ipc-channels'
 import { errorText } from '../../shared/errors'
 import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { writeSpecFile, computeSpecBacklinks, readTextWithMtime, searchDocs } from '../services/scan'
-import { getProjectRoot, sendSnapshot, safeReadText } from '../state'
+import { writeSpecFile, computeSpecBacklinks, readTextWithMtime } from '../services/scan'
+import { cancelDocSearch, searchProjectDocs } from '../services/doc-search-service'
+import { registerResourceParticipant } from '../services/resource-governor'
+import { getProjectGeneration, getProjectRoot, getSnapshot, sendSnapshot, safeReadText } from '../state'
 import { handle } from './registry'
 import { openExternalHttpUrl } from '../services/window-navigation'
 import { openLocalDocumentLink } from '../services/local-document-links'
 
+function documentsRevision(): number | undefined {
+  const snapshot = getSnapshot()
+  return snapshot?.documentsRevision ?? snapshot?.scannedAt
+}
+
 export function registerFilesIpc(): void {
+  const requestIdSchema = z.uuid()
+  const searches = new Map<number, { requestId?: string }>()
   handle(ipcInvoke.fs.readText, (_e, absPath: string) => {
     const base = safeReadText(absPath)
     if (base.ok) {
@@ -43,13 +53,53 @@ export function registerFilesIpc(): void {
     }
   })
 
-  handle(ipcInvoke.docs.search, (_e, query: string, group: 'all' | 'spec' | 'workspace') => {
+  handle(ipcInvoke.docs.cancel, ({ sender }, requestId: unknown) => {
+    if (!requestIdSchema.safeParse(requestId).success) return ipcFail(IpcErrorCode.InvalidArg, '检索编号无效')
+    if (searches.get(sender.id)?.requestId === requestId) {
+      searches.delete(sender.id)
+      cancelDocSearch(sender.id)
+    }
+    return { ok: true }
+  })
+
+  handle(ipcInvoke.docs.search, async ({ sender }, query: string, group: 'all' | 'spec' | 'workspace', requestId?: unknown) => {
     const root = getProjectRoot()
     if (!root) return { ...noProject(), hits: [] }
+    if (typeof query !== 'string') return ipcFail(IpcErrorCode.InvalidArg, '检索内容无效', { hits: [] })
+    const parsedId = requestIdSchema.optional().safeParse(requestId)
+    if (!parsedId.success) return ipcFail(IpcErrorCode.InvalidArg, '检索编号无效', { hits: [] })
+    if (sender.isDestroyed()) return ipcFail(IpcErrorCode.Conflict, '检索已取消', { hits: [] })
+    const generation = getProjectGeneration()
+    const scope = group === 'spec' || group === 'workspace' ? group : 'all'
+    const owner = sender.id
+    const token = { requestId: parsedId.data }
+    searches.set(owner, token)
+    const cancel = (): void => {
+      if (searches.get(owner) !== token) return
+      searches.delete(owner)
+      cancelDocSearch(owner)
+    }
+    const onNavigate = (details: Electron.WebContentsDidStartNavigationEventParams): void => {
+      if (details.isMainFrame && !details.isSameDocument) cancel()
+    }
+    sender.on('did-start-navigation', onNavigate)
+    sender.once('render-process-gone', cancel)
+    sender.once('destroyed', cancel)
     try {
-      return searchDocs(root, String(query ?? ''), group === 'spec' || group === 'workspace' ? group : 'all')
-    } catch (e) {
-      return { ...ipcFail(IpcErrorCode.Io, errorText(e, '检索失败')), hits: [] }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const revision = documentsRevision()
+        const result = await searchProjectDocs(root, generation, owner, query, scope, registerResourceParticipant, revision)
+        if (sender.isDestroyed() || searches.get(owner) !== token || getProjectRoot() !== root || getProjectGeneration() !== generation) break
+        if (!result.ok || documentsRevision() === revision) return result
+      }
+      return ipcFail(IpcErrorCode.Conflict, '文档范围已变化，请重新检索', { hits: [] })
+    } catch {
+      return ipcFail(IpcErrorCode.Io, '文档检索失败，请重试', { hits: [] })
+    } finally {
+      if (searches.get(owner) === token) searches.delete(owner)
+      sender.removeListener('did-start-navigation', onNavigate)
+      sender.removeListener('render-process-gone', cancel)
+      sender.removeListener('destroyed', cancel)
     }
   })
 

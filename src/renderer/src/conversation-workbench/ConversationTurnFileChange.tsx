@@ -2,11 +2,11 @@ import { useMemo, type JSX } from 'react'
 import { parsePatchFiles, processFile, type FileDiffMetadata } from '@pierre/diffs'
 import { FileDiff, type FileDiffOptions } from '@pierre/diffs/react'
 import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
-import { patchRows } from '../my/git/patch'
 import { UnifiedDiff } from '../my/git/UnifiedDiff'
 import { useMy } from '../my/store'
 import { themeColorScheme } from '@shared/theme'
 import { READABLE_DIFF_THEME } from './readableDiffTheme'
+import { countTurnPatch } from './turnChangedFiles'
 
 type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
 
@@ -56,15 +56,13 @@ export function ConversationTurnFileChange({ item }: { readonly item: FileChange
   }
 
   const paths = item.changes?.length ? item.changes.map(change => change.path) : [fileName]
-  const lines = diffStr ? patchRows(diffStr) : []
   return (
     <section className="conversation-turn-file-fallback" aria-label="更改的文件">
       <ul>{paths.map((path, index) => <li key={`${path}:${index}`}>{path}</li>)}</ul>
       {diffStr
         ? <UnifiedDiff value={{
             diff: diffStr,
-            added: lines.filter(line => line.kind === 'add').length,
-            removed: lines.filter(line => line.kind === 'remove').length,
+            ...countTurnPatch(item),
             binary: false,
             truncated: false,
           }} />

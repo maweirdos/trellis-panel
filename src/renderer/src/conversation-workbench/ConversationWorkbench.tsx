@@ -133,7 +133,7 @@ import { useCodeTaskActions } from './useCodeTaskActions'
 import { closeUnusedSideThread, useSideChat } from './useSideChat'
 import { useWorkTaskActions } from './useWorkTaskActions'
 import {
-  isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, runStartIso, useConversationThread,
+  isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, retainConversationProjection, runStartIso, useConversationThread,
   type ConversationApplyResult, type ConversationRun, type ConversationTimelineRow, type ThreadReadTarget,
 } from './useConversationThread'
 import { useThreadRecoveryActions } from './useThreadRecoveryActions'
@@ -2272,6 +2272,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   const isChassisUnavailable = !hasIpc || Boolean(read?.error)
   const composerDraftInMemory = useComposerDraftInMemory(composer.draftKey)
+  const returningToDraft = useApp(state => state.modelSettingsReturn?.draftKey === composer.draftKey)
+  const keepProjection = !interactive && (returningToDraft || composerDraftInMemory || submitting || outcomeUnknown)
+  useEffect(() => {
+    if (keepProjection) return retainConversationProjection(controller.scope)
+  }, [controller.scope, keepProjection])
   const [preferencesOpen, setPreferencesOpen] = useState(false)
   const preferenceNotice = usePersonalPreferenceNotice(writable && source === 'work' && !taskScope && !activeAgentContext && !selectedThreadAgent)
   const composerDockedNotice: ComposerDockedNotice | null = (() => {
@@ -3725,6 +3730,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           workingStartedAt={workingStartedAtIso}
           workingUserMessageId={pendingRun?.userMessageId ?? draftMessage?.id}
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
+          loadedHistoryPages={projection?.loadedHistory?.pages}
           onLoadEarlier={loadEarlier}
           onQuote={writable && projection ? stableQuoteMessage : undefined}
           onQuotePlanStep={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}

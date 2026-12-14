@@ -6,6 +6,7 @@ import {
   Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
 } from 'lucide-react'
 import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
+import { BUILTINS, BUNDLED, MANAGED_ADAPTERS, NATIVES } from '@shared/acp-runtime-catalog'
 import type { DesktopTeamConnection } from '@shared/team-desktop'
 import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
 import { isDaemonVersionError } from '../../../shared/daemon/health-errors'
@@ -14,7 +15,7 @@ import { useDaemonRecoveryEffect } from '../daemon/useDaemonHealth'
 import { cleanRuntimeConfig, runtimeConfigError } from '../acp/runtime-config'
 import { runtimeConnectionState } from '../acp/runtime-status'
 import {
-  canInstallRuntime, canTestRuntime, openLocalProviders, runtimeInstanceId, runtimeIssue,
+  canInstallRuntime, canTestRuntime, conversationSource, openLocalProviders, runtimeInstanceId, runtimeIssue,
   runtimeSettingsState, useRuntimeSettingsCatalog
 } from '../acp/runtime-settings'
 import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
@@ -58,6 +59,8 @@ interface DaemonSummary {
   buildState?: 'current' | 'changed' | 'unknown'
   label: string
 }
+
+const builtinNames = Object.entries({ pi: { name: 'Pi SDK' }, ...BUILTINS, ...NATIVES, ...BUNDLED })
 
 interface UnifiedRuntimeItem {
   id: string
@@ -280,6 +283,8 @@ function parseModelDisplay(id: string, displayName: string): {
 
 const EFFORT_SHORT_LABELS: Readonly<Record<string, string>> = {
   none: '关',
+  off: '关',
+  disabled: '关',
   minimal: '极低',
   low: '低',
   medium: '中',
@@ -568,6 +573,8 @@ export function MachineRuntimeConsole({
   const [checkingConnId, setCheckingConnId] = useState<string | null>(null)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [piChoice, setPiChoice] = useState<string>()
   const engineTarget = useApp(state => state.page === 'machines' && state.pageTarget?.kind === 'engine' ? state.pageTarget : null)
   const [searchQuery, setSearchQuery] = useState('')
   const [railSearchOpen, setRailSearchOpen] = useState(false)
@@ -728,6 +735,9 @@ export function MachineRuntimeConsole({
     }, 460)
   }, [])
 
+  const waitingForInventory = (inventory.reading || pendingAction === 'refresh') && !agents.length && !daemonStopped
+  const previewInventory = waitingForInventory || Boolean(inventory.error && !agents.length && !daemonStopped)
+  const zcodeAdapter = settings?.acp?.zcode?.adapter ?? 'bundled'
   const unifiedRuntimes = useMemo<UnifiedRuntimeItem[]>(() => {
     const builtins: UnifiedRuntimeItem[] = agents.filter(agent => agent.launchKind !== 'custom').map((agent) => {
       const id = runtimeInstanceId(agent)
@@ -736,7 +746,8 @@ export function MachineRuntimeConsole({
       const probeError = probeErrors[id]?.source === probeSource(agent) ? probeErrors[id].message : undefined
       const needsAttention = details.needsAttention || updateAvailable || Boolean(probeError)
       const awaitingVerification = !details.modelReady && !needsAttention
-      const rawCmd = agent.executable || agent.command || id
+      const community = id === 'zcode' && agent.launchKind === 'bundled' && zcodeAdapter === 'community'
+      const rawCmd = community ? `${MANAGED_ADAPTERS.zcode.packageName}@${MANAGED_ADAPTERS.zcode.version}` : agent.executable || agent.command || id
       const binary = agent.executable ? agent.executable.split(/[\\/]/).at(-1) || id : extractBinaryLabel(rawCmd, id)
       const suffix = agent.adapterVersion ? `@${agent.adapterVersion.replace(/^v/, '')}` : ''
       return {
@@ -759,6 +770,24 @@ export function MachineRuntimeConsole({
         nodeLabel: agent.nodePath ? middleTruncatePath(agent.nodePath, 26) : '未确认'
       }
     })
+    if (previewInventory) {
+      const overridden = new Set(settings?.acp?.agents?.map(agent => agent.id))
+      const status = inventory.error ? '状态读取失败' : '正在读取本机状态…'
+      const names = new Map<string, string>(builtinNames.map(([id, spec]) => [id, spec.name]))
+      for (const driver of modelCatalog.instances) {
+        if (driver.instanceId.startsWith('local-')) names.set(driver.instanceId, driver.displayName || driver.instanceId)
+      }
+      for (const [id, name] of names) {
+        if (overridden.has(id)) continue
+        const driver = modelCatalog.instances.find(instance => instance.instanceId === id)
+        builtins.push({
+          id, name: driver?.displayName?.trim() || name, brand: id === 'pi-acp' ? 'pi' : id,
+          kind: 'builtin', protocolLabel: driver ? conversationSource(id, driver) : status,
+          awaitingVerification: true, needsAttention: false, updateAvailable: false,
+          railStatus: status, statusText: status, commandDisplay: '', binaryLabel: '', nodeLabel: ''
+        })
+      }
+    }
     const customs: UnifiedRuntimeItem[] = customRuntimes
       .filter((rt) => !rt.archived)
       .map((rt) => ({
@@ -778,14 +807,13 @@ export function MachineRuntimeConsole({
         nodeLabel: '本地命令'
       }))
     return [...builtins, ...customs]
-  }, [agents, customRuntimes, modelCatalog.instances, modelCatalog.status, modelCatalog.error, probeErrors, settings?.acp?.runtimeDefaults])
+  }, [agents, customRuntimes, modelCatalog.instances, modelCatalog.status, modelCatalog.error, probeErrors, settings?.acp, zcodeAdapter, previewInventory, inventory.error])
 
   const defaultRuntimeId = useMemo(() => {
     const id = resolveRuntimeInstanceId(defaultSlot.runtimeKind, defaultSlot.runtimeId)
     return unifiedRuntimes.find(item => item.id === id && item.kind === 'builtin')?.id ?? null
   }, [defaultSlot.runtimeId, defaultSlot.runtimeKind, unifiedRuntimes])
 
-  const waitingForInventory = inventory.reading && !agents.length && !daemonStopped
   useLayoutEffect(() => {
     if (active && engineTarget) {
       if (!unifiedRuntimes.some(item => item.id === engineTarget.id)) {
@@ -804,21 +832,30 @@ export function MachineRuntimeConsole({
         return
       }
     }
-    if (waitingForInventory || (selectedId && unifiedRuntimes.some((item) => item.id === selectedId))) return
+    if ((waitingForInventory && !defaultRuntimeId) || (selectedId && unifiedRuntimes.some((item) => item.id === selectedId))) return
     setSelectedId(defaultRuntimeId ?? unifiedRuntimes[0]?.id ?? null)
   }, [active, engineTarget, defaultRuntimeId, selectedId, unifiedRuntimes, pushToast, searchQuery, statusFilter, waitingForInventory])
 
+  const selected = unifiedRuntimes.find(item => item.id === selectedId) ?? null
+  const piSdk = unifiedRuntimes.find(item => item.id === 'pi')
+  const piCli = unifiedRuntimes.find(item => item.id === 'pi-acp')
+  const selectedPi = selected && (selected === piSdk || selected === piCli)
+  const preferPiCli = defaultRuntimeId === 'pi-acp' || (defaultRuntimeId !== 'pi' && piCli?.agent?.available && !piSdk?.details?.modelReady)
+  const piEntry = selectedPi ? selectedId : piChoice ?? (preferPiCli ? 'pi-acp' : 'pi')
+  const showTemplates = templatesOpen || selected?.kind === 'custom'
+  const templateCount = unifiedRuntimes.filter(item => item.kind === 'custom').length
   const filteredRuntimes = useMemo(() => {
     const tokens = searchQuery.normalize('NFKC').trim().toLowerCase().split(/\s+/)
-    return unifiedRuntimes.filter((item) => {
+    const grouped = !searchQuery.trim() && statusFilter === 'all' && piSdk && piCli
+    const items = grouped ? unifiedRuntimes.filter(item => item !== piCli).map(item => item === piSdk && piEntry === 'pi-acp' ? piCli : item) : unifiedRuntimes
+    return items.filter((item) => {
+      if (item.kind === 'custom' && !showTemplates && !searchQuery.trim() && statusFilter === 'all') return false
       if (statusFilter === 'attention' && !item.needsAttention) return false
       const model = defaultModelName(item, settings?.acp?.runtimeDefaults)
       const names = `${item.name} ${item.id} ${item.protocolLabel} ${item.commandDisplay} ${model}`.normalize('NFKC').toLowerCase()
       return tokens.every(token => names.includes(token))
     })
-  }, [searchQuery, settings?.acp?.runtimeDefaults, statusFilter, unifiedRuntimes])
-
-  const selected = unifiedRuntimes.find(item => item.id === selectedId) ?? null
+  }, [searchQuery, settings?.acp?.runtimeDefaults, statusFilter, unifiedRuntimes, piSdk, piCli, piEntry, showTemplates])
 
   const attentionCount = unifiedRuntimes.filter((item) => item.needsAttention).length
   const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
@@ -1026,7 +1063,60 @@ export function MachineRuntimeConsole({
     }
   }, [active, activeSetupRuntimeId, syncSetupStatus])
 
+  const changeZcodeAdapter = async (adapter: 'bundled' | 'community'): Promise<void> => {
+    if (!hasIpc || pendingAction || daemonStopped || interactionSignal?.aborted) return
+    const isCurrent = (): boolean => liveRef.current && !interactionSignal?.aborted && currentWorkOwner.current === workOwner
+    const community = adapter === 'community'
+    if (community && settings?.acp?.runtimeDefaults?.zcode?.args?.length) {
+      pushToast({ kind: 'error', title: '社区适配器不支持附加参数', body: '请先移除 ZCode 的附加参数，再切换适配器。' })
+      return
+    }
+    const spec = MANAGED_ADAPTERS.zcode
+    const accepted = await confirmDialog({
+      title: community ? '使用 ZCode 社区适配器？' : '切回 ZCode 内置适配器？',
+      message: (community
+        ? `Crux 会在应用目录安装 ${spec.packageName}@${spec.version}。这个第三方程序会使用本机 ZCode 登录和项目目录，连接官方服务。`
+        : '') + '切换后请重新获取模型。原会话和角色保留原绑定，可能需要切回才能继续。',
+      confirmText: community ? '安装并使用' : '切回内置'
+    }, interactionSignal)
+    if (!accepted || !isCurrent() || currentEngine.current !== 'zcode' || activeSetupCallRef.current) return
+    inventory.invalidate()
+    activeSetupCallRef.current = 'zcode'
+    setPendingAction(community ? 'setup:zcode' : 'adapter:zcode')
+    try {
+      if (community) {
+        const result = await api.acpRuntimeSetup('zcode')
+        await syncSetupStatus('zcode')
+        if (!result.ok) throw new Error(result.error ?? '社区适配器安装未完成')
+      }
+      if (!isCurrent()) return
+      const acp = useApp.getState().settings?.acp
+      const current = acp?.zcode
+      if ((current?.adapter ?? 'bundled') !== zcodeAdapter || community && acp?.runtimeDefaults?.zcode?.args?.length) {
+        throw new Error('适配器设置已变化，请重新选择')
+      }
+      if (!await saveSettings({ acp: { zcode: { ...current, adapter } } })) return
+      if (!isCurrent()) return
+      const snapshot = getRuntimeInventorySnapshot()
+      const revision = useApp.getState().settingsRevision
+      const result = await api.acpAgents()
+      if (!isCurrent() || revision !== useApp.getState().settingsRevision || snapshot !== getRuntimeInventorySnapshot()) return
+      if (!result.ok || !result.agents) throw new Error(result.error ?? '设置已保存，请重新探测引擎')
+      if (useApp.getState().settings?.acp?.zcode?.adapter === adapter) {
+        publishRuntimeInventorySnapshot(result.agents)
+        setProbeErrors(previous => { const next = { ...previous }; delete next.zcode; return next })
+        pushToast({ kind: 'success', title: `已选择${community ? '社区' : '内置'}适配器，请重新获取模型` })
+      }
+    } catch (cause) {
+      if (isCurrent()) pushToast({ kind: 'error', title: 'ZCode 适配器切换未完成', body: cause instanceof Error ? cause.message : '请重新探测' })
+    } finally {
+      activeSetupCallRef.current = null
+      if (liveRef.current) setPendingAction(null)
+    }
+  }
+
   const handleSetupRuntime = async (item: UnifiedRuntimeItem): Promise<void> => {
+    if (item.id === 'zcode') return changeZcodeAdapter('community')
     if (!hasIpc || pendingAction || !item.agent || !canInstallRuntime(item.agent)) return
     const intent: 'install' | 'upgrade' = item.updateAvailable ? 'upgrade' : 'install'
     const startedAt = Date.now()
@@ -1393,6 +1483,7 @@ export function MachineRuntimeConsole({
   }
 
   const selectedBuiltinDefaults = selected?.kind === 'builtin' ? settings?.acp?.runtimeDefaults?.[selected.id] : undefined
+  const communityZcode = selected?.id === 'zcode' && selected.agent?.launchKind === 'bundled' && zcodeAdapter === 'community'
   const selectedLaunchCfg = selected ? runtimeLaunchConfigs[selected.id] : undefined
   const selectedIsolation: IsolationMode = selectedLaunchCfg?.isolationMode ?? (selected?.agent?.launchKind === 'sdk' ? 'in_place' : 'worktree')
 
@@ -1416,7 +1507,9 @@ export function MachineRuntimeConsole({
     return selectedBuiltinDefaults?.env ?? []
   }, [selected, selectedBuiltinDefaults?.env])
 
-  const selectedDriverInstanceId = selected?.details?.driver?.instanceId
+  const previewing = selected?.kind === 'builtin' && !selected.agent
+  const previewDriver = previewing ? modelCatalog.instances.find(instance => instance.instanceId === selected.id) : undefined
+  const selectedDriverInstanceId = (selected?.details?.driver ?? previewDriver)?.instanceId
 
   useLayoutEffect(() => {
     setModelSourceFilter('all')
@@ -1471,8 +1564,10 @@ export function MachineRuntimeConsole({
   }, [railSearchOpen])
 
   const details = selected?.details
-  const selectedDescriptor = details?.descriptor
-  const previewMissing = details?.canRead && !details.driver?.read
+  const previewRead = previewDriver?.read
+  const selectedDescriptor = details?.descriptor ?? (previewRead?.status === 'ready' && !previewRead.descriptor.provisional
+    ? previewRead.descriptor : undefined)
+  const previewMissing = previewDriver ? !previewRead && ['pi', 'codex', 'claudeCode'].includes(previewDriver.driverKind) : details?.canRead && !details.driver?.read
   useEffect(() => {
     if (catalogActive && previewMissing && selectedDriverInstanceId) void modelCatalog.ensure(selectedDriverInstanceId)
   }, [catalogActive, previewMissing, modelCatalog.ensure, selectedDriverInstanceId])
@@ -1480,7 +1575,7 @@ export function MachineRuntimeConsole({
   const modelCatalogError = details?.error ?? (details && workDirectory?.owner === workOwner ? workDirectory.error : undefined)
   const modelCatalogDaemonOffline = daemonStopped || (!selectedDescriptor && isDaemonUnavailableMessage(modelCatalogError))
   const refreshingCatalog = details?.refreshing
-  const isModelCatalogLoading = Boolean(details && (details.loading || workRoot === null && hasIpc))
+  const isModelCatalogLoading = previewing ? waitingForInventory && !selectedDescriptor : Boolean(details && (details.loading || workRoot === null && hasIpc))
   const needsLiveCatalog = !modelCatalogDaemonOffline && details?.canRead && !selectedDescriptor
 
   const handleRefreshModelCatalog = async (): Promise<void> => {
@@ -1516,10 +1611,11 @@ export function MachineRuntimeConsole({
 
     if (selected.kind === 'builtin') {
       if (selectedDescriptor) {
-        const nativeAliases = selected.details?.driver?.driverKind === 'codex' || selected.details?.driver?.driverKind === 'claudeCode'
+        const driverKind = (selected.details?.driver ?? previewDriver)?.driverKind
+        const nativeAliases = driverKind === 'codex' || driverKind === 'claudeCode'
         for (const model of selectedDescriptor.models) {
           const parsed = nativeAliases ? parseModelDisplay(model.id, model.displayName) : undefined
-          const provider = selected.agent?.launchKind === 'sdk'
+          const provider = driverKind === 'pi'
             ? settings?.ai?.providers?.find(item => item.id === model.providerId) : undefined
           const label = model.group || model.providerId || selected.protocolLabel
           const src = parsed ? classifyDriverModelSource(model, selected.protocolLabel, parsed) : {
@@ -1582,7 +1678,7 @@ export function MachineRuntimeConsole({
       })
     }
     return items
-  }, [selected, selectedDescriptor, selectedLaunchCfg?.manualModels, selectedModelId, settings?.ai])
+  }, [selected, selectedDescriptor, previewDriver, selectedLaunchCfg?.manualModels, selectedModelId, settings?.ai])
 
   const effectiveModel = useMemo(
     () => selectedModelCards.find(item => selectedModelId ? item.id === selectedModelId : item.isEngineDefault),
@@ -1690,7 +1786,7 @@ export function MachineRuntimeConsole({
   const edits = useMemo<ModelHistory>(() => savedHistory && sameModelState(savedHistory.current, modelState)
     ? savedHistory : { before: [], after: [], current: modelState }, [modelState, savedHistory])
   const defaultsLocked = savingDefaults && selected?.kind === 'builtin'
-  const modelLocked = defaultsLocked || modelCatalogDaemonOffline || isModelCatalogLoading || Boolean(refreshingCatalog)
+  const modelLocked = previewing || defaultsLocked || modelCatalogDaemonOffline || isModelCatalogLoading || Boolean(refreshingCatalog)
   const currentEngine = useRef(selected?.id)
   currentEngine.current = selected?.id
 
@@ -1875,7 +1971,7 @@ export function MachineRuntimeConsole({
   const isSelectedSettingUp = Boolean(selected && (pendingAction === `setup:${selected.id}` || selectedSetupTask?.state === 'running'))
   const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
   const canTestSelected = Boolean(selected?.agent && canTestRuntime(selected.agent))
-  const canPickPath = selected?.agent?.launchKind === 'native' || selected?.agent?.launchKind === 'bundled'
+  const canPickPath = selected?.agent?.launchKind === 'native' && !selected.agent.openCodeServerConfigured || selected?.agent?.launchKind === 'bundled'
   const needsInstall = selected?.agent?.setupRequired || selected?.agent?.launchKind === 'native' && !selected.agent.available
   const verification = selected?.agent?.verification
   const migration = selected?.agent?.availableMigration
@@ -1901,7 +1997,13 @@ export function MachineRuntimeConsole({
   const canAddModel = Boolean(selected?.custom || details?.canRead && selected?.agent?.launchKind !== 'sdk') && !modelCatalogDaemonOffline
   const hasEffort = selectedModelCards.some(item => (item.effortChoices?.length ?? 0) > 1)
   const statusLabel = daemonStopped ? '已停止' : isSelectedSettingUp ? '处理中' : isSelectedTesting ? '检测中'
-    : failedProbe ? '检测失败' : canTestSelected ? verification?.ok ? '握手通过' : '按需连接'
+    : selected?.id === 'opencode' && selected.agent && !selected.agent.available ? details?.detection
+    : details?.account === '需登录' ? '需登录'
+    : failedProbe ? '检测失败'
+    : modelCatalogError ? '读取失败' : details?.refreshError ? '刷新失败'
+    : selectedDescriptor?.catalogWarning ? '目录不完整'
+    : selected?.id === 'pi' && selectedDescriptor?.models.length === 0 ? '待配置模型'
+    : canTestSelected ? verification?.ok ? '握手通过' : '按需连接'
       : details?.native ? details.modelReady ? '已获目录' : '原生对话' : details?.detection ?? selected?.railStatus
   const StatusIcon = isSelectedSettingUp ? Loader2 : daemonStopped || selected?.awaitingVerification
     ? CircleDashed : failedProbe || selected?.needsAttention ? CircleAlert : CircleCheck
@@ -1992,11 +2094,11 @@ export function MachineRuntimeConsole({
             const busy = setupTasks[item.id]?.state === 'running' || pendingAction === `setup:${item.id}`
               || pendingAction === `test:${item.id}` || checkingRuntimeId === item.id
             const failed = item.agent?.verification?.ok === false || Boolean(item.probeError)
-            const qualifier = item.kind === 'custom' ? '模板' : unifiedRuntimes.some(other => other.id !== item.id && other.name === item.name)
+            const qualifier = item.kind === 'custom' ? '模板' : unifiedRuntimes.some(other => other.kind === 'builtin' && other.id !== item.id && other.name === item.name)
               ? item.agent?.launchKind === 'local' ? item.id : item.protocolLabel : ''
             const Icon = busy ? Loader2 : failed || item.needsAttention ? CircleAlert
               : daemonStopped || item.awaitingVerification ? CircleDashed : CircleCheck
-            const status = busy ? '处理中' : daemonStopped ? '后台已停止' : failed ? '握手失败' : item.railStatus
+            const status = busy ? '处理中' : daemonStopped ? '后台已停止' : item.details?.account === '需登录' ? '需登录' : failed ? '握手失败' : item.railStatus
             const model = defaultModelName(item, settings?.acp?.runtimeDefaults)
             return (
               <button type="button" key={item.id} className="mc-engine" aria-pressed={current}
@@ -2007,6 +2109,7 @@ export function MachineRuntimeConsole({
                   else cartButtonRefs.current.delete(item.id)
                 }}
                 onClick={() => {
+                  if (item === piSdk || item === piCli) setPiChoice(item.id)
                   setSelectedId(item.id)
                 }}
                 onKeyDown={event => {
@@ -2029,6 +2132,14 @@ export function MachineRuntimeConsole({
               </button>
             )
           })}
+          {templateCount > 0 && !searchQuery.trim() && statusFilter === 'all' && (
+            <Button size="sm" variant="ghost" className="self-start" aria-expanded={showTemplates} onClick={() => {
+              if (selected?.kind === 'custom') setSelectedId(defaultRuntimeId ?? unifiedRuntimes.find(item => item.kind === 'builtin')?.id ?? null)
+              setTemplatesOpen(!showTemplates)
+            }}>
+              {showTemplates ? <ChevronDown size={13} /> : <ChevronRight size={13} />}命令模板（{templateCount}）
+            </Button>
+          )}
           {!filteredRuntimes.length && (
             <div className="mc-empty" role="status">
               {waitingForInventory ? '正在探测引擎…' : '未找到引擎'}
@@ -2381,6 +2492,11 @@ export function MachineRuntimeConsole({
             </div>
           )}
 
+          {inventory.error && !daemonStopped && (
+            <div role="alert" className="mc-sub-band is-error">
+              <span>{inventory.error}</span>
+            </div>
+          )}
           {conflictNotice && (
             <div role="status" className="mc-sub-band is-notice">
               <span>{conflictNotice}</span>
@@ -2392,9 +2508,9 @@ export function MachineRuntimeConsole({
             <section className="mc-stage" aria-label="引擎详情与配置">
             {!selected ? (
               waitingForInventory ? <div className="mc-empty" role="status"><Loader2 size={18} className="motion-safe:animate-spin" aria-label="正在探测引擎" /></div>
-                : <EmptyState title="未探测到本机引擎" description={inventory.error ?? undefined} />
+                : <EmptyState title="未探测到本机引擎" />
             ) : (
-              <div key={selected.id} className="mc-stage-body">
+              <div key={selectedPi ? 'pi' : selected.id} className="mc-stage-body">
                 <header className="mc-engine-header">
                   <div className="mc-engine-identity">
                     <RuntimeChip brand={selected.brand} onClick={() => setStageTab('env')} />
@@ -2470,7 +2586,27 @@ export function MachineRuntimeConsole({
                   </div>
                 </header>
                 <div className="flex flex-wrap items-center gap-2 pt-2">
-                  {details && (details.native || !verification?.ok) && (
+                  {selected.agent?.launchKind === 'bundled' && selected.id === 'zcode' && (
+                    <>
+                      <Select size="sm" ariaLabel="ZCode 适配器" value={zcodeAdapter}
+                        disabled={!!pendingAction || daemonStopped || !hasIpc || savingDefaults}
+                        options={[{ value: 'bundled', label: '内置适配器' }, { value: 'community', label: '社区适配器' }]}
+                        onChange={value => { if (value !== zcodeAdapter) void changeZcodeAdapter(value) }} />
+                      {zcodeAdapter === 'community' && selected.agent.health === 'adapter_missing' &&
+                        <Button size="sm" variant="outline" disabled={!!pendingAction || daemonStopped}
+                          onClick={() => void changeZcodeAdapter('community')}>重新安装适配器</Button>}
+                      {communityZcode && <span className="my-item-description">模型来自社区适配器。获取目录不会验证账号的调用权限。</span>}
+                    </>
+                  )}
+                  {selectedPi && piSdk && piCli && (
+                    <Select size="sm" ariaLabel="Pi 接入方式" value={selected.id}
+                      options={[{ value: 'pi', label: '内置 SDK' }, { value: 'pi-acp', label: '独立 CLI · ACP' }]}
+                      onChange={value => { setPiChoice(value); setSelectedId(value) }} />
+                  )}
+                  {selected.id === 'pi' && <span className="my-item-description">使用 Crux 中启用的供应商和模型</span>}
+                  {selected.id === 'pi-acp' && <span className="my-item-description">{needsInstall && selected.agent && canInstallRuntime(selected.agent)
+                    ? '将通过 npm 全局安装缺少的 pi-acp 和 Pi CLI' : '使用 Pi CLI 的账号和模型'}</span>}
+                  {details && (details.native || !verification?.ok) && details.detection !== statusLabel && !(selected.id === 'pi' && selected.agent?.available) && (
                     <span className="my-item-description">
                       {details.native && selected.id !== 'opencode' ? 'ACP 适配器 · ' : ''}{details.detection}
                     </span>
@@ -2482,10 +2618,10 @@ export function MachineRuntimeConsole({
                   )}
                   {selected.agent && !selected.agent.available && canPickPath && (
                     <Button size="sm" variant="ghost" disabled={!hasIpc || !!pendingAction || daemonStopped} onClick={() => void handlePickPath(selected)}>
-                      <FolderOpen size={13} />{selected.id === 'zcode' ? '选择安装目录' : selected.id === 'opencode' ? '配置 ACP 路径' : '配置路径'}
+                      <FolderOpen size={13} />{selected.id === 'zcode' ? '选择安装目录' : selected.id === 'opencode' ? '配置 CLI 路径' : '配置路径'}
                     </Button>
                   )}
-                  {selected.agent && !selected.agent.available && !selected.agent.nodePath && !canPickPath && selected.agent.launchKind !== 'local' && (
+                  {selected.agent && !selected.agent.available && !selected.agent.nodePath && !canPickPath && !selected.agent.openCodeServerConfigured && selected.agent.launchKind !== 'local' && (
                     <Button size="sm" variant="ghost" disabled={!hasIpc || !!pendingAction || daemonStopped} onClick={() => void handlePickGlobalNode()}>选择 Node</Button>
                   )}
                 </div>
@@ -2495,7 +2631,7 @@ export function MachineRuntimeConsole({
                   const isSucceeded = task.state === 'succeeded'
                   const isFailed = task.state === 'failed'
                   const isUnknown = task.outcome === 'unknown'
-                  const steps = selected.agent?.launchKind === 'managed' ? MANAGED_SETUP_STEPS : NATIVE_SETUP_STEPS
+                  const steps = selected.agent?.launchKind === 'managed' || selected.id === 'zcode' ? MANAGED_SETUP_STEPS : NATIVE_SETUP_STEPS
                   const failedAnchor = setupLastPhase[selected.id]
                   const elapsedLabel = formatSetupElapsed(task.startedAt, task.finishedAt, setupNow)
                   const latestLog = task.logs[task.logs.length - 1]
@@ -2749,10 +2885,11 @@ export function MachineRuntimeConsole({
                         {details.driver?.driverKind === 'acp' && details.canRead &&
                           <span className="my-item-description">手动获取或刷新模型可能创建临时会话。</span>}
                         {modelCatalogError && selectedDescriptor && <span className="my-item-description">仅显示上次读取的目录</span>}
-                        {selected.agent?.health === 'auth_required' && !modelCatalogError && (
+                        {selectedDescriptor?.catalogWarning && <span className="my-item-description">{selectedDescriptor.catalogWarning}</span>}
+                        {selected.agent?.health === 'auth_required' && !selected.agent.openCodeServerConfigured && !modelCatalogError && (
                           <span className="my-item-description">{runtimeIssue(selected.id, '需要登录')}</span>
                         )}
-                        {selected.agent && !selected.agent.available && !details.native && (
+                        {selected.agent && !selected.agent.available && (!details.native || selected.id === 'opencode') && (
                           <span className="my-item-description break-words">{selected.agent.setupBlockedReason || selected.agent.diagnostics?.[0]}</span>
                         )}
                       </div>
@@ -2766,14 +2903,15 @@ export function MachineRuntimeConsole({
                         description={runtimeIssue(selected.id, modelCatalogError)} diagnostic={modelCatalogError}
                         actions={!catalogRoot && <Button variant="ghost" size="sm" onClick={() => setWorkDirectory(undefined)}>重新读取</Button>} />
                     )}
-                    <div className="mc-model-panel" aria-busy={defaultsLocked || isModelCatalogLoading || refreshingCatalog}>
-                      {groupedModelSections.length === 0 && (
+                    <div className="mc-model-panel" hidden={!groupedModelSections.length && Boolean(modelCatalogError)}
+                      aria-busy={defaultsLocked || isModelCatalogLoading || refreshingCatalog}>
+                      {groupedModelSections.length === 0 && !modelCatalogError && (
                         <div className="mc-empty" role="status">
-                          {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? '正在读取模型…'
+                          {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? selected.id === 'dsh' && details?.driver?.read ? '正在读取 DSH 模型和思考档位…' : '正在读取模型…'
                             : modelSearchQuery || modelSourceFilter !== 'all' ? '未找到匹配的模型'
                             : selected.custom ? '未填写模型名称'
                             : !catalogRoot ? '无法读取本机对话目录'
-                            : details?.status}
+                            : details?.status ?? selected.railStatus}
                           {!catalogRoot && hasIpc && workRoot !== null && !selected.custom && !modelCatalogError &&
                             <Button variant="ghost" size="sm" onClick={() => setWorkDirectory(undefined)}>重新读取</Button>}
                           {(modelSearchQuery || modelSourceFilter !== 'all') && <Button variant="ghost" size="sm"
@@ -2836,6 +2974,9 @@ export function MachineRuntimeConsole({
                                     {item.isManual && <button type="button" className="mc-icon mc-remove" disabled={modelLocked}
                                       title={`移除 ${item.displayName}`} onClick={() => removeModel(item.id)}><Trash2 size={14} /></button>}
                                   </div>
+                                  {selected.id === 'dsh' && !item.isManual && !levels?.length && (
+                                    <div className="mc-adjust"><span className="mc-level" title="DSH 未返回此模型的思考档位">未提供</span></div>
+                                  )}
                                   {!!levels?.length && (
                                     <div className="mc-adjust"
                                       onPointerEnter={mixed ? () => setHoverModelId(item.id) : undefined}
@@ -2857,16 +2998,17 @@ export function MachineRuntimeConsole({
                     </div>
                   </div>
                 )}
-                {stageTab === 'env' && (
+                {previewing && stageTab !== 'models' && <div className="mc-empty" role="status">{selected.railStatus}</div>}
+                {!previewing && stageTab === 'env' && (
                   <div className="mc-patch-grid">
                     {selected.agent?.launchKind !== 'sdk' && (
                       <div className="mc-patch-row" data-flash={flashCmd}>
-                        <span className="mc-patch-k">{customRuntime ? '命令模板' : 'ACP 启动配置'}</span>
-                        <code className="mc-command" title={selected.commandDisplay}>{fullCommandString}</code>
+                        <span className="mc-patch-k">{communityZcode ? '托管适配器' : customRuntime ? '命令模板' : 'ACP 启动配置'}</span>
+                        <code className="mc-command" title={selected.commandDisplay}>{communityZcode ? selected.commandDisplay : fullCommandString}</code>
                         <div className="flex items-center gap-2">
-                          <Button size="sm" variant="ghost" disabled={commandCopy.status === 'copying'} onClick={() => void commandCopy.copy(fullCommandString)}>
+                          {!communityZcode && <Button size="sm" variant="ghost" disabled={commandCopy.status === 'copying'} onClick={() => void commandCopy.copy(fullCommandString)}>
                             <Copy size={13} />{commandCopy.status === 'copied' ? '已复制' : commandCopy.status === 'error' ? '复制失败' : '复制'}
-                          </Button>
+                          </Button>}
                           {canPickPath && (
                             <Button size="sm" variant="outline" disabled={!hasIpc || pendingAction !== null} onClick={() => void handlePickPath(selected)}>
                               <FolderOpen size={12} />配置路径
@@ -2920,7 +3062,7 @@ export function MachineRuntimeConsole({
                       </div>
                     )}
 
-                    {selected.agent?.launchKind !== 'sdk' && (
+                    {selected.agent?.launchKind !== 'sdk' && (!communityZcode || selectedArgs.length > 0) && (
                       <div className="mc-patch-row">
                         <span className="mc-patch-k">附加参数</span>
                         <div className="mc-chip-flow">
@@ -2934,6 +3076,7 @@ export function MachineRuntimeConsole({
                           ))}
                           <input
                             className="mc-inline-input font-mono w-36"
+                            disabled={communityZcode}
                             value={argDraft}
                             aria-label="附加参数"
                             placeholder="+ 如 --full-auto"
@@ -2941,7 +3084,7 @@ export function MachineRuntimeConsole({
                             onKeyDown={(e) => { if (e.key === 'Enter') void handleAddArg() }}
                           />
                         </div>
-                        <Button size="sm" variant="outline" disabled={defaultsLocked || !argDraft.trim()} onClick={() => void handleAddArg()}>
+                        <Button size="sm" variant="outline" disabled={communityZcode || defaultsLocked || !argDraft.trim()} onClick={() => void handleAddArg()}>
                           添加
                         </Button>
                       </div>
@@ -2995,7 +3138,7 @@ export function MachineRuntimeConsole({
                   </div>
                 )}
 
-                {stageTab === 'diag' && (
+                {!previewing && stageTab === 'diag' && (
                   <div className="mc-diag-board">
                     <RuntimeDiagnostics brand={selected.brand} binary={selected.binaryLabel}
                       model={effectiveModel?.displayName || selectedModelId || '自动选模'}

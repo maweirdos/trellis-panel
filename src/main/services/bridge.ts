@@ -1,11 +1,14 @@
 import { profileRoot } from '../platform/storage-paths'
 import { app, BrowserWindow } from 'electron'
 import { errorText } from '../../shared/errors'
+import { ipcEvent } from '../../shared/ipc-channels'
+import { MAX_SNAPSHOT_CHANGES, snapshotCursor, type ProjectSnapshotCursor, type ProjectSnapshotDelta } from '../../shared/project-snapshot'
+import type { ProjectSnapshot, TaskInfo } from '../../shared/types'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, watch, type FSWatcher } from 'fs'
 import { join } from 'path'
 import { appCliPowerShell, appCliScript } from './access/app-cli'
 import { accessEndpointPath } from './access/endpoint'
-import { broadcastHostEvent, installHostEventSink, installWindowBroadcaster } from './host-event-sink'
+import { broadcastHostEvent, emitHostEventSink, installHostEventSink, installWindowBroadcaster } from './host-event-sink'
 
 export { installHostEventSink }
 
@@ -259,12 +262,103 @@ function shouldSkipWindowBroadcast(w: BrowserWindow, channel: string): boolean {
   return false
 }
 
-installWindowBroadcaster((channel, payload) => {
-  for (const w of BrowserWindow.getAllWindows()) {
-    if (!w.isDestroyed() && !shouldSkipWindowBroadcast(w, channel)) w.webContents.send(channel, payload)
+function forEachRecipient(channel: string, send: (window: BrowserWindow) => void): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !shouldSkipWindowBroadcast(window, channel)) send(window)
   }
+}
+
+installWindowBroadcaster((channel, payload) => {
+  forEachRecipient(channel, window => window.webContents.send(channel, payload))
 })
 
 export function broadcastToWindows(channel: string, payload: unknown): void {
   broadcastHostEvent(channel, payload)
+}
+
+const MAX_SNAPSHOT_DELTA_BYTES = 256 * 1024
+const SNAPSHOT_ACK_TIMEOUT_MS = 2000
+type SnapshotSubscription = {
+  cursor?: ProjectSnapshotCursor
+  current: () => ProjectSnapshot | null
+  currentDocument: () => boolean
+}
+type SnapshotRecipient = SnapshotSubscription & {
+  documentUrl: string
+  pending?: ProjectSnapshot
+  timeout?: ReturnType<typeof setTimeout>
+}
+const snapshotRecipients = new WeakMap<BrowserWindow, SnapshotRecipient>()
+
+export function setProjectSnapshotRecipient(window: BrowserWindow, recipient?: SnapshotSubscription, mode?: 'read'): void {
+  const previous = snapshotRecipients.get(window)
+  if (mode === 'read' && previous?.currentDocument()) return
+  clearTimeout(previous?.timeout)
+  if (recipient) snapshotRecipients.set(window, { ...recipient, documentUrl: window.webContents.getURL().split('#')[0] })
+  else snapshotRecipients.delete(window)
+}
+
+function snapshotDelta(snapshot: ProjectSnapshot, changedTasks: TaskInfo[], cursor: ProjectSnapshotCursor): ProjectSnapshotDelta | null {
+  if (!changedTasks.length || changedTasks.length > MAX_SNAPSHOT_CHANGES ||
+    snapshot.meta.root !== cursor.projectRoot || snapshot.projectGeneration !== cursor.projectGeneration ||
+    snapshot.documentsRevision !== cursor.documentsRevision || snapshot.revision !== cursor.revision + 1) return null
+  const next = snapshotCursor(snapshot)
+  if (!next) return null
+  const changes = changedTasks.map(task => ({ index: snapshot.tasks.indexOf(task), task }))
+  if (changes.some(change => change.index < 0 || change.task.archived) || new Set(changedTasks).size !== changes.length) return null
+  const delta = { ...next, baseRevision: cursor.revision, scannedAt: snapshot.scannedAt, changes }
+  try {
+    return Buffer.byteLength(JSON.stringify(delta)) <= MAX_SNAPSHOT_DELTA_BYTES ? delta : null
+  } catch {
+    return null
+  }
+}
+
+function sendFullSnapshot(window: BrowserWindow, snapshot: ProjectSnapshot): void {
+  try {
+    window.webContents.send(ipcEvent.snapshotUpdated, snapshot)
+  } catch (error) {
+    if (!window.isDestroyed()) console.warn('项目快照发送失败', errorText(error, '窗口不可用'))
+  }
+}
+
+function awaitSnapshotAck(window: BrowserWindow, recipient: SnapshotRecipient, snapshot: ProjectSnapshot): void {
+  recipient.pending = snapshot
+  recipient.timeout ??= setTimeout(() => {
+    if (snapshotRecipients.get(window) !== recipient) return
+    const latest = recipient.current()
+    const pending = recipient.pending
+    recipient.timeout = undefined
+    recipient.pending = undefined
+    recipient.cursor = undefined
+    if (latest && latest === pending && recipient.currentDocument() && !shouldSkipWindowBroadcast(window, ipcEvent.snapshotUpdated)) {
+      sendFullSnapshot(window, latest)
+    }
+  }, SNAPSHOT_ACK_TIMEOUT_MS).unref()
+}
+
+export function broadcastProjectSnapshot(snapshot: ProjectSnapshot, changedTasks?: TaskInfo[]): void {
+  emitHostEventSink(ipcEvent.snapshotUpdated, snapshot)
+  forEachRecipient(ipcEvent.snapshotUpdated, window => {
+    const recipient = snapshotRecipients.get(window)
+    if (!recipient) return sendFullSnapshot(window, snapshot)
+    if (recipient.current() !== snapshot) return
+    if (!recipient.currentDocument()) {
+      if (recipient.documentUrl === window.webContents.getURL().split('#')[0]) sendFullSnapshot(window, snapshot)
+      return
+    }
+    awaitSnapshotAck(window, recipient, snapshot)
+    const delta = changedTasks && recipient.cursor && snapshotDelta(snapshot, changedTasks, recipient.cursor)
+    if (!delta || !recipient.cursor) {
+      recipient.cursor = undefined
+      return sendFullSnapshot(window, snapshot)
+    }
+    try {
+      window.webContents.send(ipcEvent.snapshotDelta, delta)
+      recipient.cursor.revision = delta.revision
+    } catch {
+      recipient.cursor = undefined
+      sendFullSnapshot(window, snapshot)
+    }
+  })
 }

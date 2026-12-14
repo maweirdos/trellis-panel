@@ -8,7 +8,7 @@ const REASONS = new Set(['backend_reused', 'isolated', 'no_builtin_config', 'not
   'preparation_failed', 'spawn_failed', 'storage_timeout', 'request_failed', 'invalid_session', 'invalid_subscription',
   'account_sync_failed', 'account_sync_unacknowledged', 'account_scope_changed', 'account_disposed', 'account_unsupported',
   'account_not_current', 'account_profile_invalid', 'account_file_unavailable', 'credential_invalid', 'credential_missing',
-  'credential_expired', 'account_endpoint_invalid', 'subscription_unavailable', 'not_entitled', 'builtin_changed',
+  'credential_expired', 'credential_v2_unsupported', 'account_endpoint_invalid', 'subscription_unavailable', 'not_entitled', 'builtin_changed',
   'builtin_schema_unsupported', 'account_unavailable', 'account_paths_invalid', 'account_session_invalid'])
 
 /** Connection-local facts only: no native IDs, paths, error strings or protocol payloads. */

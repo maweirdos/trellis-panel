@@ -6,7 +6,7 @@ import { readBounded, writeAtomic } from '../platform/files'
 import { profileDirectory, profilePaths, profileRoot, projectRuntimePath } from '../platform/storage-paths'
 import { readBinding } from './observability/identity'
 import type { ActivityEntry, AnalyticsResult } from '../../shared/contracts/activity'
-import type { ProjectSnapshot } from '../../shared/types'
+import type { ProjectSnapshot, TaskInfo } from '../../shared/types'
 import { statusLabelShared as statusLabel } from '../../shared/labels-shared'
 
 const MAX_BYTES = 2 * 1024 * 1024
@@ -36,19 +36,22 @@ function append(file: string, entries: ActivityEntry[]): void {
 }
 
 /** Diff a fresh snapshot against the previous one and record status transitions. */
-export function recordActivity(snap: ProjectSnapshot): void {
+export function recordActivity(snap: ProjectSnapshot, changedTasks?: readonly TaskInfo[]): void {
   try {
     const { root, scope } = activityScope(snap)
-    const statuses = new Map<string, string>()
+    const baseline = previous?.scope === scope ? previous.statuses : undefined
+    const task = changedTasks?.length === 1 ? changedTasks[0] : undefined
+    const incremental = task?.record && baseline?.has(JSON.stringify([task.dirName, task.record.createdAt]))
+    const statuses = incremental && baseline ? baseline : new Map<string, string>()
     const changes: ActivityEntry[] = []
-    for (const task of snap.tasks) {
-      if (!task.record) continue
-      const status = (task.record.status ?? '').toLowerCase()
-      const identity = JSON.stringify([task.dirName, task.record.createdAt])
+    for (const current of incremental && changedTasks ? changedTasks : snap.tasks) {
+      if (!current.record) continue
+      const status = (current.record.status ?? '').toLowerCase()
+      const identity = JSON.stringify([current.dirName, current.record.createdAt])
+      const prior = baseline?.get(identity)
       statuses.set(identity, status)
-      const prior = previous?.scope === scope ? previous.statuses.get(identity) : undefined
       if (prior !== undefined && prior !== status) {
-        changes.push({ ts: Date.now(), dir: task.dirName, title: task.record.title, from: prior || null, to: status })
+        changes.push({ ts: Date.now(), dir: current.dirName, title: current.record.title, from: prior || null, to: status })
       }
     }
     if (changes.length) append(join(profileDirectory(root, scope), 'activity.jsonl'), changes)

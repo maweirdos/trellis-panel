@@ -14,8 +14,8 @@ export interface WindowDeps {
   getMain(): BrowserWindow | null
   getTrayMenu(): TrayMenu | undefined
   getCapsule(): BrowserWindow | null
-  /** 全局热键呼出的速记窗（只隐藏不销毁，创建归 index.ts 的 toggleQuickTodo） */
   getQuickTodo(): BrowserWindow | null
+  releaseIdleQuickTodo(): void
   showQuickTodo(): void
   showMain(): void
   createMain(): void

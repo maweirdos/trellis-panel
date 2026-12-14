@@ -4,6 +4,7 @@ import { ipcInvoke } from '../../shared/ipc-channels'
 import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
 import { errorText } from '../../shared/errors'
 import { getProjectGeneration, getProjectRoot, getSnapshot, pushFocusTask } from '../state'
+import { captureAppWindowDocument } from '../services/window-navigation'
 import { on, handle } from './registry'
 import type { WindowDeps } from './deps'
 import { FLOATING_TASK_WINDOWS } from '../../shared/floating-window'
@@ -136,9 +137,13 @@ export function registerWindowIpc(deps: WindowDeps): void {
   })
 
   on(ipcInvoke.win.close, (event) => {
-    const w = BrowserWindow.fromWebContents(event.sender)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window && window === deps.getQuickTodo()) {
+      if (captureAppWindowDocument(window, event)) deps.releaseIdleQuickTodo()
+      return
+    }
     const main = deps.getMain()
-    if (w && w !== main) w.close()
-    else if (w === main) main?.hide() // close-to-tray
+    if (window && window !== main) window.close()
+    else if (window === main) main?.hide()
   })
 }

@@ -11,7 +11,7 @@ import type { NativeConversationTask } from '../../../shared/conversation/task-n
 import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
 import type { RuntimeBody } from '../../../shared/daemon-runtime'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { runtimeCall } from './runtime'
+import { runtimeCall, type ConversationReadBinding } from './runtime'
 
 const failure = (error: unknown): IpcFail => {
   if (error && typeof error === 'object' && 'ok' in error && (error as { ok: unknown }).ok === false) return error as IpcFail
@@ -90,6 +90,7 @@ export const readConversationThread = async (
   isCurrent?: () => boolean,
   task?: NativeConversationTask,
   artifactMcp?: OpenArtifactMcpGrant,
+  binding?: ConversationReadBinding,
 ): Promise<Awaited<ReturnType<DesktopApi['conversationRead']>>> => {
   try {
     const snapshot = await runtimeCall<ConversationThreadSnapshot | null, 'runtime.conversationRead'>(
@@ -98,6 +99,7 @@ export const readConversationThread = async (
       { threadId, ...(task && { task }), ...(artifactMcp && { artifactMcp }) },
       undefined,
       isCurrent,
+      binding,
     )
     if (snapshot === null) return ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程')
     const { asOfSequence } = snapshot
@@ -139,9 +141,12 @@ export const readConversationThreadCommand = async (root: string, input: Runtime
   } catch (error) { return failure(error) }
 }
 
-export const readConversationEventDelta = async (root: string, input: RuntimeBody<'runtime.conversationEventDelta'>, isCurrent: () => boolean): Promise<Awaited<ReturnType<DesktopApi['conversationEventDelta']>>> => {
+export const readConversationEventDelta = async (
+  root: string, input: Omit<RuntimeBody<'runtime.conversationEventDelta'>, 'observe'>, isCurrent: () => boolean,
+  binding?: ConversationReadBinding,
+): Promise<Awaited<ReturnType<DesktopApi['conversationEventDelta']>>> => {
   try {
-    const page = await runtimeCall<ConversationThreadEventPage | null, 'runtime.conversationEventDelta'>(root, 'runtime.conversationEventDelta', input, undefined, isCurrent)
+    const page = await runtimeCall<ConversationThreadEventPage | null, 'runtime.conversationEventDelta'>(root, 'runtime.conversationEventDelta', input, undefined, isCurrent, binding)
     return page === null ? ipcFail(IpcErrorCode.NotFound, '会话不存在或不属于当前工程') : { ok: true, page }
   } catch (error) { return failure(error) }
 }

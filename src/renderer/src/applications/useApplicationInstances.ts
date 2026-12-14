@@ -71,14 +71,31 @@ export function useApplicationInstances(): Inventory {
   const snapshot = useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => state)
   useEffect(() => {
     if (!hasIpc) return
-    void refreshApplicationInstances()
     let timer: ReturnType<typeof setTimeout> | undefined
+    let recovery: ReturnType<typeof setInterval> | undefined
+    const recover = (): void => {
+      if (!refreshing && !timer && !document.hidden) void refreshApplicationInstances()
+    }
+    const visibilityChanged = (): void => {
+      clearInterval(recovery)
+      if (document.hidden) return
+      clearTimeout(timer)
+      timer = undefined
+      void refreshApplicationInstances()
+      recovery = setInterval(recover, 5000)
+    }
     const unsubscribe = api.onAppRuntimeEvent((event) => {
       if (event.kind === 'output' || timer) return
       timer = setTimeout(() => { timer = undefined; void refreshApplicationInstances() }, 150)
     })
-    const recovery = setInterval(() => { void refreshApplicationInstances() }, 5000)
-    return () => { unsubscribe(); clearTimeout(timer); clearInterval(recovery) }
+    document.addEventListener('visibilitychange', visibilityChanged)
+    visibilityChanged()
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged)
+      unsubscribe()
+      clearTimeout(timer)
+      clearInterval(recovery)
+    }
   }, [])
   return snapshot
 }

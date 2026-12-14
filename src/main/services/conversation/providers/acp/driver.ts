@@ -8,6 +8,7 @@ import { classifyConversationFailure } from '../../../../../shared/conversation/
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
 import { DaemonError } from '../../../../platform/errors'
 import { resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch, type BuiltinAcpLaunch } from '../../../acp/builtin-launch'
+import { geminiStartup } from '../../../acp/gemini-startup'
 import { discoverLocalProviders, resolveAdmittedLocalProvider } from '../../../acp/local-providers'
 import { ACP_PRESETS, type AcpPresetId } from '../../../acp/runtime-catalog'
 import { sessionUpdateIsReplay } from '../../../acp/core/runtime-model'
@@ -25,6 +26,7 @@ import type {
   ConversationResumeThreadInput, ConversationStartTurnContext,
 } from '../registry'
 import { AcpSessionConfig, type SessionResult } from './session-config'
+import { DshCatalog } from './dsh-catalog'
 import { AcpTurn } from './turn'
 
 const TURN_TIMEOUT_MS = 30 * 60_000
@@ -84,6 +86,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   private closing?: Promise<void>
   private preview?: Promise<Session>
   private recent?: Session
+  private dshCatalog?: DshCatalog
   private readonly sessions = new Map<string, Session>()
   private readonly creating = new Set<Promise<Session>>()
   private readonly restoring = new Set<string>()
@@ -96,6 +99,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     private readonly input: ConversationDriverOpenInput,
     private readonly configurationKey: string,
     private readonly allowedVersions: readonly (1 | 2)[],
+    private readonly guardedZcode: boolean,
   ) {}
 
   get protocolVersion(): 1 | 2 | undefined {
@@ -105,6 +109,10 @@ class RegisteredAcpDriver implements ConversationDriverSession {
 
   async initialize(): Promise<void> {
     const { child } = this.owned
+    const stream = {
+      input: child.stdout, output: child.stdin,
+      startup: this.input.instanceId === 'gemini' ? geminiStartup(child.stderr) : undefined,
+    }
     child.stderr.resume()
     child.on('error', this.disconnect)
     child.once('exit', this.disconnect)
@@ -113,7 +121,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     this.input.onSpawn(this)
     await this.owned.ready
     this.input.assertCanSpawn()
-    const client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin }, {
+    const client = await AcpV2Client.connect(stream, {
       onNotification: notification => this.notify(notification),
       onRequest: request => this.respond(request),
       onProtocolError: this.disconnect,
@@ -130,6 +138,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     if (!handshake.capabilities.session) throw new DaemonError('E_UNAVAILABLE', '该 ACP 实例未声明会话能力。')
     this.input.assertCanSpawn()
     this.handshake = handshake
+    if (this.input.instanceId === 'dsh' && handshake.returnedVersion === 1) this.dshCatalog = new DshCatalog()
     this.connection()
   }
 
@@ -175,9 +184,9 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   private async register(sessionId: string, result: SessionResult): Promise<Session> {
     this.connection()
     if (this.startupOverflow) throw new DaemonError('E_CONFLICT', 'ACP 启动期间收到过多未知会话的配置，请重新连接。')
-    if (this.sessions.has(sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了已在使用的会话标识。')
+    if (this.sessions.has(sessionId) || this.dshCatalog?.probeFor(sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了已在使用的会话标识。')
     const config = new AcpSessionConfig(sessionId, result, supportsThoughtLevel(this.input.instanceId), this.protocolVersion === 1,
-      !this.input.model && !this.restoring.has(sessionId))
+      !this.input.model && !this.restoring.has(sessionId), this.dshCatalog?.codec)
     const pending = this.startupOptions.get(sessionId)
     if (pending) config.update(pending)
     this.startupOptions.delete(sessionId)
@@ -226,12 +235,21 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     })
   }
 
-  readonly describe = () => toEffect(async (): Promise<ConversationDriverDescriptor> => {
+  readonly describe = (includeDshEfforts = true) => toEffect(async (): Promise<ConversationDriverDescriptor> => {
     this.connection()
     this.directory(this.input.cwd)
     const session = await this.catalogSession()
     this.directory(this.input.cwd)
-    const { configId, ...catalog } = session.config.description(this.input.instanceId)
+    const original = session.config.description(this.input.instanceId)
+    const { configId, ...catalog } = includeDshEfforts && this.dshCatalog && this.handshake?.v1Capabilities?.sessionCapabilities?.close != null
+      ? await this.dshCatalog.describe(original, this.connection(), () => this.directory(this.input.cwd),
+          id => this.sessions.has(id) || this.restoring.has(id))
+      : original
+    if (this.dshCatalog) {
+      this.connection()
+      this.directory(this.input.cwd)
+      if (session.config.catalog() !== original) throw new DaemonError('E_CONFLICT', '查询期间 DSH 模型配置已变化，请刷新目录。')
+    }
     const source = configId ? '模型选择器' : '原生模型列表'
     const verified = session.verifiedModel !== undefined && session.verifiedModel === catalog.selectedModel
     return {
@@ -250,18 +268,25 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     }
   })
 
-  readonly listModels = () => this.describe().pipe(Effect.map(descriptor => descriptor.models))
+  readonly listModels = () => this.describe(false).pipe(Effect.map(descriptor => descriptor.models))
 
   private async bind(session: Session, model: string, cwd: string): Promise<string> {
     if (session.turn) throw new DaemonError('E_BUSY', 'ACP 原会话已有运行。')
     const check = (): void => { this.directory(cwd) }
     check()
-    const changed = await session.config.select(this.connection(), model, [], check)
+    const changed = await session.config.select(this.connection(), model, [], check, this.guardedZcode)
     check()
     session.config.assertReady(model)
+    this.assertSessionMode(session)
     if (changed) this.recordModelSwitch()
     this.recent = session
     return session.config.sessionId
+  }
+
+  private assertSessionMode(session: Session): void {
+    if (this.guardedZcode && !session.config.catalog().options.some(option => option.id === 'mode' && option.current === 'guarded')) {
+      throw new DaemonError('E_DENIED', 'ZCode 社区适配器未确认受保护模式，请重新连接。')
+    }
   }
 
   private recordModelSwitch(): void {
@@ -277,7 +302,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   })
 
   readonly resumeThread = ({ nativeThreadId: id, model, cwd }: ConversationResumeThreadInput) => toEffect(async () => {
-    if (!id.trim() || this.restoring.has(id) || !this.canUseThread(id)) {
+    if (!id.trim() || this.restoring.has(id) || this.dshCatalog?.probeFor(id) || !this.canUseThread(id)) {
       throw new DaemonError('E_CONFLICT', 'ACP 原会话身份冲突，请先重新连接。')
     }
     const client = this.connection()
@@ -317,6 +342,9 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     if (context?.interactionMode === 'plan') {
       throw new ConversationTurnRejectedError('该 ACP 引擎无法保证只读规划。请切换到普通对话，或选择支持只读规划的引擎。')
     }
+    if (this.guardedZcode && /^(?:\/?engine:[\w.:-]+$|\/(?:mode|model|thought)(?:\s|$))/i.test(text.trim())) {
+      throw new ConversationTurnRejectedError('请在 Crux 中选择引擎、模型和思考档位。ZCode 社区适配器使用受保护模式。')
+    }
     const session = this.sessions.get(id)
     const version = this.protocolVersion
     if (!session || !version || !this.isAvailable()) throw new ConversationTurnRejectedError('ACP 原会话不可用。')
@@ -346,6 +374,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
       await setImmediate()
       check()
       session.config.assertReady(model, context?.modelOptions)
+      this.assertSessionMode(session)
       this.recent = session
       deadline = setTimeout(() => {
         if (session.turn === turn) void this.cancel(session, turn).catch(this.disconnect)
@@ -355,6 +384,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
         onDispatch: () => {
           check()
           session.config.assertReady(model, context?.modelOptions)
+          this.assertSessionMode(session)
           turn.onDispatch()
         },
         onInsertion: turn.onInsertion, acceptIdle: turn.acceptIdle,
@@ -398,8 +428,11 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     const { sessionId, update } = notification.params
     const session = this.sessions.get(sessionId)
     if (update.sessionUpdate === 'config_option_update' && !sessionUpdateIsReplay(notification.params)) {
-      if (session) session.config.update(nativeConfigOptions(update.configOptions))
-      else if (this.creating.size || this.restoring.has(sessionId)) {
+      const config = session?.config ?? this.dshCatalog?.probeFor(sessionId)
+      if (config) {
+        this.dshCatalog?.invalidate()
+        config.update(nativeConfigOptions(update.configOptions))
+      } else if (this.creating.size || this.restoring.has(sessionId)) {
         if (!this.startupOptions.has(sessionId) && this.startupOptions.size >= this.creating.size + this.restoring.size) this.startupOverflow = true
         else this.startupOptions.set(sessionId, nativeConfigOptions(update.configOptions))
       }
@@ -470,7 +503,8 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
     promptAttachments: ACP_ATTACHMENTS, configurationKey,
     catalogKey: (fingerprintKey, cwd) => {
       const launch = source.resolve(undefined, undefined, cwd)
-      return driverConfigurationKey('catalogIdentity' in launch ? launch.catalogIdentity : launch.identity, fingerprintKey)
+      const identity = 'catalogIdentity' in launch ? launch.catalogIdentity : launch.identity
+      return driverConfigurationKey(instanceId === 'dsh' ? ['dsh-model-effort-v2', identity] : identity, fingerprintKey)
     },
     ...(instanceId === 'gemini' && { modelAtLaunch: true }),
     ...(supportsThoughtLevel(instanceId) && { turnModelOptions: true }),
@@ -497,7 +531,8 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
         ...input, cwd, ownerKind: 'acp-v2', command: launch.command, args: launch.args, env: launch.env,
         assertCanSpawn: () => { signal.throwIfAborted(); assertCanSpawn() },
       })
-      const session = new RegisteredAcpDriver(owned, { ...input, cwd, assertCanSpawn }, catalogKey, allowedVersions)
+      const session = new RegisteredAcpDriver(owned, { ...input, cwd, assertCanSpawn }, catalogKey, allowedVersions,
+        instanceId === 'zcode' && launch.env.ZCODE_ACP_BACKEND === 'zcode')
       try {
         await session.initialize()
         signal.throwIfAborted()

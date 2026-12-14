@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
 import type { AcpAgentStatus } from '../../../shared/types'
 import { hasIpc } from '../api'
@@ -17,12 +17,17 @@ export function useRuntimeSettingsCatalog(root: string, active: boolean, agents:
   const settingsRevision = useApp(state => state.settingsRevision)
   const generation = useApp(state => state.snapshot?.projectGeneration)
   const project = useApp(state => state.snapshot?.meta.root)
-  const inventory = useMemo(() => agents.map(agent => [
+  const inventory = useMemo(() => !agents.length ? null : JSON.stringify(agents.map(agent => [
     runtimeInstanceId(agent), agent.launchKind, agent.enabled, agent.available, agent.setupRequired,
-    agent.executable, agent.command, agent.args, agent.nodePath, agent.adapterVersion
-  ]), [agents])
+    agent.executable, agent.command, agent.args, agent.nodePath, agent.adapterVersion, agent.openCodeServerConfigured
+  ])), [agents])
+  const [discovery, setDiscovery] = useState({ inventory, revision: 0 })
+  if (inventory !== discovery.inventory) {
+    const firstRead = purpose === 'runtime-console' && discovery.inventory === null && discovery.revision === 0
+    setDiscovery({ inventory, revision: firstRead ? 0 : discovery.revision + 1 })
+  }
   const scope = JSON.stringify([purpose, project, generation, workspace.key, workspace.actorId, workspace.instanceId,
-    workspace.epoch, workspace.authorizationRevision, workspace.state === 'access-revoked', settingsRevision, inventory])
+    workspace.epoch, workspace.authorizationRevision, workspace.state === 'access-revoked', settingsRevision, discovery.revision])
   const enabled = active && hasIpc && Boolean(root)
   const catalog = useConversationModelCatalog(root, enabled, scope)
   useEffect(() => {
@@ -33,6 +38,11 @@ export function useRuntimeSettingsCatalog(root: string, active: boolean, agents:
   useEffect(() => {
     if (enabled && sdk && !sdk.read) void catalog.ensure(sdk.instanceId)
   }, [enabled, sdk, catalog.ensure])
+  const dsh = catalog.instances.find(driver => driver.instanceId === 'dsh' && driver.driverKind === 'acp')
+  useEffect(() => {
+    if (enabled && dsh && !dsh.read && agents.some(agent => runtimeInstanceId(agent) === 'dsh'
+      && agent.enabled && agent.available && agent.launchKind === 'native')) void catalog.ensure(dsh.instanceId)
+  }, [enabled, agents, dsh, catalog.ensure])
   return catalog
 }
 
@@ -43,7 +53,7 @@ export function runtimeHealthLabel(agent: AcpAgentStatus | undefined): string {
     if (agent.health === 'executable_missing' || !agent.nodePath) return 'Node 不可用'
     return agent.available && !agent.setupRequired ? 'SDK 已检测' : inventoryLabel(agent)
   }
-  if (runtimeInstanceId(agent) === 'opencode' && agent.health === 'incompatible') return 'ACP v2 不兼容'
+  if (runtimeInstanceId(agent) === 'opencode') return inventoryLabel(agent)
   if (agent.health === 'auth_required') return '需要登录'
   if (agent.verification?.ok && agent.available && !agent.setupRequired) {
     return agent.verification.protocolVersion ? `ACP v${agent.verification.protocolVersion} 握手通过` : 'ACP 握手通过'
@@ -59,7 +69,7 @@ export function canTestRuntime(agent: AcpAgentStatus): boolean {
 
 export function canInstallRuntime(agent: AcpAgentStatus): boolean {
   return agent.enabled && (agent.launchKind === 'managed' || agent.launchKind === 'native')
-    && runtimeInstanceId(agent) !== 'opencode' && !agent.setupBlockedReason && agent.updateStatus !== 'ahead'
+    && !agent.setupBlockedReason && agent.updateStatus !== 'ahead'
 }
 
 export function runtimeTaskAccess(driver: ConversationDriverSummary): string {
@@ -94,12 +104,12 @@ export function runtimeIssue(id: string, message: string): string {
   return message
 }
 
-function conversationSource(id: string, driver: ConversationDriverSummary | undefined, protocol?: number): string {
+export function conversationSource(id: string, driver: ConversationDriverSummary | undefined, protocol?: number): string {
   switch (driver?.driverKind) {
     case 'codex': return '原生 app-server'
     case 'claudeCode': return 'Claude Agent SDK'
     case 'opencode': return '原生 HTTP v2'
-    case 'pi': return 'Pi SDK'
+    case 'pi': return '内置 SDK'
     case 'acp': {
       const acp = protocol ? `ACP v${protocol}` : 'ACP'
       if (id === 'zcode') return `${acp} · ZCode app-server`
@@ -122,7 +132,7 @@ export function runtimeSettingsState(agent: AcpAgentStatus, catalog: Conversatio
   const sdk = agent.launchKind === 'sdk'
   const detection = runtimeHealthLabel(agent)
   const installed = agent.available && !agent.setupRequired && (!sdk || Boolean(agent.nodePath))
-  const canRead = Boolean(driver && agent.enabled && (native || installed))
+  const canRead = Boolean(driver && agent.enabled && (native && driver.driverKind !== 'opencode' || installed))
   const loading = catalog.status === 'loading' || read?.status === 'loading'
   const refreshing = read?.status === 'ready' && read.refreshing
   const unsupported = descriptor?.actions.chat.state === 'unsupported'
@@ -131,8 +141,8 @@ export function runtimeSettingsState(agent: AcpAgentStatus, catalog: Conversatio
   const needsLogin = !native && agent.health === 'auth_required' || loginRequired(error ?? refreshError ?? '')
   const modelReady = canRead && Boolean(descriptor) && !error && !(driver?.driverKind === 'acp' && refreshError)
     && !needsLogin && !empty && !unsupported && !missingModel
-  const needsAttention = !agent.enabled || catalog.status === 'ready' && !driver || Boolean(error || refreshError || unsupported || missingModel || empty)
-    || !native && (!installed || runtimeConnectionState(agent) === 'error')
+  const needsAttention = !agent.enabled || catalog.status === 'ready' && !driver || Boolean(error || refreshError || descriptor?.catalogWarning || unsupported || missingModel || empty)
+    || (!native || driver?.driverKind === 'opencode') && (!installed || runtimeConnectionState(agent) === 'error')
   const source = conversationSource(id, driver, descriptor?.protocolVersion ?? (agent.verification?.ok ? agent.verification.protocolVersion : undefined))
   const status = !agent.enabled ? '已停用'
     : loading ? '正在读取…'
@@ -143,7 +153,7 @@ export function runtimeSettingsState(agent: AcpAgentStatus, catalog: Conversatio
     : refreshing ? '正在刷新目录…'
     : refreshError ? '上次读取的模型目录'
     : !descriptor ? '尚未获取模型'
-    : empty ? sdk ? '请启用供应商和模型' : '引擎未返回模型'
+    : empty ? sdk ? '请在 Crux 中添加供应商，并启用至少一个模型' : '引擎未返回模型'
     : unsupported ? descriptor.actions.chat.detail
     : missingModel ? '默认模型不在当前目录中'
     : `目录中有 ${descriptor.models.length} 个模型`

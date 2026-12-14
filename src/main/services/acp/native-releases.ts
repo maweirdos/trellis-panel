@@ -1,3 +1,6 @@
+import { OPENCODE_V2_PACKAGE } from '../../../shared/acp-runtime-catalog'
+export { OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION } from '../../../shared/acp-runtime-catalog'
+
 /** Strict SemVer precedence; build metadata has no ordering significance. */
 export function parseReleaseVersion(value: string | undefined): { major: number; core: number[]; prerelease: string[] } | undefined {
   const match = value?.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/)
@@ -30,8 +33,6 @@ export function compareReleaseVersions(left: string | undefined, right: string |
   return 0
 }
 
-export const OPENCODE_V2_PACKAGE = '@opencode/cli'
-export const OPENCODE_V2_VERSION = '2.3.2'
 export const OPENCODE_MIGRATION_GUIDE = 'https://opencode.ai/v2/docs/migrate-v1/'
 
 /** An installed but unreadable/unsupported CLI must never select an installation package. */

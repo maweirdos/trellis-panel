@@ -7,7 +7,8 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 ## 调用契约
 
 - `conversationApply({ cwd, command })` 提交 `ConversationThreadCommand`。桌面传稳定的 `command.commandId` UUID，daemon 校验它和外层传输的 `commandId` 一致。查此次命令用 `conversationThreadCommand({ cwd, threadId, commandId })`。
-- `conversationRead(threadId, cwd)` 返回线程、近期运行、消息、工作项、待处理请求、队列暂停状态和游标。`conversationEventDelta({ cwd, threadId, cursor, limit })` 返回 `events` 或 `reset`。历史补页用 `conversationHistory({ cwd, threadId, cursor, limit })`。两个分页入口使用 `CONVERSATION_READ_PAGE_LIMIT`。
+- `conversationRead(threadId, cwd, task?, observationId?)` 返回线程、近期运行、消息、工作项、待处理请求、队列暂停状态和游标。`conversationEventDelta({ cwd, threadId, cursor, limit }, observationId?)` 返回 `events` 或 `reset`。历史补页用 `conversationHistory({ cwd, threadId, cursor, limit })`。两个分页入口使用 `CONVERSATION_READ_PAGE_LIMIT`。
+- `onConversationActivity(callback)` 只传当前订阅 UUID。`conversationObservedDelta(observationId, cursor)` 在原连接补读，`conversationReleaseObservation(observationId)` 释放订阅。`observe` 模式仅在主进程和 daemon 之间使用。
 - `conversationDrivers(cwd)` 读取登记。`conversationDescribeDriver({ cwd, instanceId })` 显式查询该实例的原生目录。描述包含实际模型、配置指纹、能力依据与观测时间。
 - 驱动控制使用具名参数。`interruptTurn`、`steerTurn` 绑定 `nativeThreadId` 和 `turnId`。`respondToRuntimeRequest` 还绑定 daemon 查得的 `nativeRequestId`。`startTurn` 的宿主上下文带原 `requestId` 和 `assertCurrent`。
 
@@ -15,6 +16,9 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 
 - 同一事务写有效事件、投影、回执和待派发项。派发尝试在外部输入前持久化。失去输入回执、回合结算写入失败或退出未确认时，按原命令保留待核对状态及已观察的证据。
 - 只读列表、正文、历史和回执查询使用新库。在已关闭的线程或同代缓存上浏览均无需引擎调用。游标绑定 `storageId`、`threadId` 和 `sequence`。请求过期投影和增量事件在同一事务提交。
+- 只有可信主窗口的个人工作目录和当前工程会话可以订阅，最多 8 个读取身份。提示按原窗口文档、账号、工程代次、物理目录、连接、工作区授权和线程校验。读取前后复查归属。团队任务、历史工程、旧版后台和超额订阅沿用普通读取。
+- 提示合并后先只读事件序号，推进时才通知对应主窗口。每线程串行补读。活动或待审批时保留 450 毫秒轮询，空闲时保留 5 秒轮询。审批到期独立于网络读取。只读通知不能启动续接、重放命令、重新授权或改变已读状态。
+- 未打开且没有待处理工作的会话按最近使用时间回收，最多缓存 4 个，估算总量 24 MiB、单个 12 MiB，空闲 5 分钟或压力下释放。超限时按原历史游标缩减到近期内容或重新读取快照。缓存淘汰不更改 daemon 的运行、命令回执和审批记录。
 - 停止先暂停此线程队列。引擎确认提交停止之后，仍等对应回合的终态。用户可显式继续队列、启动某个排队项或提交新的普通消息来恢复派发。后台工作和其他线程独立结算。
 - 运行请求按线程、回合、代次和请求种类约束。仅当前请求能收到有效审批决定或结构化回答。宿主生成的控制 ID 只用于原驱动连接，原生回合 ID 来自引擎证据。
 - 驱动复用检查实例、配置指纹、实际路径和工程范围。配置变化时，原运行和原 Job 保持归属直到可确认收尾。Pi 的 worker 受理、SDK 输入、模型输出和终态使用独立证据，worker 请求键沿用原命令。
@@ -33,6 +37,9 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 | 同一 ID 改载荷 | `E_CONFLICT` |
 | 回执对应另一线程 | 空回执 |
 | 旧存储、错线程或无法续接的事件游标 | `reset` 和当前快照 |
+| 普通读取的有效游标已到最新序号且没有待核对终态 | 返回空事件页并保持游标 |
+| 只读提示不可用、连接中断 | 退回普通读取，禁止补发执行命令 |
+| 订阅失权、原项目或账号身份改变 | 停止原读取并清除旧投影 |
 | 未确认输入或终态未写入 | `pending-reconciliation` |
 | 已过期请求、能力缺失 | 拒绝本次控制，保留原运行状态 |
 
@@ -44,9 +51,13 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 
 使用真实桌面和已授权模型核对首条消息、续聊、重开和实际引擎输出。用隔离进程控制输入、回执、结算、读取与关闭的故障时点。核对发送次数、无效请求、游标重置、审批变更、配置切换和原进程回收。临时探针和证据保存于操作系统 TEMP。
 
+在隔离 profile 中验证密集通知、同一游标重复读取、撤权、断连、后台切回、过期审批和连续切换。对比长历史的行序、补丁计数、选区、阅读位置和帧时间。执行[桌面生产检查](quality.md)。
+
 ## 恢复入口
 
 连接中断后用 `conversationThreadCommand` 查询原 ID，再沿同代游标补齐。明确拒收后可让用户重新提交完整草稿。后台重启必须停留在原待核对记录或持久暂停队列，直至有对应的确认或用户操作。
+
+禁止把提示序号当作已应用游标。只在对应事件按序合入或完整快照替换后推进渲染端游标。
 
 ## 持久引擎配置身份
 

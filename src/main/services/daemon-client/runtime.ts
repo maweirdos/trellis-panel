@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { z } from 'zod'
 import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
+import type { ConversationThreadEventCursor, ConversationThreadEventPage } from '../../../shared/conversation/command-runtime'
+import { CONVERSATION_READ_PAGE_LIMIT } from '../../../shared/conversation/desktop'
 import { CONVERSATION_METHOD_SET } from '../../../shared/daemon/method-manifest'
 import { RUNTIME_BULK, runtimeWireSchema, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '../../../shared/daemon/wire'
 import type { DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
@@ -21,7 +23,7 @@ import { JIRA_DAEMON } from '../../../shared/jira-integration'
 import { GITLAB_DAEMON } from '../../../shared/gitlab-integration'
 import { DINGTALK_DAEMON } from '../../../shared/dingtalk-integration'
 import { isBoundedWorkcopyCleanup } from '../../../shared/workcopy-use'
-import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
+import { isBoundedNativeTaskControl } from '../../../shared/daemon/task-control-guard'
 import type { NativeWorkflowCutoverRequest } from '../../../shared/native-workflow-cutover'
 
 /** Cleanup actions only. Status/workspace lookup are reserved server preflight
@@ -53,7 +55,7 @@ function invalidateGrants(client: DaemonClient): void {
 let admissionClosed = false
 export function setRuntimeClientAdmissionClosed(closed: boolean): void { admissionClosed = closed }
 /** Workspace identity is derived by native code; caller strings cannot grant a renderer RPC. */
-async function resolveScope(client: DaemonClient, root: string, isCurrent?: () => boolean, allowGrant = true): Promise<WorkspaceGrant | undefined> {
+async function resolveScope(client: DaemonClient, root: string, isCurrent?: () => boolean, allowGrant = true, canGrant?: () => Promise<boolean>): Promise<WorkspaceGrant | undefined> {
   if (!root) return undefined
   const canonical = realpathSync(root), key = process.platform === 'win32' ? canonical.toLowerCase() : canonical
   const cache = grantCache(client), existing = cache.grants.get(key)
@@ -70,6 +72,7 @@ async function resolveScope(client: DaemonClient, root: string, isCurrent?: () =
   // Cleanup targets an already admitted owner. Never make its control lane
   // wait for ordinary workspace authorization or recreate a revoked grant.
   if (!allowGrant) throw new DaemonError('E_CONFLICT', 'The original workspace grant is unavailable; cleanup cannot authorize a replacement workspace.')
+  if (canGrant && !await canGrant()) throw new DaemonError('E_DENIED', '原会话授权已变化。')
   if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '来源项目或请求已改变；尚未授权新的后台工作区。')
   const grant = await client.request('workspace.grant', { workspaceId, root: canonical, expectedRevision: 0 })
   if (!grant.ok) throw new DaemonError(grant.code, grant.error, grant.outcome)
@@ -77,7 +80,7 @@ async function resolveScope(client: DaemonClient, root: string, isCurrent?: () =
   cache.grants.set(key, grant.data)
   return grant.data
 }
-async function scope(client: DaemonClient, root: string, isCurrent?: () => boolean, allowGrant = true): Promise<WorkspaceGrant | undefined> {
+async function scope(client: DaemonClient, root: string, isCurrent?: () => boolean, allowGrant = true, canGrant?: () => Promise<boolean>): Promise<WorkspaceGrant | undefined> {
   if (!root) return undefined
   if (!client.connected) throw new DaemonError('E_UNAVAILABLE', 'The original workspace connection was lost.')
   const canonical = realpathSync(root), key = process.platform === 'win32' ? canonical.toLowerCase() : canonical
@@ -88,7 +91,7 @@ async function scope(client: DaemonClient, root: string, isCurrent?: () => boole
     if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '来源项目或请求已改变；不再接收原工作区授权。')
     return grant
   }
-  const pending = resolveScope(client, root, isCurrent, allowGrant)
+  const pending = resolveScope(client, root, isCurrent, allowGrant, canGrant)
   cache.granting.set(pendingKey, pending)
   try {
     const grant = await pending
@@ -159,9 +162,47 @@ async function download(client: DaemonClient, workspace: WorkspaceGrant | undefi
   if (hash.digest('hex') !== wire.blob.sha256) throw new DaemonError('E_UNKNOWN', 'Pinned runtime result digest mismatch.', 'unknown')
   return JSON.parse(Buffer.concat(chunks, wire.blob.bytes).toString('utf8'))
 }
+export type ConversationReadSource = {
+  client: DaemonClient
+  workspace: WorkspaceGrant
+  pool: ReturnType<typeof nativeGuiDaemonConnectionPool>
+}
+
+export type ConversationReadBinding = {
+  source?: ConversationReadSource
+  isCurrent: () => boolean
+  authorized: () => Promise<boolean>
+}
+
+export async function readObservedConversationEvents(
+  source: ConversationReadSource, cursor: ConversationThreadEventCursor, observe: 'head' | 'events',
+): Promise<number | ConversationThreadEventPage | null> {
+  const { client, workspace, pool } = source
+  function assertConnected(): void {
+    if (admissionClosed || !client.connected || JSON.stringify(readLease(pool.context)) !== JSON.stringify(client.lease)) {
+      throw new DaemonError('E_UNAVAILABLE', '原会话连接已断开。')
+    }
+    requireCurrentDaemonBuild(pool.context, client.lease)
+  }
+  assertConnected()
+  const input = { threadId: cursor.threadId, cursor, observe, limit: CONVERSATION_READ_PAGE_LIMIT } satisfies RuntimeBody<'runtime.conversationEventDelta'>
+  const result = await client.request('runtime.conversationEventDelta', { inline: input }, { workspace })
+  if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
+  const wire = runtimeWireSchema.parse(result.data)
+  let value: unknown
+  try {
+    value = await download(client, workspace, wire)
+  } finally {
+    if ('blob' in wire && client.connected) await client.request('runtime.blob.release', { id: wire.blob.id }, { workspace })
+  }
+  assertConnected()
+  return value as number | ConversationThreadEventPage | null
+}
+
 /** Typed native capability only. Never exported through preload as generic RPC. */
-export async function runtimeCall<T, M extends RuntimeBodyMethod = RuntimeBodyMethod>(root: string, method: M, body: RuntimeBody<M>, commandId?: string, isCurrent?: () => boolean): Promise<T> {
-  return nativeDomainCall<T>(root, method, body, commandId, isCurrent)
+export async function runtimeCall<T, M extends RuntimeBodyMethod = RuntimeBodyMethod>(root: string, method: M, body: RuntimeBody<M>, commandId?: string, isCurrent?: () => boolean, binding?: ConversationReadBinding): Promise<T> {
+  const current = binding ? () => binding.isCurrent() && (!isCurrent || isCurrent()) : isCurrent
+  return nativeDomainCall<T>(root, method, body, commandId, current, undefined, binding)
 }
 /** 启动期后台预热：提前建立 nativeGui 管道长连接并缓存工作区授权，消除首次点进对话的串行握手开销。 */
 export async function prewarmConversationWorkspace(root: string): Promise<void> {
@@ -202,7 +243,7 @@ export function nativeProviderReadCall<T>(root: string, method: ProviderReadMeth
   return nativeDomainCall(root, method, { providerRead: control, input: body }, commandId, () => !signal.aborted && (!isCurrent || isCurrent()), { method, control, signal })
 }
 /** Native feature facades only; preload never exposes this transport function. */
-export async function nativeDomainCall<T>(root: string, method: DaemonMethod, body: unknown, commandId?: string, isCurrent?: () => boolean, transient?: TransientCall): Promise<T> {
+export async function nativeDomainCall<T>(root: string, method: DaemonMethod, body: unknown, commandId?: string, isCurrent?: () => boolean, transient?: TransientCall, binding?: ConversationReadBinding): Promise<T> {
   // Read failures have no mutation receipt. Explicit caller IDs and every
   // mutation retain their original UUID through admission, transport and errors.
   commandId ??= MUTATING_DAEMON_METHODS.includes(method) ? randomUUID() : undefined
@@ -238,7 +279,11 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
     }
     client = await connect(dedicated, method.startsWith('feishu.workspace.') || method.startsWith('runtime.private') || CONVERSATION_METHOD_SET.has(method) || method === 'runtime.command' || method === 'runtime.workflowCutover' || method.startsWith('runtime.taskExecution') || method === 'runtime.taskPreparation' || method === 'runtime.cruxProgress' || method === 'runtime.workcopyUse' || method === 'runtime.workcopyCleanup')
     if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '来源项目或请求已改变；尚未授权后台工作区。')
-    workspace = workcopyCleanup || taskControl ? undefined : await scope(client, root, isCurrent, !dedicated)
+    const original = binding?.source?.workspace
+    workspace = workcopyCleanup || taskControl ? undefined : await scope(client, root, isCurrent, !dedicated && !original, binding?.authorized)
+    if (original && JSON.stringify(workspace) !== JSON.stringify(original)) {
+      throw new DaemonError('E_DENIED', '原会话的工作区授权已变化。')
+    }
     const input = await upload(client, workspace, body, dedicated)
     if ('blob' in input) inputBlob = input.blob
     if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '来源项目或请求已改变；尚未提交后台执行。')
@@ -258,9 +303,13 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
     // Scope/authorization and bulk upload can yield while a rebuild publishes.
     // Revalidate immediately before the actual feature request, without replay.
     const context = await daemonClientContext()
+    if (binding && !await binding.authorized()) throw new DaemonError('E_DENIED', '原会话授权已变化。')
     if (!cleanup) requireCurrentDaemonBuild(context, client.lease)
     else if (JSON.stringify(readLease(context)) !== JSON.stringify(client.lease)) throw new DaemonError('E_CONFLICT', 'The original cleanup owner changed before submission; no control was sent.')
     if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '原请求已取消或来源已变化；尚未提交后台执行。')
+    if (binding && workspace && (method === 'runtime.conversationRead' || method === 'runtime.conversationEventDelta')) {
+      binding.source = { client, workspace, pool: nativeGuiDaemonConnectionPool(context) }
+    }
     const result = await client.request(method, input as DaemonPayload<typeof method>, { workspace, commandId, timeoutMs })
     if (!result.ok) throw Object.assign(new DaemonError(result.code, result.error, result.outcome), { commandId: result.commandId ?? commandId })
     const wire = runtimeWireSchema.parse(result.data)

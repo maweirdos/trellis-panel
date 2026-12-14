@@ -14,19 +14,31 @@ export type SessionResult = {
   } | null
 }
 
+export type ThoughtLevelCodec = {
+  readonly configId: string
+  readonly fromWire: (value: string) => string
+  readonly toWire: (value: string) => string
+}
+
 type ModelCatalog = {
   readonly models: ConversationDriverModel[]
   readonly options: ConversationDriverOption[]
   readonly selectedModel?: string
   readonly configId?: string
+  readonly catalogWarning?: string
 }
 
 const zcodeChoices = z.array(z.object({
   value: z.string().min(1),
   _meta: z.object({
+    cruxZcodeProviderLabel: z.string().trim().min(1).optional(),
     cruxZcodeThoughtLevels: z.array(z.strictObject({ value: z.string().min(1), name: z.string().min(1) })).min(1).optional(),
   }).nullish(),
 }))
+
+const zcodeProviders = z.object({
+  _meta: z.object({ zcode: z.object({ providers: z.array(z.object({ id: z.string(), name: z.string() })) }) }),
+})
 
 function assertUnique(values: readonly string[], label: string): void {
   if (new Set(values).size !== values.length || values.some(value => !value.trim() || value.includes('\0'))) {
@@ -38,6 +50,7 @@ function readCatalog(
   rawOptions: readonly SessionConfigOption[],
   legacy: SessionResult['models'],
   supportsThoughtLevel: boolean,
+  codec?: ThoughtLevelCodec,
   defaultModel?: string,
 ): ModelCatalog {
   const options: ConversationDriverOption[] = []
@@ -55,13 +68,15 @@ function readCatalog(
         }
       }
     }
-    const choices = option.options.map(choice => ({
-      value: choice.value, label: choice.name || choice.value, group: groups.get(choice.value),
-    }))
     const selectable = supportsThoughtLevel && option.category === 'thought_level' && option.type === 'select'
+    const fromWire = selectable && codec?.configId === option.id ? codec.fromWire : undefined
+    const choices = option.options.map(choice => ({
+      value: fromWire?.(choice.value) ?? choice.value, label: choice.name || choice.value, group: groups.get(choice.value),
+    }))
     if (selectable || option.category === 'model') assertUnique(choices.map(choice => choice.value), '选项')
     options.push({
-      id: option.id, label: option.name, category: option.category, current: option.currentValue, choices,
+      id: option.id, label: option.name, category: option.category, choices,
+      current: fromWire && option.type === 'select' ? fromWire(option.currentValue) : option.currentValue,
       ...(selectable && { turnSelectable: true }),
     })
   }
@@ -113,6 +128,7 @@ export class AcpSessionConfig {
     private readonly supportsThoughtLevel: boolean,
     allowLegacy: boolean,
     isDefaultSession: boolean,
+    private readonly codec?: ThoughtLevelCodec,
   ) {
     if (!sessionId.trim() || (result.sessionId !== undefined && result.sessionId !== sessionId)) {
       throw new DaemonError('E_CONFLICT', 'ACP 未确认原生会话身份。')
@@ -137,16 +153,34 @@ export class AcpSessionConfig {
   catalog(): ModelCatalog {
     if (this.uncertain) throw new DaemonError('E_CONFLICT', 'ACP 配置变更结果未确认，请重新连接核对。')
     if (this.changing) throw new DaemonError('E_BUSY', 'ACP 正在确认配置变更。')
-    return this.cached ??= readCatalog(this.options, this.legacy, this.supportsThoughtLevel, this.defaultModel)
+    return this.cached ??= readCatalog(this.options, this.legacy, this.supportsThoughtLevel, this.codec, this.defaultModel)
   }
 
   description(instanceId: string): ModelCatalog {
     const catalog = this.catalog()
-    if (instanceId !== 'zcode' || catalog.configId !== 'zcode.model') return catalog
+    if (instanceId !== 'zcode') return catalog
     const selector = this.options.find(option => option.category === 'model')
+    if (catalog.configId === 'model') {
+      const meta = zcodeProviders.safeParse(selector)
+      const names = new Map(meta.data?._meta.zcode.providers.map(provider => [provider.id, provider.name]))
+      const models = catalog.models.map(model => {
+        const separator = model.id.indexOf('\\')
+        if (separator <= 0) return model
+        const providerId = model.id.slice(0, separator)
+        const family = /^account:(bigmodel|zai)-/.exec(providerId)?.[1]
+        const group = names.get(providerId) || (family === 'bigmodel' ? 'BigModel' : family === 'zai' ? 'Z.AI' : model.group || 'ZCode')
+        return { ...model, providerId, group }
+      })
+      return { ...catalog, models }
+    }
+    if (catalog.configId !== 'zcode.model') return catalog
     const choices = zcodeChoices.safeParse(selector?.type === 'select' ? selector.options : undefined)
     if (!choices.success) throw new DaemonError('E_UNAVAILABLE', 'ZCode 模型目录或思考档位格式无效。')
+    const groups = new Map(choices.data.map(entry => [entry.value, entry._meta?.cruxZcodeProviderLabel ?? 'ZCode']))
     const options = catalog.options.filter(option => !option.turnSelectable || option.modelId !== undefined)
+      .map(option => option.id === catalog.configId
+        ? { ...option, choices: option.choices.map(choice => ({ ...choice, group: groups.get(choice.value) })) }
+        : option)
     for (const entry of choices.data) {
       const levels = entry._meta?.cruxZcodeThoughtLevels
       if (!levels || entry.value === catalog.selectedModel) continue
@@ -156,8 +190,11 @@ export class AcpSessionConfig {
         choices: levels.map(({ value, name }) => ({ value, label: name })),
       })
     }
-    const models = catalog.models.map(model => ({ ...model, providerId: model.id.split('/', 1)[0] }))
-    return { ...catalog, models, options }
+    const models = catalog.models.map(model => ({
+      ...model, providerId: model.id.split('/', 1)[0], group: groups.get(model.id),
+    }))
+    const catalogWarning = selector?.description?.trim()
+    return { ...catalog, models, options, ...(catalogWarning && { catalogWarning }) }
   }
 
   assertBoundModel(model: string): ModelCatalog {
@@ -179,13 +216,15 @@ export class AcpSessionConfig {
     model: string,
     selections: ProviderOptionSelections | undefined,
     assertCurrent: () => void,
+    requireModelReceipt = false,
   ): Promise<boolean> {
     let catalog = this.assertBoundModel(model)
     if (selections?.length && (selections.length > 1 || !this.supportsThoughtLevel)) {
       throw new DaemonError('E_INVALID_ARG', '该 ACP 会话不支持所选模型参数。')
     }
     const changed = catalog.selectedModel !== model
-    if (changed && catalog.configId) {
+    if (requireModelReceipt && !catalog.configId) throw new DaemonError('E_CONFLICT', 'ACP 未提供可核对的模型选择器。')
+    if ((changed || requireModelReceipt) && catalog.configId) {
       await this.write(client, model, catalog.configId, model, assertCurrent)
       catalog = this.catalog()
     }
@@ -221,12 +260,13 @@ export class AcpSessionConfig {
     const modelSelector = this.catalog().configId
     this.changing = true
     try {
-      const result = await client.setConfigOption({ sessionId: this.sessionId, configId, type: 'id', value })
+      const wireValue = configId !== modelSelector && this.codec?.configId === configId ? this.codec.toWire(value) : value
+      const result = await client.setConfigOption({ sessionId: this.sessionId, configId, type: 'id', value: wireValue })
       if ('sessionId' in result && result.sessionId !== this.sessionId) throw new DaemonError('E_CONFLICT', 'ACP 配置回执来自其他会话。')
-      const receipt = readCatalog(result.configOptions, undefined, this.supportsThoughtLevel)
+      const receipt = readCatalog(result.configOptions, undefined, this.supportsThoughtLevel, this.codec)
       assertSelection(receipt, model, configId, value, modelSelector)
       if (revision === this.revision) this.update(result.configOptions)
-      else assertSelection(readCatalog(this.options, this.legacy, this.supportsThoughtLevel), model, configId, value, modelSelector)
+      else assertSelection(readCatalog(this.options, this.legacy, this.supportsThoughtLevel, this.codec), model, configId, value, modelSelector)
     } catch (cause) {
       if (cause instanceof AcpProtocolError && cause.type === 'E_REMOTE'
         && (cause.details.code === -32600 || cause.details.code === -32601 || cause.details.code === -32602)) {

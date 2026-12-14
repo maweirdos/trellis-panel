@@ -13,6 +13,7 @@ import {
 import { join } from 'node:path'
 import type { DesignPage, DesignThumbnailResult } from '../../../shared/design-workspace'
 import { DESIGN_PREVIEW_CSP } from '../../../shared/design-preview-csp'
+import { registerIdleCleanup } from '../idle-resources'
 
 const SAFE_UUID_RE = /^[a-f0-9-]{36}$/i
 const THUMB_SCHEMA_VERSION = 1
@@ -91,18 +92,6 @@ const WAIT_READY_SCRIPT = `(async () => {
   return true;
 })()`
 
-const activeDesignThumbnailManagers = new Set<DesignThumbnailManager>()
-
-/**
- * 内存压力或主窗口长时隐藏时，立即释放所有空闲中的设计工作台离屏缩略图窗口并清空其内存缓存
- * （磁盘缓存完整保留，下次按需零丢失回源）。
- */
-export function disposeIdleThumbnailWindow(): void {
-  for (const manager of activeDesignThumbnailManagers) {
-    manager.disposeIdleWindow()
-  }
-}
-
 export class DesignThumbnailManager {
   private readonly deps: DesignThumbnailDeps
   private readonly memoryCache = new Map<string, MemoryThumbEntry>()
@@ -113,10 +102,10 @@ export class DesignThumbnailManager {
   private idleDisposeTimer: ReturnType<typeof setTimeout> | null = null
   private draining = false
   private disposed = false
+  private readonly detachCleanup = registerIdleCleanup(() => this.disposeIdleWindow())
 
   constructor(deps: DesignThumbnailDeps) {
     this.deps = deps
-    activeDesignThumbnailManagers.add(this)
   }
 
   private thumbsDir(): string {
@@ -247,7 +236,7 @@ export class DesignThumbnailManager {
 
   dispose(): void {
     this.disposed = true
-    activeDesignThumbnailManagers.delete(this)
+    this.detachCleanup()
     if (this.idleDisposeTimer) {
       clearTimeout(this.idleDisposeTimer)
       this.idleDisposeTimer = null
@@ -516,6 +505,7 @@ export class DesignThumbnailManager {
 
     try {
       const captured = await this.renderAndCapture(dataUrl, viewport.width, viewport.height)
+      if (this.disposed) return { thumbnail: null, revision }
       if (!captured) {
         this.failedCooldown.set(documentId, { revision, until: Date.now() + FAILURE_COOLDOWN_MS })
         this.deps.onThumbnailReady({ documentId, revision, thumbnail: null })
@@ -526,6 +516,7 @@ export class DesignThumbnailManager {
       this.deps.onThumbnailReady({ documentId, revision, thumbnail: thumbDataUrl })
       return { thumbnail: thumbDataUrl, revision }
     } catch {
+      if (this.disposed) return { thumbnail: null, revision }
       this.failedCooldown.set(documentId, { revision, until: Date.now() + FAILURE_COOLDOWN_MS })
       this.deps.onThumbnailReady({ documentId, revision, thumbnail: null })
       return { thumbnail: null, revision }

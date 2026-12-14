@@ -1,4 +1,3 @@
-/* Desktop chrome, workspace geometry and shared page layout. */
 .my-root.my-app-window,
 .my-root .my-shell-layout,
 .my-root .my-window-header { background: var(--my-bg-shell); }

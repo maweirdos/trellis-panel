@@ -15,6 +15,7 @@ import { batchShell, isSupportedRuntimeSnapshot, LEGACY_CUSTOM_RUNTIME_ERROR, li
 import { errorMessage, objectValue } from './types'
 import { rememberRuntimeVerification, type RuntimeConnectionProbeResult } from './runtime-verification'
 import { isBuiltinAcpPreset, runtimeProtocolVersions } from './runtime-definitions'
+import { geminiStartup } from './gemini-startup'
 import { AcpV2Client } from './v2/client'
 import { AcpProtocolError } from './v2/errors'
 import { hasAcpCapability } from './v2/normalize'
@@ -135,6 +136,7 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
   const launch: AcpProcessLaunch = { launchId: randomUUID(), purpose: 'agent', scope: { kind: 'runtime-probe', agent: config.id }, command: target, args: spawnArgv, cwd }
   let child: ChildProcess | undefined
   let client: AcpV2Client | undefined
+  let startup: ReturnType<typeof geminiStartup> | undefined
   let result: RuntimeConnectionProbeResult
   let stderrTail = ''
   try {
@@ -151,16 +153,17 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
       stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe']
     }
     child = nativeJobs ? nativeJobs.spawn(launch, options) : spawn(target, spawnArgv, options)
+    if (isBuiltinAcpPreset(config) && config.id === 'gemini') startup = geminiStartup(child.stderr)
+    else child.stderr?.on('data', (chunk: Buffer) => { stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-STDERR_TAIL_CHARS) })
     const started = child
     await new Promise<void>((resolve, reject) => {
       started.once('error', reject)
       started.once('spawn', resolve)
     })
-    child.stderr?.on('data', (chunk: Buffer) => { stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-STDERR_TAIL_CHARS) })
     if (!child.pid || !child.stdout || !child.stdin) throw new Error('无法连接 ACP server 输入输出流')
     child.stdin.on('error', () => { /* The client observes stream failure. */ })
     await nativeJobs?.spawned({ ...launch, pid: child.pid, startedAt: new Date().toISOString() })
-    client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin }, {}, {
+    client = await AcpV2Client.connect({ input: child.stdout, output: child.stdin, startup }, {}, {
       initializeMs: Math.max(1, deadline - Date.now()),
     })
     const versions = runtimeProtocolVersions(config)
@@ -197,6 +200,7 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
   } catch {
     return { ok: false, error: '原连接探测的进程清理尚未确认。' }
   } finally {
+    startup?.dispose()
     child?.stdin?.destroy()
     child?.stdout?.destroy()
     await client?.close().catch(() => undefined)

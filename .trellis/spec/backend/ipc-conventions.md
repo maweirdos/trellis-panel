@@ -11,7 +11,7 @@
    `{ok:false}` 无 `code` 视为缺陷。渲染层可按 `code` 分支；缺 `code` 的旧数据按 legacy 兼容。
 3. **事件流**：长任务（进程输出、进度）用成对事件通道 `<domain>:output` / `<domain>:done`
    + `runId` 关联推送（参照 cli 域实现），禁止用单次巨型 invoke 响应承载流式数据。
-   广播事件统一走 `broadcastToWindows(channel, payload)`，channel 取 `ipcEvent`。
+   通用广播走 `broadcastToWindows(channel, payload)`，项目快照走 `broadcastProjectSnapshot(snapshot, changedTasks?)`，channel 取 `ipcEvent`。
 
 托盘、生命周期确认、退出确认和文档预览的通道定义在 `src/shared/contracts/window-channels.ts`，由 `ipc-channels.ts` 汇总。四个辅助窗口各有独立脚本，只导入所需的轻量通道和类型。新增入口同步登记 `src/main/platform/preload-entries.mts`，通过 `windowPreferences` 装配，禁止关闭沙箱或暴露通用发送接口。
 
@@ -43,6 +43,47 @@ src/main/ipc/
 产生"外部工具关心的状态变更"时（如快照刷新、网关调用），除 IPC 广播外同步追加一条
 `accessEventLog.append(type, summaryPayload)`（`src/main/services/access/event-log.ts`）——
 只发摘要不发全量，外部客户端按游标增量拉取，需要全量时再读 session。
+
+## 项目同步与本地文档检索
+
+### 适用范围
+
+主进程持有当前项目完整快照。主窗口可接收已确认版本之后的任务变更。辅助窗口和外部事件接收方沿用原有全量通知范围。文档检索只读当前项目。
+
+### 调用接口
+
+- `syncProjectSnapshot('read' | 'detach' | cursor)` 读取当前快照、注销订阅或确认版本。`onSnapshotUpdated` 接收全量，`onSnapshotDelta` 接收 `ProjectSnapshotDelta`。类型见 [project-snapshot.ts](../../../src/shared/project-snapshot.ts)。
+- `docsSearch(query, group, requestId?)` 的 `group` 取 `all`、`spec` 或 `workspace`。`cancelDocsSearch(requestId)` 只取消发起窗口仍在执行或排队的同一 UUID 请求。
+
+### 版本和资源边界
+
+- `cursor` 包含 `projectRoot`、`projectGeneration`、`revision` 和 `documentsRevision`。每次打开和关闭都推进项目代次。增量的 `baseRevision` 必须等于当前版本，下一版本恰好加一，文档版本保持不变。逐项核对 `index`、`path` 和 `dirName` 后替换任务，复用其他对象。
+- 原生文件事件按 45 毫秒合并，最长等待 300 毫秒。显式写入立即发布。只重读已知任务目录，文件事件同时触发阅读器和材料通知。单次增量最多 32 条且 JSON 不超过 256 KiB。完整扫描刷新文档版本。
+- 检索按标题命中优先、修改时间降序和原枚举次序返回前 60 条，单文件上限 512 KiB。空查询只读预览。工作线程仅保留有界内存缓存，命中后复查读取权限和文件版本。字符过滤器只能排除确定不匹配的正文。空闲 30 秒、切项目或后台回收时释放闲置线程。
+- 阅读器按工作区、任务、规范路径及内容版本复用结果，最多 16 条，估算总量 8 MiB、单条 2 MiB。超过缓存预算仍按原 5 MiB 读取上限返回内容或诊断。保留阅读基线和监听租约。
+
+### 校验和恢复
+
+| 条件 | 处理 |
+| --- | --- |
+| 非可信主窗口文档确认快照 | `E_DENIED` |
+| 路径不明、任务结构变化、归档或解析失败 | 完整核对项目 |
+| 增量缺口、基线不符或未知版本 | 重新读取完整快照。主进程等待确认超过 2 秒时为仍有效的同一文档补发当前全量 |
+| 检索期间文档版本变化 | 同一项目代次、窗口和请求可补读一次。再变更返回 `E_CONFLICT` |
+| 检索被替代、窗口重载或项目切换 | 取消旧请求，禁止旧结果回填 |
+| 检索排队已满、线程中断或超时 | 分别返回 `E_BUSY`、`E_IO`、`E_TIMEOUT`。其他窗口排队请求继续执行 |
+
+### 场景
+
+编辑一个任务只替换对应记录。新窗口首次读取完整快照。关闭后重新打开同一路径时，旧窗口返回的待办、检索结果和快照均不可覆盖当前项目。
+
+### 验证
+
+在系统 TEMP 用同一项目对照增量和完整扫描，覆盖同时间同大小替换、重命名、归档、乱序、丢包、重载及撤权。核对中英文子串、组合输入、摘要标记、排序、跨窗口取消和线程重开。运行 `npm run check:acpx`、`npm run check:architecture`、`npm run typecheck`、`npm run check:ui` 和隔离副本的 `npm run build`。
+
+### 失效判定
+
+禁止只凭目录路径接纳迟到的响应。先核对项目代次和请求身份，再核对本次读取依赖的版本。任务变化不能触发无关文档重查。
 
 ### ACP history and recovery IPC
 
@@ -88,6 +129,10 @@ through the common IPC registry and exposed by preload's `window.crux` API.
 - Showing quick notes reuses/creates its existing window, shows and focuses it,
   and sends `quickTodoShown`. It never hides an already visible note window.
   The global shortcut retains its separate toggle behavior.
+- After five hidden minutes or a resource reclamation request, quick notes may
+  send `win:close` only with a persisted matching draft, default priority,
+  no active composition and no pending save or delete. Main must recheck the
+  trusted document, hidden state and exit guards before releasing the window.
 - Task materials come from real snapshot artifacts. File names/existence/mtime
   do not prove approval, numbered publication versions or successful QA. The local
   phase is not a Jira testing/publication receipt. Keep document opening on its
@@ -134,7 +179,7 @@ Windows right-click opens one transparent `mode=tray` window on the icon’s dis
 
 ### Contracts
 
-After the main renderer attaches, prewarm one hidden window. `tray:request` with `prewarm` loads modules only. It must not start subscriptions, read workspace data or open a menu. Reuse the empty window across idle periods. Release it under memory pressure once closed, and on disposal.
+Create one menu window on tray hover or right-click. `tray:request` with `prewarm` loads modules only. It must not start subscriptions, read workspace data or open a menu. Release the hidden window after 15 seconds of hover-only inactivity or 60 seconds after closing. Recheck the window identity, visibility, opening request and pending action before release. Memory pressure may release an idle window immediately. Detach timers on disposal.
 
 Each opening sends `tray:request` with a new positive ID. The main renderer answers `tray:publish` with that ID and a bounded summary of up to 50 spaces, 4 activities, 3 unread threads and 30 engines. Exclude transcript bodies, commands and credentials. Skip the tray in application broadcasts. Show the window only after `tray:painted` matches the opening.
 

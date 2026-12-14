@@ -341,9 +341,9 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   recoverable when its snapshot is available. The Panel snapshot uses atomic rename
   without an fsync durability guarantee, so power loss can still leave the marker or
   either file unconfirmed; do not claim cross-file crash atomicity.
-- `services/acp/runtime-catalog.ts` 的 `ACP_PRESETS` 定义四个允许 `[1, 2]`
+- `src/shared/acp-runtime-catalog.ts` 的 `ACP_PRESETS` 定义四个允许 `[1, 2]`
   的主对话实例。`gemini` 运行 `gemini --acp`，`dsh` 运行 `dsh --profile acp`，
-  `pi-acp` 运行社区适配器并锁定独立 Pi CLI，`zcode` 由随包 `zcode-acp`
+  `pi-acp` 运行社区适配器并锁定独立 Pi CLI，`zcode` 默认由随包 `zcode-acp`
   连接所选 `zcode app-server --stdio`。原生 `pi` 只使用 SDK。新连接直接
   协商，原 `acp-v1-bridge` 记录仅作历史证据，保留原进程的停止与回收权。
 - 设置探测和对话启动使用 `resolveBuiltinAcpLaunch`。手选路径失效时停止，
@@ -356,17 +356,41 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   时保留 `availableModels` 与 `currentModelId`。Gemini 指定模型用独立
   `--model` 参数启动并核对当前值。`session/set_model` 返回空对象不能证明切换。
   配置结果未知时冻结派发。审批携带原始 `optionId`，禁止按同类决定取首项。
-- ZCode 只展示原生目录中可用的模型。`zcode.thoughtLevel` 的候选值按模型 ID
+- ZCode 内置适配器只展示原生目录中可用的模型。`zcode.thoughtLevel` 的候选值按模型 ID
   匹配。回合结束后服务端可能递增 `stateRevision` 而不发配置通知。下一次
   改配置或发送前用 `session/read` 核对原会话、模型和思考档位，再携带
   `expectedRevision` 操作。版本冲突时保留原输入，禁止移除版本条件重发。
+- `acp.zcode.adapter` 缺省为 `bundled`。用户确认第三方程序可访问本机登录与工程后，
+  `setupAcpRuntime('zcode')` 将 `zcode-acp-server@0.116.5` 安装到应用私有目录。
+  禁用 npm 生命周期脚本，核对包完整性、入口、配置读取模块摘要和安装收据。
+  安装通过后才保存 `community`。取消、失败或配置冲突时保留原选择。
+  隔离目录出现 `zcode-acp/config.json` 时拒绝启动，显式重装可修复。
+- 社区适配器使用独立 Node.js ≥ 22.16、固定 ZCode 程序和 `guarded` 模式，
+  禁用远程访问、推送、额度恢复后自动续跑及附加参数。`community-provider-sources.mjs`
+  只对已核验的四个配置读取模块映射桌面 `setting.json`，排除旧 `config.json`
+  和桥接器 `acp-accounts.json`。模型与凭据仍由原生数据目录提供。
+  升级前复核模块路径、文件读取方式、摘要及分离目录下的账号来源。
+- 社区 `session/new` 可能仅创建占位会话。绑定时即使选中默认模型也必须
+  写入 `model` 并核对回执，绑定和派发都要求当前模式为 `guarded`。
+  目录候选和选模回执不能证明订阅或推理权限。切换适配器时重新获取目录，
+  保留完整原生选择器及历史绑定，禁止在 `/` 和 `\` 分隔符间自动转换。
 - Gemini 的启动与目录指纹包含工程设置、可能生效的环境文件和信任配置。
   本地登记文件损坏只影响本地扩展的发现，保留文件并报告原因。
-- Native install/upgrade is the same explicit Setup action
-  (`setupAcpRuntime`): `npm install -g <npmPackage>` through the validated
-  external Node's npm-cli with `--loglevel=error` and a 600s timeout; install
-  equals upgrade (no version pin), and concurrent invocations reuse the
-  `setups` dedupe map. Discovery and Start still never install.
+- `setupAcpRuntime(id)` 只在用户点击安装或升级时调用。使用已验证的外部
+  Node 和 npm，核对全局前缀、已有来源与目标版本，再安装精确版本。超时
+  600 秒，同一 ID 的并发请求复用 `setups`。安装后复核入口和版本。
+- `pi` 使用 Crux 中启用的供应商与模型。`pi-acp` 使用独立 Pi CLI
+  的账号和目录。缺少 CLI 时安装 `@earendil-works/pi-coding-agent@${PI_VERSION}`，
+  已有适配器时只补 CLI。两个入口可在界面分组，保存和恢复必须保留原实例 ID。
+- `opencode` 使用 `serve` 和 HTTP v2。安装固定为 `@opencode/cli@2.3.2`。
+  设置和对话共用 `resolveOpenCodeExecutable`。配置 `CRUX_OPENCODE_SERVER_URL`
+  时返回 `openCodeServerConfigured: true`，隐藏 CLI 安装和选路入口。
+  只允许带密码的本机回环服务，需用 `server.info` 确认 v2 版本。
+- `ConversationDriverDescriptor.catalogWarning` 只描述目录不完整的原因。
+  ZCode 的 `_meta.cruxZcodeProviderLabel` 用于展示分组，选模保留原始 ID。
+  DSH 仅在需要完整目录时用独立临时会话补齐思考档位，结束时关闭该会话。
+  同一连接按模型 ID、分组和名称复用已确认的档位，配置通知使缓存失效。
+  `reasoning_effort` 的空字符串表示供应商默认值，写回时保留原值。
 - `services/acp/connection-probe.ts` implements 测试连接: it spawns the real
   launch argv, sends exactly one ACP `initialize` over NDJSON (30s for the four
   direct presets, 10s for other providers), collects agentInfo/protocolVersion/capability labels/authMethod
@@ -541,6 +565,9 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
 | Foreign active root / request | `E_DENIED`; owner unchanged; historical foreign resume returns `E_NOT_FOUND` |
 | Busy, occupied directory, duplicate restore, connection cap | `E_CONFLICT`; preserve draft and owner |
 | Missing adapter/Node, bad profile/cwd/task/option | Explicit setup/validation error; no hidden download or replacement |
+| Gemini 握手前输出终端 OAuth 授权提示 | 提示在 Gemini CLI 登录，不回显授权地址，其他非法帧仍拒绝 |
+| OpenCode CLI 缺失且未配置服务 | 显示安装或指定 CLI 路径，禁止 ACP 握手 |
+| ZCode 订阅无法确认 | 保留原生服务返回的可用模型与原因，禁止补造 GLM 选项 |
 | Invalid or ambiguous original option ID | `E_INVALID_ARG`; legitimate request stays pending |
 | Expired permission | `E_NOT_FOUND`; no resolver resurrection |
 | Native load fails / remote identity changes | Explicit failure; preserve history; no new session or replay |
@@ -556,6 +583,8 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
 
 ## 5. Good / Base / Bad Cases
 
+DSH 只有当前模型返回思考档位时，逐项校验其他模型。单项缺少证据时保留该模型并标明未确认，禁止复制首个模型的档位。
+
 - Image input: good is image-only content arriving on the ACP wire and in saved user-message history; base is an unsupported engine rejecting before publication; bad is dropping the image or replacing it with a local path/text assertion.
 
 - Good: ordinary A and B run concurrently; switching views leaves A running.
@@ -569,6 +598,8 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
 ## 6. Validation
 
 Run `npm run check:acpx`, `npm run typecheck`, `npm run build` and `npm run check:ui` for affected layers. Keep temporary peers, scripts and evidence in OS TEMP.
+
+安装验证将 npm 前缀、用户目录和引擎配置隔离在 TEMP，执行安装前核对 `npm prefix -g`。覆盖 Pi 双包缺失、仅缺 CLI、已有 CLI 和 OpenCode 无效入口。另测冷启动、切换实例及旧响应迟到，初次发现不得清空已读的同范围目录。
 
 For native OpenCode retry telemetry, verify listener ownership, ephemeral-secret
 redaction/non-persistence, bounded invalid/oversized responses, stale launch/turn/

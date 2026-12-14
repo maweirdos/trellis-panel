@@ -9,7 +9,7 @@ import { app } from 'electron'
 import { join, resolve, relative, sep, extname } from 'path'
 import { readFileSync, writeFileSync, statSync, existsSync, mkdirSync, rmSync } from 'fs'
 import { BrowserWindow } from 'electron'
-import { scanProject, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
+import { scanProject, scanChangedTasks, invalidateTaskFile, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
 import { ProjectWatcher } from './services/watcher'
 import { clearDocumentCache } from './services/documents/controller'
 import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
@@ -17,7 +17,7 @@ import { resolveAuthorizedDocumentPath } from './services/documents/paths'
 import { getSettings, pushRecentProject } from './services/store'
 import { clearGitCache } from './services/git'
 import { recordActivity, resetActivity } from './services/activity'
-import { broadcastToWindows } from './services/bridge'
+import { broadcastProjectSnapshot, broadcastToWindows } from './services/bridge'
 import { deliverToast } from './services/notifications'
 import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
 import { prewarmConversationWorkspace, selectRuntimeObservationRoot } from './services/daemon-client/runtime'
@@ -28,6 +28,7 @@ import { WeknoraSpecSyncer } from './services/weknora'
 import { accessEventLog } from './services/access/event-log'
 import { errorText, errorMessage } from '../shared/errors'
 import { ipcEvent } from '../shared/ipc-channels'
+import { MAX_SNAPSHOT_CHANGES } from '../shared/project-snapshot'
 import { formatMaterialToast } from '../shared/notifications'
 import { IpcErrorCode, ipcFail, noProject, notFound, type IpcFail } from '../shared/ipc-errors'
 import type { AcpMaterialChange, MaterialUpdatedEvent, ProjectSnapshot, SpecNode, ToastEvent } from '../shared/types'
@@ -63,10 +64,11 @@ function loadObservability(): Promise<ObservabilityModule> {
   return pending
 }
 
-const SNAPSHOT_COALESCE_MS = 150
-const SNAPSHOT_MAX_WAIT_MS = 600
+const SNAPSHOT_COALESCE_MS = 45
+const SNAPSHOT_MAX_WAIT_MS = 300
 let snapshotTimer: ReturnType<typeof setTimeout> | null = null
 let snapshotCoalesceStartedAt = 0
+let pendingTaskDirs: Set<string> | null = new Set()
 
 function clearPendingSnapshotTimer(): void {
   if (snapshotTimer) {
@@ -74,6 +76,7 @@ function clearPendingSnapshotTimer(): void {
     snapshotTimer = null
   }
   snapshotCoalesceStartedAt = 0
+  pendingTaskDirs = new Set()
 }
 
 /* WeKnora spec 同步：变更进队列，静默期后批量推送公司库 */
@@ -220,40 +223,58 @@ function toastFocusTask(dirName: string, t: ToastEvent): void {
   })
 }
 
-/**
- * 面向高频文件变更的有界合并防抖（150ms 合并窗口、600ms 最大等待上限），
- * 避免 AI 批量写文件时反复触发同步全盘扫描与全量 IPC 克隆拷贝；
- * 显式直接调用（如创建/删除/修改任务）仍走 `sendSnapshot()` 保持同步即时语义。
- */
-export function scheduleSnapshot(): void {
+function collectSnapshotChange(root: string, path?: string): void {
+  const directory = invalidateTaskFile(root, path)
+  if (!pendingTaskDirs) return
+  if (directory) pendingTaskDirs.add(directory)
+  if (!directory || pendingTaskDirs.size > MAX_SNAPSHOT_CHANGES) pendingTaskDirs = null
+}
+
+export function scheduleSnapshot(path?: string): void {
   if (!projectRoot) return
+  collectSnapshotChange(projectRoot, path)
   const capturedRoot = projectRoot
   const capturedGeneration = projectGeneration
   const now = Date.now()
   if (snapshotCoalesceStartedAt === 0) snapshotCoalesceStartedAt = now
   const remainingCap = SNAPSHOT_MAX_WAIT_MS - (now - snapshotCoalesceStartedAt)
   if (remainingCap <= 0) {
-    if (!snapshotTimer) sendSnapshot()
+    publishSnapshot(pendingTaskDirs)
     return
   }
   const delay = Math.min(SNAPSHOT_COALESCE_MS, remainingCap)
   if (snapshotTimer) clearTimeout(snapshotTimer)
   snapshotTimer = setTimeout(() => {
-    clearPendingSnapshotTimer()
     if (projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
-    sendSnapshot()
+    publishSnapshot(pendingTaskDirs)
   }, delay)
   snapshotTimer.unref()
 }
 
+export function sendTaskSnapshot(file: string): void {
+  if (!projectRoot) return
+  collectSnapshotChange(projectRoot, file)
+  publishSnapshot(pendingTaskDirs)
+}
+
 export function sendSnapshot(): void {
+  publishSnapshot(null)
+}
+
+function publishSnapshot(directories: ReadonlySet<string> | null): void {
   clearPendingSnapshotTimer()
   if (!projectRoot) return
   try {
-    latestSnapshot = scanProject(projectRoot)
-    recordActivity(latestSnapshot)
-    detectNewTasks(latestSnapshot)
-    broadcastToWindows(ipcEvent.snapshotUpdated, latestSnapshot)
+    const previous = latestSnapshot
+    const revision = (previous?.revision ?? 0) + 1
+    const update = previous && directories ? scanChangedTasks(previous, directories) : undefined
+    if (update && !update.changedTasks.length) return
+    latestSnapshot = previous && update
+      ? { ...previous, tasks: update.tasks, scannedAt: Date.now(), revision }
+      : { ...scanProject(projectRoot), projectGeneration, revision, documentsRevision: revision }
+    recordActivity(latestSnapshot, update?.changedTasks)
+    if (!update) detectNewTasks(latestSnapshot)
+    broadcastProjectSnapshot(latestSnapshot, update?.changedTasks)
     uiHooks?.rebuildTray()
     // 接入协议事件源：只发摘要，外部客户端凭游标增量拉取，需要全量时再取 /session
     accessEventLog.append('snapshot.updated', {
@@ -335,9 +356,13 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
       return ipcFail(IpcErrorCode.InvalidArg, '该目录缺少工程元数据，请先初始化工程或选择已配置的项目目录')
     }
     const prevRoot = projectRoot
-    projectRoot = snap.meta.root
+    const openedRoot = snap.meta.root
+    projectRoot = openedRoot
     selectRuntimeObservationRoot(projectRoot)
     projectGeneration += 1
+    snap.projectGeneration = projectGeneration
+    snap.revision = 1
+    snap.documentsRevision = 1
     clearPendingSnapshotTimer()
     clearMaterialTimers()
     const openedGeneration = projectGeneration
@@ -350,13 +375,15 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
     // 同时清空变更信号桥的会话监听（渲染端同步清空全部阅读会话）
     clearDocumentCache()
     clearReaderDocuments()
-    watcher.start(projectRoot, () => { if (projectRoot === snap.meta.root && projectGeneration === openedGeneration) scheduleSnapshot() }, (path, ev) => {
-      if (projectRoot !== snap.meta.root || projectGeneration !== openedGeneration) return
+    watcher.start(projectRoot, path => {
+      if (projectRoot === openedRoot && projectGeneration === openedGeneration) scheduleSnapshot(path)
+    }, (path, ev) => {
+      if (projectRoot !== openedRoot || projectGeneration !== openedGeneration) return
       if (ev !== 'unlink') routeSpecFileSync(path)
       routeMaterialNotice(path, ev)
       // Native timeline/material observation is owned by the daemon's root watcher.
       // S0 G2 第三片：只对已注册阅读会话的文档定向通知（无关文档零开销）
-      const readerPath = resolveAuthorizedDocumentPath(snap.meta.root, relative(snap.meta.root, path))
+      const readerPath = resolveAuthorizedDocumentPath(openedRoot, relative(openedRoot, path))
       if (readerPath.ok) routeReaderDocumentChange(readerPath.canonicalPath)
     })
     syncWeknoraSpecConfig()

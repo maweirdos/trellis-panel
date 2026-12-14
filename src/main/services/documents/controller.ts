@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import { readFileSync, statSync } from 'fs'
 import { basename, extname, relative, sep } from 'path'
+import { BoundedMap } from '../../../shared/collections/bounded-map'
 import {
   DOCUMENT_READ_LIMIT_BYTES,
   documentReadRequestSchema,
@@ -12,6 +13,7 @@ import {
 } from '../../../shared/documents'
 import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
 import { TEXT_EXTS } from '../scan'
+import { registerIdleCleanup } from '../idle-resources'
 import { resolveAuthorizedDocumentPath, realRootOf } from './paths'
 import { parseContextManifest, parseTaskJsonText } from './parse'
 
@@ -31,8 +33,6 @@ import { parseContextManifest, parseTaskJsonText } from './parse'
 /** 原地写入稳定性的有限重试上限（design §5.2：有限重试 ≤2 次）。 */
 export const MAX_DOCUMENT_READ_RETRIES = 2
 const RETRY_DELAY_MS = 40
-/** 有界缓存：超出后按插入序淘汰最旧条目（不无界缓存全文）。 */
-const CACHE_MAX_ENTRIES = 16
 
 const sleep = (ms: number): Promise<void> => new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 
@@ -49,19 +49,23 @@ interface CacheEntry {
   payload: Omit<DocumentReadSuccess, 'ok' | 'requestId'>
 }
 
-const cache = new Map<string, CacheEntry>()
+const cache = new BoundedMap<string, CacheEntry>({
+  maxEntries: 16,
+  maxBytes: 8 * 1024 * 1024,
+  sizeOf: ({ payload }, key) => {
+    const { rawText, parsed, diagnostics } = payload
+    const entries = parsed?.kind === 'context-manifest' ? parsed.entries.length : 0
+    return 512 + key.length * 4 + (rawText?.length ?? 0) * (parsed ? 6 : 2) + entries * 384 + diagnostics.length * 1024
+  }
+})
+let detachCacheCleanup: (() => void) | undefined
 
 const cacheKey = (workspaceId: string, taskRef: string | null, canonicalPath: string): string =>
   `${workspaceId}::${taskRef ?? ''}::${canonicalPath}`
 
 function cacheStore(key: string, entry: CacheEntry): void {
-  cache.delete(key)
-  cache.set(key, entry)
-  while (cache.size > CACHE_MAX_ENTRIES) {
-    const oldest = cache.keys().next().value
-    if (oldest === undefined) break
-    cache.delete(oldest)
-  }
+  if (cache.set(key, entry)) detachCacheCleanup ??= registerIdleCleanup(clearDocumentCache)
+  else if (!cache.size) clearDocumentCache()
 }
 
 /**
@@ -77,11 +81,14 @@ export function invalidateDocument(canonicalPath: string, revision?: string): bo
     cache.delete(key)
     removed = true
   }
+  if (cache.size === 0) clearDocumentCache()
   return removed
 }
 
 export function clearDocumentCache(): void {
   cache.clear()
+  detachCacheCleanup?.()
+  detachCacheCleanup = undefined
 }
 
 function sourceOf(
@@ -189,7 +196,6 @@ export async function readDocument(root: string, scope: unknown, input: unknown)
       const revision = computeRevision(buf)
       const cached = cache.get(key)
       if (cached !== undefined && cached.revision === revision) {
-        cacheStore(key, cached)
         const diagnostics =
           unstableReads > 0 ? [retriedDiagnostic(unstableReads + 1), ...cached.payload.diagnostics] : cached.payload.diagnostics
         return { ok: true, requestId, ...cached.payload, diagnostics }

@@ -67,8 +67,9 @@ export interface AcpModelConfigOption {
   name: string
   type: 'select'
   category: 'model'
+  description?: string
   currentValue: string
-  options: (AcpSelectOption & { _meta?: { cruxZcodeThoughtLevels: AcpSelectOption[] } })[]
+  options: (AcpSelectOption & { _meta: { cruxZcodeProviderLabel: string; cruxZcodeThoughtLevels?: AcpSelectOption[] } })[]
 }
 
 export interface AcpThoughtLevelOption {
@@ -139,6 +140,14 @@ export function thoughtLevelConfigOptionFromSnapshot(snapshot: unknown): AcpThou
   }
 }
 
+function providerDisplayName(record: Record<string, unknown>, providerId: string): string {
+  const label = stringField(record, 'providerLabel')?.trim()
+  if (label && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(label)) return label
+  if (providerId.startsWith('account:')) return 'ZCode 账号'
+  if (providerId.startsWith('builtin:')) return 'ZCode 内置'
+  return 'ZCode 自定义'
+}
+
 export function modelConfigOptionFromSnapshot(snapshot: unknown): AcpModelConfigOption | undefined {
   const settings = asRecord(asRecord(snapshot).settings)
   const available = settings.model ? asRecord(settings.model).available : undefined
@@ -159,7 +168,7 @@ export function modelConfigOptionFromSnapshot(snapshot: unknown): AcpModelConfig
     }
     refs.set(value, { providerId, modelId, levels,
       label: stringField(record, 'label') ?? modelId,
-      providerLabel: stringField(record, 'providerLabel') ?? providerId })
+      providerLabel: providerDisplayName(record, providerId) })
   }
   const modelCounts = new Map<string, number>()
   const labelCounts = new Map<string, number>()
@@ -169,16 +178,16 @@ export function modelConfigOptionFromSnapshot(snapshot: unknown): AcpModelConfig
   }
   // Display names explain provider identity; selection always uses the original
   // negotiated wire reference. Neither labels nor legacy files add candidates.
-  const qualified = [...refs].map(([value, ref]) => ({ value,
-    name: !/^(?:account|builtin):/.test(ref.providerId) || (modelCounts.get(ref.modelId) ?? 0) > 1 || (labelCounts.get(ref.label) ?? 0) > 1
+  const qualified = [...refs].map(([value, ref]) => ({ value, ref,
+    name: (modelCounts.get(ref.modelId) ?? 0) > 1 || (labelCounts.get(ref.label) ?? 0) > 1
       ? `${ref.providerLabel} › ${ref.label}` : ref.label }))
   const names = new Map<string, number>()
   for (const option of qualified) names.set(option.name, (names.get(option.name) ?? 0) + 1)
-  const options = qualified.map(option => {
-    const levels = refs.get(option.value)?.levels
-    return { ...option,
-      name: (names.get(option.name) ?? 0) > 1 ? `${option.name} · ${option.value}` : option.name,
-      ...(levels?.length ? { _meta: { cruxZcodeThoughtLevels: levels } } : {}) }
+  const options = qualified.map(({ value, name, ref }) => {
+    return { value,
+      name: (names.get(name) ?? 0) > 1 ? `${name} · ${value}` : name,
+      _meta: { cruxZcodeProviderLabel: ref.providerLabel,
+        ...(ref.levels.length ? { cruxZcodeThoughtLevels: ref.levels } : {}) } }
   })
   const session = asRecord(asRecord(snapshot).session)
   // Native settings.current is the acknowledged selection; lastUsed is only a preference.

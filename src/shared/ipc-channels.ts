@@ -148,6 +148,7 @@ export const ipcInvoke = {
     pick: 'project:pick',
     open: 'project:open',
     snapshot: 'project:snapshot',
+    syncSnapshot: 'project:syncSnapshot',
     close: 'project:close'
   },
   task: {
@@ -294,7 +295,8 @@ export const ipcInvoke = {
     backlinks: 'spec:backlinks'
   },
   docs: {
-    search: 'docs:search'
+    search: 'docs:search',
+    cancel: 'docs:cancel'
   },
   git: {
     taskInfo: 'git:taskInfo',
@@ -579,6 +581,8 @@ export const ipcInvoke = {
     apply: 'conversation:apply',
     threadCommand: 'conversation:thread-command',
     eventDelta: 'conversation:event-delta',
+    observedDelta: 'conversation:observed-delta',
+    releaseObservation: 'conversation:release-observation',
     history: 'conversation:history',
     drivers: 'conversation:drivers',
     describeDriver: 'conversation:describe-driver',
@@ -657,10 +661,12 @@ export const ipcEvent = {
   appRuntimeOutput: 'appRuntime:output',
   appRuntimeDone: 'appRuntime:done',
   conversationDefaultsChanged: 'settings:conversationDefaultsChanged',
+  conversationActivity: 'conversation:activity',
   collaborationChanged: 'conversation:collaboration-changed',
   integrationsChanged: 'integration:changed',
   /** 项目快照刷新（全量推送） */
   snapshotUpdated: 'project:snapshot',
+  snapshotDelta: 'project:snapshotDelta',
   /** S0 G2 第三片：阅读会话定向文档变更（只发给已注册的 canonicalPath，design §5.2） */
   documentChanged: 'document:changed',
   /** S0 G3：观测订阅增量/复位推送（subscriptionId 关联；渲染端按 eventId 去重，design §5.1） */

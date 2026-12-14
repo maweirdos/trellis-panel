@@ -26,12 +26,16 @@ type Feedback = { id: string; message: string; error: boolean }
 
 function agentState(agent: AcpAgentStatus): { label: string; detail: string; tone: string } {
   if (!agent.enabled) return { label: '未启用', detail: '可稍后管理此 Agent。', tone: 'text-my-secondary' }
+  if (agent.openCodeServerConfigured) return agent.available
+    ? { label: '已配置 HTTP 服务', detail: '请刷新模型目录检查连接。', tone: 'text-my-secondary' }
+    : { label: '缺少服务密码', detail: '请配置 OpenCode 服务密码。', tone: 'text-my-warning-text' }
   if (agent.health === 'auth_required') return { label: '需登录', detail: '请在本机完成该 Agent 的登录，然后重新检查连接。', tone: 'text-my-warning-text' }
   if (agent.health === 'launch_error' || agent.health === 'incompatible' || agent.health === 'directory_unavailable') {
     return { label: '检查失败', detail: '查看检测记录，处理后重新检查。', tone: 'text-my-danger-text' }
   }
   if (!agent.available || agent.setupRequired) return { label: '未就绪', detail: '本机环境尚未就绪。', tone: 'text-my-secondary' }
-  if (agent.launchKind === 'sdk') return { label: '不适用', detail: 'Pi 使用原生 SDK，不在 ACP v2 provider 矩阵内。', tone: 'text-my-tertiary' }
+  if (agent.launchKind === 'sdk') return { label: '已内置', detail: '使用在应用中启用的供应商和模型。', tone: 'text-my-tertiary' }
+  if (agent.id === 'opencode') return { label: '已检测到 CLI', detail: '通过原生 HTTP 服务读取模型。', tone: 'text-my-secondary' }
   if (agent.health === 'ready') return { label: '握手可用', detail: '登录状态和模型请求尚未验证。', tone: 'text-my-success-text' }
   if (agent.launchKind === 'custom' && !agent.executable) return { label: '已配置', detail: '程序与登录状态尚未验证。', tone: 'text-my-secondary' }
   if (agent.launchKind === 'managed') return { label: '适配器已安装', detail: 'Agent 和登录状态尚未验证。', tone: 'text-my-secondary' }
@@ -155,11 +159,11 @@ export function AgentDiscoveryStep({ onInventory, onBusyChange }: AgentDiscovery
         const id = agent.runtimeId ?? agent.id
         const state = agentState(agent)
         const rowFeedback = feedback?.id === id ? feedback : null
-        const native = agent.launchKind === 'native'
+        const native = agent.launchKind === 'native' && !agent.openCodeServerConfigured
         const bundled = agent.launchKind === 'bundled'
         const canInstall = (native || agent.launchKind === 'managed' && (id === 'codex' || id === 'claude')) && (agent.setupRequired || native && !agent.available) && !agent.setupBlockedReason && agent.updateStatus !== 'ahead'
         const canPath = native || bundled && id === 'zcode'
-        const canTest = agent.enabled && agent.available && !agent.setupRequired && agent.launchKind !== 'sdk'
+        const canTest = agent.enabled && agent.available && !agent.setupRequired && agent.launchKind !== 'sdk' && id !== 'opencode'
         const rowPending = pending?.endsWith(`:${id}`) ? pending.split(':')[0] : null
         return <div key={id} className="border-t border-my-line px-3 py-3 first:border-t-0">
           <div className="flex flex-wrap items-center gap-3">

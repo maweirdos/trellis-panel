@@ -32,6 +32,7 @@ import type { DaemonStatus } from '../shared/daemon'
 import { FLOATING_TASK_WINDOWS } from '../shared/floating-window'
 import type { CapsuleApi, WindowDeps } from './ipc/deps'
 import { readerWindowBounds } from './services/document-window-placement'
+import { reclaimIdleResources } from './services/idle-resources'
 import { attachWindowToResourceGovernor, registerResourceParticipant, startGuiResourceGovernor, stopGuiResourceGovernor } from './services/resource-governor'
 
 type DesktopRuntimeDeps = typeof import('./desktop-runtime-deps')
@@ -41,6 +42,11 @@ function loadDesktopDeps(): Promise<DesktopRuntimeDeps> {
   desktopDepsPromise ??= import('./desktop-runtime-deps').then((mod) => {
     desktopDeps = mod
     return mod
+  }, (error: unknown) => {
+    if (error instanceof DaemonError) throw error
+    const kind = error instanceof TypeError ? 'TypeError' : error instanceof SyntaxError ? 'SyntaxError' : 'Error'
+    const location = error instanceof Error ? error.stack?.match(/\b(gui(?:-shared-[\w-]+)?\.js:\d+:\d+)\b/)?.[1] : undefined
+    throw new DaemonError('E_IO', `桌面运行模块加载失败（${kind}${location ? `，${location}` : ''}），请退出桌面后重新启动。`)
   })
   return desktopDepsPromise
 }
@@ -55,8 +61,6 @@ let capsule: BrowserWindow | null = null
 let capsuleOnTop = true
 let capsuleShape: 'pill' | 'card' = 'card'
 let quickTodo: BrowserWindow | null = null
-let quickTodoIdleTimer: ReturnType<typeof setTimeout> | null = null
-const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
 let prewarmTimer: ReturnType<typeof setTimeout> | null = null
 let tray: Tray | null = null
 let trayMenu: ReturnType<DesktopRuntimeDeps['createTrayMenu']> | undefined
@@ -279,11 +283,9 @@ function getQuickTodo(): BrowserWindow | null {
   return quickTodo && !quickTodo.isDestroyed() ? quickTodo : null
 }
 
-function clearQuickTodoIdleTimer(): void {
-  if (quickTodoIdleTimer) {
-    clearTimeout(quickTodoIdleTimer)
-    quickTodoIdleTimer = null
-  }
+function releaseIdleQuickTodo(): void {
+  const window = getQuickTodo()
+  if (window && !window.isVisible() && !guiClosing && !daemonTrayExitPending) window.destroy()
 }
 
 function stopMemoryPressureMonitor(): void {
@@ -294,37 +296,16 @@ function stopMemoryPressureMonitor(): void {
   }
 }
 
-/**
- * 主进程空闲 / 低内存压力回收（仅释放可无损重建的离屏缩略图窗、隐藏速记窗与文档内存缓存，
- * 绝不清理用户登录态、Cookies 或持久化 Storage）。
- * 由 GUI 唯一潮汐治理器（ResourceGovernor）按 background / pressure 档位驱动。
- */
-async function reclaimIdleMainMemory(_reason: 'background' | 'pressure'): Promise<void> {
-  if (guiClosing) return
-  const idleQuickTodo = getQuickTodo()
-  if (idleQuickTodo && !idleQuickTodo.isVisible()) {
-    clearQuickTodoIdleTimer()
-    idleQuickTodo.destroy()
-  }
-  const deps = desktopDeps
-  if (!deps) return
-  try {
-    const [openArtifactThumb, designThumb, docController] = await Promise.all([
-      import('./services/open-artifact/thumbnail'),
-      import('./services/design-workspace/thumbnail'),
-      import('./services/documents/controller')
-    ])
-    openArtifactThumb.disposeIdleThumbnailWindow()
-    designThumb.disposeIdleThumbnailWindow()
-    docController.clearDocumentCache()
-  } catch { /* 内存回收为尽力而为操作，不阻断主进程运行 */ }
+function reclaimIdleMainMemory(): void {
+  if (guiClosing || daemonTrayExitPending) return
+  reclaimIdleResources()
 }
 
 function startMemoryPressureMonitor(): void {
   startGuiResourceGovernor({
     isClosing: () => guiClosing,
-    onReclaimBackground: () => reclaimIdleMainMemory('background'),
-    onReclaimPressure: () => reclaimIdleMainMemory('pressure'),
+    onReclaimBackground: reclaimIdleMainMemory,
+    onReclaimPressure: reclaimIdleMainMemory,
     onPushDaemonTier: (tier, freeBytes) => { pushResourceTierToDaemon(tier, freeBytes) }
   })
 }
@@ -334,7 +315,6 @@ function startMemoryPressureMonitor(): void {
  * 改为首次按热键时按需创建，失焦隐藏并在闲置 5 分钟后自动销毁回收整块 Renderer 进程内存。
  */
 function ensureQuickTodo(): BrowserWindow {
-  clearQuickTodoIdleTimer()
   if (quickTodo && !quickTodo.isDestroyed()) return quickTodo
   const width = 540
   const height = 420
@@ -359,38 +339,31 @@ function ensureQuickTodo(): BrowserWindow {
     show: false,
     webPreferences: windowPreferences('index')
   })
-  quickTodo.setAlwaysOnTop(true, 'screen-saver')
-  quickTodo.on('closed', () => {
-    clearQuickTodoIdleTimer()
-    quickTodo = null
+  const window = quickTodo
+  window.setAlwaysOnTop(true, 'screen-saver')
+  window.on('closed', () => { if (quickTodo === window) quickTodo = null })
+  window.on('blur', () => {
+    if (window === getQuickTodo() && window.isVisible()) window.hide()
   })
-  quickTodo.on('blur', () => {
-    const w = getQuickTodo()
-    if (w && w.isVisible()) w.hide()
-    clearQuickTodoIdleTimer()
-    quickTodoIdleTimer = setTimeout(() => {
-      quickTodoIdleTimer = null
-      const idle = getQuickTodo()
-      if (idle && !idle.isVisible()) idle.destroy()
-    }, QUICK_TODO_IDLE_DESTROY_MS)
-    quickTodoIdleTimer.unref()
-  })
-  loadAppWindow(quickTodo, { mode: 'quicktodo', theme: requireDesktop().getSettings().theme })
-  return quickTodo
+  loadAppWindow(window, { mode: 'quicktodo', theme: requireDesktop().getSettings().theme })
+  return window
 }
 
 function showQuickTodo(): void {
+  if (guiClosing || daemonTrayExitPending) return
   const existed = Boolean(getQuickTodo())
   const w = ensureQuickTodo()
   const reveal = (): void => {
-    if (w.isDestroyed()) return
-    clearQuickTodoIdleTimer()
+    if (w !== getQuickTodo() || guiClosing || daemonTrayExitPending) return
     w.show()
     w.focus()
     // 渲染层收到后把焦点放回编辑区（窗口复用，autoFocus 只在首挂载生效）
     w.webContents.send(ipcEvent.quickTodoShown)
   }
-  if (!existed && w.webContents.isLoading()) {
+  if (w.webContents.isCrashed()) {
+    w.webContents.once('did-finish-load', reveal)
+    w.reload()
+  } else if (!existed && w.webContents.isLoading()) {
     w.once('ready-to-show', reveal)
   } else {
     reveal()
@@ -450,13 +423,11 @@ function createTray(): void {
     })
     detachTrayResources = registerResourceParticipant({
       id: 'tray-menu',
-      onTier(next, previous) {
+      onTier(next) {
         trayMenu?.setMemoryPressure(next === 'pressure')
-        if (previous === 'pressure' && next !== 'pressure') setImmediate(prewarmTrayMenu)
       }
     })
     tray.on('mouse-enter', prewarmTrayMenu)
-    if (fullRendererAttached) setImmediate(prewarmTrayMenu)
   }
   // Register once per tray, never once per project/menu refresh.
   tray.on('double-click', () => showMain())
@@ -559,9 +530,19 @@ function showMain(): void {
     createWindow()
     return
   }
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
+  const window = win
+  const reveal = (): void => {
+    if (window !== win || window.isDestroyed()) return
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+  }
+  if (window.webContents.isCrashed() && !guiClosing && !daemonTrayExitPending) {
+    window.webContents.once('did-finish-load', () => {
+      if (!guiClosing && !daemonTrayExitPending) reveal()
+    })
+    window.reload()
+  } else reveal()
 }
 
 function registerGlobalShortcut(): void {
@@ -743,7 +724,7 @@ if (!gotLock) {
     guiClosing = true
     const work = (async () => {
       const errors: unknown[] = []
-      const deps = desktopDepsPromise ? await desktopDepsPromise.catch((error: unknown) => { errors.push(error); return null }) : desktopDeps
+      const deps = desktopDepsPromise ? await desktopDepsPromise.catch(() => null) : desktopDeps
       // GUI-owned work only. No daemon stop, restart, preference or quit dialog.
       const closeSources = [
         ...(deps ? [
@@ -913,7 +894,8 @@ if (!gotLock) {
       getMain: () => (win && !win.isDestroyed() ? win : null),
       getTrayMenu: () => trayMenu,
       getCapsule: () => (capsule && !capsule.isDestroyed() ? capsule : null),
-      getQuickTodo: () => (quickTodo && !quickTodo.isDestroyed() ? quickTodo : null),
+      getQuickTodo,
+      releaseIdleQuickTodo,
       showQuickTodo,
       showMain,
       createMain: createWindow,
@@ -967,7 +949,6 @@ if (!gotLock) {
     if (guiClosing || !guiNativeStateReady) throw new DaemonError('E_UNAVAILABLE', 'GUI admission is closed; reload cannot restart partial initialization.')
     const deps = requireDesktop()
     fullRendererAttached = true; fullRendererEverAttached = true
-    if (trayMenu) setImmediate(prewarmTrayMenu)
     if (!desktopIngressStarted) {
       desktopIngressStarted = true
       daemonHealthCoordinator.start((snapshot) => deps.broadcastToWindows(ipcEvent.daemonHealthChanged, snapshot))

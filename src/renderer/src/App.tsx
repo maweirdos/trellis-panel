@@ -2,6 +2,7 @@ import '@shared/csp-validation'
 import { WorkspaceHostContext } from '../../../packages/workspace-ui/src/workspace-host'
 import { useContext, useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react'
 import { useApp } from './store'
+import { subscribeProjectSnapshots } from './store/project-snapshot'
 import { api, hasIpc } from './api'
 import { useTrayWorkspace } from './tray/useTrayWorkspace'
 import { useMy } from './my/store'
@@ -70,7 +71,7 @@ function MainApp(): JSX.Element {
   }, [])
 
   useEffect(() => {
-    const off = api.onSnapshotUpdated((snap) => useApp.getState().setSnapshot(snap))
+    const off = subscribeProjectSnapshots(api, useApp)
     const offToast = api.onToast((t) => useApp.getState().pushToast(t))
     const offDocumentReturn = api.onDocumentOriginReturn((origin) => {
       const state = useApp.getState()

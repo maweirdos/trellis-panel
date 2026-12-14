@@ -399,7 +399,7 @@ export function registerIpc(deps: WindowDeps): void {
     [
       ...collectChannels(ipcInvoke.fs),
       ipcInvoke.spec.backlinks,
-      ipcInvoke.docs.search,
+      ...collectChannels(ipcInvoke.docs),
       ...collectChannels(ipcInvoke.shell),
       ipcInvoke.util.clipboard
     ],

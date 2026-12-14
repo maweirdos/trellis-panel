@@ -138,6 +138,7 @@ export interface ConversationThreadProjection {
   readonly cursor?: ConversationThreadSnapshot['cursor']
   readonly turnItems?: readonly ConversationProjectedWorkItem[]
   readonly historyCursor: ConversationThreadSnapshot['historyCursor']
+  readonly loadedHistory?: { readonly headCursor: ConversationThreadHistoryCursor; readonly pages: number }
   readonly hasOlderHistory: boolean
   readonly relations: ConversationThreadRelations
   readonly goal: ConversationGoal | null
@@ -761,6 +762,7 @@ export function prependHistory(
   const runs = mergeById(pages.flatMap(page => page.runs), projection.runs)
   const turnItems = mergeById(pages.flatMap(page => page.turnItems ?? []), projection.turnItems ?? [])
   const historyCursor = pages[0].historyCursor
+  const headCursor = projection.loadedHistory?.headCursor ?? projection.historyCursor
   return {
     ...projection,
     messages,
@@ -768,6 +770,7 @@ export function prependHistory(
     turnItems,
     rows: deriveTimelineRows(messages, runs, turnItems, projection.relations.children),
     historyCursor,
+    loadedHistory: headCursor ? { headCursor, pages: (projection.loadedHistory?.pages ?? 0) + pages.length } : undefined,
     hasOlderHistory: historyCursor !== null,
   }
 }

@@ -63,6 +63,7 @@ export type AcpIncomingNotification =
 
 export interface AcpStdio extends Omit<Stdio.Stdio, "stdin"> {
   readonly stdin: Stream.Stream<Uint8Array, PlatformError.PlatformError | AcpError.AcpError>;
+  readonly inspectStartupLine?: (line: string) => "pending" | { code: number; message: string } | undefined;
 }
 
 export interface AcpPatchedProtocolOptions {
@@ -183,40 +184,57 @@ const decodeElicitationComplete = Schema.decodeUnknownEffect(
 const parserFactory = RpcSerialization.ndJsonRpc();
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
-const makeStrictNdJsonRpcParser = () => {
+const makeStrictNdJsonRpcParser = (inspectStartupLine: AcpStdio["inspectStartupLine"]) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
-  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
-    codec.decode(line).map((message) => ({
+  let pending = false;
+  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
+    if (inspectStartupLine) {
+      const result = inspectStartupLine(line);
+      if (result === "pending") {
+        pending = true;
+        return [];
+      }
+      if (result) {
+        throw new AcpError.AcpRequestError({
+          method: "initialize", code: result.code, errorMessage: result.message,
+        });
+      }
+      if (pending) throw new Error("Invalid ACP startup output");
+      inspectStartupLine = undefined;
+    }
+    const messages = codec.decode(line);
+    if (messages.length === 0) throw new Error("Empty ACP frame");
+    return messages.map((message) => ({
       message: normalizeAcpJsonRpcError(
         message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
       ),
       lineLength: line.length,
     }));
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
       const chunk = typeof bytes === "string" ? bytes : decoder.decode(bytes, { stream: true });
-      const lastNewline = chunk.lastIndexOf("\n");
+      const lastNewline = inspectStartupLine
+        ? Math.max(chunk.lastIndexOf("\n"), chunk.lastIndexOf("\r"))
+        : chunk.lastIndexOf("\n");
       // Splitting the whole buffer per chunk is quadratic for multi-megabyte lines.
       if (lastNewline === -1) {
         buffer += chunk;
         return [];
       }
-      const lines = (buffer + chunk.slice(0, lastNewline)).split("\n");
+      const lines = (buffer + chunk.slice(0, lastNewline)).split(inspectStartupLine ? /[\r\n]/ : "\n");
       buffer = chunk.slice(lastNewline + 1);
       return lines.flatMap((line) => (line.trim() === "" ? [] : decodeLine(line)));
     },
-    // A truncated final line is left to the exit status, which explains a crash better.
     end: (): ReadonlyArray<AcpDecodedWireMessage> => {
       const line = buffer + decoder.decode();
       buffer = "";
-      try {
-        return line.trim() === "" ? [] : decodeLine(line);
-      } catch {
-        return [];
-      }
+      const messages = line.trim() === "" ? [] : decodeLine(line);
+      if (pending) throw new Error("Incomplete ACP startup output");
+      return messages;
     },
     encode: (response: Parameters<typeof codec.encode>[0]) => {
       const encoded = codec.encode(response);
@@ -309,7 +327,7 @@ function normalizeAcpJsonRpcError(
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
-  const parser = makeStrictNdJsonRpcParser();
+  const parser = makeStrictNdJsonRpcParser(options.stdio.inspectStartupLine);
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications = yield* Queue.unbounded<AcpBufferedRawNotification, Cause.Done<void>>();
@@ -782,26 +800,19 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     }
   };
 
+  const readFrames = (decode: () => ReadonlyArray<AcpDecodedWireMessage>) =>
+    Effect.try({
+      try: decode,
+      catch: (cause) =>
+        cause instanceof AcpError.AcpRequestError ? cause : new AcpError.AcpProtocolParseError({
+          operation: "decode-wire-message",
+          cause: "Invalid ACP frame",
+        }),
+    }).pipe(Effect.flatMap((decoded) => Effect.forEach(decoded, routeDecodedMessage, { discard: true })));
+
   yield* options.stdio.stdin.pipe(
-    Stream.runForEach((data) =>
-      Effect.try({
-        try: () => parser.decode(data),
-        catch: (cause) =>
-          new AcpError.AcpProtocolParseError({
-            operation: "decode-wire-message",
-            cause,
-          }),
-      }).pipe(
-        Effect.flatMap((decoded) =>
-          Effect.forEach(decoded, routeDecodedMessage, {
-            discard: true,
-          }),
-        ),
-      ),
-    ),
-    Effect.andThen(
-      Effect.suspend(() => Effect.forEach(parser.end(), routeDecodedMessage, { discard: true })),
-    ),
+    Stream.runForEach((data) => readFrames(() => parser.decode(data))),
+    Effect.andThen(readFrames(parser.end)),
     // Anything that ends the reader, including a defect in a callback it runs,
     // terminates the connection so pending requests fail instead of hanging.
     Effect.matchCauseEffect({

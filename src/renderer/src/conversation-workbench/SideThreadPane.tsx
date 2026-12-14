@@ -148,6 +148,7 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
       workingStartedAt={runStartIso(activeRun)}
       workingUserMessageId={activeRun?.userMessageId}
       hasOlderHistory={Boolean(childrenReady && projection.hasOlderHistory)} loadingEarlier={controller.loadingEarlier}
+      loadedHistoryPages={childrenReady ? projection.loadedHistory?.pages : undefined}
       onLoadEarlier={controller.loadEarlier}
       onQuote={canReference && onAddToParentDraft ? message => onAddToParentDraft({ threadId, label: title, messageIds: [message.id] }) : undefined}
       footer={childrenReady && <>

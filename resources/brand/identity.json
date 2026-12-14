@@ -1,5 +1,5 @@
 {
   "name": "crux",
-  "developmentProductName": "crux Desktop",
-  "legacyDevelopmentProductNames": ["Crux Development"]
+  "developmentProductName": "crux",
+  "legacyDevelopmentProductNames": ["crux Desktop", "Crux Development"]
 }

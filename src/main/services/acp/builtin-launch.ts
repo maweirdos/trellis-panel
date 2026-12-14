@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { acpExtraArgv, acpModelIdSchema, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '../../../shared/acp-launch-options'
 import type { AcpRuntimeDefaults, Settings } from '../../../shared/types'
@@ -11,7 +12,8 @@ import { validateNodeExecutable, type NodeExecutable } from '../../platform/mana
 import { profileDirectory, profilePaths } from '../../platform/storage-paths'
 import { getSettings } from '../store'
 import { builtinCli, builtinNode, executableIdentity, fileStamp, findExecutable, regularFile, resolveZcodeExecutableFor, type BuiltinCli } from './builtin-executables'
-import { ACP_PRESETS, isAcpPresetId, type AcpPresetId } from './runtime-catalog'
+import { ACP_PRESETS, MANAGED_ADAPTERS, isAcpPresetId, type AcpPresetId } from './runtime-catalog'
+import { inspectManagedRuntime } from './managed-runtime-installation'
 
 const ZCODE_FILES = [
   'index.mjs', 'translate.ts', 'account-context.mjs', 'connection-timings.mjs', 'provider-config.mjs', 'zcode-backend.mjs',
@@ -135,6 +137,14 @@ function configurationFiles(id: AcpPresetId, env: NodeJS.ProcessEnv, cli: Builti
     const root = env.DSH_HOME?.trim() || join(home, '.dsh')
     return [optionalStamp(join(root, '.credentials.yaml')), optionalStamp(join(root, 'cordis.patch.yml')), dshProfile(root)]
   }
+  const { root, providers, builtin, settings } = zcodeSources(env, cli)
+  const directory = join(root, '.zcode', 'v2')
+  return [root, settings.providerFamilyDomain, settings.providerFamilyConnectionSelections, optionalStamp(providers),
+    optionalStamp(join(directory, 'credentials.json')), builtin && optionalStamp(builtin),
+    ...(env.ZCODE_ACP_BACKEND === 'zcode' ? [settings.modelProviderFamilyModes] : [])]
+}
+
+function zcodeSources(env: NodeJS.ProcessEnv, cli: BuiltinCli) {
   const nativeHome = env.USERPROFILE || env.HOME || homedir()
   const desktopHome = env.ZCODE_DESKTOP_HOME_DIR || env.HOME || env.USERPROFILE || homedir()
   const bootstrap = join(nativeHome, '.zcode', 'v2', 'setting.json')
@@ -144,7 +154,7 @@ function configurationFiles(id: AcpPresetId, env: NodeJS.ProcessEnv, cli: Builti
     try {
       return z.object({
         dataBaseDir: z.string().optional(), providerFamilyDomain: z.string().optional(),
-        providerFamilyConnectionSelections: z.unknown().optional(),
+        providerFamilyConnectionSelections: z.unknown().optional(), modelProviderFamilyModes: z.unknown().optional(),
       }).parse(JSON.parse(readBounded(path, 256 * 1024).replace(/^\uFEFF/, '')))
     } catch { throw new Error('无法核实 ZCode 原生设置，请检查本机账号和数据目录') }
   }
@@ -154,8 +164,7 @@ function configurationFiles(id: AcpPresetId, env: NodeJS.ProcessEnv, cli: Builti
   const builtin = env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE || [
     join(dirname(cli.entry), 'provider', 'zcode-builtin.json'), join(dirname(cli.entry), '..', 'config', 'provider', 'zcode-builtin.json'),
   ].find(regularFile)
-  return [root, settings.providerFamilyDomain, settings.providerFamilyConnectionSelections, optionalStamp(providers),
-    optionalStamp(join(root, '.zcode', 'v2', 'credentials.json')), builtin && optionalStamp(builtin)]
+  return { root, providers, builtin, settings, desktop }
 }
 
 function launchEnvironment(id: AcpPresetId, env: NodeJS.ProcessEnv, options: AcpRuntimeDefaults): Record<string, string> {
@@ -194,13 +203,24 @@ function installedCli(id: AcpPresetId, env: NodeJS.ProcessEnv, settings: Setting
   return builtinCli(id, selected)
 }
 
-function piCli(env: NodeJS.ProcessEnv, settings: Settings['acp']): BuiltinCli {
+export function selectedPiCli(settings: Settings['acp'], env = launchEnvironment('pi-acp', process.env, settings?.runtimeDefaults?.['pi-acp'] ?? {})): string | undefined {
   const name = ACP_PRESETS['pi-acp'].dependency.commandName
-  const selected = settings?.nativePaths?.pi || env.PI_ACP_PI_COMMAND || findExecutable(name, env)
+  return settings?.nativePaths?.pi || env.PI_ACP_PI_COMMAND || findExecutable(name, env)
+}
+
+function piCli(env: Record<string, string>, settings: Settings['acp']): BuiltinCli {
+  const selected = selectedPiCli(settings, env)
   if (!selected) throw new Error('已找到 pi-acp，但缺少独立的 Pi CLI，请安装 pi 后重新探测')
   const cli = builtinCli('pi', selected)
   if (process.platform === 'win32' && cli.script && cli.path === cli.entry) throw new Error('Pi CLI 需要使用 pi.exe 或 npm 安装的 pi.cmd')
   return cli
+}
+
+export async function validatePiSetup(settings: Settings['acp']): Promise<void> {
+  const env = launchEnvironment('pi-acp', process.env, settings?.runtimeDefaults?.['pi-acp'] ?? {})
+  const cli = selectedPiCli(settings, env) ? piCli(env, settings) : undefined
+  const node = await validateNodeExecutable(builtinNode(settings?.nodePath, env))
+  if (cli?.script !== false && /^v22\.1[3-8]\./.test(node.version)) throw new Error('Pi CLI 需要 Node.js >=22.19，请先配置 Node.js')
 }
 
 export function resolveBuiltinAcpLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.ProcessEnv = process.env, model?: string, cwd?: string): BuiltinAcpLaunch {
@@ -248,7 +268,37 @@ function builtinLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.Pr
       if (process.platform === 'win32') childEnv.NODEFAULTCURRENTDIRECTORYINEXEPATH = '1'
     }
   }
-  if (instanceId === 'zcode') {
+  if (instanceId === 'zcode' && settings?.zcode?.adapter === 'community') {
+    const directory = join(userData, 'acp', 'runtimes', 'zcode', MANAGED_ADAPTERS.zcode.version)
+    const adapter = inspectManagedRuntime('zcode', directory)
+    if (adapter.status !== 'ready') throw new Error('ZCode 社区适配器未安装或校验失败，请重新安装')
+    if (!node || defaults.args?.length) throw new Error('ZCode 社区适配器需要独立 Node.js，且不支持额外启动参数')
+    const config = join(directory, 'config')
+    const bundled = resolveAdapterEntry()
+    if (!bundled) throw new Error('缺少 ZCode 数据目录校验组件，请重新安装应用')
+    const sources = join(dirname(bundled), 'community-provider-sources.mjs')
+    const { root, builtin, providers, desktop } = zcodeSources(childEnv, cli)
+    if (!isAbsolute(root) || root !== root.trim() || !isAbsolute(desktop) || childEnv.ZCODE_HOME && childEnv.ZCODE_HOME !== join(root, '.zcode')
+      || providers !== join(root, '.zcode', 'v2', 'provider_config.json')) throw new Error('ZCode 社区适配器需要使用同一份桌面端数据目录')
+    for (const key of Object.keys(childEnv)) {
+      if (/^ZCODE_ACP_/i.test(key)) delete childEnv[key]
+    }
+    delete childEnv.CRUX_ZCODE_STARTUP_CACHE_DIR
+    if (builtin) childEnv.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = builtin
+    Object.assign(childEnv, {
+      ZCODE_BIN: cli.entry, ZCODE_NODE: node, XDG_CONFIG_HOME: config, ZCODE_DATA_BASE_DIR: root,
+      CRUX_ZCODE_DESKTOP_SETTINGS: desktop, ZCODE_ACP_RUNTIME: 'node',
+      ZCODE_ACP_BACKEND: 'zcode', ZCODE_ACP_MODE: 'guarded', ZCODE_ACP_REMOTE: '0',
+      ZCODE_ACP_PUSH_ENABLED: '0', ZCODE_ACP_QUOTA_AUTO_RESUME: '0',
+      ZCODE_ENABLE_AUTOMATION_TOOLS: settings.zcode.enableAutomationTools ? '1' : '0',
+    })
+    files.add(adapter.entry)
+    files.add(sources)
+    files.add(join(dirname(bundled), 'provider-config.mjs'))
+    files.add(join(directory, 'package-lock.json'))
+    baseArgs.splice(0, baseArgs.length, '--import', pathToFileURL(sources).href, adapter.entry, 'server')
+  } else if (instanceId === 'zcode') {
+    delete childEnv.ZCODE_ACP_BACKEND
     const adapter = resolveAdapterEntry()
     if (!adapter) throw new Error('ZCode 内置适配器文件缺失，请重新安装应用')
     const directory = dirname(adapter)
@@ -282,7 +332,8 @@ export async function validateBuiltinAcpLaunch(launch: BuiltinAcpLaunch, invento
   if (!launch.node) return undefined
   const sqlite = launch.instanceId === 'zcode'
   const node = await (inventoryValidator ?? validateNodeExecutable)(launch.node, { sqlite })
+  if (sqlite && launch.env.ZCODE_ACP_BACKEND === 'zcode' && /^v22\.1[3-5]\./.test(node.version)) throw new Error('ZCode 社区适配器需要 Node.js >=22.16')
   if ((launch.pi?.script || launch.instanceId === 'dsh') && /^v22\.1[3-8]\./.test(node.version)) throw new Error(`${ACP_PRESETS[launch.instanceId].name} 需要 Node.js >=22.19`)
-  if (sqlite && !inventoryValidator) profileDirectory(launch.userData, launch.env.CRUX_ZCODE_STARTUP_CACHE_DIR)
+  if (sqlite && !inventoryValidator && launch.env.CRUX_ZCODE_STARTUP_CACHE_DIR) profileDirectory(launch.userData, launch.env.CRUX_ZCODE_STARTUP_CACHE_DIR)
   return node
 }

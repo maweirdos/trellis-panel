@@ -3,7 +3,6 @@ import type {
   ConversationRuntimeRequest,
   ConversationThreadCommand,
   ConversationThreadCommandState,
-  ConversationThreadHistoryCursor,
   ConversationThreadHistoryPage,
   ConversationThreadSnapshot,
 } from '../../../shared/conversation/command-runtime'
@@ -14,6 +13,7 @@ import type { ConversationTaskLocator } from '../../../shared/conversation/task-
 import { api } from '../api'
 import { registerChatColdParkBlocker, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
 import { conversationError } from './conversation-error'
+import { ThreadProjectionCache } from './threadProjectionCache'
 import {
   canResumeThread,
   commandResult,
@@ -67,123 +67,66 @@ const POLL_DELAY_MS = 450
 /** An open idle thread still re-reads deltas, so work started in another window shows up. */
 const IDLE_POLL_DELAY_MS = 5_000
 const READ_RETRY_MS = 1_800
-/** 最多热缓存 4 个完整线程时间线；非当前打开且无运行中回合的线程超过 5 分钟自动驱逐。 */
-const PROJECTION_CACHE_LIMIT = 4
-const PROJECTION_INACTIVE_TTL_MS = 5 * 60_000
-/** 极端场景下（大量后台运行中线程切走未关）的硬上限保护，防止 V8 堆无限膨胀。 */
-const PROJECTION_HARD_LIMIT = 12
 
-interface CachedProjection {
-  readonly projection: ConversationThreadProjection
-  lastAccessedAt: number
-}
-
-const projectionCache = new Map<string, CachedProjection>()
 const activeScopeRefs = new Map<string, number>()
+const releasingScopes = new Set<string>()
+const projectionCache = new ThreadProjectionCache(
+  key => activeScopeRefs.has(key) || releasingScopes.has(key),
+  key => {
+    for (const command of actionCommands.values()) {
+      if (command.scope === key) return true
+    }
+    return false
+  },
+)
 let projectionSweepTimer: number | undefined
+let projectionSweepAt = Number.POSITIVE_INFINITY
 
-function isProjectionActiveOpen(key: string): boolean {
-  return (activeScopeRefs.get(key) ?? 0) > 0
-}
-
-function isPinnedProjection(key: string, entry: CachedProjection): boolean {
-  return isProjectionActiveOpen(key) || (entry.projection.activeRun !== undefined && isActiveRun(entry.projection.activeRun))
-}
-
-function clearProjectionSweepTimer(): void {
-  if (projectionSweepTimer !== undefined && typeof window !== 'undefined') {
-    window.clearTimeout(projectionSweepTimer)
-  }
+export function pruneProjectionCache(now = Date.now(), pressure = false): void {
+  const earliestExpiry = projectionCache.prune(now, pressure)
+  if (typeof window === 'undefined' || earliestExpiry === projectionSweepAt) return
+  if (projectionSweepTimer !== undefined) window.clearTimeout(projectionSweepTimer)
   projectionSweepTimer = undefined
-}
-
-function scheduleProjectionSweep(now = Date.now()): void {
-  clearProjectionSweepTimer()
-  if (typeof window === 'undefined' || projectionCache.size === 0) return
-  let earliestExpiry = Number.POSITIVE_INFINITY
-  for (const [key, entry] of projectionCache) {
-    if (isPinnedProjection(key, entry)) continue
-    const expiry = entry.lastAccessedAt + PROJECTION_INACTIVE_TTL_MS
-    if (expiry < earliestExpiry) earliestExpiry = expiry
-  }
+  projectionSweepAt = earliestExpiry
   if (!Number.isFinite(earliestExpiry)) return
   const delay = Math.max(1_000, earliestExpiry - now)
   projectionSweepTimer = window.setTimeout(() => {
     projectionSweepTimer = undefined
+    projectionSweepAt = Number.POSITIVE_INFINITY
     pruneProjectionCache()
   }, delay)
 }
 
-export function pruneProjectionCache(now = Date.now()): void {
-  for (const [key, entry] of projectionCache) {
-    if (!isPinnedProjection(key, entry) && now - entry.lastAccessedAt >= PROJECTION_INACTIVE_TTL_MS) {
-      projectionCache.delete(key)
-    }
-  }
-  while (projectionCache.size > PROJECTION_CACHE_LIMIT) {
-    let victim: string | undefined
-    for (const [key, entry] of projectionCache) {
-      if (!isPinnedProjection(key, entry)) {
-        victim = key
-        break
-      }
-    }
-    if (victim === undefined) break
-    projectionCache.delete(victim)
-  }
-  while (projectionCache.size > PROJECTION_HARD_LIMIT) {
-    let victim: string | undefined
-    for (const key of projectionCache.keys()) {
-      if (!isProjectionActiveOpen(key)) {
-        victim = key
-        break
-      }
-    }
-    if (victim === undefined) break
-    projectionCache.delete(victim)
-  }
-  scheduleProjectionSweep(now)
-}
-
 function readCachedProjection(key: string, touch = false): ConversationThreadProjection | undefined {
-  const entry = projectionCache.get(key)
-  if (!entry) return undefined
   const now = Date.now()
-  if (!isPinnedProjection(key, entry) && now - entry.lastAccessedAt >= PROJECTION_INACTIVE_TTL_MS) {
-    projectionCache.delete(key)
-    scheduleProjectionSweep(now)
-    return undefined
-  }
-  if (touch) {
-    entry.lastAccessedAt = now
-    projectionCache.delete(key)
-    projectionCache.set(key, entry)
-    scheduleProjectionSweep(now)
-  }
-  return entry.projection
+  const projection = projectionCache.read(key, touch, now)
+  if (touch) pruneProjectionCache(now)
+  return projection
 }
 
 function touchCachedProjection(key: string): void {
-  const entry = projectionCache.get(key)
-  if (!entry) return
-  entry.lastAccessedAt = Date.now()
-  projectionCache.delete(key)
-  projectionCache.set(key, entry)
+  projectionCache.touch(key, Date.now())
+  if (activeScopeRefs.has(key) || releasingScopes.has(key)) return
+  releasingScopes.add(key)
+  queueMicrotask(() => {
+    releasingScopes.delete(key)
+    if (!activeScopeRefs.has(key)) pruneProjectionCache()
+  })
+}
+
+export function retainConversationProjection(key: string): () => void {
+  activeScopeRefs.set(key, (activeScopeRefs.get(key) ?? 0) + 1)
+  readCachedProjection(key, true)
+  return () => {
+    const remaining = (activeScopeRefs.get(key) ?? 1) - 1
+    if (remaining > 0) activeScopeRefs.set(key, remaining)
+    else activeScopeRefs.delete(key)
+    touchCachedProjection(key)
+  }
 }
 
 function evictCachedProjection(key: string): void {
-  if (projectionCache.delete(key)) {
-    scheduleProjectionSweep()
-  }
-}
-
-function evictUnpinnedProjections(): void {
-  for (const [key, entry] of [...projectionCache]) {
-    if (!isPinnedProjection(key, entry)) {
-      projectionCache.delete(key)
-    }
-  }
-  scheduleProjectionSweep()
+  if (projectionCache.delete(key)) pruneProjectionCache()
 }
 
 registerHiddenCacheCleaner(
@@ -191,7 +134,7 @@ registerHiddenCacheCleaner(
   () => pruneProjectionCache(),
   {
     onVisible: () => pruneProjectionCache(),
-    onPressure: () => evictUnpinnedProjections(),
+    onPressure: () => pruneProjectionCache(Date.now(), true),
   },
 )
 
@@ -201,16 +144,7 @@ function cacheKey(scopeKey: string, root: string, threadId: string, task?: Conve
 
 function remember(key: string, projection: ConversationThreadProjection): void {
   const now = Date.now()
-  const previousStorage = projectionCache.get(key)?.projection.cursor?.storageId
-  if (previousStorage && projection.cursor && previousStorage !== projection.cursor.storageId) {
-    for (const [cachedKey, entry] of projectionCache) {
-      if (entry.projection.cursor?.storageId === previousStorage) {
-        projectionCache.delete(cachedKey)
-      }
-    }
-  }
-  projectionCache.delete(key)
-  projectionCache.set(key, { projection, lastAccessedAt: now })
+  projectionCache.remember(key, projection, now)
   pruneProjectionCache(now)
 }
 
@@ -412,6 +346,8 @@ export function pendingApprovalCount(requests: readonly ConversationRuntimeReque
   return count
 }
 
+const threadReads = new Map<string, Promise<void>>()
+
 export function useConversationThread(
   root: string,
   target: ThreadReadTarget | null,
@@ -432,7 +368,8 @@ export function useConversationThread(
     const cached = readCachedProjection(scope)
     return cached ? { target, scope, result: { projection: cached } } : undefined
   })
-  const [attempt, setAttempt] = useState(0)
+  const reloadRead = useRef<() => void>()
+  const [retry, setRetry] = useState(0)
   const [pendingByScope, setPendingByScope] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
   const [commandIssue, setCommandIssue] = useState<{
     readonly scope: string
@@ -443,6 +380,7 @@ export function useConversationThread(
 
   useLayoutEffect(() => {
     currentScope.current = interactive && threadId ? scope : undefined
+    if (!currentScope.current) setState(undefined)
     return () => { currentScope.current = undefined }
   }, [interactive, scope, threadId])
 
@@ -454,13 +392,100 @@ export function useConversationThread(
     let cancelled = false
     let timer: number | undefined
     let failures = 0
-    let polling = Boolean(selection.runId)
+    let nextPoll = 0
+    let retryAt = 0
+    let requestExpiry = Infinity
+    let running = false
+    let queued: 'poll' | 'observe' | undefined = 'poll'
+    let approvalsChanged = false
+    const observationId = !locator && typeof api.onConversationActivity === 'function' &&
+      typeof api.conversationObservedDelta === 'function' && typeof api.conversationReleaseObservation === 'function'
+      ? crypto.randomUUID() : undefined
     const cached = readCachedProjection(key, true)
     setState(cached ? { target: selection, scope: key, result: { projection: cached } } : undefined)
 
-    function schedule(delay: number, poll: boolean): void {
+    function current(): boolean {
+      return !cancelled && currentScope.current === key
+    }
+
+    function schedule(): void {
+      if (!current()) return
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => void refresh(poll), delay)
+      const readAt = running ? Infinity : Math.max(retryAt, queued ? 0 : nextPoll)
+      const wakeAt = Math.min(readAt, requestExpiry)
+      if (!Number.isFinite(wakeAt)) return
+      timer = window.setTimeout(() => {
+        if (!current()) return
+        const now = Date.now()
+        if (now >= requestExpiry) expireCachedRequests(now)
+        if (now >= readAt) void drain()
+        else schedule()
+      }, Math.min(2_147_483_647, Math.max(0, wakeAt - Date.now())))
+    }
+
+    function request(mode: 'poll' | 'observe'): void {
+      if (!current() || queued === 'poll' || queued === mode) return
+      queued = mode
+      schedule()
+    }
+
+    function expireRequests(projection: ConversationThreadProjection, now: number): ConversationThreadProjection {
+      requestExpiry = Infinity
+      let hasExpired = false
+      for (const item of projection.runtimeRequests) {
+        if (item.status !== 'pending' || !item.expiresAt) continue
+        const expires = Date.parse(item.expiresAt)
+        if (expires <= now) hasExpired = true
+        else if (Number.isFinite(expires)) requestExpiry = Math.min(requestExpiry, expires)
+      }
+      if (!hasExpired) return projection
+      const expired = (item: ConversationRuntimeRequest): boolean =>
+        item.status === 'pending' && Boolean(item.expiresAt && Date.parse(item.expiresAt) <= now)
+      return {
+        ...projection,
+        runtimeRequests: projection.runtimeRequests.map(item => expired(item) ? { ...item, status: 'expired' } : item),
+      }
+    }
+
+    function expireCachedRequests(now: number): void {
+      const base = projectionCache.get(key)?.projection
+      if (!base) { requestExpiry = Infinity; return }
+      const valid = expireRequests(base, now)
+      if (valid === base) return
+      approvalsChanged ||= pendingApprovalCount(base.runtimeRequests) !== pendingApprovalCount(valid.runtimeRequests)
+      remember(key, valid)
+      setState(value => value?.scope === key && value.target === selection
+        ? { ...value, result: { ...value.result, projection: valid } }
+        : value)
+    }
+
+    function canDisplayObserved(projection: ConversationThreadProjection): boolean {
+      if (projection.relations.children.some(child => child.status === 'waiting')) return false
+      const thread = projection.thread
+      if (thread.archivedAt || projection.relations.parent) return true
+      const timestamp = (value: ConversationThread['lastVisitedAt']): number =>
+        (typeof value === 'string' ? Date.parse(value) : value?.epochMilliseconds) || 0
+      return timestamp(thread.updatedAt) <= timestamp(thread.lastVisitedAt)
+    }
+
+    async function drain(): Promise<void> {
+      if (running || !current()) return
+      running = true
+      if (Number.isFinite(requestExpiry)) schedule()
+      try {
+        while (threadReads.has(key)) {
+          await threadReads.get(key)
+          if (!current()) return
+        }
+        const observed = queued === 'observe' && nextPoll > Date.now()
+        queued = undefined
+        const read = refresh(observed)
+        threadReads.set(key, read)
+        try { await read } finally { threadReads.delete(key) }
+      } finally {
+        running = false
+        schedule()
+      }
     }
 
     function fail(reason: string, discard = false): void {
@@ -507,30 +532,35 @@ export function useConversationThread(
       return prependHistory(head, pages)
     }
 
-    async function refresh(poll: boolean): Promise<void> {
+    async function refresh(observed: boolean): Promise<void> {
       try {
         const base = projectionCache.get(key)?.projection
         const previous = base?.cursor
         let merged: ConversationThreadProjection | undefined
         let hasMore = false
-        if (poll && previous && base) {
-          const result = await api.conversationEventDelta({
-            cwd: root,
-            threadId: selection.threadId,
-            cursor: previous,
-            limit: CONVERSATION_READ_PAGE_LIMIT,
-            ...(locator && { task: locator }),
-          })
-          if (cancelled || currentScope.current !== key) return
+        if (previous && base) {
+          if (observed && !canDisplayObserved(base)) return
+          const result = observed && observationId
+            ? await api.conversationObservedDelta(observationId, previous)
+            : await api.conversationEventDelta({
+                cwd: root,
+                threadId: selection.threadId,
+                cursor: previous,
+                limit: CONVERSATION_READ_PAGE_LIMIT,
+                ...(locator && { task: locator }),
+              }, observationId)
+          if (!current()) return
           if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code })
           const page = result.page
+          if (observed && (page.kind === 'reset' || page.events.some(({ event }) =>
+            event.type === 'crux.lifecycle' && event.payload.kind === 'relation'))) return
           const reducer = page.kind === 'events' && (page.events.length || page.cursor.sequence !== previous.sequence)
             ? await import('./threadEventPage')
             : undefined
-          if (cancelled || currentScope.current !== key) return
+          if (!current()) return
           const latest = projectionCache.get(key)?.projection
           if (!latest?.cursor || !sameReadIdentity(latest.cursor, previous)) {
-            schedule(0, Boolean(latest?.cursor))
+            if (!observed) request('poll')
             return
           }
           if (page.kind === 'reset') {
@@ -542,59 +572,96 @@ export function useConversationThread(
             throw Object.assign(new Error('对话事件游标已失效，请刷新快照。'), { code: IpcErrorCode.ResetRequired })
           }
         } else {
-          const result = await api.conversationRead(selection.threadId, root, locator)
-          if (cancelled || currentScope.current !== key) return
+          if (observed) return
+          const result = await api.conversationRead(selection.threadId, root, locator, observationId)
+          if (!current()) return
           if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code })
           merged = await restoreSnapshot(result)
         }
-        if (cancelled || currentScope.current !== key) return
+        if (!current()) return
         if (!merged) {
-          schedule(0, false)
+          if (!observed) request('poll')
           return
         }
-        const previousRequests = projectionCache.get(key)?.projection.runtimeRequests
-        remember(key, merged)
+        if (observed && !canDisplayObserved(merged)) return
+        const now = Date.now()
+        merged = expireRequests(merged, now)
+        const latest = projectionCache.get(key)?.projection
+        const previousRequests = latest?.runtimeRequests
+        if (latest !== merged) remember(key, merged)
         if (previousRequests && previousRequests !== merged.runtimeRequests &&
           pendingApprovalCount(previousRequests) !== pendingApprovalCount(merged.runtimeRequests)) {
+          approvalsChanged = true
+        }
+        if (!observed && approvalsChanged) {
+          approvalsChanged = false
           onApprovalsChanged?.()
         }
         setState(current => current?.scope === key && current.target === selection && !current.result.error &&
           current.result.projection === merged ? current : { target: selection, scope: key, result: { projection: merged } })
         failures = 0
+        retryAt = 0
         const run = merged.activeRun ?? (selection.runId ? merged.runs.find((item) => item.id === selection.runId) : undefined)
-        polling = run ? isActiveRun(run) : Boolean(selection.runId)
-        if (hasMore) schedule(0, true)
-        else if (polling && (!merged.queuePaused || run?.status !== 'queued')) schedule(POLL_DELAY_MS, true)
-        else schedule(IDLE_POLL_DELAY_MS, true)
+        const polling = run ? isActiveRun(run) : Boolean(selection.runId)
+        const active = polling && (!merged.queuePaused || run?.status !== 'queued')
+        const delay = active || merged.runtimeRequests.some(item => item.status === 'pending') ? POLL_DELAY_MS : IDLE_POLL_DELAY_MS
+        nextPoll = Math.min(observed ? nextPoll : Infinity, now + delay, requestExpiry)
+        if (hasMore) request(observed ? 'observe' : 'poll')
       } catch (error) {
-        if (cancelled || currentScope.current !== key) return
+        if (!current()) return
         const code = (error as { code?: unknown }).code
+        const lostAccess = losesReadAccess(code) || code === IpcErrorCode.Conflict
+        if (lostAccess) {
+          evictCachedProjection(key)
+          fail(failureReason(error), true)
+          stopReading()
+          return
+        }
+        if (observed && code !== IpcErrorCode.Busy) return
+        failures += 1
         if (code === IpcErrorCode.ResetRequired) {
           evictCachedProjection(key)
           setState(undefined)
-          failures += 1
-          schedule(failures === 1 ? 0 : READ_RETRY_MS, false)
+          retryAt = nextPoll = Date.now() + (failures === 1 ? 0 : READ_RETRY_MS)
           return
         }
-        const lostAccess = losesReadAccess(code)
-        if (lostAccess) evictCachedProjection(key)
-        fail(failureReason(error), lostAccess)
-        failures += 1
-        if (!lostAccess) schedule(failures < 3 ? READ_RETRY_MS : IDLE_POLL_DELAY_MS, true)
+        if (!observed) fail(failureReason(error))
+        retryAt = Date.now() + (failures < 3 ? READ_RETRY_MS : IDLE_POLL_DELAY_MS)
+        request(observed ? 'observe' : 'poll')
       }
     }
 
-    void refresh(Boolean(cached?.cursor))
-    return () => {
+    const reload = (): void => request('poll')
+    reloadRead.current = reload
+    const visible = (): void => {
+      if (document.visibilityState === 'visible' && observationId) request('observe')
+    }
+    const unsubscribe = observationId ? api.onConversationActivity(id => {
+      if (id === observationId) request('observe')
+    }) : undefined
+    document.addEventListener('visibilitychange', visible)
+
+    function stopReading(): void {
+      if (cancelled) return
       cancelled = true
+      if (reloadRead.current === reload) reloadRead.current = undefined
       window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visible)
+      unsubscribe?.()
+      if (observationId) void api.conversationReleaseObservation(observationId).catch(() => undefined)
+    }
+
+    expireCachedRequests(Date.now())
+    void drain()
+    return () => {
+      stopReading()
       const remaining = (activeScopeRefs.get(key) ?? 1) - 1
       if (remaining <= 0) activeScopeRefs.delete(key)
       else activeScopeRefs.set(key, remaining)
       touchCachedProjection(key)
       pruneProjectionCache()
     }
-  }, [root, scope, locator, target, interactive, attempt, onApprovalsChanged])
+  }, [root, scope, locator, target, interactive, retry, onApprovalsChanged])
 
   const active = useMemo(() => {
     if (!interactive || !target) return undefined
@@ -604,8 +671,10 @@ export function useConversationThread(
   }, [interactive, scope, state, target])
 
   const reload = useCallback((): void => {
-    setAttempt((value) => value + 1)
-  }, [])
+    if (currentScope.current !== scope) return
+    if (reloadRead.current) reloadRead.current()
+    else setRetry(value => value + 1)
+  }, [scope])
 
   const setCommandBusy = useCallback((commandId: string, busy: boolean): void => {
     setPendingByScope((current) => {
@@ -634,7 +703,10 @@ export function useConversationThread(
     if (entry.inFlight) return entry.inFlight
     setCommandBusy(entry.commandId, true)
     entry.inFlight = invoke().then((result) => {
-      if (!retainsCommand(result, entry)) actionCommands.delete(key)
+      if (!retainsCommand(result, entry)) {
+        actionCommands.delete(key)
+        if (!activeScopeRefs.has(scope)) pruneProjectionCache()
+      }
       if (currentScope.current === scope) {
         setCommandIssue(result.ok ? undefined : { scope, failure: result })
         if (result.receipt) reload()

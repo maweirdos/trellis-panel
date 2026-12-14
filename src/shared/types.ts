@@ -23,6 +23,7 @@ import type {
   ObservationSubscriptionEvent
 } from './observability/store'
 import type { IpcFail } from './ipc-errors'
+import type { ProjectSnapshotDelta, ProjectSnapshotSync } from './project-snapshot'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi } from './app-runtime'
 import type { ApplicationTaskRuntimeApi } from './app-task-runtime'
 import type { TaskConversationsApi } from './task-conversations'
@@ -243,6 +244,8 @@ export interface ProjectMeta {
 
 export interface ProjectSnapshot {
   projectGeneration?: number
+  revision?: number
+  documentsRevision?: number
   meta: ProjectMeta
   tasks: TaskInfo[]
   archived: TaskInfo[]
@@ -647,7 +650,7 @@ export interface Settings {
    * （优先于 PATH 自动检测，zcode bundled 条目同样读取 nativePaths.zcode）。
    * zcode.enableAutomationTools：放行 ZCode 自动化计划工具（Cron*）；缺省禁用（安全默认）。
    */
-  acp?: { agents?: AcpAgentConfig[]; runtimeDefaults?: Record<string, AcpRuntimeDefaults>; nodePath?: string; nativePaths?: Record<string, string>; zcode?: { enableAutomationTools?: boolean } }
+  acp?: { agents?: AcpAgentConfig[]; runtimeDefaults?: Record<string, AcpRuntimeDefaults>; nodePath?: string; nativePaths?: Record<string, string>; zcode?: { enableAutomationTools?: boolean; adapter?: 'bundled' | 'community' } }
 }
 
 /* ---------- Studio（定制中心：workflow / 命令 / 子代理 / 技能 / 钩子 / 配置 / 平台） ---------- */
@@ -1030,6 +1033,8 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   getSnapshot: () => Promise<ProjectSnapshot | null>
   closeProject: () => Promise<void>
   onSnapshotUpdated: (cb: (s: ProjectSnapshot) => void) => () => void
+  syncProjectSnapshot?: (request: ProjectSnapshotSync) => Promise<{ ok: true; snapshot?: ProjectSnapshot | null } | IpcFail>
+  onSnapshotDelta?: (callback: (delta: ProjectSnapshotDelta) => void) => () => void
 
   /** expectedMtime enables optimistic conflict detection；ignored 列出白名单外未写入的字段 */
   updateTask: (
@@ -1242,12 +1247,15 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   conversationSearchAll: (input: { query: string; archived?: boolean; limit?: number }) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationAggregatedSearchMatch[] } | IpcFail>
   conversationCheckpointDiff: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCheckpointDiff'>) => Promise<{ ok: true; result: import('./conversation/desktop').ConversationCheckpointDiffResult } | IpcFail>
   conversationUsageLimits: (options?: { refresh?: boolean }) => Promise<{ ok: true; report: import('./conversation/usageLimits').ConversationUsageLimitsReport } | IpcFail>
-  conversationRead: (threadId: string, root: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<({ ok: true } & import('./conversation/command-runtime').ConversationThreadSnapshot) | IpcFail>
+  conversationRead: (threadId: string, root: string, task?: import('./conversation/task-scope').ConversationTaskLocator, observationId?: string) => Promise<({ ok: true } & import('./conversation/command-runtime').ConversationThreadSnapshot) | IpcFail>
   conversationEvents: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationEvents'>) => Promise<{ ok: true; page: import('./conversation/desktop').ConversationEventPage } | IpcFail>
   conversationCommand: (commandId: string, root: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; receipt: import('./conversation/desktop').ConversationCommandState | null } | IpcFail>
   conversationApply: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationApply'>) => Promise<{ ok: true; receipt: import('./conversation/command-runtime').ConversationThreadCommandState } | IpcFail>
   conversationThreadCommand: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationThreadCommand'>) => Promise<{ ok: true; receipt: import('./conversation/command-runtime').ConversationThreadCommandState | null } | IpcFail>
-  conversationEventDelta: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationEventDelta'>) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadEventPage } | IpcFail>
+  conversationEventDelta: (input: { cwd: string } & Omit<import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationEventDelta'>, 'observe'>, observationId?: string) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadEventPage } | IpcFail>
+  conversationObservedDelta: (observationId: string, cursor: import('./conversation/command-runtime').ConversationThreadEventCursor) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadEventPage } | IpcFail>
+  conversationReleaseObservation: (observationId: string) => Promise<{ ok: true } | IpcFail>
+  onConversationActivity: (callback: (observationId: string) => void) => () => void
   conversationHistory: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationHistory'>) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadHistoryPage } | IpcFail>
   conversationDrivers: (cwd: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; drivers: ReadonlyArray<import('./conversation/driverCatalog').ConversationDriverSummary> } | IpcFail>
   conversationDescribeDriver: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationDescribeDriver'>) => Promise<{ ok: true; descriptor: import('./conversation/driverCatalog').ConversationDriverDescriptor } | IpcFail>
@@ -1310,7 +1318,8 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   onInboxNew: (cb: (e: InboxNewEvent) => void) => () => void
 
   /* --- docs search --- */
-  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace') => Promise<{ ok: boolean; error?: string; hits?: DocSearchHit[] }>
+  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace', requestId?: string) => Promise<{ ok: boolean; error?: string; hits?: DocSearchHit[] }>
+  cancelDocsSearch?: (requestId: string) => Promise<{ ok: true } | IpcFail>
 
   /* --- Studio 定制中心 --- */
   studioScan: () => Promise<{ ok: boolean; error?: string; scan?: StudioScan }>
@@ -1571,6 +1580,7 @@ export interface AcpAgentConfig {
 /** 注册表条目 + 本机可用性探测结果 */
 export interface AcpAgentStatus extends AcpAgentConfig {
   available: boolean
+  openCodeServerConfigured?: true
   runtimeId?: string
   health?: AcpRuntimeHealth
   diagnostics?: string[]

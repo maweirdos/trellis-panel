@@ -1,7 +1,15 @@
 import { driverConfigurationKey } from '../core/catalog'
+import { fileStamp } from '../../../acp/builtin-executables'
+import { resolveOpenCodeExecutable } from '../../../acp/opencode-executable'
+import { settingsPersistence } from '../../../store-port'
+
+export function openCodeExecutable(env: NodeJS.ProcessEnv): string | undefined {
+  return resolveOpenCodeExecutable(settingsPersistence()?.read().acp?.nativePaths?.opencode, env)?.path
+}
 
 export function openCodeConfigurationKey(env: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
-  return driverConfigurationKey([env.CRUX_OPENCODE_SERVER_URL, env.OPENCODE_PASSWORD, env.OPENCODE_SERVER_PASSWORD,
+  const command = env.CRUX_OPENCODE_SERVER_URL ? undefined : openCodeExecutable(env)
+  return driverConfigurationKey([command && fileStamp(command), env.CRUX_OPENCODE_SERVER_URL, env.OPENCODE_PASSWORD, env.OPENCODE_SERVER_PASSWORD,
     env.OPENCODE_EXECUTABLE, env.PATH ?? env.Path, env.OPENCODE_CONFIG, env.OPENCODE_CONFIG_DIR, env.OPENCODE_CONFIG_CONTENT], fingerprintKey)
 }
 

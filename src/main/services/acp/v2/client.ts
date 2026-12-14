@@ -42,6 +42,7 @@ import type {
 import type { AcpClient as CoreAcpClient, AcpPromptOptions } from '../core/client'
 import type * as CoreSchema from '../core/compat'
 import type { AcpError as CoreAcpError, AcpTransportError as CoreAcpTransportError } from '../core/errors'
+import type { AcpStdio } from '../core/protocol'
 import {
   ACP_V2_METHODS,
   type AcpClientNotification,
@@ -134,6 +135,13 @@ export interface AcpV2ClientHandlers {
   readonly onProtocolError?: (error: AcpProtocolError) => void
 }
 
+export type AcpStartup = {
+  readonly inspectLine: NonNullable<AcpStdio['inspectStartupLine']>
+  readonly failure: Promise<{ code: number; message: string }>
+  readonly sanitizeError: (error: AcpProtocolError) => AcpProtocolError
+  readonly dispose: () => void
+}
+
 /**
  * Promise facade over the vendored `effect-acp` client. The core client owns framing,
  * schema validation, RPC correlation, prompt-insertion acknowledgement and
@@ -143,22 +151,28 @@ export class AcpV2Client {
   private initialization: AcpVersionedInitialize | undefined
   private initializeStarted = false
   private closed = false
+  private startupError?: AcpProtocolError
   private readonly scope = Scope.makeUnsafe()
   private acp: CoreService | undefined
   private readonly timeouts: AcpV2TimeoutPolicy
   private pendingRequests = 0
 
-  private constructor(private readonly handlers: AcpV2ClientHandlers, timeouts: AcpV2TimeoutPolicy) {
+  private constructor(
+    private readonly handlers: AcpV2ClientHandlers,
+    timeouts: AcpV2TimeoutPolicy,
+    private readonly sanitizeStartupError?: AcpStartup['sanitizeError'],
+  ) {
     this.timeouts = timeouts
   }
 
   static async connect(
-    stream: { readonly input: NodeJS.ReadableStream; readonly output: NodeJS.WritableStream },
+    stream: { readonly input: NodeJS.ReadableStream; readonly output: NodeJS.WritableStream; readonly startup?: AcpStartup },
     handlers: AcpV2ClientHandlers = {},
     timeouts: Partial<AcpV2TimeoutPolicy> = {},
   ): Promise<AcpV2Client> {
-    const core = await loadAcpCoreRuntime()
-    const client = new AcpV2Client(handlers, { ...ACP_V2_DEFAULT_TIMEOUTS, ...timeouts })
+    const { startup } = stream
+    const core = await loadAcpCoreRuntime().catch(error => { startup?.dispose(); throw error })
+    const client = new AcpV2Client(handlers, { ...ACP_V2_DEFAULT_TIMEOUTS, ...timeouts }, startup?.sanitizeError)
     let frameBytes = 0
     const stdio = Stdio.make({
       args: Effect.succeed([]),
@@ -177,8 +191,16 @@ export class AcpV2Client {
         ),
       stderr: () => Sink.drain,
     })
+    const input = startup ? stdio.stdin.pipe(
+      Stream.interruptWhen(Effect.promise(() => startup.failure).pipe(
+        Effect.flatMap(({ code, message }) => Effect.fail(new core.CoreAcpRequestError({
+          method: ACP_V2_METHODS.initialize, code, errorMessage: message,
+        }))),
+      )),
+      Stream.ensuring(Effect.sync(startup.dispose)),
+    ) : stdio.stdin
     const acp = await Effect.runPromise(
-      core.makeCoreAcpClient({ ...stdio, stdin: stdio.stdin.pipe(Stream.mapEffect(chunk => {
+      core.makeCoreAcpClient({ ...stdio, inspectStartupLine: startup?.inspectLine, stdin: input.pipe(Stream.mapEffect(chunk => {
         let offset = 0
         for (let newline = chunk.indexOf(10); newline !== -1; newline = chunk.indexOf(10, offset)) {
           if (frameBytes + newline - offset > MAX_INBOUND_FRAME_BYTES) return Effect.fail(oversizeFrame(core.CoreAcpTransportError))
@@ -190,7 +212,9 @@ export class AcpV2Client {
       })) }, {
         onTermination: (error: CoreAcpError) => {
           client.closed = true
-          handlers.onProtocolError?.(toProtocolError(error))
+          const failure = client.initialization ? toProtocolError(error) : client.initializationError(error)
+          if (!client.initialization) client.startupError = failure
+          handlers.onProtocolError?.(failure)
           return Effect.void
         },
       }).pipe(Effect.provideService(Scope.Scope, client.scope)),
@@ -249,6 +273,10 @@ export class AcpV2Client {
           }),
       }),
     ))
+    if (client.startupError) {
+      await client.close()
+      throw client.startupError
+    }
     return client
   }
 
@@ -257,7 +285,7 @@ export class AcpV2Client {
     clientCapabilities: InitializeRequest['capabilities'],
     allowedVersions: readonly CoreSchema.ProtocolVersion[] = [2],
   ): Promise<AcpVersionedInitialize> {
-    if (this.closed) throw new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
+    if (this.closed) throw this.startupError ?? new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
     if (this.initializeStarted) throw new AcpProtocolError('E_PROTOCOL', 'ACP connection has already started initialization')
     const versions = [...allowedVersions]
     if (versions.length === 0 || versions.some(version => version !== 1 && version !== 2)) {
@@ -279,7 +307,7 @@ export class AcpV2Client {
       }, versions))
     } catch (error) {
       await this.close().catch(() => undefined)
-      throw toProtocolError(error)
+      throw this.initializationError(error)
     }
     const { v1Capabilities, ...response } = result
     const capabilities = (response.capabilities ?? {}) as AgentCapabilities
@@ -292,6 +320,11 @@ export class AcpV2Client {
       ...(v1Capabilities === undefined ? {} : { v1Capabilities }),
     }
     return this.initialization
+  }
+
+  private initializationError(error: unknown): AcpProtocolError {
+    const failure = toProtocolError(error)
+    return this.sanitizeStartupError?.(failure) ?? failure
   }
 
   get initialized(): AcpVersionedInitialize {
@@ -416,7 +449,7 @@ export class AcpV2Client {
   }
 
   private requireCore(): CoreService {
-    if (this.closed) throw new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
+    if (this.closed) throw this.startupError ?? new AcpProtocolError('E_CLOSED', 'ACP connection is closed')
     if (this.acp === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP client is not connected')
     return this.acp
   }

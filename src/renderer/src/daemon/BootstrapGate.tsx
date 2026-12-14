@@ -1,14 +1,16 @@
 import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Minus, Square, X } from 'lucide-react'
+import { Activity, ArrowLeft, ChevronRight, FileText, Minus, Power, RotateCw, Square, X } from 'lucide-react'
 import type { BootstrapApi, BootstrapSnapshot, DaemonTakeoverDiagnostics, LegacyDaemonInspection, LegacyDaemonStopInput, WorkcopyOwner, WorkcopyRecoveryResult } from '@shared/bootstrap'
 import type { DaemonFailure } from '@shared/daemon'
 import { api, hasIpc } from '../api'
 import { BrandMark } from '../my/BrandMark'
+import { BrandMotion } from '../my/BrandMotion'
+import { BrandWordmark } from '../my/BrandWordmark'
 import { DisclosureGrid } from '../my/ui'
 import { StartupSplash } from './StartupSplash'
 import { startStartupBrandHandoff } from './startup-brand-handoff'
 import { StartupContext, type StartupContentSlot } from './StartupContext'
-import { syncNativeUiFontSize, UI_PREFERENCES_KEY } from '../my/appearance'
+import { readStoredUiFontSize, syncNativeUiFontSize, UI_PREFERENCES_KEY } from '../my/appearance'
 import { isDarkTheme, normalizeResolvedThemeMode, themeColorScheme } from '@shared/theme'
 
 const labels: Record<BootstrapSnapshot['phase'], string> = {
@@ -24,9 +26,10 @@ const evidenceLabels = { 'job-witness': '受控 Job 见证', 'kernel-transition'
 function StartupDetailsDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <div className="my-startup-details">
-    <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex items-center gap-1 rounded-my-base text-left transition-colors hover:text-my-primary focus-visible:outline-[var(--my-focus-width)] focus-visible:outline-offset-2 focus-visible:outline-[var(--my-focus-ring)]">
-      <ChevronRight size={13} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+    <button type="button" aria-expanded={open} onClick={() => setOpen((previous) => !previous)} className="my-startup-toggle">
+      <FileText size={15} aria-hidden="true" />
       <span>{label}</span>
+      <ChevronRight size={15} aria-hidden="true" />
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
   </div>
@@ -355,6 +358,21 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
   const [state, setState] = useState<BootstrapSnapshot | null>(null)
   const [error, setError] = useState<{ message: string; code?: string } | null>(null)
   const [legacyBlocked, setLegacyBlocked] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const [showDiagnostics, setShowDiagnostics] = useState<boolean | null>(null)
+  const diagnosticsButton = useRef<HTMLButtonElement>(null)
+  const diagnosticsScreen = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!showDiagnostics) return
+    diagnosticsScreen.current?.focus({ preventScroll: true })
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      setShowDiagnostics(false)
+      diagnosticsButton.current?.focus()
+    }
+    document.addEventListener('keydown', escape)
+    return () => document.removeEventListener('keydown', escape)
+  }, [showDiagnostics])
   const [appFailure, setAppFailure] = useState<{ error: unknown } | null>(null)
   const [handoff, setHandoff] = useState<'covered' | 'revealing' | 'revealed'>('covered')
   const theme = state?.ui.theme ?? normalizeResolvedThemeMode(new URLSearchParams(window.location.search).get('theme'), 'dark')
@@ -506,9 +524,11 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
   }, [theme, state?.phase])
 
   const action = async (kind: 'retry' | 'exit' | 'minimize' | 'maximize'): Promise<void> => {
-    if (!bridge) return
+    if (!bridge || (kind === 'retry' && retrying)) return
     try {
       if (kind === 'retry') {
+        setShowDiagnostics(null)
+        setRetrying(true)
         const result = await bridge.retry()
         if (!result.ok) setError({ message: result.error, code: result.code })
         else setState(previous => !previous || result.data.revision >= previous.revision ? result.data : previous)
@@ -517,6 +537,7 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
         if (!result.ok) setError({ message: result.error, code: result.code })
       }
     } catch (cause) { setError({ message: cause instanceof Error ? cause.stack || cause.message : String(cause) }) }
+    finally { if (kind === 'retry') setRetrying(false) }
   }
 
   if (!hasIpc) return <Suspense fallback={null}>{children}</Suspense>
@@ -528,7 +549,11 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
   const legacyUpgrade = !!bridge && (state?.phase === 'error' || state?.phase === 'incompatible') && failure?.stage === 'native' && ['E_VERSION', 'E_UNAVAILABLE'].includes(failure.code)
   const shell = (workspaceFailure?: { error: unknown }): JSX.Element => {
     const failed = !!(failure || error || !bridge || workspaceFailure || state?.phase === 'error' || state?.phase === 'incompatible')
-    return <div data-my-theme={theme} className="my-root my-startup-window">
+    const canRetry = !workspaceFailure && failure?.retryable
+    const canReload = (error && !failure) || !bridge || workspaceFailure
+    const hasDiagnostics = Boolean(failure || error || workspaceFailure || state?.ui.warning)
+    const reportVisible = showDiagnostics === true && hasDiagnostics
+    return <div data-my-theme={theme} data-my-font-size={failed ? readStoredUiFontSize() : undefined} className="my-root my-startup-window" data-failed={failed}>
     <div className="my-startup-backdrop" aria-hidden="true" />
     <header className="drag-region my-startup-titlebar">
       {failed && <div className="no-drag my-startup-window-controls">
@@ -538,23 +563,24 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
       </div>}
     </header>
     <main className="my-startup-stage">
-      {failed ? <section className="my-startup-recovery" aria-labelledby="startup-recovery-title">
+      {failed ? <section className="my-menu my-startup-recovery" aria-labelledby="startup-recovery-title"
+        onPointerMove={event => {
+          if (reportVisible) return
+          const panel = event.currentTarget
+          const bounds = panel.getBoundingClientRect()
+          const horizontal = Math.max(-1, Math.min(1, (event.clientX - bounds.left) / bounds.width * 2 - 1))
+          const vertical = Math.max(-1, Math.min(1, (event.clientY - bounds.top) / bounds.height * 2 - 1))
+          panel.style.setProperty('--startup-gaze', `translate(${horizontal * 5}px, ${vertical * 4}px)`)
+        }}
+        onPointerLeave={event => event.currentTarget.style.removeProperty('--startup-gaze')}>
         <div className="my-startup-recovery-heading" role="alert">
-          <BrandMark size={32} />
-          <h1 id="startup-recovery-title">{workspaceFailure ? '工作区未能打开' : !bridge ? '请重新打开应用' : legacyUpgrade ? '后台需要升级' : '启动未能完成'}</h1>
+          <BrandMark size={19} /><BrandWordmark width={44} />
+          <h1 id="startup-recovery-title">{retrying ? '正在重试' : workspaceFailure ? '工作区未能打开' : !bridge ? '桌面组件未能加载' : legacyUpgrade ? '后台需要升级' : '启动失败'}</h1>
         </div>
-        {!workspaceFailure && legacyUpgrade && bridge && state
-          ? <LegacyDaemonUpgrade bridge={bridge} revision={state.revision} onBlocked={setLegacyBlocked} onStopped={() => action('retry')} />
-          : <p className="my-startup-recovery-copy">{workspaceFailure || (error && !failure) ? '请重载桌面后重试。' : !bridge ? '退出后重新打开，以加载桌面组件。' : failure?.retryable ? '请重试连接，或退出后重新打开。' : '请退出桌面并重新打开。'}</p>}
-        {!workspaceFailure && !legacyUpgrade && bridge && state && (state.takeover || ['E_BUSY', 'E_UNAVAILABLE', 'E_VERSION'].includes(failure?.code ?? '')) &&
-          <DaemonTakeoverPanel bridge={bridge} snapshot={state} revision={state.revision} onError={setError} />}
-        <div className="my-startup-actions">
-          {!workspaceFailure && failure?.retryable && <button disabled={legacyBlocked} className="my-control my-button-primary" onClick={() => void action('retry')}>重试连接</button>}
-          {((error && !failure) || !bridge || workspaceFailure) && <button className="my-control my-button-primary" onClick={() => window.location.reload()}>重载桌面</button>}
-          {bridge && <button className="my-control my-button-neutral" onClick={() => void action('exit')}>退出桌面</button>}
-        </div>
-        {(failure || error || workspaceFailure || state?.ui.warning) && <StartupDetailsDisclosure label="诊断详情">
-          <div className="my-startup-diagnostics">
+        <div className="my-startup-display" id="startup-display">
+          {showDiagnostics !== null && <span key={String(reportVisible)} className="my-startup-scanline" aria-hidden="true" />}
+          {showDiagnostics !== null && <div ref={diagnosticsScreen} role="region" tabIndex={0} aria-label="诊断详情" className="my-startup-diagnostics my-scrollbar"
+            {...(reportVisible ? {} : { inert: '' })}>
             {failure && <><p>{failure.message}</p><dl>
               <dt>错误代码</dt><dd>{failure.code}</dd>
               <dt>操作结果</dt><dd>{failure.outcome}</dd>
@@ -567,8 +593,29 @@ export function BootstrapGate({ children, preloadApp }: { children: ReactNode; p
             {error && <><p>{error.message}</p>{error.code && <dl><dt>错误代码</dt><dd>{error.code}</dd></dl>}</>}
             {workspaceFailure && <pre>{workspaceFailure.error instanceof Error ? workspaceFailure.error.stack || workspaceFailure.error.message : String(workspaceFailure.error)}</pre>}
             {state?.ui.warning && <p>{state.ui.warning}</p>}
+          </div>}
+          <div className="my-startup-picture" {...(reportVisible ? { inert: '' } : {})}>
+            <BrandMotion size={80} state={retrying ? 'loading' : 'observe'} active={!reportVisible} />
+            {!retrying && <svg className="my-startup-signal" width="28" height="28" viewBox="0 0 14 14" aria-hidden="true" fill="currentColor">
+              <path fillRule="evenodd" d="M2 0h10v1h1v1h1v8h-1v1h-1v1H6v1H5v1H2v-3H1v-1H0V2h1V1h1zM6 2h2v5H6zm0 6h2v2H6z" />
+            </svg>}
+            {!canReload && !canRetry && !legacyUpgrade && <p>退出后请重新打开 Crux</p>}
           </div>
-        </StartupDetailsDisclosure>}
+        </div>
+        {!workspaceFailure && legacyUpgrade && bridge && state &&
+          <LegacyDaemonUpgrade bridge={bridge} revision={state.revision} onBlocked={setLegacyBlocked} onStopped={() => action('retry')} />}
+        {!workspaceFailure && !legacyUpgrade && bridge && state && (state.takeover || ['E_BUSY', 'E_UNAVAILABLE', 'E_VERSION'].includes(failure?.code ?? '')) &&
+          <DaemonTakeoverPanel bridge={bridge} snapshot={state} revision={state.revision} onError={setError} />}
+        {error && failure && <p role="alert" className="my-startup-recovery-copy">操作失败，请查看诊断详情。</p>}
+        <div className="my-startup-tools">
+          {canRetry && <button disabled={legacyBlocked || retrying} className="my-menu-item" onClick={() => void action('retry')}><RotateCw size={15} aria-hidden="true" />重试连接</button>}
+          {canReload && <button className="my-menu-item" onClick={() => window.location.reload()}><RotateCw size={15} aria-hidden="true" />重载桌面</button>}
+          {hasDiagnostics && <button ref={diagnosticsButton} className="my-menu-item my-startup-channel" type="button" disabled={retrying}
+            aria-controls="startup-display" aria-expanded={reportVisible} onClick={() => setShowDiagnostics(!reportVisible)}>
+            {reportVisible ? <><ArrowLeft size={16} aria-hidden="true" />返回</> : <><Activity size={16} aria-hidden="true" />诊断详情</>}
+          </button>}
+          {bridge && <button className="my-menu-item my-startup-exit" onClick={() => void action('exit')}><Power size={15} aria-hidden="true" />退出桌面</button>}
+        </div>
       </section>
         : <>
           <StartupSplash status={[labels[state?.phase ?? 'window-ready'], state?.ui.warning].filter(Boolean).join('。')} active={handoff === 'covered'} />

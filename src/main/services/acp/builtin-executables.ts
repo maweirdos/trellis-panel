@@ -167,6 +167,9 @@ export function builtinCli(id: CliId, selected: string): BuiltinCli {
   const path = realpathSync.native(selected)
   const shim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(path)
   const entry = shim ? npmEntry(path, id) : path
+  if (id === 'gemini' && /^(?:agy|antigravity)(?:\.exe)?$/i.test(basename(entry))) {
+    throw new Error('所选程序是 Antigravity CLI，请选择 Gemini CLI 的 gemini 程序或 @google/gemini-cli 安装入口')
+  }
   if (/\.[cm]?js$/i.test(entry)) {
     if (id === 'zcode') {
       if (shim && basename(entry).toLowerCase() !== 'zcode.cjs') throw new Error('请指定 ZCode 官方安装目录')

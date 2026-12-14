@@ -98,12 +98,26 @@ for (const file of uiFiles('**/*.css')) {
   tree.walkRules(rule => {
     let hasSticky = false
     let backdropDecl = null
+    const decls = new Map()
     rule.walkDecls(decl => {
+      decls.set(decl.prop.toLowerCase(), decl.value.trim())
       if (decl.prop === 'position' && /\bsticky\b/i.test(decl.value)) hasSticky = true
       if (/^(?:-webkit-)?backdrop-filter$/i.test(decl.prop) && !/^none$/i.test(decl.value.trim())) {
         backdropDecl = decl
       }
     })
+    if (/::(?:before|after)\b/.test(rule.selector)) {
+      const pos = decls.get('position')
+      const start = decls.get('inset-inline-start') ?? decls.get('left')
+      const width = decls.get('width') ?? ''
+      const bg = decls.get('background') ?? decls.get('background-color') ?? ''
+      const isZeroStart = start !== undefined && /^0(?:px|rem|em|%)?$/.test(start)
+      const isNarrowStripe = /^(?:[1-6](?:\.\d+)?px|var\(--my-space-[1-6]\))$/.test(width)
+      const isSemanticColor = /--my-(?:txt|border|bg)-(?:danger|warning|success|info|blue)/.test(bg)
+      if (pos === 'absolute' && isZeroStart && isNarrowStripe && isSemanticColor) {
+        assert.fail(`severity never uses a colored leading stripe pseudo-element: ${file}:${rule.source.start.line} ${rule.selector}`)
+      }
+    }
     if (backdropDecl && (hasSticky || /(?:modal-backdrop|fullscreen-backdrop|\bbackdrop\b|\bthead\b)/i.test(rule.selector))) {
       assert.fail(`sticky headers and full-viewport backdrops must not use ${backdropDecl.prop}: ${file}:${backdropDecl.source.start.line} ${rule.selector}`)
     }

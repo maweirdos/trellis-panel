@@ -1,12 +1,14 @@
 import { isDir, readFileEntry } from './project-files'
+import { clearDocSearchCache } from './doc-search'
+import { stopDocSearch } from './doc-search-service'
 import { hasPlatformMarker, PROJECT_PLATFORM_MARKERS } from './trellis-platforms'
-import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'fs'
+import { readdirSync, readFileSync, writeFileSync, statSync, lstatSync, existsSync } from 'fs'
+import { isDeepStrictEqual } from 'node:util'
 import { errorText } from '../../shared/errors'
-import { join, basename, resolve, sep } from 'path'
+import { join, basename, relative, resolve, sep } from 'path'
 import yaml from 'js-yaml'
 import type {
   DeveloperInfo,
-  DocSearchHit,
   FileEntry,
   JournalFile,
   PlatformChip,
@@ -66,15 +68,6 @@ interface CachedSessionFile {
 const sessionFileCache = new Map<string, CachedSessionFile>()
 const SESSION_CACHE_LIMIT = 256
 
-interface CachedDocFile {
-  mtime: number
-  size: number
-  content: string
-  lower: string
-}
-const docFileCache = new Map<string, CachedDocFile>()
-const DOC_FILE_CACHE_LIMIT = 512
-
 interface CachedBacklinkFile {
   mtime: number
   size: number
@@ -99,7 +92,8 @@ function belongsToRoot(filePath: string, normalizedPrefix: string): boolean {
 export function clearScanCaches(): void {
   taskDirCache.clear()
   sessionFileCache.clear()
-  docFileCache.clear()
+  stopDocSearch()
+  clearDocSearchCache()
   backlinkFileCache.clear()
 }
 
@@ -108,8 +102,10 @@ export function clearScanCaches(): void {
  * 同时保留刚扫描完成的新项目缓存，避免二次全盘重读。
  */
 export function clearScanCachesExceptRoot(keepRoot: string): void {
+  stopDocSearch()
+  clearDocSearchCache()
   const prefix = normalizePathPrefix(keepRoot)
-  for (const cache of [taskDirCache, sessionFileCache, docFileCache, backlinkFileCache] as const) {
+  for (const cache of [taskDirCache, sessionFileCache, backlinkFileCache] as const) {
     for (const key of cache.keys()) {
       if (!belongsToRoot(key, prefix)) {
         cache.delete(key)
@@ -228,6 +224,49 @@ function scanTaskDir(taskDir: string, archived = false): TaskInfo {
     info
   }, TASK_DIR_CACHE_LIMIT)
   return info
+}
+
+export function invalidateTaskFile(root: string, file?: string): string | undefined {
+  if (!file) {
+    taskDirCache.clear()
+    return
+  }
+  const metadata = join(root, '.trellis')
+  const [section, directory, name] = relative(metadata, file).split(sep)
+  if (section !== 'tasks' || !directory || directory.startsWith('.') || !name || directory === 'archive') {
+    if (!section || /^(archive|tasks)$/i.test(section)) taskDirCache.clear()
+    return
+  }
+  const taskDir = join(metadata, 'tasks', directory)
+  taskDirCache.delete(taskDir)
+  return taskDir
+}
+
+export function scanChangedTasks(previous: ProjectSnapshot, directories: ReadonlySet<string>): {
+  tasks: TaskInfo[]
+  changedTasks: TaskInfo[]
+} | undefined {
+  const changedTasks: TaskInfo[] = []
+  let tasks = previous.tasks
+  for (const directory of directories) {
+    const index = previous.tasks.findIndex(task => task.path === directory)
+    if (index < 0) {
+      taskDirCache.clear()
+      return
+    }
+    try {
+      if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return
+    } catch {
+      return
+    }
+    const next = scanTaskDir(directory)
+    if (!next.record || next.parseError) return
+    if (isDeepStrictEqual(next, previous.tasks[index])) continue
+    if (tasks === previous.tasks) tasks = previous.tasks.slice()
+    tasks[index] = next
+    changedTasks.push(next)
+  }
+  return { tasks, changedTasks }
 }
 
 function scanTasks(tasksRoot: string, archived = false): TaskInfo[] {
@@ -785,111 +824,4 @@ export function computeSpecBacklinks(root: string): Record<string, number> {
 }
 
 export { TEXT_EXTS }
-
-/* ---------------- docs full-text search (.trellis 文档中心) ---------------- */
-
-const DOC_EXTS = /\.(md|markdown|txt)$/i
-const DOC_MAX_BYTES = 512 * 1024
-/** snippet match markers (stripped/highlighted by the renderer) */
-export const SNIPPET_MARK = { start: '\u0000', end: '\u0001' } as const
-
-function readCachedDoc(path: string, mtime: number, size: number): CachedDocFile | null {
-  const cached = docFileCache.get(path)
-  if (cached && cached.mtime === mtime && cached.size === size) {
-    lruSet(docFileCache, path, cached, DOC_FILE_CACHE_LIMIT)
-    return cached
-  }
-  try {
-    let content = readFileSync(path, 'utf-8')
-    if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
-    const entry: CachedDocFile = { mtime, size, content, lower: content.toLowerCase() }
-    lruSet(docFileCache, path, entry, DOC_FILE_CACHE_LIMIT)
-    return entry
-  } catch {
-    return null
-  }
-}
-
-function walkDocs(
-  dir: string,
-  group: DocSearchHit['group'],
-  out: Array<Omit<DocSearchHit, 'snippet'> & { content: string; lower: string }>,
-  depth = 0,
-  maxDepth = 4
-): void {
-  if (depth > maxDepth) return
-  let entries
-  try {
-    entries = readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    const name = entry.name
-    if (name.startsWith('.')) continue
-    const p = join(dir, name)
-    if (entry.isDirectory()) {
-      if (depth < maxDepth) walkDocs(p, group, out, depth + 1, maxDepth)
-      continue
-    }
-    let st
-    try {
-      st = statSync(p)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) {
-      if (depth < maxDepth) walkDocs(p, group, out, depth + 1, maxDepth)
-    } else if (DOC_EXTS.test(name) && st.size <= DOC_MAX_BYTES) {
-      const doc = readCachedDoc(p, st.mtimeMs, st.size)
-      if (!doc) continue
-      out.push({ path: p, name, group, size: st.size, mtime: st.mtimeMs, content: doc.content, lower: doc.lower })
-    }
-  }
-}
-
-function buildSnippet(content: string, contentLower: string, queryLower: string): string {
-  const idx = queryLower ? contentLower.indexOf(queryLower) : -1
-  const from = idx < 0 ? 0 : Math.max(0, idx - 40)
-  const raw = content.slice(from, from + 150).replace(/\s+/g, ' ').trim()
-  if (idx < 0) return raw
-  const at = idx - from
-  return (
-    raw.slice(0, at) + SNIPPET_MARK.start + raw.slice(at, at + queryLower.length) + SNIPPET_MARK.end + raw.slice(at + queryLower.length)
-  )
-}
-
-/**
- * 全文检索 .trellis 下的规范文档与工作区日志。query 为空时按最近修改
- * 返回全部文档（文档中心的默认浏览态），否则标题命中优先、内容命中次之。
- */
-export function searchDocs(
-  root: string,
-  query: string,
-  group: 'all' | 'spec' | 'workspace'
-): { ok: boolean; error?: string; hits: DocSearchHit[] } {
-  const metadataDir = join(root, '.trellis')
-  if (!isDir(metadataDir)) return { ok: false, error: '未打开项目', hits: [] }
-  const q = query.trim().toLowerCase()
-  const buckets: Array<{ dir: string; group: DocSearchHit['group']; maxDepth: number }> = []
-  if (group !== 'workspace') buckets.push({ dir: join(metadataDir, 'spec'), group: 'spec', maxDepth: 4 })
-  if (group !== 'spec') {
-    buckets.push({ dir: join(metadataDir, 'workspace'), group: 'workspace', maxDepth: 4 })
-    // 顶层共享索引只扫描 .trellis 根下散文件（maxDepth: 0），避免递归误读整个 tasks/archive/spec 树后再丢弃
-    buckets.push({ dir: metadataDir, group: 'shared', maxDepth: 0 })
-  }
-  const pool: Array<Omit<DocSearchHit, 'snippet'> & { content: string; lower: string }> = []
-  for (const b of buckets) walkDocs(b.dir, b.group, pool, 0, b.maxDepth)
-
-  const hits: DocSearchHit[] = []
-  for (const d of pool) {
-    if (q && !d.name.toLowerCase().includes(q) && !d.lower.includes(q)) continue
-    hits.push({ path: d.path, name: d.name, group: d.group, size: d.size, mtime: d.mtime, snippet: buildSnippet(d.content, d.lower, q) })
-  }
-  hits.sort((a, b) => {
-    const an = q && a.name.toLowerCase().includes(q) ? 0 : 1
-    const bn = q && b.name.toLowerCase().includes(q) ? 0 : 1
-    return an - bn || b.mtime - a.mtime
-  })
-  return { ok: true, hits: hits.slice(0, 60) }
-}
+export { searchDocs, SNIPPET_MARK } from './doc-search'

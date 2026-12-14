@@ -108,6 +108,7 @@ async function bundleDaemon(isDevServe: boolean, mainDir: string): Promise<strin
 const WORKER_TARGETS: ReadonlyArray<readonly [string, string]> = [
   ['src/main/services/plugins/plugin-worker.mjs', 'plugin-worker.js'],
   ['src/main/services/knowledge-browse-worker.ts', 'knowledge-browse-worker.js'],
+  ['src/main/services/doc-search-worker.ts', 'doc-search-worker.js'],
   ['src/main/services/documents/diff-worker.ts', 'diff-worker.js'],
   ['src/main/services/observability/observation-worker.ts', 'observation-worker.js'],
   ['src/main/services/acp/history-worker.ts', 'history-worker.js'],

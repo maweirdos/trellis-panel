@@ -80,6 +80,7 @@ interface SpecDraft {
 // Keep unsaved edits with their original disk baseline across document and project switches.
 const specDrafts = new Map<string, SpecDraft>()
 const draftKey = (root: string, path: string): string => JSON.stringify([projectRootKey(root), path])
+const SEARCH_DELAY_MS = 32
 
 export function SpecPage({ navigation }: { navigation: JSX.Element }): JSX.Element {
   const sidebarStyle = useSidebarWidthStyle()
@@ -91,9 +92,16 @@ export function SpecPage({ navigation }: { navigation: JSX.Element }): JSX.Eleme
   /* 检索 */
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<'all' | 'spec' | 'workspace'>('all')
-  const [hits, setHits] = useState<DocSearchHit[]>([])
-  const [searching, setSearching] = useState(false)
-  const [searchError, setSearchError] = useState<string | null>(null)
+  const [composing, setComposing] = useState(false)
+  const root = snapshot?.meta.root
+  const generation = snapshot?.projectGeneration
+  const revision = snapshot?.documentsRevision ?? snapshot?.scannedAt
+  const request = useMemo(() => hasIpc && root && query.trim() && !composing
+    ? { root, generation, revision, query, scope }
+    : null, [root, generation, revision, query, scope, composing])
+  const [response, setResponse] = useState<{ request: NonNullable<typeof request>; hits: DocSearchHit[]; error: string | null } | null>(null)
+  const result = request === response?.request ? response : null
+  const searching = !!request && !result
 
   /* 选中与阅读/编辑 */
   const [specSelected, setSpecSelected] = useState<SpecNode | null>(null)
@@ -122,29 +130,40 @@ export function SpecPage({ navigation }: { navigation: JSX.Element }): JSX.Eleme
 
   const files = useMemo(() => flattenFiles(snapshot?.spec ?? []), [snapshot?.spec])
 
-  /* 检索：空 query = 浏览态（规范树 + 工作区日志） */
   useEffect(() => {
-    if (!hasIpc) return
+    if (!request) {
+      setResponse(null)
+      return
+    }
     let alive = true
-    setSearching(true)
-    setSearchError(null)
-    const t = setTimeout(() => {
-      api.docsSearch(query, scope).then((res) => {
-        if (!alive) return
-        setSearching(false)
-        setHits(res.ok ? res.hits ?? [] : [])
-        setSearchError(res.ok ? null : res.error ?? '文档检索失败')
+    let inFlight: string | undefined
+    const current = (): boolean => {
+      const latest = useApp.getState().snapshot
+      return alive && latest?.meta.root === request.root && latest.projectGeneration === request.generation &&
+        (latest.documentsRevision ?? latest.scannedAt) === request.revision
+    }
+    const timer = setTimeout(() => {
+      if (!current()) return
+      inFlight = crypto.randomUUID()
+      api.docsSearch(request.query, request.scope, inFlight).then((res) => {
+        if (!current()) return
+        const hits = res.ok ? res.hits ?? [] : []
+        if (hits.some(hit => relativePathUnderRoot(request.root, hit.path) === null)) {
+          setResponse({ request, hits: [], error: '项目已切换，请重新检索' })
+          return
+        }
+        setResponse({ request, hits, error: res.ok ? null : res.error ?? '文档检索失败' })
       }).catch((error: unknown) => {
-        if (!alive) return
-        setSearching(false)
-        setSearchError(error instanceof Error ? error.message : '文档检索失败')
-      })
-    }, query ? 200 : 0)
+        if (!current()) return
+        setResponse({ request, hits: [], error: error instanceof Error ? error.message : '文档检索失败' })
+      }).finally(() => { inFlight = undefined })
+    }, SEARCH_DELAY_MS)
     return () => {
       alive = false
-      clearTimeout(t)
+      clearTimeout(timer)
+      if (inFlight) void api.cancelDocsSearch?.(inFlight).catch(() => undefined)
     }
-  }, [query, scope, snapshot?.scannedAt])
+  }, [request])
 
   const focusReader = (): void => {
     if ((pageRef.current?.clientWidth ?? 0) < 1000) {
@@ -351,8 +370,11 @@ export function SpecPage({ navigation }: { navigation: JSX.Element }): JSX.Eleme
       </div></ContextRegion>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-my-surface-1">
         <div className="my-page-toolbar-row"><h1 className="text-my-md font-medium text-my-primary">规范</h1></div>
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <SpecBrowser snapshot={snapshot} query={query} onQuery={(value) => { setQuery(value); setShowList(true) }} scope={scope} onScope={setScope} hits={hits} searching={searching} error={searchError} selectedPath={selected?.path} refCount={refCount} onRefreshReferences={loadBacklinks} onOpen={loadDoc} showList={showList} onBrowse={() => setShowList(true)} treeVisible={treeVisible}>
+        <div className="relative flex min-h-0 min-w-0 flex-1"
+          onCompositionStartCapture={(event) => { if (showList && event.target instanceof HTMLInputElement) setComposing(true) }}
+          onCompositionEndCapture={(event) => { if (event.target instanceof HTMLInputElement) setComposing(false) }}
+          onBlurCapture={() => setComposing(false)}>
+          <SpecBrowser snapshot={snapshot} query={query} onQuery={(value) => { setQuery(value); setShowList(true) }} scope={scope} onScope={setScope} hits={result?.hits ?? []} searching={searching || composing} error={result?.error ?? null} selectedPath={selected?.path} refCount={refCount} onRefreshReferences={loadBacklinks} onOpen={loadDoc} showList={showList} onBrowse={() => setShowList(true)} treeVisible={treeVisible}>
       <div ref={readerRef} tabIndex={-1} aria-label="文档阅读区" className="my-scrollbar relative h-full min-h-0 min-w-0 overflow-y-auto bg-my-surface-1 outline-none">
         {selected && (!specSelected || specSelected.type === 'file') ? (
           <>

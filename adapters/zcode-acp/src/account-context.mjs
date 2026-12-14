@@ -56,6 +56,7 @@ function decrypt(value, key) {
   if (value === undefined) return ''
   if (typeof value !== 'string') throw failure('credential_invalid')
   if (!value.startsWith('enc:')) return value
+  if (value.startsWith('enc:v2:')) throw failure('credential_v2_unsupported')
   if (!value.startsWith('enc:v1:')) throw failure('credential_invalid')
   const parts = value.slice(7).split('.')
   if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) throw failure('credential_invalid')

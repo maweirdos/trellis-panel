@@ -6,10 +6,12 @@ import { Button } from '../my/ui'
 import { clsx } from 'clsx'
 import { errorMessage } from '../../../shared/errors'
 import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatingPreference } from './FloatingWindow'
+import { registerColdParkHandler } from '../utils/memory-hygiene'
 import type { JSX } from 'react'
 
 const DRAFT_KEY = 'crux:quickTodoDraft'
 const LIST_OPEN_KEY = 'crux:quickTodoListOpen'
+const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
 
 /** 标题取首个非空行，剥掉 markdown 前缀（#/列表符/序号），截断 60 字 */
 function deriveTitle(text: string): string {
@@ -66,6 +68,7 @@ export function QuickTodoView(): JSX.Element {
   const deleteLocks = useRef(new Set<string>())
   const [deleting, setDeleting] = useState<string[]>([])
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const projectRoot = snapshot?.meta.root
 
@@ -77,7 +80,6 @@ export function QuickTodoView(): JSX.Element {
   const hide = useCallback((): void => {
     visible.current = false
     activation.current += 1
-    composing.current = false
     clearFlash()
     setError(null)
   }, [clearFlash])
@@ -133,13 +135,34 @@ export function QuickTodoView(): JSX.Element {
   }, [projectRoot, refreshTodos])
 
   useEffect(() => {
+    const release = (): void => {
+      if (!document.hidden || visible.current || saveLock.current || deleteLocks.current.size || composing.current || priority !== 'P2') return
+      const draft = textareaRef.current?.value
+      if (draft !== undefined && draft === (readFloatingPreference(DRAFT_KEY) ?? '')) api.windowClose()
+    }
+    const offIdle = registerColdParkHandler('quick-todo', release)
+    const visibility = (): void => {
+      clearTimeout(idleTimer.current)
+      if (!document.hidden) return
+      hide()
+      idleTimer.current = setTimeout(release, QUICK_TODO_IDLE_DESTROY_MS)
+    }
+    document.addEventListener('visibilitychange', visibility)
+    if (document.hidden) visibility()
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      clearTimeout(idleTimer.current)
+      offIdle()
+    }
+  }, [busy, deleting, hide, priority])
+
+  useEffect(() => {
     const refresh = (): void => {
       const currentActivation = activation.current
       void refreshTodos().then((message) => {
         if (message && mounted.current && visible.current && activation.current === currentActivation) setError(message)
       })
     }
-    const visibility = (): void => { if (document.visibilityState === 'hidden') hide() }
     if (visible.current) textareaRef.current?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !composing.current && !e.isComposing && e.keyCode !== 229) {
@@ -149,9 +172,10 @@ export function QuickTodoView(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('blur', hide)
-    document.addEventListener('visibilitychange', visibility)
     // 窗口常驻复用（隐藏而非销毁），每次热键呼出后把焦点放回编辑区
     const offShown = api.onQuickTodoShown(() => {
+      clearTimeout(idleTimer.current)
+      if (!visible.current) composing.current = false
       visible.current = true
       activation.current += 1
       clearFlash()
@@ -163,7 +187,6 @@ export function QuickTodoView(): JSX.Element {
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('blur', hide)
-      document.removeEventListener('visibilitychange', visibility)
       offShown()
       offSnapshot()
       if (flashTimer.current) clearTimeout(flashTimer.current)
@@ -306,8 +329,8 @@ export function QuickTodoView(): JSX.Element {
         onCompositionEnd={() => { composing.current = false }}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-            e.preventDefault()
             if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
+            e.preventDefault()
             void save()
           }
         }}

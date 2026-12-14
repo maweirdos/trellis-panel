@@ -1,5 +1,37 @@
 import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
-import { patchRows } from '../my/git/patch'
+
+type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
+type PatchCounts = { readonly added: number; readonly removed: number }
+const patchCounts = new WeakMap<FileChangeItem, PatchCounts>()
+
+export function countTurnPatch(item: FileChangeItem): PatchCounts {
+  const cached = patchCounts.get(item)
+  if (cached) return cached
+  const patch = item.diffStr ?? ''
+  const hunk = /@@ -[0-9]+(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@/y
+  let inHunk = false
+  let added = 0
+  let removed = 0
+  let start = 0
+  while (start < patch.length) {
+    if (patch.startsWith('diff ', start) || patch.startsWith('@@@', start)) {
+      inHunk = false
+    } else if (patch.startsWith('@@ -', start)) {
+      hunk.lastIndex = start
+      if (hunk.test(patch)) inHunk = true
+    } else if (inHunk && patch[start] === '+') {
+      added += 1
+    } else if (inHunk && patch[start] === '-') {
+      removed += 1
+    }
+    const end = patch.indexOf('\n', start)
+    if (end === -1) break
+    start = end + 1
+  }
+  const counts = { added, removed }
+  patchCounts.set(item, counts)
+  return counts
+}
 
 export interface TurnChangedFileEntry {
   readonly path: string
@@ -40,16 +72,14 @@ export function extractRunChangedFiles(
   const byPath = new Map<string, { kind: TurnChangedFileEntry['kind']; additions: number; deletions: number }>()
   for (const item of turnItems) {
     if (item.runId !== runId || item.type !== 'file_change') continue
-    const rows = item.diffStr ? patchRows(item.diffStr) : []
-    const itemAdded = rows.filter((row) => row.kind === 'add').length
-    const itemRemoved = rows.filter((row) => row.kind === 'remove').length
     const changes = item.changes?.length
-      ? item.changes.map((change) => ({ path: change.path, operation: change.operation }))
+      ? item.changes
       : item.fileName
         ? [{ path: item.fileName, operation: 'modified' }]
         : []
-    const shareAdded = changes.length === 1 ? itemAdded : 0
-    const shareRemoved = changes.length === 1 ? itemRemoved : 0
+    const counts = changes.length === 1 ? countTurnPatch(item) : undefined
+    const shareAdded = counts?.added ?? 0
+    const shareRemoved = counts?.removed ?? 0
     for (const change of changes) {
       const cleaned = normalizePath(change.path)
       if (!cleaned) continue
@@ -67,6 +97,31 @@ export function extractRunChangedFiles(
   return [...byPath.entries()]
     .map(([path, meta]) => ({ path, kind: meta.kind, additions: meta.additions, deletions: meta.deletions }))
     .sort((left, right) => left.path.localeCompare(right.path))
+}
+
+export function createChangedFilesSelector() {
+  let previous = new Map<string, FileChangeItem[]>()
+  let previousFiles = new Map<string, readonly TurnChangedFileEntry[]>()
+  return (turnItems?: readonly ConversationProjectedWorkItem[]): ReadonlyMap<string, readonly TurnChangedFileEntry[]> => {
+    const grouped = new Map<string, FileChangeItem[]>()
+    for (const item of turnItems ?? []) {
+      if (item.type !== 'file_change' || !item.runId) continue
+      const group = grouped.get(item.runId)
+      if (group) group.push(item)
+      else grouped.set(item.runId, [item])
+    }
+    const byRun = new Map<string, readonly TurnChangedFileEntry[]>()
+    for (const [runId, items] of grouped) {
+      const last = previous.get(runId)
+      const files = last && last.length === items.length && items.every((item, index) => item === last[index])
+        ? previousFiles.get(runId)
+        : extractRunChangedFiles(items, runId)
+      if (files?.length) byRun.set(runId, files)
+    }
+    previous = grouped
+    previousFiles = byRun
+    return byRun
+  }
 }
 
 interface MutableDirNode {

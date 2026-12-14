@@ -13,6 +13,7 @@ import {
 import { join } from 'node:path'
 import type { ArtifactView } from '@open-artifact/protocol'
 import type { OpenArtifactThumbnailResult } from '../../../shared/open-artifact'
+import { registerIdleCleanup } from '../idle-resources'
 
 type HarnessKitModule = typeof import('@open-artifact/harness-kit')
 type DaemonState = Parameters<HarnessKitModule['api']>[0]
@@ -329,18 +330,6 @@ function buildCaptureInspectionScript(artifactType: string): string {
   })(${JSON.stringify(artifactType)})`
 }
 
-const activeOpenArtifactThumbnailManagers = new Set<OpenArtifactThumbnailManager>()
-
-/**
- * 内存压力或主窗口长时隐藏时，立即释放所有空闲中的 Open Artifact 离屏缩略图窗口并清空其内存缓存
- * （磁盘缓存完整保留，下次按需零丢失回源）。
- */
-export function disposeIdleThumbnailWindow(): void {
-  for (const manager of activeOpenArtifactThumbnailManagers) {
-    manager.disposeIdleWindow()
-  }
-}
-
 export class OpenArtifactThumbnailManager {
   private readonly deps: ThumbnailManagerDeps
   private readonly memoryCache = new Map<string, MemoryCacheEntry>()
@@ -352,10 +341,10 @@ export class OpenArtifactThumbnailManager {
   private idleDisposeTimer: ReturnType<typeof setTimeout> | null = null
   private draining = false
   private disposed = false
+  private readonly detachCleanup = registerIdleCleanup(() => this.disposeIdleWindow())
 
   constructor(deps: ThumbnailManagerDeps) {
     this.deps = deps
-    activeOpenArtifactThumbnailManagers.add(this)
   }
 
   private rememberMemory(id: string, entry: MemoryCacheEntry): void {
@@ -395,7 +384,7 @@ export class OpenArtifactThumbnailManager {
     }
 
     const view = await this.deps.resolveView(input.urlOrId, { allowDiskFallback: true })
-    if (!view || !isSafeArtifactId(view.id)) {
+    if (this.disposed || !view || !isSafeArtifactId(view.id)) {
       return { thumbnail: null, stamp: null }
     }
 
@@ -441,6 +430,7 @@ export class OpenArtifactThumbnailManager {
       const trimmed = rawId.trim()
       if (!trimmed || !isSafeArtifactId(trimmed)) continue
       const view = await this.deps.resolveView(trimmed, { allowDiskFallback: true })
+      if (this.disposed) return results
       if (!view || !isSafeArtifactId(view.id)) {
         results[trimmed] = { thumbnail: null, stamp: null }
         continue
@@ -529,7 +519,7 @@ export class OpenArtifactThumbnailManager {
 
   dispose(): void {
     this.disposed = true
-    activeOpenArtifactThumbnailManagers.delete(this)
+    this.detachCleanup()
     for (const timer of this.debounceTimers.values()) {
       clearTimeout(timer)
     }
@@ -808,14 +798,17 @@ export class OpenArtifactThumbnailManager {
       return { thumbnail: null, stamp, empty: true }
     }
 
-    const daemonState = await this.deps.getDaemonState()
-    if (!daemonState || this.disposed) {
+    const daemonState = await this.deps.getDaemonState().catch(() => null)
+    if (this.disposed) return { thumbnail: null, stamp }
+    if (!daemonState) {
+      this.deps.onThumbnailReady({ artifactId: view.id, thumbnail: null, stamp, empty: false })
       return { thumbnail: null, stamp }
     }
 
     let previewUrl: string | null = view.page_url || null
     try {
       const kit = await this.deps.loadKit()
+      if (this.disposed) return { thumbnail: null, stamp }
       const preview = await kit.api<{ page_url?: string; view_url?: string }>(
         daemonState,
         'artifacts.preview',
@@ -827,7 +820,8 @@ export class OpenArtifactThumbnailManager {
       /* fallback to existing view.page_url if preview endpoint fails */
     }
 
-    if (!previewUrl || !isLoopbackOrLocalUrl(previewUrl) || this.disposed) {
+    if (this.disposed) return { thumbnail: null, stamp }
+    if (!previewUrl || !isLoopbackOrLocalUrl(previewUrl)) {
       this.failedCooldown.set(view.id, { stamp, until: Date.now() + FAILURE_COOLDOWN_MS })
       this.deps.onThumbnailReady({ artifactId: view.id, thumbnail: null, stamp, empty: false })
       return { thumbnail: null, stamp }
@@ -835,6 +829,7 @@ export class OpenArtifactThumbnailManager {
 
     try {
       const captured = await this.renderAndCapture(previewUrl, view.type)
+      if (this.disposed) return { thumbnail: null, stamp }
       if (!captured) {
         this.failedCooldown.set(view.id, { stamp, until: Date.now() + FAILURE_COOLDOWN_MS })
         this.deps.onThumbnailReady({ artifactId: view.id, thumbnail: null, stamp, empty: false })
@@ -850,6 +845,7 @@ export class OpenArtifactThumbnailManager {
       })
       return { thumbnail: dataUrl, stamp, empty: false }
     } catch {
+      if (this.disposed) return { thumbnail: null, stamp }
       this.failedCooldown.set(view.id, { stamp, until: Date.now() + FAILURE_COOLDOWN_MS })
       this.deps.onThumbnailReady({ artifactId: view.id, thumbnail: null, stamp, empty: false })
       return { thumbnail: null, stamp }

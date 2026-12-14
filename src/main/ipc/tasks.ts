@@ -20,6 +20,7 @@ import {
   getSnapshot,
   findTask,
   sendSnapshot,
+  sendTaskSnapshot,
   createTaskRecord,
   deleteTaskRecord,
   slugifyTitle,
@@ -41,8 +42,9 @@ export function registerTasksIpc(): void {
     if (!root) return noProject()
     try {
       const res = updateTaskRecordAt(root, taskDir, patch, expectedMtime)
-      markPanelWrite(join(resolve(taskDir), 'task.json'))
-      sendSnapshot()
+      const file = join(resolve(taskDir), 'task.json')
+      markPanelWrite(file)
+      sendTaskSnapshot(file)
       return { ok: true, ignored: res.ignored }
     } catch (e) {
       const msg = errorMessage(e)
@@ -324,7 +326,7 @@ export function registerTasksIpc(): void {
       const p = join(t.path, name)
       writeFileSync(p, String(content ?? ''), 'utf-8')
       markPanelWrite(p)
-      sendSnapshot()
+      sendTaskSnapshot(p)
       return { ok: true, path: p }
     } catch (e) {
       return ipcFail(IpcErrorCode.Io, errorText(e, '写入失败'))

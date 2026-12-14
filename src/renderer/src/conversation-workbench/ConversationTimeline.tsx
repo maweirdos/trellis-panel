@@ -11,7 +11,8 @@ import type { ConversationProjectedWorkItem } from '../../../shared/conversation
 import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '../../../shared/conversation/assistantCitationText'
 import { resolveAssistantCitationRange } from './AssistantCitationSource'
 import { AssistantSelectionToolbar } from './AssistantSelectionToolbar'
-import { ChangedFilesTree, extractRunChangedFiles, type TurnChangedFileEntry } from './ChangedFilesTree'
+import { ChangedFilesTree } from './ChangedFilesTree'
+import { createChangedFilesSelector, type TurnChangedFileEntry } from './turnChangedFiles'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ConversationTimelineRelationRow, type ConversationThreadTab } from './ConversationRelations'
 import { ProposedPlanCard } from './ProposedPlanCard'
@@ -55,6 +56,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly workingStartedAt?: string | null
   readonly workingUserMessageId?: string
   readonly hasOlderHistory: boolean
+  readonly loadedHistoryPages?: number
   readonly loadingEarlier: boolean
   readonly onLoadEarlier: () => Promise<boolean>
   readonly onOpenRelatedThread?: (tab: ConversationThreadTab) => void
@@ -93,7 +95,17 @@ interface CitationSeek {
   phase: 'ready' | 'loading' | 'revealing'
 }
 
-const readPositions = new Map<string, ReadingPosition>()
+const readPositions = new Map<string, ReadingPosition & { readonly loadedPages?: number }>()
+
+function rememberReadingPosition(threadId: string, position: ReadingPosition, loadedPages?: number): void {
+  readPositions.delete(threadId)
+  readPositions.set(threadId, { ...position, loadedPages })
+  while (readPositions.size > 32) {
+    const oldest = readPositions.keys().next().value
+    if (oldest === undefined) break
+    readPositions.delete(oldest)
+  }
+}
 
 function readPositionKey(threadId: string): string {
   return `${SCROLL_RESTORE_STORAGE_PREFIX}${threadId}`
@@ -107,21 +119,15 @@ function loadReadingPosition(threadId: string): ReadingPosition | undefined {
     if (!raw) return undefined
     const parsed = JSON.parse(raw) as ReadingPosition
     if (typeof parsed.anchorId !== 'string' || !Number.isFinite(parsed.offset)) return undefined
-    readPositions.set(threadId, parsed)
+    rememberReadingPosition(threadId, { anchorId: parsed.anchorId, offset: parsed.offset, atEnd: parsed.atEnd })
     return parsed
   } catch {
     return undefined
   }
 }
 
-function saveReadingPosition(threadId: string, position: ReadingPosition): void {
-  readPositions.delete(threadId)
-  readPositions.set(threadId, position)
-  while (readPositions.size > 32) {
-    const oldest = readPositions.keys().next().value
-    if (oldest === undefined) break
-    readPositions.delete(oldest)
-  }
+function saveReadingPosition(threadId: string, position: ReadingPosition, loadedPages: number): void {
+  rememberReadingPosition(threadId, position, loadedPages)
   try {
     window.localStorage.setItem(readPositionKey(threadId), JSON.stringify(position))
   } catch {
@@ -218,6 +224,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   workingStartedAt,
   workingUserMessageId,
   hasOlderHistory,
+  loadedHistoryPages = 0,
   loadingEarlier,
   onLoadEarlier,
   onQuote,
@@ -285,19 +292,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   const workSearch = useMemo(() => findQuery?.trim()
     ? { query: findQuery.trim().toLowerCase(), entryId: scrollToRowRequest?.entryId } : undefined,
   [findQuery, scrollToRowRequest?.entryId])
-  const changedFilesByRun = useMemo(() => {
-    const map = new Map<string, readonly TurnChangedFileEntry[]>()
-    if (!turnItems?.length) return map
-    const runIds = new Set<string>()
-    for (const item of turnItems) {
-      if (item.type === 'file_change' && item.runId) runIds.add(item.runId)
-    }
-    for (const runId of runIds) {
-      const files = extractRunChangedFiles(turnItems, runId)
-      if (files.length > 0) map.set(runId, files)
-    }
-    return map
-  }, [turnItems])
+  const selectChangedFiles = useMemo(() => createChangedFilesSelector(), [threadId])
+  const changedFilesByRun = useMemo(() => selectChangedFiles(turnItems), [selectChangedFiles, turnItems])
   const rowRenderState = useMemo(() => ({
     workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
     inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
@@ -321,7 +317,9 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   const inspectedDisclosure = useRef<HTMLButtonElement | null>(null)
   const restoring = useRef<ReadingPosition | null>(null)
   const seeking = useRef<ReadingPosition | null>(null)
+  const restoreFrame = useRef<number>()
   const restorePages = useRef(0)
+  const restorePageLimit = useRef(MAX_RESTORE_PAGES)
   const restoreThrough = useRef<string | undefined>()
   const minimapItems = useMemo(() => deriveTimelineMinimapItems(rows), [rows])
   const minimapRowIndices = useMemo(() => minimapItems.map(item => item.rowIndex), [minimapItems])
@@ -429,8 +427,12 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     restoring.current = remembered && !remembered.atEnd ? remembered : null
     setFollow(restoring.current === null)
     restorePages.current = 0
+    restorePageLimit.current = Math.max(MAX_RESTORE_PAGES, readPositions.get(threadId)?.loadedPages ?? 0)
     restoreThrough.current = undefined
-    return () => { seeking.current = null }
+    return () => {
+      seeking.current = null
+      if (restoreFrame.current !== undefined) cancelAnimationFrame(restoreFrame.current)
+    }
   }, [threadId])
 
   function restoreReadingPosition(): void {
@@ -439,34 +441,36 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     const index = rows.findIndex(row => row.id === position.anchorId ||
       ((row.kind === 'work-fold' || row.kind === 'work-group') && row.entries.some(entry => entry.id === position.anchorId)))
     if (index < 0) {
-      if (!hasOlderHistory || restorePages.current >= MAX_RESTORE_PAGES) {
+      if (!hasOlderHistory || (!loadingEarlier && restorePages.current >= restorePageLimit.current)) {
         restoring.current = null
         scheduleMinimapRefresh()
       }
       return
     }
     const target = rows[index].id === position.anchorId ? position : { ...position, anchorId: rows[index].id }
-    if (restoreAnchor(scrollElement, target)) {
-      restoring.current = null
-      scheduleMinimapRefresh()
-      return
-    }
     seeking.current = position
-    void listRef.current.scrollToIndex({ index, viewOffset: position.offset, animated: false }).then(() => {
-      if (restoring.current !== position) return
-      restoreAnchor(scrollElement, target)
-    }).finally(() => {
-      if (seeking.current === position) seeking.current = null
-      if (restoring.current === position) restoring.current = null
-      scheduleMinimapRefresh()
-    }).catch(() => undefined)
+    const settle = (): void => {
+      if (seeking.current !== position) return
+      restoreFrame.current = requestAnimationFrame(() => {
+        restoreFrame.current = undefined
+        if (seeking.current !== position) return
+        seeking.current = null
+        if (restoring.current !== position) return
+        restoreAnchor(scrollElement, target)
+        restoring.current = null
+        scheduleMinimapRefresh()
+      })
+    }
+    if (restoreAnchor(scrollElement, target)) settle()
+    else void listRef.current.scrollToIndex({ index, viewOffset: position.offset, animated: false }).then(settle, settle)
   }
 
   useEffect(() => {
+    if (!scrollElement || !listRef.current) return
     const earliestRow = rows[0]?.id
     restoreReadingPosition()
     if (!restoring.current || seeking.current || !earliestRow || loadingEarlier || !hasOlderHistory ||
-      restoreThrough.current === earliestRow || restorePages.current >= MAX_RESTORE_PAGES) return
+      restoreThrough.current === earliestRow || restorePages.current >= restorePageLimit.current) return
     restoreThrough.current = earliestRow
     restorePages.current += 1
     void onLoadEarlier()
@@ -476,6 +480,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     if (follow || restoring.current) listRef.current?.cancelScroll()
     inspectedDisclosure.current = null
     restoring.current = null
+    seeking.current = null
+    if (restoreFrame.current !== undefined) cancelAnimationFrame(restoreFrame.current)
     setFollow(false)
   }
 
@@ -603,8 +609,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     if (!scrollElement || restoring.current) return
     const distance = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight
     const position = visibleAnchor(scrollElement)
-    if (position) saveReadingPosition(threadId, { ...position, atEnd: distance < FOLLOW_THRESHOLD_PX })
-  }, [threadId, scrollElement])
+    if (position) saveReadingPosition(threadId, { ...position, atEnd: distance < FOLLOW_THRESHOLD_PX }, loadedHistoryPages)
+  }, [threadId, scrollElement, loadedHistoryPages])
   useLayoutEffect(() => () => {
     if (saveTimer.current === undefined) return
     window.clearTimeout(saveTimer.current)

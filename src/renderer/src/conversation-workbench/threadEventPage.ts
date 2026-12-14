@@ -2,6 +2,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import type {
   ConversationLifecycleEvent,
+  ConversationProjectedWorkItem,
   ConversationRuntimeRequest,
   ConversationThreadEventPage,
   ConversationThreadSnapshot,
@@ -78,7 +79,7 @@ export function applyEventPage(
   let usageLimitRecovery = projection.usageLimitRecovery ?? null
   let checkpoints = [...projection.checkpoints]
   const children = new Map((projection.relations?.children ?? []).map(item => [item.id, item]))
-  const items = new Map((projection.turnItems ?? []).map(item => [item.id, item]))
+  let items: Map<string, ConversationProjectedWorkItem> | undefined
   const updateRun = (id: unknown, update: (run: ConversationRun) => ConversationRun): void => {
     const index = runs.findIndex(run => run.id === id)
     if (index >= 0) runs[index] = update(runs[index])
@@ -188,6 +189,7 @@ export function applyEventPage(
         item.type === 'reasoning' ||
         item.type === 'system_notice'
       ) {
+        items ??= new Map((projection.turnItems ?? []).map(previousItem => [previousItem.id, previousItem]))
         items.set(item.id, item)
       }
       continue
@@ -201,7 +203,7 @@ export function applyEventPage(
       }
     }
   }
-  const turnItems = [...items.values()]
+  const turnItems = items ? [...items.values()] : projection.turnItems ?? []
   const relations = { parent, children: [...children.values()] }
   const activeRun = [...runs].reverse().find((run) => isActiveRun(run))
   const next: ConversationThreadProjection = {

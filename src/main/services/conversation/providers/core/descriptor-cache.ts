@@ -25,6 +25,7 @@ const descriptorSchema = z.object({
   configurationKey: z.string(),
   observedAt: z.string(),
   source: z.enum(['native-catalog', 'native-session']),
+  catalogWarning: z.string().optional(),
   models: z.array(z.object({
     id: z.string(),
     displayName: z.string(),
@@ -212,6 +213,7 @@ export class DriverDescriptorCache {
       if (input.ownerScope) return undefined
       return {
         source: 'native-catalog', observedAt: descriptor.observedAt, configurationKey: input.configurationFingerprint,
+        catalogWarning: descriptor.catalogWarning,
         models: descriptor.models, options: descriptor.options, selectedModel: descriptor.selectedModel,
         actions: driverActionEvidence({}),
       }

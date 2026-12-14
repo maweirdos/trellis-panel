@@ -473,7 +473,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
   const engineEntries = visibleAgents.map((agent, index) => {
         const id = agent.runtimeId ?? agent.id
         const unsupported = isUnsupportedLegacyRuntime(agent)
-        const native = agent.launchKind === 'native'
+        const native = agent.launchKind === 'native' && !agent.openCodeServerConfigured
         const bundled = agent.launchKind === 'bundled'
         const sdk = agent.launchKind === 'sdk'
         const zcode = bundled && id === 'zcode'
@@ -484,7 +484,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
         const controlsId = `${sectionId}-runtime-${index}`
         const needsInstall = !sdk && (agent.setupRequired || native && !agent.available)
         const canTest = canTestRuntime(agent)
-        const primaryAction = unsupported || id === 'opencode' || !agent.enabled ? undefined : (needsInstall || updatePending) && canSetup ? 'setup' : canTest && agent.health && !['ready', 'not_checked'].includes(agent.health) ? 'test' : !agent.available && (zcode || native) ? 'path' : undefined
+        const primaryAction = unsupported || !agent.enabled ? undefined : (needsInstall || updatePending) && canSetup ? 'setup' : canTest && agent.health && !['ready', 'not_checked'].includes(agent.health) ? 'test' : !agent.available && (zcode || native) ? 'path' : undefined
         const primaryLabel = primaryAction === 'setup' ? needsInstall ? '安装' : '升级' : primaryAction === 'path' ? zcode ? '选择目录' : '配置路径' : '重试'
         const attention = unsupported || details.needsAttention
         const rowAction = unsupported ? undefined : pendingRowAction(pending, id)
@@ -533,18 +533,20 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
                 {details.error ? '重试读取模型' : details.descriptor ? '刷新模型' : '获取模型'}</Button>}
               {agent.launchKind === 'local' && <Button size="sm" variant="outline" disabled={controlsDisabled} onClick={openLocalProviders}>管理本地 Provider</Button>}
               {updatePending && canSetup && primaryAction !== 'setup' && actionButton('setup', '升级', 'outline', 'upgrade')}
-              {(native || bundled) && primaryAction !== 'path' && actionButton('path', zcode ? '选择目录' : id === 'opencode' ? '配置 ACP 路径' : '配置路径')}
+              {(native || bundled) && primaryAction !== 'path' && actionButton('path', zcode ? '选择目录' : id === 'opencode' ? '配置 CLI 路径' : '配置路径')}
               {!heading && runtimeId && agent.launchKind !== 'local' && actionButton('node', '选择全局 Node')}
               {native && agent.available && canSetup && (agent.updateStatus === 'current' || agent.updateStatus === 'available') && actionButton('setup', '重装', 'ghost', 'reinstall')}
             </div>}
             {!unsupported && <div className="grid gap-1 pb-2">
               <p className="my-item-description" role={open ? 'status' : undefined}>
-                {details.native ? `ACP 适配器 · ${details.detection}` : `${details.source} · ${details.status}`}
+                {details.native && id !== 'opencode' ? `ACP 适配器 · ${details.detection}` : `${details.source} · ${details.status}`}
               </p>
               {details.taskAccess && <p className="my-item-description">{details.taskAccess}</p>}
+              {id === 'pi-acp' && needsInstall && canSetup && <p className="my-item-description">将通过 npm 全局安装缺少的 pi-acp 和 Pi CLI。</p>}
               {details.canRead && details.driver?.driverKind === 'acp' && <p className="my-item-description">获取模型可能创建临时会话。工具权限由本机引擎控制，部分操作可能直接执行。</p>}
-              {agent.health === 'auth_required' && !details.error && <p className="my-item-description">{runtimeIssue(id, '需要登录')}</p>}
-              {!agent.available && !details.native && agent.setupBlockedReason && <p className="my-item-description break-words">{agent.setupBlockedReason}</p>}
+              {details.descriptor?.catalogWarning && <p className="my-item-description">{details.descriptor.catalogWarning}</p>}
+              {agent.health === 'auth_required' && !agent.openCodeServerConfigured && !details.error && <p className="my-item-description">{runtimeIssue(id, '需要登录')}</p>}
+              {!agent.available && (!details.native || id === 'opencode') && agent.setupBlockedReason && <p className="my-item-description break-words">{agent.setupBlockedReason}</p>}
               {details.refreshError && open && <FeedbackNotice variant="bar" title="刷新失败，当前显示上次的模型目录"
                 description={runtimeIssue(id, details.refreshError)} diagnostic={details.refreshError} />}
               {details.error && open && <FeedbackNotice variant="bar" title={details.driver ? '模型目录读取失败' : '对话登记读取失败'}

@@ -37,6 +37,7 @@ import { personalPreferenceScope } from '../services/conversation/personal-prefe
 import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../services/crux/connection-service'
 import type { PersonalPreferenceSend } from '../../shared/conversation/preferences'
 import { handle } from './registry'
+import { losesConversationReadAccess, registerConversationObservations } from './conversation-observation'
 
 const rootSchema = workspaceGrantSchema.shape.root.regex(/^[^\u0000-\u001f\u007f]+$/u)
 const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true, artifactMcp: true, personalPreferences: true })
@@ -52,7 +53,7 @@ const desktopTaskScope = { cwd: rootSchema, ...desktopConversationTaskFields }
 const eventsSchema = runtimeBodies['runtime.conversationEvents'].extend({ ...desktopTaskScope, threadId: threadIdSchema })
 const applySchema = runtimeBodies['runtime.conversationApply'].omit({ knowledgePageId: true, artifactMcp: true, personalPreferences: true }).extend(desktopTaskScope)
 const threadCommandSchema = runtimeBodies['runtime.conversationThreadCommand'].extend(desktopTaskScope)
-const deltaSchema = runtimeBodies['runtime.conversationEventDelta'].extend(desktopTaskScope)
+const deltaSchema = runtimeBodies['runtime.conversationEventDelta'].omit({ observe: true }).extend(desktopTaskScope)
 const historySchema = runtimeBodies['runtime.conversationHistory'].extend(desktopTaskScope)
 const listSchema = runtimeBodies['runtime.conversationList'].extend(desktopConversationTaskFields)
 const listAllSchema = z.object({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }).strict()
@@ -130,6 +131,7 @@ async function personalPreferenceOwner(scope: ConversationScope, cwd: string): P
 type ConversationScope = {
   root: string
   isProject: boolean
+  canObserve: boolean
   matchesRoot: (value: unknown) => boolean
   isCurrent: () => boolean
   task?: NativeConversationTask
@@ -237,6 +239,7 @@ function captureScope(
     return {
       root,
       isProject,
+      canObserve: !taskGrant && (isWork || isProject),
       matchesRoot: value => {
         const parsed = rootSchema.safeParse(value)
         return parsed.success && [selected, root].some(candidate => pathKey(candidate) === pathKey(parsed.data))
@@ -261,6 +264,7 @@ async function inScope<T extends { ok: boolean }>(scope: ConversationScope, requ
 
 export function registerConversationIpc(getMain: () => BrowserWindow | null): void {
   registerModelCollaborationIpc(getMain, (event, cwd) => captureScope(getMain(), event, getMain, cwd, undefined, true))
+  const readWithObservation = registerConversationObservations(getMain)
   registerProjectWorkbenchIpc(getMain, (event, cwd, task) => captureScope(getMain(), event, getMain, cwd, task))
   handle(ipcInvoke.conversation.workRoot, (event, ...args: unknown[]) => {
     const window = getMain()
@@ -555,12 +559,12 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!scope.matchesRoot(root)) return changed()
     return inScope(scope, () => listConversationThreads(scope.root, scope.isCurrent, withTask(scope, parsed.data)))
   }, 0, 1, true, ([, filter]) => !filter || typeof filter !== 'object' || !('task' in filter) || filter.task === undefined)
-  register(ipcInvoke.conversation.read, (scope, [threadId, root, task, ...extra]) => {
+  register(ipcInvoke.conversation.read, (scope, [threadId, root, task, observationId, ...extra]) => {
     const parsed = threadIdSchema.safeParse(threadId)
     const locator = conversationTaskLocatorSchema.optional().safeParse(task)
     if (!locator.success || extra.length || !parsed.success || !rootSchema.safeParse(root).success) return invalid()
     if (!scope.matchesRoot(root)) return changed()
-    return inScope(scope, async () => {
+    return readWithObservation(observationId, scope, parsed.data, binding => inScope(scope, async () => {
       const service = openArtifactService()
       let artifactMcp
       if (service.isThreadEnabled(parsed.data)) {
@@ -568,13 +572,14 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           artifactMcp = (await service.getThreadMcpDescriptor(parsed.data, scope.root)) ?? undefined
         } catch { /* fall back to reading without artifact MCP */ }
       }
-      const first = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, artifactMcp)
+      const first = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, artifactMcp, binding)
       if (!first.ok || artifactMcp || service.isThreadEnabled(parsed.data)) return first
       // 重启后若原会话使用过 /artifacts 命令，自动恢复线程的 Open Artifact 绑定并重新触发待激活的续接。
       const slash = first.messages
         .map(message => (message.role === 'user' ? parseArtifactsSlashCommand(message.text) : null))
         .find((entry): entry is NonNullable<typeof entry> => entry !== null)
       if (!slash) return first
+      if (!scope.isCurrent() || (binding && !await binding.authorized())) return changed()
       try {
         const enabled = await service.enableThread({
           threadId: parsed.data,
@@ -583,12 +588,12 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           source: 'slash',
         })
         if (!scope.isCurrent()) return first
-        const refreshed = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, enabled.descriptor)
-        return refreshed.ok ? refreshed : first
+        const refreshed = await readConversationThread(scope.root, parsed.data, scope.isCurrent, scope.task, enabled.descriptor, binding)
+        return refreshed.ok || losesConversationReadAccess(refreshed.code) ? refreshed : first
       } catch {
         return first
       }
-    })
+    }))
   }, 1, 2, false, ([, , task]) => task === undefined)
   register(ipcInvoke.conversation.events, (scope, [input, ...extra]) => {
     const parsed = eventsSchema.safeParse(input)
@@ -681,12 +686,13 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationThreadCommand(scope.root, withTask(scope, body), scope.isCurrent))
   }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
-  register(ipcInvoke.conversation.eventDelta, (scope, [input, ...extra]) => {
+  register(ipcInvoke.conversation.eventDelta, (scope, [input, observationId, ...extra]) => {
     const parsed = deltaSchema.safeParse(input)
     if (extra.length || !parsed.success) return invalid()
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
-    return inScope(scope, () => readConversationEventDelta(scope.root, withTask(scope, body), scope.isCurrent))
+    return readWithObservation(observationId, scope, body.threadId,
+      binding => inScope(scope, () => readConversationEventDelta(scope.root, withTask(scope, body), scope.isCurrent, binding)))
   }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
   register(ipcInvoke.conversation.history, (scope, [input, ...extra]) => {
     const parsed = historySchema.safeParse(input)

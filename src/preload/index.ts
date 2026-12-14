@@ -33,6 +33,7 @@ import type { DaemonApi } from '../shared/daemon'
 import type { BootstrapApi } from '../shared/bootstrap'
 import type { KnowledgeApi } from '../shared/knowledge-access'
 import type { DesktopApi } from '../shared/types'
+import type { ProjectSnapshotDelta, ProjectSnapshotSync } from '../shared/project-snapshot'
 import type { TaskConversationsApi } from '../shared/task-conversations'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
 import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
@@ -578,6 +579,8 @@ const api = {
   getSnapshot: () => ipcRenderer.invoke(ipcInvoke.project.snapshot),
   closeProject: () => ipcRenderer.invoke(ipcInvoke.project.close),
   onSnapshotUpdated: (cb: (s: ProjectSnapshot) => void) => subscribe(ipcEvent.snapshotUpdated, cb),
+  syncProjectSnapshot: (request: ProjectSnapshotSync) => ipcRenderer.invoke(ipcInvoke.project.syncSnapshot, request),
+  onSnapshotDelta: (callback: (delta: ProjectSnapshotDelta) => void) => subscribe(ipcEvent.snapshotDelta, callback),
 
   updateTask: (taskDir: string, patch: TaskPatch, expectedMtime?: number) =>
     ipcRenderer.invoke(ipcInvoke.task.update, taskDir, patch, expectedMtime),
@@ -673,14 +676,19 @@ const api = {
   conversationSearchAll: (input: Parameters<DesktopApi['conversationSearchAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.searchAll, input),
   conversationCheckpointDiff: (input: Parameters<DesktopApi['conversationCheckpointDiff']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.checkpointDiff, input),
   conversationUsageLimits: (options?: Parameters<DesktopApi['conversationUsageLimits']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.usageLimits, options),
-  conversationRead: (threadId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
-    ipcRenderer.invoke(ipcInvoke.conversation.read, threadId, root, ...(task === undefined ? [] : [task])),
+  conversationRead: (threadId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0], observationId?: string) =>
+    ipcRenderer.invoke(ipcInvoke.conversation.read, threadId, root, ...(observationId !== undefined ? [task, observationId] : task === undefined ? [] : [task])),
   conversationEvents: (input: Parameters<DesktopApi['conversationEvents']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.events, input),
   conversationCommand: (commandId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.command, commandId, root, ...(task === undefined ? [] : [task])),
   conversationApply: (input: Parameters<DesktopApi['conversationApply']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.apply, input),
   conversationThreadCommand: (input: Parameters<DesktopApi['conversationThreadCommand']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.threadCommand, input),
-  conversationEventDelta: (input: Parameters<DesktopApi['conversationEventDelta']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.eventDelta, input),
+  conversationEventDelta: (input: Parameters<DesktopApi['conversationEventDelta']>[0], observationId?: string) =>
+    ipcRenderer.invoke(ipcInvoke.conversation.eventDelta, input, ...(observationId === undefined ? [] : [observationId])),
+  conversationObservedDelta: (observationId: string, cursor: Parameters<DesktopApi['conversationObservedDelta']>[1]) =>
+    ipcRenderer.invoke(ipcInvoke.conversation.observedDelta, observationId, cursor),
+  conversationReleaseObservation: (observationId: string) => ipcRenderer.invoke(ipcInvoke.conversation.releaseObservation, observationId),
+  onConversationActivity: (callback: (observationId: string) => void) => subscribe<string>(ipcEvent.conversationActivity, callback),
   conversationHistory: (input: Parameters<DesktopApi['conversationHistory']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.history, input),
   conversationDrivers: (cwd: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0]) =>
     ipcRenderer.invoke(ipcInvoke.conversation.drivers, cwd, ...(task === undefined ? [] : [task])),
@@ -987,8 +995,9 @@ const api = {
 
   onInboxNew: (cb: (e: InboxNewEvent) => void) => subscribe(ipcEvent.inboxNew, cb),
 
-  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace') =>
-    ipcRenderer.invoke(ipcInvoke.docs.search, query, group),
+  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace', requestId?: string) =>
+    ipcRenderer.invoke(ipcInvoke.docs.search, query, group, requestId),
+  cancelDocsSearch: (requestId: string) => ipcRenderer.invoke(ipcInvoke.docs.cancel, requestId),
 
   windowMinimize: () => ipcRenderer.send(ipcInvoke.win.minimize),
   windowMaximize: () => ipcRenderer.send(ipcInvoke.win.maximize),

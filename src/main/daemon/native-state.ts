@@ -56,7 +56,7 @@ const explicitSettingsShape = z.object({
     runtimeDefaults: acpRuntimeDefaultsMapSchema.optional(),
     agents: z.array(z.object({ id: z.string().min(1).max(200), name: z.string().max(300), command: z.string().max(8192), enabled: z.boolean(), launchKind: z.enum(['managed', 'custom', 'native', 'bundled', 'sdk']).optional(), executable: z.string().max(4096).optional(), args: z.array(z.string().max(8192)).max(100).optional() }).passthrough()).max(100).optional(),
     nodePath: z.string().max(4096).optional(), nativePaths: z.record(z.string(), z.string().max(4096)).optional(),
-    zcode: z.object({ enableAutomationTools: z.boolean().optional() }).passthrough().optional()
+    zcode: z.object({ enableAutomationTools: z.boolean().optional(), adapter: z.enum(['bundled', 'community']).optional() }).passthrough().optional()
   }).passthrough().optional()
 }).passthrough()
 

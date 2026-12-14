@@ -1,11 +1,22 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
 import { createRequire } from 'module'
 import { dirname, join } from 'path'
-import { BUILTINS, type BuiltinId } from './runtime-catalog'
+import { MANAGED_ADAPTERS, type ManagedAdapterId } from './runtime-catalog'
+import { executableIdentity } from './builtin-executables'
+import { readBounded } from '../../platform/files'
 import { objectValue } from './types'
 
 export const MANAGED_RUNTIME_SETUP_TIMEOUT_MS = 600_000
 export const MANAGED_RUNTIME_RECEIPT = 'crux-runtime.json'
+
+const zcodeFiles = {
+  'cli.js': '47df5e22a37433579fd791913014e53d9ce25e6dd8190d4eb13d33c8b3515146',
+  'utils.js': '696a372e67f8ae64361757ff4c55c812aa45f92c003bb865b83a25c4e2d0c6e5',
+  'config/account-provider.js': 'cb7b057f32ecdaf4bbb49fc4f7bdc4f9e6f957b0d444f6f3a68fa1d669e6967c',
+  'config/bridge-accounts.js': '7de2265461435fed2dc7379e4c92cb99b9a2af3da74356dd40e9ec5e0b2b0709',
+  'config/team-plan-verdict.js': '1e8b073d4e225f034942105a7149361598614f2f0f0858dcb5da5fe13d000bd6',
+  'config/official-mcp-auth.js': 'a62b353b5c1ff55c9776d8c7fad327c7e3198ae15edd7d88e4949543f9ad4bdb',
+}
 
 export type ManagedRuntimeInspection =
   | { status: 'ready'; entry: string }
@@ -80,8 +91,8 @@ function checkClaudePlatformDependency(adapterEntry: string, platform: NodeJS.Pl
   return `缺少平台依赖 ${declared[0]} 或可执行文件 ${binaryName}`
 }
 
-function checkManagedReceipt(directory: string, id: BuiltinId): string | undefined {
-  const spec = BUILTINS[id]
+function checkManagedReceipt(directory: string, id: ManagedAdapterId): string | undefined {
+  const spec = MANAGED_ADAPTERS[id]
   const current = join(directory, MANAGED_RUNTIME_RECEIPT)
   const receiptPath = existsSync(current) ? current : join(directory, 'trellis-runtime.json')
   if (!regularFile(receiptPath)) return `缺少安装完成标记 ${MANAGED_RUNTIME_RECEIPT}`
@@ -97,12 +108,12 @@ function checkManagedReceipt(directory: string, id: BuiltinId): string | undefin
 }
 
 export function inspectManagedRuntime(
-  id: BuiltinId,
+  id: ManagedAdapterId,
   directory: string,
   options: { requireReceipt?: boolean; platform?: NodeJS.Platform; arch?: string } = {}
 ): ManagedRuntimeInspection {
   if (!existsSync(directory)) return { status: 'missing' }
-  const spec = BUILTINS[id]
+  const spec = MANAGED_ADAPTERS[id]
   const packageDir = join(directory, 'node_modules', ...spec.packageName.split('/'))
   let entry: string
   try {
@@ -112,8 +123,20 @@ export function inspectManagedRuntime(
     }
     const bin = typeof manifest.bin === 'string' ? manifest.bin : objectValue(manifest.bin)[spec.bin]
     if (typeof bin !== 'string') return { status: 'incomplete', issue: `缺少入口定义 ${spec.bin}` }
+    if (id === 'zcode' && bin !== 'dist/cli.js') return { status: 'incomplete', issue: 'ZCode 社区适配器入口不匹配' }
     entry = join(packageDir, bin)
     if (!regularFile(entry)) return { status: 'incomplete', issue: `缺少适配器入口文件 ${bin}` }
+    if (id === 'zcode') {
+      if (existsSync(join(directory, 'config', 'zcode-acp', 'config.json'))) {
+        return { status: 'incomplete', issue: 'ZCode 社区适配器的隔离配置已变化' }
+      }
+      const lock = JSON.parse(readBounded(join(directory, 'package-lock.json'), 2 * 1024 * 1024))
+      const integrity = lock.packages?.['node_modules/zcode-acp-server']?.integrity
+      if (integrity !== 'sha512-ZLKaTumeJEaSWVrPUHTMxfZzVkmY8ML03aoD9wxfbFZrcUIMAKuOgoNTnbsGGnQY4F2lkGwj8///Rr0f+u1Y1w=='
+        || Object.entries(zcodeFiles).some(([name, hash]) => executableIdentity(join(dirname(entry), name)).hash !== hash)) {
+        return { status: 'incomplete', issue: 'ZCode 社区适配器与指定发布包不匹配' }
+      }
+    }
   } catch {
     return { status: 'incomplete', issue: `缺少 ${spec.packageName} 清单文件` }
   }

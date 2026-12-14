@@ -2,6 +2,7 @@ import type {
   InboxItem,
   ProjectSnapshot,
   Settings,
+  TaskInfo,
   ToastEvent,
   TodoItem
 } from '../../../shared/types'
@@ -68,7 +69,7 @@ export interface InboxEntry extends InboxItem {
 export interface SessionSlice {
   snapshot: ProjectSnapshot | null
   projectOpenRevision: number
-  setSnapshot: (snapshot: ProjectSnapshot) => void
+  setSnapshot: (snapshot: ProjectSnapshot | null, changedTasks?: TaskInfo[]) => void
   settings: Settings | null
   settingsRevision: number
   openError: string | null

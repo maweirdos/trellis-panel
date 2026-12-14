@@ -1,7 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { statSync, realpathSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { delimiter, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { OpenCodeClient } from '@opencode/client/effect'
 import * as Effect from 'effect/Effect'
@@ -9,18 +7,9 @@ import { DaemonError } from '../../../../platform/errors'
 import { type CodexOwnedProcess, spawnCodexOwnedProcess } from '../codex/process-owner'
 import type { ConversationDriverOpenInput } from '../registry'
 import { makeOpenCodeClient } from './OpenCode2Client'
+import { openCodeExecutable } from './config'
+import { NATIVES } from '../../../acp/runtime-catalog'
 export { openCodeBindingKey, openCodeConfigurationKey } from './config'
-
-function executable(env: NodeJS.ProcessEnv): string {
-  const directories = (env.PATH ?? env.Path ?? '').split(delimiter).filter(isAbsolute)
-  const command = process.platform === 'win32' ? 'opencode.exe' : 'opencode'
-  const candidates = env.OPENCODE_EXECUTABLE ? [env.OPENCODE_EXECUTABLE] : directories.map(path => join(path, command))
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate) || (process.platform === 'win32' && !candidate.toLowerCase().endsWith('.exe'))) continue
-    try { if (statSync(candidate).isFile()) return realpathSync.native(candidate) } catch { continue }
-  }
-  throw new DaemonError('E_UNAVAILABLE', '没有找到 OpenCode 原生 CLI，也未配置已授权的原生 HTTP 服务。')
-}
 
 function localUrl(value: string): string {
   let url: URL
@@ -59,14 +48,15 @@ export async function openCodeServer(
     password = env.OPENCODE_PASSWORD ?? env.OPENCODE_SERVER_PASSWORD ?? ''
     if (!password) throw new DaemonError('E_UNAVAILABLE', '授权的 OpenCode v2 服务需要原生服务密码。')
   } else {
-    const command = executable(env)
+    const command = openCodeExecutable(env)
+    if (!command) throw new DaemonError('E_UNAVAILABLE', NATIVES.opencode.missingHint)
     const port = await freePort()
     url = `http://127.0.0.1:${port}`
     password = randomBytes(32).toString('base64url')
     const isolated: NodeJS.ProcessEnv = { ...env, OPENCODE_PASSWORD: password }
     delete isolated.OPENCODE_SERVER_PASSWORD
     owned = await spawnCodexOwnedProcess({
-      ...input, ownerKind: 'opencode', command, args: ['serve', '--hostname=127.0.0.1', `--port=${port}`], env: isolated,
+      ...input, ownerKind: 'opencode', command, args: [...NATIVES.opencode.launchArgs, '--hostname=127.0.0.1', `--port=${port}`], env: isolated,
     })
     onOwned(owned)
     owned.child.stdout.resume()

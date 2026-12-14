@@ -333,6 +333,10 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
         case 'runtime.conversationEventDelta': {
           const input = runtimeBodies[method].parse(raw)
           const authority = await scopedConversation()
+          if (input.observe) {
+            authority.assertSpawnCurrent()
+            return conversation.observeEventDelta(input, input.observe, authority)
+          }
           if (authority.taskWritable !== false) {
             conversation.activateRestartContinuations(authority, { threadId: input.threadId, allowWithoutArtifactMcp: true })
           }

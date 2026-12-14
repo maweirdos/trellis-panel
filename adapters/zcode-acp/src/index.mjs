@@ -501,6 +501,16 @@ async function serve(options) {
       if ('model' in settings) session.snapshot.session.model = model.current ?? translate.asRecord(record.session).model
       const modes = translate.modesFromSnapshot(session.snapshot)
       const modelOption = translate.modelConfigOptionFromSnapshot(session.snapshot)
+      if (modelOption && accountStatus?.status === 'unavailable') {
+        const reasons = {
+          credential_v2_unsupported: '内置适配器无法用 ZCode 的 v2 登录凭据核验 BigModel 订阅。要查看订阅中的 GLM 模型，可切换到社区适配器后重新获取模型。',
+          account_not_current: '当前未选择 BigModel 个人订阅。请在 ZCode 中切换账号后刷新模型。',
+          credential_expired: 'BigModel 登录已过期。请在 ZCode 中重新登录后刷新模型。',
+          not_entitled: '当前 BigModel 账号没有可用的个人订阅。',
+          subscription_unavailable: '无法连接 BigModel 核验订阅，请检查网络后刷新模型。'
+        }
+        modelOption.description = reasons[accountStatus.reason] ?? '无法核验 BigModel 订阅，请在 ZCode 中检查账号和模型配置后刷新。'
+      }
       const thoughtOption = translate.thoughtLevelConfigOptionFromSnapshot(session.snapshot)
       const changedMode = session.modes?.currentModeId !== modes.currentModeId
       const configOptions = modelOption ? [modelOption, ...(thoughtOption ? [thoughtOption] : [])] : []
@@ -552,8 +562,7 @@ async function serve(options) {
 
   const sessionResponse = () => ({
     modes: session?.modes,
-    configOptions: session?.configOptions?.map(option => option.category === 'model' && accountStatus?.status === 'unavailable'
-      ? { ...option, description: `BigModel 账户暂未就绪（${accountStatus.reason}）；模型清单以当前原生服务返回为准。` } : option)
+    configOptions: session?.configOptions
   })
 
   const emitSubscribedEvents = async (subscribed, { establishBaseline = false } = {}) => {
@@ -692,7 +701,7 @@ async function serve(options) {
     }
     if (current && session.thoughtOption?.currentValue) return session.thoughtOption.currentValue
     const defaultLevel = session.modelDefaults?.[encodedModelId]
-    return advertised._meta?.cruxZcodeThoughtLevels.find(option => option.value === defaultLevel)?.value
+    return advertised._meta?.cruxZcodeThoughtLevels?.find(option => option.value === defaultLevel)?.value
   }
 
   const setZcodeModel = async (encodedModelId, requestedLevel) => {

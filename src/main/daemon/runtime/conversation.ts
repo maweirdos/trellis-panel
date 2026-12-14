@@ -2928,6 +2928,19 @@ export class ConversationRuntime {
     return this.eventSink.readEventPage(input.threadId, input.afterSequence, input.limit ?? 50)
   }
 
+  observeEventDelta(
+    input: { threadId: string; cursor: ConversationThreadEventCursor; limit?: number },
+    mode: 'head' | 'events',
+    authority: ConversationAuthority,
+  ): number | ConversationThreadEventPage | null {
+    this.ports.assertOwner()
+    const { cursor, threadId } = input
+    if (authority.binding.kind !== 'personal' || cursor.threadId !== threadId || cursor.storageId !== this.storageId) return null
+    if (mode === 'events') return this.readEventDelta(input, authority)
+    if (!this.commands.hasThread(threadId, authority)) return null
+    return this.eventSink.latestSequence(cursor.threadId)
+  }
+
   readEventDelta(input: { threadId: string; cursor: ConversationThreadEventCursor; limit?: number }, authority: ConversationAuthority): ConversationThreadEventPage | null {
     this.ports.assertOwner()
     const { threadId, cursor } = input
@@ -2936,6 +2949,9 @@ export class ConversationRuntime {
     const valid = ![...this.unsettledTerminals.values()].some(entry => entry.turn.row.thread_id === threadId)
       && cursor.storageId === this.storageId && cursor.threadId === threadId && Number.isSafeInteger(cursor.sequence)
       && cursor.sequence >= 0 && (cursor.sequence === 0 || this.eventSink.hasSequence(threadId, cursor.sequence))
+    if (valid && cursor.sequence === highWater) {
+      return { kind: 'events', cursor, events: [], nextSequence: highWater, hasMore: false }
+    }
     const budget = valid ? this.eventSink.replaySize(threadId, cursor.sequence, THREAD_RESUME_MAX_REPLAY_EVENTS + 1) : undefined
     if (!budget || decideThreadResume({
       afterSequence: cursor.sequence, highWater, replayEventCount: budget.count, replayEncodedBytes: budget.bytes,

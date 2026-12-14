@@ -120,6 +120,7 @@ export const runtimeBodies = {
     threadId: id,
     cursor: z.object({ storageId: id, threadId: id, sequence: conversationSequence }).strict(),
     limit: conversationPageLimit,
+    observe: z.enum(['head', 'events']).optional(),
   }),
   'runtime.conversationHistory': taskConversation.extend({
     threadId: id,

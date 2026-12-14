@@ -11,15 +11,16 @@ import { errorMessage } from './types'
 import { resolveNodeRuntime, validateNodeExecutable, type NodeExecutable, type NodeRuntime } from '../../platform/managed-node'
 import { resolveZcodeInstallation } from './zcode-installation'
 import { builtinCli, findExecutable, regularFile, resolveZcodeExecutableFor } from './builtin-executables'
-import { builtinRuntimeEnvironment, resolveAdapterEntry, resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch } from './builtin-launch'
-import { isAcpPresetId, type AcpPresetId } from './runtime-catalog'
+import { builtinRuntimeEnvironment, resolveAdapterEntry, resolveBuiltinAcpLaunch, selectedPiCli, validateBuiltinAcpLaunch, validatePiSetup } from './builtin-launch'
+import { ACP_PRESETS, MANAGED_ADAPTERS, isAcpPresetId, type AcpPresetId, type ManagedAdapterId } from './runtime-catalog'
 import { prepareBundledZcodeStartup } from './zcode-startup'
 import { piEngineAvailable, piEngineEntry, piRuntimeDefinition } from '../pi/catalog'
 import { PI_VERSION } from '../pi/protocol'
 import { applyRuntimeVerification, hasRuntimeVerification, readRuntimeVerificationHistory, runtimeVerificationEvidenceForLaunch, runtimeVerificationIdentity } from './runtime-verification'
 import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '../../../shared/acp-launch-options'
 import type { AcpRuntimeDefaults } from '../../../shared/types'
-import { compareReleaseVersions, openCodeRelease, OPENCODE_V2_PACKAGE, parseReleaseVersion } from './native-releases'
+import { compareReleaseVersions, openCodeRelease, OPENCODE_V2_VERSION, parseReleaseVersion } from './native-releases'
+import { openCodeInstallConflict, openCodeNpmEntry, resolveOpenCodeExecutable } from './opencode-executable'
 import { BUILTINS, BUNDLED, NATIVES, isBuiltinAcpPreset, isManaged, isNative, isBundled, runtimeProtocolVersions, isSupportedRuntimeSnapshot as supportsRuntimeSnapshot, type BuiltinId, type NativeId, type BundledId } from './runtime-definitions'
 import { inspectManagedRuntime, MANAGED_RUNTIME_RECEIPT, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
 import { discoverLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
@@ -105,8 +106,8 @@ function npmCliFor(nodePath: string): string | undefined {
   return [join(dirname(nodePath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(dirname(nodePath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].find(regularFile)
 }
 
-function inspectInstalledManaged(id: BuiltinId): ManagedRuntimeInspection {
-  const spec = BUILTINS[id]
+function inspectInstalledManaged(id: ManagedAdapterId): ManagedRuntimeInspection {
+  const spec = MANAGED_ADAPTERS[id]
   return inspectManagedRuntime(id, acpDataPath('runtimes', id, spec.version))
 }
 
@@ -194,6 +195,7 @@ async function runtimeVersion(source: string, executable: string, args: string[]
 
 function nativeExecutableFor(id: NativeId, settings: Settings['acp']): { path: string; manual: boolean } | undefined {
   const manual = settings?.nativePaths?.[id]
+  if (id === 'opencode') return resolveOpenCodeExecutable(manual, process.env)
   if (manual) return isAbsolute(manual) && regularFile(manual) ? { path: manual, manual: true } : undefined
   const env = acpSpawnEnv(process.env, acpProcessEnv(settings?.runtimeDefaults?.[id] ?? {}, process.platform), process.platform)
   const auto = findExecutable(NATIVES[id].commandName, env)
@@ -270,7 +272,9 @@ async function probeBuiltin(config: AcpAgentConfig & { id: AcpPresetId }, settin
       `${manual || config.id === 'zcode' && resolveZcodeExecutable()?.manual ? '手动指定' : '自动检测'} · ${config.name} · ${cli.path}`,
       ...(cli.path === cli.entry ? [] : [`入口文件 · ${cli.entry}`]),
       ...(pi ? [`Pi CLI · ${pi.path}${pi.version ? `（v${pi.version}）` : ''}`] : []),
-      ...(config.id === 'zcode' ? [`内置适配器 · ${resolveAdapterEntry()}`, settings?.zcode?.enableAutomationTools ? '自动化计划工具已启用' : '自动化计划工具已禁用'] : []),
+      ...(config.id === 'zcode' ? settings?.zcode?.adapter === 'community'
+        ? [`社区适配器 · ${MANAGED_ADAPTERS.zcode.packageName}@${MANAGED_ADAPTERS.zcode.version}`]
+        : [`内置适配器 · ${resolveAdapterEntry()}`, settings?.zcode?.enableAutomationTools ? '自动化计划工具已启用' : '自动化计划工具已禁用'] : []),
       ...(setupBlockedReason ? [setupBlockedReason] : []), NATIVE_TOOLS_DIAGNOSTIC,
     ]
     return { ...base, nodePath: launch.node, available: true, health: 'not_checked', adapterVersion: version,
@@ -278,8 +282,10 @@ async function probeBuiltin(config: AcpAgentConfig & { id: AcpPresetId }, settin
       setupBlockedReason, diagnostics }
   } catch (error) {
     const reason = errorMessage(error)
-    return { ...base, available: false, health: config.id === 'zcode' && !resolveAdapterEntry() ? 'adapter_missing' : 'executable_missing',
-      setupBlockedReason: manual || config.id === 'pi-acp' && nativeExecutableFor(config.id, settings) ? reason : undefined,
+    const missingAdapter = config.id === 'zcode' && (settings?.zcode?.adapter === 'community'
+      ? inspectInstalledManaged('zcode').status !== 'ready' : !resolveAdapterEntry())
+    return { ...base, available: false, health: missingAdapter ? 'adapter_missing' : 'executable_missing',
+      setupBlockedReason: manual || config.id === 'pi-acp' && nativeExecutableFor(config.id, settings) && selectedPiCli(settings) ? reason : undefined,
       diagnostics: [reason, ...(manual ? [`指定路径 · ${manual}`] : []), NATIVE_TOOLS_DIAGNOSTIC] }
   }
 }
@@ -320,21 +326,40 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
     if (isBuiltinAcpPreset(config)) return probeBuiltin(config, settings, node, queryRegistry)
     if (isNative(config) && config.id === 'opencode') {
       const spec = NATIVES[config.id]
-      const manual = settings?.nativePaths?.[config.id]
+      if (process.env.CRUX_OPENCODE_SERVER_URL) {
+        const hasPassword = !!(process.env.OPENCODE_PASSWORD ?? process.env.OPENCODE_SERVER_PASSWORD)
+        const reason = '已指定 OpenCode 本机 HTTP 服务，无需安装 CLI'
+        return { ...base, openCodeServerConfigured: true, available: hasPassword, health: hasPassword ? 'not_checked' : 'auth_required',
+          setupRequired: false, setupBlockedReason: reason, diagnostics: [reason, hasPassword ? '请刷新模型目录检查连接' : '未配置服务密码'] }
+      }
+      const manual = settings?.nativePaths?.[config.id] || process.env.OPENCODE_EXECUTABLE
       const detected = nativeExecutableFor(config.id, settings)
-      if (!detected) return { ...base, available: false, health: 'executable_missing', setupRequired: false,
-        setupBlockedReason: manual ? '指定路径不可用，请先配置有效路径或清除路径设置' : undefined,
-        diagnostics: [manual ? `手动指定的路径不可用（${manual}）` : spec.missingHint, NATIVE_TOOLS_DIAGNOSTIC] }
+      if (!detected) {
+        const reason = manual ? '指定路径不可用，请重新选择 OpenCode CLI'
+          : openCodeInstallConflict(process.env) ? '已有 OpenCode 命令，无法确认版本，请指定 2.x CLI 可执行文件' : undefined
+        return { ...base, available: false, health: 'executable_missing', setupRequired: !reason,
+          setupBlockedReason: reason, diagnostics: [reason ?? spec.missingHint] }
+      }
       const source = nativeSourceIdentity(config, settings, detected, node)
       const version = await runtimeVersion(source, detected.path, ['--version'], queryRegistry)
+      const release = openCodeRelease(version)
+      const target = `${spec.npmPackage}@${spec.version}`
+      const registryVersion = release?.major === 2 && !detected.manual
+        ? await latestNativeVersion(target, source, node, queryRegistry) : undefined
+      const latestVersion = registryVersion === spec.version ? registryVersion : undefined
       if (source !== nativeSourceIdentity(config, settings, nativeExecutableFor(config.id, settings), node)) {
-        return { ...base, available: true, health: 'not_checked', setupRequired: false, updateStatus: 'unknown',
-          setupBlockedReason: '程序路径或文件已变化，请重新探测', diagnostics: ['程序路径或文件已变化，请重新探测', NATIVE_TOOLS_DIAGNOSTIC] }
+        return { ...base, available: false, health: 'not_checked', setupRequired: false, updateStatus: 'unknown',
+          setupBlockedReason: '程序路径或文件已变化，请重新探测', diagnostics: ['程序路径或文件已变化，请重新探测'] }
       }
-      return { ...base, available: false, health: 'incompatible', setupRequired: false,
-        adapterVersion: version, setupBlockedReason: 'OpenCode 2.3.2 的 ACP server 返回 v1，不能用于 ACP v2；其 HTTP v2 API 是另一个 provider surface',
-        diagnostics: [`${detected.manual ? '手动指定' : '自动检测'}：检测到 OpenCode：${detected.path}`,
-          'OpenCode 当前不可用于 ACP v2', NATIVE_TOOLS_DIAGNOSTIC] }
+      const issue = version && release?.major !== 2 ? '原生 HTTP 驱动需要 OpenCode 2.x，请指定兼容版本'
+        : !version && queryRegistry ? '无法核实 OpenCode 版本，请检查 CLI 安装' : undefined
+      const comparison = compareReleaseVersions(version, latestVersion)
+      return { ...base, available: !issue, health: issue ? version ? 'incompatible' : 'launch_error' : 'not_checked',
+        setupRequired: false, adapterVersion: version, releaseChannel: release?.channel, latestVersion,
+        updateStatus: comparison === undefined ? 'unknown' : comparison < 0 ? 'available' : comparison > 0 ? 'ahead' : 'current',
+        setupBlockedReason: issue ?? (detected.manual ? '指定路径的程序请使用原安装方式更新' : !version ? '请先探测本机版本' : undefined),
+        diagnostics: [`${detected.manual ? '手动指定' : '自动检测'} · OpenCode · ${detected.path}`,
+          issue ?? '使用原生 HTTP 服务，请刷新模型目录检查连接'] }
     }
     return { ...base, available: false, health: 'executable_missing', setupRequired: false, diagnostics: [LEGACY_CUSTOM_RUNTIME_ERROR] }
   }))
@@ -369,6 +394,7 @@ export async function listAcpAgents(refresh = false): Promise<{ ok: true; agents
   if (currentDiscoveryIdentity() !== discoveryIdentity) return listAcpAgents(refresh)
   const history = readRuntimeVerificationHistory()
   const verified = await Promise.all(agents.map(async agent => {
+    if (agent.id === 'opencode' && isNative(agent)) return agent
     const checkHistory = history.size > 0 && agent.launchKind !== 'sdk' && agent.available
     if (!isSupportedRuntimeSnapshot(agent) || (!checkHistory && !hasRuntimeVerification(agent.id))) return agent
     const current = definitions.find(config => config.id === agent.id)
@@ -484,10 +510,7 @@ async function resolveLaunchArgv(config: AcpAgentConfig, resolveNode: typeof ext
     return [node.path, inspection.entry]
   }
   if (isNative(config) && config.id === 'opencode') {
-    const spec = NATIVES[config.id]
-    const detected = nativeExecutableFor(config.id, getSettings().acp)
-    if (!detected) throw new Error(`未找到 ${spec.commandName}，请安装后重新探测（${spec.installHint}）`)
-    return [detected.path, ...spec.launchArgs]
+    throw new Error('OpenCode 使用原生 HTTP 驱动，请通过会话引擎刷新模型目录')
   }
   if (isBundled(config)) throw new Error('原桥接会话仅保留历史，请使用当前引擎新建会话')
   if (config.launchKind === 'local') {
@@ -685,7 +708,10 @@ async function setupNativeRuntime(
 ): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> {
   const spec = NATIVES[config.id]
   const detected = nativeExecutableFor(config.id, settings)
+  const installPi = config.id === 'pi-acp' && !selectedPiCli(settings)
+  const repairPi = installPi && Boolean(detected)
   if (settings?.nativePaths?.[config.id]) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '已配置程序路径，请使用原安装方式升级，再重新探测'))
+  if (config.id === 'pi-acp') await validatePiSetup(settings)
   const source = nativeSourceIdentity(config, settings, detected, node)
   tracker.setPhase('reading_version', '正在读取当前版本与全局安装目录', detected ? `检测本机 ${spec.commandName}` : `准备安装 ${spec.name}`)
   let version: string | undefined
@@ -695,23 +721,25 @@ async function setupNativeRuntime(
     tracker.patch({ currentVersion: version })
     tracker.appendLog(`当前已安装版本：v${version}（${detected.path}）`)
   }
-  const release = config.id === 'opencode' ? detected ? openCodeRelease(version) : { packageName: OPENCODE_V2_PACKAGE, major: 2 } : undefined
-  if (config.id === 'opencode' && !release) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '此 OpenCode 主版本尚无受支持的更新通道，请使用官方安装方式'))
-  const packageName = release?.packageName ?? spec.npmPackage
+  const openCode = config.id === 'opencode'
+  if (openCode && detected && openCodeRelease(version)?.major !== 2) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法自动迁移 OpenCode，请指定 2.x CLI'))
+  const packageName = spec.npmPackage
   const prefix = await run(node.path, [npmCli, 'prefix', '-g'], 8000)
   if (!isAbsolute(prefix)) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法确认 npm 全局安装目录，未安装任何软件包'))
   tracker.appendLog(`npm 全局安装目录：${prefix}`)
   const binDirectory = process.platform === 'win32' ? prefix : join(prefix, 'bin')
-  const targets = (process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']).map(suffix => join(binDirectory, `${spec.commandName}${suffix}`))
+  const targets = openCode && process.platform === 'win32' ? [openCodeNpmEntry(prefix)]
+    : (process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']).map(suffix => join(binDirectory, `${spec.commandName}${suffix}`))
   if (detected && !targets.some(target => sameExecutable(detected.path, target))) {
     return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, `当前 ${spec.name} 不属于所选 npm 的全局安装目录，请使用原安装方式升级或配置路径`))
   }
   // Resolve and pin this exact release after reading the selected CLI. A moved latest tag
   // must not cross a major version or downgrade an installation ahead of the registry.
-  tracker.setPhase('checking_registry', '正在查询 npm 仓库目标版本', `查询 ${packageName} 最新版本`)
-  const latest = await latestNativeVersion(packageName, source, node, true)
+  const registryTarget = openCode ? `${packageName}@${OPENCODE_V2_VERSION}` : packageName
+  tracker.setPhase('checking_registry', '正在查询 npm 仓库目标版本', `查询 ${registryTarget}`)
+  const latest = repairPi ? version : await latestNativeVersion(registryTarget, source, node, true)
   if (!latest) return tracker.fail(ipcFail(IpcErrorCode.Io, '无法读取更新版本，未安装任何软件包；请重新探测后重试'))
-  if (release && parseReleaseVersion(latest)?.major !== release.major) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '注册表版本与当前 OpenCode 主版本不一致，请查看官方迁移指南'))
+  if (openCode && latest !== OPENCODE_V2_VERSION) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '注册表未返回指定的 OpenCode 版本'))
   if ((compareReleaseVersions(version, latest) ?? 0) > 0) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '当前版本高于注册表版本，未执行降级'))
   if (detected) {
     let currentVersion: string | undefined
@@ -723,14 +751,25 @@ async function setupNativeRuntime(
   if (!current || !isNative(current) || source !== nativeSourceIdentity(current, currentSettings, nativeExecutableFor(config.id, currentSettings), node)) {
     return tracker.fail(ipcFail(IpcErrorCode.Conflict, '程序或路径设置已变化，未安装任何软件包；请重新探测'))
   }
-  const exactVersion = config.id === 'opencode' ? spec.version : latest
-  const commandSummary = `npm install -g ${packageName}@${exactVersion}`
+  const exactVersion = latest
+  if (openCode && !detected && openCodeInstallConflict(process.env, prefix)) {
+    return tracker.fail(ipcFail(IpcErrorCode.Conflict, '已有 OpenCode 命令，无法确认版本，未覆盖已有安装'))
+  }
+  const packages = repairPi ? [] : [`${packageName}@${exactVersion}`]
+  if (installPi) {
+    const piTargets = (process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1', ''] : ['']).map(suffix => join(binDirectory, `pi${suffix}`))
+    if (selectedPiCli(currentSettings) || piTargets.some(regularFile)) {
+      return tracker.fail(ipcFail(IpcErrorCode.Conflict, '已发现 Pi CLI，请核对 PATH 后重新探测，未覆盖已有安装'))
+    }
+    packages.push(`${ACP_PRESETS['pi-acp'].dependency.npmPackage}@${PI_VERSION}`)
+  }
+  const commandSummary = `npm install -g ${packages.join(' ')}`
   tracker.patch({ targetVersion: exactVersion, commandSummary })
-  tracker.setPhase('installing', `正在下载并安装 v${exactVersion}`, `执行 ${commandSummary}`)
+  tracker.setPhase('installing', repairPi ? `正在安装 Pi CLI v${PI_VERSION}` : `正在下载并安装 v${exactVersion}`, `执行 ${commandSummary}`)
   tracker.appendLog(`> ${commandSummary}`)
   await runStreamed(
     node.path,
-    [npmCli, 'install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--loglevel=http', `${packageName}@${exactVersion}`],
+    [npmCli, 'install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--loglevel=http', ...packages],
     {
       timeout: 600000,
       onPid: pid => tracker.patch({ pid }),
@@ -750,10 +789,17 @@ async function setupNativeRuntime(
   let installedVersion: string | undefined
   try { installedVersion = await installedNativeVersion(config.id, after.path) } catch { /* Report unverified installation below. */ }
   if (compareReleaseVersions(installedVersion, exactVersion) !== 0) return tracker.fail(ipcFail(IpcErrorCode.Io, 'npm 安装已结束，但当前程序版本未匹配安装结果，请使用原安装方式更新并核对路径'))
+  if (config.id === 'pi-acp') {
+    const launch = resolveBuiltinAcpLaunch(getUserDataPath(), 'pi-acp')
+    await validateBuiltinAcpLaunch(launch)
+    if (installPi && (launch.pi?.version !== PI_VERSION || !sameExecutable(launch.pi.path, join(binDirectory, process.platform === 'win32' ? 'pi.cmd' : 'pi')))) {
+      return tracker.fail(ipcFail(IpcErrorCode.Conflict, 'Pi CLI 安装结果与当前启动路径或版本不一致，请重新探测'))
+    }
+  }
   tracker.appendLog(`版本核验通过：v${installedVersion ?? exactVersion}`)
   tracker.setPhase('refreshing', '正在刷新本机 Runtime 状态', '重新同步引擎清单')
   const refreshed = await listAcpAgents(true)
-  tracker.succeed(version ? `已从 v${version} 升级至 v${exactVersion}` : `已安装 v${exactVersion}`, exactVersion)
+  tracker.succeed(repairPi ? `已补装 Pi CLI v${PI_VERSION}` : version ? `已从 v${version} 升级至 v${exactVersion}` : `已安装 v${exactVersion}`, exactVersion)
   return refreshed
 }
 
@@ -762,16 +808,19 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
   const config = runtimeDefinitionsFor(settings).find(item => item.id === id)
   if (config && !isSupportedRuntimeSnapshot(config)) return ipcFail(IpcErrorCode.Unavailable, LEGACY_CUSTOM_RUNTIME_ERROR)
   if (config?.launchKind === 'sdk') return listAcpAgents(true)
-  if (Object.hasOwn(BUNDLED, id)) return ipcFail(IpcErrorCode.InvalidArg, '内置 Runtime 随应用提供，无需安装')
+  const community = id === 'zcode' && config && isBundled(config)
   const native = Object.hasOwn(NATIVES, id)
-  if (native && id === 'opencode') return ipcFail(IpcErrorCode.Unavailable, 'OpenCode 2.3.2 的 ACP server 返回 v1，不能作为 ACP v2 provider')
-  if (!Object.hasOwn(BUILTINS, id) && !native) return ipcFail(IpcErrorCode.InvalidArg, '执行引擎不存在或不可安装')
-  if (!config || native && !isNative(config) || !native && !isManaged(config)) return ipcFail(IpcErrorCode.InvalidArg, '执行引擎不可安装')
+  if (native && id === 'opencode' && (process.env.CRUX_OPENCODE_SERVER_URL || process.env.OPENCODE_EXECUTABLE)) {
+    return ipcFail(IpcErrorCode.InvalidArg, '已指定 OpenCode 服务或程序，请使用原安装方式更新')
+  }
+  if (!Object.hasOwn(MANAGED_ADAPTERS, id) && !native) return ipcFail(IpcErrorCode.InvalidArg, '执行引擎不存在或不可安装')
+  if (!config || native && !isNative(config) || !native && !community && !isManaged(config)) return ipcFail(IpcErrorCode.InvalidArg, '执行引擎不可安装')
   const pending = setups.get(id)
   if (pending) return pending
+  if (community && inspectInstalledManaged('zcode').status === 'ready') return listAcpAgents()
   const intent: 'install' | 'upgrade' = isNative(config)
-    ? (nativeExecutableFor(config.id, settings) ? 'upgrade' : 'install')
-    : (installedEntry(id as BuiltinId) ? 'upgrade' : 'install')
+    ? (nativeExecutableFor(config.id, settings) && (config.id !== 'pi-acp' || selectedPiCli(settings)) ? 'upgrade' : 'install')
+    : (!community && installedEntry(id as BuiltinId) ? 'upgrade' : 'install')
   const tracker = createSetupTracker(id, intent)
   const task = (async (): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> => {
     try {
@@ -780,7 +829,8 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
       if (!npmCli) return tracker.fail(ipcFail(IpcErrorCode.NotFound, '选定 Node 旁未找到 npm-cli.js，请选择包含 npm 的 Node 安装'))
       tracker.appendLog(`使用 Node ${node.version}（${node.path}）`)
       if (isNative(config)) return await setupNativeRuntime(config, settings, node, npmCli, tracker)
-      const spec = BUILTINS[id as BuiltinId]
+      const adapterId = id as ManagedAdapterId
+      const spec = MANAGED_ADAPTERS[adapterId]
       const directory = acpDataPath('runtimes', id, spec.version)
       const stagingDirectory = prepareManagedStagingDirectory(directory)
       const commandSummary = `npm install --save-exact ${spec.packageName}@${spec.version}`
@@ -791,7 +841,7 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
         writeJson(join(stagingDirectory, 'package.json'), { name: `crux-acp-${id}`, private: true, version: '1.0.0' })
         await runStreamed(
           node.path,
-          [npmCli, 'install', '--prefix', stagingDirectory, '--no-audit', '--no-fund', '--save-exact', '--loglevel=http', `${spec.packageName}@${spec.version}`],
+          [npmCli, 'install', '--prefix', stagingDirectory, '--no-audit', '--no-fund', '--save-exact', '--loglevel=http', ...(community ? ['--ignore-scripts', '--package-lock=true'] : []), `${spec.packageName}@${spec.version}`],
           {
             timeout: MANAGED_RUNTIME_SETUP_TIMEOUT_MS,
             onPid: pid => tracker.patch({ pid }),
@@ -800,14 +850,14 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
         )
         tracker.patch({ pid: undefined })
         tracker.setPhase('verifying', '正在核验适配器安装结果', `检查 ${spec.packageName}@${spec.version}`)
-        const stagedInspection = inspectManagedRuntime(id as BuiltinId, stagingDirectory, { requireReceipt: false })
+        const stagedInspection = inspectManagedRuntime(adapterId, stagingDirectory, { requireReceipt: false })
         if (stagedInspection.status !== 'ready') {
           const detail = stagedInspection.status === 'incomplete' ? `（${stagedInspection.issue}）` : ''
           throw new Error(`安装结果缺少预期版本、入口或平台组件${detail}，未标记为可用`)
         }
         writeJson(join(stagingDirectory, MANAGED_RUNTIME_RECEIPT), { schemaVersion: 1, packageName: spec.packageName, version: spec.version, nodePath: node.path, installedAt: Date.now() })
         promoteStagedDirectory(stagingDirectory, directory)
-        const finalInspection = inspectInstalledManaged(id as BuiltinId)
+        const finalInspection = inspectInstalledManaged(adapterId)
         if (finalInspection.status !== 'ready') {
           const detail = finalInspection.status === 'incomplete' ? `（${finalInspection.issue}）` : ''
           throw new Error(`安装落盘核验未通过${detail}，未标记为可用`)
@@ -817,7 +867,7 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
       }
       tracker.appendLog(`适配器入口与平台组件核验通过：v${spec.version}`)
       tracker.setPhase('refreshing', '正在刷新本机 Runtime 状态', '重新同步引擎清单')
-      const refreshed = await listAcpAgents(true)
+      const refreshed = await listAcpAgents(!community)
       tracker.succeed(`已完成 v${spec.version} 安装`, spec.version)
       return refreshed
     } catch (error) {
@@ -856,6 +906,7 @@ export async function pickAcpRuntimePath(id: string, write: AcpSettingsWriter = 
   const native = Object.hasOwn(NATIVES, id)
   const spec = native ? NATIVES[id as NativeId] : Object.hasOwn(BUNDLED, id) ? BUNDLED[id as BundledId] : undefined
   if (!spec) return ipcFail(IpcErrorCode.InvalidArg, '仅原生直连与内置 Runtime 支持配置 CLI 路径')
+  if (id === 'opencode' && process.env.CRUX_OPENCODE_SERVER_URL) return ipcFail(IpcErrorCode.InvalidArg, '已指定 OpenCode 本机 HTTP 服务，无需配置 CLI 路径')
   const selection = await showHostOpenDialog({ title: native ? `选择 ${spec.name} 可执行文件` : `选择 ${spec.name} 安装目录`, properties: native ? ['openFile'] : ['openDirectory'] })
   const selected = selection.filePaths[0]
   if (selection.canceled || !selected) return { ok: true, cancelled: true }
@@ -863,6 +914,9 @@ export async function pickAcpRuntimePath(id: string, write: AcpSettingsWriter = 
   let cliToPrepare: string | undefined
   if (native) {
     if (!isAbsolute(selected) || !regularFile(selected)) return ipcFail(IpcErrorCode.InvalidArg, '所选路径不是可执行文件，未保存')
+    if (id === 'opencode' && !resolveOpenCodeExecutable(selected, process.env)) {
+      return ipcFail(IpcErrorCode.InvalidArg, '请选择 OpenCode CLI 可执行文件，未保存')
+    }
     if (isAcpPresetId(id)) {
       try { builtinCli(id, selected) }
       catch (error) { return ipcFail(IpcErrorCode.InvalidArg, errorMessage(error)) }
