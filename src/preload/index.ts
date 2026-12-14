@@ -130,6 +130,15 @@ async function invokeCrux<K extends CruxInvokeMethod>(method: K, input?: unknown
 
 const api = {
   speech,
+  modelUsage: {
+    overview: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.overview, input),
+    quotas: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.quotas, input),
+    configGet: () => ipcRenderer.invoke(ipcInvoke.modelUsage.configGet),
+    configSave: (patch) => ipcRenderer.invoke(ipcInvoke.modelUsage.configSave, patch),
+    customSourceDelete: (id) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceDelete, id),
+    customSourceTest: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceTest, input),
+    rebuildCache: () => ipcRenderer.invoke(ipcInvoke.modelUsage.rebuildCache),
+  } satisfies import('../shared/model-usage').ModelUsageApi,
   modelCollaboration: {
     start: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationStart, input),
     list: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationList, input),

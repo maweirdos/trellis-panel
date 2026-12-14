@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync, type Dirent } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -6,6 +6,8 @@ import type {
   ConversationUsageLimitsReport,
   ConversationUsageWindow,
 } from '../../../../shared/conversation/usageLimits'
+import type { ProviderQuotaSnapshot } from '../../../../shared/model-usage'
+import { getUserDataPath } from '../../../platform/host-env'
 
 const CACHE_TTL_MS = 15_000
 const MAX_SCAN_FILES = 36
@@ -120,8 +122,9 @@ function readTailLines(filePath: string, size: number): readonly string[] {
 export function parseCodexSessionLine(line: string): {
   readonly rateLimits?: ParsedCodexRateLimits
   readonly tokenUsage?: ParsedTokenDelta
+  readonly responseId?: string
 } {
-  if (!line || (!line.includes('token_count') && !line.includes('rate_limits'))) return {}
+  if (!line || (!line.includes('token_count') && !line.includes('rate_limits') && !line.includes('token_usage_record'))) return {}
   let parsed: unknown
   try {
     parsed = JSON.parse(line)
@@ -134,6 +137,24 @@ export function parseCodexSessionLine(line: string): {
     ? (record.payload as Record<string, unknown>)
     : record
   const timestampMs = parseTimestampMs(record.timestamp ?? payload.timestamp) ?? Date.now()
+
+  if (record.type === 'token_usage_record') {
+    const usage = payload.usage && typeof payload.usage === 'object'
+      ? (payload.usage as Record<string, unknown>)
+      : null
+    if (usage) {
+      const inputTokens = nonNegativeInt(usage.input_tokens)
+      const cachedInputTokens = nonNegativeInt(usage.cached_input_tokens)
+      const outputTokens = nonNegativeInt(usage.output_tokens)
+      if (inputTokens > 0 || outputTokens > 0) {
+        return {
+          tokenUsage: { timestampMs, inputTokens, cachedInputTokens, outputTokens },
+          responseId: typeof payload.response_id === 'string' ? payload.response_id : undefined,
+        }
+      }
+    }
+    return {}
+  }
 
   let rateLimits: ParsedCodexRateLimits | undefined
   const rawLimits = (payload.rate_limits ?? record.rate_limits) as Record<string, unknown> | undefined
@@ -324,6 +345,44 @@ function scanClaudeUsage(claudeHome: string, nowMs: number): ConversationProvide
   }
 }
 
+function readDiskQuotaCacheSnapshots(): Map<string, ProviderQuotaSnapshot> {
+  const map = new Map<string, ProviderQuotaSnapshot>()
+  try {
+    const cacheFile = join(getUserDataPath(), 'model-usage', 'quota-cache.json')
+    if (!existsSync(cacheFile)) return map
+    const parsed = JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<string, { snapshot?: ProviderQuotaSnapshot }>
+    if (!parsed || typeof parsed !== 'object') return map
+    for (const [key, entry] of Object.entries(parsed)) {
+      if (entry?.snapshot) map.set(key, entry.snapshot)
+    }
+  } catch {
+    // 忽略缓存读取异常
+  }
+  return map
+}
+
+function mergeCachedOfficialSnapshot(
+  local: ConversationProviderUsageSnapshot,
+  cachedOfficial: ProviderQuotaSnapshot | undefined,
+): ConversationProviderUsageSnapshot {
+  if (!cachedOfficial || (cachedOfficial.status !== 'available' && cachedOfficial.status !== 'partial')) return local
+  if (cachedOfficial.windows.length === 0) return local
+  return {
+    ...local,
+    plan: cachedOfficial.plan ?? local.plan,
+    available: true,
+    source: 'rate-limit',
+    windows: cachedOfficial.windows.map((win) => ({
+      id: win.id,
+      label: win.group ? `${win.group} · ${win.label}` : win.label,
+      usedPercent: win.usedPercent,
+      resetsAt: win.resetsAt,
+      detail: win.detail,
+    })),
+    note: undefined,
+  }
+}
+
 export function readConversationUsageLimits(options?: {
   readonly codexHome?: string
   readonly claudeHome?: string
@@ -338,13 +397,33 @@ export function readConversationUsageLimits(options?: {
   const home = homedir()
   const codexHome = options?.codexHome ?? (process.env.CODEX_HOME?.trim() || join(home, '.codex'))
   const claudeHome = options?.claudeHome ?? (process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, '.claude'))
+  const diskQuotas = customPaths ? new Map<string, ProviderQuotaSnapshot>() : readDiskQuotaCacheSnapshots()
+
+  const providers: ConversationProviderUsageSnapshot[] = [
+    mergeCachedOfficialSnapshot(scanCodexUsage(codexHome, nowMs), diskQuotas.get('official:codex')),
+    mergeCachedOfficialSnapshot(scanClaudeUsage(claudeHome, nowMs), diskQuotas.get('official:claude')),
+  ]
+  const agyOfficial = diskQuotas.get('official:antigravity')
+  if (agyOfficial && agyOfficial.windows.length > 0) {
+    providers.push({
+      provider: 'antigravity',
+      label: 'Antigravity',
+      plan: agyOfficial.plan ?? null,
+      available: true,
+      source: 'rate-limit',
+      windows: agyOfficial.windows.map((win) => ({
+        id: win.id,
+        label: win.group ? `${win.group} · ${win.label}` : win.label,
+        usedPercent: win.usedPercent,
+        resetsAt: win.resetsAt,
+        detail: win.detail,
+      })),
+    })
+  }
 
   const report: ConversationUsageLimitsReport = {
     collectedAt: new Date(nowMs).toISOString(),
-    providers: [
-      scanCodexUsage(codexHome, nowMs),
-      scanClaudeUsage(claudeHome, nowMs),
-    ],
+    providers,
   }
 
   if (!customPaths) {

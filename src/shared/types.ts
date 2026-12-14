@@ -989,6 +989,7 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   cruxGovernance?: import('./team-governance').TeamGovernanceApi
   taskOutputs?: import('./crux-task-outputs').TaskOutputsApi
   storage: import('./storage').StorageApi
+  modelUsage?: import('./model-usage').ModelUsageApi
   bootstrap: import('./bootstrap').BootstrapApi
   onboarding: import('./onboarding').OnboardingApi
   gitWorkspace: import('./git-workspace').GitWorkspaceApi

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
-import { ChevronLeft, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, RefreshCw } from 'lucide-react'
 import type { ConversationUsageLimitsReport } from '../../../shared/conversation/usageLimits'
 import { api, hasIpc } from '../api'
 import { DropdownDivider } from '../my/ui'
+import { useApp } from '../store'
+import { useMy } from '../my/store'
 import './conversation-enhancements.css'
 
 const POLL_INTERVAL_MS = 90_000
@@ -103,10 +105,19 @@ export function useComposerUsageLimits(activeProvider?: string): ComposerUsageLi
 export interface ComposerUsageLimitsViewProps {
   readonly state: ComposerUsageLimitsState
   readonly onBack: () => void
+  readonly onOpenFullUsage?: () => void
 }
 
-export function ComposerUsageLimitsView({ state, onBack }: ComposerUsageLimitsViewProps): JSX.Element {
+export function ComposerUsageLimitsView({ state, onBack, onOpenFullUsage }: ComposerUsageLimitsViewProps): JSX.Element {
   const { report, loading, refresh } = state
+  const openFullUsage = (): void => {
+    if (onOpenFullUsage) {
+      onOpenFullUsage()
+      return
+    }
+    useMy.getState().setSettingsView('usage')
+    useApp.getState().setPage('settings')
+  }
   return (
     <div className="conversation-add-subview">
       <div className="conversation-add-subview-header">
@@ -194,6 +205,15 @@ export function ComposerUsageLimitsView({ state, onBack }: ComposerUsageLimitsVi
           </div>
         )}
       </div>
+      <DropdownDivider />
+      <button
+        type="button"
+        className="my-menu-item w-full justify-between"
+        onClick={openFullUsage}
+      >
+        <span>查看完整用量统计</span>
+        <ArrowUpRight size={13} className="text-my-icon-tertiary" aria-hidden="true" />
+      </button>
     </div>
   )
 }

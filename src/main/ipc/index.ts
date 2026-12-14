@@ -677,6 +677,22 @@ export function registerIpc(deps: WindowDeps): void {
     (mod) => mod.registerTaskExecutionIpc(deps)
   )
 
+  registerLazyIpc(
+    'model-usage',
+    collectChannels(ipcInvoke.modelUsage),
+    async () => {
+      const pending = Promise.all([
+        import('./model-usage'),
+        import('../services/model-usage/service')
+      ])
+      trackLazyCleanupLoad('model-usage', pending)
+      const [ipcMod, serviceMod] = await pending
+      registerLazySyncCleanup('model-usage', serviceMod.closeModelUsageService)
+      return ipcMod
+    },
+    (mod) => mod.registerModelUsageIpc(deps.getMain)
+  )
+
   if (process.platform === 'win32' && process.arch === 'x64') {
     // 语音模块加载前保留等价安全基线（默认拒绝未授权 media 与 display-capture）；
     // 首次触发任意 speech:* 通道时由 registerSpeechIpc 覆盖为完整录音权限控制器。

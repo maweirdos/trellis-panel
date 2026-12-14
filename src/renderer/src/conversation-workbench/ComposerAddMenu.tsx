@@ -1,6 +1,8 @@
 import { useRef, useState, type JSX } from 'react'
 import { Columns2, Compass, FolderKanban, Gauge, Link2, Network, Paperclip, Plus, SlidersHorizontal } from 'lucide-react'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
+import { useApp } from '../store'
+import { useMy } from '../my/store'
 import { ComposerMultiModelView, type ComposerMultiModelConfig } from './ComposerMultiModelPicker'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
 import { MAX_FANOUT_MODELS } from './useMultipleModelSend'
@@ -117,6 +119,11 @@ export function ComposerAddMenu({
               <ComposerUsageLimitsView
                 state={usage}
                 onBack={() => setView('root')}
+                onOpenFullUsage={() => {
+                  close()
+                  useMy.getState().setSettingsView('usage')
+                  useApp.getState().setPage('settings')
+                }}
               />
             )
           }

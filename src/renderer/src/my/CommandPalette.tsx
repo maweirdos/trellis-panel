@@ -1,6 +1,6 @@
 // 全局命令面板（Ctrl+K）：统一复用 CommandPaletteSurface，覆盖任务、Agent、空间、导航与全局操作。
 import { useCallback, useEffect, useMemo, type JSX, type ReactNode } from 'react'
-import { Calendar, Columns3, Copy, FolderKanban, Layers, ListTodo, Moon, Plus, Sparkles, Star, Sun } from 'lucide-react'
+import { BarChart3, Calendar, Columns3, Copy, FolderKanban, Layers, ListTodo, Moon, Plus, Sparkles, Star, Sun } from 'lucide-react'
 import { nextQuickToggleTheme, themeLabel } from '@shared/theme'
 import { useApp, type Page } from '../store'
 import { useMy } from './store'
@@ -626,6 +626,31 @@ export function CommandPalette(): JSX.Element {
         icon: <NavIcon name="views" size={14} />, hint: '当前项目 · 只读', actionVerb: '跳转',
         preview: { eyebrow: '导航 · 任务', icon: <NavIcon name="views" size={14} />, title: 'Git', meta: [{ label: '适用范围', value: '当前项目 · 只读' }] },
         run: () => { useMy.getState().setToolView('git'); setPageMain('devtools'); close() }
+      },
+      {
+        id: 'n-usage',
+        category: 'nav',
+        section: '导航 · 设置',
+        label: '用量统计',
+        icon: <BarChart3 size={14} />,
+        hint: 'Token · 费用 · 官方配额',
+        actionVerb: '打开',
+        keywords: 'usage token quota cost billing 用量 统计 费用 配额 限额 余额 账单 codex claude antigravity opencode gemini deepseek 中转站',
+        preview: {
+          eyebrow: '导航 · 设置',
+          icon: <BarChart3 size={15} />,
+          title: '用量统计',
+          summary: '查看各模型 Token 消耗、估算费用、官方订阅配额、API 余额与本地日志扫描数据源。',
+          meta: [
+            { label: '适用范围', value: '应用 · 跨项目' },
+            { label: '数据来源', value: '本地日志 + 官方接口' }
+          ]
+        },
+        run: () => {
+          useMy.getState().setSettingsView('usage')
+          setPageMain('settings')
+          close()
+        }
       }
     ]
 

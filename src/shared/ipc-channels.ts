@@ -633,6 +633,15 @@ export const ipcInvoke = {
     startReview: 'taskExecution:startReview',
     preflightRemove: 'taskExecution:preflightRemove',
     remove: 'taskExecution:remove'
+  },
+  modelUsage: {
+    overview: 'modelUsage:overview',
+    quotas: 'modelUsage:quotas',
+    configGet: 'modelUsage:configGet',
+    configSave: 'modelUsage:configSave',
+    customSourceDelete: 'modelUsage:customSourceDelete',
+    customSourceTest: 'modelUsage:customSourceTest',
+    rebuildCache: 'modelUsage:rebuildCache'
   }
 } as const
 

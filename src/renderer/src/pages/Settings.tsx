@@ -12,6 +12,7 @@ import { PreferenceRow, PreferenceSection } from '@workspace/controls/Preference
 import { ProfileSettings } from './settings/ProfileSettings'
 import { StorageSettings } from './settings/StorageSettings'
 import { VoiceSettings } from './settings/VoiceSettings'
+import { UsageSettings } from './settings/usage/UsageSettings'
 import type { SettingsView } from '../my/navigation'
 import type { JSX } from 'react'
 import type { McpInfo, Settings } from '../../../shared/types'
@@ -64,6 +65,7 @@ export function SettingsPage(): JSX.Element {
   }, [settings, reloadSettings])
   if (settingsView === 'profile') return <ProfileSettings />
   if (settingsView === 'voice') return <VoiceSettings />
+  if (settingsView === 'usage') return <UsageSettings />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
   if (settingsView === 'storage') return <StorageSettings />
   if (!settings) return (

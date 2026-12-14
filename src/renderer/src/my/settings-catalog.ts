@@ -1,4 +1,4 @@
-import { Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
 import type { Page } from '../store'
 import type { SettingsView } from './navigation'
 
@@ -66,6 +66,16 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     page: 'models',
     group: '智能与连接',
     keywords: ['模型', '供应商', '凭据', '密钥', 'API', 'provider', 'model', 'token']
+  },
+  {
+    id: 'usage',
+    title: '用量统计',
+    description: '查看各模型 Token 消耗、估算费用、官方订阅配额与 API 余额。',
+    icon: BarChart3,
+    page: 'settings',
+    view: 'usage',
+    group: '智能与连接',
+    keywords: ['用量', 'token', '费用', '配额', '额度', '限额', '余额', '账单', '统计', '历史', 'codex', 'claude', 'antigravity', 'opencode', 'gemini', 'deepseek', '中转站', 'usage', 'quota', 'cost', 'billing']
   },
   {
     id: 'providers',
