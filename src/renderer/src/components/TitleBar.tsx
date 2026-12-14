@@ -6,6 +6,7 @@ import { useMy } from '../my/store'
 import { BrandMark } from '../my/BrandMark'
 import { ApplicationRunCenter } from '../applications/ApplicationRunCenter'
 import { DaemonStatusPill } from '../daemon/DaemonStatusPill'
+import { MobileGatewayPill } from './MobileGatewayPill'
 import { clsx } from 'clsx'
 import { hasContextNavigation, pageRequiresProject } from '../my/navigation'
 import { TeamContextSwitcher } from '../crux/TeamContextSwitcher'
@@ -56,6 +57,7 @@ export function TitleBar(): JSX.Element {
           </Tooltip>
         </div>
         <div className="my-header-right-cluster">
+          <MobileGatewayPill />
           <DaemonStatusPill />
           <ApplicationRunCenter variant="activity" />
           <button type="button" disabled={hasIpc && !snapshot && pageRequiresProject(page)} onClick={() => setPaletteOpen(true)}

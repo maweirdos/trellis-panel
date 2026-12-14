@@ -20,6 +20,10 @@ export const BOT_LIFECYCLE_CONTROLS: readonly string[] = [
   'bot.assistant.takeOverThread', 'bot.assistant.cancelWatch',
   'bot.preflight.cancel',
 ]
+export const MOBILE_GATEWAY_LIFECYCLE_CONTROLS: readonly string[] = [
+  'mobile.gateway.devices.revoke',
+  'mobile.gateway.devices.revokeAll',
+]
 export const LIFECYCLE_SESSION_ADMISSIONS: readonly string[] = [
   'runtime.privateSend', 'runtime.prompt', 'runtime.new', 'runtime.resume',
   'runtime.handoffCreate', 'runtime.recover', 'runtime.privateRecoverModel',

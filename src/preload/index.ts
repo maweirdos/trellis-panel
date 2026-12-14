@@ -338,6 +338,18 @@ const api = {
     discardPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.discardPreflight, input),
     cancelPreflight: (input) => ipcRenderer.invoke(ipcInvoke.bot.cancelPreflight, input),
   } satisfies NonNullable<DesktopApi['bot']>,
+  mobileGateway: {
+    getStatus: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.getStatus),
+    configure: (patch) => ipcRenderer.invoke(ipcInvoke.mobileGateway.configure, patch),
+    createPairingSession: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.createPairingSession),
+    cancelPairingSession: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.cancelPairingSession),
+    approvePairing: (requestId) => ipcRenderer.invoke(ipcInvoke.mobileGateway.approvePairing, requestId),
+    rejectPairing: (requestId) => ipcRenderer.invoke(ipcInvoke.mobileGateway.rejectPairing, requestId),
+    listDevices: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.listDevices),
+    revokeDevice: (deviceId) => ipcRenderer.invoke(ipcInvoke.mobileGateway.revokeDevice, deviceId),
+    revokeAllDevices: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.revokeAllDevices),
+    subscribe: (listener) => subscribe<import('../shared/mobile-gateway').MobileGatewayStatusEvent>(ipcEvent.mobileGatewayChanged, listener),
+  } satisfies NonNullable<DesktopApi['mobileGateway']>,
   crux: {
     workspaceStatus: () => invokeCrux('workspaceStatus'),
     workspacePending: () => invokeCrux('workspacePending'),

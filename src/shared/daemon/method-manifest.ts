@@ -320,6 +320,28 @@ export const IM_CHANNELS_CAP_METHODS = [
   ...BOT_CAP_METHODS
 ] as const
 
+export const MOBILE_GATEWAY_CAP_METHODS = [
+  'mobile.gateway.status',
+  'mobile.gateway.configure',
+  'mobile.gateway.pair.create',
+  'mobile.gateway.pair.cancel',
+  'mobile.gateway.pair.approve',
+  'mobile.gateway.pair.reject',
+  'mobile.gateway.devices.list',
+  'mobile.gateway.devices.revoke',
+  'mobile.gateway.devices.revokeAll'
+] as const
+
+export const MOBILE_GATEWAY_MUTATING_METHOD_NAMES = [
+  'mobile.gateway.configure',
+  'mobile.gateway.pair.create',
+  'mobile.gateway.pair.cancel',
+  'mobile.gateway.pair.approve',
+  'mobile.gateway.pair.reject',
+  'mobile.gateway.devices.revoke',
+  'mobile.gateway.devices.revokeAll'
+] as const
+
 export const PROVIDER_READ_METHOD_NAMES = [
   'external.work.capabilities',
   'external.work.projects',
@@ -497,6 +519,7 @@ export const ALL_DAEMON_METHODS = [
   ...KNOWLEDGE_CAP_METHODS,
   ...INTEGRATIONS_CAP_METHODS,
   ...IM_CHANNELS_CAP_METHODS,
+  ...MOBILE_GATEWAY_CAP_METHODS,
   'provider.read.cancel',
   ...KERNEL_CONTROL_PLANE_METHODS
 ] as const
@@ -505,7 +528,8 @@ export const ALL_MUTATING_DAEMON_METHODS: ReadonlySet<string> = new Set([
   ...KERNEL_MUTATING_METHOD_NAMES,
   ...RUNTIME_MUTATING_METHOD_NAMES,
   ...PROVIDER_MUTATING_METHOD_NAMES,
-  ...BOT_MUTATING_METHOD_NAMES
+  ...BOT_MUTATING_METHOD_NAMES,
+  ...MOBILE_GATEWAY_MUTATING_METHOD_NAMES
 ])
 
 export const CONTROL_DAEMON_METHODS: ReadonlySet<string> = new Set([
@@ -537,7 +561,9 @@ export const CONTROL_DAEMON_METHODS: ReadonlySet<string> = new Set([
   'bot.approval.respond',
   'bot.assistant.takeOverThread',
   'bot.assistant.cancelWatch',
-  'bot.preflight.cancel'
+  'bot.preflight.cancel',
+  'mobile.gateway.devices.revoke',
+  'mobile.gateway.devices.revokeAll'
 ])
 
 export const RUNTIME_WIRE_METHODS: ReadonlySet<string> = new Set([
@@ -573,6 +599,8 @@ export const PROVIDER_METHOD_SET: ReadonlySet<string> = new Set([
 
 export const BOT_METHOD_SET: ReadonlySet<string> = new Set(BOT_CAP_METHODS)
 export const BOT_MUTATING_SET: ReadonlySet<string> = new Set(BOT_MUTATING_METHOD_NAMES)
+export const MOBILE_GATEWAY_METHOD_SET: ReadonlySet<string> = new Set(MOBILE_GATEWAY_CAP_METHODS)
+export const MOBILE_GATEWAY_MUTATING_SET: ReadonlySet<string> = new Set(MOBILE_GATEWAY_MUTATING_METHOD_NAMES)
 export const CONVERSATION_METHOD_SET: ReadonlySet<string> = new Set(CONVERSATION_CAP_METHODS)
 export const NATIVE_STATE_METHOD_SET: ReadonlySet<string> = new Set(NATIVE_STATE_METHOD_NAMES)
 export const DOMAIN_HANDLED_METHOD_SET: ReadonlySet<string> = new Set([
@@ -580,6 +608,7 @@ export const DOMAIN_HANDLED_METHOD_SET: ReadonlySet<string> = new Set([
   ...RUNTIME_METHOD_SET,
   ...PROVIDER_METHOD_SET,
   ...BOT_METHOD_SET,
+  ...MOBILE_GATEWAY_METHOD_SET,
   'integration.execute',
   'provider.read.cancel'
 ])
@@ -590,6 +619,7 @@ const capabilityMethods = {
   'task-execution': TASK_EXECUTION_CAP_METHODS,
   integrations: INTEGRATIONS_CAP_METHODS,
   'im-channels': IM_CHANNELS_CAP_METHODS,
+  'mobile-gateway': MOBILE_GATEWAY_CAP_METHODS,
   team: TEAM_CAP_METHODS,
   knowledge: KNOWLEDGE_CAP_METHODS,
   pi: PI_CAP_METHODS

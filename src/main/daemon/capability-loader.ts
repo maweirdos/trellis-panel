@@ -19,6 +19,7 @@ const modules: Modules = {
   'task-execution': { requires: ['conversation'], load: () => import('./capabilities/task-execution') },
   integrations: { intent: 'settings.integrations', load: () => import('./capabilities/integrations') },
   'im-channels': { requires: ['conversation'], load: () => import('./capabilities/im-channels') },
+  'mobile-gateway': { requires: ['conversation'], load: () => import('./capabilities/mobile-gateway') },
   team: { load: () => import('./capabilities/team') },
   knowledge: { intent: 'knowledge.open', load: () => import('./capabilities/knowledge') },
   pi: { load: () => import('./capabilities/pi') }

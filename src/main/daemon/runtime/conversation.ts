@@ -235,6 +235,7 @@ export class ConversationRuntime {
   private readonly delegationContinuationParents = new Map<string, ActiveTurn>()
   private readonly unsettledTerminals = new Map<string, { turn: ActiveTurn; detail: string; terminal: ConversationNativeTerminalEvidence }>()
   private readonly threadDeletedListeners = new Set<(threadId: string) => void>()
+  private readonly threadActivityListeners = new Set<(threadIds: readonly string[], root?: string) => void>()
   private readonly turnSettledListeners = new Set<(event: BotTurnSettledEvent) => void>()
   private readonly goalClearedListeners = new Set<(threadId: string) => void>()
   private readonly threadAuthorities = new Map<string, CommandAuthority>()
@@ -247,14 +248,22 @@ export class ConversationRuntime {
     this.driverRegistry = ports.driverRegistry ?? conversationDriverRegistry
     this.eventSink = new ConversationEventSink(this.database, threadIds => {
       const notify = this.ports.onWorkspaceActivity
-      if (!notify) return
       const roots = new Set<string>()
       for (const threadId of threadIds) {
         const authority = this.activeTurns.get(threadId)?.authority ?? this.threadAuthorities.get(threadId)
         if (authority?.cwd && !authority.collaboration) roots.add(authority.cwd)
       }
-      for (const root of roots) {
-        try { notify(root) } catch { /* 失效推送回调绝不反向影响回合状态 */ }
+      if (notify) {
+        for (const root of roots) {
+          try { notify(root) } catch { /* 失效推送回调绝不反向影响回合状态 */ }
+        }
+      }
+      if (this.threadActivityListeners.size > 0 && threadIds.size > 0) {
+        const list = [...threadIds]
+        const primaryRoot = roots.size === 1 ? roots.values().next().value : undefined
+        for (const listener of [...this.threadActivityListeners]) {
+          try { listener(list, primaryRoot) } catch { /* 隔离移动端流监听异常 */ }
+        }
       }
     })
     this.attachments = new ConversationAttachmentStore(this.database)
@@ -3032,6 +3041,12 @@ export class ConversationRuntime {
     this.ports.assertOwner()
     this.threadDeletedListeners.add(listener)
     return () => { this.threadDeletedListeners.delete(listener) }
+  }
+
+  onThreadActivity(listener: (threadIds: readonly string[], root?: string) => void): () => void {
+    this.ports.assertOwner()
+    this.threadActivityListeners.add(listener)
+    return () => { this.threadActivityListeners.delete(listener) }
   }
 
   botConversationPort(): BotConversationPort {

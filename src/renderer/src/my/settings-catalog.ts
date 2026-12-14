@@ -1,4 +1,4 @@
-import { BarChart3, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, Smartphone, type LucideIcon } from 'lucide-react'
 import type { Page } from '../store'
 import type { SettingsView } from './navigation'
 
@@ -115,6 +115,16 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     view: 'network',
     group: '应用管理',
     keywords: ['网络', '服务', '端口', '地址', '访问', 'HTTP', 'network', 'port']
+  },
+  {
+    id: 'mobile',
+    title: '移动操控',
+    description: '开启手机端远程连接、扫码配对与已授权设备管理。',
+    icon: Smartphone,
+    page: 'settings',
+    view: 'mobile',
+    group: '应用管理',
+    keywords: ['手机', '移动', '远程', '操控', '扫码', '配对', '二维码', '局域网', 'Tailscale', 'iOS', 'Android', 'mobile', 'remote', 'qr', 'pairing']
   },
   {
     id: 'storage',

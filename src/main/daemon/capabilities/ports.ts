@@ -61,12 +61,49 @@ export interface PiCapability extends RuntimeCapability {
   createDriverRegistration(): ConversationDriverRegistration
 }
 
+export interface MobileConversationPort {
+  listProjects(): readonly import('../../../shared/mobile-gateway').MobileProjectSummary[]
+  resolveProject(projectId?: string, cwd?: string): import('../../../shared/mobile-gateway').MobileProjectSummary | null
+  listDrivers(projectId?: string): readonly import('../../../shared/conversation/driverCatalog').ConversationDriverSummary[]
+  describeDriver(instanceId: string, projectId?: string, refresh?: boolean): Promise<import('../../../shared/conversation/driverCatalog').ConversationDriverDescriptor>
+  listAllThreads(filter?: {
+    projectId?: string
+    filter?: import('../../../shared/mobile-gateway').MobileThreadFilter
+    q?: string
+    archived?: boolean
+  }): import('../../../shared/mobile-gateway').MobileThreadsResponse
+  searchAllThreads(input: { query: string; projectId?: string; archived?: boolean; limit?: number }): readonly import('../../../shared/conversation/desktop').ConversationAggregatedSearchMatch[]
+  createThread(input: import('../../../shared/mobile-gateway').MobileCreateThreadRequest): import('../../../shared/conversation/desktop').ConversationCommandState
+  readThread(threadId: string): import('../../../shared/mobile-gateway').MobileThreadDetailResponse | null
+  readHistory(
+    threadId: string,
+    cursor: import('../../../shared/conversation/command-runtime').ConversationThreadHistoryCursor,
+    limit?: number,
+  ): import('../../../shared/conversation/command-runtime').ConversationThreadHistoryPage | null
+  readEventDelta(
+    threadId: string,
+    cursor: import('../../../shared/conversation/command-runtime').ConversationThreadEventCursor,
+    limit?: number,
+  ): import('../../../shared/conversation/command-runtime').ConversationThreadEventPage | null
+  readCheckpointDiff(
+    threadId: string,
+    input: { runId: string; fromPhase?: 'before' | 'after'; toPhase?: 'before' | 'after' | 'workspace'; ignoreWhitespace?: boolean },
+  ): Promise<import('../../../shared/conversation/desktop').ConversationCheckpointDiffResult>
+  applyCommand(
+    threadId: string,
+    command: import('../../../shared/conversation/command-runtime').ConversationThreadCommand,
+  ): Promise<import('../../../shared/conversation/command-runtime').ConversationThreadCommandState>
+  listAllPendingRequests(): import('../../../shared/mobile-gateway').MobileApprovalsResponse
+  onThreadActivity(listener: (threadIds: readonly string[], root?: string) => void): () => void
+}
+
 export interface ConversationCapability extends RuntimeCapability {
   readonly id: 'conversation'
   botDatabase(): DatabaseSync
   onThreadDeleted(listener: (threadId: string) => void): () => void
   botConversationPort(): BotConversationPort
   managedTaskConversationPort(): ManagedTaskConversationPort
+  mobileConversationPort(): MobileConversationPort
   activityCount(): number
   ownsWorkspace(within: (path: string) => boolean): boolean
 }
@@ -158,6 +195,12 @@ export interface ImChannelsCapability extends ProviderCapability {
   getFeishuDocumentContext(signal?: AbortSignal): Promise<FeishuDocumentReadContext | null>
 }
 
+export interface MobileGatewayCapability extends DaemonCapabilityLifecycle {
+  readonly id: 'mobile-gateway'
+  dispatchMobile(request: DaemonRequest, actor: ProcessOwner, assertProduct: () => void): Promise<unknown>
+  isRunning(): boolean
+}
+
 export interface DaemonCapabilityMap {
   pi: PiCapability
   conversation: ConversationCapability
@@ -167,6 +210,7 @@ export interface DaemonCapabilityMap {
   knowledge: KnowledgeCapability
   integrations: IntegrationsCapability
   'im-channels': ImChannelsCapability
+  'mobile-gateway': MobileGatewayCapability
 }
 
 export interface DaemonCapabilityKernelPorts {

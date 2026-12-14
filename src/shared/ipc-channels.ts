@@ -91,6 +91,17 @@ export const ipcInvoke = {
     discardPreflight: 'bot:discardPreflight',
     cancelPreflight: 'bot:cancelPreflight',
   },
+  mobileGateway: {
+    getStatus: 'mobileGateway:getStatus',
+    configure: 'mobileGateway:configure',
+    createPairingSession: 'mobileGateway:createPairingSession',
+    cancelPairingSession: 'mobileGateway:cancelPairingSession',
+    approvePairing: 'mobileGateway:approvePairing',
+    rejectPairing: 'mobileGateway:rejectPairing',
+    listDevices: 'mobileGateway:listDevices',
+    revokeDevice: 'mobileGateway:revokeDevice',
+    revokeAllDevices: 'mobileGateway:revokeAllDevices',
+  },
   daemon: {
     inspectRecovery: 'daemon:inspectRecovery',
     health: 'daemon:health',
@@ -681,6 +692,7 @@ export const ipcEvent = {
   focusLastReading: 'bridge:focus-last-reading',
   daemonOpenSettings: 'daemon:open-settings',
   daemonHealthChanged: 'daemon:healthChanged',
+  mobileGatewayChanged: 'mobileGateway:changed',
   /** T4：只读审阅派发阶段进度 */
   dispatchPhase: 'bridge:dispatch-phase',
   /** cli 长任务事件流（runId 关联，成对出现） */

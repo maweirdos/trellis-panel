@@ -73,6 +73,10 @@ extraResources:
     to: open-artifact
     filter:
       - "**/*"
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/mobile-app
+    to: mobile-app
+    filter:
+      - "**/*"
   - from: node_modules/.cache/crux/node-runtime/dist/node-v24.12.0-win-x64
     to: node-runtime/win-x64
     filter:

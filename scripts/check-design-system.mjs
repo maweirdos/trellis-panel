@@ -9,20 +9,22 @@ const read = file => readFileSync(file, 'utf8')
 const root = 'src/renderer/src/'
 const webRoot = 'packages/team-web/src/'
 const workspaceRoot = 'packages/workspace-ui/src/'
-const uiRoots = [root, webRoot, workspaceRoot]
+const mobileRoot = 'packages/mobile-app/src/'
+const uiRoots = [root, webRoot, workspaceRoot, mobileRoot]
 const uiFiles = pattern => uiRoots.flatMap(dir => globSync(dir + pattern))
 const tokenFile = workspaceRoot + 'styles/my-tokens.css'
 const tokens = read(tokenFile)
 const sources = uiFiles('**/*.{ts,tsx,css}').map(read).join('\n') + read('tailwind.config.js')
 const allowedRoots = new Set([
   root + 'App.tsx', root + 'daemon/BootstrapGate.tsx', root + 'daemon/QuitDialog.tsx', root + 'daemon/LifecycleDialog.tsx',
-  webRoot + 'CruxWorkspace.tsx', webRoot + 'People.tsx'
+  webRoot + 'CruxWorkspace.tsx', webRoot + 'People.tsx',
+  mobileRoot + 'App.tsx'
 ])
 for (const file of uiFiles('**/*.tsx')) {
   const normalized = file.replace(/\\/g, '/')
   const content = read(file)
   if (!allowedRoots.has(normalized)) assert.doesNotMatch(content, /className=["'][^"']*\bmy-root\b/, `only declared host shells own typography roots: ${file}`)
-  if (normalized.startsWith(root) || normalized.startsWith(workspaceRoot)) assert.doesNotMatch(content, /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
+  if (normalized.startsWith(root) || normalized.startsWith(workspaceRoot) || normalized.startsWith(mobileRoot)) assert.doesNotMatch(content, /<select\b/, `use theme-aware Select component instead of native select: ${file}`)
   for (const match of content.matchAll(/<thead\b[^>]*className=(?:["']([^"']*)["']|\{`([^`]*)`\})/g)) {
     const cls = match[1] ?? match[2] ?? ''
     if (/\bsticky\b/.test(cls)) {
@@ -224,4 +226,4 @@ for (const size of BRAND_ICON_SIZES) {
   assert.equal(png.readUInt32BE(16), size)
   assert.equal(png.readUInt32BE(20), size)
 }
-console.log('PASS canonical tokens, dependency graph, native CJK font contract, GPU backdrop guard, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web)')
+console.log('PASS canonical tokens, dependency graph, native CJK font contract, GPU backdrop guard, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web + mobile-app)')

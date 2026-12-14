@@ -1018,6 +1018,7 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   dingtalkWorkspace?: import('./dingtalk-integration').DingTalkApi
   feishuWorkspace?: import('./feishu-integration').FeishuApi
   bot?: import('./bot-domain').BotDesktopApi
+  mobileGateway?: import('./mobile-gateway').MobileGatewayDesktopApi
   /** 置顶文档小窗：打开/聚焦（支持多开，key 去重）；theme 跟随面板主题 */
   docOpen: (opts: { key: string; title: string; file: string; theme: string }) => Promise<{
     ok: boolean

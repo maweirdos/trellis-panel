@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, X } from 'lucide-react'
 import { normalizeSettings, useApp } from '../store'
 import { useMy } from '../my/store'
@@ -17,6 +17,8 @@ import type { SettingsView } from '../my/navigation'
 import type { JSX } from 'react'
 import type { McpInfo, Settings } from '../../../shared/types'
 import { version as appVersion, license as appLicense } from '../../../../package.json'
+
+const MobileRemoteSettings = lazy(() => import('./settings/MobileRemoteSettings').then((module) => ({ default: module.MobileRemoteSettings })))
 
 export function SettingsPage(): JSX.Element {
   const settingsView = useMy((state) => state.settingsView)
@@ -67,6 +69,7 @@ export function SettingsPage(): JSX.Element {
   if (settingsView === 'voice') return <VoiceSettings />
   if (settingsView === 'usage') return <UsageSettings />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
+  if (settingsView === 'mobile') return <MobileRemoteSettings />
   if (settingsView === 'storage') return <StorageSettings />
   if (!settings) return (
     <div className="preferences-page">

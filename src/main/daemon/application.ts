@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { z } from 'zod'
 import type { DaemonRequest, ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
 import { kernelPayloads, runtimeWireSchema } from '../../shared/daemon/kernel-protocol'
-import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS, type DaemonActivity } from '../../shared/daemon/lifecycle'
+import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS, MOBILE_GATEWAY_LIFECYCLE_CONTROLS, type DaemonActivity } from '../../shared/daemon/lifecycle'
 import {
   BOT_METHOD_SET,
   capabilityForDaemonMethod,
   CONVERSATION_METHOD_SET,
   DOMAIN_HANDLED_METHOD_SET,
   JIRA_ROLLBACK_METHOD,
+  MOBILE_GATEWAY_METHOD_SET,
   RUNTIME_METHOD_SET,
   RUNTIME_MUTATING_METHOD_NAMES
 } from '../../shared/daemon/method-manifest'
@@ -655,6 +657,11 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         const im = loader?.get('im-channels')
         if (im) return metrics.call('im-channels', request.method, () => im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
       }
+      if (MOBILE_GATEWAY_LIFECYCLE_CONTROLS.includes(request.method)) {
+        assertOwner()
+        const mobile = loader?.get('mobile-gateway')
+        if (mobile) return metrics.call('mobile-gateway', request.method, () => mobile.dispatchMobile(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
+      }
       if (initialized && scope && LIFECYCLE_RUNTIME_CONTROLS.includes(request.method)) {
         assertOwner()
         return scope.run(request.workspace ?? null, () => dispatchRuntime(request.method, request.payload, {
@@ -725,6 +732,10 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           if (BOT_METHOD_SET.has(request.method)) {
             const im = await loader.ensure('im-channels')
             return metrics.call('im-channels', request.method, () => im.dispatchBot(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
+          }
+          if (MOBILE_GATEWAY_METHOD_SET.has(request.method)) {
+            const mobile = await loader.ensure('mobile-gateway')
+            return metrics.call('mobile-gateway', request.method, () => mobile.dispatchMobile(request, actor, () => assertNativeGuiGrant(context, repository.epoch, actor, nativeGui)))
           }
           if (closed) throw new DaemonError('E_UNAVAILABLE', 'Provider admission is closed for native shutdown.')
           const capId = capabilityForDaemonMethod(request.method)
@@ -890,6 +901,21 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
           }).catch(() => {
             if (!closed) process.emitWarning(`Unable to restore ${id} workspace.`, { code: 'CRUX_PROVIDER_RESTORE_FAILED' })
           })
+        }
+      }
+      const mobileStateFile = join(context.directory, 'mobile-gateway.protected.json')
+      if (existsSync(mobileStateFile)) {
+        try {
+          const parsed = JSON.parse(readFileSync(mobileStateFile, 'utf8')) as { version?: unknown; enabled?: unknown }
+          if (parsed?.version === 1 && parsed?.enabled === true) {
+            void loader.ensure('mobile-gateway').then(() => {
+              if (!closed) input.onActivity?.()
+            }).catch(() => {
+              if (!closed) process.emitWarning('Unable to restore mobile gateway capability.', { code: 'CRUX_MOBILE_GATEWAY_RESTORE_FAILED' })
+            })
+          }
+        } catch {
+          // Corrupt or unreadable state is reported when the user opens mobile gateway settings.
         }
       }
     },

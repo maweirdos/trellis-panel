@@ -7,8 +7,9 @@ import { integrationNativeRequests, integrationNativeResults, integrationNativeM
 import { providerCancellationRequests, providerCancellationResults } from '../provider-cancellation'
 import { workcopyOwnerSchema } from '../workcopy-use'
 import { daemonIdentitySchema, processOwnerSchema, workspaceGrantSchema } from './identity'
-import { BOT_LIFECYCLE_CONTROLS, daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
+import { BOT_LIFECYCLE_CONTROLS, MOBILE_GATEWAY_LIFECYCLE_CONTROLS, daemonActivitySchema, daemonLifecycleStopSchema } from './lifecycle'
 import { botRequests, botResults, BOT_MUTATING_METHODS } from '../bot-domain'
+import { mobileGatewayRequests, mobileGatewayResults, MOBILE_GATEWAY_MUTATING_METHODS } from '../mobile-gateway'
 export { daemonIdentitySchema, processOwnerSchema, workspaceGrantSchema, type DaemonIdentity, type ProcessOwner, type WorkspaceGrant } from './identity'
 import { DAEMON_LIMITS, DAEMON_PROTOCOL_VERSION, daemonPreferencesSchema } from './core'
 import { daemonPrewarmPayloadSchema, daemonPrewarmResultSchema, daemonResourceTierPayloadSchema, daemonResourceTierResultSchema } from './kernel-protocol'
@@ -59,6 +60,7 @@ export const daemonPayloads = {
   ...integrationNativeRequests,
   ...providerCancellationRequests,
   ...botRequests,
+  ...mobileGatewayRequests,
   'daemon.status': empty,
   'daemon.preferences.get': empty,
   'daemon.preferences.set': z.object({ revision: z.number().int().positive().safe(), keepRunning: z.boolean(), startup: z.enum(['client', 'login', 'manual']) }).strict(),
@@ -95,10 +97,11 @@ export const DAEMON_CONTROL_METHODS: readonly DaemonMethod[] = [
   'runtime.workflow.stop', 'runtime.workflow.cancelRevision',
   'jira.workspace.cancelRead', 'jira.workspace.cancel',
   'gitlab.workspace.cancelJob', 'dingtalk.workspace.cancelExecution',
-  ...(BOT_LIFECYCLE_CONTROLS as readonly DaemonMethod[])
+  ...(BOT_LIFECYCLE_CONTROLS as readonly DaemonMethod[]),
+  ...(MOBILE_GATEWAY_LIFECYCLE_CONTROLS as readonly DaemonMethod[])
 ]
 export type DaemonPayload<M extends DaemonMethod> = z.input<(typeof daemonPayloads)[M]>
-export const MUTATING_DAEMON_METHODS: readonly DaemonMethod[] = [...NATIVE_STATE_MUTATIONS, ...RUNTIME_MUTATING_METHODS, ...PROVIDER_MUTATING_METHODS, ...integrationNativeMutations, ...BOT_MUTATING_METHODS, 'daemon.preferences.set', 'daemon.startup.reconcile', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.workcopyRecovery', 'workspace.grant', 'workspace.revoke', 'jobs.enqueue', 'jobs.cancel']
+export const MUTATING_DAEMON_METHODS: readonly DaemonMethod[] = [...NATIVE_STATE_MUTATIONS, ...RUNTIME_MUTATING_METHODS, ...PROVIDER_MUTATING_METHODS, ...integrationNativeMutations, ...BOT_MUTATING_METHODS, ...MOBILE_GATEWAY_MUTATING_METHODS, 'daemon.preferences.set', 'daemon.startup.reconcile', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.workcopyRecovery', 'workspace.grant', 'workspace.revoke', 'jobs.enqueue', 'jobs.cancel']
 export const daemonRequestSchema = z.object({
   type: z.literal('request'), version: z.literal(DAEMON_PROTOCOL_VERSION), requestId: z.string().uuid(),
   commandId: z.string().uuid().optional(), expectedEpoch: z.string().uuid(),
@@ -115,6 +118,7 @@ export const daemonResults = {
   ...integrationNativeResults,
   ...providerCancellationResults,
   ...botResults,
+  ...mobileGatewayResults,
   'daemon.status': daemonStatusSchema, 'daemon.preferences.get': daemonPreferencesSchema,
   'daemon.preferences.set': daemonPreferencesSchema, 'daemon.stop': z.object({ state: z.literal('stopping') }).strict(),
   'daemon.lifecycle.admit': z.object({ admitted: z.literal(true) }).strict(),

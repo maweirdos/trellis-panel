@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { kernelPayloads, DAEMON_LIMITS } from '../../shared/daemon/kernel-protocol'
-import { ALL_MUTATING_DAEMON_METHODS, BOT_MUTATING_SET } from '../../shared/daemon/method-manifest'
+import { ALL_MUTATING_DAEMON_METHODS, BOT_MUTATING_SET, MOBILE_GATEWAY_METHOD_SET } from '../../shared/daemon/method-manifest'
 import type { DaemonRequest, DaemonStatus, ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
 import type { DaemonContext } from './context'
 import type { DaemonLease } from './lease'
@@ -18,7 +18,7 @@ import { canonicalDirectory } from '../platform/path-utils'
 import { assertNativeGuiGrant, type NativeGuiAuthority } from './native-gui-grant'
 import { isBoundedWorkcopyCleanup } from '../../shared/workcopy-use'
 import { isBoundedNativeTaskControl } from '../../shared/daemon/task-control-guard'
-import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS } from '../../shared/daemon/lifecycle'
+import { BOT_LIFECYCLE_CONTROLS, LIFECYCLE_RUNTIME_CONTROLS, MOBILE_GATEWAY_LIFECYCLE_CONTROLS } from '../../shared/daemon/lifecycle'
 
 export class DaemonDispatcher {
   private stopping = false
@@ -89,10 +89,11 @@ export class DaemonDispatcher {
     return actual
   }
   async dispatch(request: DaemonRequest, actor: ProcessOwner, nativeGui?: NativeGuiAuthority): Promise<unknown> {
-    if (request.method.startsWith('feishu.workspace.') || request.method.startsWith('runtime.private') || request.method === 'runtime.workflowCutover' || request.method.startsWith('runtime.taskExecution') || request.method === 'runtime.cruxProgress' || request.method === 'runtime.workcopyUse' || request.method === 'runtime.workcopyCleanup' || BOT_MUTATING_SET.has(request.method)) assertNativeGuiGrant(this.context, this.lease.epoch, actor, nativeGui)
+    if (request.method.startsWith('feishu.workspace.') || request.method.startsWith('runtime.private') || request.method === 'runtime.workflowCutover' || request.method.startsWith('runtime.taskExecution') || request.method === 'runtime.cruxProgress' || request.method === 'runtime.workcopyUse' || request.method === 'runtime.workcopyCleanup' || BOT_MUTATING_SET.has(request.method) || MOBILE_GATEWAY_METHOD_SET.has(request.method)) assertNativeGuiGrant(this.context, this.lease.epoch, actor, nativeGui)
     const management = ['daemon.status', 'daemon.stop', 'daemon.lifecycle.admit', 'daemon.lifecycle.resolve', 'daemon.workcopyRecovery', 'daemon.logs', 'daemon.resourceTier', 'daemon.prewarm', 'commands.get'].includes(request.method)
       || LIFECYCLE_RUNTIME_CONTROLS.includes(request.method)
       || BOT_LIFECYCLE_CONTROLS.includes(request.method)
+      || MOBILE_GATEWAY_LIFECYCLE_CONTROLS.includes(request.method)
       || isBoundedWorkcopyCleanup(request.method, request.payload)
       || isBoundedNativeTaskControl(request.method, request.payload)
     if ((this.checkingIdle || this.stopping) && !management) throw new DaemonError(this.stopping ? 'E_UNAVAILABLE' : 'E_BUSY', 'Native admission is closed while the original daemon owner is checking shutdown.')
@@ -174,7 +175,7 @@ export class DaemonDispatcher {
     if (request.expectedEpoch !== this.lease.epoch) throw new DaemonError('E_CONFLICT', 'Daemon epoch changed. Reconnect and inspect the original command receipt.')
     const mutating = ALL_MUTATING_DAEMON_METHODS.has(request.method)
     if (mutating && !request.commandId) throw new DaemonError('E_INVALID_ARG', 'Mutations require a stable commandId.')
-    if (this.stopping && mutating && request.method !== 'daemon.stop' && request.method !== 'daemon.workcopyRecovery' && !LIFECYCLE_RUNTIME_CONTROLS.includes(request.method) && !BOT_LIFECYCLE_CONTROLS.includes(request.method) && !isBoundedWorkcopyCleanup(request.method, request.payload) && !isBoundedNativeTaskControl(request.method, request.payload)) throw new DaemonError('E_UNAVAILABLE', 'Daemon is stopping. Inspect the retained command receipt.')
+    if (this.stopping && mutating && request.method !== 'daemon.stop' && request.method !== 'daemon.workcopyRecovery' && !LIFECYCLE_RUNTIME_CONTROLS.includes(request.method) && !BOT_LIFECYCLE_CONTROLS.includes(request.method) && !MOBILE_GATEWAY_LIFECYCLE_CONTROLS.includes(request.method) && !isBoundedWorkcopyCleanup(request.method, request.payload) && !isBoundedNativeTaskControl(request.method, request.payload)) throw new DaemonError('E_UNAVAILABLE', 'Daemon is stopping. Inspect the retained command receipt.')
     // The private original lease remains cleanable after grant revocation.
     if (request.workspace && !isBoundedWorkcopyCleanup(request.method, request.payload) && !isBoundedNativeTaskControl(request.method, request.payload)) this.workspace(request)
     if (this.domains?.handles(request.method)) return this.domains.dispatch(request, actor, nativeGui)

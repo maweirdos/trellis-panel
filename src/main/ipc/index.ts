@@ -638,6 +638,19 @@ export function registerIpc(deps: WindowDeps): void {
   )
 
   registerLazyIpc(
+    'mobile-gateway',
+    collectChannels(ipcInvoke.mobileGateway),
+    async () => {
+      const pending = import('./mobile-gateway')
+      trackLazyCleanupLoad('mobile-gateway', pending)
+      const mod = await pending
+      registerLazySyncCleanup('mobile-gateway', mod.stopMobileGatewayPolling)
+      return mod
+    },
+    (mod) => mod.registerMobileGatewayIpc(deps)
+  )
+
+  registerLazyIpc(
     'acp',
     excludeChannels(collectChannels(ipcInvoke.acp), [
       ipcInvoke.acp.piWebPreviewOpen,

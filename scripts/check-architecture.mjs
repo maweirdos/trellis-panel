@@ -16,6 +16,7 @@ const dot = process.argv.includes('--dot')
 const shared = 'src/shared'
 const renderer = 'src/renderer'
 const web = 'packages/team-web/src'
+const mobileApp = 'packages/mobile-app/src'
 const workspaceUi = 'packages/workspace-ui/src'
 const browserHost = renderer + '/src/hosts/web'
 const daemonLifecycle = new Set(['src/main/services/gui-lifecycle.ts', 'src/main/services/daemon-lifecycle-dialog.ts'])
@@ -34,6 +35,7 @@ const hosts = new Map([
   ['src/main', { node: true, electron: true, imports: [shared] }],
   ['packages/team-service/src', { node: true, imports: [shared] }],
   [web, { imports: [browserHost, workspaceUi, shared] }],
+  [mobileApp, { imports: [workspaceUi, shared, 'resources/brand'] }],
   ...globSync('adapters/*', { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => ['adapters/' + entry.name, standalone]),
   ['adapters', standalone],
@@ -53,6 +55,11 @@ const config = ts.readConfigFile(resolve('tsconfig.web.json'), ts.sys.readFile)
 if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'))
 const { options, errors } = ts.convertCompilerOptionsFromJson(config.config.compilerOptions, root)
 if (errors.length) throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, '\n'))
+options.paths = {
+  ...(options.paths ?? {}),
+  '@mobile/*': ['packages/mobile-app/src/*'],
+  '@brand/*': ['resources/brand/*']
+}
 const canonical = name => ts.sys.useCaseSensitiveFileNames ? name : name.toLowerCase()
 const paths = new Map(files.map(file => [canonical(resolve(file)), file]))
 const declaration = /\.d\.[cm]?ts$/i
@@ -126,10 +133,11 @@ function literalReferences(source) {
 const parse = (name, code) => ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false)
 const references = new Map()
 const typedEntries = []
-for (const file of globSync([web + '/**/*.css', workspaceUi + '/**/*.css'])) {
+for (const file of globSync([web + '/**/*.css', workspaceUi + '/**/*.css', mobileApp + '/**/*.css'])) {
   const source = readFileSync(file, 'utf8')
   const allowed = [workspaceUi, 'resources/brand']
   if (resolve(file).startsWith(resolve(web) + sep)) allowed.push(web)
+  if (resolve(file).startsWith(resolve(mobileApp) + sep)) allowed.push(mobileApp)
   for (const match of source.matchAll(/(?:@import\s+(?:url\(\s*)?|url\(\s*)['"]?([^'"\s)]+)/g)) {
     const specifier = match[1]
     if (specifier.startsWith('@/') || specifier.includes('src/renderer/') ||
@@ -150,7 +158,7 @@ for (const file of files) {
       /\bgetPath\s*\(\s*['"`]userData['"`]\s*\)/.test(content)) {
     violations.add(file + ' must resolve application data through platform/storage-paths')
   }
-  if ((file.startsWith('src/') || file.startsWith(web + '/') || file.startsWith(workspaceUi + '/')) && /\bwindow\.trellis\b|\bTrellisApi\b/.test(content)) {
+  if ((file.startsWith('src/') || file.startsWith(web + '/') || file.startsWith(mobileApp + '/') || file.startsWith(workspaceUi + '/')) && /\bwindow\.trellis\b|\bTrellisApi\b/.test(content)) {
     violations.add(file + ' must use window.crux and DesktopApi')
   }
   if (file.startsWith('src/') || file.startsWith('packages/')) {
