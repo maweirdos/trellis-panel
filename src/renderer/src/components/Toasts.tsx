@@ -18,13 +18,46 @@ function Toast({ toast, hidden, closing }: { toast: ToastItem; hidden: boolean; 
   const [expanded, setExpanded] = useState(false)
   const paused = hidden || hovered || focused || expanded || closing
   const durationMs = toast.durationMs ?? (toast.kind === 'error' || toast.kind === 'warn' ? 9000 : 5000)
+  const remainingRef = useRef(durationMs)
+  const startedAtRef = useRef<number | null>(null)
+  const budgetKeyRef = useRef(`${toast.id}:${durationMs}`)
+  const budgetKey = `${toast.id}:${durationMs}`
+  if (budgetKeyRef.current !== budgetKey) {
+    budgetKeyRef.current = budgetKey
+    remainingRef.current = durationMs
+    startedAtRef.current = null
+  }
   const task = toast.task
   const canOpenTask = Boolean(task && projectRootKey(task.projectRoot) === projectRootKey(root))
 
   useEffect(() => {
-    if (paused) return
-    const timer = setTimeout(() => dismiss(toast.id), durationMs)
-    return () => clearTimeout(timer)
+    if (paused) {
+      if (startedAtRef.current !== null) {
+        const elapsed = Math.max(0, Date.now() - startedAtRef.current)
+        remainingRef.current = Math.max(0, remainingRef.current - elapsed)
+        startedAtRef.current = null
+      }
+      return
+    }
+    const waitMs = Math.max(0, remainingRef.current)
+    if (waitMs === 0) {
+      dismiss(toast.id)
+      return
+    }
+    startedAtRef.current = Date.now()
+    const timer = window.setTimeout(() => {
+      remainingRef.current = 0
+      startedAtRef.current = null
+      dismiss(toast.id)
+    }, waitMs)
+    return () => {
+      window.clearTimeout(timer)
+      if (startedAtRef.current !== null) {
+        const elapsed = Math.max(0, Date.now() - startedAtRef.current)
+        remainingRef.current = Math.max(0, remainingRef.current - elapsed)
+        startedAtRef.current = null
+      }
+    }
   }, [dismiss, toast.id, durationMs, paused])
 
   const openTask = (): void => {
