@@ -18,11 +18,18 @@ import {
 let cache: PersonalWorkspace | null = null
 let writing = false
 const authorityObservers = new Set<() => void>()
+const mutationObservers = new Set<() => void>()
 
 /** Subscribe to committed local authority changes, including explicit resets. */
 export function onLocalCruxAuthorityChanged(observer: () => void): () => void {
   authorityObservers.add(observer)
   return () => { authorityObservers.delete(observer) }
+}
+
+/** Subscribe to any committed local snapshot mutation (used by desktop automation runtime). */
+export function onLocalCruxSnapshotMutated(observer: () => void): () => void {
+  mutationObservers.add(observer)
+  return () => { mutationObservers.delete(observer) }
 }
 
 function authorityFingerprint(snapshot: CruxSnapshot): string {
@@ -36,6 +43,12 @@ function authorityFingerprint(snapshot: CruxSnapshot): string {
 function notifyAuthorityChanged(): void {
   for (const observer of authorityObservers) {
     try { observer() } catch { process.emitWarning('Local collaboration authority notification failed', { code: 'CRUX_AUTHORITY_NOTIFICATION' }) }
+  }
+}
+
+function notifySnapshotMutated(): void {
+  for (const observer of mutationObservers) {
+    try { observer() } catch { /* ignore observer error */ }
   }
 }
 
@@ -102,6 +115,7 @@ export function resetDemoSnapshot(): CruxSnapshot {
   persist(state)
   cache = state
   notifyAuthorityChanged()
+  notifySnapshotMutated()
   return structuredClone(snapshot)
 }
 
@@ -141,6 +155,7 @@ export function mutatePersonalWorkspace<T>(fn: (draft: PersonalWorkspace) => T):
     persist(committed)
     cache = committed
     if (authorityFingerprint(committed.snapshot) !== previousAuthority) notifyAuthorityChanged()
+    notifySnapshotMutated()
     return { result, snapshot: draft }
   } finally {
     writing = false

@@ -88,7 +88,6 @@ function reportStartup(outcome: Parameters<typeof recordDesktopStartup>[2], stat
   if (outcome === 'cancelled') console.info('[crux] 已取消重启，原会话继续运行。')
   else console.error(`[crux] 桌面启动未完成 (${outcome}${state?.failure ? ` / ${state.failure.code}` : ''})，可运行 npm run doctor 查看诊断。`)
 }
-let collaborationTimer: ReturnType<typeof setInterval> | null = null
 let quitGate: ReturnType<DesktopRuntimeDeps['createDaemonQuitGate']> | undefined
 
 nativeTheme.on('updated', () => {
@@ -733,7 +732,7 @@ if (!gotLock) {
           () => deps.setDesktopTeamAdmissionClosed(true),
           () => deps.setRuntimeClientAdmissionClosed(true)
         ] : []),
-        () => { if (collaborationTimer) { clearInterval(collaborationTimer); collaborationTimer = null } },
+        ...(deps ? [() => deps.cruxAutomationRuntime.stop()] : []),
         () => daemonHealthCoordinator.stop(),
         () => stopMemoryPressureMonitor(),
         ...(deps ? [
@@ -856,7 +855,7 @@ if (!gotLock) {
         disposeDaemonTray()
         tray?.destroy()
         tray = null
-        if (collaborationTimer) { clearInterval(collaborationTimer); collaborationTimer = null }
+        deps.cruxAutomationRuntime.stop()
         stopMemoryPressureMonitor()
         deps.stopTimers()
         deps.stopInbox()
@@ -954,13 +953,11 @@ if (!gotLock) {
       daemonHealthCoordinator.start((snapshot) => deps.broadcastToWindows(ipcEvent.daemonHealthChanged, snapshot))
       deps.resumeDesktopTeamBackground()
       deps.resumeCruxWorkspace()
-      const tickCollaboration = (): void => {
-        try { deps.tickScheduledAutomations() }
-        catch (error) { console.warn('协作定时规则检查失败', error) }
-      }
-      collaborationTimer = setInterval(tickCollaboration, 30_000)
-      collaborationTimer.unref()
-      tickCollaboration()
+      deps.cruxAutomationRuntime.configureWindowHooks({
+        getMain: () => win,
+        showMain: () => showMain()
+      })
+      deps.cruxAutomationRuntime.start()
       const coldLink = deps.parseDeepLink(process.argv)
       if (coldLink) deps.handleDeepLink(coldLink, bridgeHandlers(), deps.getSettings().bridgeToken)
       deps.startInbox({

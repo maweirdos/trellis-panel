@@ -28,6 +28,7 @@ import { readConversationUsageLimits } from '../services/conversation/providers/
 import { captureDesktopConversationTask, conversationTaskDirectoryName } from '../services/conversation/task-scope'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../services/private-conversations/files'
 import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
+import { cruxAutomationRuntime } from '../services/crux/automation-runtime'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import { registerProjectWorkbenchIpc } from './project-workbench'
 import { registerModelCollaborationIpc } from './model-collaboration'
@@ -92,6 +93,8 @@ function findRegisteredRecentProject(userData: string, requestedRoot: string): s
   if (!isInsideTaskWorkspace(userData, requestedRoot)) {
     const trusted = getTaskExecutionOrchestrator().findTrustedExecutionRoot(requestedRoot)
     if (trusted) return trusted
+    const automationRoot = cruxAutomationRuntime.findTrustedAutomationRoot(requestedRoot)
+    if (automationRoot) return automationRoot
   }
   return null
 }

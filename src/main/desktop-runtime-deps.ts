@@ -48,6 +48,7 @@ export {
 export { setWorkflowAdmissionClosed } from './services/workflow-admission-flag'
 export { resumeDesktopTeamBackground, setDesktopTeamAdmissionClosed, closeDesktopTeamService, withDesktopTeamService } from './services/team-desktop'
 export { tickScheduledAutomations } from './services/crux/planning'
+export { cruxAutomationRuntime } from './services/crux/automation-runtime'
 export { resumeCruxWorkspace, closeCruxWorkspace, configureCruxConnectionService } from './services/crux/connection-service'
 export { ensureTeamGitlabConnection } from './services/integrations/team-gitlab'
 

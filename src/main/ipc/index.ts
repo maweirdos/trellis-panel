@@ -711,6 +711,13 @@ export function registerIpc(deps: WindowDeps): void {
   )
 
   registerLazyIpc(
+    'crux-automation',
+    collectChannels(ipcInvoke.cruxAutomation),
+    () => import('./crux-automation'),
+    (mod) => mod.registerCruxAutomationIpc(deps)
+  )
+
+  registerLazyIpc(
     'model-usage',
     collectChannels(ipcInvoke.modelUsage),
     async () => {
