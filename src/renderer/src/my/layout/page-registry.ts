@@ -44,6 +44,7 @@ export const TaskDetail = lazy(loaders.taskDetail)
 const preloaded = new Set<LoaderKey>()
 const resolved = new Set<LoaderKey>()
 let artifactsDataPreloaded = false
+let cruxSurfaceChunkPreloaded = false
 
 /** 轻量预热个人产物本地磁盘索引（不唤醒重型 daemon，零窗口开销），让首次进入产物页秒加载。 */
 function preloadPersonalArtifactsData(): void {
@@ -55,9 +56,28 @@ function preloadPersonalArtifactsData(): void {
   ])
 }
 
+/** 定向预热工作台默认首屏分包与快照（仅在确实要进入 crux 路由时调用，不做全站无差别预热）。 */
+function preloadCruxInitialSurface(): void {
+  if (!cruxSurfaceChunkPreloaded) {
+    cruxSurfaceChunkPreloaded = true
+    void import('../../crux/TaskWorkspace').catch(() => {
+      cruxSurfaceChunkPreloaded = false
+    })
+  }
+  void import('../../crux/store')
+    .then((m) => {
+      const state = m.useCrux.getState()
+      if (!state.snapshot && !state.loadError) void state.bootstrap()
+    })
+    .catch(() => undefined)
+}
+
 function preloadKey(key: LoaderKey): void {
   if (key === 'knowledge' || key === 'creations') {
     preloadPersonalArtifactsData()
+  }
+  if (key === 'crux') {
+    preloadCruxInitialSurface()
   }
   if (preloaded.has(key)) return
   preloaded.add(key)

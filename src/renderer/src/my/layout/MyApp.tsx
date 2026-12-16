@@ -448,7 +448,7 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
                     {isSettingsSlot
                       ? <SettingsWorkspace activePage={effectiveSettingsPage} />
                       : (slotContent && <PageFrame page={slot}>{slotContent}</PageFrame>)}
-                    <StartupContentCommit active={isActive} />
+                    {slot !== 'crux' && <StartupContentCommit active={isActive} />}
                   </ErrorBoundary>
                 </LazyStage>
               </div>

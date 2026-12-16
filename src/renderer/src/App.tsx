@@ -20,6 +20,8 @@ import { getReading } from './utils/reading'
 import { attachDocumentChangedSource } from './reader/document-session-hub'
 import { dispatchEscKey } from '../../../packages/workspace-ui/src/esc-layer'
 import { MyApp } from './my/layout/MyApp'
+import { preloadPage } from './my/layout/page-registry'
+import { loadLastNavigationLocation } from './my/navigation-preferences'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
 import { ensureDaemonHealthSubscribed, notifyRendererDaemonIssue, shouldSuppressDaemonCascadeError, useDaemonHealth } from './daemon/useDaemonHealth'
@@ -181,7 +183,11 @@ function AppWindow(): JSX.Element {
   const hasProject = useApp((s) => Boolean(s.snapshot?.meta.root))
   const startup = useContext(StartupContext)
   const bootstrapped = useApp((s) => s.bootstrapped)
-  const [onboardingOpen, setOnboardingOpen] = useState(false)
+  const [onboardingOpen, setOnboardingOpen] = useState(() => {
+    if (hasIpc || window.location.protocol !== 'http:') return false
+    const params = new URLSearchParams(window.location.search)
+    return params.get('my') === '1' && params.get('onboarding') === '1'
+  })
   const [onboardingNeedsCompletion, setOnboardingNeedsCompletion] = useState(false)
   const [onboardingStorageUnavailable, setOnboardingStorageUnavailable] = useState(false)
   const onboardingFinishLock = useRef(false)
@@ -256,7 +262,14 @@ function AppWindow(): JSX.Element {
 
   useEffect(() => {
     let current = true
-    if (hasIpc && !docMode) void bootstrap().catch(error => { if (current) setBootstrapFailure({ error }) })
+    if (hasIpc && !docMode) {
+      // 冷启动时仅定向预热上次停留的目标首屏分包与快照，与主 bootstrap 并行，避免全站预热风暴
+      if (!capsuleMode && !quickTodoMode) {
+        const saved = loadLastNavigationLocation()
+        if (saved?.page) preloadPage(saved.page)
+      }
+      void bootstrap().catch(error => { if (current) setBootstrapFailure({ error }) })
+    }
     return () => { current = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -365,6 +378,9 @@ function AppWindow(): JSX.Element {
           <MyApp />
         </Suspense>
         {hasProject && <ApplicationDock />}
+        <Modal open={onboardingOpen} fullScreen ariaLabel="首次设置" onClose={() => undefined}>
+          <LazyStage variant="page"><OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} /></LazyStage>
+        </Modal>
       </div>
     )
   }

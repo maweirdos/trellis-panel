@@ -75,6 +75,7 @@ interface CruxState {
 
 let snapshotTicket = 0
 let snapshotRead: { ticket: number; requiredRevision: number } | undefined
+let initialBootstrapInFlight: { ticket: number; promise: Promise<void> } | undefined
 let workspaceTicket = 0
 let pendingWrites = 0
 let switchingWorkspace = false
@@ -144,31 +145,47 @@ export const useCrux = create<CruxState>()((set, get) => ({
       return
     }
     if (pendingWrites || switchingWorkspace) return
+    if (
+      !get().snapshot
+      && !get().loadError
+      && initialBootstrapInFlight
+      && snapshotRead?.ticket === snapshotTicket
+      && snapshotRead.requiredRevision === 0
+      && initialBootstrapInFlight.ticket === snapshotTicket
+    ) {
+      return initialBootstrapInFlight.promise
+    }
     pendingRefresh = false
     const ticket = ++snapshotTicket
     const read = { ticket, requiredRevision: 0 }
     snapshotRead = read
-    try {
-      const result = await api.crux.snapshot()
-      if (ticket !== snapshotTicket) return
-      if (result.ok) {
-        const context = result.context ?? get().workspaceContext
-        if (context.state === 'connected' && context.revision < read.requiredRevision && sameAuthority(context, get().workspaceContext)) {
-          return get().bootstrap()
+    const isInitialRead = !get().snapshot
+    const runRead = (async () => {
+      try {
+        const result = await api.crux.snapshot()
+        if (ticket !== snapshotTicket) return
+        if (result.ok) {
+          const context = result.context ?? get().workspaceContext
+          if (context.state === 'connected' && context.revision < read.requiredRevision && sameAuthority(context, get().workspaceContext)) {
+            return get().bootstrap()
+          }
+          const changed = context.key !== get().workspaceContext.key
+          if (changed) workspaceTicket++
+          set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null,
+            ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null } : {}) })
         }
-        const changed = context.key !== get().workspaceContext.key
-        if (changed) workspaceTicket++
-        set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null,
-          ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null } : {}) })
+        else if (result.context?.state === 'offline' && sameAuthority(result.context, get().workspaceContext) && get().snapshot) {
+          set({ workspaceContext: result.context })
+        } else set({ loadError: result.error, ...(result.context ? { workspaceContext: result.context, ...(result.context.state === 'access-revoked' ? { snapshot: null, openTaskId: null, createTaskOpen: false } : {}) } : {}) })
+      } catch (error) {
+        if (ticket === snapshotTicket) set({ loadError: error instanceof Error ? error.message : String(error) })
+      } finally {
+        if (snapshotRead === read) snapshotRead = undefined
+        if (initialBootstrapInFlight?.ticket === ticket) initialBootstrapInFlight = undefined
       }
-      else if (result.context?.state === 'offline' && sameAuthority(result.context, get().workspaceContext) && get().snapshot) {
-        set({ workspaceContext: result.context })
-      } else set({ loadError: result.error, ...(result.context ? { workspaceContext: result.context, ...(result.context.state === 'access-revoked' ? { snapshot: null, openTaskId: null, createTaskOpen: false } : {}) } : {}) })
-    } catch (error) {
-      if (ticket === snapshotTicket) set({ loadError: error instanceof Error ? error.message : String(error) })
-    } finally {
-      if (snapshotRead === read) snapshotRead = undefined
-    }
+    })()
+    if (isInitialRead) initialBootstrapInFlight = { ticket, promise: runRead }
+    return runRead
   },
 
   selectWorkspace: async (connectionId) => {

@@ -2221,6 +2221,98 @@ button.collab-agent-meta-item:active {
   color: var(--my-txt-secondary);
 }
 
+/* 工作台首屏保外壳骨架屏与加载就绪柔入（纯光学淡入，零位移跳变） */
+@keyframes collab-skeleton-delay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes collab-workspace-ready-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.collab-skeleton-surface {
+  opacity: 0;
+  animation: collab-skeleton-delay-in var(--my-motion-fast) var(--my-ease-out) var(--my-motion-loading-delay) forwards;
+}
+
+.collab-workspace-reveal {
+  animation: collab-workspace-ready-in var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.collab-skeleton-sidebar {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: var(--my-space-20);
+  padding: var(--my-space-14) var(--my-space-12);
+}
+
+.collab-skeleton-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+}
+
+.collab-skeleton-nav-children {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  margin-left: var(--my-space-12);
+  padding-left: var(--my-space-12);
+  border-left: 1px solid var(--my-border-subtle);
+}
+
+.collab-skeleton-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--my-bg-canvas);
+}
+
+.collab-skeleton-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  min-height: var(--my-workspace-header-height);
+  padding: var(--my-space-10) var(--my-space-20);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.collab-skeleton-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  font-size: var(--my-text-sm);
+  color: var(--my-txt-secondary);
+}
+
+.collab-skeleton-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.collab-skeleton-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: var(--my-space-8) var(--my-space-20);
+}
+
+.collab-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-12);
+  min-height: var(--my-space-44);
+  padding: var(--my-space-10) 0;
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .auto-starter-card,
   .auto-row,
@@ -2229,5 +2321,10 @@ button.collab-agent-meta-item:active {
   }
   .auto-starter-card:active {
     transform: none;
+  }
+  .collab-skeleton-surface,
+  .collab-workspace-reveal {
+    animation: none;
+    opacity: 1;
   }
 }

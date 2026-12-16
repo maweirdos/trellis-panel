@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import { observeCollaborationWorkspace, useCrux } from './store'
@@ -6,13 +6,16 @@ import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { useActiveExternalRefresh } from '../external-work/useActiveExternalRefresh'
-import { Button, LazyStage, Modal } from '../my/ui'
+import { BrandLoader, Button, LazyStage, Modal, SkeletonBlock, SkeletonGroup } from '../my/ui'
+import { StartupContentCommit } from '../daemon/StartupContext'
 import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
 import { RuntimeUpdateDock } from '../my/layout/RuntimeUpdateCard'
 import type { WebInvitationCapability } from './pages/MembersPage'
 import './collaboration.css'
+
+const STARTUP_REVEAL_FALLBACK_MS = 1_200
 
 const CruxCommandPalette = lazy(() => import('./CruxCommandPalette').then((m) => ({ default: m.CruxCommandPalette })))
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })))
@@ -59,6 +62,88 @@ export function useCollaborationWorkspace(active = true): number {
   return now
 }
 
+function CruxWorkspaceSkeleton({
+  host,
+  collapsed,
+  sidebarStyle,
+  label
+}: {
+  host: 'desktop' | 'web'
+  collapsed: boolean
+  sidebarStyle: CSSProperties
+  label: string
+}): JSX.Element {
+  return (
+    <div className="collab-workspace collab-skeleton-surface" data-host={host} aria-label={label}>
+      <ContextRegion collapsed={host === 'desktop' && collapsed}>
+        <aside aria-hidden="true" style={sidebarStyle} className="collab-sidebar">
+          <SidebarResizeHandle />
+          <SkeletonGroup className="collab-skeleton-sidebar" aria-label={label}>
+            <div className="collab-skeleton-nav-group">
+              <SkeletonBlock width="42%" height={11} />
+              <SkeletonBlock width="84%" height={28} />
+              <SkeletonBlock width="76%" height={28} />
+              <SkeletonBlock width="68%" height={28} />
+            </div>
+            <div className="collab-skeleton-nav-group">
+              <SkeletonBlock width="36%" height={11} />
+              <SkeletonBlock width="88%" height={28} />
+              <div className="collab-skeleton-nav-children">
+                <SkeletonBlock width="72%" height={24} />
+                <SkeletonBlock width="64%" height={24} />
+                <SkeletonBlock width="78%" height={24} />
+              </div>
+            </div>
+          </SkeletonGroup>
+          {host === 'desktop' && <RuntimeUpdateDock />}
+        </aside>
+      </ContextRegion>
+
+      <div className="collab-main is-task-workspace">
+        <div className="collab-skeleton-main">
+          <div className="collab-skeleton-header">
+            <div className="collab-skeleton-status" role="status" aria-live="polite" aria-busy="true">
+              <BrandLoader size={16} variant="grid" />
+              <span>{label}</span>
+            </div>
+            <SkeletonGroup className="collab-skeleton-toolbar" aria-label={label}>
+              <SkeletonBlock width={68} height={26} />
+              <SkeletonBlock width={84} height={26} />
+            </SkeletonGroup>
+          </div>
+          <SkeletonGroup className="collab-skeleton-list" aria-label={label}>
+            <div className="collab-skeleton-row">
+              <SkeletonBlock width={16} height={16} shape="round" />
+              <SkeletonBlock width="38%" height={14} />
+              <SkeletonBlock width={58} height={20} shape="pill" className="ml-auto" />
+            </div>
+            <div className="collab-skeleton-row">
+              <SkeletonBlock width={16} height={16} shape="round" />
+              <SkeletonBlock width="52%" height={14} />
+              <SkeletonBlock width={64} height={20} shape="pill" className="ml-auto" />
+            </div>
+            <div className="collab-skeleton-row">
+              <SkeletonBlock width={16} height={16} shape="round" />
+              <SkeletonBlock width="44%" height={14} />
+              <SkeletonBlock width={52} height={20} shape="pill" className="ml-auto" />
+            </div>
+            <div className="collab-skeleton-row">
+              <SkeletonBlock width={16} height={16} shape="round" />
+              <SkeletonBlock width="60%" height={14} />
+              <SkeletonBlock width={60} height={20} shape="pill" className="ml-auto" />
+            </div>
+            <div className="collab-skeleton-row">
+              <SkeletonBlock width={16} height={16} shape="round" />
+              <SkeletonBlock width="34%" height={14} />
+              <SkeletonBlock width={54} height={20} shape="pill" className="ml-auto" />
+            </div>
+          </SkeletonGroup>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, automationsOnly = false, onOpenHelpGuide, onStartCurrentGuideTour }: {
   host?: 'desktop' | 'web'
   webInvitation?: WebInvitationCapability
@@ -84,11 +169,31 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const sidebarStyle = useSidebarWidthStyle()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [orgDialogOpen, setOrgDialogOpen] = useState(false)
+  const [startupRevealExpired, setStartupRevealExpired] = useState(false)
+  const hadLoadingBeforeSnapshotRef = useRef(!snapshot)
   const isVisible = host === 'web' || activeRoute === 'crux'
   const now = useCollaborationWorkspace(isVisible)
   useActiveExternalRefresh(host === 'desktop' && isVisible)
   const space = snapshot?.spaces.find((entry) => entry.id === currentSpaceId)
   const enabledModules = resolveSpaceModules(space)
+  const loadingLabel = automationsOnly
+    ? '正在加载自动化'
+    : workspaceContext.state === 'local'
+      ? '正在加载本机工作台'
+      : workspaceContext.projectName
+        ? `正在加载 ${workspaceContext.projectName}`
+        : '正在加载团队空间'
+
+  useEffect(() => {
+    if (!snapshot) hadLoadingBeforeSnapshotRef.current = true
+  }, [snapshot])
+
+  // 冷启动期间优先等快照与首屏视图就绪再撤除品牌启动页；慢网/远端场景设 1.2s 上限兜底，避免久留启动页
+  useEffect(() => {
+    if (host !== 'desktop' || automationsOnly || !isVisible || startupRevealExpired) return
+    const timer = window.setTimeout(() => setStartupRevealExpired(true), STARTUP_REVEAL_FALLBACK_MS)
+    return () => window.clearTimeout(timer)
+  }, [host, automationsOnly, isVisible, startupRevealExpired])
 
   // 当前所在功能模块在空间设置中被关闭时，自动平滑回退到任务视图
   useEffect(() => {
@@ -104,17 +209,36 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     if (disabled) setModule('tasks')
   }, [space, module, enabledModules, setModule])
 
-  if (loadError) return <div className="grid h-full place-items-center p-6"><div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary"><p>{loadError}</p><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>{host === 'desktop' && <Suspense fallback={null}><ConnectionPanel /></Suspense>}</div></div>
-  if (!snapshot) {
+  if (loadError) {
     return (
-      <LazyStage
-        variant="page"
-        loading
-        animateOnlyAfterLoad
-        label={automationsOnly ? '正在加载自动化' : '正在加载团队协作'}
-      >
-        {null}
-      </LazyStage>
+      <div className="grid h-full place-items-center p-6">
+        <div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary">
+          <p>{loadError}</p>
+          <Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>
+          {host === 'desktop' && <Suspense fallback={null}><ConnectionPanel /></Suspense>}
+        </div>
+        {host === 'desktop' && !automationsOnly && <StartupContentCommit active={isVisible} />}
+      </div>
+    )
+  }
+  if (!snapshot) {
+    if (automationsOnly) {
+      return (
+        <LazyStage variant="subview" layout="flow" loading label={loadingLabel}>
+          {null}
+        </LazyStage>
+      )
+    }
+    return (
+      <>
+        <CruxWorkspaceSkeleton
+          host={host}
+          collapsed={collapsed}
+          sidebarStyle={sidebarStyle}
+          label={loadingLabel}
+        />
+        {host === 'desktop' && startupRevealExpired && <StartupContentCommit active={isVisible} />}
+      </>
     )
   }
   const inboxSummary = computeCrossSpaceInboxSummary(snapshot, currentSpaceId, now)
@@ -140,8 +264,12 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
 
   return (
-    <LazyStage variant="page" loading={false} animateOnlyAfterLoad label={automationsOnly ? '正在加载自动化' : '正在加载团队协作'}>
-      <div className="collab-workspace" data-host={host} aria-label="团队协作工作区">
+    <div
+      className={`collab-workspace ${hadLoadingBeforeSnapshotRef.current ? 'collab-workspace-reveal' : ''}`}
+      data-host={host}
+      aria-label={workspaceContext.state === 'local' ? '本机工作台' : '团队协作工作区'}
+    >
+      {host === 'desktop' && startupRevealExpired && <StartupContentCommit active={isVisible} />}
       <ContextRegion collapsed={host === 'desktop' && collapsed}>
         <aside aria-label="协作导航" style={sidebarStyle} className="collab-sidebar" {...guideAnchorProps(GUIDE_ANCHORS.workspaceSidebar)}>
           <SidebarResizeHandle />
@@ -199,6 +327,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             {module === 'task-labels' && <ConfigurationPage kind="labels" />}
             {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
             {module === 'git' && <SpaceGitPage host={host} />}
+            {host === 'desktop' && <StartupContentCommit active={isVisible} />}
           </LazyStage>
           {separateTask && (
             <Suspense fallback={null}>
@@ -251,7 +380,6 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
           </Suspense>
         )}
       </Modal>
-      </div>
-    </LazyStage>
+    </div>
   )
 }
