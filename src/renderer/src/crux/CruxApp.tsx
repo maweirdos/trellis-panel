@@ -127,7 +127,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   }
 
   const spaceAccess = space?.visibility === 'private' ? space.memberIds.includes(actorId ?? '') ? 'member' : 'metadata' : 'public'
-  const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat', 'git'].includes(module)
+  const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat', 'git', 'automations'].includes(module)
   const separateReader = Boolean(
     openTaskId
     && !['tasks', 'board', 'my-tasks', 'iterations', 'inbox'].includes(module)

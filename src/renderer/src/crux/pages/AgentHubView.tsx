@@ -39,6 +39,7 @@ import {
   type IsolationMode
 } from '../collaboration-platform-store'
 import { FlowIcon } from '@workspace/collaboration/icons'
+import { formatScheduleLabel, normalizeAutomationSchedule } from '@shared/crux-automation-schedule'
 import {
   isAgentLocalPath,
   matchDetectedRuntime,
@@ -2512,12 +2513,27 @@ function AgentInspectorDrawer({
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {agentAutomations.map((auto) => (
-                        <div key={auto.id} className="rounded-my-base border border-my-line bg-my-layer-1 p-2.5">
-                          <div className="text-my-xs font-medium text-my-primary">{auto.name}</div>
-                          <div className="mt-0.5 text-my-2xs text-my-tertiary">{auto.instruction || '按触发器自动执行'}</div>
-                        </div>
-                      ))}
+                      {agentAutomations.map((auto) => {
+                        const schedule = auto.trigger.kind === 'schedule' ? normalizeAutomationSchedule(auto.trigger) : null
+                        const triggerText = schedule
+                          ? formatScheduleLabel(schedule)
+                          : auto.trigger.kind === 'task_created'
+                            ? '新任务创建'
+                            : auto.trigger.kind === 'comment'
+                              ? `评论含「${auto.trigger.value ?? ''}」`
+                              : '任务状态变更'
+                        return (
+                          <div key={auto.id} className="rounded-my-base border border-my-line bg-my-layer-3 p-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="my-item-title truncate text-my-primary">{auto.name}</span>
+                              <span className="shrink-0 text-my-2xs text-my-tertiary">
+                                {auto.enabled ? '已开启' : '已暂停'} · {triggerText}
+                              </span>
+                            </div>
+                            <div className="my-item-description mt-0.5 truncate">{auto.instruction || '按触发器自动执行'}</div>
+                          </div>
+                        )
+                      })}
                       <Button size="sm" variant="outline" onClick={() => { setCurrentSpace(agent.spaceId); setModule('automations') }}>
                         前往自动化中心
                       </Button>

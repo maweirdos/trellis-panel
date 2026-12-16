@@ -1228,17 +1228,52 @@ export function WorkspaceNavigation({
                     </button>
                   )}
 
-                  {enabledModules.automations && (
-                    <button
-                      type="button"
-                      onClick={() => goSpaceModule('automations', space.id)}
-                      aria-current={currentSpaceId === space.id && module === 'automations' ? 'page' : undefined}
-                      className={`collab-nav-item ${currentSpaceId === space.id && module === 'automations' ? 'is-selected' : ''}`}
-                    >
-                      <FlowIcon name="automations" size={16} />
-                      <span className="min-w-0 flex-1 truncate">Agent 自动化</span>
-                    </button>
-                  )}
+                  {enabledModules.automations && (() => {
+                    const spaceAutos = snapshot.automations.filter((a) => a.spaceId === space.id)
+                    let activeAutoCount = 0
+                    let waitingApproval = false
+                    let unseenFailed = 0
+                    let unseenTotal = 0
+                    for (const auto of spaceAutos) {
+                      for (const run of auto.runs) {
+                        if (run.outcome === 'waiting_approval') waitingApproval = true
+                        if (run.outcome === 'running' || run.outcome === 'waiting_approval' || run.outcome === 'queued') {
+                          activeAutoCount += 1
+                          break
+                        }
+                      }
+                      for (const run of auto.runs) {
+                        if (run.seen !== false) continue
+                        if (run.outcome === 'running' || run.outcome === 'waiting_approval' || run.outcome === 'queued') continue
+                        unseenTotal += 1
+                        if (run.outcome === 'failed' || run.outcome === 'timed_out') unseenFailed += 1
+                      }
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => goSpaceModule('automations', space.id)}
+                        aria-current={currentSpaceId === space.id && module === 'automations' ? 'page' : undefined}
+                        className={`collab-nav-item ${currentSpaceId === space.id && module === 'automations' ? 'is-selected' : ''}`}
+                      >
+                        <FlowIcon name="automations" size={16} />
+                        <span className="min-w-0 flex-1 truncate">Agent 自动化</span>
+                        {waitingApproval ? (
+                          <span className="auto-unread-dot" style={{ background: 'var(--my-txt-warning-primary)' }} title="自动化运行等待批准" />
+                        ) : activeAutoCount > 0 ? (
+                          <span className="collab-stat text-my-2xs tabular-nums text-my-info-text" title={`${activeAutoCount} 个自动化运行中`}>
+                            {activeAutoCount}
+                          </span>
+                        ) : unseenTotal > 0 ? (
+                          <span
+                            className="auto-unread-dot"
+                            data-tone={unseenFailed > 0 ? 'danger' : 'info'}
+                            title={unseenFailed > 0 ? `${unseenFailed} 次自动化运行失败` : `${unseenTotal} 条自动化新结果`}
+                          />
+                        ) : null}
+                      </button>
+                    )
+                  })()}
 
                   {enabledModules.docs && (
                     <button
