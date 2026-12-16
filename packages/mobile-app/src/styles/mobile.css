@@ -109,14 +109,13 @@ body,
   touch-action: manipulation;
   transition:
     background-color var(--my-motion-fast) var(--my-ease-out),
-    color var(--my-motion-fast) var(--my-ease-out),
-    transform var(--my-dur-micro) var(--my-ease-snappy);
+    color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .mobile-touch-btn:active:not(:disabled) {
   background: var(--my-bg-layer-transparent-active);
   color: var(--my-txt-primary);
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  transition-duration: var(--my-motion-press);
 }
 
 .mobile-touch-btn:disabled {
@@ -141,13 +140,12 @@ body,
   touch-action: manipulation;
   transition:
     background-color var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out),
-    transform var(--my-dur-micro) var(--my-ease-snappy);
+    border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .mobile-host-pill:active {
   background: var(--my-bg-layer-2-active);
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  transition-duration: var(--my-motion-press);
 }
 
 /* Semantic Connection Status Dot */
@@ -891,11 +889,13 @@ body,
   transition:
     background-color var(--my-motion-fast) var(--my-ease-out),
     opacity var(--my-motion-fast) var(--my-ease-out),
-    transform var(--my-dur-micro) var(--my-ease-snappy);
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .mobile-composer-send:active:not(:disabled) {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  background: var(--my-button-primary-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .mobile-composer-send:disabled {

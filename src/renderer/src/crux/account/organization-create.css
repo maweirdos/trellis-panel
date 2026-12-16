@@ -1469,7 +1469,7 @@
   box-shadow: var(--my-shadow-raised-100);
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .account-choice-card:hover:not(:disabled) {
@@ -1478,7 +1478,8 @@
 }
 
 .account-choice-card:active:not(:disabled) {
-  transform: scale(0.99);
+  background: var(--my-bg-layer-2-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .account-choice-card.is-recommended {
@@ -2007,7 +2008,7 @@
   color: var(--my-txt-primary);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .space-template-card:hover:not(:disabled) {
@@ -2016,7 +2017,8 @@
 }
 
 .space-template-card:active:not(:disabled) {
-  transform: scale(0.99);
+  background: var(--my-bg-layer-2-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .space-template-card[data-selected='true'] {

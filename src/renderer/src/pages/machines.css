@@ -44,7 +44,8 @@
 .mc-page :is(.mc-icon, .mc-engine, .mc-attention, .mc-reading, .mc-main-badge, .mc-machine-trigger):is(button:hover:enabled, [aria-expanded=true]),
 .mc-route-names button:hover { background: var(--my-bg-navigation-hover); color: var(--my-txt-primary); }
 .mc-page :is(.mc-icon, .mc-main-badge):active:enabled {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  background: var(--my-bg-navigation-selected);
+  transition-duration: var(--my-motion-press);
 }
 .mc-page .is-ready { color: var(--my-txt-success-primary); }
 .mc-page .is-warn { color: var(--my-txt-warning-primary); }
@@ -132,11 +133,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .mc-roles .mc-role { transition: transform var(--my-motion-normal) var(--my-ease-spring), box-shadow var(--mc-ease), border-color var(--mc-ease); }
   .mc-role-profile:is(:hover:enabled,:focus-visible) .mc-role { transform: translateY(calc(0px - var(--my-space-2))) scale(1.08); }
-  .mc-role-profile:active:enabled .mc-role { transform: scale(var(--my-tactile-press-scale)); }
   .mc-role-stack > :has(+ :is(:hover,:focus-within)) .mc-role { transform: translateX(calc(0px - var(--my-space-4))); }
   .mc-role-stack > :is(:hover,:focus-within) + * .mc-role { transform: translateX(var(--my-space-4)); }
   .mc-role-stack > :hover .mc-role:enabled, .mc-page .mc-role:focus-visible { transform: translateY(calc(0px - var(--my-space-4))) scale(1.12); }
-  .mc-page .mc-role:active:enabled { transform: scale(var(--my-tactile-press-scale)); }
   .mc-role-stack > * { animation: mc-role-enter var(--my-motion-normal) var(--my-ease-out) backwards; }
   .mc-role-stack > :nth-child(2) { animation-delay: 24ms; }
   .mc-role-stack > :nth-child(3) { animation-delay: 48ms; }
@@ -546,7 +545,6 @@ button.mc-link { cursor: pointer; }
 .mc-model-name[aria-pressed=true] .mc-model-check { background: var(--my-txt-primary); border-color: transparent; }
 .mc-model-name[aria-pressed=true] .mc-model-check svg { stroke-dashoffset: 0; }
 .mc-model-name:hover .mc-model-check { border-color: var(--my-txt-primary); }
-.mc-model-name:active .mc-model-check { scale: .91; }
 .mc-model-row:not(:hover,:focus-within) .mc-remove { opacity: 0; }
 .mc-model-row .mc-remove:hover:enabled { color: var(--my-txt-danger-primary); }
 .mc-adjust { height: var(--my-control-height); display: flex; align-items: center; }

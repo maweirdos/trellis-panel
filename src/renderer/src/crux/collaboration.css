@@ -103,10 +103,10 @@
   border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); padding: var(--my-space-12);
   background: var(--my-bg-panel); color: var(--my-txt-secondary);
   box-shadow: var(--my-surface-rim);
-  transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 .task-post-conversation:hover { background: var(--my-bg-layer-1); border-color: var(--my-border-strong); }
-.task-post-conversation:active { transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale)); transition: transform var(--my-dur-micro) var(--my-ease-snappy), background-color var(--my-motion-fast) var(--my-ease-out); }
+.task-post-conversation:active { background: var(--my-bg-layer-2-active); box-shadow: var(--my-shadow-pressed); transition-duration: var(--my-motion-press); }
 .task-post-conversation > span { display: grid; min-width: 0; gap: var(--my-space-4); overflow-wrap: anywhere; }
 .task-post-conversation .my-item-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .collab-task-detail-content { display: flex; min-height: 0; min-width: 0; flex-direction: column; }
@@ -173,9 +173,9 @@
 .account-flow-footer > :last-child { margin-left: auto; }
 .account-operation-status { display: inline-flex; min-width: 0; align-items: center; gap: var(--my-space-6); color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
 .account-choice-grid { display: grid; gap: var(--my-space-10); }
-.account-entry-choice { display: grid; width: 100%; min-height: calc(var(--my-space-64) + var(--my-space-12)); grid-template-columns: var(--my-space-40) minmax(0, 1fr) auto auto; align-items: center; gap: var(--my-space-12); padding: var(--my-space-12); border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-lg); background: var(--my-bg-layer-1); box-shadow: var(--my-surface-rim); text-align: left; transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out); }
+.account-entry-choice { display: grid; width: 100%; min-height: calc(var(--my-space-64) + var(--my-space-12)); grid-template-columns: var(--my-space-40) minmax(0, 1fr) auto auto; align-items: center; gap: var(--my-space-12); padding: var(--my-space-12); border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-lg); background: var(--my-bg-layer-1); box-shadow: var(--my-surface-rim); text-align: left; transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out); }
 .account-entry-choice:hover:not(:disabled) { border-color: var(--my-border-strong); background: var(--my-bg-layer-1-hover); }
-.account-entry-choice:active:not(:disabled) { transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale)); transition: transform var(--my-dur-micro) var(--my-ease-snappy), background-color var(--my-motion-fast) var(--my-ease-out); }
+.account-entry-choice:active:not(:disabled) { background: var(--my-bg-layer-2-active); box-shadow: var(--my-shadow-pressed); transition-duration: var(--my-motion-press); }
 .account-entry-choice[aria-current='true'] { background: var(--my-bg-layer-2); }
 .account-entry-choice > span:nth-child(2) { min-width: 0; }
 .account-entry-choice strong, .account-entry-choice small { display: block; }
@@ -328,12 +328,12 @@
   .account-flow-footer { flex-wrap: wrap; }
   .account-operation-status { order: 3; width: 100%; }
 }
-@keyframes collab-stage-enter { from { opacity: .5; transform: scale(.9); } to { opacity: 1; transform: scale(1); } }
+@keyframes collab-stage-enter { from { opacity: .5; transform: scale(.9); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .collab-stage-icon, .account-spinner, .collab-workflow button, .task-post-conversation, .account-entry-choice, .collab-nav-item, .collab-nav-space-toggle, .collab-nav-space-chevron, .collab-nav-space-badge, .collab-nav-disclosure, .collab-nav-section-trigger, .collab-nav-collapse-btn, .collab-nav-space-create, .account-header-button { animation: none !important; transition: none !important; transform: none !important; } }
 .collab-workflow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--my-space-8); }
-.collab-workflow button { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--my-space-8); padding: var(--my-space-12); border: 1px solid var(--my-border-subtle); border-radius: var(--my-control-radius); background: var(--my-bg-panel); box-shadow: var(--my-surface-rim); text-align: left; transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out); }
+.collab-workflow button { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--my-space-8); padding: var(--my-space-12); border: 1px solid var(--my-border-subtle); border-radius: var(--my-control-radius); background: var(--my-bg-panel); box-shadow: var(--my-surface-rim); text-align: left; transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out); }
 .collab-workflow button:hover { background: var(--my-bg-navigation-hover); border-color: var(--my-border-strong); }
-.collab-workflow button:active { transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale)); transition: transform var(--my-dur-micro) var(--my-ease-snappy), background-color var(--my-motion-fast) var(--my-ease-out); }
+.collab-workflow button:active { background: var(--my-bg-layer-2-active); box-shadow: var(--my-shadow-pressed); transition-duration: var(--my-motion-press); }
 .collab-workflow button:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: calc(var(--my-focus-width) * -1); }
 .collab-stat { font-variant-numeric: tabular-nums; }
 .collab-icon { overflow: visible; }
@@ -987,15 +987,10 @@
   border-radius: var(--my-radius-full);
   background: transparent;
   cursor: pointer;
-  transition: transform var(--my-motion-fast) var(--my-ease-out);
 }
 .collab-avatar-trigger.is-compact {
   width: var(--my-space-40);
   height: var(--my-space-40);
-}
-.collab-avatar-trigger:active:not(:disabled) {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-  transition: transform var(--my-dur-micro) var(--my-ease-snappy);
 }
 .collab-avatar-trigger-media {
   display: grid;

@@ -1019,11 +1019,12 @@
 }
 
 .my-root :is(.model-provider-select, .model-template-row) {
-  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root :is(.model-provider-select, .model-template-row):active:not(:disabled) {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  background: var(--my-bg-layer-2-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root :is(.model-provider-count-text, .model-toolbar-counter) {

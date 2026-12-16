@@ -42,8 +42,7 @@
     background-color var(--my-motion-fast) var(--my-ease-out),
     border-color var(--my-motion-fast) var(--my-ease-out),
     color var(--my-motion-fast) var(--my-ease-out),
-    box-shadow var(--my-motion-fast) var(--my-ease-out),
-    transform var(--my-dur-micro) var(--my-ease-snappy);
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root .my-activity-pill:hover {
@@ -52,7 +51,9 @@
 }
 
 .my-root .my-activity-pill:active {
-  transform: scale(var(--my-control-press-scale));
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .my-activity-pill:focus-visible {

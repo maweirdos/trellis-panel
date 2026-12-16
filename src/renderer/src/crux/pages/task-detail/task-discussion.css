@@ -403,9 +403,9 @@
   background: var(--my-button-primary-bg);
   color: var(--my-button-primary-text);
   transition:
-    transform var(--my-motion-fast) var(--my-ease-out),
     background-color var(--my-motion-fast) var(--my-ease-out),
-    color var(--my-motion-fast) var(--my-ease-out);
+    color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .task-discussion-send:hover:not(:disabled) {
@@ -416,8 +416,8 @@
 .task-discussion-send:active:not(:disabled) {
   background: var(--my-button-primary-active);
   color: var(--my-button-primary-text);
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-  transition: transform var(--my-dur-micro) var(--my-ease-snappy), background-color var(--my-motion-fast) var(--my-ease-out);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .task-discussion-mentions {

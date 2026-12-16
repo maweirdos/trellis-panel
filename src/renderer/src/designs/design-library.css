@@ -32,22 +32,21 @@
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
   text-align: left;
   cursor: pointer;
-  transition: transform var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out),
+  transition: border-color var(--my-motion-fast) var(--my-ease-out),
     box-shadow var(--my-motion-fast) var(--my-ease-out),
     background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .design-new-card:not(:disabled):hover {
-  transform: translateY(-1px);
   border-color: var(--my-border-strong);
   background: var(--my-bg-panel);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
 }
 
 .design-new-card:not(:disabled):active {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-  transition: transform var(--my-dur-micro) var(--my-ease-snappy);
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .design-new-card:disabled {
@@ -67,19 +66,6 @@
   min-height: var(--my-space-32);
   flex: 0 0 var(--my-space-32);
   border-radius: var(--my-radius-base);
-  transform-origin: center;
-  backface-visibility: hidden;
-  transition: scale var(--my-motion-fast) var(--my-ease-out);
-}
-
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .design-new-card:not(:disabled):hover:not(:active) .design-new-badge {
-    scale: var(--my-icon-hover-scale);
-  }
-  .design-new-card:not(:disabled):active .design-new-badge {
-    scale: 1;
-    transition: scale var(--my-dur-micro) var(--my-ease-snappy);
-  }
 }
 
 /* Strategic 5% Accent Tint Badges */
@@ -159,11 +145,10 @@
   outline-offset: var(--my-space-2);
 }
 
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .design-library-card:has(.creation-card-open-trigger:active) {
-    transform: scale(0.994);
-    transition: transform var(--my-dur-micro) var(--my-ease-snappy);
-  }
+.design-library-card:has(.creation-card-open-trigger:active) {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .creation-card-open-trigger {

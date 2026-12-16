@@ -87,7 +87,6 @@
   box-shadow: var(--my-surface-rim);
   text-align: left;
   transition:
-    transform var(--my-motion-fast) var(--my-ease-out),
     border-color var(--my-motion-fast) var(--my-ease-out),
     background-color var(--my-motion-fast) var(--my-ease-out),
     box-shadow var(--my-motion-fast) var(--my-ease-out);
@@ -98,8 +97,9 @@
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
 }
 .collab-market-stage-card:active {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-  transition-duration: var(--my-dur-micro);
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 .collab-market-stage-card[aria-pressed='true'] {
   border-color: var(--my-border-strong-1);
@@ -239,8 +239,9 @@
   background: var(--my-bg-elevated);
 }
 .collab-market-card:has(.collab-market-card-trigger:active) {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-  transition-duration: var(--my-dur-micro);
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 .collab-market-card:has(.collab-market-card-trigger:focus-visible) {
   outline: var(--my-focus-width) solid var(--my-focus-ring);

@@ -334,15 +334,6 @@
 .my-root .my-rail-account-dot[data-tone='revoked'] {
   background: var(--my-bg-danger-primary);
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .my-root .my-rail-account-trigger:hover:not(:active):not([aria-expanded='true']) .my-rail-account-avatar {
-    scale: var(--my-icon-hover-scale);
-  }
-  .my-root .my-rail-account-trigger:active .my-rail-account-avatar {
-    scale: 1;
-    transition: scale var(--my-dur-micro) var(--my-ease-snappy);
-  }
-}
 .my-root .my-window-controls { flex-shrink: 0; }
 .my-root .my-window-button { width: var(--my-space-44); flex-shrink: 0; }
 .my-root .my-window-search {

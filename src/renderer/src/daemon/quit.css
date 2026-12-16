@@ -121,7 +121,7 @@ body:has(.daemon-quit-window),
   background: var(--my-bg-layer-1);
   cursor: pointer;
   user-select: none;
-  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .daemon-quit-card:hover:not(.is-disabled) {
@@ -130,7 +130,8 @@ body:has(.daemon-quit-window),
 }
 
 .daemon-quit-card:active:not(.is-disabled) {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  background: var(--my-bg-layer-2-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .daemon-quit-card:focus-visible {
