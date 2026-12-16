@@ -2,13 +2,16 @@ import type { CollaborationControl, CollaborationItem, CollaborationRun } from '
 import { isCollaborationApi } from '../../../../shared/collaboration-api-models'
 import { DaemonError } from '../../../platform/errors'
 import { assertTeamContent } from '../../../services/model-collaboration/content'
+import { hash } from '../../../services/private-conversations/files'
 import { active, composeInstruction, downstream, parents, retryItems, sources, updateStatus } from './graph'
 import { digest, type CollaborationRecord } from './store'
 import type { CollaborationTeamRun } from './team'
 import type { CollaborationWorker, WorkerScope } from './worker'
-import type { CollaborationWorkspaces } from './workspaces'
+import { IntegrationNotStarted, type CollaborationWorkspaces } from './workspaces'
 import type { sendCollaborationText } from './text-request'
 import { filePrompt, fileSuggestion } from './text-files'
+import { answerInvestigation, confirmStep, observeOutput, resolveFlow } from './dynamic'
+import type { personalAuthority } from './personal'
 
 export type ExecutionPorts = {
   worker: CollaborationWorker
@@ -20,10 +23,12 @@ export type ExecutionPorts = {
   neverAdmitted(commandId: string): boolean
   sendText(input: Omit<Parameters<typeof sendCollaborationText>[0], 'key'>): ReturnType<typeof sendCollaborationText>
   team?: CollaborationTeamRun
+  personal?: ReturnType<typeof personalAuthority>
   save(command?: CollaborationControl): void
   notify(): void
+  dispose?(): void
   settle(status: 'completed' | 'stopped'): Promise<void>
-  deliver(commandId: string, verifyWorkspace: () => Promise<void>): Promise<void>
+  deliver(commandId: string, verifyWorkspace: () => Promise<void>): Promise<void | 'revoked'>
 }
 
 function reason(error: unknown): string {
@@ -69,12 +74,15 @@ export class CollaborationExecution {
   private check = (): void => {
     if (this.closed || this.record.stopped || this.record.released) conflict('协作已停止。')
     if (this.run.team && !this.ports.team) conflict('当前仅能核对原交付或停止原执行。')
+    if (this.run.personal && !this.ports.personal) conflict('请核对本机任务的原执行。')
     this.ports.assertCurrent()
+    this.ports.personal?.assertCurrent()
     this.ports.team?.assertSpawnCurrent()
   }
 
   private authorize = async (): Promise<void> => {
     this.check()
+    this.ports.personal?.assertCurrent(true)
     if (this.ports.team) {
       this.fence ??= this.ports.team.assertCurrent().finally(() => { this.fence = undefined })
       await this.fence
@@ -89,7 +97,8 @@ export class CollaborationExecution {
     const assertSpawnCurrent = (): void => {
       this.check()
       if (!this.run.items.includes(item) || state.stopRequested || item.status === 'stopping' || item.status === 'stopped') conflict('本次派发已撤回。')
-      this.ports.team?.assertTarget(item.id, item.target)
+      const authority = this.ports.team ?? this.ports.personal
+      authority?.assertTarget(item.instance?.stepId ?? item.id, item.target)
       if (workspace) this.ports.workspaces.verifyIdentity(workspace)
     }
     return {
@@ -136,7 +145,7 @@ export class CollaborationExecution {
     if (running.length) {
       this.timer = setTimeout(this.wake, 1500)
       this.timer.unref()
-      if (this.ports.team && !record.stopped && Date.now() >= this.protectedUntil && !this.jobs.has('authorize')) {
+      if ((this.ports.team || this.ports.personal) && !record.stopped && Date.now() >= this.protectedUntil && !this.jobs.has('authorize')) {
         this.protectedUntil = Date.now() + 5000
         this.track('authorize', async () => {
           try { await this.authorize() } catch (error) {
@@ -184,17 +193,22 @@ export class CollaborationExecution {
       return
     }
     let available = run.plan.maxConcurrency - run.items.filter(active).length
-    let blocked = false
+    let changed = false
     for (const item of run.items) {
       if (item.status !== 'pending') continue
       const dependencies = parents(run, item)
       if (dependencies.some(parent => ['failed', 'stopped', 'blocked'].includes(parent.status))) {
         item.status = 'blocked'
         item.error = '依赖的工作尚未完成。'
-        blocked = true
+        changed = true
         continue
       }
-      if (!dependencies.every(parent => parent.status === 'completed') || available <= 0) continue
+      if (!dependencies.every(parent => parent.status === 'completed')) continue
+      if (resolveFlow(record, item, dependencies)) {
+        changed = true
+        continue
+      }
+      if (available <= 0) continue
       available--
       item.startedAt = Date.now()
       item.status = 'preparing'
@@ -204,7 +218,7 @@ export class CollaborationExecution {
       this.track(item.commandId, () => this.dispatch(item))
       this.wake()
     }
-    if (blocked) {
+    if (changed) {
       this.persist()
       this.wake()
     }
@@ -251,8 +265,16 @@ export class CollaborationExecution {
         return
       }
       const scope = this.scope(item)
-      let text = composeInstruction(run, item, ports.team?.contextFor(item.id) ?? '', step.feedback)
-      if (run.team && !textOnly) assertTeamContent(text)
+      const authority = ports.team ?? ports.personal
+      const context = authority?.contextFor(item.instance?.stepId ?? item.id) ?? ''
+      let text = composeInstruction(run, item, context, step.feedback)
+      const recordInput = (): void => {
+        item.preparedInput = {
+          promptDigest: hash(text), byteLength: Buffer.byteLength(text), contextDigest: context ? hash(context) : undefined,
+          role: authority?.roleFor?.(item.instance?.stepId ?? item.id),
+        }
+      }
+      if (authority && !textOnly) assertTeamContent(text)
       if (textOnly) {
         if (!step.binding) conflict('文字请求需要已核对的供应商。')
         if (scope.kind === 'implement') {
@@ -261,6 +283,7 @@ export class CollaborationExecution {
           text = filePrompt(text, files)
           await scope.assertCurrent()
         }
+        if (authority) assertTeamContent(text)
         if (record.paused) {
           item.status = 'pending'
           this.persist()
@@ -271,6 +294,7 @@ export class CollaborationExecution {
           beforeSend: () => {
             guard()
             scope.assertSpawnCurrent()
+            recordInput()
             step.sent = true
             item.dispatchMs = Math.max(0, Date.now() - (step.readyAt ?? Date.now()))
             item.status = 'running'
@@ -312,6 +336,7 @@ export class CollaborationExecution {
         return
       }
       step.fingerprint = fingerprint
+      recordInput()
       step.sent = true
       item.dispatchMs = Math.max(0, Date.now() - (step.readyAt ?? Date.now()))
       this.persist()
@@ -374,6 +399,45 @@ export class CollaborationExecution {
       return
     }
     if (!step.sent) {
+      const head = this.run.base
+      if (head && !step.workspace && this.ports.workspaces.hasIntegration(item.commandId)) {
+        this.track(item.commandId, async () => {
+          const controller = new AbortController()
+          this.controllers.set(item.commandId, controller)
+          try {
+            const assertUnsent = () => {
+              this.ports.assertCurrent()
+              if (item.threadId || item.runId || item.dispatched || step.sent || !this.ports.neverAdmitted(item.commandId)) {
+                conflict('原步骤已有派发记录，请先核对原回合。')
+              }
+            }
+            assertUnsent()
+            const workspace = await this.ports.workspaces.prepare({
+              root: this.run.cwd, head, operationId: item.commandId, parents: sources(this.record, item),
+              existingOnly: true, signal: controller.signal, assertCurrent: this.ports.assertCurrent,
+            })
+            assertUnsent()
+            step.workspace = workspace
+            item.worktree = workspace.cwd
+            if (this.record.stopped || step.stopRequested) {
+              item.status = 'stopped'
+              item.finishedAt = Date.now()
+            } else {
+              this.record.paused = true
+              item.status = 'pending'
+              delete item.error
+            }
+          } catch (error) {
+            item.status = error instanceof IntegrationNotStarted ? 'stopped' : 'unknown'
+            if (item.status === 'stopped') item.finishedAt = Date.now()
+            item.error = reason(error)
+          } finally {
+            this.controllers.delete(item.commandId)
+          }
+          this.persist()
+        })
+        return
+      }
       item.status = 'stopped'
       item.finishedAt = Date.now()
       item.error = '准备已中断，未向模型发送输入。'
@@ -470,7 +534,9 @@ export class CollaborationExecution {
   private async complete(item: CollaborationItem, needsConfirmation = false): Promise<void> {
     const step = this.record.steps[this.run.items.indexOf(item)]
     if (step.workspace) {
-      const result = await this.ports.workspaces.capture(step.workspace, { check: item.kind === 'check' })
+      const result = await this.ports.workspaces.capture(step.workspace, {
+        check: item.kind === 'check', readOnly: item.kind === 'review' || item.kind === 'plan',
+      })
       if (item.kind === 'check') item.output = 'git diff --check 通过。'
       step.workspace = result.workspace
       delete step.apiWritePending
@@ -479,6 +545,7 @@ export class CollaborationExecution {
     }
     item.finishedAt = Date.now()
     delete item.error
+    if (!this.record.stopped && !step.stopRequested && item.status !== 'stopping') observeOutput(this.run, item)
     item.status = this.record.stopped || step.stopRequested || item.status === 'stopping' ? 'stopped' : item.confirmAfter || needsConfirmation ? 'confirm' : 'completed'
     this.persist()
   }
@@ -529,7 +596,7 @@ export class CollaborationExecution {
             }
           })
         }
-      } else if (item.status === 'pending' || item.status === 'confirm') {
+      } else if (item.status === 'pending' || item.status === 'confirm' || item.status === 'input') {
         item.status = 'stopped'
         item.finishedAt = Date.now()
       }
@@ -538,6 +605,10 @@ export class CollaborationExecution {
 
   get busy(): boolean {
     return this.jobs.size > 0 || this.finalizing || this.controlling || this.run.items.some(active)
+  }
+
+  get observingTeam(): boolean {
+    return Boolean(this.run.team && !this.ports.team)
   }
 
   async control(input: CollaborationControl): Promise<void> {
@@ -553,7 +624,11 @@ export class CollaborationExecution {
       conflict('请先核对原步骤的执行结果。')
     }
     if (stepId && !item || target && action !== 'retry' || text && !['retry', 'message'].includes(action)) conflict('操作与所选分工不匹配。')
-    if (text && (run.team || isCollaborationApi(item?.target?.instanceId) || isCollaborationApi(target?.instanceId))) assertTeamContent(text)
+    if (input.answerQuestionIds && (action !== 'message' || item?.status !== 'input' || !item.instance || !item.question)) {
+      conflict('请从待补充的检查对象回答当前问题。')
+    }
+    if (input.scopeKeys && (action !== 'confirm' || !item?.awaitingScope)) conflict('仅在确认候选范围时可以调整检查对象。')
+    if (text && (run.team || run.personal || isCollaborationApi(item?.target?.instanceId) || isCollaborationApi(target?.instanceId))) assertTeamContent(text)
     this.controlling = true
     try {
       if (action !== 'stop' && action !== 'reconcile') {
@@ -561,6 +636,12 @@ export class CollaborationExecution {
         if (run.revision !== input.revision) conflict('协作进度已变化，请重新核对。')
       }
       switch (action) {
+        case 'sync':
+          if (stepId || !run.team || !run.syncError || !run.executionId || !ports.team?.executionId) {
+            conflict('没有可重新同步的团队执行进度。')
+          }
+          this.persist(input)
+          return
         case 'pause':
           if (stepId || !['running', 'preparing', 'waiting'].includes(run.status)) conflict('当前无法暂停协作。')
           record.paused = true
@@ -572,11 +653,14 @@ export class CollaborationExecution {
           break
         case 'confirm':
           if (!item || item.status !== 'confirm') conflict('该步骤不在等待确认。')
-          item.status = 'completed'
+          confirmStep(run, item, input.commandId, input.scopeKeys)
           break
         case 'retry': {
-          if (!item || item.status === 'pending' || item.status === 'blocked') conflict('请选择要重试的原步骤。')
-          ports.team?.assertTarget(item.id, target ?? item.target)
+          if (!item || item.expanded || item.awaitingScope || item.decision?.skipped || ['pending', 'blocked', 'input'].includes(item.status)) {
+            conflict('请选择要重试的执行步骤或调查岗位。')
+          }
+          const authority = ports.team ?? ports.personal
+          authority?.assertTarget(item.instance?.stepId ?? item.id, target ?? item.target)
           const index = run.items.indexOf(item)
           const binding = target ? ports.bind({ ...item, target }) : undefined
           retryItems(record, item, input)
@@ -586,8 +670,13 @@ export class CollaborationExecution {
           }
           break
         }
-        case 'message':
+        case 'message': {
           if (!item || !text || item.kind === 'check' || item.messages.length >= 32) conflict('请选择模型步骤并填写补充指令，每步最多 32 条。')
+          if (item.expanded || item.flow && item.flow.type !== 'when') conflict('请在对应对象或前置调查中补充资料。')
+          if (item.status === 'input' && item.instance && item.question) {
+            answerInvestigation(run, item, input.commandId, text, input.answerQuestionIds)
+            break
+          }
           if (item.status !== 'pending' && !['waiting', 'running'].includes(item.status)) conflict('步骤状态已变化，请改用定向返工。')
           if (item.status !== 'pending') {
             if (isCollaborationApi(item.target?.instanceId)) conflict('文字请求已经发送，请在返工时补充指令。')
@@ -596,9 +685,10 @@ export class CollaborationExecution {
           }
           item.messages.push({ text, at: Date.now(), attempt: item.attempt, commandId: input.commandId })
           break
+        }
         case 'stop':
           if (item) {
-            if (!active(item) && !['pending', 'confirm', 'unknown'].includes(item.status)) conflict('该步骤已结束。')
+            if (!active(item) && !['pending', 'confirm', 'input', 'unknown'].includes(item.status)) conflict('该步骤已结束。')
             this.interrupt(downstream(run, item.id).filter(step => step === item || active(step)))
           } else {
             record.stopped = true
@@ -622,7 +712,8 @@ export class CollaborationExecution {
           }
           if (record.pendingAction === 'apply') {
             if (!record.combined) conflict('缺少原集成工作副本，无法核对应用结果。')
-            const outcome = await ports.workspaces.reconcileApply({ root: run.cwd, workspace: record.combined, assertCurrent: this.check })
+            const outcome = await ports.workspaces.reconcileApply({ root: run.cwd, workspace: record.combined,
+              assertCurrent: run.team ? ports.assertCurrent : this.check })
             if (outcome === 'applied') {
               run.appliedAt = Date.now()
               delete run.error
@@ -635,6 +726,7 @@ export class CollaborationExecution {
             await this.publish(record.pendingCommand)
             break
           }
+          if (this.observingTeam && !record.stopped) record.paused = true
           for (const [index, candidate] of run.items.entries()) {
             if (candidate.status === 'unknown') candidate.status = record.stopped || record.steps[index].stopRequested ? 'stopping' : 'running'
           }
@@ -664,7 +756,7 @@ export class CollaborationExecution {
             this.persist()
             throw error
           }
-          delete run.error
+          if (!record.stopped) delete run.error
           this.persist()
           return
         }
@@ -677,14 +769,20 @@ export class CollaborationExecution {
   }
 
   private async publish(commandId: string): Promise<void> {
-    await this.ports.deliver(commandId, async () => {
+    const outcome = await this.ports.deliver(commandId, async () => {
       if (!this.record.combined) return
       const latest = await this.ports.workspaces.capture(this.record.combined)
       if (latest.workspace.snapshot !== this.record.combined.snapshot) conflict('集成工作副本已变化，请重新核对。')
     })
-    this.run.deliveredAt = Date.now()
+    if (outcome === 'revoked') {
+      this.record.stopped = true
+      this.record.paused = false
+      this.run.error = '原执行权已结束，本次成果未交付。工作副本已保留，请按当前任务要求复查。'
+    } else {
+      this.run.deliveredAt = Date.now()
+      delete this.run.error
+    }
     delete this.run.syncError
-    delete this.run.error
     this.record.released = true
     delete this.record.pendingAction
     delete this.record.pendingCommand
@@ -692,6 +790,7 @@ export class CollaborationExecution {
 
   async shutdown(): Promise<void> {
     this.closed = true
+    this.ports.dispose?.()
     clearTimeout(this.timer)
     for (const controller of this.controllers.values()) controller.abort()
     await Promise.allSettled(this.jobs.values())

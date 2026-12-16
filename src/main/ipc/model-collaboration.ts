@@ -8,7 +8,7 @@ import {
   type CollaborationRun,
 } from '../../shared/model-collaboration'
 import { observeConversationWorkspace, runtimeCall } from '../services/daemon-client/runtime'
-import { cruxStableWorkspaceGeneration } from '../services/crux/connection-service'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../services/crux/connection-service'
 import { handle } from './registry'
 
 type Scope = { root: string; matchesRoot(value: unknown): boolean; isCurrent(): boolean }
@@ -64,9 +64,15 @@ export function registerModelCollaborationIpc(getMain: () => BrowserWindow | nul
       if (!('root' in scope)) return scope
       if (!scope.matchesRoot(input.cwd)) return { ok: false, error: '请先选择并授权本次协作的工程目录。' }
       const generation = cruxStableWorkspaceGeneration()
-      const valid = (): boolean => scope.isCurrent() && (!input.team || generation === cruxStableWorkspaceGeneration())
+      const valid = (): boolean => scope.isCurrent() && (!input.team && !input.personal || generation === cruxStableWorkspaceGeneration())
       let submitted = false
       try {
+        if (input.personal) {
+          const context = await cruxWorkspaceStatus()
+          if (input.team || context.state !== 'local' || context.actorId !== input.personal.actorId) {
+            throw Error('请在原个人工作区打开任务。')
+          }
+        }
         const ticket = input.team
           ? await (await import('../services/model-collaboration/team')).resolveCollaborationTeam(profileRoot(app), input, valid)
           : undefined

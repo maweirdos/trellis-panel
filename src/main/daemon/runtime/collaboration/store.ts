@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { workflowPlanText } from '../../../../shared/workflow/dynamic'
 import type {
   CollaborationAttempt, CollaborationItem, CollaborationRun, CollaborationStart,
 } from '../../../../shared/model-collaboration'
@@ -23,6 +24,7 @@ export type CollaborationRecord = {
   scope: string
   steps: StepState[]
   ticket?: string
+  personalDigest?: string
   combined?: CollaborationWorkspace
   pendingAction?: CollaborationRun['pendingAction']
   pendingCommand?: string
@@ -42,16 +44,21 @@ export function newRecord(request: CollaborationStart, scope: string, ticket?: s
     scope, ticket, steps: request.plan.steps.map(() => ({})),
     run: {
       id: request.commandId, cwd: request.cwd, team: request.team, expectation: request.expectation, goal: request.goal, source: request.source,
+      personal: request.personal, personalInput: request.personalInput,
       plan: request.plan, items: request.plan.steps.map(step => ({
         ...step, attempt: 1, commandId: randomUUID(), status: 'pending', history: [], messages: [],
       })),
+      ...(request.plan.steps.some(step => step.flow) && {
+        planDigest: createHash('sha256').update(workflowPlanText(request.plan)).digest('hex'),
+      }),
       revision: 0, status: 'preparing', createdAt: now, updatedAt: now,
     },
   }
 }
 
 export function priorAttempt(item: CollaborationItem): CollaborationAttempt {
-  const { history, messages, question, apiFiles, dependsOn, name, id, instruction, agentId, confirmAfter, kind, ...attempt } = item
+  const { history, messages, question, apiFiles, dependsOn, name, id, instruction, agentId, confirmAfter, kind,
+    flow, instance, expanded, awaitingScope, ...attempt } = item
   return { ...attempt, diff: undefined, output: attempt.output?.slice(0, 4000), outputExcerpt: (attempt.output?.length ?? 0) > 4000 }
 }
 
@@ -66,13 +73,17 @@ export class CollaborationStore {
     return row.run_id
   }
 
-  save(record: CollaborationRecord, command?: { commandId: string }): void {
+  save(record: CollaborationRecord, command?: { commandId: string; action?: string }): void {
     const { run, scope } = record
     const updated = Date.now()
     const revision = run.revision + 1
     const state = JSON.stringify({ ...record, run: { ...run, revision, updatedAt: updated } })
     this.database.exec('BEGIN IMMEDIATE')
     try {
+      if (run.personal && command && command.action !== 'stop' && command.action !== 'reconcile' &&
+          this.personalActive(run.personal, run.id)) {
+        throw new DaemonError('E_CONFLICT', '本机任务已有更新的运行，请回到原任务核对。')
+      }
       if (command) {
         this.database.prepare('INSERT INTO conversation_v2_collaboration_commands(command_id,scope,digest,run_id) VALUES(?,?,?,?)')
           .run(command.commandId, scope, digest(command), run.id)
@@ -107,5 +118,16 @@ export class CollaborationStore {
   recent(scope: string): string[] {
     return (this.database.prepare('SELECT id FROM conversation_v2_collaborations WHERE scope=? ORDER BY updated DESC LIMIT 30')
       .all(scope) as { id: string }[]).map(row => row.id)
+  }
+
+  personalActive(ref: NonNullable<CollaborationStart['personal']>, except: string): boolean {
+    return Boolean(this.database.prepare(`SELECT 1 FROM conversation_v2_collaborations
+      WHERE json_extract(state, '$.run.personal.instanceId') = ? AND json_extract(state, '$.run.personal.projectId') = ?
+        AND json_extract(state, '$.run.personal.spaceId') = ? AND json_extract(state, '$.run.personal.taskId') = ?
+        AND json_extract(state, '$.run.personal.taskCreatedAt') = ?
+        AND (rowid > (SELECT rowid FROM conversation_v2_collaborations WHERE id = ?)
+          OR (coalesce(json_extract(state, '$.released'), 0) = 0
+            AND (json_extract(state, '$.run.status') NOT IN ('stopped', 'completed') OR json_extract(state,'$.pendingAction') IS NOT NULL)))
+        AND id <> ? LIMIT 1`).get(ref.instanceId, ref.projectId, ref.spaceId, ref.taskId, ref.taskCreatedAt, except, except))
   }
 }

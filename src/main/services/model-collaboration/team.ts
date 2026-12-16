@@ -2,17 +2,20 @@ import {
   collaborationTeamRefSchema, collaborationStartSchema, type CollaborationStart, type CollaborationControl, type CollaborationList,
 } from '../../../shared/model-collaboration'
 import type { TeamTaskDevelopmentContext } from '../../../shared/team-task-development'
+import { collaborationExecutionHead, collaborationHandoff } from '../../../shared/execution-continuation'
 import { taskInputCanonical } from '../../../shared/team-canonical'
+import { workflowPlanText } from '../../../shared/workflow/dynamic'
 import { teamExecutionCommandSchema } from '../../../shared/team-task-execution'
 import { DaemonError } from '../../platform/errors'
 import { conversationTaskSelectionIdentity } from '../conversation/task-scope-daemon'
 import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
 import { remoteScopeKey } from '../crux/remote-persistence'
 import { cruxWorkProjectIdentity } from '../crux/work-project'
-import { checkedDirectory } from '../private-conversations/files'
+import { checkedDirectory, hash } from '../private-conversations/files'
 import { hasTaskPlanningOwner } from '../task-planning/service'
 import { withDesktopTeamService } from '../team-desktop'
 import type { DesktopTeamService } from '../team-platform/service'
+import { teamMaterialReferences } from './materials'
 import { assertGuard, checkTeamSelection, retainTeamScope, teamIntent, teamRef, type TeamGuard, type TeamIntent } from './team-record'
 import { assertTeamContent, assertTeamRepository, assertTeamScope, assertTeamTask, collaborationTeamFacts, teamDigest, type TeamScope } from './team-source'
 
@@ -29,30 +32,25 @@ function assertTeamExpectation(scope: TeamScope, context: TeamTaskDevelopmentCon
 }
 
 async function readMaterials(service: DesktopTeamService, scope: TeamScope, context: TeamTaskDevelopmentContext,
-  current: () => void): Promise<TeamIntent['materials']> {
-  const bundle = context.inputs.current
-  if (!bundle) return []
+  plan: CollaborationStart['plan'], current: () => void): Promise<TeamIntent['materials']> {
+  const task = assertTeamTask(scope, context)
+  const references = teamMaterialReferences(context.inputs.current, task.workflow?.stage, task.workKind, plan)
+  if (!references.length) return []
   const { taskId: _taskId, handlerId: _handlerId, ownerId, ...connection } = scope.pin
   return service.withGovernanceTransport({ ...connection, actorId: ownerId }, async () => current(), async transport => {
     const materials: TeamIntent['materials'] = []
-    let length = 0
-    const add = (version: { versionId: string; bodyDigest: string }, text: string): void => {
-      length += text.length
-      if (length > 120_000) throw new DaemonError('E_INVALID_ARG', '已采用材料超过协作输入上限，请缩小材料范围。')
-      materials.push({ versionId: version.versionId, bodyDigest: version.bodyDigest, text })
-    }
-    for (const reference of bundle.documents) {
-      const result = await transport.readDocument(teamRef(scope), reference)
+    for (const version of references) {
+      const result = 'documentId' in version
+        ? await transport.readDocument(teamRef(scope), version)
+        : await transport.read(version.packageId, version.versionId)
       current()
-      add(reference, result.text)
-    }
-    for (const version of [...bundle.rules, ...(bundle.template ? [bundle.template] : [])]) {
-      const result = await transport.read(version.packageId, version.versionId)
-      current()
-      if (teamDigest(result.selected) !== teamDigest(version) || result.package.withdrawnVersionIds.includes(version.versionId)) {
-        throw new DaemonError('E_CONFLICT', '已采用的规则或流程版本发生变化或已撤回。')
+      if (teamDigest('reference' in result ? result.reference : result.selected) !== teamDigest(version) ||
+        'package' in result && result.package.withdrawnVersionIds.includes(version.versionId) ||
+        hash(result.text) !== version.bodyDigest || Buffer.byteLength(result.text) !== version.byteLength) {
+        throw new DaemonError('E_CONFLICT', `“${version.title}”的固定版本发生变化或已撤回。`)
       }
-      add(version, result.text)
+      if (result.text.length > 120_000) throw new DaemonError('E_INVALID_ARG', `“${version.title}”超过协作输入上限，请缩小材料范围。`)
+      materials.push({ versionId: version.versionId, bodyDigest: version.bodyDigest, text: result.text })
     }
     return materials
   })
@@ -69,23 +67,35 @@ async function prepareTeamIntent(profile: string, service: DesktopTeamService, s
   }
   const { pin, task } = scope
   assertTeamContent(taskInputCanonical([input.goal, input.plan.steps.map(step => step.instruction)]))
-  const materials = await readMaterials(service, scope, context, current)
+  const materials = await readMaterials(service, scope, context, input.plan, current)
   current()
-  const { facts, digest, planning, formal, policyDigest } = collaborationTeamFacts(scope, context, input.plan, materials)
+  const { facts, digest, taskUpdatedAt, planning, formal, policyDigest } = collaborationTeamFacts(scope, context, input.plan, materials)
+  const { authorizationRevision } = context.snapshot
   const [head] = await Promise.all([
     service.executionRead({ connectionId: pin.connectionId, task }),
     assertTeamRepository(input.cwd, context),
   ])
   current()
-  if (head.epoch !== pin.epoch || head.authorizationRevision !== facts.authorizationRevision || head.active) {
+  if (head.epoch !== pin.epoch || teamDigest(head.task) !== teamDigest(task) ||
+    head.authorizationRevision !== authorizationRevision || head.active) {
     throw new DaemonError('E_CONFLICT', '原任务已被领取或团队授权发生变化，请先核对当前执行。')
   }
+  const predecessorExecutionId = planning ? null : head.latest?.executionId ?? null
+  const handoff = predecessorExecutionId ? await collaborationHandoff(task, pin.epoch, head.generation, predecessorExecutionId, id => {
+    current()
+    return id === head.latest?.executionId ? Promise.resolve(head.latest)
+      : service.executionHistory({ connectionId: pin.connectionId, task, executionId: id })
+  }) : undefined
+  const expectedHead = input.expectation?.executionHead
+  if (expectedHead ? teamDigest(expectedHead) !== teamDigest(collaborationExecutionHead(head.generation, pin.deviceId, handoff))
+    : predecessorExecutionId) {
+    throw new DaemonError('E_CONFLICT', '原任务的执行代次、交付或接收设备已变化，请重新打开协作核对。')
+  }
+  current()
   const latest = await service.taskDevelopmentContext(pin.connectionId, task.taskId, task.instanceId)
   current()
   assertTeamExpectation(scope, latest, input.expectation)
   if (hasTaskPlanningOwner(profile, teamRef(scope))) throw new DaemonError('E_CONFLICT', '原技术规划尚未结束，请先核对。')
-  const predecessorExecutionId = !planning && head.latest?.finalization?.outcome === 'completed'
-    && head.latest.finalization.outputs.length ? head.latest.executionId : null
   const claim = !formal ? null : teamExecutionCommandSchema.options[0].parse({
     contractVersion: 2, kind: 'claim', commandId: input.commandId, task,
     expectedEpoch: pin.epoch, expectedActorId: pin.ownerId, expectedDeviceId: pin.deviceId,
@@ -95,8 +105,9 @@ async function prepareTeamIntent(profile: string, service: DesktopTeamService, s
     inputBundle: facts.bundle, predecessorExecutionId,
     nodeId: 'collaboration', attempt: 1, source: null,
     collaboration: {
-      taskUpdatedAt: facts.taskUpdatedAt, assignmentGeneration: facts.assignmentGeneration,
-      authorizationRevision: facts.authorizationRevision, policyDigest, inputDigest: digest,
+      taskUpdatedAt, assignmentGeneration: facts.assignmentGeneration,
+      authorizationRevision, policyDigest, inputDigest: digest,
+      ...(input.plan.steps.some(step => step.flow) && { planDigest: hash(workflowPlanText(input.plan)) }),
     },
   })
   current()
@@ -139,18 +150,26 @@ export async function resolveCollaborationTeam(profile: string, raw: Collaborati
     const binding = { connectionId, projectId, ownerId: actorId, deviceId: connection.deviceId,
       pairingId: connection.pairingId, origin: connection.origin }
     if (remoteScopeKey(binding) !== team.workspaceKey) throw new DaemonError('E_DENIED', '原团队账户或设备与工作区不一致。')
-    const context = await service.taskDevelopmentContext(connectionId, team.taskId, instanceId)
-    current()
     const bindingScope: Omit<TeamScope, 'teamId'> = {
       version: 1, selection, directoryIdentity,
       task: { instanceId, projectId, taskId: team.taskId, spaceId: team.spaceId, taskCreatedAt: team.taskCreatedAt },
       pin: { ...binding, instanceId, epoch, workspaceKey: team.workspaceKey, taskId: team.taskId, spaceId: team.spaceId, handlerId: actorId },
     }
     assertTeamScope(bindingScope, cwd, team)
-    assertTeamTask(bindingScope, context)
-    if (context.snapshot.authorizationRevision !== workspace.authorizationRevision) throw new DaemonError('E_DENIED', '原团队权限已变化，请重新打开任务。')
+    const observing = !input && (!('action' in raw) || !raw.stepId && (raw.action === 'stop' || raw.action === 'reconcile'))
+    const context = observing ? undefined : await service.taskDevelopmentContext(connectionId, team.taskId, instanceId)
+    if (context) {
+      assertTeamTask(bindingScope, context)
+      if (context.snapshot.authorizationRevision !== workspace.authorizationRevision) throw new DaemonError('E_DENIED', '原团队权限已变化，请重新打开任务。')
+    } else {
+      const view = await service.executionRead({ connectionId, task: bindingScope.task })
+      if (view.epoch !== epoch || teamDigest(view.task) !== teamDigest(bindingScope.task)) {
+        throw new DaemonError('E_DENIED', '原协作所属的团队或任务已变化。')
+      }
+    }
+    current()
     const scope = retainTeamScope(profile, bindingScope)
-    if (input) await prepareTeamIntent(profile, service, scope, context, input, current)
+    if (input && context) await prepareTeamIntent(profile, service, scope, context, input, current)
     current()
     await service.authorizeTaskProgress(connectionId)
     const latest = await cruxWorkspaceStatus()

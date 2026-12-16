@@ -7,7 +7,7 @@ import {
   collaborationPlanSchema, type CollaborationPlan, type CollaborationPolicy, type CollaborationTeamRef,
 } from '../../../shared/model-collaboration'
 import { taskInputCanonical } from '../../../shared/team-canonical'
-import { collaborationPolicyForStage, matchesCollaborationApproval } from '../../../shared/team-collaboration-policy'
+import { collaborationPolicyForStage, matchesCollaborationApproval, workflowRoleIssue } from '../../../shared/team-collaboration-policy'
 import { executionInputAgentContentSchema } from '../../../shared/team-execution-input'
 import { teamTaskRefSchema } from '../../../shared/team-task-execution'
 import type { TeamTaskDevelopmentContext } from '../../../shared/team-task-development'
@@ -15,6 +15,7 @@ import { taskInputBundleDigestText } from '../../../shared/team-task-inputs'
 import { DaemonError } from '../../platform/errors'
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../crux/work-project'
 import { checkedDirectory, hash, pathKey } from '../private-conversations/files'
+import { boundCollaborationSkills } from './content'
 
 export const teamScopeSchema = z.strictObject({
   version: z.literal(1), teamId: z.string().uuid(), pin: taskProgressPinSchema, task: teamTaskRefSchema,
@@ -61,6 +62,7 @@ export function assertTeamPolicy(plan: CollaborationPlan, policy?: Collaboration
     const step = plan.steps.find(item => item.id === required.id)
     if (!step || locked && plan.steps[index].id !== required.id || required.kind !== step.kind
       || taskInputCanonical(required.dependsOn) !== taskInputCanonical(step.dependsOn)
+      || taskInputCanonical(required.flow ?? null) !== taskInputCanonical(step.flow ?? null)
       || Boolean(required.confirmAfter) !== Boolean(step.confirmAfter)
       || (locked || step.kind === 'check') && required.instruction !== step.instruction
       || locked && (required.name !== step.name || required.agentId !== undefined && required.agentId !== step.agentId
@@ -74,9 +76,9 @@ export function assertTeamPolicy(plan: CollaborationPlan, policy?: Collaboration
 function assignedRoles(context: TeamTaskDevelopmentContext, task: CruxTask, plan: CollaborationPlan) {
   const snapshot = context.snapshot.snapshot
   const assignment = task.executor
-  const crewId = assignment?.kind === 'crew' ? assignment.id : plan.crewId
+  const crewId = assignment?.kind === 'crew' ? assignment.id : undefined
   const crew = crewId ? snapshot.crews.find(item => item.id === crewId && item.spaceId === task.spaceId && !item.archived) : undefined
-  if (crewId && (!crew || plan.crewId && plan.crewId !== crewId || assignment?.kind === 'agent')) {
+  if (crewId && !crew || plan.crewId && plan.crewId !== crewId) {
     throw new DaemonError('E_DENIED', '请核对任务当前指定的小队。')
   }
   const members = new Set(crew?.members.filter(item => item.kind === 'agent').map(item => item.id))
@@ -86,24 +88,27 @@ function assignedRoles(context: TeamTaskDevelopmentContext, task: CruxTask, plan
     if (!agentId && !crew) return { stepId: step.id, agent: null }
     const agent = snapshot.agents.find(item => item.id === agentId && item.spaceId === task.spaceId && item.enabled && !item.archived)
     if (!agent || assignment?.kind === 'agent' && assignment.id !== agent.id || crew && !members.has(agent.id)
-      || agent.exclusiveCrewId && agent.exclusiveCrewId !== crewId || new Set(agent.skillIds).size !== agent.skillIds.length) {
+      || agent.exclusiveCrewId && agent.exclusiveCrewId !== crewId) {
       throw new DaemonError('E_DENIED', `请为“${step.name}”选择任务允许的可用 Agent。`)
     }
-    const skills = agent.skillIds.map(skillId => {
-      const skill = snapshot.skills.find(item => item.id === skillId && (!item.spaceId || item.spaceId === task.spaceId))
-      if (!skill) throw new DaemonError('E_DENIED', `“${step.name}”绑定的技能已不可用。`)
-      return { skillId, name: skill.name, description: skill.description ?? null, content: skill.content }
-    })
+    const skills = boundCollaborationSkills(agent, snapshot.skills, step.name)
+      .map(({ id, name, description, content }) => ({ skillId: id, name, description: description ?? null, content }))
     return { stepId: step.id, agent: executionInputAgentContentSchema.parse({ agentId: agent.id, instructions: agent.instructions, skills }) }
   })
   return { crewId, crewInstructions: crew?.instructions, roles }
+}
+
+function resourceIdentity(resource: TeamTaskDevelopmentContext['codeResource']['resource']) {
+  if (!resource) return resource
+  const { resourceId, projectId, createdAt, source, disabled } = resource
+  return { resourceId, projectId, createdAt, source, disabled }
 }
 
 export function collaborationTeamFacts(scope: TeamScope, context: TeamTaskDevelopmentContext, raw: CollaborationPlan,
   materials?: readonly { versionId: string; text: string }[]) {
   const plan = collaborationPlanSchema.parse(raw)
   const task = assertTeamTask(scope, context)
-  const { snapshot, authorizationRevision } = context.snapshot
+  const { snapshot } = context.snapshot
   const status = snapshot.taskStatuses.find(item => item.id === task.statusId && item.spaceId === task.spaceId)
   const workflow = task.workflow
   if (!workflow || !status || ['done', 'cancelled'].includes(status.category) || task.completedAt || task.triagePending
@@ -117,7 +122,8 @@ export function collaborationTeamFacts(scope: TeamScope, context: TeamTaskDevelo
   const delivery = workflow.deliveryState
   const baseline = delivery?.baselines.find(item => item.id === delivery.currentBaselineId && item.taskId === task.id)
   const approved = workflow.history.findLast(event => event.action === 'approve_plan')
-  const post = fixedPostInput(task) ?? currentPostInput(task, snapshot.comments)
+  // General tasks skip technical planning, so their adopted brief can be the only fixed post.
+  const post = context.inputs.current?.requirement?.brief ?? fixedPostInput(task) ?? currentPostInput(task, snapshot.comments)
   const acceptanceCriteria = baseline?.criteria.map(item => item.text) ?? post.acceptanceCriteria
   if (delivery && !baseline || !planning && (!acceptanceCriteria.length || task.workKind !== 'general' && (
     !approved?.body?.trim() || delivery && (delivery.approvedBaselineId !== delivery.currentBaselineId
@@ -139,6 +145,8 @@ export function collaborationTeamFacts(scope: TeamScope, context: TeamTaskDevelo
     throw new DaemonError('E_DENIED', '原流程只声明了单独执行的节点，请使用原任务执行入口，或先采用协作流程。')
   }
   const policy = collaborationPolicyForStage(template?.collaboration, workflow.stage)
+  const roleIssue = policy && workflowRoleIssue(policy, task.spaceId, snapshot)
+  if (roleIssue) throw new DaemonError('E_DENIED', roleIssue)
   assertTeamPolicy(plan, policy)
   const required = template?.nodes.find(node => node.stage === workflow.stage)?.inputs ?? []
   if (required.some(kind => !bundle?.documents.some(document => document.kind === kind))) {
@@ -167,19 +175,32 @@ export function collaborationTeamFacts(scope: TeamScope, context: TeamTaskDevelo
   const roles = assignedRoles(context, task, plan)
   const feedback = workflow.history.findLast(event => event.action === 'return_development' || event.action === 'return_delivery')
   const facts = {
-    task: scope.task, taskUpdatedAt: task.updatedAt, assignmentGeneration: task.assigneeGeneration,
-    authorizationRevision, stage: workflow.stage, historyHead: workflow.history.at(-1)?.id,
+    task: scope.task, assignmentGeneration: task.assigneeGeneration,
+    stage: workflow.stage, historyHead: workflow.history.at(-1)?.id,
     requirement: { title: post.title, description: post.description, acceptanceCriteria, sources: post.sources },
     baseline, approvedPlan: !planning && approved ? { id: approved.id, body: approved.body, at: approved.at } : undefined,
     feedback: !planning && feedback?.body && feedback.assigneeId === scope.pin.ownerId
       ? { id: feedback.id, body: feedback.body, at: feedback.at, delivery: feedback.executionDelivery } : undefined,
-    inputRevision: inputs.revision, bundle: bundle ? { bundleId: bundle.bundleId, revision: bundle.revision, digest: bundle.digest } : null,
-    resource: codeResource.resource, selection: codeResource.selection, spaceRevision: codeResource.spaceRevision,
+    bundle: bundle ? { bundleId: bundle.bundleId, revision: bundle.revision, digest: bundle.digest } : null,
+    resource: resourceIdentity(codeResource.resource), selection: codeResource.selection,
     roles, assignment: task.executor, workKind: task.workKind,
   }
   const formal = !planning && (task.workKind === 'general' || plan.steps.some(step => step.kind === 'implement'))
-  return { facts, digest: teamDigest(facts), planning, formal, readOnly: !wantsWrite, policy,
+  if (formal && !policy && plan.steps.some(step => step.flow)) {
+    throw new DaemonError('E_DENIED', '请先在任务里采用已发布的动态流程，再开始正式协作。')
+  }
+  return { facts, digest: teamDigest(facts), taskUpdatedAt: task.updatedAt, planning, formal, readOnly: !wantsWrite, policy,
     policyDigest: teamDigest(template?.collaboration ?? null) }
+}
+
+/** Older intents retain their original digest for service commands and evidence. */
+export function matchesTeamFacts(intent: { snapshot: string; factsDigest: string }, current: ReturnType<typeof collaborationTeamFacts>): boolean {
+  if (current.digest === intent.factsDigest) return true
+  const saved = JSON.parse(intent.snapshot)
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return false
+  const { taskUpdatedAt, authorizationRevision, inputRevision, spaceRevision, resource, ...fixed } = saved
+  return taskUpdatedAt !== undefined && authorizationRevision !== undefined && inputRevision !== undefined &&
+    teamDigest({ ...fixed, resource: resourceIdentity(resource) }) === current.digest
 }
 
 export async function assertTeamRepository(cwd: string, context: TeamTaskDevelopmentContext): Promise<void> {

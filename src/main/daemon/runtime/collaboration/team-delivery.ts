@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { CollaborationAttempt, CollaborationRun } from '../../../../shared/model-collaboration'
 import { taskInputCanonical } from '../../../../shared/team-canonical'
+import { dynamicProgress, verifyDynamicEvidence } from '../../../../shared/workflow/dynamic-evidence'
+import { workflowPlanText } from '../../../../shared/workflow/dynamic'
 import type { ExecutionArtifactRef, ExecutionCodeSource } from '../../../../shared/team-execution-artifacts'
 import {
   teamExecutionCommandSchema, teamExecutionReceiptSchema, type TeamExecutionCommand, type TeamExecutionReceipt,
@@ -13,7 +15,7 @@ import {
   assertGuard, checkTeamSelection, readTeamClaim, readTeamScope, retainTeamFile, teamFile, teamIntent, teamTerminal, type TeamGuard,
 } from '../../../services/model-collaboration/team-record'
 import {
-  assertTeamContent, assertTeamRepository, assertTeamScope, collaborationTeamFacts, teamDigest,
+  assertTeamContent, assertTeamRepository, assertTeamScope, collaborationTeamFacts, matchesTeamFacts, teamDigest,
 } from '../../../services/model-collaboration/team-source'
 import { hash, pathKey } from '../../../services/private-conversations/files'
 import type { TaskExecutionTransport } from '../../../services/team-platform/task-execution-transport'
@@ -62,7 +64,9 @@ async function submit(profile: string, transport: TaskExecutionTransport, raw: T
   return retainTeamFile(profile, name, teamExecutionReceiptSchema, result)
 }
 
-export async function reportCollaborationTeamRun(profile: string, ticket: string, raw: CollaborationRun, guard: TeamGuard): Promise<void> {
+export async function reportCollaborationTeamRun(
+  profile: string, ticket: string, raw: CollaborationRun, guard: TeamGuard, observeOnly = false,
+): Promise<'pending' | void> {
   const run = structuredClone(raw)
   const access = execution(profile, ticket, run, guard)
   if (!access || teamTerminal(profile, access.intent)) return
@@ -70,17 +74,17 @@ export async function reportCollaborationTeamRun(profile: string, ticket: string
   const active = await currentTeamWriter(transport, intent, receipt)
   const seq = run.revision + 1
   if ((active.progress?.seq ?? 0) >= seq) return
-  const done = run.items.filter(item => item.status === 'completed').length
   const state = run.status === 'waiting' ? 'waiting_confirmation'
     : run.status === 'paused' ? 'paused' : run.status === 'completed' ? 'idle'
       : ['failed', 'stopped', 'unknown'].includes(run.status) ? 'interrupted' : 'running'
   const running = run.items.some(item => item.dispatched && ['running', 'waiting', 'stopping'].includes(item.status))
   const nativeState = run.status === 'unknown' ? 'unknown' : run.status === 'stopping' ? 'stop-requested'
     : run.status === 'stopped' ? 'stopped' : running ? 'running' : 'idle'
-  const step = `协作已完成 ${done}/${run.items.length} 步`
+  const step = dynamicProgress(run)
   const blockingReason = run.status === 'unknown' ? '等待核对原执行回执' : run.status === 'failed' ? '有步骤需要处理' : null
   if (active.progress?.state === state && active.progress.step === step && active.progress.blockingReason === blockingReason
     && active.nativeState === nativeState) return
+  if (observeOnly) return 'pending'
   const command = retainTeamFile(profile, `progress-${receipt.executionId}-${seq}`, teamExecutionCommandSchema.options[1], {
     ...commandScope(receipt, intent), kind: 'report', commandId: randomUUID(), seq, nodeId: active.nodeId, attempt: active.attempt,
     state, nativeState, step, blockingReason,
@@ -89,8 +93,13 @@ export async function reportCollaborationTeamRun(profile: string, ticket: string
 }
 
 function attemptEvidence(attempt: CollaborationAttempt) {
+  const prepared = attempt.preparedInput
   return {
     attempt: attempt.attempt, status: attempt.status, model: attempt.confirmedModel,
+    ...(prepared && {
+      preparedInput: { promptDigest: prepared.promptDigest, byteLength: prepared.byteLength, contextDigest: prepared.contextDigest },
+      acceptedAt: attempt.acceptedAt,
+    }),
     requestedModel: attempt.target?.modelId, dispatchedModel: attempt.dispatched?.modelId,
     requestedOptions: attempt.target?.options, confirmedOptions: attempt.confirmedOptions,
   }
@@ -99,12 +108,22 @@ function attemptEvidence(attempt: CollaborationAttempt) {
 function selectedArtifacts(run: CollaborationRun, inputDigest: string): Artifact[] {
   const steps = run.items.map(item => ({
     id: item.id, kind: item.kind, ...attemptEvidence(item), prior: item.history.map(attemptEvidence),
+    ...(run.planDigest && {
+      commandId: item.commandId, decision: item.decision, observation: item.observation, instance: item.instance,
+      confirmedByCommand: item.confirmedByCommand, scopeApproval: item.scopeApproval, scopeKeys: item.scopeKeys,
+      supplementCommands: item.messages.filter(message => message.supplement).map(message => message.commandId),
+    }),
     outputDigest: item.output ? hash(item.output) : undefined,
     result: item.kind === 'check' ? undefined : item.output,
   }))
+  const results = { inputDigest, steps, planDigest: run.planDigest }
+  if (run.plan.steps.some(step => step.flow) && (!run.planDigest || hash(workflowPlanText(run.plan)) !== run.planDigest ||
+      !verifyDynamicEvidence(run.plan, results, inputDigest, run.planDigest, hash))) {
+    throw new DaemonError('E_CONFLICT', '当前计划、逐项结果或确认记录不完整，请先核对检查清单。')
+  }
   const artifacts: Artifact[] = [{
     id: 'results', kind: run.diff ? 'implementation-report' : 'general', title: '协作步骤与成果',
-    text: taskInputCanonical({ inputDigest, steps }),
+    text: taskInputCanonical(results),
   }]
   const checks = run.items.filter(item => item.kind === 'check').map(item => ({ id: item.id, attempt: item.attempt, result: item.output }))
   if (checks.length || run.diff) artifacts.push({ id: 'checks', kind: 'check-report', title: '本机检查记录',
@@ -147,11 +166,13 @@ async function verifyPatch(run: CollaborationRun, current: () => void): Promise<
 }
 
 export async function deliverCollaborationTeamRun(profile: string, ticket: string, startCommandId: string, raw: CollaborationRun,
-  commandId: string, guard: TeamGuard, verifyWorkspace: () => Promise<void>): Promise<void> {
+  commandId: string, guard: TeamGuard, verifyWorkspace: () => Promise<void>): Promise<void | 'revoked'> {
   const run = structuredClone(raw)
   if (startCommandId !== run.id || !['completed', 'unknown'].includes(run.status)
-    || run.items.length !== run.plan.steps.length || run.items.some((item, index) => item.status !== 'completed'
-      || !item.output?.trim() || item.id !== run.plan.steps[index].id || item.kind !== run.plan.steps[index].kind)) {
+    || run.items.length < run.plan.steps.length || run.items.some((item, index) => item.status !== 'completed'
+      || !item.output?.trim() || (index < run.plan.steps.length
+        ? item.id !== run.plan.steps[index].id || item.kind !== run.plan.steps[index].kind
+        : !run.planDigest || !item.instance))) {
     throw new DaemonError('E_CONFLICT', '请先完成并核对原协作的全部步骤。')
   }
   const access = execution(profile, ticket, run, guard)
@@ -160,6 +181,12 @@ export async function deliverCollaborationTeamRun(profile: string, ticket: strin
   const name = `delivery-${receipt.executionId}`
   const previous = teamFile(profile, name, deliverySchema)
   const original = await transport.history(receipt.executionId)
+  current()
+  if (original.epoch !== receipt.epoch || original.generation !== receipt.generation || original.actorId !== receipt.actorId ||
+    original.deviceId !== receipt.deviceId || original.collaboration?.inputDigest !== intent.factsDigest) {
+    throw new DaemonError('E_CONFLICT', '交付回执与原协作的执行代次、设备或输入不符。')
+  }
+  if (!original.finalization && original.authority !== 'active') return 'revoked'
   const artifacts = selectedArtifacts(run, intent.factsDigest)
   const digest = teamDigest([receipt.executionId, run.id, run.base, artifacts])
   if (previous && (previous.digest !== digest || previous.executionId !== receipt.executionId)) {
@@ -176,7 +203,7 @@ export async function deliverCollaborationTeamRun(profile: string, ticket: strin
   if (run.diff) await verifyPatch(run, current)
   const { context, assertCredential } = await sender.taskConversationContext()
   const source = collaborationTeamFacts(scope, context, intent.plan, intent.materials)
-  if (source.digest !== intent.factsDigest) throw new DaemonError('E_CONFLICT', '原协作任务或已采用材料发生变化。')
+  if (!matchesTeamFacts(intent, source)) throw new DaemonError('E_CONFLICT', '原协作任务或已采用材料发生变化。')
   const check = (): void => { current(); assertCredential() }
   await assertTeamRepository(run.cwd, context)
   const repositoryId = context.codeResource.resource?.source.repositoryId

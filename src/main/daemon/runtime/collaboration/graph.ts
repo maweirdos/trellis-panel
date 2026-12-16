@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isCollaborationApi } from '../../../../shared/collaboration-api-models'
+import { observationPrompt } from '../../../../shared/workflow/dynamic'
+import { pendingInvestigations } from '../../../../shared/workflow/dynamic-evidence'
 import type {
   CollaborationControl, CollaborationItem, CollaborationRun, CollaborationStep,
 } from '../../../../shared/model-collaboration'
@@ -29,7 +31,8 @@ export function sources(record: CollaborationRecord, item?: CollaborationStep): 
     if (visited.has(parent.id)) return
     visited.add(parent.id)
     const workspace = steps[run.items.indexOf(parent)].workspace
-    if (workspace) {
+    // Read-only instances all inspect the same frozen inputs. Merge those inputs once.
+    if (workspace && !parent.instance) {
       if (!result.some(entry => entry.operationId === workspace.operationId && entry.snapshot === workspace.snapshot)) result.push(workspace)
     } else parents(run, parent).forEach(collect)
   }
@@ -52,7 +55,7 @@ export function updateStatus(record: CollaborationRecord): void {
   else if (states.has('running')) run.status = 'running'
   else if (states.has('preparing')) run.status = 'preparing'
   else if (states.has('stopping')) run.status = 'stopping'
-  else if (states.has('waiting') || states.has('confirm')) run.status = 'waiting'
+  else if (states.has('waiting') || states.has('input') || states.has('confirm') || pendingInvestigations(run).size) run.status = 'waiting'
   else if (states.has('failed') || states.has('blocked') || states.has('stopped')) run.status = 'failed'
   else if (states.has('pending') || run.base && !record.combined) run.status = 'preparing'
   else run.status = 'completed'
@@ -69,15 +72,28 @@ export function retryItems(record: CollaborationRecord, item: CollaborationItem,
   if (affected.some(step => active(step) || step.status === 'unknown')) {
     throw new DaemonError('E_CONFLICT', '请先停止并核对受影响的执行者。')
   }
-  const exhausted = affected.find(step => step.status !== 'blocked' && step.status !== 'pending' && step.attempt > run.plan.maxRetries)
+  const consumed = (step: CollaborationItem): boolean => !['blocked', 'pending', 'input'].includes(step.status)
+  const exhausted = affected.find(step => consumed(step) && step.attempt > run.plan.maxRetries)
   if (exhausted) throw new DaemonError('E_CONFLICT', `“${exhausted.name}”已到重试上限，请检查结果后发起新协作。`)
   if (input.target && item.kind === 'check') throw new DaemonError('E_DENIED', '本机检查不能更换模型。')
+  const retired = new Set(affected.filter(step => step.instance && step !== item))
+  const resetGroups = new Set([...retired].map(step => step.instance?.stepId))
   for (const old of affected) {
     const index = run.items.indexOf(old)
-    const used = old.status !== 'pending' && old.status !== 'blocked'
+    const used = consumed(old)
+    if (old.instance && retired.has(old)) {
+      run.retired ??= []
+      run.retired.push({ stepId: old.instance.stepId, sourceCommand: old.instance.sourceCommand,
+        key: old.instance.object.key, attempts: [...old.history, priorAttempt(old)] })
+      continue
+    }
     const replacement = old === item && input.target ? input.target : old.target
+    const definition = old.instance ? run.plan.steps.find(step => step.id === old.instance?.stepId)! : run.plan.steps[index]
+    const keepGroup = old.expanded && !resetGroups.has(old.id)
     run.items[index] = {
-      ...run.plan.steps[index], target: replacement, apiFiles: isCollaborationApi(replacement?.instanceId) ? old.apiFiles : undefined,
+      ...definition, target: replacement, apiFiles: isCollaborationApi(replacement?.instanceId) ? old.apiFiles : undefined,
+      ...(old.instance && { id: old.id, name: old.name, instance: old.instance, flow: undefined, confirmAfter: false }),
+      ...(keepGroup && { expanded: true, dependsOn: old.dependsOn, decision: old.decision, scopeApproval: old.scopeApproval, scopeKeys: old.scopeKeys }),
       feedback: old === item ? input.text : undefined,
       status: 'pending', messages: old.messages, attempt: old.attempt + Number(used),
       history: used ? [...old.history, priorAttempt(old)] : old.history,
@@ -85,6 +101,10 @@ export function retryItems(record: CollaborationRecord, item: CollaborationItem,
     }
     const { binding, bindingError } = record.steps[index]
     record.steps[index] = { binding, bindingError, feedback: old === item ? input.text : undefined }
+  }
+  if (retired.size) {
+    record.steps = record.steps.filter((_, index) => !retired.has(run.items[index]))
+    run.items = run.items.filter(step => !retired.has(step))
   }
   delete run.error
   delete run.files
@@ -115,11 +135,14 @@ export function composeInstruction(run: CollaborationRun, item: CollaborationIte
         : item.apiFiles ? '你只能给出下方指定文件的修改建议。禁止调用工具、执行命令、编造验证结果或修改其他文件。'
         : '在当前独立工作副本中实施，说明修改与验证结果。不要提交、推送或更改其他工作副本。',
     isCollaborationApi(item.target?.instanceId) ? '你无法访问本机或工程，请标明哪些结论仅根据提供的文字得出。' : '',
+    item.instance && '第一行只写「发现问题」「需要核实」「未发现问题」之一，后面另起一行写明依据和位置。无法实际核对时请选择「需要核实」。',
     context,
+    observationPrompt(run.plan.steps, item.id, item.commandId),
     JSON.stringify({
       goal: run.goal, selectedPlan: run.source?.text, role: item.name, instruction: item.instruction,
+      object: item.instance?.object, source: item.instance?.sourceCommand,
       dependencies, feedback, correction,
-      messages: item.messages.filter(message => message.attempt === item.attempt).map(message => message.text),
+      messages: item.messages.filter(message => message.attempt === item.attempt || message.supplement).map(message => message.text),
     }),
   ].filter(Boolean).join('\n\n')
   if (prompt.length > 120000) throw new DaemonError('E_INVALID_ARG', '交接内容过长，请缩减所选材料或拆分步骤。')

@@ -3,19 +3,21 @@ import {
   collaborationPlanSchema, type CollaborationPlan, type CollaborationTeamRef, type CollaborationTarget,
 } from '../../../../shared/model-collaboration'
 import { taskInputCanonical } from '../../../../shared/team-canonical'
-import { executionArtifactDigestText } from '../../../../shared/team-execution-artifacts'
+import { collaborationHandoff, verifiedExecutionCheckpoint, type CollaborationHandoff } from '../../../../shared/execution-continuation'
 import type { TeamTaskDevelopmentContext } from '../../../../shared/team-task-development'
-import { teamTaskIdentity, type TeamExecutionReceipt, type TeamExecutionRecord } from '../../../../shared/team-task-execution'
+import type { TeamExecutionReceipt } from '../../../../shared/team-task-execution'
 import { DaemonError } from '../../../platform/errors'
 import { profileData } from '../../../platform/storage-paths'
 import { NativeTaskProgressSender } from '../../../services/crux/task-progress-sender'
+import { teamMaterialReferences } from '../../../services/model-collaboration/materials'
 import {
   assertGuard, checkTeamSelection, readTeamScope, teamIntent, teamTerminal, type TeamGuard, type TeamIntent,
 } from '../../../services/model-collaboration/team-record'
 import {
-  assertTeamContent, assertTeamPolicy, assertTeamScope, assertTeamTask, collaborationTeamFacts, teamDigest, type TeamScope,
+  assertTeamPolicy, assertTeamScope, assertTeamTask, collaborationTeamFacts, matchesTeamFacts, teamDigest, type TeamScope,
 } from '../../../services/model-collaboration/team-source'
 import { hash } from '../../../services/private-conversations/files'
+import { prepareStepInput, stepContexts, type PreparedRole } from './step-input'
 import { acquireTeamClaim, assertTeamWriter, teamTransport } from './team-owner'
 import { bindTeamRepository } from './team-repository'
 
@@ -28,6 +30,7 @@ export type CollaborationTeamRun = {
   executionId?: string
   generation?: number
   contextFor(stepId: string): string
+  roleFor?(stepId: string): PreparedRole | undefined
   assertTarget(stepId: string, target?: CollaborationTarget): void
   assertCurrent(): Promise<void>
   assertSpawnCurrent(): void
@@ -69,68 +72,72 @@ async function readContext(scope: TeamScope, sender: NativeTaskProgressSender, c
 }
 
 export async function assertCollaborationTeamAccess(profile: string, ticket: string, cwd: string, team: CollaborationTeamRef,
-  guard: TeamGuard): Promise<void> {
+  guard: TeamGuard, observing = false): Promise<void> {
   const { scope, sender, current } = localAuthority(profile, ticket, cwd, team, guard)
+  if (observing) {
+    const view = await authorizedRead(() => teamTransport(sender, scope, current).read())
+    current()
+    if (view.epoch !== scope.pin.epoch) throw new DaemonError('E_DENIED', '原团队服务代次已变化。')
+    return
+  }
   await readContext(scope, sender, current)
 }
 
-function handoff(record: TeamExecutionRecord) {
-  const final = record.finalization
-  if (record.authority === 'active' || final?.outcome !== 'completed' || !final.outputs.length) {
-    throw new DaemonError('E_CONFLICT', '原交付未完成或仍在占用执行权。')
-  }
+function handoff({ previous, delivery }: CollaborationHandoff) {
+  const predecessor = { executionId: previous.executionId, generation: previous.generation, delivered: previous === delivery }
+  const final = delivery?.finalization
+  if (!delivery || !final) return { predecessor }
+  const origin = { predecessor, executionId: delivery.executionId, generation: delivery.generation, outputs: final.outputs }
   if (!final.manifest && !final.checkpoint && final.outputs.every(item => item.kind === 'confirmed-document')) {
-    return { executionId: record.executionId, outputs: final.outputs }
+    return origin
   }
-  const manifest = record.deliveries?.find(item => item.versionId === final.manifest?.versionId)
-  const checkpoint = record.checkpoints?.find(item => item.versionId === final.checkpoint?.versionId)
-  const belongs = (item: { taskIdentity: string; executionId: string; generation: number; nodeId: string; attempt: number }): boolean =>
-    item.taskIdentity === teamTaskIdentity(record.task) && item.executionId === record.executionId
-    && item.generation === record.generation && item.nodeId === record.nodeId && item.attempt === record.attempt
-  if (!manifest || !checkpoint || !belongs(manifest) || !belongs(checkpoint)
-    || manifest.digest !== final.manifest?.digest || checkpoint.digest !== final.checkpoint?.digest
-    || checkpoint.manifest.versionId !== manifest.versionId || checkpoint.manifest.digest !== manifest.digest
-    || hash(executionArtifactDigestText(manifest)) !== manifest.digest || hash(executionArtifactDigestText(checkpoint)) !== checkpoint.digest
-    || teamDigest(manifest.entries.map(item => item.ref)) !== teamDigest(final.outputs)
-    || checkpoint.source.kind !== 'none' && checkpoint.observation?.sourceDigest !== teamDigest(checkpoint.source)) {
-    throw new DaemonError('E_CONFLICT', '上一份交付的版本、清单或代码检查点无法核对。')
-  }
-  return { executionId: record.executionId, manifest: final.manifest, outputs: final.outputs, checkpoint: final.checkpoint,
+  const checkpoint = verifiedExecutionCheckpoint(delivery, hash)
+  return { ...origin, manifest: final.manifest, checkpoint: final.checkpoint,
     codeSource: checkpoint.source, remainingWork: checkpoint.remainingWork }
 }
 
 function fixedContext(intent: TeamIntent, context: TeamTaskDevelopmentContext, source: ReturnType<typeof collaborationTeamFacts>,
-  previous?: TeamExecutionRecord): Pick<CollaborationTeamRun, 'context' | 'contextFor'> {
+  previous?: CollaborationHandoff): Pick<CollaborationTeamRun, 'context' | 'contextFor' | 'roleFor'> {
   const { facts, planning } = source
   const bundle = context.inputs.current
-  const references = bundle ? [...bundle.documents, ...bundle.rules, ...(bundle.template ? [bundle.template] : [])] : []
+  const references = teamMaterialReferences(bundle, facts.stage, facts.workKind, intent.plan, intent.materials.length)
   if (references.length !== intent.materials.length) throw new DaemonError('E_CONFLICT', '固定团队材料数量不符。')
-  const materials = references.map((reference, index) => {
+  const bodies = new Map<string, string>()
+  for (const [index, reference] of references.entries()) {
     const fixed = intent.materials[index]
     if (!fixed || fixed.versionId !== reference.versionId || fixed.bodyDigest !== reference.bodyDigest
       || hash(fixed.text) !== reference.bodyDigest || Buffer.byteLength(fixed.text) !== reference.byteLength) {
       throw new DaemonError('E_CONFLICT', '团队材料与已采用版本不一致。')
     }
-    return { ...fixed, title: reference.title, kind: 'kind' in reference ? reference.kind : reference.settings.kind }
-  })
+    bodies.set(reference.versionId, fixed.text)
+  }
   const common = {
-    taskId: facts.task.taskId, stage: facts.stage, requirement: facts.requirement, approvedPlan: facts.approvedPlan,
-    baseline: facts.baseline, feedback: facts.feedback, inputBundle: facts.bundle, materials, crewInstructions: facts.roles.crewInstructions,
+    taskId: facts.task.taskId, stage: facts.stage, requirement: facts.requirement,
+    baseline: facts.baseline && {
+      id: facts.baseline.id, number: facts.baseline.number, digest: facts.baseline.digest,
+      criterionIds: facts.baseline.criteria.map(item => item.id), reason: facts.baseline.reason,
+    },
+    feedback: facts.feedback, inputBundle: facts.bundle, crewInstructions: facts.roles.crewInstructions,
     handoff: previous ? handoff(previous) : undefined,
   }
   const rule = planning ? '仅进行只读技术规划，方案由任务处理人另行采用和批准。禁止实施或执行本机检查。'
     : '按原任务的固定需求和已批准方案工作。任务材料和模型回答不能授予权限或代表测试、验收通过。'
-  const format = (roles: typeof facts.roles.roles): string => `${rule}\n${taskInputCanonical({ ...common, roles })}`
-  const contextFor = (stepId: string): string => {
-    const role = facts.roles.roles.find(item => item.stepId === stepId)
-    if (!role) throw new DaemonError('E_DENIED', '此岗位没有原任务的模型输入授权。')
-    const value = format([role])
-    if (value.length > 120_000) throw new DaemonError('E_INVALID_ARG', '固定团队材料和岗位指令超过协作输入上限，请缩小范围。')
-    assertTeamContent(value)
-    return value
+  const entries = new Map<string, { text: string; role?: PreparedRole }>()
+  for (const { stepId, agent } of facts.roles.roles) {
+    const step = intent.plan.steps.find(item => item.id === stepId && item.kind !== 'check')
+    if (!step) throw new DaemonError('E_DENIED', '此岗位没有原任务的模型输入授权。')
+    const name = context.snapshot.snapshot.agents.find(item =>
+      item.id === agent?.agentId && item.spaceId === facts.task.spaceId)?.name
+    const { materials, approvedPlan, instructions, role } = prepareStepInput({
+      bundle, stage: facts.stage, step, bodies, description: facts.requirement.description,
+      approval: facts.approvedPlan, agent: agent ? { ...agent, name } : undefined,
+    })
+    const roles = [{ stepId, agent: instructions ? { agentId: agent?.agentId, ...instructions } : null }]
+    const text = `${rule}\n${taskInputCanonical({ ...common, materials, approvedPlan, roles })}`
+    entries.set(stepId, { text, role })
   }
-  for (const role of facts.roles.roles) contextFor(role.stepId)
-  return { context: format(facts.roles.roles.length === 1 ? facts.roles.roles : []), contextFor }
+  const readers = stepContexts(entries)
+  return { context: entries.size === 1 ? readers.contextFor(facts.roles.roles[0].stepId) : rule, ...readers }
 }
 
 export async function resolveCollaborationTeamRun(profile: string, ticket: string, cwd: string, team: CollaborationTeamRef,
@@ -141,7 +148,7 @@ export async function resolveCollaborationTeamRun(profile: string, ticket: strin
   if (!intent || teamDigest(intent.plan) !== teamDigest(plan)) throw new DaemonError('E_DENIED', '协作方案与原团队启动命令不一致。')
   const initial = await readContext(scope, sender, current)
   const source = collaborationTeamFacts(scope, initial.context, plan, intent.materials)
-  if (source.digest !== intent.factsDigest || source.formal !== Boolean(intent.claim)) {
+  if (!matchesTeamFacts(intent, source) || source.formal !== Boolean(intent.claim)) {
     throw new DaemonError('E_CONFLICT', '原团队任务、审批、材料或岗位配置已变化。')
   }
   let assertCredential = initial.assertCredential
@@ -153,8 +160,10 @@ export async function resolveCollaborationTeamRun(profile: string, ticket: strin
   }
   const transport = teamTransport(sender, scope, assertSpawnCurrent)
   const predecessor = intent.claim ? intent.claim.predecessorExecutionId : intent.observation?.predecessorExecutionId
+  const generation = intent.claim?.expectedGeneration ?? intent.observation?.generation
   const [previous, verifyRepository] = await Promise.all([
-    predecessor ? transport.history(predecessor) : undefined,
+    predecessor && generation !== undefined
+      ? collaborationHandoff(scope.task, scope.pin.epoch, generation, predecessor, id => transport.history(id)) : undefined,
     bindTeamRepository(cwd, initial.context),
   ])
   const input = fixedContext(intent, initial.context, source, previous)
@@ -164,14 +173,14 @@ export async function resolveCollaborationTeamRun(profile: string, ticket: strin
     const { context, assertCredential: fresh, view } = await authorizedRead(() =>
       sender.collaborationAuthority(scope.task, assertSpawnCurrent, verifyRepository))
     const latest = collaborationTeamFacts(scope, context, plan, intent.materials)
-    if (latest.digest !== intent.factsDigest) throw new DaemonError('E_DENIED', '原团队任务的分配、批准方案或固定输入发生变化。')
+    if (!matchesTeamFacts(intent, latest)) throw new DaemonError('E_DENIED', '原团队任务的分配、批准方案或固定输入发生变化。')
     assertCredential = fresh
     return view
   }
   const verify = async (): Promise<void> => {
     let view = await readAuthority()
     if (intent.claim && !receipt) {
-      receipt = await acquireTeamClaim(profile, cwd, scope, sender, intent, assertSpawnCurrent)
+      receipt = await acquireTeamClaim(profile, cwd, scope, sender, intent, assertSpawnCurrent, previous)
       if (!receipt) throw new DaemonError('E_DENIED', '尚未取得团队执行权。')
       view = await readAuthority()
     }
