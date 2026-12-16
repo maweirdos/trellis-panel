@@ -1,7 +1,9 @@
-import { execFile, spawn } from 'node:child_process'
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import type {
   CustomUsageSourceInput,
   ProviderQuotaSnapshot,
@@ -47,6 +49,42 @@ function quotaCacheFile(baseUserDataDir?: string): string {
   return join(modelUsageDirectory(baseUserDataDir), 'quota-cache.json')
 }
 
+function ensureProbeWorkdir(baseUserDataDir?: string): string {
+  try {
+    const dir = join(modelUsageDirectory(baseUserDataDir), '.probe-cwd')
+    mkdirSync(dir, { recursive: true })
+    return dir
+  } catch {
+    return tmpdir()
+  }
+}
+
+function normalizeCachedSnapshot(snapshot: ProviderQuotaSnapshot): ProviderQuotaSnapshot {
+  let next = snapshot
+  if (next.providerId === 'codex') {
+    const plan = formatCodexPlan(next.plan)
+    const credits = next.credits && next.credits.remaining === null && !next.credits.unlimited && next.credits.detail === '余额已耗尽'
+      ? { ...next.credits, remaining: 0 }
+      : next.credits
+    next = { ...next, plan, credits }
+  } else if (next.providerId === 'claude') {
+    if (next.status === 'partial' && next.message && next.message.length > 36) {
+      next = { ...next, message: 'API Key 模式 · 无订阅限额' }
+    }
+  } else if (next.providerId === 'antigravity') {
+    const windows = next.windows.map((win) => ({
+      ...win,
+      groupDescription: cleanAntigravityGroupDescription(win.groupDescription),
+      resetsAt: sanitizeResetTimestamp(win.resetsAt),
+    }))
+    next = { ...next, windows }
+  }
+  if ((next.status === 'available' || next.status === 'partial') && next.message?.startsWith('为避免高频触发官方限流')) {
+    next = { ...next, message: undefined }
+  }
+  return next
+}
+
 function loadDiskQuotaCache(baseUserDataDir?: string): void {
   if (diskCacheLoaded) return
   diskCacheLoaded = true
@@ -57,7 +95,10 @@ function loadDiskQuotaCache(baseUserDataDir?: string): void {
     if (!parsed || typeof parsed !== 'object') return
     for (const [key, entry] of Object.entries(parsed)) {
       if (entry && typeof entry.fetchedAtMs === 'number' && entry.snapshot) {
-        memoryQuotaCache.set(key, entry)
+        memoryQuotaCache.set(key, {
+          ...entry,
+          snapshot: normalizeCachedSnapshot(entry.snapshot),
+        })
       }
     }
   } catch {
@@ -108,20 +149,125 @@ function formatWindowMinutesLabel(minutes: number | null | undefined, fallback: 
   return `${Math.round(minutes)} 分钟限额`
 }
 
-function formatCodexPlan(planType: string | null | undefined): string | null {
+function sanitizeResetTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  // 过滤 Unix Epoch (1970-01-01) 占位时间，表示窗口尚未被触发
+  if (!Number.isFinite(ms) || ms <= 86_400_000) return null
+  return new Date(ms).toISOString()
+}
+
+function cleanAntigravityGroupDescription(desc: string | undefined): string | undefined {
+  if (!desc) return undefined
+  const cleaned = desc.replace(/^Models within this group:\s*/i, '').trim()
+  return cleaned || undefined
+}
+
+export function formatCodexPlan(planType: string | null | undefined): string | null {
   if (!planType) return null
   const normalized = planType.trim().toLowerCase()
   const map: Record<string, string> = {
     prolite: 'ChatGPT Pro Lite',
+    pro_lite: 'ChatGPT Pro Lite',
     pro: 'ChatGPT Pro',
     plus: 'ChatGPT Plus',
     team: 'ChatGPT Team',
+    business: 'ChatGPT Business',
+    business_profile: 'ChatGPT Business',
+    self_serve_business_profile: 'ChatGPT Business',
+    business_premium: 'ChatGPT Business Premium',
     enterprise: 'ChatGPT Enterprise',
+    enterprise_cbp: 'ChatGPT Enterprise',
+    enterprise_profile: 'ChatGPT Enterprise',
     edu: 'ChatGPT Edu',
     free: 'ChatGPT Free',
     go: 'ChatGPT Go',
   }
-  return map[normalized] ?? planType
+  if (map[normalized]) return map[normalized]
+  if (normalized.includes('business')) return 'ChatGPT Business'
+  if (normalized.includes('enterprise')) return 'ChatGPT Enterprise'
+  if (normalized.includes('_')) {
+    return normalized
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ')
+  }
+  return planType
+}
+
+/**
+ * Windows 下 npm 安装的 `@openai/codex` 入口 `codex.js` 会以 `stdio: "inherit"` 且不带
+ * `windowsHide: true` 启动原生 `codex.exe`，在无控制台的 Electron 主进程中会触发 CMD 黑窗闪现。
+ * 直接定位到同包内的原生 `codex.exe` 并配合 `windowsHide: true` 启动，可彻底消除弹窗并减少 Node 启动开销。
+ */
+export function resolveDirectCodexLaunch(
+  launch: { readonly command: string; readonly args: readonly string[] },
+): { readonly command: string; readonly args: readonly string[] } {
+  if (process.platform !== 'win32') return launch
+  const scriptPath = launch.args[0]
+  if (!scriptPath || !scriptPath.toLowerCase().endsWith('codex.js')) return launch
+
+  const targetTriple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+  const platformPkgName = process.arch === 'arm64' ? 'codex-win32-arm64' : 'codex-win32-x64'
+  const platformPkg = `@openai/${platformPkgName}`
+  const pkgRoot = join(dirname(scriptPath), '..')
+  const candidates: string[] = [
+    // 直接按文件系统枚举 nested / hoisted / bundled 布局，避免打包环境下 createRequire 失败回退
+    join(pkgRoot, 'node_modules', '@openai', platformPkgName, 'vendor', targetTriple, 'bin', 'codex.exe'),
+    join(pkgRoot, '..', platformPkgName, 'vendor', targetTriple, 'bin', 'codex.exe'),
+    join(pkgRoot, 'vendor', targetTriple, 'bin', 'codex.exe'),
+  ]
+  try {
+    const pkgRequire = createRequire(scriptPath)
+    const pkgJsonPath = pkgRequire.resolve(`${platformPkg}/package.json`)
+    candidates.unshift(join(dirname(pkgJsonPath), 'vendor', targetTriple, 'bin', 'codex.exe'))
+  } catch {
+    // 打包态或非标准布局使用上方文件系统候选
+  }
+
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK)
+      return { command: candidate, args: launch.args.slice(1) }
+    } catch {
+      continue
+    }
+  }
+  return launch
+}
+
+function resolveDirectCodexBinaryFromEnv(env: NodeJS.ProcessEnv): { readonly command: string; readonly args: readonly string[] } | null {
+  if (process.platform !== 'win32') return null
+  const explicit = env.CODEX_EXECUTABLE?.trim()
+  if (explicit && isAbsolute(explicit) && explicit.toLowerCase().endsWith('.exe')) {
+    try {
+      accessSync(explicit, constants.X_OK)
+      return { command: explicit, args: ['app-server'] }
+    } catch {
+      // fall through
+    }
+  }
+  const targetTriple = process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
+  const platformPkgName = process.arch === 'arm64' ? 'codex-win32-arm64' : 'codex-win32-x64'
+  const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter(isAbsolute)
+  for (const dir of dirs) {
+    const candidates = [
+      join(dir, 'codex.exe'),
+      join(dir, 'node_modules', '@openai', 'codex', 'node_modules', '@openai', platformPkgName, 'vendor', targetTriple, 'bin', 'codex.exe'),
+      join(dir, 'node_modules', '@openai', platformPkgName, 'vendor', targetTriple, 'bin', 'codex.exe'),
+      join(dir, 'node_modules', '@openai', 'codex', 'vendor', targetTriple, 'bin', 'codex.exe'),
+    ]
+    for (const candidate of candidates) {
+      try {
+        accessSync(candidate, constants.X_OK)
+        return { command: candidate, args: ['app-server'] }
+      } catch {
+        continue
+      }
+    }
+  }
+  return null
 }
 
 function formatClaudePlan(subType: string | null | undefined): string | null {
@@ -255,16 +401,18 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
 
   let launch: { readonly command: string; readonly args: readonly string[] }
   try {
-    launch = await resolveCodexCommand(process.env)
+    launch = resolveDirectCodexBinaryFromEnv(process.env)
+      ?? resolveDirectCodexLaunch(await resolveCodexCommand(process.env))
   } catch (error) {
     return buildFallback(error instanceof Error ? error.message : '未找到 Codex CLI')
   }
 
   return new Promise<ProviderQuotaSnapshot>((resolve) => {
     const child = spawn(launch.command, [...launch.args], {
-      stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: ensureProbeWorkdir(),
+      stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
-      env: process.env,
+      env: buildCliSubprocessEnv(),
     })
 
     let settled = false
@@ -315,13 +463,16 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
         const win = raw as Record<string, unknown>
         const usedPercent = clampPercent(win.usedPercent ?? win.used_percent)
         if (usedPercent === null) return
-        const windowMinutes = typeof win.windowDurationMins === 'number' && Number.isFinite(win.windowDurationMins)
+        const rawMinutes = typeof win.windowDurationMins === 'number' && Number.isFinite(win.windowDurationMins)
           ? win.windowDurationMins
           : null
+        const label = formatWindowMinutesLabel(rawMinutes, fallbackLabel)
+        const windowMinutes = rawMinutes
+          ?? (label.includes('周') ? 7 * 24 * 60 : label.includes('5 小时') ? 5 * 60 : null)
         windows.push({
           id,
           ...(group ? { group } : {}),
-          label: formatWindowMinutesLabel(windowMinutes, fallbackLabel),
+          label,
           usedPercent,
           remainingPercent: clampPercent(100 - usedPercent),
           resetsAt: toIsoTimestamp(win.resetsAt ?? win.resets_at),
@@ -354,14 +505,20 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
         const balanceNum = typeof rawCredits.balance === 'string' || typeof rawCredits.balance === 'number'
           ? Number(rawCredits.balance)
           : null
+        const unlimited = rawCredits.unlimited === true
+        const remaining = balanceNum !== null && Number.isFinite(balanceNum)
+          ? balanceNum
+          : !unlimited && rawCredits.hasCredits === false
+            ? 0
+            : null
         credits = {
           currency: 'credits',
-          remaining: balanceNum !== null && Number.isFinite(balanceNum) ? balanceNum : null,
+          remaining,
           used: null,
           limit: null,
-          unlimited: rawCredits.unlimited === true,
+          unlimited,
           label: 'Credits 余额',
-          detail: rawCredits.unlimited === true
+          detail: unlimited
             ? '不限量 Credits'
             : rawCredits.hasCredits === false
               ? '余额已耗尽'
@@ -527,14 +684,31 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
         ac.signal.addEventListener('abort', () => resolve(), { once: true })
       })
     }
+    const probeCwd = ensureProbeWorkdir()
     const q = sdk.query({
       prompt: idlePrompt(),
       options: {
-        cwd: tmpdir(),
+        cwd: probeCwd,
         pathToClaudeCodeExecutable: executable,
         abortController: ac,
         persistSession: false,
+        // 严格禁用 MCP、工具与用户 Hooks，防止探测配额时拉起用户 MCP 或 SessionStart bash/conhost 导致黑窗闪现
+        tools: [],
+        mcpServers: {},
+        strictMcpConfig: true,
         settingSources: ['user'],
+        settings: { disableAllHooks: true },
+        // 自定义静默启动器，确保 Windows 下始终附带 windowsHide: true，避免闪现 CMD 窗口
+        spawnClaudeCodeProcess: (opts: SpawnOptions): SpawnedProcess => {
+          const child = spawn(opts.command, opts.args, {
+            cwd: opts.cwd ?? probeCwd,
+            env: { ...buildCliSubprocessEnv(), ...opts.env },
+            stdio: ['pipe', 'pipe', 'ignore'],
+            windowsHide: true,
+            signal: opts.signal,
+          })
+          return child as SpawnedProcess
+        },
       },
     })
     queryHandle = q
@@ -563,6 +737,7 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
         id: string,
         label: string,
         win: { readonly utilization: number | null; readonly resets_at: string | null } | null | undefined,
+        windowMinutes: number,
       ): void => {
         if (!win) return
         const usedPercent = clampPercent(win.utilization)
@@ -573,13 +748,14 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
           usedPercent,
           remainingPercent: clampPercent(100 - usedPercent),
           resetsAt: toIsoTimestamp(win.resets_at),
+          windowMinutes,
         })
       }
-      pushClaudeWindow('five_hour', '5 小时限额', rl.five_hour)
-      pushClaudeWindow('seven_day', '周限（全模型）', rl.seven_day)
-      pushClaudeWindow('seven_day_sonnet', '周限（Sonnet）', rl.seven_day_sonnet)
-      pushClaudeWindow('seven_day_opus', '周限（Opus）', rl.seven_day_opus)
-      pushClaudeWindow('seven_day_oauth_apps', '周限（外部应用）', rl.seven_day_oauth_apps)
+      pushClaudeWindow('five_hour', '5 小时限额', rl.five_hour, 5 * 60)
+      pushClaudeWindow('seven_day', '周限（全模型）', rl.seven_day, 7 * 24 * 60)
+      pushClaudeWindow('seven_day_sonnet', '周限（Sonnet）', rl.seven_day_sonnet, 7 * 24 * 60)
+      pushClaudeWindow('seven_day_opus', '周限（Opus）', rl.seven_day_opus, 7 * 24 * 60)
+      pushClaudeWindow('seven_day_oauth_apps', '周限（外部应用）', rl.seven_day_oauth_apps, 7 * 24 * 60)
       if (Array.isArray(rl.model_scoped)) {
         for (const scoped of rl.model_scoped) {
           const usedPercent = clampPercent(scoped.utilization)
@@ -590,6 +766,7 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
             usedPercent,
             remainingPercent: clampPercent(100 - usedPercent),
             resetsAt: toIsoTimestamp(scoped.resets_at),
+            windowMinutes: 7 * 24 * 60,
           })
         }
       }
@@ -625,7 +802,7 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
       cached: false,
       message: available
         ? undefined
-        : '当前账号使用 API Key 或自定义端点，无 claude.ai 订阅限额；本地 Token 统计不受影响，如需查询账单可在下方添加中转站或 Anthropic Admin API。',
+        : 'API Key 模式 · 无订阅限额',
     }
   } catch (error) {
     return {
@@ -697,10 +874,91 @@ function buildCliSubprocessEnv(): NodeJS.ProcessEnv {
   return env
 }
 
+const AGY_DISABLE_AUTO_UPDATE_ENV = 'AGY_CLI_DISABLE_AUTO_UPDATE'
+const AGY_SIGN_IN_PROMPT_RE = /Authentication required|Please sign in to view account usage/i
+
+/**
+ * 构造静默轮询 `agy` 时的环境变量：
+ * Google `agy` 每 15 分钟会拉起一个 detached `--bg-updater` 子进程，Windows 下会闪现黑色终端窗口；
+ * `agy` 官方支持 `AGY_CLI_DISABLE_AUTO_UPDATE=true`（必须为精确字符串 `'true'`）以禁用该后台更新检查。
+ */
+function buildAgyPollEnv(): NodeJS.ProcessEnv {
+  const base = buildCliSubprocessEnv()
+  const next: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(base)) {
+    if (process.platform === 'win32' && key.toUpperCase() === AGY_DISABLE_AUTO_UPDATE_ENV) continue
+    next[key] = value
+  }
+  next[AGY_DISABLE_AUTO_UPDATE_ENV] = 'true'
+  return next
+}
+
+/**
+ * 仅只读扫描 `~/.gemini/antigravity-cli/log/` 最新日志尾部提取当前登录邮箱，
+ * 不触碰系统钥匙串、不读取或转发任何 OAuth 令牌。
+ */
+function readAntigravityObservedEmail(): string | null {
+  try {
+    const logDir = join(homedir(), '.gemini', 'antigravity-cli', 'log')
+    if (!existsSync(logDir)) return null
+    const entries = readdirSync(logDir)
+      .filter((name) => name.endsWith('.log') && (name.startsWith('acp-') || name.startsWith('cli-')))
+      .map((name) => {
+        const full = join(logDir, name)
+        try {
+          const st = statSync(full)
+          return st.isFile() && st.size > 0 ? { full, mtimeMs: st.mtimeMs, size: st.size } : null
+        } catch {
+          return null
+        }
+      })
+      .filter((item): item is { full: string; mtimeMs: number; size: number } => item !== null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, 6)
+
+    const maxTail = 32 * 1024
+    for (const entry of entries) {
+      let text = ''
+      try {
+        if (entry.size <= maxTail) {
+          text = readFileSync(entry.full, 'utf8')
+        } else {
+          const fd = openSync(entry.full, 'r')
+          try {
+            const buf = Buffer.allocUnsafe(maxTail)
+            const read = readSync(fd, buf, 0, maxTail, Math.max(0, entry.size - maxTail))
+            text = buf.subarray(0, read).toString('utf8')
+          } finally {
+            closeSync(fd)
+          }
+        }
+      } catch {
+        continue
+      }
+      const lines = text.split(/\r?\n/)
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const line = lines[i] ?? ''
+        const idx = line.indexOf('applyAuthResult: email=')
+        if (idx < 0) continue
+        const raw = line
+          .slice(idx + 'applyAuthResult: email='.length)
+          .split(/\s+/)[0]
+          ?.replace(/^["',;]+|["',;]+$/g, '')
+        const cleaned = maskEmail(raw)
+        if (cleaned) return cleaned
+      }
+    }
+  } catch {
+    // 日志不存在或无权限时静默回退默认文案
+  }
+  return null
+}
+
 export function parseAntigravityUsageJson(
   stdout: string,
   fetchedAt: string,
   complianceNote: string,
+  observedEmail?: string | null,
 ): ProviderQuotaSnapshot {
   try {
     const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>
@@ -715,12 +973,19 @@ export function parseAntigravityUsageJson(
     const windows: UsageQuotaWindow[] = []
     for (const group of groups) {
       const groupName = typeof group.name === 'string' ? group.name : '模型组'
-      const groupDescription = typeof group.description === 'string' ? group.description : undefined
+      const groupDescription = cleanAntigravityGroupDescription(
+        typeof group.description === 'string' ? group.description : undefined,
+      )
       const buckets = Array.isArray(group.buckets) ? (group.buckets as Array<Record<string, unknown>>) : []
       for (const bucket of buckets) {
-        const frac = typeof bucket.remaining_fraction === 'number' && Number.isFinite(bucket.remaining_fraction)
+        const resetsAt = sanitizeResetTimestamp(toIsoTimestamp(bucket.reset_time))
+        let frac: number | null = typeof bucket.remaining_fraction === 'number' && Number.isFinite(bucket.remaining_fraction)
           ? Math.max(0, Math.min(1, bucket.remaining_fraction))
           : null
+        // Proto3 会省略默认值 0：当桶已禁用或存在未来重置时间却缺省 remaining_fraction 时，按 0% 剩余处理
+        if (frac === null && (bucket.disabled === true || (resetsAt !== null && Date.parse(resetsAt) > Date.now()))) {
+          frac = 0
+        }
         if (frac === null) continue
         const remainingPercent = clampPercent(frac * 100)
         const usedPercent = clampPercent((1 - frac) * 100)
@@ -739,7 +1004,7 @@ export function parseAntigravityUsageJson(
           label,
           usedPercent,
           remainingPercent,
-          resetsAt: toIsoTimestamp(bucket.reset_time),
+          resetsAt,
           windowMinutes: winType === 'weekly' ? 7 * 24 * 60 : winType === '5h' ? 5 * 60 : null,
           detail: typeof bucket.description === 'string' ? bucket.description : undefined,
         })
@@ -756,7 +1021,7 @@ export function parseAntigravityUsageJson(
       channel: 'official-cli',
       channelLabel: '官方 CLI · agy usage',
       complianceNote,
-      accountLabel: '本机 Antigravity CLI 账号',
+      accountLabel: observedEmail ? `本机 Antigravity 账号 · ${observedEmail}` : '本机 Antigravity CLI 账号',
       windows,
       fetchedAt,
       cached: false,
@@ -783,7 +1048,7 @@ export function parseAntigravityUsageJson(
 
 async function probeAntigravityOfficialQuota(): Promise<ProviderQuotaSnapshot> {
   const fetchedAt = new Date().toISOString()
-  const complianceNote = '严格调用官方未修改 agy usage --json 子命令并执行 5 分钟缓存与 60 秒刷新冷却；不提取 OAuth 凭据，不调用非公开接口，符合 Google Antigravity 服务条款。'
+  const complianceNote = '严格调用官方未修改 agy usage --json 子命令（禁用后台自动更新弹窗并执行 5 分钟缓存与 60 秒冷却）；不提取 OAuth 凭据，符合 Google Antigravity 服务条款。'
 
   const agyExe = resolveAgyExecutable()
   if (!agyExe) {
@@ -805,39 +1070,123 @@ async function probeAntigravityOfficialQuota(): Promise<ProviderQuotaSnapshot> {
   }
 
   return new Promise<ProviderQuotaSnapshot>((resolve) => {
-    execFile(
-      agyExe,
-      ['usage', '--json'],
-      {
-        timeout: 25_000,
-        windowsHide: true,
-        maxBuffer: 2 * 1024 * 1024,
-        env: buildCliSubprocessEnv(),
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const detail = (stderr || error.message || '执行失败').trim().slice(0, 220)
-          resolve({
-            id: 'official:antigravity',
-            providerId: 'antigravity',
-            category: 'official-cli',
-            label: 'Antigravity',
-            brand: 'antigravity',
-            status: 'error',
-            channel: 'official-cli',
-            channelLabel: '官方 CLI · agy usage',
-            complianceNote,
-            windows: [],
-            fetchedAt,
-            cached: false,
-            message: `agy usage 执行失败：${detail}`,
-          })
-          return
-        }
+    let settled = false
+    let stdout = ''
+    let stderr = ''
+    let signInPrompted = false
 
-        resolve(parseAntigravityUsageJson(stdout, fetchedAt, complianceNote))
-      },
-    )
+    const child = spawn(agyExe, ['usage', '--json'], {
+      cwd: ensureProbeWorkdir(),
+      env: buildAgyPollEnv(),
+      stdio: 'pipe',
+      detached: false,
+      windowsHide: true,
+    })
+
+    const finish = (snapshot: ProviderQuotaSnapshot): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(snapshot)
+    }
+
+    const timer = setTimeout(() => {
+      try { child.kill() } catch { /* ignore */ }
+      finish({
+        id: 'official:antigravity',
+        providerId: 'antigravity',
+        category: 'official-cli',
+        label: 'Antigravity',
+        brand: 'antigravity',
+        status: 'error',
+        channel: 'official-cli',
+        channelLabel: '官方 CLI · agy usage',
+        complianceNote,
+        windows: [],
+        fetchedAt,
+        cached: false,
+        message: 'agy usage 响应超时，请稍后重试。',
+      })
+    }, 25_000)
+
+    // 立即关闭 stdin，防止未登录态阻塞等待交互输入
+    child.stdin.on('error', () => {})
+    child.stdin.end()
+
+    const checkSignIn = (text: string): void => {
+      if (signInPrompted || !AGY_SIGN_IN_PROMPT_RE.test(text)) return
+      signInPrompted = true
+      try { child.kill() } catch { /* ignore */ }
+    }
+
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stdout.length < 2 * 1024 * 1024) stdout += chunk
+      checkSignIn(chunk)
+    })
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stderr.length < 256 * 1024) stderr += chunk
+      checkSignIn(chunk)
+    })
+
+    child.on('error', (error) => {
+      finish({
+        id: 'official:antigravity',
+        providerId: 'antigravity',
+        category: 'official-cli',
+        label: 'Antigravity',
+        brand: 'antigravity',
+        status: 'error',
+        channel: 'official-cli',
+        channelLabel: '官方 CLI · agy usage',
+        complianceNote,
+        windows: [],
+        fetchedAt,
+        cached: false,
+        message: `agy usage 启动失败：${error.message.slice(0, 180)}`,
+      })
+    })
+
+    child.once('close', (code) => {
+      if (signInPrompted) {
+        finish({
+          id: 'official:antigravity',
+          providerId: 'antigravity',
+          category: 'official-cli',
+          label: 'Antigravity',
+          brand: 'antigravity',
+          status: 'unconfigured',
+          channel: 'official-cli',
+          channelLabel: '官方 CLI · agy usage',
+          complianceNote,
+          windows: [],
+          fetchedAt,
+          cached: false,
+          message: '本机 agy 尚未登录，请在终端运行 agy login 完成后刷新。',
+        })
+        return
+      }
+      if (code !== 0 && !stdout.trim()) {
+        const detail = (stderr || `退出码 ${String(code)}`).trim().slice(0, 220)
+        finish({
+          id: 'official:antigravity',
+          providerId: 'antigravity',
+          category: 'official-cli',
+          label: 'Antigravity',
+          brand: 'antigravity',
+          status: 'error',
+          channel: 'official-cli',
+          channelLabel: '官方 CLI · agy usage',
+          complianceNote,
+          windows: [],
+          fetchedAt,
+          cached: false,
+          message: `agy usage 执行失败：${detail}`,
+        })
+        return
+      }
+      const email = readAntigravityObservedEmail()
+      finish(parseAntigravityUsageJson(stdout, fetchedAt, complianceNote, email))
+    })
   })
 }
 
@@ -1412,7 +1761,6 @@ async function resolveWithCache(
         ...cached.snapshot,
         cached: true,
         nextRefreshAllowedAt: new Date(cached.fetchedAtMs + effectiveCooldownMs).toISOString(),
-        message: cached.snapshot.message ?? `为避免高频触发官方限流，${Math.ceil((effectiveCooldownMs - ageMs) / 1000)} 秒后可再次手动刷新。`,
       }
     }
   }
@@ -1474,6 +1822,7 @@ export async function collectAllUsageQuotas(
   config: StoredModelUsageConfig,
   options?: {
     readonly refresh?: boolean
+    readonly cachedOnly?: boolean
     readonly providerIds?: readonly string[]
     readonly baseUserDataDir?: string
   },
@@ -1483,10 +1832,53 @@ export async function collectAllUsageQuotas(
   readonly customSources: readonly ProviderQuotaSnapshot[]
 }> {
   const forceRefresh = options?.refresh === true
+  const cachedOnly = options?.cachedOnly === true
   const filterSet = options?.providerIds?.length ? new Set(options.providerIds) : null
   const shouldFetch = (id: string): boolean => !filterSet || filterSet.has(id)
   const baseDir = options?.baseUserDataDir
   const nowIso = new Date().toISOString()
+
+  if (cachedOnly) {
+    loadDiskQuotaCache(baseDir)
+    const nowMs = Date.now()
+    const pickCached = (key: string): ProviderQuotaSnapshot | null => {
+      const entry = memoryQuotaCache.get(key)
+      if (!entry) return null
+      const ageMs = nowMs - entry.fetchedAtMs
+      return {
+        ...entry.snapshot,
+        cached: true,
+        nextRefreshAllowedAt: ageMs < entry.cooldownMs
+          ? new Date(entry.fetchedAtMs + entry.cooldownMs).toISOString()
+          : null,
+      }
+    }
+    const officialProviders: ProviderQuotaSnapshot[] = []
+    for (const [id, enabled] of [
+      ['official:codex', config.enableOfficialQuotaProbes.codex],
+      ['official:claude', config.enableOfficialQuotaProbes.claude],
+      ['official:antigravity', config.enableOfficialQuotaProbes.antigravity],
+    ] as const) {
+      if (!enabled) continue
+      const snap = pickCached(id)
+      if (snap) officialProviders.push(snap)
+    }
+    const apiBalances: ProviderQuotaSnapshot[] = []
+    if (config.enableOfficialQuotaProbes.configuredApiProviders) {
+      for (const provider of getSettings().ai.providers ?? []) {
+        if (!provider.enabled || !detectSupportedApiBalanceKind(provider)) continue
+        const snap = pickCached(`api:${provider.id}`)
+        if (snap) apiBalances.push(snap)
+      }
+    }
+    const customSources: ProviderQuotaSnapshot[] = []
+    for (const source of config.customSources) {
+      if (!source.enabled) continue
+      const snap = pickCached(`custom:${source.id}`)
+      if (snap) customSources.push(snap)
+    }
+    return { officialProviders, apiBalances, customSources }
+  }
 
   // 1. 官方 CLI / SDK / RPC 配额（并发执行，受单飞 + 冷却保护）
   const officialTasks: Array<Promise<ProviderQuotaSnapshot>> = []

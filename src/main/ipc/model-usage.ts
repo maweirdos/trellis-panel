@@ -16,6 +16,7 @@ import {
   getUsageQuotas,
   rebuildUsageCache,
   saveUsageConfig,
+  syncUsagePricingCatalog,
   testCustomUsageSource,
 } from '../services/model-usage/service'
 import { handle } from './registry'
@@ -30,14 +31,26 @@ const customKindSchema = z.enum([
   'anthropic-admin',
 ] as [CustomUsageSourceKind, ...CustomUsageSourceKind[]])
 
+const cycleWindowSchema = z.object({
+  startMs: z.number().finite().positive(),
+  endMs: z.number().finite().positive(),
+  label: z.string().trim().min(1).max(120),
+  providerLabel: z.string().trim().min(1).max(80).optional(),
+  resetsAt: z.string().trim().max(64).nullable().optional(),
+  modelKeywords: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
+}).strict()
+
 const overviewSchema = z.object({
   range: rangeSchema,
   providerId: z.string().trim().max(64).nullable().optional(),
   refreshLocal: z.boolean().optional(),
+  cachedOnly: z.boolean().optional(),
+  cycleWindow: cycleWindowSchema.nullable().optional(),
 }).strict()
 
 const quotasSchema = z.object({
   refresh: z.boolean().optional(),
+  cachedOnly: z.boolean().optional(),
   providerIds: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
 }).strict().optional()
 
@@ -62,6 +75,14 @@ const localSourceKeyShape: Record<LocalUsageProviderId, z.ZodOptional<z.ZodBoole
   crux: z.boolean().optional(),
 }
 
+const customModelPriceInputSchema = z.object({
+  model: z.string().trim().min(1).max(120),
+  inputPerMillion: z.number().finite().min(0).max(5000),
+  cachedInputPerMillion: z.number().finite().min(0).max(5000).optional(),
+  cacheWritePerMillion: z.number().finite().min(0).max(5000).optional(),
+  outputPerMillion: z.number().finite().min(0).max(5000),
+}).strict()
+
 const configPatchSchema = z.object({
   enabledLocalSources: z.object(localSourceKeyShape).strict().optional(),
   enableOfficialQuotaProbes: z.object({
@@ -71,6 +92,8 @@ const configPatchSchema = z.object({
     configuredApiProviders: z.boolean().optional(),
   }).strict().optional(),
   upsertCustomSource: customSourceInputSchema.optional(),
+  upsertCustomModelPrice: customModelPriceInputSchema.optional(),
+  deleteCustomModelPrice: z.string().trim().min(1).max(120).optional(),
 }).strict()
 
 const deleteIdSchema = z.string().trim().min(1).max(64)
@@ -84,7 +107,7 @@ export function registerModelUsageIpc(getMain: () => BrowserWindow | null): void
   // 校验常量键集合完整，防止未来新增 LocalUsageProviderId 时漏同步
   void LOCAL_USAGE_PROVIDER_IDS
 
-  handle(ipcInvoke.modelUsage.overview, (event, raw: unknown, ...extra: unknown[]) => {
+  handle(ipcInvoke.modelUsage.overview, async (event, raw: unknown, ...extra: unknown[]) => {
     if (!requireTrustedMain(getMain, event)) {
       return ipcFail(IpcErrorCode.Denied, '请从应用主窗口查看模型用量统计。')
     }
@@ -92,7 +115,7 @@ export function registerModelUsageIpc(getMain: () => BrowserWindow | null): void
     const parsed = overviewSchema.safeParse(raw)
     if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '用量查询参数格式无效。')
     try {
-      const report = getUsageOverview(parsed.data)
+      const report = await getUsageOverview(parsed.data)
       return { ok: true as const, report }
     } catch (error) {
       return ipcFail(IpcErrorCode.Io, error instanceof Error ? error.message : '读取本地 Token 用量失败。')
@@ -169,16 +192,29 @@ export function registerModelUsageIpc(getMain: () => BrowserWindow | null): void
     }
   })
 
-  handle(ipcInvoke.modelUsage.rebuildCache, (event, ...extra: unknown[]) => {
+  handle(ipcInvoke.modelUsage.rebuildCache, async (event, ...extra: unknown[]) => {
     if (!requireTrustedMain(getMain, event)) {
       return ipcFail(IpcErrorCode.Denied, '请从应用主窗口重建用量缓存。')
     }
     if (extra.length) return ipcFail(IpcErrorCode.InvalidArg, '请求参数无效。')
     try {
-      const counts = rebuildUsageCache()
+      const counts = await rebuildUsageCache()
       return { ok: true as const, ...counts }
     } catch (error) {
       return ipcFail(IpcErrorCode.Io, error instanceof Error ? error.message : '重建本地用量缓存失败。')
+    }
+  })
+
+  handle(ipcInvoke.modelUsage.pricingSync, async (event, ...extra: unknown[]) => {
+    if (!requireTrustedMain(getMain, event)) {
+      return ipcFail(IpcErrorCode.Denied, '请从应用主窗口同步模型定价表。')
+    }
+    if (extra.length) return ipcFail(IpcErrorCode.InvalidArg, '请求参数无效。')
+    try {
+      const status = await syncUsagePricingCatalog()
+      return { ok: true as const, status }
+    } catch (error) {
+      return ipcFail(IpcErrorCode.Io, error instanceof Error ? error.message : '同步模型定价表失败。')
     }
   })
 }

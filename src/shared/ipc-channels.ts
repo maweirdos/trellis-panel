@@ -661,7 +661,8 @@ export const ipcInvoke = {
     configSave: 'modelUsage:configSave',
     customSourceDelete: 'modelUsage:customSourceDelete',
     customSourceTest: 'modelUsage:customSourceTest',
-    rebuildCache: 'modelUsage:rebuildCache'
+    rebuildCache: 'modelUsage:rebuildCache',
+    pricingSync: 'modelUsage:pricingSync'
   },
   kbV2: KB_V2_IPC
 } as const

@@ -3,12 +3,15 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   LOCAL_USAGE_PROVIDER_IDS,
+  type CustomModelPricingEntry,
+  type CustomModelPricingInput,
   type CustomUsageSourceInput,
   type CustomUsageSourceKind,
   type CustomUsageSourceProjection,
   type LocalUsageProviderId,
   type ModelUsageConfigPatch,
   type ModelUsageConfigProjection,
+  type PricingCatalogStatus,
 } from '../../../shared/model-usage'
 import { writeAtomic } from '../../platform/files'
 import { getUserDataPath } from '../../platform/host-env'
@@ -38,6 +41,7 @@ export interface StoredModelUsageConfig {
     configuredApiProviders: boolean
   }
   readonly customSources: StoredCustomUsageSource[]
+  readonly customModelPrices: CustomModelPricingEntry[]
 }
 
 const VALID_CUSTOM_KINDS = new Set<CustomUsageSourceKind>([
@@ -77,6 +81,7 @@ export function defaultModelUsageConfig(): StoredModelUsageConfig {
       configuredApiProviders: true,
     },
     customSources: [],
+    customModelPrices: [],
   }
 }
 
@@ -167,11 +172,46 @@ function normalizeStoredConfig(raw: unknown): StoredModelUsageConfig {
     }
   }
 
+  const customModelPrices: CustomModelPricingEntry[] = []
+  if (Array.isArray(record.customModelPrices)) {
+    const seen = new Set<string>()
+    for (const item of record.customModelPrices) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const model = typeof row.model === 'string' ? row.model.trim() : ''
+      const inp = typeof row.inputPerMillion === 'number' && Number.isFinite(row.inputPerMillion) && row.inputPerMillion >= 0
+        ? row.inputPerMillion
+        : null
+      const out = typeof row.outputPerMillion === 'number' && Number.isFinite(row.outputPerMillion) && row.outputPerMillion >= 0
+        ? row.outputPerMillion
+        : null
+      if (!model || inp === null || out === null) continue
+      const key = model.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      const cr = typeof row.cachedInputPerMillion === 'number' && Number.isFinite(row.cachedInputPerMillion) && row.cachedInputPerMillion >= 0
+        ? row.cachedInputPerMillion
+        : Math.round(inp * 1000) / 10000
+      const cw = typeof row.cacheWritePerMillion === 'number' && Number.isFinite(row.cacheWritePerMillion) && row.cacheWritePerMillion >= 0
+        ? row.cacheWritePerMillion
+        : inp
+      customModelPrices.push({
+        model,
+        inputPerMillion: inp,
+        cachedInputPerMillion: cr,
+        cacheWritePerMillion: cw,
+        outputPerMillion: out,
+        updatedAt: typeof row.updatedAt === 'string' ? row.updatedAt : new Date().toISOString(),
+      })
+    }
+  }
+
   return {
     version: 1,
     enabledLocalSources,
     enableOfficialQuotaProbes,
     customSources,
+    customModelPrices,
   }
 }
 
@@ -206,11 +246,16 @@ export function projectCustomSource(source: StoredCustomUsageSource): CustomUsag
   }
 }
 
-export function projectModelUsageConfig(config: StoredModelUsageConfig): ModelUsageConfigProjection {
+export function projectModelUsageConfig(
+  config: StoredModelUsageConfig,
+  pricingCatalog: PricingCatalogStatus,
+): ModelUsageConfigProjection {
   return {
     enabledLocalSources: { ...config.enabledLocalSources },
     enableOfficialQuotaProbes: { ...config.enableOfficialQuotaProbes },
     customSources: config.customSources.map(projectCustomSource),
+    customModelPrices: [...config.customModelPrices],
+    pricingCatalog,
   }
 }
 
@@ -248,14 +293,56 @@ export function applyModelUsageConfigPatch(
     customSources = upsertCustomSourceList(customSources, patch.upsertCustomSource)
   }
 
+  let customModelPrices = [...current.customModelPrices]
+  if (patch.upsertCustomModelPrice) {
+    customModelPrices = upsertCustomModelPriceList(customModelPrices, patch.upsertCustomModelPrice)
+  }
+  if (patch.deleteCustomModelPrice?.trim()) {
+    const target = patch.deleteCustomModelPrice.trim().toLowerCase()
+    customModelPrices = customModelPrices.filter((entry) => entry.model.toLowerCase() !== target)
+  }
+
   const next: StoredModelUsageConfig = {
     version: 1,
     enabledLocalSources,
     enableOfficialQuotaProbes,
     customSources,
+    customModelPrices,
   }
   writeModelUsageConfig(next, baseUserDataDir)
   return next
+}
+
+function upsertCustomModelPriceList(
+  list: CustomModelPricingEntry[],
+  input: CustomModelPricingInput,
+): CustomModelPricingEntry[] {
+  const model = input.model.trim()
+  if (!model) return list
+  const inp = Math.max(0, Number(input.inputPerMillion) || 0)
+  const out = Math.max(0, Number(input.outputPerMillion) || 0)
+  const cr = input.cachedInputPerMillion !== undefined && Number.isFinite(input.cachedInputPerMillion)
+    ? Math.max(0, input.cachedInputPerMillion)
+    : Math.round(inp * 1000) / 10000
+  const cw = input.cacheWritePerMillion !== undefined && Number.isFinite(input.cacheWritePerMillion)
+    ? Math.max(0, input.cacheWritePerMillion)
+    : inp
+  const entry: CustomModelPricingEntry = {
+    model,
+    inputPerMillion: inp,
+    cachedInputPerMillion: cr,
+    cacheWritePerMillion: cw,
+    outputPerMillion: out,
+    updatedAt: new Date().toISOString(),
+  }
+  const key = model.toLowerCase()
+  const idx = list.findIndex((item) => item.model.toLowerCase() === key)
+  if (idx >= 0) {
+    const next = [...list]
+    next[idx] = entry
+    return next
+  }
+  return [entry, ...list]
 }
 
 function upsertCustomSourceList(

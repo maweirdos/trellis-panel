@@ -25,6 +25,7 @@
     "check:all": "node scripts/check-all.mjs",
     "generate:brand": "node scripts/generate-brand-assets.mjs",
     "generate:collaboration": "node scripts/generate-collaboration-icons.mjs",
+    "update:prices": "node scripts/update-model-prices.mjs",
     "dist:dir": "node scripts/build-desktop.mjs dist:dir",
     "dist": "node scripts/build-desktop.mjs dist",
     "prepare:open-artifact": "node scripts/prepare-open-artifact-runtime.mjs",

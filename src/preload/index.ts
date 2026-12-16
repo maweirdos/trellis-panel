@@ -140,6 +140,7 @@ const api = {
     customSourceDelete: (id) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceDelete, id),
     customSourceTest: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceTest, input),
     rebuildCache: () => ipcRenderer.invoke(ipcInvoke.modelUsage.rebuildCache),
+    pricingSync: () => ipcRenderer.invoke(ipcInvoke.modelUsage.pricingSync),
   } satisfies import('../shared/model-usage').ModelUsageApi,
   modelCollaboration: {
     start: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationStart, input),

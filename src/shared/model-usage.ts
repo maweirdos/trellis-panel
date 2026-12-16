@@ -1,8 +1,8 @@
 import type { IpcFail } from './ipc-errors'
 
-export type UsageTimeRange = '24h' | '7d' | '30d' | '90d'
+export type UsageTimeRange = 'today' | '24h' | '7d' | '30d' | '90d' | '1y'
 
-export const USAGE_TIME_RANGES: readonly UsageTimeRange[] = ['24h', '7d', '30d', '90d']
+export const USAGE_TIME_RANGES: readonly UsageTimeRange[] = ['today', '24h', '7d', '30d', '90d', '1y']
 
 export const LOCAL_USAGE_PROVIDER_IDS = [
   'codex',
@@ -46,6 +46,12 @@ export interface UsageCostTotals {
   readonly hasUnpricedModels: boolean
 }
 
+export interface UsageTimeBucketProviderSlice {
+  readonly tokens: number
+  readonly costUsd: number
+  readonly events: number
+}
+
 export interface UsageTimeBucket {
   readonly key: string
   readonly label: string
@@ -56,6 +62,7 @@ export interface UsageTimeBucket {
   readonly tokens: UsageTokenTotals
   readonly costUsd: number
   readonly hasPricedData: boolean
+  readonly byProvider?: Readonly<Record<string, UsageTimeBucketProviderSlice>>
 }
 
 export interface UsageProviderBreakdown {
@@ -75,6 +82,7 @@ export interface UsageProviderBreakdown {
 export interface UsageModelBreakdown {
   readonly model: string
   readonly displayName: string
+  readonly rawModels?: readonly string[]
   readonly providerId: string
   readonly providerLabel: string
   readonly brand: string
@@ -106,10 +114,116 @@ export interface LocalUsageSourceSummary {
   readonly statusNote?: string
 }
 
+export interface UsagePeriodComparison {
+  readonly previousTokens: number
+  readonly previousEvents: number
+  readonly previousCostUsd: number
+  readonly previousSessions: number
+  readonly tokensDeltaPercent: number | null
+  readonly eventsDeltaPercent: number | null
+  readonly costDeltaPercent: number | null
+}
+
+export interface UsageHeatmapDay {
+  readonly dateKey: string
+  readonly tokens: number
+  readonly events: number
+  readonly costUsd: number
+  /** 0 无用量，1-4 按活跃日分位映射热力强度 */
+  readonly level: 0 | 1 | 2 | 3 | 4
+}
+
+export interface UsageHourlySlice {
+  readonly hour: number
+  readonly tokens: number
+  readonly events: number
+  readonly costUsd: number
+}
+
+export interface UsageActivitySummary {
+  readonly days: readonly UsageHeatmapDay[]
+  readonly activeDays: number
+  readonly totalDays: number
+  readonly avgActiveDayTokens: number
+  readonly avgActiveDayEvents: number
+  readonly avgActiveDayCostUsd: number
+  readonly currentStreakDays: number
+  readonly longestStreakDays: number
+  readonly longestStreakStart: string | null
+  readonly longestStreakEnd: string | null
+  readonly busiestWeekday: number | null
+  readonly busiestWeekdaySharePercent: number
+  readonly hourly: readonly UsageHourlySlice[]
+  readonly busiestHour: number | null
+  readonly quietestHour: number | null
+  readonly workHoursSharePercent: number
+}
+
+export interface UsageAgentContextHealth {
+  readonly providerId: string
+  readonly label: string
+  readonly brand: string
+  readonly sessions: number
+  readonly events: number
+  readonly score: number
+  readonly grade: '优秀' | '良好' | '需优化'
+  readonly cacheScore: number
+  readonly startupScore: number
+  readonly growthScore: number
+  readonly focusScore: number
+  readonly tags: readonly { readonly label: string; readonly tone: 'good' | 'info' | 'warn' }[]
+  readonly medianStepInput: number
+  readonly maxStepInput: number
+  readonly medianInitialInput: number
+  readonly avgGrowthPerTurn: number
+  readonly cacheHitRate: number
+  readonly avgTurnsPerSession: number
+  readonly tokens: UsageTokenTotals
+  readonly topModels: readonly string[]
+}
+
+export interface UsageSessionContextTrace {
+  readonly sessionId: string
+  readonly shortId: string
+  readonly providerId: string
+  readonly providerLabel: string
+  readonly brand: string
+  readonly primaryModel: string
+  readonly events: number
+  readonly totalTokens: number
+  readonly costUsd: number | null
+  readonly cacheHitRate: number
+  readonly peakInputTokens: number
+  readonly compactionCount: number
+  readonly lastActivityAt: string
+  readonly curve: readonly number[]
+}
+
+export interface UsageContextHealthSummary {
+  readonly agents: readonly UsageAgentContextHealth[]
+  readonly sessions: readonly UsageSessionContextTrace[]
+}
+
+export interface UsageCycleWindowSpec {
+  readonly startMs: number
+  readonly endMs: number
+  readonly label: string
+  readonly providerLabel?: string
+  readonly resetsAt?: string | null
+  readonly modelKeywords?: readonly string[]
+}
+
+export interface UsageIndexingStatus {
+  readonly active: boolean
+  readonly remainingFiles: number
+}
+
 export interface UsageOverviewReport {
   readonly collectedAt: string
   readonly range: UsageTimeRange
   readonly providerFilter: string | null
+  readonly activeCycle?: UsageCycleWindowSpec | null
+  readonly indexing?: UsageIndexingStatus
   readonly bucketGranularity: 'hour' | 'day'
   readonly sessions: number
   readonly events: number
@@ -119,6 +233,22 @@ export interface UsageOverviewReport {
   readonly models: readonly UsageModelBreakdown[]
   readonly buckets: readonly UsageTimeBucket[]
   readonly sources: readonly LocalUsageSourceSummary[]
+  readonly comparison?: UsagePeriodComparison
+  readonly activity?: UsageActivitySummary
+  readonly contextHealth?: UsageContextHealthSummary
+}
+
+export interface UsageQuotaWindowCycleUsage {
+  readonly startAt: string
+  readonly endAt: string
+  readonly tokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly events: number
+  readonly sessions: number
+  readonly costUsd: number
+  readonly hasPricedData: boolean
+  readonly modelKeywords?: readonly string[]
 }
 
 export interface UsageQuotaWindow {
@@ -131,6 +261,7 @@ export interface UsageQuotaWindow {
   readonly resetsAt: string | null
   readonly windowMinutes?: number | null
   readonly detail?: string
+  readonly cycleUsage?: UsageQuotaWindowCycleUsage | null
 }
 
 export interface UsageCreditBalance {
@@ -226,6 +357,35 @@ export interface CustomUsageSourceInput {
   readonly enabled: boolean
 }
 
+export interface CustomModelPricingEntry {
+  readonly model: string
+  readonly inputPerMillion: number
+  readonly cachedInputPerMillion: number
+  readonly cacheWritePerMillion: number
+  readonly outputPerMillion: number
+  readonly updatedAt: string
+}
+
+export interface CustomModelPricingInput {
+  readonly model: string
+  readonly inputPerMillion: number
+  readonly cachedInputPerMillion?: number
+  readonly cacheWritePerMillion?: number
+  readonly outputPerMillion: number
+}
+
+export type PricingCatalogSourceId = 'models.dev' | 'litellm' | 'openrouter' | 'builtin'
+
+export interface PricingCatalogStatus {
+  readonly syncedAt: string | null
+  readonly bundledAsOf: string
+  readonly remoteModelCount: number
+  readonly bundledModelCount: number
+  readonly customOverrideCount: number
+  readonly activeSources: readonly PricingCatalogSourceId[]
+  readonly lastError?: string | null
+}
+
 export interface ModelUsageConfigProjection {
   readonly enabledLocalSources: Readonly<Record<LocalUsageProviderId, boolean>>
   readonly enableOfficialQuotaProbes: {
@@ -235,6 +395,8 @@ export interface ModelUsageConfigProjection {
     readonly configuredApiProviders: boolean
   }
   readonly customSources: readonly CustomUsageSourceProjection[]
+  readonly customModelPrices: readonly CustomModelPricingEntry[]
+  readonly pricingCatalog: PricingCatalogStatus
 }
 
 export interface ModelUsageConfigPatch {
@@ -246,16 +408,21 @@ export interface ModelUsageConfigPatch {
     readonly configuredApiProviders: boolean
   }>
   readonly upsertCustomSource?: CustomUsageSourceInput
+  readonly upsertCustomModelPrice?: CustomModelPricingInput
+  readonly deleteCustomModelPrice?: string
 }
 
 export interface ModelUsageOverviewRequest {
   readonly range: UsageTimeRange
   readonly providerId?: string | null
   readonly refreshLocal?: boolean
+  readonly cachedOnly?: boolean
+  readonly cycleWindow?: UsageCycleWindowSpec | null
 }
 
 export interface ModelUsageQuotasRequest {
   readonly refresh?: boolean
+  readonly cachedOnly?: boolean
   readonly providerIds?: readonly string[]
 }
 
@@ -277,4 +444,5 @@ export interface ModelUsageApi {
     input: CustomUsageSourceInput,
   ) => Promise<{ readonly ok: true; readonly snapshot: ProviderQuotaSnapshot } | IpcFail>
   readonly rebuildCache: () => Promise<{ readonly ok: true; readonly scannedFiles: number; readonly events: number } | IpcFail>
+  readonly pricingSync: () => Promise<{ readonly ok: true; readonly status: PricingCatalogStatus } | IpcFail>
 }
