@@ -25,6 +25,7 @@ import { runtimeHealthLabel } from '../../acp/runtime-settings'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { ToolBrandIcon } from '../../components/ToolBrandIcon'
 import { Button, Checkbox, EmptyState, Switch, Tooltip } from '../../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
 import { useApp } from '../../store'
 import { ActionMenu } from '../ActionMenu'
 import { AgentAvatar, AgentAvatarPicker, getAgentAvatarLabel } from '../AgentAvatar'
@@ -344,7 +345,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
     <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
       {/* 左侧主目录区 */}
       <div className="collab-canvas-surface collab-agent-list-canvas collab-scroll flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-6 py-5">
-        <header className="flex flex-wrap items-center justify-between gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-3" {...guideAnchorProps(GUIDE_ANCHORS.workspaceAgents)}>
           <div className="flex items-center gap-2">
             <h1 className="text-my-lg font-medium text-my-primary">
               {showArchived

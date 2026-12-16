@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { ArrowUp, Check, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
 import { Button, Dropdown, DropdownHeader, DropdownItem } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
 import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
@@ -593,6 +594,7 @@ export function ConversationComposer({
     {artifactBanner}
     <VoiceInputSetupModal setup={speech.setup} />
     <ComposerSurface.Host
+      {...guideAnchorProps(GUIDE_ANCHORS.chatComposer)}
       dockedTray={<ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />}
       queue={queueTray}
       footerTray={footerTray}
@@ -908,7 +910,7 @@ export function ConversationComposer({
             promptRef.current?.focus()
           }}
         />
-        <div className="conversation-composer-send-controls">
+        <div className="conversation-composer-send-controls" {...guideAnchorProps(GUIDE_ANCHORS.chatModelPicker)}>
           <ConversationModelPicker anchor={toolbar} triggerRef={modelTrigger} catalog={catalog} value={model} lockedInstanceId={lockedInstanceId} root={root}
             onChange={onModelChange} onCurrentModelSelected={onCurrentModelSelected} onOpenModelSettings={onOpenModelSettings}
             disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />

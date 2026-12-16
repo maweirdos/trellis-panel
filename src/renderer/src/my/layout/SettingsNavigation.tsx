@@ -2,6 +2,7 @@ import { useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { Search, X } from 'lucide-react'
 import { useApp } from '../../store'
 import { useMy } from '../store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
 import { getSettingsDestination, SETTINGS_DESTINATIONS, type SettingsDestination } from '../settings-catalog'
 import '../../pages/settings/settings-navigation.css'
 
@@ -56,7 +57,7 @@ export function SettingsNavigation(): JSX.Element {
   }
 
   return <div className="my-settings-navigation">
-    <div className="my-settings-navigation-search">
+    <div className="my-settings-navigation-search" {...guideAnchorProps(GUIDE_ANCHORS.settingsSearch)}>
       <Search className="my-settings-navigation-search-icon" aria-hidden="true" />
       <input
         ref={searchRef}
@@ -75,7 +76,7 @@ export function SettingsNavigation(): JSX.Element {
         <X aria-hidden="true" />
       </button>}
     </div>
-    <nav ref={navigationRef} id={resultsId} aria-label="设置分类" className="my-settings-navigation-results my-scrollbar my-fade-scroll">
+    <nav ref={navigationRef} id={resultsId} aria-label="设置分类" className="my-settings-navigation-results my-scrollbar my-fade-scroll" {...guideAnchorProps(GUIDE_ANCHORS.settingsNav)}>
       {SETTINGS_GROUPS.map((group, groupIndex) => {
         const destinations = visibleDestinations.filter((destination) => destination.group === group)
         if (destinations.length === 0) return null

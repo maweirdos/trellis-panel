@@ -11,6 +11,7 @@ import { clsx } from 'clsx'
 import { hasContextNavigation, pageRequiresProject } from '../my/navigation'
 import { TeamContextSwitcher } from '../crux/TeamContextSwitcher'
 import { Tooltip } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { runWindowLeaveMotion, useWindowMotionState } from '../my/motion'
 
 function WinButton({ onClick, children, label, danger, action }: {
@@ -62,7 +63,8 @@ export function TitleBar(): JSX.Element {
           <ApplicationRunCenter variant="activity" />
           <button type="button" disabled={hasIpc && !snapshot && pageRequiresProject(page)} onClick={() => setPaletteOpen(true)}
             className="my-window-search no-drag"
-            aria-label="搜索或输入命令 (Ctrl+K)">
+            aria-label="搜索或输入命令 (Ctrl+K)"
+            {...guideAnchorProps(GUIDE_ANCHORS.commandPaletteTrigger)}>
             <Search size={15} strokeWidth={1.8} className="shrink-0" /><span className="truncate">搜索或输入命令</span><kbd>Ctrl K</kbd>
           </button>
         </div>

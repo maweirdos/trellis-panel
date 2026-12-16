@@ -6,6 +6,7 @@ import { useApp } from '../../store'
 import { projectRootKey } from '../navigation'
 import { getSettingsDestination } from '../settings-catalog'
 import { useMy } from '../store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
 import { Button } from '../ui'
 import { ContextSidebarPane } from './ContextRegion'
 import { GatewayPage, ModelsPage, SettingsPage } from './page-registry'
@@ -49,7 +50,16 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
           <PageBody ref={bodyRef}>
             <PageContent>
               <div key={routeKey} className="my-subview-stage">
-                <header className="settings-page-heading">
+                <header
+                  className="settings-page-heading"
+                  {...(activePage === 'models'
+                    ? guideAnchorProps(GUIDE_ANCHORS.settingsModels)
+                    : activePage === 'gateway'
+                      ? guideAnchorProps(GUIDE_ANCHORS.settingsGateway)
+                      : activePage === 'settings' && settingsView === 'usage'
+                        ? guideAnchorProps(GUIDE_ANCHORS.settingsUsage)
+                        : {})}
+                >
                   <span className="settings-page-icon" aria-hidden="true">
                     <Icon size={18} strokeWidth={1.7} />
                   </span>
@@ -65,6 +75,7 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
                       variant="outline"
                       disabled={!hasIpc || !api.onboarding}
                       onClick={() => window.dispatchEvent(new Event('crux-open-onboarding'))}
+                      {...guideAnchorProps(GUIDE_ANCHORS.settingsOnboardingBtn)}
                     >
                       打开设置向导
                     </Button>

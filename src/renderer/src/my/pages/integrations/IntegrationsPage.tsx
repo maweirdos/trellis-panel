@@ -7,6 +7,7 @@ import { InteractionScope, useInteractionActive } from '../../../utils/interacti
 import { ContextSidebarPane } from '../../layout/ContextRegion'
 import { projectRootKey } from '../../navigation'
 import { Button, DisclosureGrid, ModalPresence, Tooltip } from '../../ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../../guides/anchors'
 import { PreferenceSection } from '@workspace/controls/PreferenceSection'
 import '@workspace/styles/preferences.css'
 import { integrationBridgeMessage, integrationBridgeState } from './bridge'
@@ -242,7 +243,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
           </Tooltip>
         </header>
 
-        <div className="integration-nav-search">
+        <div className="integration-nav-search" {...guideAnchorProps(GUIDE_ANCHORS.integrationsSearch)}>
           <Search className="integration-nav-search-icon" aria-hidden="true" />
           <input
             ref={searchRef}
@@ -270,7 +271,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
           )}
         </div>
 
-        <nav ref={navRef} id={resultsId} aria-label="集成目录" className="integration-nav-results my-scrollbar my-fade-scroll">
+        <nav ref={navRef} id={resultsId} aria-label="集成目录" className="integration-nav-results my-scrollbar my-fade-scroll" {...guideAnchorProps(GUIDE_ANCHORS.integrationsNav)}>
           {showOverviewItem && (
             <div className="integration-nav-group">
               <ul className="integration-nav-list">
@@ -447,7 +448,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                   </div>
                 </header>
 
-                <section aria-label="集成三层归属说明" className="integration-ownership-grid rounded-my-base border border-my-line bg-my-panel p-4">
+                <section aria-label="集成三层归属说明" className="integration-ownership-grid rounded-my-base border border-my-line bg-my-panel p-4" {...guideAnchorProps(GUIDE_ANCHORS.integrationsOverview)}>
                   <div>
                     <p className="text-my-xs font-medium text-my-primary">1 · 组织连接</p>
                     <p className="mt-1 text-my-xs text-my-secondary">组织统一注册企业服务地址与连接器（Jira、GitLab、企业 WeKnora），供多个团队空间复用。</p>

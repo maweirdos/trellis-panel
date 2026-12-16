@@ -1,6 +1,7 @@
 // 工作项页：顶栏（面包屑 + tabs + 布局切换器 + 筛选/显示 + 新建按钮）与 5 种布局（List/Board/Spreadsheet/Gantt/Calendar）。
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
 import {
   BarChart3,
   Bookmark,
@@ -2580,7 +2581,7 @@ function WorkItemsPageInner(): JSX.Element {
       <PageHeader className="my-work-items-header">
         <h1 className="shrink-0 text-my-md font-medium text-my-primary">{source.presentation?.title ?? (workItemsView === 'iterations' ? '迭代' : '全部')}</h1>
         {source.presentation?.headerTabsSlot ?? <Tabs tabs={tabs} active={tab} onChange={setTab} />}
-        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5" {...guideAnchorProps(GUIDE_ANCHORS.workspaceTasks)}>
           {/* 布局切换器：保留原有 5 格切换布局，统一 28px 小号高度与弹簧滑动底托 */}
           <Segmented value={layout} size="sm" ariaLabel="工作项布局" className="mr-1">
             {LAYOUTS.map((l) => (
@@ -2715,6 +2716,7 @@ function WorkItemsPageInner(): JSX.Element {
             size="sm"
             disabled={!source.capabilities.create}
             onClick={() => store.setCreateIssueOpen(true)}
+            {...guideAnchorProps(GUIDE_ANCHORS.workspaceCreateTask)}
           >
             <Plus size={13} />
             新建任务

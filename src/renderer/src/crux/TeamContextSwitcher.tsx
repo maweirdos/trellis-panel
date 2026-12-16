@@ -5,6 +5,7 @@ import { clsx } from 'clsx'
 import { hasIpc } from '../api'
 import { useApp } from '../store'
 import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { ConnectionPanel } from './ConnectionPanel'
 import { desktopAccountAdapter } from './account/desktop-account-adapter'
 import { MemberInvitationDialog } from './account/MemberInvitationDialog'
@@ -130,6 +131,7 @@ export function TeamContextSwitcher({ variant = 'default', selectOpensTasks = tr
             onClick={() => { if (!open) refreshOnOpen(); toggle() }}
             aria-expanded={open}
             aria-label={`团队菜单，${displayTitle}${status ? ` · ${status}` : ''}`}
+            {...(global ? guideAnchorProps(GUIDE_ANCHORS.teamSwitcher) : {})}
           >
             <OrgIdentityIcon name={displayTitle} local={workspaceContext.state === 'local'} />
             <span className={global ? 'my-header-team-name my-item-title' : 'my-project-switcher-name max-w-64 truncate'}>{displayTitle}</span>

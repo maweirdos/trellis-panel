@@ -4,6 +4,7 @@ import { api, hasIpc } from '../api'
 import { StartupContentCommit } from '../daemon/StartupContext'
 import { LazyStage } from '@workspace/controls/PageLoading'
 import { useMy } from '../my/store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { FeedbackNotice } from '../my/FeedbackNotice'
 import { Button, EmptyState } from '../my/ui'
 import { useApp } from '../store'
@@ -98,7 +99,7 @@ function CodeProjectPrompt(): JSX.Element {
 
   return <section className="flex h-full min-h-0 flex-col items-center justify-center gap-3 overflow-auto p-4" aria-label="对话工作目录">
     <EmptyState title="选择对话使用的本机目录" />
-    <div className="flex flex-wrap items-center justify-center gap-2">
+    <div className="flex flex-wrap items-center justify-center gap-2" {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
       <Button size="sm" variant="outline" onClick={() => void chooseProject()} disabled={!canOpen || opening} aria-busy={opening}>
         <FolderOpen size={15} aria-hidden="true" />打开本机工程…
       </Button>

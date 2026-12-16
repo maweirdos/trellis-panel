@@ -49,6 +49,7 @@ import { RuntimeEffort, RuntimeEffortPicker, useRuntimeAppearance } from './Runt
 import { RuntimeChip, RuntimeSignal, RuntimeDiagnostics, type RuntimeProbe } from './RuntimeSignal'
 import { ContextSidebarPane } from '../my/layout/ContextRegion'
 import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { useApp } from '../store'
 import './machines.css'
 
@@ -2088,7 +2089,7 @@ export function MachineRuntimeConsole({
             {railSearchOpen ? <X size={15} /> : <Search size={15} />}
           </button>
         </header>
-        <nav className="mc-engine-list my-scrollbar" aria-label="本机引擎">
+        <nav className="mc-engine-list my-scrollbar" aria-label="本机引擎" {...guideAnchorProps(GUIDE_ANCHORS.machinesRuntimeList)}>
           {filteredRuntimes.map((item, index) => {
             const current = selected?.id === item.id
             const busy = setupTasks[item.id]?.state === 'running' || pendingAction === `setup:${item.id}`
@@ -2173,6 +2174,7 @@ export function MachineRuntimeConsole({
                     aria-busy={daemonBusy || undefined}
                     title={`${machineTitle} · 管理本机后台服务`}
                     onClick={toggle}
+                    {...guideAnchorProps(GUIDE_ANCHORS.machinesDaemonStatus)}
                   >
                     <Monitor size={16} aria-hidden="true" />
                     <span className="mc-crown-title">{machineTitle}</span>
@@ -2291,7 +2293,7 @@ export function MachineRuntimeConsole({
             </Dropdown>
           </div>
 
-          <div className="mc-crown-right">
+          <div className="mc-crown-right" {...guideAnchorProps(GUIDE_ANCHORS.machinesHeader)}>
             {stageTab === 'models' && (
               <div className="mc-history">
                 <button type="button" className="mc-icon" title="撤销模型更改" disabled={modelLocked || !edits.before.length} onClick={() => replayModelChange(false)}><Undo2 size={15} /></button>
@@ -2515,7 +2517,7 @@ export function MachineRuntimeConsole({
                   <div className="mc-engine-identity">
                     <RuntimeChip brand={selected.brand} onClick={() => setStageTab('env')} />
                     <div className="min-w-0">
-                      <div className="mc-engine-headline">
+                      <div className="mc-engine-headline" {...guideAnchorProps(GUIDE_ANCHORS.machinesDefaultSlot)}>
                         <h2 className="truncate text-my-primary" title={selected.name}>{selected.name}</h2>
                         {isSelectedPrimary ? (
                           <span className="mc-main-badge"><Zap size={12} fill="currentColor" />主力</span>

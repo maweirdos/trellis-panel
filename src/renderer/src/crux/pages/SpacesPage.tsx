@@ -5,6 +5,7 @@ import { getSpaceTemplatePreset, resolveSpaceModules, SPACE_MODULE_META } from '
 import { api } from '../../api'
 import { confirmDialog } from '../../components/Dialogs'
 import { Button, Checkbox, EmptyState, Modal, SearchInput, Switch, Tooltip } from '../../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
 import { useCollaborationPlatform, type EstimationScale } from '../collaboration-platform-store'
 import { useCrux, statusOf } from '../store'
 import { Field, inputClass, MemberChip, PageHeader, textareaClass, Select } from '../ui'
@@ -93,7 +94,7 @@ export function SpacesPage(): JSX.Element | null {
       <span className="text-my-xs tabular-nums text-my-tertiary">{spaces.length} 个</span>
     </div>
     <div className="my-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1" style={{ scrollbarGutter: 'stable' }}>
-      <section className="my-card shrink-0 overflow-x-auto" aria-label="可见空间">
+      <section className="my-card shrink-0 overflow-x-auto" aria-label="可见空间" {...(!(space && canRead) ? guideAnchorProps(GUIDE_ANCHORS.workspaceSpaceConfig) : {})}>
         {spaces.length === 0 ? <EmptyState size="compact" title={keyword ? '没有匹配空间' : '暂无可见空间'} /> : <table className="w-full border-collapse text-left text-my-sm">
           <thead className="bg-my-layer-1/50 text-my-xs text-my-tertiary">
             <tr className="border-b border-my-line">
@@ -157,7 +158,7 @@ export function SpacesPage(): JSX.Element | null {
           {canRead && <span className="tabular-nums">{pendingCount} 条未完成任务</span>}
         </div>
         {canRead && (
-          <div className="border-t border-my-line pt-3">
+          <div className="border-t border-my-line pt-3" {...guideAnchorProps(GUIDE_ANCHORS.workspaceSpaceConfig)}>
             <div className="mb-2 flex items-center gap-2">
               <Layers size={16} className="text-my-icon-secondary" />
               <h3 className="text-my-sm font-medium text-my-primary">功能模块开关</h3>

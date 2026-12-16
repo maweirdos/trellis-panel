@@ -53,6 +53,7 @@ import { useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '../my/navigation'
 import { useMy, type ChatWorkdirMode } from '../my/store'
 import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
 import { savedWorkRoot } from './conversation-storage'
@@ -2161,14 +2162,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     target ? (
       <Tooltip side="bottom" wrap label={`新建对话可切换工作目录 · ${projection?.thread.worktreePath ?? root}`}>
         <span tabIndex={0} className="conversation-fixed-directory" role="img"
-          aria-label={`工作目录已固定，新建对话可切换 · ${projection?.thread.worktreePath ?? root}`}>
+          aria-label={`工作目录已固定，新建对话可切换 · ${projection?.thread.worktreePath ?? root}`}
+          {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
           <Lock size={13} aria-hidden="true" />
         </span>
       </Tooltip>
     ) : (
       <Dropdown width={300} className="min-w-0 max-w-48" trigger={({ open, toggle }) => (
         <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-secondary hover:text-my-primary"
-          aria-label="选择工作目录" aria-expanded={open} onClick={toggle}>
+          aria-label="选择工作目录" aria-expanded={open} onClick={toggle}
+          {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
           <FolderOpen size={13} className="shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate">{code ? projectNameFromPath(root) : '默认托管目录'}</span>
           <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
@@ -2939,6 +2942,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) &&
     <button type="button" ref={panelTrigger} className="my-icon-control"
       title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
+      {...guideAnchorProps(GUIDE_ANCHORS.chatRightPanel)}
       onClick={() => {
         if (!canInteract()) return
         if (panel.active) hidePanel()
