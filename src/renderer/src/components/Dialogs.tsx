@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
-import { Button, Modal } from '../my/ui'
+import { Check, ChevronRight, Copy } from 'lucide-react'
+import { clsx } from 'clsx'
+import { BrandErrorMark, Button, DisclosureGrid, Modal, sanitizeErrorDiagnostic, type ErrorStateTone } from '../my/ui'
+import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 /**
  * 命令式对话框（Promise API）。
@@ -25,6 +28,16 @@ export interface PromptDialogOptions {
   validator?: (value: string) => string | null
 }
 
+export interface ErrorDialogOptions {
+  title: string
+  message?: string
+  badge?: string
+  diagnostic?: string
+  tone?: ErrorStateTone
+  retryText?: string
+  closeText?: string
+}
+
 interface ConfirmRequest {
   kind: 'confirm'
   id: number
@@ -39,7 +52,14 @@ interface PromptRequest {
   settle: (value: string | null) => void
 }
 
-type DialogRequest = (ConfirmRequest | PromptRequest) & { releaseAbort?: () => void }
+interface ErrorRequest {
+  kind: 'error'
+  id: number
+  opts: ErrorDialogOptions
+  settle: (action: 'retry' | 'close') => void
+}
+
+type DialogRequest = (ConfirmRequest | PromptRequest | ErrorRequest) & { releaseAbort?: () => void }
 
 // 模块级请求队列：任意页面命令式发起，DialogHost 单点渲染当前请求，其余排队等待
 let seq = 0
@@ -73,11 +93,12 @@ const enqueue = (req: DialogRequest, signal?: AbortSignal): void => {
   if (!current) promote()
 }
 
-/** 取消语义：confirm → false，prompt → null（与原生 API 的取消返回值对齐） */
+/** 取消语义：confirm → false，prompt → null，error → 'close' */
 function settleCancel(r: DialogRequest): void {
   r.releaseAbort?.()
   if (r.kind === 'confirm') r.settle(false)
-  else r.settle(null)
+  else if (r.kind === 'prompt') r.settle(null)
+  else r.settle('close')
 }
 
 /**
@@ -89,7 +110,8 @@ function settleIfCurrent(req: DialogRequest, value: boolean | string | null): vo
   if (current !== req) return
   req.releaseAbort?.()
   if (req.kind === 'confirm') req.settle(Boolean(value))
-  else req.settle(typeof value === 'string' ? value : null)
+  else if (req.kind === 'prompt') req.settle(typeof value === 'string' ? value : null)
+  else req.settle(value === 'retry' ? 'retry' : 'close')
   promote()
 }
 
@@ -110,6 +132,14 @@ export function promptDialog(opts: PromptDialogOptions): Promise<string | null> 
   return new Promise((resolve) => {
     seq += 1
     enqueue({ kind: 'prompt', id: seq, opts, settle: resolve })
+  })
+}
+
+/** 全局品牌 Logo 命令式错误弹窗：支持可折叠诊断详情与「重试 / 知道了」语义返回。 */
+export function errorDialog(opts: ErrorDialogOptions, signal?: AbortSignal): Promise<'retry' | 'close'> {
+  return new Promise((resolve) => {
+    seq += 1
+    enqueue({ kind: 'error', id: seq, opts, settle: resolve }, signal)
   })
 }
 
@@ -144,11 +174,88 @@ export function DialogHost(): JSX.Element | null {
 
   return (
     // A successor needs its own Modal registration: Escape consumes the old layer.
-    <Modal key={displayReq.id} open={Boolean(req)} onClose={cancel} width={420} ariaLabel={displayReq.opts.title} placement="center">
-      <div className="my-scrollbar max-h-[var(--my-modal-max-height)] overflow-y-auto p-5">
-        {displayReq.kind === 'confirm' ? <ConfirmPanel key={displayReq.id} req={displayReq} onCancel={cancel} /> : <PromptPanel key={displayReq.id} req={displayReq} onCancel={cancel} />}
-      </div>
+    <Modal key={displayReq.id} open={Boolean(req)} onClose={cancel} width={displayReq.kind === 'error' ? 430 : 420} ariaLabel={displayReq.opts.title} placement="center">
+      {displayReq.kind === 'error' ? (
+        <ErrorDialogPanel key={displayReq.id} req={displayReq} onClose={cancel} />
+      ) : (
+        <div className="my-scrollbar max-h-[var(--my-modal-max-height)] overflow-y-auto p-5">
+          {displayReq.kind === 'confirm' ? <ConfirmPanel key={displayReq.id} req={displayReq} onCancel={cancel} /> : <PromptPanel key={displayReq.id} req={displayReq} onCancel={cancel} />}
+        </div>
+      )}
     </Modal>
+  )
+}
+
+function ErrorDialogPanel({ req, onClose }: { req: ErrorRequest; onClose: () => void }): JSX.Element {
+  const { title, message, badge, diagnostic, tone = 'error', retryText, closeText = '知道了' } = req.opts
+  const [expanded, setExpanded] = useState(false)
+  const cleanDiagnostic = diagnostic?.trim() ? sanitizeErrorDiagnostic(diagnostic.trim()) : undefined
+  const copy = useCopyFeedback(cleanDiagnostic ?? '')
+
+  return (
+    <div className="my-error-dialog my-scrollbar max-h-[var(--my-modal-max-height)] overflow-y-auto" data-tone={tone}>
+      <div className="my-error-dialog-hero">
+        <div className="my-error-state-aura" aria-hidden="true">
+          <span className="my-error-state-ripple" />
+          <div className="my-error-state-pedestal is-dialog">
+            <BrandErrorMark size={42} tone={tone} variant="logo" />
+          </div>
+        </div>
+        <div className="my-error-state-head is-centered">
+          <h2 className="my-error-dialog-title">{title}</h2>
+          {badge && <span className="my-error-state-badge">{badge}</span>}
+        </div>
+        {message && <p className="my-error-dialog-desc">{message}</p>}
+      </div>
+
+      {cleanDiagnostic && (
+        <div className="my-error-dialog-diag">
+          <button
+            type="button"
+            className="my-error-dialog-diag-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            <ChevronRight
+              size={12}
+              className={clsx('my-error-state-chevron', expanded && 'is-open')}
+              aria-hidden="true"
+            />
+            <span>{expanded ? '收起技术详情' : '查看技术详情'}</span>
+          </button>
+          <DisclosureGrid open={expanded}>
+            <div className="my-error-diagnostic-box mt-2">
+              <div className="my-error-diagnostic-head">
+                <span className="my-error-diagnostic-label">诊断详情</span>
+                <button
+                  type="button"
+                  className="my-error-copy-btn"
+                  disabled={copy.status === 'copying'}
+                  onClick={() => void copy.copy(cleanDiagnostic)}
+                >
+                  {copy.status === 'copied' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  <span>{copy.status === 'copied' ? '已复制' : '复制'}</span>
+                </button>
+              </div>
+              <pre className="my-error-diagnostic-pre my-scrollbar" tabIndex={expanded ? 0 : -1}>
+                {cleanDiagnostic}
+              </pre>
+            </div>
+          </DisclosureGrid>
+        </div>
+      )}
+
+      <div className="my-error-dialog-footer">
+        <Button variant={retryText ? 'outline' : 'soft'} autoFocus={!retryText} onClick={onClose}>
+          {closeText}
+        </Button>
+        {retryText && (
+          <Button autoFocus variant="primary" onClick={() => settleIfCurrent(req, 'retry')}>
+            {retryText}
+          </Button>
+        )}
+      </div>
+    </div>
   )
 }
 
