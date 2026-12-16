@@ -34,6 +34,8 @@ const admissionReceiptSchema = z.strictObject({
   version: z.literal(1), id: receiptSchema.shape.id, root: receiptSchema.shape.root, digest: receiptSchema.shape.digest,
   directoryId: z.string().min(1), daemonDirectoryId: z.string().min(1), host: processOwnerSchema,
   owner: workcopyOwnerSchema, token: z.string().uuid(), pinnedParent: pinnedParentSchema, expected: workcopyObservationSchema,
+  launchDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  pendingVersion: z.string().min(1).optional(),
   evidence: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 })
 export type NativeWorkcopyCommand = {
@@ -52,12 +54,41 @@ export type NativeWorkcopyCommand = {
 const pending = new Map<string, Promise<NativeWorkcopyCommandResult>>()
 const pendingDigests = new Map<string, string>()
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const readReceipt = (file: string): CommandReceipt => receiptSchema.parse(JSON.parse(readBounded(file, Math.min(statSync(file).size + 1, 32 * 1024 * 1024))))
+const settlementSchema = z.strictObject({ digest: z.string().length(64), result: resultSchema })
+function readReceipt(file: string): CommandReceipt {
+  const record = receiptSchema.parse(JSON.parse(readBounded(file, Math.min(statSync(file).size + 1, 32 * 1024 * 1024))))
+  const settlement = join(dirname(file), 'settlement.json')
+  if (!record.admissionDigest || !lstatSync(settlement, { throwIfNoEntry: false })) return record
+  const saved = settlementSchema.parse(JSON.parse(readBounded(settlement, 32 * 1024 * 1024)))
+  if (record.state === 'completed' || saved.digest !== hash([fileVersion(file), record, saved.result]) || !saved.result.cleanupConfirmed ||
+    saved.result.operationId !== record.id || !matchesNativeResult(dirname(file), saved.result)) {
+    throw new DaemonError('E_UNKNOWN', '原派发记录与进程结算凭据不一致。', 'unknown')
+  }
+  return { ...record, state: 'completed', result: saved.result }
+}
+const publicationWaits = [10, 25, 50, 100, 200, 400, 800, ...Array<number>(8).fill(1000)]
+
+function publicationDelay(error: unknown, attempt: number): number {
+  if (process.platform !== 'win32' ||
+    !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+  const wait = publicationWaits[attempt]
+  if (wait === undefined) throw new DaemonError('E_BUSY', '工作副本的命令记录仍被占用，请稍后核对原操作。')
+  return wait
+}
+
+function assertPending(path: string, intent: z.infer<typeof admissionReceiptSchema>): void {
+  if (!intent.launchDigest || !intent.pendingVersion || fileVersion(path) !== intent.pendingVersion ||
+    readBounded(path, 64) !== hash({ ...intent, pendingVersion: undefined })) {
+    throw new DaemonError('E_UNKNOWN', '原命令的未派发凭据已变化。', 'unknown')
+  }
+}
+
 function* receiptUpdate(file: string, previous: CommandReceipt, value: CommandReceipt, verify?: () => void): Generator<number> {
   const text = JSON.stringify(receiptSchema.parse(value))
   const original = JSON.stringify(receiptSchema.parse(previous))
   const directory = commandDirectoryIdentity(dirname(file))
-  const waits = [10, 25, 50, 100, 200, 400, 800, 1600]
+  // A new receipt can be open without delete sharing for several seconds on Windows.
+  // Only retry publication. The lease, authority and both files are checked on every attempt.
   const temporary = `${file}.${randomUUID()}.tmp`
   const prior = fileVersion(file)
   if (!prior || JSON.stringify(readReceipt(file)) !== original) throw new DaemonError('E_UNKNOWN', '原命令回执已变化。', 'unknown')
@@ -76,10 +107,7 @@ function* receiptUpdate(file: string, previous: CommandReceipt, value: CommandRe
         published = true
         return
       } catch (error) {
-        const wait = waits[attempt]
-        if (process.platform !== 'win32' || wait === undefined ||
-          !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
-        yield wait
+        yield publicationDelay(error, attempt)
       }
     }
   } finally {
@@ -88,7 +116,23 @@ function* receiptUpdate(file: string, previous: CommandReceipt, value: CommandRe
 }
 
 async function saveReceipt(file: string, previous: CommandReceipt, next: CommandReceipt, verify?: () => void): Promise<void> {
-  for (const wait of receiptUpdate(file, previous, next, verify)) await delay(wait)
+  const version = fileVersion(file)
+  try {
+    for (const wait of receiptUpdate(file, previous, next, verify)) await delay(wait)
+  } catch (error) {
+    // A long-lived Windows handle may keep the original readable but deny replacement.
+    // Only a confirmed native result can be published alongside that exact dispatch.
+    if (!(error instanceof DaemonError) || error.code !== 'E_BUSY' || !previous.admissionDigest ||
+      previous.state === 'prepared' || next.state !== 'completed' || !next.result?.cleanupConfirmed) throw error
+    verify?.()
+    const directory = dirname(file)
+    if (!version || fileVersion(file) !== version || hash(readReceipt(file)) !== hash(previous) ||
+      !matchesNativeResult(directory, next.result)) throw error
+    const result = resultSchema.parse(next.result)
+    writeExclusiveAtomic(join(directory, 'settlement.json'), JSON.stringify({ digest: hash([version, previous, result]), result }))
+    verify?.()
+    assertResult(directory, next, next.result)
+  }
 }
 
 type ResultVerification = {
@@ -140,11 +184,15 @@ function nativeResult(directory: string, id: string, stdout: string, stderr: str
   return { ...value, stdout, stderr, operationId: id }
 }
 
+function matchesNativeResult(directory: string, result: NativeWorkcopyCommandResult): boolean {
+  const native = nativeResult(directory, result.operationId, result.stdout, result.stderr)
+  return Boolean(native && native.code === result.code && native.aborted === result.aborted &&
+    native.failedToStart === result.failedToStart && native.cleanupConfirmed === result.cleanupConfirmed)
+}
+
 function assertResult(directory: string, completed: CommandReceipt, result: NativeWorkcopyCommandResult): void {
-  const native = nativeResult(directory, completed.id, result.stdout, result.stderr)
   if (result.operationId !== completed.id || JSON.stringify(readReceipt(join(directory, 'operation.json'))) !== JSON.stringify(completed) ||
-    (!native && !result.failedToStart) || native && (native.code !== result.code || native.aborted !== result.aborted ||
-      native.failedToStart !== result.failedToStart)) {
+    ((!result.failedToStart || existsSync(join(directory, 'result.json'))) && !matchesNativeResult(directory, result))) {
     throw new DaemonError('E_UNKNOWN', '原命令的进程结果与回执不一致。', 'unknown')
   }
 }
@@ -200,7 +248,9 @@ export async function runFreshDaemonWorkcopyCommand(
   return run(root, input, admission)
 }
 export async function recoverDaemonWorkcopyCommand(
-  root: string, operationId: string, input: Pick<DaemonCommandAdmission, 'directory' | 'registry' | 'pinnedParent' | 'verification'>
+  root: string, operationId: string, input: Pick<DaemonCommandAdmission, 'directory' | 'registry' | 'pinnedParent'> & {
+    verification?: Pick<ResultVerification, 'beforeRelease'> & { evidence?: string }
+  }
 ): Promise<NativeWorkcopyCommandResult | null> {
   const { file, directory } = location(input.directory, root, operationId)
   if (pending.has(file)) throw new DaemonError('E_BUSY', '原工作树准备命令仍在结算。')
@@ -215,6 +265,7 @@ export async function recoverDaemonWorkcopyCommand(
   }
   const launchPath = join(directory, 'launch.json')
   const resultPath = join(directory, 'result.json')
+  const stagedPath = join(directory, 'dispatch.pending')
   const assertAdmission = (): void => {
     if (!intent || intent.root !== root || intent.id !== operationId || intent.owner.kind !== 'git' ||
       intent.owner.id !== operationId || intent.expected.id !== input.pinnedParent.id || intent.expected.revision !== input.pinnedParent.revision ||
@@ -232,23 +283,29 @@ export async function recoverDaemonWorkcopyCommand(
     }
   }
   const notStarted = { ...unknown(operationId), aborted: false, failedToStart: true, cleanupConfirmed: true }
+  const staged = lstatSync(stagedPath, { throwIfNoEntry: false })
   if (!lstatSync(file, { throwIfNoEntry: false })) {
+    if (!intent) throw new DaemonError('E_UNKNOWN', '缺少原工作树准备的预写准入回执。', 'unknown')
+    const launch = lstatSync(launchPath, { throwIfNoEntry: false }) ? readBounded(launchPath, 64 * 1024) : undefined
     const assertNoDispatch = (): void => {
       assertAdmission()
-      if (lstatSync(file, { throwIfNoEntry: false }) || lstatSync(launchPath, { throwIfNoEntry: false }) ||
-        lstatSync(resultPath, { throwIfNoEntry: false })) {
+      if (staged || intent.launchDigest || intent.pendingVersion) assertPending(stagedPath, intent)
+      if (lstatSync(file, { throwIfNoEntry: false }) || lstatSync(resultPath, { throwIfNoEntry: false }) ||
+        lstatSync(join(directory, 'settlement.json'), { throwIfNoEntry: false }) ||
+        (launch === undefined ? lstatSync(launchPath, { throwIfNoEntry: false }) :
+          hash(launch) !== intent.launchDigest || readBounded(launchPath, 64 * 1024) !== launch)) {
         throw new DaemonError('E_UNKNOWN', '原工作树准备的启动证据不完整，不能确认未启动。', 'unknown')
+      }
+      const lease = input.registry.leaseByDigest(createHash('sha256').update(intent.token).digest('hex'), intent.owner)
+      if (lease ? lease.kind !== 'tree-change' || lease.identity.id !== intent.expected.id || lease.identity.revision !== intent.expected.revision ||
+        lease.identity.physicalId !== intent.pinnedParent.physicalId || lease.identity.commonId !== intent.pinnedParent.commonId
+        : launch !== undefined && !input.registry.hasReleaseReceipt(intent.token, intent.owner)) {
+        throw new DaemonError('E_UNKNOWN', '预写令牌对应的原工作树登记无法核对。', 'unknown')
       }
     }
     assertNoDispatch()
-    if (!intent) throw new DaemonError('E_UNKNOWN', '缺少原工作树准备的预写准入回执。', 'unknown')
     if (await originalHostIsLiveElsewhere(intent.host).catch(() => true)) return unknown(operationId)
     assertNoDispatch()
-    const lease = input.registry.leaseByDigest(createHash('sha256').update(intent.token).digest('hex'), intent.owner)
-    if (lease && (lease.kind !== 'tree-change' || lease.identity.id !== intent.expected.id || lease.identity.revision !== intent.expected.revision ||
-      lease.identity.physicalId !== intent.pinnedParent.physicalId || lease.identity.commonId !== intent.pinnedParent.commonId)) {
-      throw new DaemonError('E_UNKNOWN', '预写令牌对应的原工作树登记无法核对。', 'unknown')
-    }
     if (input.verification) {
       await input.verification.beforeRelease(notStarted)
       assertNoDispatch()
@@ -258,7 +315,7 @@ export async function recoverDaemonWorkcopyCommand(
   }
   const original = readReceipt(file)
   const assertOriginalLease = (): void => {
-    if (!input.verification) return
+    if (!input.verification && !intent?.launchDigest) return
     const { token, owner, identity } = original.lease
     const lease = input.registry.leaseByDigest(createHash('sha256').update(token).digest('hex'), owner)
     if (lease ? lease.kind !== 'tree-change' || lease.acquiredAt !== original.lease.acquiredAt ||
@@ -268,7 +325,8 @@ export async function recoverDaemonWorkcopyCommand(
   }
   const assertCommandFiles = (): void => {
     if (commandDirectoryIdentity(directory) !== commandIdentity ||
-      hash(readBounded(launchPath, 64 * 1024)) !== original.launchDigest) {
+      hash(readBounded(launchPath, 64 * 1024)) !== original.launchDigest ||
+      intent?.launchDigest && original.launchDigest !== intent.launchDigest) {
       throw new DaemonError('E_UNKNOWN', '原工作树命令启动凭据已变化，清理待核对。', 'unknown')
     }
     if (original.admissionDigest || intent) assertAdmission()
@@ -276,7 +334,8 @@ export async function recoverDaemonWorkcopyCommand(
   }
   if (!original.launchDigest || original.root !== root || original.id !== operationId || !original.ownsLease ||
     original.lease.identity.id !== input.pinnedParent.id || original.lease.kind !== 'tree-change' ||
-    original.lease.owner.kind !== 'git' || original.lease.owner.id !== operationId) {
+    original.lease.owner.kind !== 'git' || original.lease.owner.id !== operationId ||
+    intent?.launchDigest && original.state === 'prepared') {
     throw new DaemonError('E_CONFLICT', '工作树清理回执与原操作不一致。')
   }
   if (original.admissionDigest || intent) {
@@ -290,6 +349,26 @@ export async function recoverDaemonWorkcopyCommand(
     }
   }
   assertOriginalLease()
+  if (staged) {
+    if (!intent) throw new DaemonError('E_UNKNOWN', '原命令缺少预写准入凭据。', 'unknown')
+    const assertStaged = (): void => {
+      assertCommandFiles()
+      assertPending(stagedPath, intent)
+      if (original.state !== 'dispatched' || original.result || lstatSync(resultPath, { throwIfNoEntry: false }) ||
+        JSON.stringify(readReceipt(file)) !== JSON.stringify(original)) {
+        throw new DaemonError('E_UNKNOWN', '原命令的未派发凭据已变化。', 'unknown')
+      }
+    }
+    assertStaged()
+    if (await originalHostIsLiveElsewhere(original.host).catch(() => true)) return unknown(operationId)
+    assertStaged()
+    if (input.verification) {
+      await input.verification.beforeRelease(notStarted)
+      assertStaged()
+    }
+    release(original.lease.token, original.lease.owner)
+    return notStarted
+  }
   let result = original.result
   if (original.state === 'prepared') {
     if (await originalHostIsLiveElsewhere(original.host).catch(() => true)) return unknown(operationId)
@@ -326,9 +405,11 @@ export async function recoverDaemonWorkcopyCommand(
   if (!result?.cleanupConfirmed) throw new DaemonError('E_UNKNOWN', '原工作树命令清理回执待核对。', 'unknown')
   const completed = receiptSchema.parse({ ...original, state: 'completed', result })
   if (original.state !== 'completed') await saveReceipt(file, original, completed, assertCommandFiles)
-  if (input.verification) {
+  if (input.verification || intent?.launchDigest && result.code !== null) {
     assertCommandFiles()
     assertResult(directory, completed, result)
+  }
+  if (input.verification) {
     await input.verification.beforeRelease(result)
     assertCommandFiles()
     assertResult(directory, completed, result)
@@ -375,6 +456,13 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
   const owner = { kind: 'git' as const, id: input.operationId, generation: randomUUID(), label: admission ? '委派工作树准备' : '项目任务命令' }
   const commandRoot = dirname(directory)
   const admissionPath = join(directory, 'admission.json')
+  const stagedPath = join(directory, 'dispatch.pending')
+  const launchSpec = (host: ProcessOwner) => JSON.stringify({
+    executable: input.executable, args: input.args, root: realpathSync.native(root),
+    jobName: `Local\\CruxWorkcopy-${randomUUID()}`, resultPath: join(directory, 'result.json'),
+    timeoutMs, hostPid: host.pid, hostStart: host.startedAt
+  })
+  let spec: string
   let commandIdentity: string | undefined, admissionText: string | undefined
   let host: ProcessOwner, lease: WorkcopyLease, release: (outcome: WorkcopyRelease['outcome'], reason?: string) => void | Promise<void>
   if (admission) {
@@ -386,12 +474,18 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
     commandDirectoryIdentity(commandRoot)
     mkdirSync(directory)
     commandIdentity = commandDirectoryIdentity(directory)
+    spec = launchSpec(host)
     const token = randomUUID()
-    admissionText = JSON.stringify(admissionReceiptSchema.parse({
+    const intent = admissionReceiptSchema.parse({
       version: 1, id: input.operationId, root, digest, host, owner, token, directoryId: commandIdentity,
-      evidence: admission.verification?.evidence,
+      launchDigest: hash(spec), evidence: admission.verification?.evidence,
       daemonDirectoryId: commandDirectoryIdentity(admission.directory), pinnedParent: admission.pinnedParent, expected: admission.expected,
-    }))
+    })
+    // Only this physical file proves the original host has not crossed the spawn boundary.
+    writeExclusiveAtomic(stagedPath, hash(intent))
+    const pendingVersion = fileVersion(stagedPath)
+    if (!pendingVersion) throw new DaemonError('E_UNKNOWN', '未能固定原命令的派发凭据。', 'unknown')
+    admissionText = JSON.stringify({ ...intent, pendingVersion })
     writeExclusiveAtomic(admissionPath, admissionText)
     lease = admission.registry.acquire(root, { kind: 'tree-change', owner, expected: admission.expected, token })
     release = (outcome, reason) => {
@@ -405,6 +499,7 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
     const { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse, workcopyUseClientContext } = await import('./client')
     const identity = resolveWorkcopy(root)
     host = (await workcopyUseClientContext()).owner
+    spec = launchSpec(host)
     if (input.lease) await assertWorkcopyUse(root, input.lease)
     lease = input.lease ?? await acquireWorkcopyUse(root, { kind: 'writer', owner, expected: identity })
     release = (outcome, reason) => releaseWorkcopyUse(root, lease, outcome, reason)
@@ -415,36 +510,49 @@ async function execute(root: string, input: NativeWorkcopyCommand, digest: strin
     if (!admission) mkdirSync(directory, { recursive: true })
     const runner = workcopyJobLauncher(dirname(commandRoot))
     const launchPath = join(directory, 'launch.json')
-    const spec = JSON.stringify({
-      executable: input.executable, args: input.args, root: realpathSync.native(root),
-      jobName: `Local\\CruxWorkcopy-${randomUUID()}`, resultPath: join(directory, 'result.json'),
-      timeoutMs, hostPid: host.pid, hostStart: host.startedAt
-    })
-    if (admissionText !== undefined) {
-      record = { ...record, launchDigest: hash(spec), admissionDigest: hash(admissionText) }
-      writeExclusiveAtomic(file, JSON.stringify(receiptSchema.parse(record)))
-      writeExclusiveAtomic(launchPath, spec)
-    } else {
-      writeExclusiveAtomic(launchPath, spec)
-      writeExclusiveAtomic(file, JSON.stringify(receiptSchema.parse(record)))
-    }
     const assertCommandFiles = (): void => {
       if (commandIdentity !== undefined && (commandDirectoryIdentity(directory) !== commandIdentity ||
         readBounded(admissionPath, 32 * 1024) !== admissionText || readBounded(launchPath, 64 * 1024) !== spec)) {
         throw new DaemonError('E_UNKNOWN', '原生命令回执目录已变化，清理待核对。', 'unknown')
       }
     }
-    const dispatched = { ...record, state: 'dispatched' as const }
-    const verifyDispatch = (): void => {
-      admission?.registry.assertLeaseHeld(lease.token, lease.owner)
-      admission?.assertCurrent()
+    if (admission && admissionText !== undefined) {
+      const intent = admissionReceiptSchema.parse(JSON.parse(admissionText))
+      admission.registry.assertLeaseHeld(lease.token, lease.owner)
+      admission.assertCurrent()
+      record = receiptSchema.parse({ ...record, state: 'dispatched', launchDigest: hash(spec), admissionDigest: hash(admissionText) })
+      const dispatch = JSON.stringify(record)
+      writeExclusiveAtomic(launchPath, spec)
       assertCommandFiles()
+      writeExclusiveAtomic(file, dispatch)
+      const version = fileVersion(file)
+      for (let attempt = 0; ; attempt++) {
+        admission.registry.assertLeaseHeld(lease.token, lease.owner)
+        admission.assertCurrent()
+        assertCommandFiles()
+        assertPending(stagedPath, intent)
+        if (!version || fileVersion(file) !== version || readBounded(file, 128 * 1024) !== dispatch ||
+          lstatSync(join(directory, 'result.json'), { throwIfNoEntry: false }) ||
+          lstatSync(join(directory, 'settlement.json'), { throwIfNoEntry: false })) {
+          throw new DaemonError('E_UNKNOWN', '原命令的派发记录已变化，未启动工作副本操作。', 'unknown')
+        }
+        try {
+          unlinkSync(stagedPath)
+          break
+        } catch (error) {
+          await delay(publicationDelay(error, attempt))
+        }
+      }
+    } else {
+      writeExclusiveAtomic(launchPath, spec)
+      writeExclusiveAtomic(file, JSON.stringify(receiptSchema.parse(record)))
+      const dispatched = { ...record, state: 'dispatched' as const }
+      for (const wait of receiptUpdate(file, record, dispatched)) {
+        await delay(wait)
+        await (await import('./client')).assertWorkcopyUse(root, lease)
+      }
+      record = dispatched
     }
-    for (const wait of receiptUpdate(file, record, dispatched, verifyDispatch)) {
-      await delay(wait)
-      if (!admission) await (await import('./client')).assertWorkcopyUse(root, lease)
-    }
-    record = dispatched
     started = true
     const result = await new Promise<NativeWorkcopyCommandResult>((accept) => {
       const child = spawn(powershellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', runner, '-Mode', 'run', '-SpecPath', join(directory, 'launch.json')], {

@@ -26,6 +26,7 @@ const receiptSchema = z.strictObject({ pinnedParent: workcopyIdentitySchema, bin
 type PrepareDelegatedWorktree = {
   parentRoot: string
   pinnedParent: WorkcopyIdentity
+  existingOnly?: boolean
   operationId: string
   directory: string
   registry: WorkcopyUseRegistry
@@ -195,7 +196,7 @@ async function prepareQueued(input: PrepareDelegatedWorktree): Promise<Delegated
   if (inside(parent.canonicalRoot, container) || inside(gitCommonDir, container) || inside(destination, parent.canonicalRoot)) {
     throw new DaemonError('E_CONFLICT', '委派工作树位置与父工作树或仓库元数据重叠。')
   }
-  if (!lstatSync(container, { throwIfNoEntry: false })) mkdirSync(container)
+  if (!input.existingOnly && !lstatSync(container, { throwIfNoEntry: false })) mkdirSync(container)
   const containerPhysicalId = physicalDirectory(container)
   if (lstatSync(receipt, { throwIfNoEntry: false })) {
     const original = receiptSchema.parse(JSON.parse(readBounded(receipt, 64 * 1024)))
@@ -208,6 +209,7 @@ async function prepareQueued(input: PrepareDelegatedWorktree): Promise<Delegated
     assertCurrent()
     return original.binding
   }
+  if (input.existingOnly) throw new DaemonError('E_UNKNOWN', '原委派工作树绑定缺失，请保留现场核对。', 'unknown')
   const pendingKey = pathKey(destination)
   if (active.has(pendingKey)) throw new DaemonError('E_BUSY', '原委派工作树正在准备。')
   const env = gitEnvironment()

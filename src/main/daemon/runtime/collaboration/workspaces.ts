@@ -46,6 +46,9 @@ const queues = new Map<string, Promise<void>>()
 const activeApi = new Set<string>()
 type ApiResult = { outcome: 'written' | 'not-written'; observed: GitSnapshot }
 type ApiVerification = { evidence: string; verify(result: NativeWorkcopyCommandResult): Promise<ApiResult> }
+export class IntegrationNotStarted extends DaemonError {
+  constructor() { super('E_UNAVAILABLE', '原合流命令未启动，请重新尝试该步骤。') }
+}
 async function serialize<Result>(identity: WorkcopyIdentity, action: () => Promise<Result>): Promise<Result> {
   const key = identity.commonId
   if (!key) conflict('缺少协作仓库身份。')
@@ -342,11 +345,12 @@ export class CollaborationWorkspaces {
     }
   }
 
-  async capture(workspace: CollaborationWorkspace, options: { check?: boolean } = {}):
+  async capture(workspace: CollaborationWorkspace, options: { check?: boolean; readOnly?: boolean } = {}):
     Promise<{ workspace: CollaborationWorkspace; files: string[]; diff: string }> {
     const current = workspaceSchema.parse(workspace)
     return withScratch(async scratch => {
       const observed = await this.read(current, scratch, () => {}, undefined, options.check)
+      if (options.readOnly && observed.tree !== current.initialTree) conflict('只读检查的工作副本发生了变化，请核对来源后重试该项。')
       if (observed.report) conflict(`Git 差异检查未通过。${observed.report}`)
       const evidence = proof(current, observed)
       const snapshot = digest(evidence)
@@ -368,7 +372,13 @@ export class CollaborationWorkspaces {
     return observed.report ? { passed: false, report: observed.report } : { passed: true, report: 'git diff --check 通过。' }
   }
 
-  async prepare(input: Prepare): Promise<CollaborationWorkspace> {
+  hasIntegration(operationId: string): boolean {
+    const command = `collaboration-integrate:${digest(operationId)}`
+    return Boolean(lstatSync(this.path(command, 'patch'), { throwIfNoEntry: false })) ||
+      this.registry.facts().some(use => use.owner.kind === 'git' && use.owner.id === command)
+  }
+
+  async prepare(input: Prepare & { existingOnly?: boolean }): Promise<CollaborationWorkspace> {
     const { root, head, signal } = input
     const guard = fence(signal, () => input.assertCurrent())
     guard()
@@ -376,8 +386,11 @@ export class CollaborationWorkspaces {
     if (project.head !== head) conflict('工程已不在协作开始时的提交。')
     const verifyProject = () => verifyCheckout(project, guard, signal, digest(''))
     const id = operationId.parse(input.operationId)
+    const operation = `integrate:${digest(id)}`
     const dependencies = z.array(workspaceSchema).max(16).parse(input.parents)
     const parents = dependencies.map(reference).sort((left, right) => left.snapshot < right.snapshot ? -1 : left.snapshot > right.snapshot ? 1 : 0)
+    const intent = this.path(id, 'intent')
+    const requested = digest(JSON.stringify([project, parents]))
     for (const parent of dependencies) {
       if (parent.operationId === id || parent.project.revision !== project.revision || parent.head !== head) {
         conflict('依赖步骤不属于原工程、尝试或固定基线。')
@@ -391,16 +404,16 @@ export class CollaborationWorkspaces {
       this.assertIdle(parent)
     }
     return withScratch(async scratch => {
-      await observe(project, scratch, guard, { clean: true, signal })
+      const baseline = await observe(project, scratch, guard, { clean: true, signal })
       const binding = await serialize(project, async () => {
         await verifyProject()
-        const intent = this.path(id, 'intent')
-        const requested = digest(JSON.stringify([project, parents]))
-        if (!lstatSync(intent, { throwIfNoEntry: false })) writeExclusiveAtomic(intent, requested)
-        else if (readBounded(intent, 64) !== requested) conflict('原协作操作绑定了不同的工程、基线或依赖成果。')
+        if (!lstatSync(intent, { throwIfNoEntry: false })) {
+          if (input.existingOnly || this.hasIntegration(id)) conflict('缺少原合流的工程和依赖凭据。')
+          writeExclusiveAtomic(intent, requested)
+        } else if (readBounded(intent, 64) !== requested) conflict('原协作操作绑定了不同的工程、基线或依赖成果。')
         return prepareDelegatedWorktree({
           directory: this.directory, registry: this.registry, parentRoot: project.canonicalRoot, pinnedParent: project,
-          operationId: `collaboration:${digest(id)}`, signal, assertCurrent: guard,
+          operationId: `collaboration:${digest(id)}`, signal, assertCurrent: guard, existingOnly: input.existingOnly,
         })
       })
       const identity = binding.identity, cwd = identity.canonicalRoot
@@ -409,10 +422,15 @@ export class CollaborationWorkspaces {
       const receipt = this.path(id, 'json')
       const original = lstatSync(receipt, { throwIfNoEntry: false }) ? this.receipt(id) : undefined
       if (original && JSON.stringify(original.workspace.parents) !== JSON.stringify(parents)) conflict('原协作操作绑定了不同的依赖成果。')
-      const before = await observe(identity, scratch, guard, { clean: !original, signal })
-      const merged = parents.length
-        ? await this.integrate(project, identity, parents, scratch, guard, signal)
-        : before
+      const merge = () => this.integrate(project, identity, parents, scratch, guard, signal)
+      const restored = !original && parents.length
+        ? await this.recoverIntegration(identity, operation, baseline.index, merge, scratch, guard, signal)
+        : undefined
+      if (input.existingOnly && !original && !restored) {
+        throw new DaemonError('E_UNKNOWN', '缺少原合流命令的写入凭据，请核对原工作副本。', 'unknown')
+      }
+      const before = restored ?? await observe(identity, scratch, guard, { clean: !original, signal })
+      const merged = parents.length && !restored ? await merge() : before
       const workspace = preparedSchema.parse({ version: 1, operationId: id, project, identity, head, cwd, parents, initialTree: merged.tree })
       await verifyProject()
       if (original) {
@@ -428,17 +446,55 @@ export class CollaborationWorkspaces {
         return recovered
       }
       let initial = before
-      if (merged.diff) {
-        initial = await this.write(identity, before, merged, scratch, `integrate:${digest(id)}`, guard, signal)
+      if (merged.diff && !restored) {
+        initial = await this.write(identity, before, merged, scratch, operation, guard, signal)
         await verifyProject()
       }
       await verifyCheckout(identity, guard, signal, initial.status)
       this.assertManaged(binding, id)
+      if (readBounded(intent, 64) !== requested) conflict('原合流的工程或依赖已变化。')
       if (contentsDigest(cwd, initial.changes) !== initial.contents) conflict('协作工作树在准备期间发生了变化。')
       const record = receiptSchema.parse({ workspace, binding, initial: digest(proof(workspace, initial)) })
       writeExclusiveAtomic(this.path(id, 'json'), JSON.stringify(record))
       guard()
       return workspace
+    })
+  }
+
+  private async recoverIntegration(target: WorkcopyIdentity, operation: string, index: string, merge: () => Promise<GitPatch>,
+    scratch: string, guard: () => void, signal: AbortSignal): Promise<GitSnapshot | undefined> {
+    const id = `collaboration-${operation}`
+    const root = target.canonicalRoot
+    return serialize(target, async () => {
+      guard()
+      let verified: GitSnapshot | undefined
+      const result = await recoverDaemonWorkcopyCommand(root, id, {
+        ...this.admission(target),
+        verification: { beforeRelease: async original => {
+          guard()
+          if (original.failedToStart && original.cleanupConfirmed) {
+            await observe(target, scratch, guard, { clean: true, signal })
+            return
+          }
+          if (original.operationId !== id || !original.cleanupConfirmed || original.aborted || original.code !== 0) {
+            conflict('Git 未确认原合流命令成功，请保留工作副本并核对。')
+          }
+          const expected = await merge()
+          const actual = await observe(target, scratch, guard, { unchangedIndex: true, signal })
+          if (!expected.diff || actual.index !== index || actual.tree !== expected.tree || actual.diff !== expected.diff ||
+            readBounded(this.path(id, 'patch'), GIT_DIFF_CAP) !== expected.diff) {
+            conflict('原合流结果与依赖快照、索引或补丁不一致，请核对原工作副本。')
+          }
+          verified = actual
+        } },
+      })
+      if (!result) return
+      if (result.failedToStart && result.cleanupConfirmed) throw new IntegrationNotStarted()
+      if (!verified) throw new DaemonError('E_UNKNOWN', '原合流命令的进程和写入结果待核对。', 'unknown')
+      const blockers = this.registry.facts(target)
+      if (blockers.length) throw new WorkcopyUseConflict(blockers)
+      guard()
+      return verified
     })
   }
 
