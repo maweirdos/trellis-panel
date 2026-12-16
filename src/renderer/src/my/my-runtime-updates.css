@@ -1,0 +1,475 @@
+/* 全局 Agent CLI 主动更新卡片与垂直柔光波涛动效（消费 my-tokens.css，适配 light / dark / midnight 与三档密度） */
+
+.my-runtime-update-dock-slot {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--my-motion-page) var(--my-ease-spring);
+}
+
+.my-runtime-update-dock-slot[data-state='closing'] {
+  grid-template-rows: 0fr;
+  pointer-events: none;
+}
+
+.my-runtime-update-dock-slot-inner {
+  min-height: 0;
+  overflow: visible;
+}
+
+.my-runtime-update-dock-slot[data-state='closing'] > .my-runtime-update-dock-slot-inner {
+  overflow: hidden;
+}
+
+.my-runtime-update-dock {
+  flex-shrink: 0;
+  padding: var(--my-space-6) var(--my-space-8) var(--my-space-8);
+}
+
+.my-runtime-update-dock[data-state='closing'] {
+  animation: my-runtime-update-exit var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-runtime-update-slot {
+  position: relative;
+}
+
+.my-runtime-update-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  min-height: calc(var(--my-space-48) + var(--my-space-6));
+  padding: var(--my-space-9) var(--my-space-11);
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  animation: my-runtime-update-enter var(--my-motion-normal) var(--my-ease-out);
+  transition:
+    border-color var(--my-motion-normal) var(--my-ease-out),
+    background-color var(--my-motion-normal) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-card:hover {
+  border-color: var(--my-border-subtle-1);
+}
+
+.my-runtime-update-card[data-state='running'] {
+  border-color: color-mix(in oklab, var(--my-border-info-subtle) 70%, var(--my-border-subtle));
+}
+
+.my-runtime-update-card[data-state='succeeded'] {
+  border-color: color-mix(in oklab, var(--my-border-success-subtle) 65%, var(--my-border-subtle));
+}
+
+/* 垂直柔光波涛 Canvas 层（零死白描边、满格 100% 填满后平滑淡出） */
+.my-runtime-update-wave-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 520ms var(--my-ease-out);
+}
+
+.my-runtime-update-wave-canvas.is-fading {
+  opacity: 0;
+}
+
+/* 完成态极轻一次性过屏微光 */
+.my-runtime-update-done-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 24%,
+    var(--my-bg-success-subtle) 50%,
+    transparent 76%
+  );
+  animation: my-runtime-update-done-sweep 760ms var(--my-ease-out) forwards;
+}
+
+/* 前景主体内容 */
+.my-runtime-update-main {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--my-radius-base);
+}
+
+.my-runtime-update-main:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+}
+
+.my-runtime-update-icon {
+  position: relative;
+  display: inline-flex;
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 极简失败态语义锚点：仅图标右下角一枚克制小红点，零红底、零高亮红字 */
+.my-runtime-update-fail-dot {
+  position: absolute;
+  right: calc(var(--my-space-2) * -1);
+  bottom: calc(var(--my-space-1) * -1);
+  width: var(--my-space-8);
+  height: var(--my-space-8);
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-danger-primary);
+  border: 1.5px solid var(--my-bg-panel);
+  pointer-events: none;
+}
+
+.my-runtime-update-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-2);
+}
+
+.my-runtime-update-title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.my-runtime-update-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-strong);
+  line-height: var(--my-line-tight);
+  color: var(--my-txt-primary);
+}
+
+.my-runtime-update-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-2xs);
+  line-height: var(--my-line-tight);
+  color: var(--my-txt-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-runtime-update-card[data-state='running'] .my-runtime-update-subtitle {
+  font-family: var(--my-font-mono);
+  color: var(--my-txt-secondary);
+}
+
+/* 右侧操作区 */
+.my-runtime-update-actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+.my-runtime-update-cta {
+  display: inline-flex;
+  height: var(--my-space-26);
+  align-items: center;
+  justify-content: center;
+  padding-inline: var(--my-space-11);
+  border-radius: var(--my-radius-base);
+  border: 1px solid transparent;
+  background: var(--my-bg-info-subtle-1);
+  color: var(--my-txt-info-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-cta:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--my-bg-info-primary) 24%, transparent);
+}
+
+.my-runtime-update-cta:active:not(:disabled) {
+  background: color-mix(in oklab, var(--my-bg-info-primary) 30%, transparent);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-runtime-update-cta:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-runtime-update-cta.is-secondary {
+  border-color: var(--my-border-subtle-1);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+}
+
+.my-runtime-update-cta.is-secondary:hover:not(:disabled) {
+  background: var(--my-bg-layer-3-hover);
+  border-color: var(--my-border-strong);
+}
+
+.my-runtime-update-status-mark {
+  display: inline-flex;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+.my-runtime-update-icon-btn {
+  display: inline-flex;
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--my-radius-base);
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-icon-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-icon-btn:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-runtime-update-icon-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+/* 多条更新时的极简页码切换胶囊与角落关闭按钮 */
+.my-runtime-update-pager {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  height: var(--my-space-18);
+  align-items: center;
+  padding-inline: var(--my-space-5);
+  border-radius: var(--my-radius-full);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-pager:hover {
+  background: var(--my-bg-layer-3-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-runtime-update-dismiss {
+  position: absolute;
+  top: calc(var(--my-space-6) * -1);
+  right: calc(var(--my-space-6) * -1);
+  z-index: 3;
+  display: inline-flex;
+  width: var(--my-space-18);
+  height: var(--my-space-18);
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--my-radius-round);
+  border: 1px solid var(--my-border-subtle-1);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-icon-tertiary);
+  box-shadow: var(--my-shadow-raised-100);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-slot:hover .my-runtime-update-dismiss,
+.my-runtime-update-slot:focus-within .my-runtime-update-dismiss,
+.my-runtime-update-dismiss:focus-visible {
+  opacity: 1;
+}
+
+.my-runtime-update-dismiss:hover {
+  background: var(--my-bg-layer-3-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-runtime-update-dismiss:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+/* 一级图标栏（侧栏收起或无侧栏时）更新按钮与悬浮卡 */
+.my-runtime-update-rail-trigger {
+  position: relative;
+}
+
+.my-runtime-update-rail-trigger[data-running='true'] .my-module-icon {
+  color: var(--my-txt-info-primary);
+}
+
+.my-runtime-update-rail-dot {
+  position: absolute;
+  top: var(--my-space-4);
+  right: var(--my-space-4);
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-info-primary);
+  box-shadow: 0 0 0 2px var(--my-bg-shell);
+  pointer-events: none;
+  animation: my-runtime-update-dot-pulse 1.6s var(--my-ease-standard) infinite;
+}
+
+.my-runtime-update-popover {
+  position: fixed;
+  z-index: var(--my-z-menu);
+  display: flex;
+  width: var(--my-sidebar-width);
+  max-width: calc(100vw - var(--my-space-64));
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-10);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle-1);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-100);
+  animation: my-runtime-update-popover-in var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-runtime-update-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding-inline: var(--my-space-2);
+}
+
+.my-runtime-update-popover-title {
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-secondary);
+}
+
+.my-runtime-update-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+}
+
+@keyframes my-runtime-update-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-runtime-update-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+}
+
+@keyframes my-runtime-update-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(var(--my-motion-shift-xs) * -1), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-runtime-update-done-sweep {
+  0% {
+    opacity: 1;
+    transform: translateX(-100%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(120%);
+  }
+}
+
+@keyframes my-runtime-update-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-runtime-update-card,
+  .my-runtime-update-dock[data-state='closing'],
+  .my-runtime-update-popover,
+  .my-runtime-update-done-flash,
+  .my-runtime-update-rail-dot {
+    animation: none;
+  }
+
+  .my-runtime-update-dock-slot,
+  .my-runtime-update-wave-canvas,
+  .my-runtime-update-cta,
+  .my-runtime-update-dismiss {
+    transition: none;
+  }
+}
