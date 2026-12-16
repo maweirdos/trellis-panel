@@ -3,7 +3,7 @@ import { FolderOpen, X } from 'lucide-react'
 import { normalizeSettings, useApp } from '../store'
 import { useMy } from '../my/store'
 import { api, hasIpc } from '../api'
-import { Button, EmptyState, Switch } from '../my/ui'
+import { Button, EmptyState, LazyStage, Switch } from '../my/ui'
 import { ProviderEcosystemPanel } from '../acp/ProviderEcosystemPanel'
 import { DaemonSettings } from '../daemon/DaemonSettings'
 import { EditorBridgeSettings } from '../crux/EditorBridge'
@@ -72,31 +72,40 @@ export function SettingsPage(): JSX.Element {
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
   if (settingsView === 'mobile') return <MobileRemoteSettings />
   if (settingsView === 'storage') return <StorageSettings />
-  if (!settings) return (
-    <div className="preferences-page">
-      {!hasIpc && settingsView === 'appearance' && <>
-        <PreferenceSection id="preferences-preview-appearance" title="界面显示">
-          <ThemePreferences theme={previewTheme} onChange={(next) => { setPreviewTheme(next); if (next !== 'system') setTheme(next) }} />
-          <AppearancePreferences />
-        </PreferenceSection>
-        <EffortFaderPreferences />
-      </>}
-      {hasIpc ? (
-        loadingSettings ? (
-          <EmptyState title="正在加载设置" description="正在从桌面端读取当前配置…" />
-        ) : (
-          <EmptyState
-            title="设置加载失败"
-            description={settingsLoadError ?? '未能读取桌面端配置，请重试。'}
-            action={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
-          />
-        )
+  const waitingForSettings = hasIpc && !settings && loadingSettings
+  return (
+    <LazyStage
+      variant="subview"
+      layout="flow"
+      loading={waitingForSettings}
+      label="正在加载设置"
+      hint="正在从桌面端读取当前配置"
+      animateOnlyAfterLoad
+    >
+      {settings ? (
+        <SettingsPageBody settings={settings} view={settingsView} />
       ) : (
-        <EmptyState title="当前为浏览器预览模式" description="打开桌面应用后可查看和修改其余设置。" />
+        <div className="preferences-page">
+          {!hasIpc && settingsView === 'appearance' && <>
+            <PreferenceSection id="preferences-preview-appearance" title="界面显示">
+              <ThemePreferences theme={previewTheme} onChange={(next) => { setPreviewTheme(next); if (next !== 'system') setTheme(next) }} />
+              <AppearancePreferences />
+            </PreferenceSection>
+            <EffortFaderPreferences />
+          </>}
+          {hasIpc ? (
+            <EmptyState
+              title="设置加载失败"
+              description={settingsLoadError ?? '未能读取桌面端配置，请重试。'}
+              action={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
+            />
+          ) : (
+            <EmptyState title="当前为浏览器预览模式" description="打开桌面应用后可查看和修改其余设置。" />
+          )}
+        </div>
       )}
-    </div>
+    </LazyStage>
   )
-  return <SettingsPageBody settings={settings} view={settingsView} />
 }
 
 function SettingsPageBody({ settings, view }: { settings: Settings; view: SettingsView }): JSX.Element {

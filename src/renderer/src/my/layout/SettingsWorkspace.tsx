@@ -1,4 +1,4 @@
-import { Suspense, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '../../api'
 import { ErrorBoundary } from '../../components/ErrorBoundary'
 import { modelSettingsOwner } from '../../conversation-workbench/model-settings-navigation'
@@ -10,7 +10,7 @@ import { Button } from '../ui'
 import { ContextSidebarPane } from './ContextRegion'
 import { GatewayPage, ModelsPage, SettingsPage } from './page-registry'
 import { PageBody, PageContent, PageLayout } from './PageLayout'
-import { PageLoading } from '@workspace/controls/PageLoading'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import { SettingsNavigation } from './SettingsNavigation'
 import '@workspace/styles/preferences.css'
 
@@ -94,11 +94,11 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
                     </div>
                   )}
                 </header>
-                <Suspense fallback={<PageLoading />}>
+                <LazyStage variant="subview" layout="flow" animateOnlyAfterLoad>
                   <ErrorBoundary key={contentBoundaryKey}>
                     {activePage === 'models' ? <ModelsPage /> : activePage === 'gateway' ? <GatewayPage /> : <SettingsPage />}
                   </ErrorBoundary>
-                </Suspense>
+                </LazyStage>
               </div>
             </PageContent>
           </PageBody>

@@ -2510,7 +2510,7 @@ export function MachineRuntimeConsole({
               waitingForInventory ? <div className="mc-empty" role="status"><Loader2 size={18} className="motion-safe:animate-spin" aria-label="正在探测引擎" /></div>
                 : <EmptyState title="未探测到本机引擎" />
             ) : (
-              <div key={selectedPi ? 'pi' : selected.id} className="mc-stage-body">
+              <div key={selectedPi ? 'pi' : selected.id} className="mc-stage-body my-subview-stage">
                 <header className="mc-engine-header">
                   <div className="mc-engine-identity">
                     <RuntimeChip brand={selected.brand} onClick={() => setStageTab('env')} />

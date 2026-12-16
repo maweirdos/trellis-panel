@@ -1,5 +1,6 @@
 .my-root .my-settings-layout {
   --my-page-max-width: calc(var(--my-settings-content-width) + var(--my-page-inset) * 2);
+  --my-lazy-stage-bg: var(--my-bg-sidebar);
   background: var(--my-bg-sidebar);
 }
 

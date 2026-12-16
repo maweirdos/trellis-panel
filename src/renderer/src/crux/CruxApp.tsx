@@ -6,7 +6,7 @@ import { WorkspaceNavigation } from './WorkspaceNavigation'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { useActiveExternalRefresh } from '../external-work/useActiveExternalRefresh'
-import { Button, Modal } from '../my/ui'
+import { Button, LazyStage, Modal } from '../my/ui'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
 import type { WebInvitationCapability } from './pages/MembersPage'
@@ -101,7 +101,18 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   }, [space, module, enabledModules, setModule])
 
   if (loadError) return <div className="grid h-full place-items-center p-6"><div role="alert" className="flex max-w-md flex-col gap-3 text-my-sm text-my-secondary"><p>{loadError}</p><Button variant="outline" onClick={() => void bootstrap()}>重新加载</Button>{host === 'desktop' && <Suspense fallback={null}><ConnectionPanel /></Suspense>}</div></div>
-  if (!snapshot) return <div role="status" className="grid h-full place-items-center text-my-xs text-my-tertiary">{automationsOnly ? '正在加载自动化…' : '正在加载团队协作…'}</div>
+  if (!snapshot) {
+    return (
+      <LazyStage
+        variant="page"
+        loading
+        animateOnlyAfterLoad
+        label={automationsOnly ? '正在加载自动化' : '正在加载团队协作'}
+      >
+        {null}
+      </LazyStage>
+    )
+  }
   const inboxSummary = computeCrossSpaceInboxSummary(snapshot, currentSpaceId, now)
   const unread = inboxSummary.totalUnread
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : undefined)
@@ -111,7 +122,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     }
     const readOnly = workspaceContext.state !== 'local' && (workspaceContext.state !== 'connected' || !workspaceContext.canManage)
     return <fieldset key={`${workspaceContext.key}:${actorId}:${space.id}:${readOnly}`} className="min-w-0 border-0 p-0" disabled={readOnly} aria-label={`${space.name}的自动化`}>
-      <Suspense fallback={null}><AutomationsPage /></Suspense>
+      <LazyStage variant="subview" layout="flow" label="正在加载自动化"><AutomationsPage /></LazyStage>
     </fieldset>
   }
 
@@ -125,7 +136,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
 
   return (
-    <div className="collab-workspace" data-host={host} aria-label="团队协作工作区">
+    <LazyStage variant="page" loading={false} animateOnlyAfterLoad label={automationsOnly ? '正在加载自动化' : '正在加载团队协作'}>
+      <div className="collab-workspace" data-host={host} aria-label="团队协作工作区">
       <ContextRegion collapsed={host === 'desktop' && collapsed}>
         <aside aria-label="协作导航" style={sidebarStyle} className="collab-sidebar">
           <SidebarResizeHandle />
@@ -151,40 +163,38 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills', 'automations'].includes(module)}
       >
         <div className="collab-main-content relative" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
-          <div className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col">
-            <Suspense fallback={<div role="status" className="grid h-full place-items-center text-my-xs text-my-tertiary">正在加载视图…</div>}>
-              {module === 'overview' && <OverviewPage />}
-              {module === 'chat' && <CruxChatPage />}
-              {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
-              {module === 'all-agents' && <AgentDirectoryPage />}
-              {module === 'marketplace' && <MarketplacePage />}
-              {module === 'runtimes' && <RuntimesPage />}
-              {module === 'analytics' && <AnalyticsPage />}
-              {module === 'views' && <ViewsPage />}
-              {module === 'tasks' && <TaskWorkspace scope="space" />}
-              {module === 'board' && <TaskWorkspace scope="space" layout="board" />}
-              {module === 'inbox' && <InboxPage />}
-              {module === 'triage' && <TriagePage />}
-              {module === 'projects' && <ProjectsPage />}
-              {module === 'iterations' && (
-                <IterationsPage
-                  renderTasks={(tasks, iteration) => (
-                    <TaskWorkspace scope="space" iterationId={iteration.id} taskIds={tasks.map((task) => task.id)} />
-                  )}
-                />
-              )}
-              {module === 'members' && <MembersPage webInvitation={webInvitation} />}
-              {module === 'spaces' && <SpacesPage />}
-              {(module === 'agents' || module === 'crews') && <AgentsPage />}
-              {module === 'skills' && <SkillsPage />}
-              {module === 'automations' && <AutomationsPage />}
-              {module === 'task-types' && <ConfigurationPage kind="types" />}
-              {module === 'task-statuses' && <ConfigurationPage kind="statuses" />}
-              {module === 'task-labels' && <ConfigurationPage kind="labels" />}
-              {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
-              {module === 'git' && <SpaceGitPage host={host} />}
-            </Suspense>
-          </div>
+          <LazyStage variant="subview" label="正在加载视图">
+            {module === 'overview' && <OverviewPage />}
+            {module === 'chat' && <CruxChatPage />}
+            {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
+            {module === 'all-agents' && <AgentDirectoryPage />}
+            {module === 'marketplace' && <MarketplacePage />}
+            {module === 'runtimes' && <RuntimesPage />}
+            {module === 'analytics' && <AnalyticsPage />}
+            {module === 'views' && <ViewsPage />}
+            {module === 'tasks' && <TaskWorkspace scope="space" />}
+            {module === 'board' && <TaskWorkspace scope="space" layout="board" />}
+            {module === 'inbox' && <InboxPage />}
+            {module === 'triage' && <TriagePage />}
+            {module === 'projects' && <ProjectsPage />}
+            {module === 'iterations' && (
+              <IterationsPage
+                renderTasks={(tasks, iteration) => (
+                  <TaskWorkspace scope="space" iterationId={iteration.id} taskIds={tasks.map((task) => task.id)} />
+                )}
+              />
+            )}
+            {module === 'members' && <MembersPage webInvitation={webInvitation} />}
+            {module === 'spaces' && <SpacesPage />}
+            {(module === 'agents' || module === 'crews') && <AgentsPage />}
+            {module === 'skills' && <SkillsPage />}
+            {module === 'automations' && <AutomationsPage />}
+            {module === 'task-types' && <ConfigurationPage kind="types" />}
+            {module === 'task-statuses' && <ConfigurationPage kind="statuses" />}
+            {module === 'task-labels' && <ConfigurationPage kind="labels" />}
+            {module === 'creations' && <SpaceKnowledgeHub host={host} showSpaceSwitcher={false} />}
+            {module === 'git' && <SpaceGitPage host={host} />}
+          </LazyStage>
           {separateTask && (
             <Suspense fallback={null}>
               <WorkspaceCompanionShell
@@ -234,6 +244,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
           </Suspense>
         )}
       </Modal>
-    </div>
+      </div>
+    </LazyStage>
   )
 }
