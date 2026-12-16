@@ -1198,6 +1198,7 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   chatOpen: (id: string, branchId?: string) => Promise<{ ok: boolean; error?: string; session?: ChatSessionView }>
 
   /* --- TPAP 本地接入协议 --- */
+  editorBridge?: import('./editor-bridge').EditorBridgeApi
   accessStatus: () => Promise<{
     enabled: boolean
     running: boolean

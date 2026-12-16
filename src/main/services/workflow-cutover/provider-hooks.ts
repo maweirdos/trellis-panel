@@ -48,8 +48,12 @@ export function convertNativeProviderSettings(relativePath: string, bytes: Uint8
   const reviewed = nativeProviderSettings(relativePath, bytes)
   if (!reviewed) return null
   const invocation = reviewed.python + ' -X utf8 ' + NATIVE_PROVIDER_HOOK_PATH + ' ' + reviewed.provider
-  const run = (event: string, timeout: number) => [reviewed.provider === 'codex' ? { ...command(invocation + ' ' + event, timeout), additionalContextLimit: 0 } : command(invocation + ' ' + event, timeout)]
-  const hooks = reviewed.provider === 'codex' ? {
+  const hooks = providerHookRegistrations(reviewed.provider, invocation)
+  return Buffer.from(JSON.stringify({ ...reviewed.settings, hooks }, null, 2) + '\n')
+}
+export function providerHookRegistrations(provider: WorkflowEditorProvider, invocation: string) {
+  const run = (event: string, timeout: number) => [provider === 'codex' ? { ...command(invocation + ' ' + event, timeout), additionalContextLimit: 0 } : command(invocation + ' ' + event, timeout)]
+  return provider === 'codex' ? {
     UserPromptSubmit: [{ hooks: run('UserPromptSubmit', 15) }],
     PreToolUse: [{ matcher: '^(?:spawn_agent|Agent)$', hooks: run('PreToolUse', 15) }],
     SubagentStart: [{ matcher: '^(?:trellis-implement|trellis-check|trellis-research)$', hooks: run('SubagentStart', 15) }]
@@ -58,13 +62,14 @@ export function convertNativeProviderSettings(relativePath: string, bytes: Uint8
     PreToolUse: ['Task', 'Agent'].map(matcher => ({ matcher, hooks: run('PreToolUse', 30) })),
     UserPromptSubmit: [{ hooks: run('UserPromptSubmit', 15) }]
   }
-  return Buffer.from(JSON.stringify({ ...reviewed.settings, hooks }, null, 2) + '\n')
 }
 export function validNativeAccessDescriptor(value: string): boolean {
   return isAbsolute(value) && !value.includes('\0') && value.length <= 4096
 }
 /** Finite provider adapter: no project source execution, caller-selected tool, redirects or proxy. */
-export const NATIVE_PROVIDER_HOOK_PYTHON = String.raw`import json
+export const NATIVE_PROVIDER_HOOK_PYTHON = providerHookPython(false)
+export function providerHookPython(profile: boolean): string {
+  return String.raw`import json
 import pathlib
 import re
 import sys
@@ -154,7 +159,7 @@ def invoke(config, arguments):
     if result.get("isError") is True or content.get("status") != "ready":
         code = content.get("code")
         raise HookError(code if isinstance(code, str) and re.fullmatch(r"SESSION_[A-Z_]{1,64}", code) else "LOCAL_CONTEXT_UNAVAILABLE")
-    if content.get("provider") != arguments["provider"] or content.get("nativeSessionId") != arguments["nativeSessionId"] or task_key(content.get("task")) not in [task_key(task) for task in config["tasks"]]:
+    if content.get("provider") != arguments["provider"] or content.get("nativeSessionId") != arguments["nativeSessionId"] or ${profile ? 'not task_key(content.get("task"))' : 'task_key(content.get("task")) not in [task_key(task) for task in config["tasks"]]'}:
         raise HookError("SESSION_TASK_MISMATCH")
     context = content.get("additionalContext")
     if not isinstance(context, str) or not context.strip() or len(context) > 8192:
@@ -207,8 +212,12 @@ def run():
             updated = dict(tool_input)
         arguments["role"] = role
     config = json.loads(read_small(pathlib.Path(__file__).with_name("connector.json"), LIMIT).decode("utf-8"))
-    if config.get("version") != 1 or not isinstance(config.get("tasks"), list) or not 1 <= len(config["tasks"]) <= 64:
+    ${profile ? `if config.get("version") != 2 or config.get("provider") != provider or not config.get("installationId"):
         raise HookError("LOCAL_CONFIGURATION_INVALID")
+    arguments["installationId"] = config["installationId"]
+    if data.get("turn_id") is not None:
+        arguments["turnId"] = data["turn_id"]` : `if config.get("version") != 1 or not isinstance(config.get("tasks"), list) or not 1 <= len(config["tasks"]) <= 64:
+        raise HookError("LOCAL_CONFIGURATION_INVALID")`}
     try:
         context = invoke(config, arguments)
     except HookError as error:
@@ -220,7 +229,9 @@ def run():
         raise
     if updated is not None:
         updated["prompt"] = context + "\n\n" + updated["prompt"]
-    emit(event, context, updated)
+    ${profile ? `if provider == "codex" and event == "PreToolUse":
+        return 0
+    emit(event, "" if updated is not None else context, updated)` : 'emit(event, context, updated)'}
     return 0
 
 try:
@@ -237,3 +248,4 @@ except Exception as error:
     print(reason, file=sys.stderr)
     sys.exit(2)
 `
+}

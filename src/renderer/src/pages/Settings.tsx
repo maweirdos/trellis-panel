@@ -6,6 +6,7 @@ import { api, hasIpc } from '../api'
 import { Button, EmptyState, Switch } from '../my/ui'
 import { ProviderEcosystemPanel } from '../acp/ProviderEcosystemPanel'
 import { DaemonSettings } from '../daemon/DaemonSettings'
+import { EditorBridgeSettings } from '../crux/EditorBridge'
 import { AppearancePreferences, ThemePreferences } from '../my/AppearancePreferences'
 import { EffortFaderPreferences } from '../components/effort/EffortDetentFader'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
@@ -289,6 +290,8 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
           </PreferenceRow>
         </>}
       </PreferenceSection>}
+
+      {view === 'network' && hasIpc && <EditorBridgeSettings key={String(accessInfo?.running)} />}
 
       {view === 'network' && <PreferenceSection id="preferences-network" title="网络代理">
         <PreferenceRow label="出网代理" hint="用于应用内 AI 与 WeKnora 请求。">

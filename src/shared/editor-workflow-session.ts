@@ -20,14 +20,20 @@ const selection = {
 /** Local read selection only; execution and directory authority stay with their existing owners. */
 export const editorWorkflowSessionBindSchema = z.object({ ...selection, expectedRevision: revision }).strict()
 export const editorWorkflowSessionBindingSchema = z.object({ ...selection, bindingId: teamIdSchema, revision: revision.min(1) }).strict()
+export const editorWorkflowSessionKeySchema = z.object({ provider: editorWorkflowProviderSchema, nativeSessionId }).strict()
+export const editorWorkflowSessionProofSchema = editorWorkflowSessionKeySchema.extend({
+  bindingId: teamIdSchema, expectedRevision: revision.min(1)
+}).strict()
 export const editorWorkflowHookContextSchema = z.object({
   provider: editorWorkflowProviderSchema, nativeSessionId,
+  turnId: nativeSessionId.optional(), installationId: teamIdSchema.optional(),
   event: z.enum(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'SubagentStart']), role: editorWorkflowRoleSchema.optional()
 }).strict().superRefine((value, context) => {
   if (value.provider === 'claude' && value.event === 'SubagentStart' || value.provider === 'codex' && value.event === 'SessionStart') {
     context.addIssue({ code: 'custom', message: 'Unsupported provider Hook event' })
   }
   if ((value.event === 'SubagentStart' || value.event === 'PreToolUse') && !value.role) context.addIssue({ code: 'custom', message: 'SubagentStart and PreToolUse require an explicit mapped role and the parent native session identity' })
+  if ((value.event === 'UserPromptSubmit' || value.event === 'SessionStart') && value.role) context.addIssue({ code: 'custom', message: 'Root events use the explicit root node' })
 })
 export const editorWorkflowUnavailableReasonSchema = z.enum([
   'not-bound', 'binding-conflict', 'binding-capacity', 'binding-changed', 'authority-changed',
@@ -45,6 +51,8 @@ export const editorWorkflowHookReadySchema = editorWorkflowSessionBindingSchema.
   status: z.literal('ready'), nodeId: workflowIdSchema, additionalContext: z.string().max(8192), contextManifest: executionContextManifestSchema
 }).strict()
 export type EditorWorkflowSessionBind = z.infer<typeof editorWorkflowSessionBindSchema>
+export type EditorWorkflowSessionKey = z.infer<typeof editorWorkflowSessionKeySchema>
+export type EditorWorkflowSessionProof = z.infer<typeof editorWorkflowSessionProofSchema>
 export type EditorWorkflowSessionBinding = z.infer<typeof editorWorkflowSessionBindingSchema>
 export type EditorWorkflowHookContext = z.infer<typeof editorWorkflowHookContextSchema>
 export type EditorWorkflowUnavailableReason = z.infer<typeof editorWorkflowUnavailableReasonSchema>

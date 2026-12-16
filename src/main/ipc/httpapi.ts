@@ -6,8 +6,10 @@ import { getSettings } from '../services/store'
 import { writeNativeSettings } from '../services/daemon-client/native-state'
 import { getSnapshot } from '../state'
 import { handle } from './registry'
+import { registerEditorBridgeIpc } from './editor-bridge'
 
 export function registerHttpApiIpc(): void {
+  registerEditorBridgeIpc()
   /* 只读 Web 看板（独立于 TPAP 接入协议：看板无鉴权、可选局域网，TPAP 恒环回 + token） */
   handle(ipcInvoke.mcp.info, () => {
     const st = httpApiStatus()

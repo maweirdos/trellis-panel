@@ -948,6 +948,7 @@ const api = {
   gatewayUpdateSecurity: (security: GatewaySecurityConfig) =>
     ipcRenderer.invoke(ipcInvoke.gateway.updateSecurity, security),
 
+  editorBridge: (input: import('../shared/editor-bridge').EditorBridgeRequest) => ipcRenderer.invoke(ipcInvoke.access.editorBridge, input),
   accessStatus: () => ipcRenderer.invoke(ipcInvoke.access.status),
   accessRotateToken: () => ipcRenderer.invoke(ipcInvoke.access.rotateToken),
 

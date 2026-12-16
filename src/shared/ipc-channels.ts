@@ -476,6 +476,7 @@ export const ipcInvoke = {
   },
   access: {
     status: 'access:status',
+    editorBridge: 'access:editorBridge',
     rotateToken: 'access:rotateToken'
   },
   chat: { list: 'chat:list', open: 'chat:open' },

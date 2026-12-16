@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   editorWorkflowHookContextSchema, editorWorkflowHookReadySchema, editorWorkflowSessionBindSchema,
-  editorWorkflowSessionBindingSchema, type EditorWorkflowHookContext, type EditorWorkflowSessionBind,
-  type EditorWorkflowSessionBinding, type EditorWorkflowUnavailableReason
+  editorWorkflowSessionBindingSchema, editorWorkflowSessionKeySchema, editorWorkflowSessionProofSchema,
+  type EditorWorkflowHookContext, type EditorWorkflowSessionBind, type EditorWorkflowSessionKey,
+  type EditorWorkflowSessionProof, type EditorWorkflowSessionBinding, type EditorWorkflowUnavailableReason
 } from '../../../shared/editor-workflow-session'
 import {
   executionContextPacketSchema, executionInputResourceViewSchema, executionInputViewSchema,
   type ExecutionInputSource, type ExecutionInputView
 } from '../../../shared/team-execution-input'
-import { teamExecutionViewSchema, teamTaskIdentity } from '../../../shared/team-task-execution'
+import { teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef } from '../../../shared/team-task-execution'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import { prepareExecutionAgentRules } from '../agent-rules'
 import type { withDesktopTeamService } from '../team-desktop'
@@ -19,7 +20,10 @@ type Authority = {
   connectionId: string; accountId: string | null; origin: string; pairingId: string; ownerId: string;
   deviceId: string; projectId: string; instanceId: string; epoch: string; authorizationRevision: number
 }
-type BoundSession = { binding: EditorWorkflowSessionBinding; authority: Authority }
+type HookObservation = {
+  event: EditorWorkflowHookContext['event']; nodeId: string; turnId?: string; packetDigest: string; observedAt: number
+}
+type BoundSession = { binding: EditorWorkflowSessionBinding; authority: Authority; lastHook?: HookObservation }
 
 export class EditorWorkflowSessionError extends Error {
   constructor(readonly reason: EditorWorkflowUnavailableReason, message: string) { super(message); this.name = 'EditorWorkflowSessionError' }
@@ -39,6 +43,35 @@ export class EditorWorkflowSessions {
 
   close(): void { this.lifecycle++; this.bindings.clear() }
 
+  unbind(credentialKey: string, raw: EditorWorkflowSessionProof): { status: 'unbound' } {
+    const input = editorWorkflowSessionProofSchema.parse(raw), key = this.key(credentialKey, input)
+    const original = this.bindings.get(key)
+    if (original && (original.binding.bindingId !== input.bindingId || original.binding.revision !== input.expectedRevision)) {
+      reject('binding-conflict', '会话已重新关联，请核对当前关联后再解除。')
+    }
+    this.bindings.delete(key)
+    return { status: 'unbound' }
+  }
+
+  async status(credentialKey: string, raw: EditorWorkflowSessionKey) {
+    const input = editorWorkflowSessionKeySchema.parse(raw), key = this.key(credentialKey, input)
+    const session = this.bindings.get(key)
+    if (!session) reject('not-bound', '原生会话尚未关联，请选择原任务。')
+    const active = await this.assertExecution(session)
+    if (session !== this.bindings.get(key)) reject('binding-changed', '读取期间会话关联已变化。')
+    return { binding: editorWorkflowSessionBindingSchema.parse(session.binding), lastHook: session.lastHook ?? null,
+      progress: active.progress, nativeState: active.nativeState, nativeVerification: active.nativeVerification }
+  }
+
+  async authorize(credentialKey: string, proof: EditorWorkflowSessionProof, task: TeamTaskRef, executionId: string,
+    generation?: number): Promise<EditorWorkflowSessionBinding> {
+    const { binding } = await this.status(credentialKey, proofKey(proof))
+    if (binding.bindingId !== proof.bindingId || binding.revision !== proof.expectedRevision
+      || teamTaskIdentity(binding.task) !== teamTaskIdentity(task) || binding.executionId !== executionId
+      || generation !== undefined && binding.generation !== generation) reject('binding-conflict', '当前关联与原任务或执行代次不符。')
+    return binding
+  }
+
   async bind(credentialKey: string, raw: EditorWorkflowSessionBind): Promise<EditorWorkflowSessionBinding> {
     const input = editorWorkflowSessionBindSchema.parse(raw), key = this.key(credentialKey, input), lifecycle = this.lifecycle
     const previous = this.bindings.get(key)
@@ -51,7 +84,13 @@ export class EditorWorkflowSessions {
     const source = this.source(candidate)
     // Validate bootstrap and every explicitly supplied role; absent roles never acquire a fallback.
     for (const nodeId of new Set([input.rootNodeId, ...Object.values(input.roleNodeIds)])) {
-      if (nodeId !== undefined) await this.prepare(source, nodeId)
+      if (nodeId === undefined) continue
+      const prepared = await this.prepare(source, nodeId)
+      for (const [role, selected] of Object.entries(input.roleNodeIds)) {
+        if (selected === nodeId && prepared.manifest.stage !== 'custom' && prepared.manifest.stage !== (role === 'research' ? 'plan' : role)) {
+          reject('role-unavailable', '所选岗位与固定节点的阶段不一致。')
+        }
+      }
     }
     await this.assertExecution(candidate)
     if (lifecycle !== this.lifecycle) reject('binding-changed', 'The MCP bridge restarted during binding; bind the native session again')
@@ -77,8 +116,10 @@ export class EditorWorkflowSessions {
     await prepared.assertCurrent()
     await this.assertExecution(session)
     if (this.bindings.get(key) !== session) reject('binding-changed', 'Native session selection changed while reading context; retry against the current binding')
-    return editorWorkflowHookReadySchema.parse({ ...session.binding, status: 'ready', nodeId,
+    const result = editorWorkflowHookReadySchema.parse({ ...session.binding, status: 'ready', nodeId,
       additionalContext: prepared.instructions, contextManifest: prepared.manifest })
+    session.lastHook = { event: input.event, nodeId, turnId: input.turnId, packetDigest: prepared.manifest.packetDigest, observedAt: Date.now() }
+    return result
   }
 
   private key(credentialKey: string, input: { provider: string; nativeSessionId: string }): string {
@@ -119,23 +160,11 @@ export class EditorWorkflowSessions {
     }
   }
 
-  private async assertExecution(session: BoundSession): Promise<void> {
+  private async assertExecution(session: BoundSession) {
     const { authority, binding } = session, current = await this.authority(binding.connectionId)
     if (taskInputCanonical(current) !== taskInputCanonical(authority)) reject('authority-changed', 'The bound account, device, service instance, epoch or authorization revision changed; explicitly rebind')
     if (binding.task.instanceId !== authority.instanceId || binding.task.projectId !== authority.projectId) reject('execution-changed', 'The task does not belong to the selected service instance and project')
-    try {
-      const view = teamExecutionViewSchema.parse(await this.service()(service => service.executionRead({ connectionId: binding.connectionId, task: binding.task })))
-      const active = view.active
-      if (teamTaskIdentity(view.task) !== teamTaskIdentity(binding.task) || view.epoch !== authority.epoch || view.authorizationRevision !== authority.authorizationRevision
-        || view.generation !== binding.generation || !active || teamTaskIdentity(active.task) !== teamTaskIdentity(binding.task)
-        || active.executionId !== binding.executionId || active.generation !== binding.generation || active.epoch !== authority.epoch
-        || active.actorId !== authority.ownerId || active.deviceId !== authority.deviceId || active.ownership !== 'editor-owned' || active.authority !== 'active') {
-        reject('execution-changed', 'The original task, active execution, generation or reporting owner changed')
-      }
-    } catch (error) {
-      if (error instanceof EditorWorkflowSessionError) throw error
-      reject('execution-changed', 'The original active execution is unavailable under current authorization')
-    }
+    const active = await this.readActive(session)
     await this.assertAuthority(session)
     try {
       const admission = await this.service()(service => service.cutoverCheck({ connectionId: binding.connectionId, task: binding.task }))
@@ -146,6 +175,26 @@ export class EditorWorkflowSessions {
     } catch (error) {
       if (error instanceof EditorWorkflowSessionError) throw error
       reject('context-unavailable', 'Current cutover installation admission is unavailable or its configuration/provider scripts changed')
+    }
+    return active
+  }
+
+  private async readActive({ binding, authority }: BoundSession) {
+    try {
+      const view = teamExecutionViewSchema.parse(await this.service()(service => service.executionRead({ connectionId: binding.connectionId, task: binding.task })))
+      const active = view.active
+      if (teamTaskIdentity(view.task) !== teamTaskIdentity(binding.task) || view.epoch !== authority.epoch || view.authorizationRevision !== authority.authorizationRevision
+        || view.generation !== binding.generation || !active || teamTaskIdentity(active.task) !== teamTaskIdentity(binding.task)
+        || active.executionId !== binding.executionId || active.generation !== binding.generation || active.epoch !== authority.epoch
+        || active.actorId !== authority.ownerId || active.deviceId !== authority.deviceId || active.ownership !== 'editor-owned' || active.authority !== 'active'
+        || active.finalization || active.nodeId !== binding.rootNodeId || !active.inputBundle
+        || active.executor.engine.toLowerCase() !== binding.provider) {
+        reject('execution-changed', 'The original task, active execution, generation or reporting owner changed')
+      }
+      return active
+    } catch (error) {
+      if (error instanceof EditorWorkflowSessionError) throw error
+      reject('execution-changed', 'The original active execution is unavailable under current authorization')
     }
   }
 
@@ -205,4 +254,8 @@ export class EditorWorkflowSessions {
       reject('context-unavailable', 'The fixed bootstrap or role context is missing, withdrawn, corrupt or exceeds its required body budget')
     }
   }
+}
+
+function proofKey(proof: EditorWorkflowSessionProof): EditorWorkflowSessionKey {
+  return { provider: proof.provider, nativeSessionId: proof.nativeSessionId }
 }
