@@ -19,6 +19,7 @@ export interface AcpV2FacadeOptions {
   readonly stateDirectory: string
   readonly knowledge?: KnowledgeMcpConnection
   readonly redactSnapshot?: AcpV2RuntimeOptions['redactSnapshot']
+  readonly onToolUpdate?: AcpV2RuntimeOptions['onToolUpdate']
   readonly processOwner?: AcpV2RuntimeOptions['processOwner']
   readonly onBeforeSpawn: () => void
   readonly onSpawned: () => void
@@ -32,6 +33,9 @@ export class AcpV2ConversationRuntime implements ConversationRuntime {
   static create(options: AcpV2FacadeOptions): AcpV2ConversationRuntime {
     const owner = new AcpV2RuntimeOwner({
       agentId: options.config.id,
+      requiredMode: options.config.id !== 'codex' ? undefined
+        : options.meta.privateConversation?.planningPolicy ? 'read-only' : options.meta.platformExecution ? 'workspace-write' : undefined,
+      onToolUpdate: options.onToolUpdate,
       argv: options.argv,
       cwd: options.meta.cwd ?? options.meta.projectRoot,
       projectRoot: options.meta.projectRoot,
@@ -169,7 +173,10 @@ const legacyPermissionRequest = (request: RequestPermissionRequest): Conversatio
         toolCallId,
         title: request.title,
         kind: readInferredKind(request),
-      rawInput: toolCall?.rawInput,
+        rawInput: toolCall?.rawInput,
+        ...(toolCall?.locations != null && { locations: toolCall.locations }),
+        ...(toolCall?.content != null && { content: toolCall.content }),
+        ...(toolCall?._meta != null && { _meta: toolCall._meta }),
       },
       options: request.options.map(option => ({ optionId: option.optionId, name: option.name, kind: readPermissionKind(option.kind) })),
       _meta: request._meta ?? undefined,

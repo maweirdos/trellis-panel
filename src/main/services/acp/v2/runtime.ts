@@ -20,10 +20,10 @@ import type {
   SetProviderRequest,
   SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
-import { AcpV2Client, type AcpV2TimeoutPolicy } from './client'
+import { AcpV2Client, nativeConfigOptions, type AcpV2TimeoutPolicy } from './client'
 import type { AcpClientNotification, AcpClientRequest } from './contract'
 import { AcpProtocolError } from './errors'
-import { acceptsPromptIdle, applySessionUpdate, createSessionState, hasAcpCapability, replaceSessionConfigOptions, type NormalizedSessionState } from './normalize'
+import { acceptsPromptIdle, applySessionUpdate, createSessionState, hasAcpCapability, normalizeSessionConfigOption, replaceSessionConfigOptions, type NormalizedSessionState } from './normalize'
 import type { SessionEntity } from './normalize'
 import { emptyAggregate, envDigest, type AcpV2NativeAggregate, type AcpV2NativeRecord, type AcpV2NativeStore } from './persistence'
 import type { AcpJobOwner } from '../../workcopy-use/acp-jobs'
@@ -43,6 +43,24 @@ const STARTUP_UPDATE_BYTES = 1024 * 1024
 const AGGREGATE_WRITE_DELAY_MS = 100
 
 type SessionUpdateNotification = Extract<AcpClientNotification, { method: 'session/update' }>
+type ToolUpdate = Extract<SessionUpdateNotification['params']['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' | 'tool_call_content_chunk' }>
+type RestrictedMode = 'read-only' | 'workspace-write'
+
+function codexMode(options: readonly SessionConfigOption[]) {
+  const modes = options.filter(option => option.category === 'mode' || option.configId === 'mode')
+  const mode = modes.length === 1 ? normalizeSessionConfigOption(modes[0]) : undefined
+  if (mode?.type !== 'select' || mode.id !== 'mode' || mode.category !== 'mode') {
+    throw new AcpProtocolError('E_PROTOCOL', 'Codex 未提供唯一的权限模式，无法核对本次授权。')
+  }
+  return mode
+}
+
+function assertCodexMode(options: readonly SessionConfigOption[], expected: RestrictedMode): void {
+  const mode = codexMode(options)
+  if (mode.currentValue !== expected || mode.options.filter(option => option.value === expected).length !== 1) {
+    throw new AcpProtocolError('E_CONFLICT', `Codex 未确认原权限模式 ${expected}，请重新核对会话。`)
+  }
+}
 
 interface NativeLaunch {
   readonly launchId: string
@@ -65,6 +83,8 @@ export interface AcpV2ProcessOwner {
 
 export interface AcpV2RuntimeOptions {
   readonly agentId: string
+  readonly requiredMode?: RestrictedMode
+  readonly onToolUpdate?: (turnId: string, update: ToolUpdate) => void
   readonly argv: readonly string[]
   readonly cwd: string
   readonly projectRoot?: string
@@ -130,6 +150,7 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
   private capabilities?: AgentCapabilities
   private initialized?: Awaited<ReturnType<AcpV2Client['initialize']>>
   private runtimeHandle?: AcpV2RuntimeHandle
+  private resumeMode?: RestrictedMode
   private readonly sessions = new Map<string, NormalizedSessionState>()
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private launch?: NativeLaunch
@@ -169,6 +190,7 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       if (existing.sessionKey !== input.sessionKey || existing.cwd !== input.cwd) throw mismatchedSessionError()
       if (input.resumeSessionId !== undefined && existing.backendSessionId !== input.resumeSessionId) throw mismatchedSessionError()
       if (input.nativeRecordId !== undefined && existing.nativeRecordId !== input.nativeRecordId) throw mismatchedSessionError()
+      this.assertRequiredMode(existing)
       return existing
     }
     if (input.resumeSessionId !== undefined && input.nativeRecordId === undefined) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 resume requires its native record')
@@ -182,6 +204,8 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       const handle = await this.adoptSession(input)
       this.assertOpen()
       const receivedDuringWrite = this.flushStartupUpdates(handle.backendSessionId)
+      this.assertRequiredMode(handle)
+      this.resumeMode = undefined
       this.runtimeHandle = handle
       this.initialRecord = undefined
       if (receivedDuringWrite) {
@@ -204,6 +228,7 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
 
   startTurn(input: { handle: AcpV2RuntimeHandle; prompt: AcpV2PromptContent[]; requestId: string; timeoutMs?: number; assertActive?(): void; onPermissionRequest?: ActiveTurn['onPermissionRequest'] }): AcpV2Turn {
     this.assertSession(input.handle)
+    this.assertRequiredMode(input.handle)
     if (this.activeTurns.size > 0) throw new AcpProtocolError('E_CONFLICT', 'An ACP turn is already active')
     const controller = new AbortController()
     const queue = new EventQueue()
@@ -288,6 +313,9 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
 
   async setConfigOption(input: { handle: AcpV2RuntimeHandle; configId: string; value: string }): Promise<SetSessionConfigOptionResponse> {
     this.assertSession(input.handle)
+    if (input.configId === 'mode' && this.options.requiredMode && this.options.requiredMode !== input.value) {
+      throw new AcpProtocolError('E_CONFLICT', '当前任务的权限模式已固定。')
+    }
     const state = this.ensureSessionState(input.handle.backendSessionId)
     const fields = { sessionId: input.handle.backendSessionId, configId: input.configId }
     const option = state.configOptions.get(input.configId)
@@ -297,6 +325,9 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
     const response = await this.requireClient().setConfigOption(option?.type === 'boolean'
       ? { ...fields, value: input.value === 'true', type: 'boolean' }
       : { ...fields, value: input.value, type: 'id' })
+    this.assertSession(input.handle)
+    if ('sessionId' in response && response.sessionId != null && response.sessionId !== fields.sessionId) throw mismatchedSessionError()
+    if (this.options.requiredMode) assertCodexMode(response.configOptions, this.options.requiredMode)
     replaceSessionConfigOptions(state, response.configOptions)
     await this.persistRecord(input.handle, response.configOptions)
     return response
@@ -496,12 +527,32 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
     return this.createHandle(input, input.resumeSessionId, response.configOptions ?? undefined)
   }
 
+  private assertRequiredMode(handle: AcpV2RuntimeHandle): void {
+    const mode = this.options.requiredMode ?? this.resumeMode
+    if (mode) assertCodexMode(this.getStatus({ handle }).configOptions, mode)
+  }
+
   private async createHandle(input: { sessionKey: string; cwd: string; nativeRecordId?: string }, nativeSessionId: string, configOptions?: SessionConfigOption[]): Promise<AcpV2RuntimeHandle> {
     this.assertOpen()
     if (nativeSessionId.length === 0) throw new Error('ACP v2 session identity is invalid')
     const state = this.ensureSessionState(nativeSessionId)
+    // A resumed adapter can reset to automatic review. Confirm the restriction
+    // before publishing the handle or overwriting its original native record.
+    const mode = this.options.requiredMode ?? this.resumeMode
+    if (mode) {
+      const current = codexMode(configOptions ?? [])
+      if (current.currentValue !== mode) {
+        if (!current.options.some(option => option.value === mode)) throw new AcpProtocolError('E_CONFLICT', `Codex 不支持原权限模式 ${mode}。`)
+        const confirmed = await this.requireClient().setConfigOption({ sessionId: nativeSessionId, configId: 'mode', type: 'id', value: mode })
+        this.assertOpen()
+        if ('sessionId' in confirmed && confirmed.sessionId != null && confirmed.sessionId !== nativeSessionId) throw mismatchedSessionError()
+        configOptions = confirmed.configOptions
+      }
+      assertCodexMode(configOptions ?? [], mode)
+    }
     if (configOptions !== undefined) replaceSessionConfigOptions(state, configOptions)
     this.flushStartupUpdates(nativeSessionId)
+    if (mode) assertCodexMode([...state.configOptions.values()], mode)
     const handle: AcpV2RuntimeHandle = { sessionKey: input.sessionKey, backend: 'acp-v2', runtimeSessionName: input.sessionKey, cwd: input.cwd, nativeRecordId: input.nativeRecordId ?? randomUUID(), backendSessionId: nativeSessionId, replayCursor: state.replayCursor }
     const write = this.persistRecord(handle, undefined)
     this.initialRecord = { id: handle.nativeRecordId, write }
@@ -541,6 +592,11 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       || record.launch.argv.length !== this.effectiveArgs.length
       || record.launch.argv.some((value, index) => value !== this.effectiveArgs[index])
       || record.launch.envDigest !== this.launchEnvDigest) throw new AcpProtocolError('E_PROTOCOL', 'ACP v2 native record identity or launch provenance mismatch')
+    if (this.options.agentId === 'codex' && record.configOptions.some(option => option.category === 'mode' || option.configId === 'mode')) {
+      const saved = codexMode(record.configOptions).currentValue
+      if (saved === 'read-only' && this.options.requiredMode === 'workspace-write') throw mismatchedSessionError()
+      if (saved === 'read-only' || saved === 'workspace-write') this.resumeMode = saved
+    }
     this.restoreAggregate(record)
     const servers = hasAcpCapability(this.capabilities.session.mcp?.http) ? this.options.mcpServers?.() : undefined
     const params: { sessionId: string; cwd: string; replayFrom: ReplayFrom; mcpServers?: AcpV2McpServer[] } = {
@@ -550,6 +606,7 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       ...(servers === undefined || servers.length === 0 ? {} : { mcpServers: servers }),
     }
     const response = await this.requireClient().resumeSession(params)
+    if (response.sessionId != null && response.sessionId !== input.resumeSessionId) throw mismatchedSessionError()
     return response
   }
 
@@ -573,6 +630,15 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
     }
     const state = this.ensureSessionState(sessionId)
     const update = notification.params.update
+    if (this.runtimeHandle && this.options.requiredMode && update.sessionUpdate === 'config_option_update') {
+      if (sessionUpdateIsReplay(notification.params)) return
+      try { assertCodexMode(nativeConfigOptions(update.configOptions), this.options.requiredMode) }
+      catch (error) {
+        this.handleDisconnect(error instanceof Error ? error : new Error(String(error)))
+        void this.shutdown('uncertain').catch(() => undefined)
+        return
+      }
+    }
     let promptTurnId: string | undefined
     for (const [turnId, turn] of this.activeTurns) {
       if (turn.sessionId !== sessionId) continue
@@ -585,8 +651,15 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
       break
     }
     const applied = applySessionUpdate(state, notification.params, promptTurnId)
-    for (const turn of this.activeTurns.values()) {
-      if (turn.sessionId === sessionId) for (const event of applied.events) turn.queue.push(event)
+    // Approval evidence must come from this turn's wire update. Aggregated
+    // display events may contain fields restored from an earlier turn.
+    for (const [turnId, turn] of this.activeTurns) {
+      if (turn.sessionId !== sessionId) continue
+      if (this.options.onToolUpdate && turn.promptDispatched && !turn.signal.signal.aborted && applied.events.length
+        && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update' || update.sessionUpdate === 'tool_call_content_chunk')) {
+        this.options.onToolUpdate(turnId, update)
+      }
+      for (const event of applied.events) turn.queue.push(event)
     }
     if (applied.changed && this.runtimeHandle !== undefined && this.aggregateTimer === undefined) {
       const handle = this.runtimeHandle
@@ -611,8 +684,15 @@ export class AcpV2RuntimeOwner implements AcpV2Runtime {
   private async receiveRequest(request: AcpClientRequest): Promise<unknown> {
     if (request.method !== 'session/request_permission') throw new Error('Unsupported ACP v2 client request')
     const running = [...this.activeTurns.values()].find(turn => turn.sessionId === request.params.sessionId)
-    if (running?.onPermissionRequest === undefined) return { outcome: { outcome: 'cancelled' } }
-    return await running.onPermissionRequest(request.params, { signal: running.signal.signal }) ?? { outcome: { outcome: 'cancelled' } }
+    const cancelled = { outcome: { outcome: 'cancelled' } }
+    if (!running?.onPermissionRequest || !running.promptDispatched || running.signal.signal.aborted) return cancelled
+    const handle = this.runtimeHandle
+    if (!handle || handle.backendSessionId !== request.params.sessionId) return cancelled
+    try { this.assertRequiredMode(handle) } catch { return cancelled }
+    const decision = await running.onPermissionRequest(request.params, { signal: running.signal.signal })
+    if (running.signal.signal.aborted || this.runtimeHandle !== handle || this.disconnected || ![...this.activeTurns.values()].includes(running)) return cancelled
+    try { this.assertRequiredMode(handle) } catch { return cancelled }
+    return decision ?? cancelled
   }
 
   private finishTurn(requestId: string, turn: ActiveTurn, result: AcpV2TurnResult, startedError?: Error): void {

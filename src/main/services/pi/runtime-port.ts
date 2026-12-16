@@ -11,6 +11,9 @@ export type ConversationRuntimePermissionRequest = {
       readonly title?: string
       readonly kind?: 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'think' | 'switch_mode' | 'other'
       readonly rawInput?: unknown
+      readonly locations?: unknown
+      readonly content?: unknown
+      readonly _meta?: unknown
     }
     readonly options: ReadonlyArray<{ readonly optionId: string; readonly name: string; readonly kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always' }>
     readonly _meta?: Record<string, unknown>

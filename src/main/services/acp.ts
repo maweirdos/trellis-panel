@@ -2,7 +2,8 @@
 import { getUserDataPath, hostPaths } from '../platform/host-env'
 import { profileDirectory } from '../platform/storage-paths'
 import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../shared/private-conversations'
-import { captureAcpPermissionToolFacts, formatAcpPermissionReview, isAcpPermissionReviewable, type AcpPermissionToolFacts } from '../../shared/acp-permission-review'
+import { isAcpPermissionReviewable } from '../../shared/acp-permission-review'
+import { ProductPermissionTools } from './acp/product-permissions'
 import { acpConfigOptionAcknowledgement, acpModelSelection, assertPlanningObservation, establishPlanningPolicy, taskPlanningModelSelection, verifyPlanningPolicy, rejectPlanningPermission, planningPermissionReview, samePlanningPolicy, type AcpConfigOptionAcknowledgement, type PlanningPolicyPort, type PlanningObservation } from './acp/task-planning-policy'
 import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
 import { DaemonError } from '../platform/errors'
@@ -341,6 +342,7 @@ function publishWorkflowObservation(publish: () => WorkflowObserverFailure[]): v
 interface PendingPermission {
   payload: AcpPermissionPayload
   finish: (decision: AcpPermissionDecision, outcome: string) => void
+  current?: () => boolean
   planning?: { assertCurrent(): void; options: AcpPermissionPayload['options'] }
 }
 interface ActiveSession {
@@ -368,7 +370,7 @@ interface ActiveSession {
   processLaunchEntered: boolean
   backgroundWork: boolean
   toolStates: Map<string, 'unfinished' | 'settled'>
-  permissionTools: Map<string, { generation?: string; turnId?: string; facts: AcpPermissionToolFacts }>
+  permissionTools: ProductPermissionTools
   firstResponseAt?: number
   firstProviderResponseAt?: number
   turnStartedAt?: number
@@ -1109,11 +1111,20 @@ async function drainSessionRuntime(session: ActiveSession): Promise<void> {
 }
 function permissionHandler(session: ActiveSession): AcpPermissionHandler {
   return async (request, context) => {
+    const generation = session.meta.connectionGeneration
+    const turnId = session.meta.turnId
+    const originalTurn = session.turn
+    const platform = session.meta.platformExecution
+    const managedCodex = platform && session.meta.agentId === 'codex'
+    const currentTurn = (): boolean => !context.signal.aborted && !session.closing && !session.disconnected && session.leaseHeld
+      && sessions.get(session.meta.sessionId) === session && session.turn === originalTurn && !!originalTurn
+      && session.meta.connectionGeneration === generation && session.meta.turnId === turnId
+      && session.meta.platformExecution === platform && (!managedCodex || session.handle?.backendSessionId === request.sessionId)
     try { await session.platformOwner?.assertCurrent(); session.platformOwner?.assertActive() }
     catch { return cancelledPermission() }
     const rulesFailure = teamCodeRulesFailure(session.meta)
     if (rulesFailure) { emit(session, 'diagnostic', rulesFailure.error, { activityScope: 'turn' }); return cancelledPermission() }
-    if (session.closing || !session.turn || session.meta.status === 'cancelling' || !session.leaseHeld || context.signal.aborted) return cancelledPermission()
+    if (!currentTurn() || session.meta.status === 'cancelling') return cancelledPermission()
     // Native identities cannot be redacted/remapped without changing the exact
     // permission decision. Reject descriptor-bearing IDs before publishing them.
     if ([request.raw.toolCall.toolCallId, ...request.raw.options.map(({ optionId }) => optionId)]
@@ -1192,22 +1203,21 @@ function permissionHandler(session: ActiveSession): AcpPermissionHandler {
         offeredPermissionOptions: request.raw.options.map(({ optionId, kind }) => ({ optionId, kind })).slice(0, 16) })
       return decision
     }
-    const generation = session.meta.connectionGeneration
-    const turnId = session.meta.turnId
     const requestId = `perm-${randomUUID()}`
-    const observed = session.permissionTools.get(request.raw.toolCall.toolCallId)
-    const reviewContext = session.meta.platformExecution ? formatAcpPermissionReview(request.raw.toolCall, { request: request.raw._meta, options: request.raw.options },
-      observed && observed.generation === generation && observed.turnId === turnId ? observed.facts : undefined,
+    const operation = platform ? session.permissionTools.review(session.meta.cwd ?? session.meta.projectRoot, request.raw,
       value => knowledgeMcpBridge.redactText(value)) : undefined
-    // A later request for the same tool ID must bring a new operation snapshot.
-    session.permissionTools.delete(request.raw.toolCall.toolCallId)
+    if (managedCodex && (request.raw.options.length > 32 || new Set(request.raw.options.map(option => option.optionId)).size !== request.raw.options.length)) {
+      return cancelledPermission()
+    }
+    const options = managedCodex ? request.raw.options.filter(option => option.kind !== 'allow_always') : request.raw.options
+    if (!options.length) return cancelledPermission()
     const payload: AcpPermissionPayload = { requestId, sessionId: session.meta.sessionId, agentName: session.meta.agentName ? knowledgeMcpBridge.redactText(session.meta.agentName) : session.meta.agentName,
       projectRoot: session.meta.projectRoot, connectionGeneration: generation, turnId, expiresAt: Date.now() + PERMISSION_TIMEOUT_MS,
       toolCall: { toolCallId: request.raw.toolCall.toolCallId, title: request.raw.toolCall.title ? knowledgeMcpBridge.redactText(request.raw.toolCall.title) : undefined, kind: request.raw.toolCall.kind ?? undefined },
-      ...(reviewContext ? { reviewContext } : {}),
+      ...(operation ? { reviewContext: operation.review } : {}),
       // Preserve native option IDs/kinds for exact decisions while redacting
       // provider-generated labels that may echo bridge descriptors.
-      options: request.raw.options.map(({ optionId, name, kind }) => ({ optionId, name: knowledgeMcpBridge.redactText(name), kind })) }
+      options: options.map(({ optionId, name, kind }) => ({ optionId, name: knowledgeMcpBridge.redactText(name), kind })) }
     const decision = await new Promise<AcpPermissionDecision>((resolve) => {
       let done = false
       const finish = (decision: AcpPermissionDecision, outcome: string): void => {
@@ -1216,13 +1226,13 @@ function permissionHandler(session: ActiveSession): AcpPermissionHandler {
         clearTimeout(timer)
         context.signal.removeEventListener('abort', onAbort)
         session.pendingPermissions.delete(requestId)
-    emit(session, 'permission', outcome === 'selected' ? '权限决定已提交' : `权限请求已结束：${outcome}`, { requestId, pending: false, outcome, decision, ...(decision.outcome.outcome === 'selected' ? { optionId: decision.outcome.optionId } : {}) })
+        emit(session, 'permission', outcome === 'selected' ? '权限决定已提交' : `权限请求已结束：${outcome}`, { requestId, pending: false, outcome, decision, ...(decision.outcome.outcome === 'selected' ? { optionId: decision.outcome.optionId } : {}) })
         if (session.meta.connectionGeneration === generation && session.meta.turnId === turnId && session.meta.status === 'awaiting_permission') setStatus(session, 'busy')
         resolve(decision)
       }
       const onAbort = (): void => finish(cancelledPermission(), 'cancelled')
       const timer = setTimeout(() => { finish(cancelledPermission(), 'timeout'); if (runtimeRecordAvailable(session.meta)) void cancelOwned(session, '权限等待超时') }, PERMISSION_TIMEOUT_MS)
-      session.pendingPermissions.set(requestId, { payload, finish })
+      session.pendingPermissions.set(requestId, { payload, finish, current: operation ? () => currentTurn() && operation.current() : undefined })
       context.signal.addEventListener('abort', onAbort, { once: true })
       emit(session, 'permission', payload.toolCall?.title ?? '权限请求', { requestId, pending: true, permission: payload })
       setStatus(session, 'awaiting_permission')
@@ -1231,6 +1241,9 @@ function permissionHandler(session: ActiveSession): AcpPermissionHandler {
     })
     try { await session.platformOwner?.assertCurrent(); session.platformOwner?.assertActive() }
     catch { return cancelledPermission() }
+    const outcome = decision.outcome
+    if (operation && outcome.outcome === 'selected' && options.some(option => option.optionId === outcome.optionId && option.kind.startsWith('allow'))
+      && (!currentTurn() || !operation.current() || Date.now() >= (payload.expiresAt ?? 0))) return cancelledPermission()
     return decision
   }
 }
@@ -1251,7 +1264,9 @@ export function respondAcpPermission(projectRoot: string, requestId: string, opt
     if (session.closing || pending.payload.connectionGeneration !== session.meta.connectionGeneration || pending.payload.turnId !== session.meta.turnId) return ipcFail(IpcErrorCode.Conflict, '权限请求已失效')
     const choices = pending.payload.options.filter((option) => option.optionId === optionId)
     if (choices.length !== 1) return ipcFail(IpcErrorCode.InvalidArg, '权限选项无效或不唯一，请选择此请求提供的唯一选项')
-    if (session.meta.platformExecution && choices[0].kind.startsWith('allow') && !isAcpPermissionReviewable(pending.payload.reviewContext)) {
+    if (session.meta.platformExecution && choices[0].kind.startsWith('allow')
+      && (!isAcpPermissionReviewable(pending.payload.reviewContext) || !pending.current?.())) {
+      pending.finish(cancelledPermission(), 'cancelled')
       return ipcFail(IpcErrorCode.Denied, '本次操作内容无法完整审查，请拒绝或停止后核对。')
     }
     const rulesFailure = teamCodeRulesFailure(session.meta)
@@ -1401,6 +1416,9 @@ async function createSessionRuntime(meta: AcpSessionRecord, config: AcpAgentConf
     },
     stateDirectory: acpDataPath('runtime-v2-store'),
     knowledge,
+    onToolUpdate: meta.platformExecution ? (turnId, update) => {
+      if (session.meta.turnId === turnId && !session.closing) session.permissionTools.observe(update)
+    } : undefined,
     redactSnapshot: value => knowledgeMcpBridge.redact(value),
     processOwner: nativeJobs,
     onBeforeSpawn: () => {
@@ -1438,7 +1456,7 @@ async function createSessionRuntime(meta: AcpSessionRecord, config: AcpAgentConf
       if (!session.turn && !session.closing && !session.settling && session.meta.status !== 'starting') setStatus(session, 'disconnected', 'Runtime 进程已退出；请结束原会话核验子进程清理', true)
     },
   })
-  session = { meta, runtime, nativeJobs, nativeStatus, modelMetadata, knowledge, nativePersistenceConfirmed: false, knowledgeSupport: 'unknown', nativeCommands: new Set(), accepting: false, closing: false, disconnected: false, pendingPermissions: new Map(), lastStatusAt: new Map(), hasProcess: false, processLaunchEntered: false, backgroundWork: false, toolStates: new Map(), permissionTools: new Map(), leaseHeld: false, leaseMode: 'shared', uncertainWork: false, lastUsedAt: Date.now(), settling: false, snapshotDirty: 0 }
+  session = { meta, runtime, nativeJobs, nativeStatus, modelMetadata, knowledge, nativePersistenceConfirmed: false, knowledgeSupport: 'unknown', nativeCommands: new Set(), accepting: false, closing: false, disconnected: false, pendingPermissions: new Map(), lastStatusAt: new Map(), hasProcess: false, processLaunchEntered: false, backgroundWork: false, toolStates: new Map(), permissionTools: new ProductPermissionTools(), leaseHeld: false, leaseMode: 'shared', uncertainWork: false, lastUsedAt: Date.now(), settling: false, snapshotDirty: 0 }
   return session
 }
 
@@ -1709,7 +1727,7 @@ async function establishPlatformCodexModel(session: ActiveSession): Promise<void
 }
 async function verifyPlatformCodexModel(session: ActiveSession, required: boolean): Promise<void> {
   const selection = platformCodexModelSelection(session, required)
-  if (!selection) return
+  if (session.platformLaunch?.agentId !== 'codex') return
   if (!session.handle || !session.meta.connectionGeneration || !session.platformOwner || !session.platformLaunch) throw new Error('原产品执行缺少模型配置核对所需的会话所有者或连接身份')
   const owner = session.platformOwner
   const launch = session.platformLaunch
@@ -1722,7 +1740,9 @@ async function verifyPlatformCodexModel(session: ActiveSession, required: boolea
   const fresh = await refreshSessionMetadata(session)
   assertPlatformModelOwner(session, expected)
   if (!fresh.present) throw new Error('执行引擎未返回当前配置')
-  assertPlatformCodexModel(fresh.options, selection)
+  assertPlatformCodexConfigValue(fresh.options, 'mode', 'workspace-write')
+  if (selection) assertPlatformCodexModel(fresh.options, selection)
+  else assertPlatformCodexConfigValue(fresh.options, 'model', model)
 }
 export async function reservePlatformAcpSession(root: string, alias: string, agentId: 'pi' | 'codex' | 'claude'): Promise<string> {
   assertRuntimeExecutionHost()
@@ -1920,23 +1940,8 @@ function mapEvent(session: ActiveSession, event: AcpRuntimeEvent): void {
   if (!session.firstResponseAt && isModelResponse) { session.firstResponseAt = Date.now(); observe(session, session.meta.engine === 'pi' ? '收到首个可展示内容' : '收到首次模型响应', session.turnStartedAt, false, 'turn') }
   if (event.type === 'text_delta') emit(session, event.stream === 'thought' ? 'thought' : 'message', event.text, { messageId: event.messageId, meta: event.meta, nativeSessionId: session.meta.engine === 'pi' ? undefined : session.handle?.backendSessionId })
   else if (event.type === 'tool_call') {
-    if (session.meta.platformExecution && event.toolCallId) {
-      const previous = session.permissionTools.get(event.toolCallId)
-      const prior = event.tag !== 'tool_call' && previous && previous.generation === session.meta.connectionGeneration
-        && previous.turnId === session.meta.turnId ? previous.facts : undefined
-      const incoming = captureAcpPermissionToolFacts(event)
-      const partialEdit = !prior && event.tag !== 'tool_call' && (incoming.kind === 'edit'
-        || Array.isArray(incoming.content) && incoming.content.some(item => objectValue(item).type === 'diff'))
-      const changedContent = prior?.content !== undefined && incoming.content !== undefined
-        && JSON.stringify(prior.content) !== JSON.stringify(incoming.content)
-      session.permissionTools.set(event.toolCallId, { generation: session.meta.connectionGeneration, turnId: session.meta.turnId,
-        facts: changedContent || partialEdit ? { unavailable: '文件变更内容在确认前发生了更新，无法核对完整操作，请拒绝或停止后核对。' }
-          : incoming.unavailable ? incoming : prior?.unavailable ? prior : captureAcpPermissionToolFacts({ ...prior, ...incoming }) })
-      while (session.permissionTools.size > 64) {
-        const oldest = session.permissionTools.keys().next().value
-        if (oldest === undefined) break
-        session.permissionTools.delete(oldest)
-      }
+    if (session.meta.platformExecution && session.meta.engine === 'pi' && event.toolCallId) {
+      session.permissionTools.observe({ ...event, toolCallId: event.toolCallId, sessionUpdate: event.tag })
     }
     if (event.toolCallId) {
       if (event.status === 'completed' || event.status === 'failed') session.toolStates.set(event.toolCallId, 'settled')
