@@ -3,12 +3,15 @@ import type { ProductTaskResults } from '@shared/product-task-entry'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import type { CruxTask } from '@shared/crux'
 import type { TeamRuleDelivery } from '@shared/team-rule-delivery'
-import { teamRuleDeliveryReviewCommandSchema, type TeamRuleDeliveryReview, type TeamRuleDeliveryReviewCommand } from '@shared/team-rule-delivery-history'
+import { teamRuleDeliveryReviewCommandSchema, type TeamRuleDeliveryHistory, type TeamRuleDeliveryHistoryRead, type TeamRuleDeliveryReview, type TeamRuleDeliveryReviewCommand } from '@shared/team-rule-delivery-history'
+import { sameTeamTaskRef } from '@shared/team-task-execution'
+import type { GovernanceVersion } from '@shared/team-governance'
 import type { ExecutionArtifactRef } from '@shared/team-execution-artifacts'
 import { api } from '../api'
-import { Button, LabeledDisclosure, Segmented, SummaryDisclosure } from '../my/ui'
+import { Button, DisclosureGrid, LabeledDisclosure, Segmented, SummaryDisclosure } from '../my/ui'
 import { Field, Select, textareaClass } from './ui'
 import type { TaskSourceOwner } from './pages/task-detail/use-task-source'
+import { CorrectionLessonReuse } from './governance/CorrectionLessonReuse'
 
 const outcomes = {
   passed: '已对照检查通过', failed: '定向检查未通过', helpful: '有帮助', 'not-helpful': '无帮助', misleading: '造成误导',
@@ -48,13 +51,101 @@ function deliveryLabel(item: TeamRuleDelivery): string {
     partial: '部分正文', 'index-only': '仅索引', omitted: '已省略', unavailable: '规则不可用',
   }[item.content]
   switch (item.packet) {
-    case 'written': return item.content === 'full' ? '已写入本次运行' : content ?? '规则正文待核对'
+    case 'written': return item.content === 'full' ? '已发送完整正文' : content ?? '规则正文待核对'
     case 'unknown': return content ? `${content} · 发送结果待核对` : '发送结果待核对'
     case 'not-sent': return '未发送'
     case 'admitted': return '已进入发送'
     case 'send-entered': return '正在发送'
-    default: return content ? `已准备 · ${content}` : '已选上'
+    case 'prepared': return content ? `已准备 · ${content}` : '已准备'
+    default: return '已采用'
   }
+}
+
+type RuleProps = { row: TeamRuleDelivery; context: CruxWorkspaceContext; task: CruxTask; source: TaskSourceOwner }
+type Evidence = { version?: GovernanceVersion; text?: string; record?: TeamRuleDeliveryHistory; roles?: TeamRuleDeliveryHistoryRead['roles']
+  roleReceipts?: TeamRuleDeliveryHistory['roleReceipts']; error?: string }
+
+function RuleEvidence({ row, context, task, source }: RuleProps): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [evidence, setEvidence] = useState<Evidence>()
+  const sequence = useRef(0)
+  const toggle = async (): Promise<void> => {
+    const ticket = source.ticket()
+    if (!source.owns(ticket)) return
+    const current = ++sequence.current
+    setOpen(!open)
+    setEvidence(undefined)
+    if (open) return
+    const { connectionId, instanceId, projectId, epoch } = context
+    if (!connectionId || !instanceId || !projectId || !epoch) {
+      setEvidence({ error: '重新连接原项目后可核对版本。' })
+      return
+    }
+    const ref = { instanceId, projectId, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }
+    const [body, history] = await Promise.allSettled([
+      api.cruxGovernance?.read({ workspaceKey: context.key, spaceId: task.spaceId, packageId: row.packageId, versionId: row.versionId }),
+      api.teamDesktop?.ruleDeliveryHistory({ connectionId, task: ref, executionId: row.executionId }),
+    ])
+    if (sequence.current !== current || !source.owns(ticket)) return
+    const result: Evidence = {}
+    if (history.status === 'fulfilled' && history.value?.ok) {
+      const value = history.value.value
+      if (sameTeamTaskRef(value.task, ref) && value.executionId === row.executionId) {
+        const records = value.deliveries.filter(item => item.executionId === row.executionId && item.generation === row.generation
+          && item.nodeId === row.nodeId && item.attempt === row.attempt && item.inputDigest === row.inputDigest && item.packetDigest === row.packetDigest)
+        result.record = records.find(item => ruleKey(item) === ruleKey(row))
+        result.roleReceipts = records.find(item => item.roleReceipts)?.roleReceipts
+        result.roles = value.roles
+      }
+    }
+    if (body.status === 'fulfilled' && body.value?.ok) {
+      const value = body.value.value
+      const receipt = result.record?.sourceReceipt
+      if (value.instanceId === instanceId && value.epoch === epoch && value.package.projectId === projectId && value.package.spaceId === task.spaceId
+        && value.selected.packageId === row.packageId && value.selected.versionId === row.versionId && value.selected.settings.kind === 'rule'
+        && (!receipt || receipt.sourceDigest === value.selected.bodyDigest && receipt.sourceBytes === value.selected.byteLength)) {
+        result.version = value.selected
+        result.text = value.text
+      }
+    }
+    if (!result.version) result.error = '原规则版本暂不可读，请核对访问权限或刷新记录。'
+    else if (row.shared && !result.record) result.error = '原发送回执暂不可读，请重新核对送达。'
+    setEvidence(result)
+  }
+  const receipt = evidence?.record?.sourceReceipt
+  const written = evidence?.record?.evidence.find(item => item.state === 'written')
+  const rule = evidence?.version
+  const settings = rule?.settings.kind === 'rule' ? rule.settings : undefined
+  const scope = settings?.applicability
+  const details = scope ? [scope.repos, scope.modules, scope.paths, scope.actions, scope.stages, scope.taskTypeIds].flat().filter(Boolean) : []
+  return <div className="min-w-0">
+    <Button size="sm" variant="ghost" disabled={!source.available} aria-expanded={open} onClick={() => void toggle()}>{open ? '收起依据' : '查看依据'}</Button>
+    <DisclosureGrid open={open}>
+      {open && source.available && <div className="min-w-0 space-y-1 break-words py-1 text-my-xs text-my-secondary">
+        {!evidence && <p role="status">正在核对原版本…</p>}
+        {evidence?.error && <p role="status" className="text-my-warning-text">{evidence.error}</p>}
+        {rule && settings && <><p>{rule.correctionLessonId || rule.lessonOrigin ? '团队经验 · ' : ''}{settings.obligation === 'required' ? '必需' : '建议'} · 优先级 {settings.priority}
+          {details.length ? ` · 适用 ${details.join('、')}` : ''}{scope?.exclusions?.length ? ` · 排除 ${scope.exclusions.join('、')}` : ''}</p>
+          <p className="whitespace-pre-wrap text-my-sm text-my-primary">{evidence?.text}</p>
+          <p className="break-all tabular-nums">原文 {rule.byteLength} 字节 · SHA-256 {rule.bodyDigest}</p></>}
+        {receipt && <p className="break-all tabular-nums">{written ? '已发送' : '已装入发送包'} {receipt.deliveredBytes} 字节
+          {receipt.reason === 'context-budget' ? ' · 超出上下文预算' : receipt.reason === 'withdrawn' ? ' · 原版本已撤回' : receipt.reason === 'unavailable' ? ' · 原材料不可用' : ''}
+          {receipt.reason === 'selected' && receipt.status === 'omitted' && ' · 按本轮选择省略'}
+          {receipt.reason === 'selected' && receipt.status === 'index-only' && ' · 按本轮选择仅提供索引'}
+          {receipt.status === 'partial' && ` · 摘要 ${receipt.deliveredDigest}`}</p>}
+        {evidence?.roleReceipts?.map(item => {
+          const role = evidence.roles?.find(entry => entry.nodeId === row.nodeId && entry.selectionId === item.selectionId)
+          return role && <p key={item.selectionId} className="break-all tabular-nums">{role.roleId} · {role.kind === 'skill' ? `技能「${role.title}」` : '岗位指令'} · {written ? '已发送' : '已准备'} {item.deliveredBytes} 字节 · {item.deliveredDigest}</p>
+        })}
+        <SummaryDisclosure summary="工作记录">
+          <p className="break-all">节点 {row.nodeId} · 执行 {row.executionId} · 版本 {row.versionId}</p>
+          {row.inputDigest && <p className="break-all">固定输入 {row.inputDigest}</p>}
+          {row.packetDigest && <p className="break-all">发送包 {row.packetDigest}</p>}
+          {written && <p className="break-all">会话 {written.native.sessionId} · 回合 {written.native.turnId} · 提示摘要 {written.native.promptDigest}</p>}
+        </SummaryDisclosure>
+      </div>}
+    </DisclosureGrid>
+  </div>
 }
 
 export function TaskRuleDelivery({ value, task, context, source, loading, reload, openReport }: {
@@ -63,7 +154,8 @@ export function TaskRuleDelivery({ value, task, context, source, loading, reload
 }): JSX.Element | null {
   const [editor, setEditor] = useState<ReviewEditor>()
   const rows = value.ruleDelivery ?? []
-  if (!rows.length && !value.ruleDeliveryReadError) return null
+  if (!rows.length && !value.ruleDeliveryReadError) return !value.executionId && source.available
+    ? <CorrectionLessonReuse context={context} task={task} source={source} /> : null
   const canReview = source.canWrite() && Boolean(api.teamDesktop?.ruleDeliveryReview)
   const reviewIndex = new Map<string, TeamRuleDeliveryReview[]>()
   for (const review of value.ruleDeliveryReviews ?? []) {
@@ -98,6 +190,8 @@ export function TaskRuleDelivery({ value, task, context, source, loading, reload
             {row.withdrawn ? ' · 版本已撤回' : ''}{row.shared ? '' : ' · 本机记录'}
           </span>
         </div>
+        <RuleEvidence key={JSON.stringify([key, row.packetDigest, row.packet, row.withdrawn, context.authorizationRevision])}
+          row={row} context={context} task={task} source={source} />
         {reviews.length > 0 && <LabeledDisclosure label={`验收与反馈（${reviews.length}）`}>
           <ul className="mt-1 space-y-1 text-my-xs text-my-secondary">{reviews.map(review => <li key={review.reviewId} className="break-words">
             <span className="my-item-title">{outcomes[review.outcome]}</span>

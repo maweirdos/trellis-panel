@@ -5,6 +5,7 @@ import { nativeTaskPrepareSchema, nativeWorkflowPackagePinSchema, type NativeTas
 import { processOwnerSchema, workspaceGrantSchema } from '../../shared/daemon/identity'
 import { workcopyIdentitySchema } from '../../shared/workcopy-use'
 import { taskInputCanonical } from '../../shared/team-canonical'
+import { executionInputDigestText, type ExecutionInput } from '../../shared/team-execution-input'
 import { buildOrdinaryPackage, ORDINARY_PACKAGE_ROOT_PATHS, ordinaryPackageRootObservationSchema, type BuildOrdinaryPackageInput, type OrdinaryPackageRootObservation } from './project-workflow-package'
 import { WorkflowCutoverInstaller } from './workflow-cutover/installer'
 import { assertDirectories, boundedEntries, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, publishPrivate, readPrivate, readRegular, targetPath, within } from './workflow-cutover/files'
@@ -44,13 +45,50 @@ type HookBoundary = 'native-session' | 'prompt'
 const same = (a: unknown, b: unknown): boolean => taskInputCanonical(a) === taskInputCanonical(b)
 function conflict(message: string): never { throw new CutoverInstallerError('CUTOVER_FILE_CONFLICT', message) }
 
+function assertInputScope({ task, expected, pin }: OriginalScope['request'], input: ExecutionInput): void {
+  if (!same(task, input.task) || task.instanceId !== pin.instanceId || task.projectId !== pin.projectId
+    || pin.epoch !== input.epoch || pin.actorId !== input.actorId || pin.deviceId !== input.deviceId
+    || expected.executionId !== input.executionId || expected.generation !== input.generation || expected.inputDigest !== input.digest
+    || !input.definition.nodes.some(node => node.id === expected.nodeId)) {
+    conflict('规则包与原任务、执行岗位或设备不一致，请回到原任务核对。')
+  }
+}
+
+/** A previous public release can predate the protection of the same rule body. Preserve it for review. */
+function assertPrivateRulePaths(root: string, input: ExecutionInput): void {
+  const names = new Set(input.resources.filter(item => item.storage === 'private/v1').map(item => `${item.bodyDigest}.md`))
+  if (!names.size) return
+  const base = '.crux/workflow/releases'
+  const parents = captureParents(root, `${base}/manifest.json`)
+  const directory = targetPath(root, base)
+  if (!fileStat(directory)) return
+  for (const name of boundedEntries(directory)) {
+    if (!/^[a-f0-9]{64}$/i.test(name)) continue
+    const release = captureDirectory(join(directory, name))
+    const rules = join(release.path, 'rules')
+    if (!fileStat(rules)) continue
+    const folder = captureDirectory(rules)
+    for (const file of boundedEntries(rules)) {
+      if (!names.has(file.toLowerCase())) continue
+      const bytes = readRegular(join(rules, file)).bytes
+      if (bytes && `${fileDigest(bytes)}.md` === file.toLowerCase()) {
+        conflict('工程中的旧流程包仍含本轮受限规则正文，请核对旧版本或选择其他工作副本。')
+      }
+    }
+    assertDirectories([release, folder])
+  }
+  assertDirectories(parents)
+}
+
 /** Private ownership and restart records around the existing guarded file installer. */
 export class ProjectWorkflowInstallation {
   private readonly parents: CutoverPhysicalIdentity[]
   private readonly directory: string
+  private readonly preparations: string
   constructor(daemonDirectory: string) {
     this.parents = captureDirectoryTree(daemonDirectory)
     this.directory = join(daemonDirectory, 'project-workflow-installations')
+    this.preparations = join(daemonDirectory, 'native-task-preparations')
   }
   private storage(create: boolean): void {
     assertDirectories(this.parents)
@@ -89,7 +127,9 @@ export class ProjectWorkflowInstallation {
     return result
   }
   private assertObservations(intent: Intent): void {
-    if (!same(this.observations(intent.root), intent.rootObservations)) conflict('Original root instructions or provider configuration changed; preserve those bytes and review the drift.')
+    const current = this.observations(intent.root)
+    const changed = current.find(item => !intent.rootObservations.some(original => same(item, original)))
+    if (changed) conflict(`工程里的 ${changed.relativePath} 已变化，请先比较本机修改和原版本。`)
   }
   private original(scope: OriginalScope, intent: Intent): void {
     const { root, directoryIdentity, request, nativeOwner, grant, workcopy } = intent
@@ -113,6 +153,21 @@ export class ProjectWorkflowInstallation {
   private assertStatus(status: CutoverInstallationStatus, intent: Intent): void {
     if (!status.localVerified || status.rootDirectory !== intent.root || status.operationId !== intent.operationId || status.manifestDigest !== intent.manifestDigest) conflict('Original local workflow installation is incomplete or changed.')
   }
+  /** A handoff may exclude only the exact files verified by the original private installation plan. */
+  verifiedReleaseFiles(root: string, directoryIdentity: string, releaseDigest: string): string[] {
+    const key = this.releaseKey({ root, directoryIdentity }, digest.parse(releaseDigest))
+    const release = this.read('releases', key, releaseSchema)
+    if (!release || release.root !== root || release.directoryIdentity !== directoryIdentity || release.releaseDigest !== releaseDigest) {
+      conflict('无法核对本机流程包的原始安装记录。')
+    }
+    const intent = this.read('intents', release.preparationId, intentSchema)
+    if (!intent || !same(this.release(intent), release)) conflict('流程包与原始安装记录不符。')
+    const installer = new WorkflowCutoverInstaller({ privateDirectory: join(this.directory, 'plans'),
+      validateAdmission: async () => { conflict('交接核对仅允许读取原安装记录。') } })
+    const status = installer.verifyInstalled(release.operationId)
+    this.assertStatus(status, intent)
+    return status.files.map(file => file.relativePath)
+  }
   /** Recover only a verified installed release, never take over a partial installation. */
   retainedInstalledScope(preparationId: string): ProjectWorkflowPreparationScope {
     const intent = this.read('intents', z.string().uuid().parse(preparationId), intentSchema)
@@ -129,12 +184,16 @@ export class ProjectWorkflowInstallation {
     const scope = originalScopeSchema.parse(rawScope)
     guard()
     if (scope.request.workflowPackagePolicy !== 'fixed-context/v1') conflict('Project workflow installation requires explicit versioned preparation policy.')
+    assertInputScope(scope.request, materials.input)
+    if ((scope.request.expected.resource?.resourceId ?? null) !== (materials.codeResource?.resourceId ?? null)
+      || scope.request.expected.resource?.revision !== materials.codeResource?.revision) conflict('规则包的代码资源或修订与准备请求不一致。')
     if (within(scope.root, this.directory) || within(this.directory, scope.root)) conflict('Private workflow journals must stay outside the engineering directory.')
     this.storage(true)
     const previous = this.read('intents', scope.request.preparationId, intentSchema)
     if (previous) this.original(scope, previous)
     const rootObservations = previous?.rootObservations ?? this.observations(scope.root)
     const built = buildOrdinaryPackage({ ...materials, rootObservations })
+    assertPrivateRulePaths(scope.root, materials.input)
     const key = this.releaseKey(scope, built.releaseDigest)
     const existing = this.read('releases', key, releaseSchema)
     const intent = previous ?? intentSchema.parse({ ...scope, version: 1, operationId: existing?.operationId ?? scope.request.preparationId,
@@ -192,6 +251,24 @@ export class ProjectWorkflowInstallation {
     const { root, directoryIdentity, request, nativeOwner, grant, workcopy } = binding
     this.original({ root, directoryIdentity, request, nativeOwner, grant, workcopy }, intent)
     if (!same(this.pin(intent), pin)) conflict('Required workflow release differs from the original private pin.')
+    assertInputScope(request, binding.input)
+    if (fileDigest(executionInputDigestText(binding.input)) !== request.expected.inputDigest) conflict('规则包的原始材料已变化。')
+    assertPrivateRulePaths(root, binding.input)
+    for (const resource of binding.input.resources) {
+      if (!resource.storage) continue
+      const retained = binding.resources.find(item => item.resource.selection.id === resource.selection.id)
+      if (!retained || !same(resource, retained.resource)) conflict('受限规则与原始材料不一致。')
+      if (retained.status !== 'available' && !resource.selection.required && retained.path === null) continue
+      const parent = join(binding.directory, 'inputs')
+      const name = `${fileDigest(resource.selection.id)}.txt`
+      if (binding.directory !== join(this.preparations, request.preparationId) || within(root, parent)
+        || retained.path !== join(parent, name)) conflict('受限规则需要原工程外的私有材料目录。')
+      // The first verification runs immediately before the daemon publishes the private directory.
+      if (fileStat(binding.directory)) {
+        const bytes = readPrivate(captureDirectory(parent), name, 1024 * 1024).bytes
+        if (!bytes || bytes.length !== resource.byteLength || fileDigest(bytes) !== resource.bodyDigest) conflict('受限规则原文缺失或已变化，请核对原版本。')
+      }
+    }
     this.release(intent); this.assertObservations(intent)
     const installer = new WorkflowCutoverInstaller({ privateDirectory: join(this.directory, 'plans'),
       validateAdmission: async () => { conflict('Task-start verification cannot mutate the workflow installation.') } })

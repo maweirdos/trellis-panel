@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { executionInputDigestText, executionInputResourceSchema, executionInputSchema, type ExecutionInput } from '../../shared/team-execution-input'
 import { teamCodeResourceSchema } from '../../shared/team-code-resources'
 import { taskInputCanonical } from '../../shared/team-canonical'
+import { containsRuleCredential, workflowBodyDigests } from '../../shared/team-rule-safety'
 import type { PortableWorkflowDefinition } from '../../shared/workflow/portable-definition'
 import type { FixedExecutionRules } from './crux/task-input-rules'
 import { fileDigest, validateRelativePath } from './workflow-cutover/files'
@@ -51,7 +52,7 @@ type RuleReference = Pick<GovernanceResource, 'bodyDigest' | 'byteLength'> & {
   order: number; required: boolean
   /** Captured delivery request; inclusion records actual package content separately. */
   delivery: GovernanceResource['selection']['delivery']
-  status: z.infer<typeof ruleStatusSchema>; inclusion: 'full' | 'unavailable'; relativePath: string | null
+  status: z.infer<typeof ruleStatusSchema>; inclusion: 'full' | 'unavailable' | 'private/v1'; relativePath: string | null
 }
 
 function invalid(message: string): never { throw new CutoverInstallerError('CUTOVER_INVALID_PLAN', message) }
@@ -75,6 +76,13 @@ function rootObservations(raw: BuildOrdinaryPackageInput['rootObservations']): O
 function fixedRules(input: ExecutionInput, raw: BuildOrdinaryPackageInput['rules']): { references: RuleReference[]; files: PackageFile[] } {
   const expected = input.resources.filter(governance)
   if (!Array.isArray(raw) || raw.length !== expected.length) invalid('Ordinary package must include every captured governance selection across all nodes')
+  // The installer deduplicates by content. A public alias must not expose a private body.
+  const privateDigests = new Set(expected.filter(resource => resource.storage === 'private/v1').map(resource => resource.bodyDigest))
+  if (privateDigests.size) {
+    for (const digest of workflowBodyDigests(input.definition, fileDigest)) {
+      if (privateDigests.has(digest)) invalid('流程定义包含受限规则正文，请改用已采用的规则引用。')
+    }
+  }
   const bodies = new Map<string, Buffer>(), selected = new Map<string, Pick<RuleReference, 'status' | 'inclusion'>>()
   for (const fixed of raw) {
     const resource = executionInputResourceSchema.parse(fixed.resource)
@@ -83,18 +91,21 @@ function fixedRules(input: ExecutionInput, raw: BuildOrdinaryPackageInput['rules
     if (!captured || taskInputCanonical(resource) !== taskInputCanonical(captured)) invalid('Ordinary package rule differs from its captured execution resource')
     const status = ruleStatusSchema.parse(fixed.status)
     if (fixed.body !== null && typeof fixed.body !== 'string') invalid('Ordinary package rule body must be exact text or explicitly absent')
-    if (resource.selection.required && (status !== 'available' || fixed.body === null)) invalid('Ordinary package cannot install a missing, unavailable or withdrawn required rule')
+    if (resource.selection.required && (status !== 'available' || fixed.body === null)) invalid(`必需规则「${resource.title}」缺失或已撤回，请核对采用的版本。`)
+    const privateBody = privateDigests.has(resource.bodyDigest)
     if (fixed.body !== null) {
       const bytes = Buffer.from(fixed.body, 'utf8')
       if (bytes.length > CUTOVER_FILE_LIMITS.fileBytes) limit('Ordinary package rule exceeds the single-file budget')
       if (bytes.toString('utf8') !== fixed.body || bytes.length !== resource.byteLength || fileDigest(bytes) !== resource.bodyDigest) invalid('Ordinary package rule failed its exact UTF-8 body digest/length check')
-      if (status === 'available') {
+      if (status === 'available' && !privateBody) {
+        if (containsRuleCredential(fixed.body)) invalid('所选规则含疑似凭据，请移除后重新发布。')
         const previous = bodies.get(resource.bodyDigest)
         if (previous && !previous.equals(bytes)) invalid('Ordinary package rule digest identifies conflicting bytes')
         bodies.set(resource.bodyDigest, bytes)
       }
     }
-    selected.set(resource.selection.id, { status, inclusion: status === 'available' && fixed.body !== null ? 'full' : 'unavailable' })
+    const inclusion = status !== 'available' || fixed.body === null ? 'unavailable' : privateBody ? 'private/v1' : 'full'
+    selected.set(resource.selection.id, { status, inclusion })
   }
   const nodes = new Map(input.definition.nodes.map((node, index) => [node.id, index]))
   const references = expected.slice().sort((a, b) => (nodes.get(a.selection.nodeId) ?? -1) - (nodes.get(b.selection.nodeId) ?? -1) || a.selection.order - b.selection.order)
@@ -128,6 +139,8 @@ function entry(definition: PortableWorkflowDefinition, references: RuleReference
   const text = [
     '# Project workflow',
     'Use the fixed definition in `workflow.json` and the adopted rule references below for the selected node. The application verifies this release and the original fixed context through `fixed-context/v1` before task start.',
+    ...(references.some(ref => ref.inclusion === 'private/v1')
+      ? ['Private rules are supplied through the authorized context for this node. Use only the versions in that context.'] : []),
     'Native SessionStart, PreToolUse, child-session and editor-start events are unverified.',
     '## Roles', fenced(definition.roles),
     '## Ordered nodes',
@@ -161,19 +174,21 @@ export function buildOrdinaryPackage(raw: BuildOrdinaryPackageInput): OrdinaryPa
   const input = executionInputSchema.parse(raw.input)
   if (fileDigest(executionInputDigestText(input)) !== input.digest
     || fileDigest(taskInputCanonical(input.definition)) !== input.workflow.digest) invalid('Ordinary package input or portable definition digest is invalid')
+  if (containsRuleCredential(taskInputCanonical(input.definition))) invalid('流程定义含疑似凭据，请移除后重新发布。')
   const codeResource = raw.codeResource === null ? null : ordinaryPackageCodeResourceSchema.parse(raw.codeResource)
   if (codeResource && codeResource.projectId !== input.task.projectId) invalid('Ordinary package code resource belongs to another project')
   const observations = rootObservations(raw.rootObservations), rules = fixedRules(input, raw.rules)
+  const privateContext = input.resources.some(resource => resource.storage === 'private/v1')
   const payload = [jsonFile('workflow.json', input.definition), entry(input.definition, rules.references), ...rules.files].sort(comparePath)
   assertFiles(payload)
   const content = {
-    formatVersion: 1, kind: 'ordinary-project',
+    formatVersion: privateContext ? 2 : 1, kind: 'ordinary-project',
     project: { instanceId: input.task.instanceId, projectId: input.task.projectId }, codeResource,
     workflow: input.workflow, rules: rules.references,
     outputs: input.definition.nodes.flatMap(node => node.kind === 'gate' ? [] : [{
       nodeId: node.id, phaseId: node.phaseId, stage: node.stage, outputs: node.outputs
     }]),
-    rootObservations: observations, adapter: { owner: 'application', version: 'ordinary-package/v1' },
+    rootObservations: observations, adapter: { owner: 'application', version: privateContext ? 'ordinary-package/v2' : 'ordinary-package/v1' },
     hooks: [{ event: 'task-start', owner: 'application', handler: 'fixed-context/v1', required: true, nativeEvents: 'unverified' }],
     entrypoint: 'ENTRY.md',
     files: payload.map(file => ({ relativePath: file.relativePath, digest: fileDigest(file.bytes), byteLength: file.bytes.length }))

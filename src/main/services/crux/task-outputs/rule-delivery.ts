@@ -20,13 +20,13 @@ export function projectRuleDelivery({ execution, inputDigest, native, rules }: D
     ? native.context : null
   const receipt = manifest ? native?.referenceDelivery : undefined
   let packet: TeamRuleDelivery['packet'] = manifest ? 'prepared' : 'selected'
-  if (native?.state === 'unknown' || native?.native.promptWritten || receipt?.state === 'unknown') packet = 'unknown'
+  if (manifest && (native?.state === 'unknown' || native?.native.promptWritten || receipt?.state === 'unknown')) packet = 'unknown'
   if (manifest && receipt && matchesScope(receipt.scope) && receipt.scope.epoch === epoch && teamTaskIdentity(receipt.scope.task) === teamTaskIdentity(task)
     && receipt.controlPacketDigest === manifest.packetDigest && receipt.controlInstructionDigest === manifest.instructionDigest) {
     const identity = receipt.native
     const originalTurn = identity && identity.sessionId === native?.native.sessionId && identity.turnId === native?.native.turnId
       && identity.connectionGeneration === native?.native.connectionGeneration
-    if (receipt.state === 'written' && originalTurn && native?.native.promptWritten) packet = 'written'
+    if (receipt.state === 'written' && originalTurn && native?.native.promptWritten && ruleDeliveryEvidence(manifest, native)?.state === 'written') packet = 'written'
     else if (receipt.state === 'not-sent' && !native?.native.promptWritten && (!identity || originalTurn)) packet = 'not-sent'
     else if (receipt.state === 'admitted' && originalTurn && packet !== 'unknown') packet = 'admitted'
   }
@@ -73,24 +73,36 @@ export function projectSharedRuleDelivery(context: ExecutionContextManifest, nat
   const expected = binding.request.expected
   if (scope.executionId !== expected.executionId || scope.generation !== expected.generation || scope.nodeId !== expected.nodeId
     || scope.attempt !== expected.attempt || scope.inputDigest !== expected.inputDigest
+    || binding.input.digest !== scope.inputDigest || binding.input.executionId !== scope.executionId
+    || teamTaskIdentity(binding.input.task) !== teamTaskIdentity(binding.request.task)
     || reference && (reference.scope.epoch !== binding.request.pin.epoch
       || teamTaskIdentity(reference.scope.task) !== teamTaskIdentity(binding.request.task))) return []
   const resources = new Map(binding.input.resources.map(resource => [resource.selection.id, resource]))
   const rules = new Set(ruleVersions.map(rule => `${rule.packageId}:${rule.versionId}`))
   const deliveries = new Map<string, Omit<TeamRuleDeliveryHistory, 'syncedAt'>>()
+  const roleReceipts: NonNullable<TeamRuleDeliveryHistory['roleReceipts']> = []
   for (const entry of context.entries) {
     const { source } = entry.selection
-    if (source.kind !== 'governance') continue
+    if (source.kind !== 'governance' && source.kind !== 'skill' && source.kind !== 'agent-instructions') continue
+    const captured = resources.get(entry.selection.id)
+    if (!captured || entry.selection.nodeId !== scope.nodeId || taskInputCanonical(captured.selection) !== taskInputCanonical(entry.selection)
+      || captured.bodyDigest !== entry.sourceDigest || captured.byteLength !== entry.sourceBytes
+      || entry.selection.required && entry.status !== 'full'
+      || entry.status === 'full' && (entry.deliveredDigest !== captured.bodyDigest || entry.deliveredBytes !== captured.byteLength)) return []
+    const { selection, ...metrics } = entry
+    const sourceReceipt = { ...metrics, selectionId: selection.id }
+    if (source.kind !== 'governance') {
+      roleReceipts.push(sourceReceipt)
+      continue
+    }
     const key = `${source.packageId}:${source.versionId}`
     if (!rules.has(key)) continue
-    const captured = resources.get(entry.selection.id)
-    if (!captured || taskInputCanonical(captured.selection) !== taskInputCanonical(entry.selection)
-      || captured.bodyDigest !== entry.sourceDigest || captured.byteLength !== entry.sourceBytes
-      || entry.status === 'full' && (entry.deliveredDigest !== captured.bodyDigest || entry.deliveredBytes !== captured.byteLength)) continue
     const previous = deliveries.get(key)
     if (previous && previous.content !== entry.status) return []
     deliveries.set(key, { ...scope, packageId: source.packageId, versionId: source.versionId, packetDigest: context.packetDigest,
-      content: entry.status, packet: state, evidence: [{ evidenceId, state, native: projected.native }] })
+      content: entry.status, sourceReceipt, packet: state, evidence: [{ evidenceId, state, native: projected.native }] })
   }
-  return [...deliveries.values()]
+  const rows = [...deliveries.values()]
+  if (rows.length && roleReceipts.length) rows[0].roleReceipts = roleReceipts
+  return rows
 }

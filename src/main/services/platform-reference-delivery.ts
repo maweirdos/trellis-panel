@@ -64,7 +64,10 @@ export async function planPlatformExecutionContext(fixed: FixedExecutionRules, s
       || status !== 'available' || body === null || hash(body) !== resource.bodyDigest || bytes(body) !== resource.byteLength) throw new Error('Reference is not a full available captured document')
     return { resource, text: body }
   })
-  const control = await composeFixedExecutionAgentRules({ ...fixed, rules: fixed.rules.filter(rule => !ids.has(rule.resource.selection.id)) })
+  const expected = fixed.view.input.resources.filter(resource => resource.selection.nodeId === fixed.node.id && ids.has(resource.selection.id))
+    .sort((left, right) => left.selection.order - right.selection.order)
+  if (taskInputCanonical(expected) !== taskInputCanonical(references.map(reference => reference.resource))) throw new Error('引用材料与原节点的固定版本或顺序不一致。')
+  const control = await composeFixedExecutionAgentRules({ ...fixed, rules: fixed.rules.filter(rule => !ids.has(rule.resource.selection.id)) }, ids)
   const rendered = renderPlatformReferences(references)
   return { control, rendered, references, referenceDigest: hash(rendered.text), referenceBytes: bytes(rendered.text) + PLATFORM_REFERENCE_FRAMING_BYTES }
 }

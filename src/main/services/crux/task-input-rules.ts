@@ -11,7 +11,7 @@ import { resolveAuthorizedDocumentPath } from '../documents/paths'
 import { CruxWorkBindings, nativeRootKey, validateCruxProject, type CruxWorkRecord } from './task-workspace-records'
 import { taskDevelopmentKey } from './task-development-identity'
 import type { CruxWorkSource } from './task-workspace-source'
-import { executionInputViewSchema, executionInputResourceViewSchema, executionInputDigestText, type ExecutionInputSource, type ExecutionInputResource, type ExecutionInputView } from '../../../shared/team-execution-input'
+import { executionInputViewSchema, executionInputResourceViewSchema, executionInputAgentDigestText, executionInputDigestText, type ExecutionInputSource, type ExecutionInputResource, type ExecutionInputView } from '../../../shared/team-execution-input'
 import { taskInputCanonical } from '../../../shared/team-canonical'
 
 export const MAX_TASK_RULE_BYTES = 128 * 1024
@@ -34,14 +34,22 @@ export type FixedExecutionRules = { view: ExecutionInputView; node: Extract<Exec
 /** Authenticated fixed sources have no native root/taskDir/JSONL prerequisite. */
 export async function readExecutionInputRules(source: ExecutionInputSource, nodeId: string): Promise<FixedExecutionRules> {
   const view = executionInputViewSchema.parse(await source.read()), input = view.input
-  if (view.purpose !== 'use' || hash(executionInputDigestText(input)) !== input.digest) throw new Error('Execution input is historical or its fixed digest is invalid')
+  if (view.purpose !== 'use' || hash(executionInputDigestText(input)) !== input.digest
+    || hash(taskInputCanonical(input.definition)) !== input.workflow.digest
+    || taskInputCanonical(view.currentBundle) !== taskInputCanonical(input.inputBundle)) throw new Error('执行依据已变化，请从原任务核对本轮采用的版本。')
   const node = input.definition.nodes.find(item => item.id === nodeId)
   if (!node || node.kind !== 'agent') throw new Error('Only a declared Agent node can compose model context')
   const resources = input.resources.filter(item => item.selection.nodeId === nodeId).sort((a, b) => a.selection.order - b.selection.order)
-  if (resources.length > 24 || !resources.length || new Set(resources.map(item => item.selection.id)).size !== resources.length || new Set(resources.map(item => item.selection.order)).size !== resources.length) throw new Error('Invalid or oversized fixed stage selection')
+  if (resources.length > 24 || !resources.length || new Set(resources.map(item => taskInputCanonical(item.selection.source))).size !== resources.length) throw new Error(`节点「${node.name}」的材料为空、重复或超过 24 项。`)
   const agent = input.agents.find(item => item.roleId === node.roleId)
   if (!agent || !resources.some(item => item.selection.required && item.selection.source.kind === 'agent-instructions' && item.selection.source.roleId === node.roleId)) throw new Error('Captured Agent instructions are required for this node')
-  for (const skill of agent.skills) if (!resources.some(item => item.selection.required && item.selection.source.kind === 'skill' && item.selection.source.roleId === node.roleId && item.selection.source.skillId === skill.skillId)) throw new Error('A captured bound skill is missing from this node')
+  for (const resource of resources) {
+    const selected = resource.selection.source
+    if ((selected.kind === 'agent-instructions' || selected.kind === 'skill') && selected.roleId !== node.roleId) {
+      throw new Error(`「${resource.title}」属于其他岗位，请核对节点「${node.name}」。`)
+    }
+  }
+  for (const skill of agent.skills) if (!resources.some(item => item.selection.required && item.selection.source.kind === 'skill' && item.selection.source.skillId === skill.skillId)) throw new Error(`节点「${node.name}」缺少绑定技能「${skill.name}」。`)
   const rules = await Promise.all(resources.map(async resource => {
     const selection = resource.selection
     if (selection.phaseId !== node.phaseId || selection.stage !== node.stage) throw new Error('Selection stage differs from its fixed node')
@@ -49,17 +57,26 @@ export async function readExecutionInputRules(source: ExecutionInputSource, node
     if (statuses.length !== 1) throw new Error('Fixed input has an ambiguous source availability receipt')
     const result = executionInputResourceViewSchema.parse(await source.readResource(selection.id))
     if (result.inputDigest !== input.digest || taskInputCanonical(result.resource) !== taskInputCanonical(resource) || result.status !== statuses[0].status) throw new Error('Fixed source changed while assembling the node')
-    if (selection.required && (result.status !== 'available' || result.text === null || selection.delivery !== 'full')) throw new Error('Required fixed input is missing, withdrawn or not fully selected')
-    if (result.text !== null && (Buffer.byteLength(result.text, 'utf8') !== resource.byteLength || hash(result.text) !== resource.bodyDigest)) throw new Error('Fixed source body failed its exact UTF-8 digest/length check')
+    if (selection.required && (result.status !== 'available' || result.text === null || selection.delivery !== 'full')) throw new Error(`必需材料「${resource.title}」${result.status === 'withdrawn' ? '已撤回' : '缺少完整正文'}，请核对本轮采用的版本。`)
+    if (result.text !== null && (Buffer.byteLength(result.text, 'utf8') !== resource.byteLength || Buffer.from(result.text).toString('utf8') !== result.text || hash(result.text) !== resource.bodyDigest)) throw new Error(`「${resource.title}」的实际正文与固定摘要不一致。`)
     const selectedSource = selection.source
-    const sourceAgent = selectedSource.kind === 'agent-instructions' || selectedSource.kind === 'skill' ? input.agents.find(item => item.roleId === selectedSource.roleId) : undefined
-    const captured = selectedSource.kind === 'agent-instructions' ? sourceAgent?.instructions : selectedSource.kind === 'skill' ? sourceAgent?.skills.find(item => item.skillId === selectedSource.skillId) : undefined
+    const captured = selectedSource.kind === 'agent-instructions' ? agent.instructions : selectedSource.kind === 'skill' ? agent.skills.find(item => item.skillId === selectedSource.skillId) : undefined
     if ((selection.source.kind === 'skill' || selection.source.kind === 'agent-instructions') && (!captured || captured.bodyDigest !== resource.bodyDigest || captured.byteLength !== resource.byteLength)) throw new Error('Agent/skill source differs from the original captured bytes')
     return { resource, body: result.status === 'available' ? result.text : null, status: result.status }
   }))
+  const instructions = rules.find(rule => rule.resource.selection.source.kind === 'agent-instructions')?.body
+  const skills = agent.skills.map(({ skillId, name, description }) => {
+    const content = rules.find(({ resource: { selection: { source } } }) => source.kind === 'skill' && source.skillId === skillId)?.body
+    if (!content?.trim()) throw new Error(`岗位技能「${name}」缺少正文。`)
+    return { skillId, name, description, content }
+  })
+  if (instructions == null || hash(executionInputAgentDigestText({ agentId: agent.agentId, instructions, skills })) !== agent.digest) {
+    throw new Error(`节点「${node.name}」的岗位指令或技能与固定版本不一致。`)
+  }
+  const original = taskInputCanonical(view)
   const assertCurrent = async (): Promise<void> => {
     const current = executionInputViewSchema.parse(await source.read())
-    if (taskInputCanonical(current) !== taskInputCanonical(view)) throw new Error('Original execution input authority or source status changed')
+    if (taskInputCanonical(current) !== original || taskInputCanonical(view) !== original) throw new Error('原执行的材料版本或读取权限已变化，请重新核对。')
   }
   await assertCurrent()
   return { view, node, rules, assertCurrent }

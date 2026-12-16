@@ -105,9 +105,10 @@ function ReviewLesson({ lesson, state, api, scope, actorId, canManage, commands,
   const [reason, setReason] = useState(''), [readError, setReadError] = useState('')
   const canPrepare = target && (canManage || target.maintainerIds.includes(actorId))
   const prepared = target && lesson.target?.packageId === target.packageId && lesson.target.packageRevision === target.revision
+    && (!lesson.target.base || lesson.target.base.versionId === target.draft.versionId && lesson.target.base.digest === target.draft.bodyDigest)
   const canPublish = target ? target.approverIds.includes(actorId) && (prepared || !lesson.target && canPrepare) : !selected && canManage && !lesson.target
   const canReturn = canManage || Boolean(lesson.target && target?.packageId === lesson.target.packageId && target.approverIds.includes(actorId))
-  const compared = target ? base?.packageId === target.packageId && base.revision === target.revision : !selected
+  const compared = !readError && (target ? base?.packageId === target.packageId && base.revision === target.revision : !selected)
   const locked = commands.locked || !compared
   const owns = useInteractionGuard()
   const repos = lesson.applicability.repos
@@ -120,14 +121,17 @@ function ReviewLesson({ lesson, state, api, scope, actorId, canManage, commands,
     return () => { current = false }
   }, [repos, scope.workspaceKey, scope.spaceId, owns])
   useEffect(() => {
+    setBase(null)
+    setReadError('')
     if (!target) return
     let current = true
-    setReadError('')
     void api.read({ ...scope, packageId: target.packageId, versionId: target.draft.versionId }).then(reply => {
       if (!current || !owns()) return
       if (!reply.ok) { setReadError(reply.error); return }
       const value = reply.value
-      if (value.epoch !== state.epoch || value.package.revision !== target.revision || value.selected.versionId !== target.draft.versionId) {
+      if (value.epoch !== state.epoch || value.package.projectId !== lesson.projectId || value.package.spaceId !== lesson.spaceId
+        || value.package.packageId !== target.packageId || value.package.revision !== target.revision
+        || value.selected.versionId !== target.draft.versionId || value.selected.bodyDigest !== target.draft.bodyDigest) {
         setReadError('规则版本已变化，请重新核对。'); return
       }
       setBase({ revision: value.package.revision, packageId: value.package.packageId, text: value.text })
@@ -157,17 +161,21 @@ function ReviewLesson({ lesson, state, api, scope, actorId, canManage, commands,
       <p className="my-item-description">来自 {lesson.source.task.taskId} · 第 {lesson.source.attempt} 次尝试</p></header>
     <div className="my-scrollbar min-h-0 flex-1 space-y-3 overflow-auto p-4">
       <p className="whitespace-pre-wrap break-words text-my-sm text-my-primary">{lesson.text}</p>
+      {lesson.source.checkpoint && <p className="my-item-description break-all">来源代码检查点 {lesson.source.codeRevision ?? lesson.source.checkpoint.digest}</p>}
       <dl className="grid min-w-0 gap-2 text-my-sm sm:grid-cols-2">{[
         ['仓库', repos?.map(id => repositoryNames[id] ?? id)], ['目录', lesson.applicability.paths], ['适用动作', lesson.applicability.actions], ['排除动作', lesson.applicability.exclusions],
+        ['模块', lesson.applicability.modules], ['阶段', lesson.applicability.stages], ['任务类型', lesson.applicability.taskTypeIds],
       ].map(([label, items]) => <div key={String(label)}><dt className="my-item-description">{label}</dt><dd className="break-words">{Array.isArray(items) && items.length ? items.join('、') : '不限'}</dd></div>)}</dl>
       <Field label="发布位置"><Select ariaLabel="发布位置" value={selected} onChange={setSelected}
         options={[...(canManage ? [{ value: '', label: '新建空间规则' }] : []), ...rules.map(pkg => ({ value: pkg.packageId, label: pkg.draft.title }))]} /></Field>
       {selected && !target && <p role="alert" className="text-my-sm text-my-warning-text">原规则暂不可读取，请空间维护人重新核对。</p>}
+      {target && lesson.target?.packageId === target.packageId && !prepared && <p role="alert" className="text-my-xs text-my-warning-text">待审规则已换版，请维护人重新比较并交给审批人。</p>}
       {readError && <div className="flex flex-wrap items-center gap-2"><p role="alert" className="text-my-sm text-my-warning-text">{readError}</p><Button size="sm" onClick={reload}>核对当前版本</Button></div>}
-      {target && compared && base && <div className="space-y-1"><p className="my-item-description">当前草稿 v{target.draft.number} · 发布后 v{target.draft.number + 1}</p>
+      {target && compared && base && <div className="space-y-1"><p className="my-item-description">将用便签正文和适用范围替换「{target.draft.title}」v{target.draft.number}，发布为 v{target.draft.number + 1}。{target.draft.settings.kind === 'rule' && target.draft.settings.obligation === 'required' ? '后续适用任务必须采用。' : '后续任务可选择采用。'}</p>
         <SummaryDisclosure summary="阅读将被替换的规则"><p className="whitespace-pre-wrap break-words text-my-sm">{base.text}</p></SummaryDisclosure></div>}
       {target && !compared && !readError && <p role="status" className="my-item-description">正在核对规则版本…</p>}
       {!target && !selected && canPublish && <p className="my-item-description">发布为 v1，作为后续任务的建议规则。</p>}
+      {canPublish && <p className="my-item-description">规则正文随受管任务发送，仅在工程外保存。</p>}
       {prepared && !canPublish && <p role="status" className="my-item-description">已交给指定审批人。</p>}
       {canReturn && <SummaryDisclosure summary="退回或忽略"><div className="space-y-2 pt-2">
         <Field label="原因"><textarea className={textareaClass} value={reason} maxLength={2000} rows={2} onChange={event => setReason(event.target.value)} /></Field>

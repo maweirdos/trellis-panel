@@ -4,6 +4,7 @@ import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { LESSON_TEXT_LIMIT, lessonSourceRefSchema, type LessonRecord, type LessonSourceInput, type LessonSuggestion } from '@shared/team-lessons'
 import type { DesktopTeamGovernanceApi } from '@shared/team-governance'
+import { containsPrivateLessonData } from '@shared/team-rule-safety'
 import { Button, Modal, ModalPresence, SummaryDisclosure } from '../../my/ui'
 import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
 import { Field, inputClass, textareaClass } from '../ui'
@@ -27,15 +28,20 @@ function formatScopeSummary(values: DraftFields, repositoryScope?: { id: string;
   if (exclusions.length) { configuredCount++; parts.push(`排除：${exclusions.join('、')}`) }
   return {
     configuredCount,
-    summary: parts.length ? `生效范围：${parts.join(' · ')}` : '生效范围：当前空间通用（未限定仓库、目录或排除条件）',
+    summary: parts.length ? parts.join(' · ') : '当前空间通用',
   }
 }
 
 export function CorrectionLessonDraft(props: {
   api: DesktopTeamGovernanceApi; context: CruxWorkspaceContext; snapshot: CruxSnapshot; task: CruxTask
   source: LessonSourceInput; suggestion?: LessonSuggestion; repositoryScope?: { id: string; name: string }; canWrite(): boolean
-}): JSX.Element {
+}): JSX.Element | null {
   const [open, setOpen] = useState(false)
+  const key = JSON.stringify(['crux.lesson.hidden.v1', props.context.key, props.context.actorId, props.context.epoch,
+    props.source.task, props.source.executionId, props.suggestion?.key])
+  const [hidden, setHidden] = useState(() => {
+    try { return localStorage.getItem(key) === '1' } catch { return false }
+  })
   const trigger = useRef<HTMLButtonElement | null>(null)
   const show = (button: HTMLButtonElement): void => {
     if (!props.canWrite()) return
@@ -52,11 +58,16 @@ export function CorrectionLessonDraft(props: {
       }
     })
   }
+  if (props.suggestion && hidden) return null
   return <>
     {props.suggestion ? <div className="flex flex-wrap items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 p-2">
       <StickyNote size={15} className="shrink-0 text-my-icon-secondary" />
       <span className="my-item-title min-w-0 flex-1 break-words">{props.suggestion.title}</span>
       <Button size="sm" variant="ghost" onClick={event => show(event.currentTarget)}>查看纠偏便签</Button>
+      <Button size="sm" variant="ghost" onClick={() => {
+        try { localStorage.setItem(key, '1') } catch { /* Keep the decision for this open task. */ }
+        setHidden(true)
+      }}>忽略建议</Button>
     </div> : <Button size="sm" variant="ghost" onClick={event => show(event.currentTarget)}><StickyNote size={14} />留给组里</Button>}
     <ModalPresence value={open ? true : null}>{(visible) => <DraftDialog {...props} open={visible && open} close={close} />}</ModalPresence>
   </>
@@ -85,10 +96,14 @@ function DraftDialog({ api, context, snapshot, task, source, suggestion, reposit
         const reply = await api.lessons({ ...scope, taskId: task.id, cursor, limit: 50 })
         if (!current || !canWrite()) return
         if (!reply.ok) throw Error(reply.error)
+        if (reply.value.instanceId !== context.instanceId || reply.value.projectId !== context.projectId || reply.value.spaceId !== task.spaceId
+          || reply.value.epoch !== context.epoch) throw Error('原空间或服务版本已变化，请重新进入任务。')
         currentEpoch = reply.value.epoch
         for (const item of reply.value.page.items) {
-          if (item.createdById !== context.actorId || item.source.executionId !== executionId || item.source.nodeId !== nodeId ||
-            item.source.attempt !== attempt || item.source.correctionKey !== correctionKey) continue
+          if (item.createdById !== context.actorId || item.source.executionId !== executionId || item.source.nodeId !== nodeId
+            || item.source.task.taskCreatedAt !== task.createdAt || item.source.task.taskId !== task.id
+            || item.source.checkpoint?.digest !== source.checkpoint?.digest || item.source.checkpoint?.versionId !== source.checkpoint?.versionId
+            || item.source.attempt !== attempt || item.source.correctionKey !== correctionKey) continue
           if (!latest || item.createdAt > latest.createdAt) latest = item
         }
         const next = reply.value.page.nextCursor ?? undefined
@@ -112,11 +127,12 @@ function DraftDialog({ api, context, snapshot, task, source, suggestion, reposit
   const stale = values.base !== (record?.revision ?? null)
   const editable = !record || record.status === 'draft' || record.status === 'returned'
   const blocked = !open || !epoch || Boolean(error) || loading || saving || commands.locked
+  const sensitive = [values.title, values.text, values.actions, values.paths, values.repos, values.exclusions].some(containsPrivateLessonData)
   const scopeInfo = formatScopeSummary(values, repositoryScope)
   const disclosureKey = `${record?.lessonId ?? suggestion?.key ?? 'draft'}:${record?.status ?? 'new'}`
   const change = (key: Exclude<keyof DraftFields, 'base'>, value: string): void => setEdited({ ...values, [key]: value })
   const publish = async (): Promise<void> => {
-    if (!canWrite() || blocked || stale || !editable || operation.current || !values.title.trim() || !values.text.trim()) return
+    if (!canWrite() || blocked || sensitive || stale || !editable || operation.current || !values.title.trim() || !values.text.trim()) return
     const id = record?.lessonId ?? crypto.randomUUID(), acknowledged = draft.acknowledge(['lesson'])
     operation.current = true; setSaving(true)
     try {
@@ -150,6 +166,9 @@ function DraftDialog({ api, context, snapshot, task, source, suggestion, reposit
             <Button size="sm" onClick={() => setEdited({ ...values, base: record?.revision ?? null })}>保留我的编辑</Button></div>}
           <Field label="标题"><input ref={titleInput} className={inputClass} required maxLength={300} value={values.title} onChange={event => change('title', event.target.value)} /></Field>
           <Field label="团队可见提醒"><textarea className={textareaClass} rows={3} required maxLength={LESSON_TEXT_LIMIT} value={values.text} onChange={event => change('text', event.target.value)} /></Field>
+          {sensitive && <p role="alert" className="text-my-xs text-my-warning-text">请移除疑似凭据或个人联系方式。</p>}
+          <p className="my-item-description break-words">提交后，能查看原任务的空间成员可阅读便签。审批发布后，新任务可采用这项检查。</p>
+          {source.checkpoint && <p className="my-item-description break-all">来源代码检查点 {source.checkpoint.digest.slice(0, 12)}</p>}
           <div className="space-y-2 rounded-my-base border border-my-line bg-my-panel-header px-3 py-2">
             <p className="break-words text-my-xs text-my-secondary">{scopeInfo.summary}</p>
             <SummaryDisclosure
@@ -170,7 +189,7 @@ function DraftDialog({ api, context, snapshot, task, source, suggestion, reposit
       </div>
       <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-my-line p-4">
         <Button size="sm" variant="ghost" onClick={close}>关闭</Button>
-        {editable && <Button type="submit" size="sm" variant="primary" disabled={blocked || stale || !values.title.trim() || !values.text.trim()}>{saving ? '正在提交…' : '提交给组里'}</Button>}
+        {editable && <Button type="submit" size="sm" variant="primary" disabled={blocked || sensitive || stale || !values.title.trim() || !values.text.trim()}>{saving ? '正在提交…' : '提交给组里'}</Button>}
       </footer>
     </form>
   </Modal>

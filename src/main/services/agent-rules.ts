@@ -9,6 +9,7 @@ import { resolveAuthorizedDocumentPath } from './documents/paths'
 import { taskDirSchema } from './acp/types'
 import { assertNoUnownedTeamTaskRules, MAX_TASK_RULE_BYTES, readTaskInputRules, readExecutionInputRules, type FixedTaskRule, type FixedExecutionRules } from './crux/task-input-rules'
 import { executionContextManifestSchema, executionContextPacketSchema, type ExecutionContextManifest, type ExecutionInputSource } from '../../shared/team-execution-input'
+import { taskInputCanonical } from '../../shared/team-canonical'
 import { executionContextEnvelopeBytes, executionInputUri, FIXED_EXECUTION_CONTEXT_MIME } from './execution-context-budget'
 
 const digest = (body: string): string => createHash('sha256').update(body, 'utf8').digest('hex')
@@ -87,6 +88,7 @@ export function prepareAgentRules(raw: PrepareExecutionAgentRulesInput): Promise
 export async function prepareAgentRules(raw: PrepareAgentRulesInput | PrepareExecutionAgentRulesInput): Promise<PreparedAgentRules | PreparedExecutionAgentRules> {
   if ('executionSource' in raw) return prepareExecutionAgentRules(raw)
   const input = prepareSchema.parse(raw)
+  if (input.teamTask && !input.taskDir) throw new Error('团队任务缺少原任务目录，请从原任务核对本机绑定。')
   const root = canonicalRoot(input.projectRoot)
   const fixed = input.teamTask && input.taskDir ? await readTaskInputRules({ projectRoot: root, taskDir: input.taskDir, teamTask: input.teamTask }) : undefined
   if (!input.teamTask) assertNoUnownedTeamTaskRules(root, input.taskDir)
@@ -185,16 +187,25 @@ export async function assertCompleteExecutionAgentRules(prepared: PreparedExecut
   const original = completeExecutionRules.get(prepared)
   if (!original || prepared.instructions !== original.instructions || JSON.stringify(prepared.manifest) !== original.manifest) throw new Error('A partitioned or modified execution context requires its original atomic aggregate')
   await original.assertCurrent()
+  if (prepared.instructions !== original.instructions || JSON.stringify(prepared.manifest) !== original.manifest) throw new Error('核对权限期间固定输入已变化。')
 }
 
 /** Shared accounting implementation; a partitioned result is usable only in its aggregate. */
-export async function composeFixedExecutionAgentRules(fixed: FixedExecutionRules): Promise<PreparedExecutionAgentRules> {
+export async function composeFixedExecutionAgentRules(fixed: FixedExecutionRules, referenceIds: ReadonlySet<string> = new Set()): Promise<PreparedExecutionAgentRules> {
   const { input } = fixed.view
   const role = input.definition.roles.find(item => item.id === fixed.node.roleId)
-  if (!role) throw new Error('Fixed node has no logical role instructions')
+  const node = input.definition.nodes.find(item => item.id === fixed.node.id)
+  if (!role || !node || taskInputCanonical(node) !== taskInputCanonical(fixed.node)) throw new Error('节点或岗位与本轮固定版本不一致。')
+  const expected = input.resources.filter(({ selection }) => selection.nodeId === node.id && !referenceIds.has(selection.id))
+    .sort((left, right) => left.selection.order - right.selection.order)
+  if (taskInputCanonical(expected) !== taskInputCanonical(fixed.rules.map(rule => rule.resource))) throw new Error('节点材料与采用的原始清单不一致。')
   type Source = z.infer<typeof executionContextPacketSchema>['sources'][number]
   const sources: Source[] = fixed.rules.map(rule => {
     const selection = rule.resource.selection, required = selection.required
+    if (required && (rule.status !== 'available' || rule.body === null || selection.delivery !== 'full')) throw new Error(`必需材料「${rule.resource.title}」缺少完整正文。`)
+    if (rule.body !== null && (digest(rule.body) !== rule.resource.bodyDigest || utf8ByteLength(rule.body) !== rule.resource.byteLength)) {
+      throw new Error(`「${rule.resource.title}」的正文与固定版本不一致。`)
+    }
     const status = rule.status !== 'available' || rule.body === null ? 'unavailable' : required ? 'full' : selection.delivery === 'omitted' ? 'omitted' : 'index-only'
     const text = required ? rule.body : null
     return { selection, sourceDigest: rule.resource.bodyDigest, sourceBytes: rule.resource.byteLength,
@@ -205,7 +216,13 @@ export async function composeFixedExecutionAgentRules(fixed: FixedExecutionRules
   const serialize = (): string => JSON.stringify(packet)
   const envelopeBytes = (text: string): { acp: number; pi: number } => executionContextEnvelopeBytes({ uri: executionInputUri(input.executionId, fixed.node.id, digest(text)), mimeType: FIXED_EXECUTION_CONTEXT_MIME, text })
   const size = (): number => { const text = serialize(), bytes = envelopeBytes(text); return Math.max(utf8ByteLength(text), bytes.acp, bytes.pi) }
-  if (size() > IMPLICIT_MATERIAL_BUDGET_BYTES) throw new Error('Required fixed inputs and source receipts exceed the serialized 8 KiB context budget')
+  const requiredBytes = size()
+  if (requiredBytes > IMPLICIT_MATERIAL_BUDGET_BYTES) {
+    const largest = fixed.rules.filter(rule => rule.resource.selection.required)
+      .sort((left, right) => right.resource.byteLength - left.resource.byteLength)[0]?.resource
+    const detail = largest ? `其中「${largest.title}」正文占 ${largest.byteLength} 字节。` : ''
+    throw new Error(`节点「${node.name}」的必需正文和来源清单共需 ${requiredBytes} 字节，超过 8 KiB 上限。${detail}请精简正文或减少选用项。`)
+  }
   const provide = (index: number, text: string, status: 'full' | 'partial'): void => {
     sources[index] = { ...sources[index], text, status, reason: status === 'full' ? 'selected' : 'context-budget', deliveredDigest: digest(text), deliveredBytes: utf8ByteLength(text), deliveredChars: text.length }
   }
