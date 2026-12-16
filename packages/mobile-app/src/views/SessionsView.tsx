@@ -68,6 +68,17 @@ function SessionRow({
               <span>执行中</span>
             </span>
           )}
+          {(item.status === 'queued' || item.status === 'paused') && (
+            <span className="mobile-status-pill">
+              {item.status === 'paused' ? '队列已暂停' : '排队中'}
+            </span>
+          )}
+          {item.status === 'pending-reconciliation' && (
+            <span className="mobile-status-pill" data-tone="warning">
+              <AlertCircle size={11} aria-hidden="true" />
+              <span>派发待核对</span>
+            </span>
+          )}
           {errored && (
             <span className="mobile-status-pill" data-tone="danger">
               <AlertCircle size={11} aria-hidden="true" />

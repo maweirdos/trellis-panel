@@ -17,6 +17,7 @@ import {
   type MobileProjectsResponse,
   type MobileTasksResponse,
   type MobileTheme,
+  type MobileThreadCommand,
   type MobileThreadCommandResponse,
   type MobileThreadDetailResponse,
   type MobileThreadDiffResponse,
@@ -29,7 +30,6 @@ import {
   type MobileTodoPatchRequest,
   type MobileWsTicketResponse,
 } from '@shared/mobile-gateway'
-import type { ConversationThreadCommand } from '@shared/conversation/command-runtime'
 
 export interface SavedHost {
   readonly hostId: string
@@ -445,7 +445,7 @@ export const mobileApi = {
   async sendCommand(
     host: SavedHost,
     threadId: string,
-    command: ConversationThreadCommand,
+    command: MobileThreadCommand,
     onEndpointSwitch?: (nextUrl: string, latencyMs: number) => void,
   ): Promise<MobileThreadCommandResponse> {
     const res = await requestHost<MobileThreadCommandResponse>(

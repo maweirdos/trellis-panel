@@ -200,7 +200,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   const sendThreadCommand = useMobileStore((s) => s.sendThreadCommand)
   const pushToast = useMobileStore((s) => s.pushToast)
 
-  const snapshot = detail?.snapshot
+  const snapshot = detail?.snapshot.thread.id === activeThreadId ? detail.snapshot : undefined
   const thread = snapshot?.thread
 
   // Draft composer state
@@ -223,6 +223,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   const [optionSheetOpen, setOptionSheetOpen] = useState(false)
   const [modeSheetOpen, setModeSheetOpen] = useState(false)
   const [actionsSheetOpen, setActionsSheetOpen] = useState(false)
+  const [actionsRunId, setActionsRunId] = useState<string>()
   const [renameMode, setRenameMode] = useState(false)
   const [renameText, setRenameText] = useState('')
 
@@ -293,6 +294,8 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   // Active run, latest run, pending runtime requests, work items grouped by runId
   const activeRun = useMemo(() => findActiveRun(snapshot), [snapshot])
   const latestRun = useMemo(() => findLatestCompletedOrActiveRun(snapshot), [snapshot])
+  const queued = snapshot?.runs.some(run => run.status === 'queued' && !run.outcomeUnknown)
+  const pendingReview = latestRun?.outcomeUnknown && !latestRun.completedAt
   const pendingReqs = useMemo(() => pendingRuntimeRequests(snapshot), [snapshot])
 
   const workGroupsByRunId = useMemo(() => {
@@ -417,32 +420,23 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     }
   }
 
-  const handleStop = async (): Promise<void> => {
-    if (!activeThreadId || !activeRun || stopping) return
+  const handleStop = async (force = false): Promise<void> => {
+    if (!activeThreadId || !activeRun || activeRun.threadId !== activeThreadId || stopping) return
+    if (force && actionsRunId !== activeRun.id) return
     setStopping(true)
     try {
-      haptics.impactMedium()
+      if (force) haptics.notificationWarning()
+      else haptics.impactMedium()
       await sendThreadCommand(activeThreadId, {
-        type: 'run.interrupt',
+        type: force ? 'thread.stop' : 'run.interrupt',
         commandId: randomUuid(),
         threadId: activeThreadId,
         runId: activeRun.id,
       })
+      if (force) setActionsSheetOpen(false)
     } finally {
       setStopping(false)
     }
-  }
-
-  const handleForceStop = async (): Promise<void> => {
-    if (!activeThreadId) return
-    haptics.notificationWarning()
-    await sendThreadCommand(activeThreadId, {
-      type: 'thread.stop',
-      commandId: randomUuid(),
-      threadId: activeThreadId,
-      ...(activeRun ? { runId: activeRun.id } : {}),
-    })
-    setActionsSheetOpen(false)
   }
 
   const handleSelectModel = async (instanceId: string, modelId: string): Promise<void> => {
@@ -533,16 +527,15 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   const headerTitle = composingNewThread
     ? '新建对话'
     : thread?.title || '加载会话…'
+  let statusLabel = currentModelDisplay
+  if (activeRun) statusLabel = '执行中'
+  else if (pendingReview) statusLabel = '派发待核对'
+  else if (queued) statusLabel = snapshot?.queuePaused ? '队列已暂停' : '排队中'
   const headerSubtitle = composingNewThread
     ? selectedProjectObj
       ? `${selectedProjectObj.name} · 选择模型并直接发送`
       : '向桌面工作台发送首条指令'
-    : [
-        detail?.projectName,
-        activeRun ? '执行中' : currentModelDisplay,
-      ]
-        .filter(Boolean)
-        .join(' · ')
+    : [detail?.projectName, statusLabel].filter(Boolean).join(' · ')
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -591,6 +584,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
               haptics.impactLight()
               setRenameMode(false)
               setRenameText(thread.title)
+              setActionsRunId(activeRun?.id)
               setActionsSheetOpen(true)
             }}
           >
@@ -1146,11 +1140,12 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                   </button>
                 )}
 
-                {activeRun && (
+                {activeRun && actionsRunId === activeRun.id && (
                   <button
                     type="button"
                     className="mobile-sheet-option text-my-danger-text"
-                    onClick={() => void handleForceStop()}
+                    disabled={stopping}
+                    onClick={() => void handleStop(true)}
                   >
                     <span className="flex items-center gap-2">
                       <Square size={15} aria-hidden="true" />

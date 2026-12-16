@@ -43,6 +43,7 @@ export interface IngestibleTurn {
   readonly runId: string
   readonly ordinal: number
   readonly attemptId: string
+  readonly driverKind: string
   readonly nativeThreadId: string
   readonly executionRoot: string
   completionAccepted?: boolean
@@ -457,7 +458,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     if ((previous?.type === 'dynamic_tool' || previous?.type === 'file_change' || previous?.type === 'command_execution' || previous?.type === 'file_search' || previous?.type === 'web_search')
       && previous.status !== 'running' && previous.status !== status) return
     const payload = this.buildWorkItemPayload({
-      id, threadId, runId, binding, nativeItemId, status, occurredAt, previous, executionRoot: turn.executionRoot, item,
+      id, threadId, runId, binding, nativeItemId, status, occurredAt, previous, driverKind: turn.driverKind, executionRoot: turn.executionRoot, item,
     })
     if (!payload) return
     const plan = payload.type === 'proposed_plan'
@@ -487,6 +488,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     readonly status: 'running' | 'completed' | 'failed' | 'cancelled'
     readonly occurredAt: string
     readonly previous: ConversationProjectedWorkItem | undefined
+    readonly driverKind: string
     readonly executionRoot: string
     readonly item: ConversationDriverWorkItem
   }): ConversationProjectedWorkItem | undefined {
@@ -496,7 +498,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     const base = {
       id: input.id, runId: input.runId, threadId: input.threadId, nodeId: null, providerThreadId: null, providerTurnId: null, parentItemId: null,
       nativeItemRef: {
-        driver: 'codex', nativeId: input.nativeItemId,
+        driver: input.driverKind, nativeId: input.nativeItemId,
         strength: input.nativeItemId === null ? 'weak' as const : 'strong' as const,
         fingerprint: input.binding,
       },

@@ -14,6 +14,7 @@ import { resolveNodeRuntime, validateNodeExecutable } from '../../../../platform
 import { findExecutable } from '../../../acp/setup'
 import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '../../../knowledge-mcp'
 import { piEngineEntry } from '../../../pi/catalog'
+import { PiFileWrites } from '../../../pi/file-writes'
 import { PiOperationReceipts } from '../../../pi/engine/operation-receipts'
 import { projectPiState } from '../../../pi/metadata'
 import { piConfiguredModels, piModelChoices } from '../../../pi/models'
@@ -22,7 +23,7 @@ import { PiConversationRuntime, PiInputRejectedError, type PiSdkTurn } from '../
 import type { ConversationRuntimePermissionRequest } from '../../../pi/runtime-port'
 import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../../private-conversations/files'
 import { getSettings } from '../../../store'
-import { resolveWorkcopy, workcopyUseDirectory, workcopyUseRegistry } from '../../../workcopy-use'
+import { resolveWorkcopy, WorkcopyUseConflict, workcopyUseDirectory, workcopyUseRegistry } from '../../../workcopy-use'
 import { createAcpJobOwner } from '../../../workcopy-use/acp-jobs'
 import { nativeImageAttachment, nativeTextAttachment, PI_ATTACHMENTS } from '../core/attachment-input'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
@@ -401,7 +402,13 @@ class PiConversationDriver implements ConversationDriverSession {
     options?.signal?.throwIfAborted()
     assertCurrent()
     const identity = resolveWorkcopy(this.root)
-    slot.lease = registry.acquire(this.root, { kind: 'writer', owner: slot.owner, expected: { id: identity.id, revision: identity.revision } })
+    try {
+      slot.lease = registry.acquire(this.root, { kind: 'writer', owner: slot.owner, expected: { id: identity.id, revision: identity.revision } })
+    } catch (error) {
+      // A conflicting writer prevented SDK input. Never retry a turn whose actual delivery is uncertain.
+      if (error instanceof WorkcopyUseConflict) throw new ConversationTurnRejectedError(error.message, { cause: error })
+      throw error
+    }
     let work: PiSdkTurn | undefined
     let rejected = false
     const cancel = (): void => { void work?.cancel().catch(() => undefined) }
@@ -426,7 +433,8 @@ class PiConversationDriver implements ConversationDriverSession {
         onPermissionRequest: async (request, context) => ({ outcome: { outcome: 'selected',
           optionId: await this.requestPermission(nativeThreadId, turnId, request, context.signal, onEvent, options?.runtimeMode) } }),
       }
-      work = kind === 'compact' ? slot.runtime.compact(input, text) : slot.runtime.startTurn(input)
+      const writes = options?.recordTaskWrites ? new PiFileWrites() : undefined
+      work = kind === 'compact' ? slot.runtime.compact(input, text) : slot.runtime.startTurn(input, writes)
       slot.active = { id: turnId, work }
       try { slot.knowledge?.admit({ root: this.root, projectGeneration: 0, sessionId: slot.owner.id, connectionGeneration: generation,
         turnId, originalUserText: text, isCurrent: () => {
@@ -443,6 +451,7 @@ class PiConversationDriver implements ConversationDriverSession {
           const status = event.status === 'completed' ? 'completed' : event.status === 'failed' ? 'failed' : 'running'
           const rawTitle = event.title || '执行工具'
           const lower = rawTitle.toLowerCase()
+          const write = writes?.forEvent(event)
           const item: import('../registry').ConversationDriverWorkItem =
             /\b(?:bash|shell|exec|command|terminal|pwsh|run)\b|运行命令/.test(lower)
               ? { kind: 'command-execution', nativeItemId: toolId, command: rawTitle, status }
@@ -450,7 +459,7 @@ class PiConversationDriver implements ConversationDriverSession {
                 ? { kind: 'web-search', nativeItemId: toolId, query: rawTitle, status }
                 : /\b(?:grep|glob|find|file_search)\b|搜索文件/.test(lower)
                   ? { kind: 'file-search', nativeItemId: toolId, pattern: rawTitle, status }
-                  : { kind: 'tool', nativeItemId: toolId, label: rawTitle, status }
+                  : { kind: 'tool', nativeItemId: toolId, label: rawTitle, status, ...(write && { fileChanges: [write] }) }
           onEvent({ type: 'work-item', turnId, turnIdSource: 'host', item })
           continue
         }

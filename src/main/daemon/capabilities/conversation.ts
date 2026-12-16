@@ -42,6 +42,20 @@ type ScopedConversationAuthority = ConversationAuthority & {
   assertSpawnCurrent(): void
 }
 
+interface MobileRunState {
+  latest: string
+  active: 'running' | 'pending-reconciliation' | null
+  queued: number
+  paused: number | null
+}
+
+function mobileThreadStatus(run: MobileRunState | undefined, approvals: number): MobileThreadSummary['status'] {
+  if (approvals) return 'awaiting_approval'
+  if (run?.active) return run.active
+  if (run?.queued) return run.paused ? 'paused' : 'queued'
+  return run?.latest === 'failed' ? 'error' : 'idle'
+}
+
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<ConversationCapability> {
   const pi = await ports.ensureCapability('pi')
   const profile = ports.context.userData ?? ports.context.directory
@@ -335,7 +349,18 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
           : collectMobileProjects()
         const db = conversation.databaseHandle()
         const ownerId = ports.context.identity.userId
-        const latestRunStmt = db.prepare('SELECT status FROM conversation_v2_projection_runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1')
+        // The newest message may be queued behind an earlier, still active turn.
+        const runStateStmt = db.prepare(`SELECT latest.status AS latest, control.paused,
+          EXISTS(SELECT 1 FROM conversation_v2_projection_runs
+            WHERE thread_id = latest.thread_id AND status = 'queued') AS queued,
+          (SELECT CASE WHEN json_extract(payload_json, '$.outcomeUnknown') = 1
+            THEN 'pending-reconciliation' ELSE 'running' END
+            FROM conversation_v2_projection_runs
+            WHERE thread_id = latest.thread_id AND status IN ('preparing', 'starting', 'running', 'waiting')
+            ORDER BY ordinal DESC LIMIT 1) AS active
+          FROM conversation_v2_projection_runs latest
+          LEFT JOIN conversation_v2_thread_control control ON control.thread_id = latest.thread_id
+          WHERE latest.thread_id = ? ORDER BY latest.ordinal DESC LIMIT 1`)
         const lastMsgStmt = db.prepare(
           "SELECT json_extract(payload_json, '$.text') AS text FROM conversation_v2_projection_messages WHERE thread_id = ? AND role IN ('user', 'assistant') ORDER BY created_at DESC LIMIT 1",
         )
@@ -357,21 +382,14 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
             seen.add(thread.id)
             const pendingApprovalCount = thread.pendingApprovalCount ?? 0
             totalPendingApprovals += pendingApprovalCount
-            const latestRun = latestRunStmt.get(thread.id) as { status?: string } | undefined
-            const latestRunStatus = latestRun?.status ?? null
+            const runState = runStateStmt.get(thread.id) as unknown as MobileRunState | undefined
+            const latestRunStatus = runState?.latest ?? null
             const lastMsg = lastMsgStmt.get(thread.id) as { text?: string } | undefined
             const unreadRow = unreadStmt.get(thread.id) as { visited?: number; latest?: number } | undefined
             const unread = Boolean(
               unreadRow && typeof unreadRow.latest === 'number' && typeof unreadRow.visited === 'number'
               && unreadRow.latest > unreadRow.visited && latestRunStatus !== null,
             )
-            const status: MobileThreadSummary['status'] = pendingApprovalCount > 0
-              ? 'awaiting_approval'
-              : latestRunStatus && ['preparing', 'queued', 'starting', 'running', 'waiting'].includes(latestRunStatus)
-                ? 'running'
-                : latestRunStatus === 'failed'
-                  ? 'error'
-                  : 'idle'
             const summary: MobileThreadSummary = {
               threadId: thread.id,
               projectId: project.projectId,
@@ -383,7 +401,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
               model: thread.modelSelection.model,
               runtimeMode: thread.runtimeMode,
               interactionMode: thread.interactionMode,
-              status,
+              status: mobileThreadStatus(runState, pendingApprovalCount),
               latestRunStatus,
               pendingApprovalCount,
               unread,
@@ -493,8 +511,14 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
         if (!MOBILE_ALLOWED_COMMAND_TYPES.has(command.type)) {
           throw new DaemonError('E_DENIED', `移动端暂不支持命令类型 ${command.type}。`)
         }
+        if (command.type === 'thread.stop' && !command.runId?.trim()) {
+          throw new DaemonError('E_INVALID_ARG', '强制停止需要原回合编号，请更新控制端后重新打开会话。')
+        }
         const resolved = resolveThreadProject(threadId)
         if (!resolved) throw new DaemonError('E_INVALID_ARG', '会话不存在或不属于当前工作区。')
+        if (command.type === 'run.interrupt' || command.type === 'thread.stop') {
+          return conversation.command(command, { ...resolved.authority, requireActiveTurn: true })
+        }
         return conversation.command(command, resolved.authority)
       },
       listAllPendingRequests: () => {

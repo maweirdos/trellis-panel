@@ -197,6 +197,11 @@ export class ConversationEffectWorker {
         else if (row.phase !== 'unknown') uncertainStarts.push(row)
         continue
       }
+      // A disconnect can share a legacy exit message or follow an interrupt.
+      // Neither is terminal evidence for a turn whose outcome is still unknown.
+      if (row.phase === 'unknown' && this.database.prepare(`SELECT 1 FROM conversation_v2_projection_runs
+        WHERE thread_id = ? AND run_id = ? AND json_extract(payload_json, '$.outcomeUnknown') = 1
+          AND json_extract(payload_json, '$.failureClass') = 'unknown_outcome'`).get(row.thread_id, runId)) continue
       if (row.stop_requested === 1) {
         stoppedStarts.push(row)
         continue

@@ -324,7 +324,7 @@ export interface MobileThreadSummary {
   readonly model: string
   readonly runtimeMode: string
   readonly interactionMode: string
-  readonly status: 'idle' | 'running' | 'awaiting_approval' | 'error'
+  readonly status: 'idle' | 'running' | 'queued' | 'paused' | 'pending-reconciliation' | 'awaiting_approval' | 'error'
   readonly latestRunStatus?: string | null
   readonly pendingApprovalCount: number
   readonly unread: boolean
@@ -390,8 +390,12 @@ export type MobileThreadEventsResponse =
 
 export type MobileThreadDiffResponse = ConversationCheckpointDiffResult
 
+export type MobileThreadCommand =
+  | Exclude<ConversationThreadCommand, { type: 'thread.stop' }>
+  | (Extract<ConversationThreadCommand, { type: 'thread.stop' }> & { readonly runId: string })
+
 export interface MobileThreadCommandRequest {
-  readonly command: ConversationThreadCommand
+  readonly command: MobileThreadCommand
 }
 
 export interface MobileThreadCommandResponse {

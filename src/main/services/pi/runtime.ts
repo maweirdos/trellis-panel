@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder'
 import type { AcpRuntimeEvent, AcpRuntimeHandle, AcpRuntimeTurn, AcpRuntimeTurnResult, AcpPermissionDecision } from './runtime-port'
 import type { AcpSessionRecord } from '../../../shared/types'
 import { assertPiToolPath } from './tool-paths'
+import type { PiFileWrites } from './file-writes'
 import { piConfiguredModels, piProjectMcp } from './models'
 import { PI_FRAME_BYTES, PI_VERSION, piInitializeSchema, piOperationReceiptSchema, piPermissionSchema, piRequestIdSchema, piStateSchema, piTextMetaSchema, type PiActivity, type PiOperationReceipt, type PiState } from './protocol'
 import { z } from 'zod'
@@ -53,7 +54,21 @@ class ActivityQueue implements AsyncIterable<AcpRuntimeEvent> {
     }
   }
 }
-type Running = { input: AcpRuntimeTurnInput; abort: AbortController; queue: ActivityQueue; accepted(result: PiOperationReceipt): void; rejectAccepted(error: Error): void; acceptedReceipt: Promise<PiOperationReceipt>; started(): void; rejectStarted(error: Error): void; finish(result: AcpRuntimeTurnResult): void; startedAcknowledged: boolean; terminalObserved: boolean; error?: string }
+type Running = {
+  input: AcpRuntimeTurnInput
+  abort: AbortController
+  queue: ActivityQueue
+  writes?: PiFileWrites
+  accepted(result: PiOperationReceipt): void
+  rejectAccepted(error: Error): void
+  acceptedReceipt: Promise<PiOperationReceipt>
+  started(): void
+  rejectStarted(error: Error): void
+  finish(result: AcpRuntimeTurnResult): void
+  startedAcknowledged: boolean
+  terminalObserved: boolean
+  error?: string
+}
 type AcpRuntimeTurnInput = Parameters<ConversationRuntime['startTurn']>[0]
 export type PiSdkTurn = AcpRuntimeTurn & { commandAccepted: Promise<PiOperationReceipt>; hasNativeSettlement(): boolean; requestCancel(): Promise<void> }
 const operationResponse = z.object({ accepted: z.literal(true), replayed: z.boolean(), receipt: piOperationReceiptSchema }).strict()
@@ -195,6 +210,7 @@ export class PiConversationRuntime implements ConversationRuntime {
         return
       }
       if (event.type === 'error') run.error = event.message === 'Nothing to compact (session too small)' ? '会话上下文较短，暂不需要压缩' : event.message
+      if (event.type === 'tool_call' && !run.abort.signal.aborted) run.writes?.observe(event)
       run.queue.push(event)
     }
   }
@@ -363,13 +379,13 @@ export class PiConversationRuntime implements ConversationRuntime {
     if (response.receipt.requestId !== requestId || response.receipt.kind !== 'steer') throw new PiInputUncertainError('Pi 插话回执身份不一致')
     return response.receipt
   }
-  startTurn(input: AcpRuntimeTurnInput): PiSdkTurn {
-    return this.startOperation(input, 'prompt')
+  startTurn(input: AcpRuntimeTurnInput, writes?: PiFileWrites): PiSdkTurn {
+    return this.startOperation(input, 'prompt', undefined, writes)
   }
   compact(input: AcpRuntimeTurnInput, instructions?: string): ReturnType<PiConversationRuntime['startTurn']> {
     return this.startOperation(input, 'compact', instructions)
   }
-  private startOperation(input: AcpRuntimeTurnInput, method: 'prompt' | 'compact', instructions?: string): ReturnType<PiConversationRuntime['startTurn']> {
+  private startOperation(input: AcpRuntimeTurnInput, method: 'prompt' | 'compact', instructions?: string, writes?: PiFileWrites): ReturnType<PiConversationRuntime['startTurn']> {
     const queue = new ActivityQueue(), abort = new AbortController()
     let started: () => void = () => {}, rejectStarted: (error: Error) => void = () => {}, finish: (value: AcpRuntimeTurnResult) => void = () => {}
     let accepted: (receipt: PiOperationReceipt) => void = () => {}, rejectAccepted: (error: Error) => void = () => {}
@@ -378,7 +394,7 @@ export class PiConversationRuntime implements ConversationRuntime {
     const result = new Promise<AcpRuntimeTurnResult>(accept => { finish = accept })
     void commandAccepted.catch(() => {})
     void promptStarted.catch(() => {})
-    const run: Running = { input, queue, abort, accepted, rejectAccepted, acceptedReceipt: commandAccepted, started, rejectStarted, finish, startedAcknowledged: false, terminalObserved: false }
+    const run: Running = { input, queue, abort, writes, accepted, rejectAccepted, acceptedReceipt: commandAccepted, started, rejectStarted, finish, startedAcknowledged: false, terminalObserved: false }
     if (this.running || this.closing) {
       const error = new PiInputRejectedError('Pi 会话不可接纳新回合')
       rejectAccepted(error); rejectStarted(error); queue.close(); finish({ status: 'failed', error: { message: error.message } })
@@ -491,7 +507,11 @@ export class PiConversationRuntime implements ConversationRuntime {
     this.assertConfiguration()
     const finalPaths = assertPath()
     if (initialPaths.length !== finalPaths.length || initialPaths.some((path, index) => relative(path, finalPaths[index] ?? '') !== '')) throw new Error('工具路径在授权期间发生变化')
-    return !run.abort.signal.aborted && decision?.outcome.outcome === 'selected' && decision.outcome.optionId === 'allow-once'
+    const allowed = !run.abort.signal.aborted && decision?.outcome.outcome === 'selected' && decision.outcome.optionId === 'allow-once'
+    if (allowed && this.pathCwd && (request.name === 'write' || request.name === 'edit')) {
+      run.writes?.authorize(request, this.pathCwd, finalPaths)
+    }
+    return allowed
   }
   shutdown(): Promise<void> {
     return this.closed ??= (async () => {

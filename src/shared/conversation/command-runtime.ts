@@ -34,6 +34,7 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
     workTaskSourceText: workTaskSourceTextSchema.optional(),
     hiddenContext: z.string().max(60000).optional(),
     deliveryIntent: z.enum(['auto', 'steer']).optional(), options: conversationModelOptionsSchema.optional(),
+    targetRunId: id.optional(), targetNativeTurnId: id.optional(),
     references: conversationHistoryReferencesSchema.optional(),
     manualContinuationOfRunId: id.optional(),
   }).strict(),
@@ -112,6 +113,10 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
     snoozedUntil: z.string().datetime().nullable(),
   }),
 ]).superRefine((input, context) => {
+  if (input.type === 'message.dispatch' && (input.targetRunId || input.targetNativeTurnId) &&
+    (input.deliveryIntent !== 'steer' || !input.targetRunId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: 'Only a directed steer can target a running turn.' })
+  }
   if (input.type === 'message.dispatch' && input.manualContinuationOfRunId) {
     if (input.deliveryIntent === 'steer' || input.attachmentIds?.length || input.references?.length) {
       context.addIssue({ code: z.ZodIssueCode.custom, message: 'Manual continuation cannot steer or carry attachments/references.' })

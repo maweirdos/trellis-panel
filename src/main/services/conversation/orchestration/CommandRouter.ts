@@ -95,16 +95,30 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
  * 承接 Schema 解析、权限复核、幂等回执、委派/归档边界守卫，并将全周期命令路由到对应的编排子服务。
  */
 export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends ConversationAuthority> {
+  private readonly forceStops = new Map<string, {
+    threadId: string
+    runId: string
+    result: Promise<ConversationThreadCommandState>
+  }>()
+
   constructor(private readonly p: CommandRouterPorts<TTurn, TAuthority>) {}
 
   async dispatch(
     input: ConversationThreadCommand,
-    authority: TAuthority,
+    authority: TAuthority & { readonly requireActiveTurn?: true },
     artifactMcp?: OpenArtifactMcpGrant,
   ): Promise<ConversationThreadCommandState> {
     const command = conversationThreadCommandSchema.parse(input)
     if (artifactMcp) this.p.threadArtifactMcps.set(command.threadId, artifactMcp)
     await this.p.assertCurrent(command.threadId, authority, command.type === 'thread.delete')
+    // The stop receipt is written after the asynchronous driver close.
+    const stopping = this.forceStops.get(command.commandId)
+    if (stopping) {
+      if (command.type !== 'thread.stop' || stopping.threadId !== command.threadId || stopping.runId !== command.runId) {
+        throw new DaemonError('E_CONFLICT', '此命令编号已用于另一个请求。')
+      }
+      return stopping.result
+    }
     if (command.type === 'thread.delete') return this.p.deleteThread(command, authority)
     const prior = this.p.commands.replay(command, authority)
     if (prior) return this.p.withUnsettledTerminal(prior)
@@ -119,6 +133,10 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       throw new DaemonError('E_CONFLICT', '请先恢复已归档的会话。')
     }
     const active = this.p.activeTurns.get(command.threadId)
+    if (authority.requireActiveTurn && (command.type === 'run.interrupt' || command.type === 'thread.stop') &&
+      (!active || active.runId !== command.runId)) {
+      throw new DaemonError('E_CONFLICT', '原回合已结束或已切换，请核对当前会话。')
+    }
 
     switch (command.type) {
       case 'thread.rename': {
@@ -224,9 +242,19 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         this.p.usageLimitRecovery.cancel(command.threadId, '用户已请求停止当前回合。')
         this.p.idleCompaction.cancel(command.threadId)
         return this.p.acceptStop(command, authority, active)
-      case 'thread.stop':
-        this.p.idleCompaction.cancel(command.threadId)
-        return this.p.turnControl.forceStopThread(command, authority)
+      case 'thread.stop': {
+        const { commandId, threadId, runId } = command
+        if (!runId?.trim()) throw new DaemonError('E_INVALID_ARG', '强制停止需要原回合编号，请刷新会话后重试。')
+        if (active && active.runId !== runId) throw new DaemonError('E_CONFLICT', '当前会话已切换到另一回合。')
+        this.p.idleCompaction.cancel(threadId)
+        const result = this.p.turnControl.forceStopThread({ ...command, runId }, authority)
+        this.forceStops.set(commandId, { threadId, runId, result })
+        try {
+          return await result
+        } finally {
+          this.forceStops.delete(commandId)
+        }
+      }
       case 'subagent.stop':
         return this.p.turnControl.stopSubagent(command, authority)
       case 'usage-limit-recovery.cancel': {
@@ -362,7 +390,10 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     if (command.deliveryIntent === 'steer') {
       if (command.references?.length) throw new DaemonError('E_UNAVAILABLE', '带历史引用的消息请正常发送或加入队列。')
       if (command.attachmentIds?.length) throw new DaemonError('E_UNAVAILABLE', '当前插话入口只支持文字，请把附件加入队列。')
-      const turn = this.p.requireControlTurn(active, 'steerTurn')
+      const turn = this.p.requireControlTurn(active, 'steerTurn', command.targetRunId)
+      if (command.targetNativeTurnId && (!turn.hasNativeTurnId || turn.controlTurnId !== command.targetNativeTurnId)) {
+        throw new DaemonError('E_CONFLICT', '原回合已变化，请核对后再补充。')
+      }
       if (!this.p.bindingFingerprintMatches(turn.configurationFingerprint, selection.configurationFingerprint)) {
         throw new DaemonError('E_CONFLICT', '原回合使用的引擎配置已变化。')
       }
@@ -568,12 +599,14 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       throw new DaemonError('E_UNAVAILABLE', '带附件的队列消息需要独立回合。')
     }
     if (!source) throw new DaemonError('E_CONFLICT', '队列项身份已失效。')
+    const { hiddenContext } = JSON.parse(source.payload_json) as { hiddenContext?: string }
     const receipt = this.p.commands.commit(command, authority, {
       target: { run_id: run.run_id },
       hostEvents: [lifecycleEvent(command.threadId, { kind: 'dispatch', status: 'preparing' }, run.run_id)],
       apply: () => {
         this.p.commands.insertEffect(command, 'provider-turn.steer', {
           runId: run.run_id, targetRunId: turn.runId, targetAttemptId: turn.attemptId, sourceEffectId: source.effect_id,
+          ...(hiddenContext && { hiddenContext }),
         })
         this.p.database.prepare("UPDATE conversation_v2_effect_outbox SET status = 'cancelled', last_error = ? WHERE effect_id = ? AND status = 'pending'")
           .run('队列项已转交原回合的插话命令。', source.effect_id)

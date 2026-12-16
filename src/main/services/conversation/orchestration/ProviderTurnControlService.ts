@@ -87,44 +87,37 @@ export class ProviderTurnControlService<
   constructor(private readonly host: ProviderTurnControlHost<TTurn, TAuthority>) {}
 
   async forceStopThread(
-    command: Extract<ConversationThreadCommand, { type: 'thread.stop' }>,
+    command: Extract<ConversationThreadCommand, { type: 'thread.stop' }> & { runId: string },
     authority: TAuthority,
   ): Promise<ConversationThreadCommandState> {
     this.host.assertOwner()
-    const { threadId } = command
+    const { threadId, runId } = command
     const now = new Date().toISOString()
-    this.host.cancelUsageLimitRecovery(threadId, '用户已强制停止当前会话。')
 
     const active = this.host.getActiveTurn(threadId)
-    if (active && (!command.runId || active.runId === command.runId)) {
+    if (active) {
+      if (active.runId !== runId) throw new DaemonError('E_CONFLICT', '当前会话已切换到另一回合。')
+      this.host.cancelUsageLimitRecovery(threadId, '用户已强制停止当前会话。')
       return this.forceStopActiveTurn(command, authority, active, now)
     }
 
-    const pendingRow = this.findPendingStartEffect(threadId, command.runId)
+    const pendingRow = this.findPendingStartEffect(threadId, runId)
     if (pendingRow) {
-      const targetRunId = command.runId ?? this.host.worker.runId(pendingRow)
-      if (targetRunId) {
-        this.host.abortWorktreePreparation(threadId)
-        this.host.cancelPendingRun({
-          threadId,
-          runId: targetRunId,
-          effect: pendingRow,
-          occurredAt: now,
-          reason: '已强制取消待派发回合。',
-        })
-        this.host.clearAuthorization(pendingRow.command_id)
-        return this.host.commands.commit(command, authority, {
-          target: { run_id: targetRunId, detail: '已强制取消待派发回合。' },
-          hostEvents: [lifecycleEvent(threadId, { kind: 'run', phase: 'settled' }, targetRunId, now)],
-          apply: () => {},
-        })
-      }
+      this.host.cancelUsageLimitRecovery(threadId, '用户已强制停止当前会话。')
+      this.host.cancelPendingRun({
+        threadId, runId, effect: pendingRow, occurredAt: now, reason: '已强制取消待派发回合。',
+      })
+      this.host.clearAuthorization(pendingRow.command_id)
+      return this.host.commands.commit(command, authority, {
+        target: { run_id: runId, detail: '已强制取消待派发回合。' },
+        hostEvents: [lifecycleEvent(threadId, { kind: 'run', phase: 'settled' }, runId, now)],
+        apply: () => {},
+      })
     }
 
-    const targetRun = command.runId
-      ? this.host.commands.run(threadId, command.runId)
-      : this.host.projections.readLatestRunRecord(threadId)
+    const targetRun = this.host.commands.run(threadId, runId)
     if (targetRun && ['preparing', 'starting', 'running', 'waiting'].includes(targetRun.status)) {
+      this.host.cancelUsageLimitRecovery(threadId, '用户已强制停止当前会话。')
       const fallbackDetail = '已强制结束孤立活动回合，请核对后继续。'
       const effect = this.host.commands.effectForRun(threadId, targetRun.run_id)
       const parsed = JSON.parse(targetRun.payload_json) as Record<string, unknown>
@@ -149,11 +142,7 @@ export class ProviderTurnControlService<
       })
     }
 
-    return this.host.commands.commit(command, authority, {
-      target: { run_id: command.runId ?? targetRun?.run_id ?? null, detail: '当前没有可强制停止的活动回合。' },
-      hostEvents: [lifecycleEvent(threadId, { kind: 'run', phase: 'settled' }, command.runId ?? targetRun?.run_id, now)],
-      apply: () => {},
-    })
+    throw new DaemonError('E_CONFLICT', '当前没有可强制停止的原回合，请刷新会话。')
   }
 
   private async forceStopActiveTurn(
@@ -302,14 +291,8 @@ export class ProviderTurnControlService<
     })
   }
 
-  private findPendingStartEffect(threadId: string, runId?: string): ThreadEffectRow | undefined {
-    if (runId) {
-      const row = this.host.commands.effectForRun(threadId, runId)
-      return row?.status === 'pending' ? row : undefined
-    }
-    const row = this.host.projections.readLatestRunRecord(threadId)
-    if (!row || !['queued', 'preparing'].includes(row.status)) return undefined
-    const effect = this.host.commands.effectForRun(threadId, row.run_id)
+  private findPendingStartEffect(threadId: string, runId: string): ThreadEffectRow | undefined {
+    const effect = this.host.commands.effectForRun(threadId, runId)
     return effect?.status === 'pending' ? effect : undefined
   }
 }

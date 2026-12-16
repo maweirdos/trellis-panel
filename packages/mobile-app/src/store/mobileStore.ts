@@ -10,12 +10,12 @@ import type {
   MobileHostInfo,
   MobileProjectSummary,
   MobileTasksResponse,
+  MobileThreadCommand,
   MobileThreadDetailResponse,
   MobileThreadFilter,
   MobileThreadSummary,
   MobileWsServerFrame,
 } from '@shared/mobile-gateway'
-import type { ConversationThreadCommand } from '@shared/conversation/command-runtime'
 import {
   defaultDeviceName,
   detectMobilePlatform,
@@ -188,7 +188,7 @@ export interface MobileStoreState {
     readonly interactionMode?: 'default' | 'plan'
     readonly options?: Array<{ readonly id: string; readonly value: string | boolean }>
   }) => Promise<string | null>
-  sendThreadCommand: (threadId: string, command: ConversationThreadCommand) => Promise<boolean>
+  sendThreadCommand: (threadId: string, command: MobileThreadCommand) => Promise<boolean>
   createTodo: (input: { readonly title: string; readonly priority?: 'P0' | 'P1' | 'P2' | 'P3'; readonly projectId?: string }) => Promise<boolean>
   updateTodoStatus: (todoId: string, status: 'pending' | 'converted' | 'dismissed', projectId?: string) => Promise<boolean>
 }
@@ -440,7 +440,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     openThread(threadId) {
       haptics.impactLight()
-      set({ activeThreadId: threadId, composingNewThread: false, diffSheetRunId: null })
+      set({ activeThreadId: threadId, activeThreadDetail: null, composingNewThread: false, diffSheetRunId: null })
       void get().loadThreadDetail(threadId)
     },
 
@@ -982,6 +982,10 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         }
         return true
       } catch (error) {
+        if ((command.type === 'thread.stop' || command.type === 'run.interrupt') &&
+          error instanceof MobileApiRequestError && error.status === 409 && get().activeThreadId === threadId) {
+          void get().loadThreadDetail(threadId, true)
+        }
         handleApiError(error, '操作提交失败')
         get().pushToast('error', error instanceof Error ? error.message : '操作提交失败')
         return false

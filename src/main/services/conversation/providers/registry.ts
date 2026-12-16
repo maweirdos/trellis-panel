@@ -158,6 +158,7 @@ export type ConversationDriverEventListener = (event: ConversationDriverTurnEven
 
 export interface ConversationStartTurnContext {
   readonly requestId: string
+  readonly recordTaskWrites?: true
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
   readonly modelOptions?: ProviderOptionSelections

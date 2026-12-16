@@ -19,7 +19,7 @@ import type { ProjectRoleSnapshot } from '../../services/conversation/project-ro
 import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
 import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
 import { expandAssistantCitationsForProvider } from '../../../shared/conversation/assistantCitationText'
-import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER, resolveConversationThreadAgent } from '../../../shared/conversation/agent-binding'
+import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER, CONVERSATION_TASK_EXECUTION_TAG, resolveConversationThreadAgent } from '../../../shared/conversation/agent-binding'
 import { classifyConversationFailure } from '../../../shared/conversation/failure-taxonomy'
 import { ThreadMessageIntake } from '../../services/conversation/orchestration/ThreadMessageIntake'
 import { ConversationEventSink } from '../../services/conversation/orchestration/EventSink'
@@ -78,9 +78,9 @@ import {
 } from '../../services/conversation/providers/registry'
 import type { ResourceTier } from '../../../shared/resource-tier'
 import { DaemonError } from '../../platform/errors'
-import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
-import type { WorkcopyOwner } from '../../../shared/workcopy-use'
-import { resolveWorkcopy } from '../../services/workcopy-use/identity'
+import { sameWorkcopy, type WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
+import type { WorkcopyIdentity, WorkcopyOwner } from '../../../shared/workcopy-use'
+import { assertWorkcopyObservation, resolveWorkcopy } from '../../services/workcopy-use/identity'
 import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '../../services/conversation/orchestration/DelegatedWorktree'
 import { pathKey } from '../../services/task-conversations/lib/paths'
 import type {
@@ -125,6 +125,7 @@ export interface ConversationRuntimePorts {
 
 type CommandAuthority = ConversationAuthority & {
   readonly taskContext?: string
+  readonly requireActiveTurn?: true
   readonly personalPreference?: PersonalConversationSend
   readonly collaboration?: {
     readonly writer?: DriverIdentity['worktreeWriter']
@@ -159,6 +160,7 @@ interface ActiveTurn {
   readonly ordinal: number
   readonly attemptId: string
   readonly driver: ConversationDriverSession
+  readonly driverKind: string
   readonly nativeThreadId: string
   readonly executionRoot: string
   readonly authority: CommandAuthority
@@ -226,7 +228,7 @@ export class ConversationRuntime {
   private readonly commandRouter: CommandRouter<ActiveTurn, CommandAuthority>
   private readonly storageId: string
   private readonly deadlines
-  private readonly dispatches = new Map<string, { root: string; work: Promise<void> }>()
+  private readonly dispatches = new Map<string, { root: string; work: Promise<void>; piWorkcopy?: WorkcopyIdentity }>()
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private readonly authorizations = new Map<string, CommandAuthority>()
   private readonly threadArtifactMcps = new Map<string, OpenArtifactMcpGrant>()
@@ -1359,7 +1361,8 @@ export class ConversationRuntime {
         const steerTurn = turn.driver.steerTurn.bind(turn.driver)
         const originalText = this.commands.readUserMessage(steerRunId).text
         const baseSteerText = authority.binding.kind === 'collaboration' ? originalText : expandAssistantCitationsForProvider(originalText)
-        const steerHidden = command.type === 'message.dispatch' ? command.hiddenContext?.trim() : undefined
+        const steerHidden = command.type === 'message.dispatch' ? command.hiddenContext?.trim()
+          : (JSON.parse(effect.payload_json) as { hiddenContext?: string }).hiddenContext?.trim()
         const text = steerHidden ? `${steerHidden}\n\n${baseSteerText}` : baseSteerText
         invoke = () => steerTurn({ ...input, text })
       } else if (command.type === 'runtime-request.respond' && turn.driver.respondToRuntimeRequest) {
@@ -1468,7 +1471,7 @@ export class ConversationRuntime {
     if (this.dispatches.has(commandId)) return
     const authority = this.authorizations.get(commandId) ?? current
     this.scheduleWork(commandId, authority, () => this.drainOne(commandId, authority), () => {
-      this.authorizations.delete(commandId)
+      if (this.commands.effect(commandId)?.status !== 'pending') this.authorizations.delete(commandId)
       this.scheduleNext(threadId, current)
     })
   }
@@ -1524,6 +1527,22 @@ export class ConversationRuntime {
     this.turnStart.assertNativeBindingConfiguration(threadId, fingerprint, instanceId)
   }
 
+  private async waitForPiWorkcopy(commandId: string, root: string, instanceId: string): Promise<WorkcopyIdentity | undefined> {
+    const dispatch = this.dispatches.get(commandId)
+    if (!dispatch) throw new DaemonError('E_CONFLICT', '原派发已失效。')
+    const identity = resolveWorkcopy(root)
+    // Reserve before yielding so simultaneous starts cannot both pass the queue.
+    // The Pi driver still acquires the real writer lease immediately before input.
+    const earlier = [...this.dispatches.values()].filter(item => item.piWorkcopy && sameWorkcopy(item.piWorkcopy, identity))
+    dispatch.piWorkcopy = identity
+    if (earlier.length) await Promise.all(earlier.map(item => item.work))
+    // A forced stop can end the turn before its driver has released the process and writer lease.
+    const owned = this.sessions.processes.get(driverSlotKey(instanceId, root))
+    const closing = owned && this.sessions.closingDrivers.get(owned.driver)
+    if (closing) await awaitDeadline(closing, this.deadlines.close, '等待原 Pi 引擎关闭')
+    if (earlier.length || closing) return identity
+  }
+
   private async drainOne(commandId: string, authority: CommandAuthority): Promise<void> {
     this.ports.assertOwner()
     const row = this.commands.effect(commandId)
@@ -1534,6 +1553,19 @@ export class ConversationRuntime {
     let cwd = projectRoot
     const threadId = row.thread_id
     const completion = completionIntent(row)
+    const queued = authority.binding.kind === 'personal' ? this.commands.run(threadId, runId) : undefined
+    let waitedFor: WorkcopyIdentity | undefined
+    let admissionFailure: unknown
+    if (queued && this.driverRegistry.get(queued.provider_instance_id)?.driverKind === 'pi') {
+      try {
+        this.assertSpawnAuthority(threadId, authority)
+        waitedFor = await this.waitForPiWorkcopy(commandId, projectRoot, queued.provider_instance_id)
+      } catch (error) {
+        admissionFailure = error
+      }
+      // Cancellation, reordering and queue pause remain available until the worker claims this exact command.
+      if (this.closing || this.commands.nextCommand(threadId, command => this.authorizations.has(command)) !== commandId) return
+    }
     const attemptId = this.worker.claim(row)
     if (!attemptId) return
     let turn: ActiveTurn | undefined
@@ -1541,7 +1573,9 @@ export class ConversationRuntime {
     let writerSlot: string | undefined
     let preparingWorktree = false
     try {
+      if (admissionFailure) throw admissionFailure
       await this.assertCurrent(threadId, authority)
+      if (waitedFor) assertWorkcopyObservation(resolveWorkcopy(projectRoot), waitedFor)
       this.worker.assertAttempt(row, attemptId)
       const run = this.commands.run(threadId, runId)
       if (!run) throw new Error('The accepted run is missing.')
@@ -1741,8 +1775,10 @@ export class ConversationRuntime {
       } : undefined
       const requestedPreferences = !compaction && !completion && !related && authority.binding.kind === 'personal' &&
         authority.personalPreference?.commandId === row.command_id ? authority.personalPreference : undefined
-      const preferenceThread = requestedPreferences ? this.projections.readThreadPayload(threadId) : undefined
-      const preferences = preferenceThread && !resolveConversationThreadAgent(JSON.parse(preferenceThread.payload_json))
+      const piPersonal = registration.driverKind === 'pi' && authority.binding.kind === 'personal' && !restricted && !compaction && !completion
+      const threadRow = requestedPreferences || piPersonal ? this.projections.readThreadPayload(threadId) : undefined
+      const thread = threadRow && JSON.parse(threadRow.payload_json)
+      const preferences = requestedPreferences && thread && !resolveConversationThreadAgent(thread)
         ? requestedPreferences : undefined
       const injected = await preferences?.load().catch(() => null)
       const explicitTurnHiddenContext = intent.hiddenContext?.trim() || undefined
@@ -1815,7 +1851,7 @@ export class ConversationRuntime {
       ],
       [...(relation?.hostEvents ?? []), ...(handoff ? [lifecycleEvent(threadId, { kind: 'handoff', handoff }, runId, startedAt)] : [])])
       this.sessions.loadedThreads.set(threadId, { driver, nativeThreadId })
-      const active: ActiveTurn = { row, runId, ordinal: run.ordinal, attemptId, driver, nativeThreadId, executionRoot: cwd, authority,
+      const active: ActiveTurn = { row, runId, ordinal: run.ordinal, attemptId, driver, driverKind: registration.driverKind, nativeThreadId, executionRoot: cwd, authority,
         configurationFingerprint: expectedFingerprint, completion, writerSlot, collaborationSteer }
       active.waitForControlTurn = new Promise(resolve => { active.signalControlTurn = resolve })
       turn = active
@@ -1846,6 +1882,7 @@ export class ConversationRuntime {
           runtimeMode: threadModes.runtimeMode,
           interactionMode: threadModes.interactionMode,
           modelOptions: selection.options,
+          ...(piPersonal && thread?.tags?.includes(CONVERSATION_TASK_EXECUTION_TAG) && { recordTaskWrites: true as const }),
           assertCurrent: sendFence,
           ...(artifactMcp ? { artifactMcp } : {}),
           ...((restricted || managedExecution) && { assertAuthorized: () => this.assertCurrent(threadId, authority) }),
