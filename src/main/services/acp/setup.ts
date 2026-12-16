@@ -1,18 +1,18 @@
 /** Explicit, pinned adapter provisioning. Discovery and Start never install. */
 import { getUserDataPath, isPackagedApp, showHostOpenDialog } from '../../platform/host-env'
 import { execFile, spawn, type ChildProcess } from 'child_process'
-import { realpathSync, statSync } from 'fs'
+import { readFileSync, realpathSync, statSync } from 'fs'
 import { dirname, isAbsolute, join, normalize } from 'path'
-import type { AcpAgentConfig, AcpAgentStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress, Settings } from '../../../shared/types'
+import type { AcpAgentConfig, AcpAgentStatus, AcpCliUpdateStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress, Settings } from '../../../shared/types'
 import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
 import { getSettings, setSettings } from '../store'
 import { acpDataPath, writeJson } from './metadata'
-import { errorMessage } from './types'
+import { errorMessage, objectValue } from './types'
 import { resolveNodeRuntime, validateNodeExecutable, type NodeExecutable, type NodeRuntime } from '../../platform/managed-node'
 import { resolveZcodeInstallation } from './zcode-installation'
 import { builtinCli, findExecutable, regularFile, resolveZcodeExecutableFor } from './builtin-executables'
 import { builtinRuntimeEnvironment, resolveAdapterEntry, resolveBuiltinAcpLaunch, selectedPiCli, validateBuiltinAcpLaunch, validatePiSetup } from './builtin-launch'
-import { ACP_PRESETS, MANAGED_ADAPTERS, isAcpPresetId, type AcpPresetId, type ManagedAdapterId } from './runtime-catalog'
+import { ACP_PRESETS, CLI_UPDATE_TARGETS, MANAGED_ADAPTERS, isAcpPresetId, isCliUpdateTargetId, type AcpPresetId, type CliUpdateTargetId, type ManagedAdapterId } from './runtime-catalog'
 import { prepareBundledZcodeStartup } from './zcode-startup'
 import { piEngineAvailable, piEngineEntry, piRuntimeDefinition } from '../pi/catalog'
 import { PI_VERSION } from '../pi/protocol'
@@ -47,8 +47,10 @@ let probeInFlight: Promise<AcpAgentStatus[]> | undefined
 let probeQueriesRegistry = false
 let inventoryFinishedAt = 0
 const LOCAL_INVENTORY_TTL_MS = 1000
-const LATEST_VERSION_TTL_MS = 5 * 60_000
+const LATEST_VERSION_TTL_MS = 10 * 60_000
+const NPM_PREFIX_TTL_MS = 5 * 60_000
 const latestVersions = new Map<string, { checkedAt: number; version?: string }>()
+const npmGlobalPrefixes = new Map<string, { checkedAt: number; prefix?: string }>()
 type DiscoveryRead<T> = { pending: boolean; value: Promise<T> }
 const runtimeVersions = new Map<string, DiscoveryRead<string | undefined>>()
 const inventoryNodeChecks = new Map<string, DiscoveryRead<NodeExecutable>>()
@@ -160,11 +162,19 @@ function runtimeDefinitionsFor(settings: Settings['acp']): AcpAgentConfig[] {
   return items
 }
 
-/** 宽松读取 CLI --version 输出中的首个版本号形态 token，避免把横幅文案当版本展示。 */
+/** 宽松读取 CLI --version 输出中的首个合法版本号 token，兼容前缀（如 `2.1.330 (Claude Code)`）与后缀（如 `codex-cli 0.177.4`）格式。 */
 function versionToken(output: string): string | undefined {
-  const line = output.split(/\r?\n/).find((entry) => entry.trim().length > 0)
-  const token = line?.trim().split(/\s+/).at(-1)?.replace(/^v(?=\d)/, '')
-  return token && /^\d[\w.\-+]*$/.test(token) ? token : undefined
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    for (const rawToken of line.split(/\s+/)) {
+      const candidate = rawToken.replace(/^v(?=\d)/i, '').replace(/^[([]+|[)\],.;:]+$/g, '')
+      if (parseReleaseVersion(candidate)) return candidate
+    }
+    const fallback = line.split(/\s+/).at(-1)?.replace(/^v(?=\d)/i, '')
+    if (fallback && /^\d[\w.\-+]*$/.test(fallback)) return fallback
+  }
+  return undefined
 }
 
 /** Keys include the physical file identity. Only a full scan executes a known
@@ -245,6 +255,120 @@ async function latestNativeVersion(packageName: string, source: string, node: No
   return version
 }
 
+async function cachedNpmGlobalPrefix(node: NodeRuntime | undefined, force = false): Promise<string | undefined> {
+  if (!node) return undefined
+  const npmCli = npmCliFor(node.path)
+  if (!npmCli) return undefined
+  const key = JSON.stringify([node.path, process.env.npm_config_prefix ?? '', process.env.PREFIX ?? ''])
+  const cached = npmGlobalPrefixes.get(key)
+  if (!force && cached && Date.now() - cached.checkedAt < NPM_PREFIX_TTL_MS) return cached.prefix
+  let prefix: string | undefined
+  try {
+    const output = await run(node.path, [npmCli, 'prefix', '-g'], 8000)
+    if (isAbsolute(output)) prefix = output
+  } catch { /* Unknown prefix leaves auto-update disabled. */ }
+  npmGlobalPrefixes.set(key, { checkedAt: Date.now(), prefix })
+  if (npmGlobalPrefixes.size > 16) {
+    const oldest = npmGlobalPrefixes.keys().next().value
+    if (oldest !== undefined) npmGlobalPrefixes.delete(oldest)
+  }
+  return prefix
+}
+
+function readNpmGlobalPackageVersion(executablePath: string, packageName: string): string | undefined {
+  const segments = packageName.split('/')
+  const dir = dirname(executablePath)
+  const candidates = [
+    join(dir, 'node_modules', ...segments, 'package.json'),
+    join(dir, '..', 'lib', 'node_modules', ...segments, 'package.json'),
+  ]
+  for (const manifestPath of candidates) {
+    if (!regularFile(manifestPath)) continue
+    try {
+      const stat = statSync(manifestPath)
+      if (stat.size <= 0 || stat.size > 512 * 1024) continue
+      const parsed = objectValue(JSON.parse(readFileSync(manifestPath, 'utf8')))
+      if (parsed.name === packageName && typeof parsed.version === 'string' && parseReleaseVersion(parsed.version)) {
+        return parsed.version
+      }
+    } catch { /* Fall back to CLI --version. */ }
+  }
+  return undefined
+}
+
+function resolveManagedCliExecutable(
+  targetId: CliUpdateTargetId,
+  settings: Settings['acp']
+): { path: string; manual: boolean } | undefined {
+  const spec = CLI_UPDATE_TARGETS[targetId]
+  const overridePath = process.env[spec.envOverrideKey]
+  if (overridePath) {
+    return isAbsolute(overridePath) && regularFile(overridePath) ? { path: overridePath, manual: true } : undefined
+  }
+  const env = acpSpawnEnv(process.env, acpProcessEnv(settings?.runtimeDefaults?.[spec.runtimeId] ?? {}, process.platform), process.platform)
+  const auto = findExecutable(spec.commandName, env)
+  return auto ? { path: auto, manual: false } : undefined
+}
+
+function npmGlobalBinTargets(prefix: string, commandName: string): string[] {
+  const binDirectory = process.platform === 'win32' ? prefix : join(prefix, 'bin')
+  return (process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1', ''] : [''])
+    .map(suffix => join(binDirectory, `${commandName}${suffix}`))
+}
+
+async function probeCliUpdate(
+  targetId: CliUpdateTargetId,
+  settings: Settings['acp'],
+  node: NodeRuntime | undefined,
+  refresh: boolean
+): Promise<AcpCliUpdateStatus | undefined> {
+  const spec = CLI_UPDATE_TARGETS[targetId]
+  const detected = resolveManagedCliExecutable(targetId, settings)
+  if (!detected) return undefined
+  let fileIdentity = detected.path
+  try {
+    const st = statSync(detected.path, { bigint: true })
+    fileIdentity = JSON.stringify([realpathSync.native(detected.path), String(st.size), String(st.mtimeNs)])
+  } catch { /* Keep lexical path fallback. */ }
+  const sourceIdentity = JSON.stringify([targetId, fileIdentity, node?.path ?? ''])
+  const currentVersion = readNpmGlobalPackageVersion(detected.path, spec.npmPackage)
+    ?? await runtimeVersion(sourceIdentity, detected.path, ['--version'], refresh)
+  const validCurrent = parseReleaseVersion(currentVersion) ? currentVersion : undefined
+  const latestVersion = validCurrent
+    ? await latestNativeVersion(spec.npmPackage, sourceIdentity, node, refresh)
+    : undefined
+  const comparison = compareReleaseVersions(validCurrent, latestVersion)
+  const status: AcpCliUpdateStatus['status'] = comparison === undefined
+    ? 'unknown'
+    : comparison < 0
+      ? 'available'
+      : comparison === 0
+        ? 'current'
+        : 'ahead'
+  const prefix = await cachedNpmGlobalPrefix(node)
+  const belongsToNpm = Boolean(prefix && !detected.manual && npmGlobalBinTargets(prefix, spec.commandName).some(target => sameExecutable(detected.path, target)))
+  const blockedReason = detected.manual
+    ? `已通过 ${spec.envOverrideKey} 指定自定义路径，请使用原安装方式更新`
+    : !validCurrent
+      ? refresh ? '无法核实当前 CLI 版本，请使用原安装方式更新' : '点击探测查看本机版本与可用更新'
+      : !node || !npmCliFor(node.path)
+        ? '未找到包含 npm 的独立 Node.js，请先配置 Node 路径'
+        : !belongsToNpm
+          ? `当前 ${spec.name} CLI 不属于所选 npm 全局安装目录，请使用原安装方式更新`
+          : undefined
+  return {
+    targetId,
+    name: spec.name,
+    packageName: spec.npmPackage,
+    ...(validCurrent ? { currentVersion: validCurrent } : {}),
+    ...(latestVersion ? { latestVersion } : {}),
+    status,
+    canAutoUpdate: !blockedReason && status !== 'ahead',
+    ...(blockedReason ? { blockedReason } : {}),
+    executablePath: detected.path,
+  }
+}
+
 export function resolveZcodeExecutable(): { path: string; manual: boolean } | undefined {
   const settings = getSettings().acp
   const env = acpSpawnEnv(process.env, acpProcessEnv(settings?.runtimeDefaults?.zcode ?? {}, process.platform), process.platform)
@@ -314,6 +438,12 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
     if (isManaged(config)) {
       const inspection = inspectInstalledManaged(config.id)
       const entry = inspection.status === 'ready' ? inspection.entry : undefined
+      const cliTargetId: CliUpdateTargetId | undefined = config.id === 'codex'
+        ? 'codex-cli'
+        : config.id === 'claude'
+          ? 'claude-cli'
+          : undefined
+      const cliUpdate = cliTargetId ? await probeCliUpdate(cliTargetId, settings, node, queryRegistry) : undefined
       const adapterLine = inspection.status === 'ready'
         ? '适配器已安装；认证和 ACP v2 就绪状态将在启动时验证'
         : inspection.status === 'incomplete'
@@ -321,6 +451,7 @@ async function probe(queryRegistry: boolean, settings: Settings['acp'], definiti
           : '请显式安装此 Runtime；启动不会自动下载'
       return { ...base, available: !!node && !!entry, health: !node ? 'executable_missing' : !entry ? 'adapter_missing' : 'not_checked',
         adapterVersion: BUILTINS[config.id].version, setupRequired: !entry,
+        ...(cliUpdate ? { cliUpdate } : {}),
         diagnostics: [nodeError || `Node ${node?.version}；ACP v2 运行时`, adapterLine, NATIVE_TOOLS_DIAGNOSTIC] }
     }
     if (isBuiltinAcpPreset(config)) return probeBuiltin(config, settings, node, queryRegistry)
@@ -763,7 +894,7 @@ async function setupNativeRuntime(
     }
     packages.push(`${ACP_PRESETS['pi-acp'].dependency.npmPackage}@${PI_VERSION}`)
   }
-  const commandSummary = `npm install -g ${packages.join(' ')}`
+  const commandSummary = `npm install -g --prefix ${prefix} ${packages.join(' ')}`
   tracker.patch({ targetVersion: exactVersion, commandSummary })
   tracker.setPhase('installing', repairPi ? `正在安装 Pi CLI v${PI_VERSION}` : `正在下载并安装 v${exactVersion}`, `执行 ${commandSummary}`)
   tracker.appendLog(`> ${commandSummary}`)
@@ -803,8 +934,100 @@ async function setupNativeRuntime(
   return refreshed
 }
 
+async function setupCliUpdateRuntime(
+  targetId: CliUpdateTargetId,
+  settings: Settings['acp'],
+  node: NodeRuntime,
+  npmCli: string,
+  tracker: SetupProgressTracker
+): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> {
+  const spec = CLI_UPDATE_TARGETS[targetId]
+  const detected = resolveManagedCliExecutable(targetId, settings)
+  if (!detected) return tracker.fail(ipcFail(IpcErrorCode.NotFound, `未检测到本机 ${spec.name} CLI，未执行更新`))
+  if (detected.manual) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, `已通过 ${spec.envOverrideKey} 指定自定义路径，请使用原安装方式更新`))
+  tracker.setPhase('reading_version', '正在读取当前版本与全局安装目录', `检测本机 ${spec.commandName}`)
+  let version = readNpmGlobalPackageVersion(detected.path, spec.npmPackage)
+  if (!version) {
+    try { version = versionToken(await run(detected.path, ['--version'])) } catch { /* Unknown version must not select package. */ }
+  }
+  if (!parseReleaseVersion(version)) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, `无法读取当前 ${spec.name} CLI 版本，未执行更新`))
+  }
+  tracker.patch({ currentVersion: version })
+  tracker.appendLog(`当前已安装版本：v${version}（${detected.path}）`)
+  const prefix = await cachedNpmGlobalPrefix(node, true)
+  if (!prefix) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法确认 npm 全局安装目录，未安装任何软件包'))
+  tracker.appendLog(`npm 全局安装目录：${prefix}`)
+  const targets = npmGlobalBinTargets(prefix, spec.commandName)
+  if (!targets.some(target => sameExecutable(detected.path, target))) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, `当前 ${spec.name} CLI 不属于所选 npm 的全局安装目录，请使用原安装方式更新`))
+  }
+  const sourceIdentity = JSON.stringify([targetId, detected.path, node.path])
+  tracker.setPhase('checking_registry', '正在查询 npm 仓库目标版本', `查询 ${spec.npmPackage}`)
+  const latest = await latestNativeVersion(spec.npmPackage, sourceIdentity, node, true)
+  if (!latest) return tracker.fail(ipcFail(IpcErrorCode.Io, '无法读取更新版本，未安装任何软件包；请检查网络后重试'))
+  if ((compareReleaseVersions(version, latest) ?? 0) > 0) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '当前版本高于注册表版本，未执行降级'))
+  }
+  const recheckDetected = resolveManagedCliExecutable(targetId, getSettings().acp)
+  if (!recheckDetected || recheckDetected.manual || !sameExecutable(recheckDetected.path, detected.path)) {
+    return tracker.fail(ipcFail(IpcErrorCode.Conflict, '程序来源已变化，未安装任何软件包；请重新探测'))
+  }
+  const exactVersion = latest
+  const packageSpec = `${spec.npmPackage}@${exactVersion}`
+  const commandSummary = `npm install -g --prefix ${prefix} ${packageSpec}`
+  tracker.patch({ targetVersion: exactVersion, commandSummary })
+  tracker.setPhase('installing', `正在下载并更新至 v${exactVersion}`, commandSummary)
+  tracker.appendLog(`> ${commandSummary}`)
+  await runStreamed(
+    node.path,
+    [npmCli, 'install', '-g', '--prefix', prefix, '--no-audit', '--no-fund', '--loglevel=http', packageSpec],
+    {
+      timeout: MANAGED_RUNTIME_SETUP_TIMEOUT_MS,
+      onPid: pid => tracker.patch({ pid }),
+      onLine: line => tracker.appendLog(line)
+    }
+  )
+  tracker.patch({ pid: undefined })
+  tracker.setPhase('verifying', '正在核验更新后的 CLI 版本', `检查 ${spec.commandName} 的安装结果`)
+  const afterDetected = resolveManagedCliExecutable(targetId, getSettings().acp)
+  if (!afterDetected || afterDetected.manual || !sameExecutable(afterDetected.path, detected.path)) {
+    return tracker.fail(ipcFail(IpcErrorCode.Conflict, 'npm 更新已结束，但当前 CLI 路径已变化，请重新探测并核对'))
+  }
+  let installedVersion = readNpmGlobalPackageVersion(afterDetected.path, spec.npmPackage)
+  if (!installedVersion) {
+    try { installedVersion = versionToken(await run(afterDetected.path, ['--version'])) } catch { /* Report mismatch below. */ }
+  }
+  if (compareReleaseVersions(installedVersion, exactVersion) !== 0) {
+    return tracker.fail(ipcFail(IpcErrorCode.Io, `npm 更新已结束，但当前 ${spec.name} 版本未匹配目标版本 v${exactVersion}，请核对安装目录`))
+  }
+  tracker.appendLog(`版本核验通过：v${installedVersion ?? exactVersion}`)
+  tracker.setPhase('refreshing', '正在刷新本机 Runtime 状态', '重新同步引擎清单')
+  const refreshed = await listAcpAgents(true)
+  tracker.succeed(version && version !== exactVersion ? `已从 v${version} 升级至 v${exactVersion}` : `已更新至 v${exactVersion}`, exactVersion)
+  return refreshed
+}
+
 export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> {
   const settings = structuredClone(getSettings().acp)
+  if (isCliUpdateTargetId(id)) {
+    const pending = setups.get(id)
+    if (pending) return pending
+    const tracker = createSetupTracker(id, 'upgrade')
+    const task = (async (): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> => {
+      try {
+        const node = await externalNodeFor(settings, { npm: true })
+        const npmCli = npmCliFor(node.path)
+        if (!npmCli) return tracker.fail(ipcFail(IpcErrorCode.NotFound, '选定 Node 旁未找到 npm-cli.js，请选择包含 npm 的 Node 安装'))
+        tracker.appendLog(`使用 Node ${node.version}（${node.path}）`)
+        return await setupCliUpdateRuntime(id, settings, node, npmCli, tracker)
+      } catch (error) {
+        return tracker.fail(ipcFail(IpcErrorCode.Io, `CLI 更新失败：${errorMessage(error)}${stderrTail(error)}`))
+      }
+    })()
+    setups.set(id, task)
+    try { return await task } finally { setups.delete(id) }
+  }
   const config = runtimeDefinitionsFor(settings).find(item => item.id === id)
   if (config && !isSupportedRuntimeSnapshot(config)) return ipcFail(IpcErrorCode.Unavailable, LEGACY_CUSTOM_RUNTIME_ERROR)
   if (config?.launchKind === 'sdk') return listAcpAgents(true)

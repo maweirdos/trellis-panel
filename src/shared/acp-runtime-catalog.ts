@@ -44,6 +44,28 @@ export const NATIVES = {
   gemini: ACP_PRESETS.gemini,
   'pi-acp': ACP_PRESETS['pi-acp'],
 } as const
+export const CLI_UPDATE_TARGETS = {
+  'codex-cli': {
+    runtimeId: 'codex',
+    name: 'Codex',
+    commandName: 'codex',
+    npmPackage: '@openai/codex',
+    brand: 'codex',
+    envOverrideKey: 'CODEX_EXECUTABLE',
+  },
+  'claude-cli': {
+    runtimeId: 'claude',
+    name: 'Claude Code',
+    commandName: 'claude',
+    npmPackage: '@anthropic-ai/claude-code',
+    brand: 'claude-code',
+    envOverrideKey: 'CLAUDE_EXECUTABLE',
+  },
+} as const
+export type CliUpdateTargetId = keyof typeof CLI_UPDATE_TARGETS
+export function isCliUpdateTargetId(id: string): id is CliUpdateTargetId {
+  return Object.hasOwn(CLI_UPDATE_TARGETS, id)
+}
 export type BuiltinId = keyof typeof BUILTINS
 export type NativeId = keyof typeof NATIVES
 export type BundledId = keyof typeof BUNDLED

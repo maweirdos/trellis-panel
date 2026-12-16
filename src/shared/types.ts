@@ -1585,6 +1585,19 @@ export interface AcpAgentConfig {
   env?: Array<{ key: string; value: string }>
 }
 
+/** 本机全局 CLI 更新状态（独立于托管 ACP 适配器版本，用于 Codex / Claude Code 等主引擎 CLI 的版本检测与一键更新）。 */
+export interface AcpCliUpdateStatus {
+  targetId: string
+  name: string
+  packageName: string
+  currentVersion?: string
+  latestVersion?: string
+  status: 'unknown' | 'current' | 'available' | 'ahead'
+  canAutoUpdate: boolean
+  blockedReason?: string
+  executablePath?: string
+}
+
 /** 注册表条目 + 本机可用性探测结果 */
 export interface AcpAgentStatus extends AcpAgentConfig {
   available: boolean
@@ -1597,6 +1610,8 @@ export interface AcpAgentStatus extends AcpAgentConfig {
   latestVersion?: string
   releaseChannel?: 'v1' | 'v2'
   updateStatus?: 'unknown' | 'current' | 'available' | 'ahead'
+  /** 本机主引擎 CLI（如 Codex / Claude Code）的独立版本检测与更新状态。 */
+  cliUpdate?: AcpCliUpdateStatus
   /** 阻止 npm 全局安装覆盖未知版本或另一来源的程序。 */
   setupBlockedReason?: string
   /** 独立于当前通道的维护更新；只提供官方迁移指南。 */
