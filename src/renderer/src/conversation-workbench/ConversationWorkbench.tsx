@@ -80,6 +80,7 @@ import { ChatView } from './ChatView'
 import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLinks'
 import { ChildThreadApprovals } from './ChildThreadApprovals'
 import { ConversationActivityControls } from './ConversationActivityControls'
+import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
 import { userMessageText } from './threadProjectionModel'
@@ -1522,6 +1523,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     return visible
   }, [acknowledgedIds, draftMessage, projection?.rows, queued, reconciled.messages])
+  const headerPlan = useMemo(
+    () => selectHeaderPlan(projection?.rows, projection?.runs),
+    [projection?.rows, projection?.runs],
+  )
   const normalizedFindQuery = threadFindOpen ? threadFindQuery.trim().toLowerCase() : ''
   const findMatches = useMemo(() => findThreadMatches(rows, normalizedFindQuery), [normalizedFindQuery, rows])
   const matchedFindRowSet = useMemo(() => new Set(findMatches.map(match => match.rowId)), [findMatches])
@@ -3441,6 +3446,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           )}
         </div>}
         actions={<>
+          {headerPlan && (
+            <ConversationHeaderPlanMenu
+              item={headerPlan.item}
+              run={headerPlan.run}
+              onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
+            />
+          )}
           {!lockedThread && (
           <Dropdown
             align="right"
@@ -3622,6 +3634,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           {workdirControl}
         </div>}
         actions={<>
+          {headerPlan && (
+            <ConversationHeaderPlanMenu
+              item={headerPlan.item}
+              run={headerPlan.run}
+              onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
+            />
+          )}
           {interactive && code && !compact && !taskScope && (!target || projection?.thread.id === hostThreadId) &&
             <ConversationEngineeringActions root={root} worktreePath={projection?.thread.worktreePath}
               terminalThreadId={projectAvailable && writable && !archivedThread && !read?.error ? hostThreadId : undefined} />}

@@ -56,9 +56,12 @@
 
 .conversation-return-anchor {
   position: absolute;
-  z-index: 2;
-  inset-block-end: var(--my-space-10);
-  align-self: center;
+  z-index: 4;
+  inset-block-end: var(--my-space-12);
+  inset-inline-end: max(
+    var(--my-space-20),
+    calc((100% - var(--my-conversation-width)) / 2 + var(--my-space-12))
+  );
   max-width: min(66%, 22rem);
   display: flex;
 }

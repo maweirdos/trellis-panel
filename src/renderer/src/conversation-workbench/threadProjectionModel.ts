@@ -82,6 +82,9 @@ export type ConversationTimelineWorkEntry = {
   readonly output?: string
   readonly exitCode?: number
   readonly at?: string
+  readonly startedAtMs?: number
+  readonly completedAtMs?: number
+  readonly durationMs?: number
 }
 
 export type ConversationTimelineReasoningEntry = {
@@ -90,6 +93,9 @@ export type ConversationTimelineReasoningEntry = {
   readonly text: string
   readonly streaming: boolean
   readonly at?: string
+  readonly startedAtMs?: number
+  readonly completedAtMs?: number
+  readonly durationMs?: number
 }
 
 type ConversationTimelineEntry =
@@ -116,6 +122,7 @@ export type ConversationTimelineRow =
   | {
       readonly kind: 'work-group'
       readonly id: string
+      readonly durationMs?: number
       readonly entries: readonly ConversationTimelineWorkEntry[]
     }
   | {
@@ -304,6 +311,85 @@ function timelineTime(value: string | { readonly epochMilliseconds: number } | n
   return time !== undefined && Number.isFinite(time) ? time : undefined
 }
 
+function itemTiming(
+  startedAt: string | { readonly epochMilliseconds: number } | null | undefined,
+  completedAt: string | { readonly epochMilliseconds: number } | null | undefined,
+): { readonly startedAtMs?: number; readonly completedAtMs?: number; readonly durationMs?: number } {
+  const startedAtMs = timelineTime(startedAt)
+  const completedAtMs = timelineTime(completedAt)
+  const durationMs = startedAtMs !== undefined && completedAtMs !== undefined && completedAtMs > startedAtMs
+    ? completedAtMs - startedAtMs
+    : undefined
+  return {
+    ...(startedAtMs !== undefined ? { startedAtMs } : {}),
+    ...(completedAtMs !== undefined ? { completedAtMs } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+  }
+}
+
+function computeEntriesDurationMs(entries: readonly ProcessEntry[]): number {
+  let earliest = Number.POSITIVE_INFINITY
+  let latest = Number.NEGATIVE_INFINITY
+  let sum = 0
+  for (const entry of entries) {
+    if (entry.kind === 'message') continue
+    if (entry.startedAtMs !== undefined && entry.startedAtMs < earliest) earliest = entry.startedAtMs
+    if (entry.completedAtMs !== undefined && entry.completedAtMs > latest) latest = entry.completedAtMs
+    if (entry.durationMs !== undefined && entry.durationMs > 0) sum += entry.durationMs
+  }
+  if (Number.isFinite(earliest) && Number.isFinite(latest) && latest > earliest) {
+    return latest - earliest
+  }
+  return sum
+}
+
+const MAX_DYNAMIC_TOOL_OUTPUT_CHARS = 32_000
+
+function clipToolOutput(text: string): string | undefined {
+  const trimmed = text.trimEnd()
+  if (!trimmed) return undefined
+  return trimmed.length > MAX_DYNAMIC_TOOL_OUTPUT_CHARS
+    ? `${trimmed.slice(0, MAX_DYNAMIC_TOOL_OUTPUT_CHARS)}\n…`
+    : trimmed
+}
+
+function extractDynamicToolOutput(output: unknown): string | undefined {
+  if (output == null) return undefined
+  if (typeof output === 'string') return clipToolOutput(output)
+  if (Array.isArray(output)) {
+    const parts: string[] = []
+    for (const part of output) {
+      if (typeof part === 'string') {
+        parts.push(part)
+      } else if (part && typeof part === 'object' && 'text' in part && typeof (part as { text?: unknown }).text === 'string') {
+        parts.push((part as { text: string }).text)
+      }
+    }
+    if (parts.length > 0) return clipToolOutput(parts.join('\n'))
+  }
+  if (typeof output === 'object') {
+    const record = output as Record<string, unknown>
+    if (Array.isArray(record.content)) {
+      const nested = extractDynamicToolOutput(record.content)
+      if (nested) return nested
+    }
+    for (const key of ['markdown', 'text', 'content', 'output', 'result'] as const) {
+      if (typeof record[key] === 'string' && record[key].trim()) {
+        return clipToolOutput(record[key])
+      }
+    }
+    try {
+      const serialized = JSON.stringify(output, null, 2)
+      if (serialized && serialized !== '{}' && serialized !== '[]') {
+        return clipToolOutput(serialized)
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
 export function runStartIso(run: ConversationRun | undefined): string | null {
   const time = timelineTime(run?.startedAt ?? run?.requestedAt)
   if (time === undefined) return null
@@ -343,9 +429,11 @@ function groupWorkEntries(
   const flush = (): void => {
     if (!bucket.length) return
     const first = bucket[0]
+    const durationMs = computeEntriesDurationMs(bucket)
     grouped.push({
       kind: 'work-group',
       id: `work-group:${runId}:${groupIndex++}:${first.id}`,
+      ...(durationMs > 0 ? { durationMs } : {}),
       entries: bucket,
     })
     bucket = []
@@ -405,10 +493,11 @@ function completedWorkLog(
   let foldIndex = 0
   const flushProcessSegment = (): void => {
     if (!segment.length) return
+    const segmentDuration = computeEntriesDurationMs(segment)
     rows.push({
       kind: 'work-fold',
       id: foldIndex === 0 ? `work-fold:${run.id}` : `work-fold:${run.id}:${foldIndex}`,
-      durationMs: foldIndex === 0 ? durationMs : 0,
+      durationMs: segmentDuration,
       entries: segment,
     })
     foldIndex += 1
@@ -425,6 +514,17 @@ function completedWorkLog(
     }
   }
   flushProcessSegment()
+  if (foldIndex === 1 && durationMs > 0) {
+    const singleIndex = rows.findIndex(row => row.kind === 'work-fold')
+    if (singleIndex >= 0) {
+      const single = rows[singleIndex]
+      if (single.kind === 'work-fold' && single.durationMs <= 0) {
+        rows[singleIndex] = { ...single, durationMs }
+      } else if (single.kind === 'work-fold' && rows.length === 1) {
+        rows[singleIndex] = { ...single, durationMs }
+      }
+    }
+  }
   const first = rows[0]
   if (rows.length === 1 && first.kind === 'work-fold') {
     rows[0] = { ...first, section: 'summary' }
@@ -564,6 +664,7 @@ export function deriveTimelineRows(
             ? rawInput.summary.trim()
             : undefined
           const mono = rawInput?.mono === true
+          const output = extractDynamicToolOutput(item.output)
           append({
             kind: 'work',
             id: item.id,
@@ -572,6 +673,9 @@ export function deriveTimelineRows(
             ...(mono ? { mono: true } : {}),
             toolName: item.toolName,
             state: workState(run, item),
+            ...(output ? { output } : {}),
+            ...(item.outputOmitted ? { outputOmitted: true } : {}),
+            ...itemTiming(item.startedAt, item.completedAt),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'command_execution') {
@@ -590,6 +694,7 @@ export function deriveTimelineRows(
             outputOmitted: item.outputOmitted,
             ...(item.output ? { output: item.output } : {}),
             ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
+            ...itemTiming(item.startedAt, item.completedAt),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'file_search') {
@@ -601,6 +706,7 @@ export function deriveTimelineRows(
             mono: true,
             toolName: 'file_search',
             state: workState(run, item),
+            ...itemTiming(item.startedAt, item.completedAt),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'web_search') {
@@ -611,6 +717,7 @@ export function deriveTimelineRows(
             ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
             toolName: 'web_search',
             state: workState(run, item),
+            ...itemTiming(item.startedAt, item.completedAt),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'reasoning' && item.text.trim()) {
@@ -619,6 +726,7 @@ export function deriveTimelineRows(
             id: item.id,
             text: item.text.trim(),
             streaming: isActiveRun(run) && !run.lifecycle?.foregroundEnded && (item.streaming || item.status === 'running'),
+            ...itemTiming(item.startedAt, item.completedAt),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {

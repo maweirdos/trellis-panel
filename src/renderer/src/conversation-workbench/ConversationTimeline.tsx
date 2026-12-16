@@ -728,7 +728,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         onScroll={({ nativeEvent }) => {
           if (restoring.current) return
           const distance = nativeEvent.contentSize.height - nativeEvent.layoutMeasurement.height - nativeEvent.contentOffset.y
-          setFollow(distance < FOLLOW_THRESHOLD_PX)
+          const inspectingOpen = Boolean(inspectedDisclosure.current?.isConnected && inspectedDisclosure.current.ariaExpanded === 'true')
+          if (!(inspectingOpen && nativeEvent.contentOffset.y <= 1 && distance < FOLLOW_THRESHOLD_PX)) {
+            setFollow(distance < FOLLOW_THRESHOLD_PX)
+          }
           scheduleMinimapRefresh()
           if (saveTimer.current !== undefined) window.clearTimeout(saveTimer.current)
           saveTimer.current = window.setTimeout(flushPosition, 250)
@@ -736,39 +739,46 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         onItemSizeChanged={scheduleMinimapRefresh}
         onMetricsChange={scheduleMinimapRefresh}
         onReady={restoreReadingPosition}
-        renderItem={({ item, index }) => <div
-          data-conversation-row-id={item.id}
-          data-timeline-row-kind={item.kind}
-          data-timeline-section={'section' in item ? item.section : undefined}
-          data-find-match={matchedRowIds?.has(item.id) ? 'true' : undefined}
-          data-find-current={highlightedRowId === item.id ? 'true' : undefined}
-        >
-          {assistantIdentity && startsReply(rows, index, workingAnchor) &&
-            <div className="conversation-turn-heading">{assistantIdentity}</div>}
-          <WorkSearchQuery.Provider value={highlightedRowId === item.id ? workSearch : undefined}>
-            {item.kind === 'work-fold' ? <WorkLogDisclosure
-              row={item}
-              sourceThreadId={sourceThreadId}
-              view={revealRowId === item.id ? 'all' : workLogViews.get(item.id)}
-              onViewChange={view => setWorkLogView(item.id, view)}
-            /> : item.kind === 'work-group' ? <WorkLogGroup
-              entries={item.entries}
-              open={revealRowId === item.id || workLogViews.has(item.id)}
-              onOpenChange={open => setWorkLogView(item.id, open ? 'all' : undefined)}
-            /> : <ConversationRow row={item} onQuote={onQuote} onEdit={onEdit}
-              onEditAndRerun={onEditAndRerun} inlineEdit={inlineEdit}
-              failedMessageId={failedMessageId} retryingFailedRun={retryingFailedRun}
-              onRetryFailedMessage={onRetryFailedMessage} onRollbackRun={onRollbackRun}
-              onOpenRelatedThread={onOpenRelatedThread} onStopSubagent={onStopSubagent}
-              stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
-              onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
-              forceExpandPlan={highlightedRowId === item.id} onQuotePlanStep={onQuotePlanStep}
-              onImplementPlan={onImplementPlan} onCollaboratePlan={onCollaboratePlan} implementingPlan={implementingPlan}
-              changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile}
-              taskLaunchCard={!hasOlderHistory && item.kind === 'message' && item.message.role === 'user' && item.message.id === firstUserMessageId ? taskLaunchCard : undefined} />}
-          </WorkSearchQuery.Provider>
-          {item.id === workingAnchor && workingRow}
-        </div>}
+        renderItem={({ item, index }) => {
+          const replyIdentity = assistantIdentity && startsReply(rows, index, workingAnchor) ? assistantIdentity : undefined
+          const inlineIdentityRow = item.kind === 'work-fold' || item.kind === 'work-group' || item.kind === 'reasoning'
+          return <div
+            data-conversation-row-id={item.id}
+            data-timeline-row-kind={item.kind}
+            data-timeline-section={'section' in item ? item.section : undefined}
+            data-find-match={matchedRowIds?.has(item.id) ? 'true' : undefined}
+            data-find-current={highlightedRowId === item.id ? 'true' : undefined}
+          >
+            {replyIdentity && !inlineIdentityRow &&
+              <div className="conversation-turn-heading">{replyIdentity}</div>}
+            <WorkSearchQuery.Provider value={highlightedRowId === item.id ? workSearch : undefined}>
+              {item.kind === 'work-fold' ? <WorkLogDisclosure
+                row={item}
+                sourceThreadId={sourceThreadId}
+                leadingIdentity={replyIdentity}
+                view={revealRowId === item.id ? 'all' : workLogViews.get(item.id)}
+                onViewChange={view => setWorkLogView(item.id, view)}
+              /> : item.kind === 'work-group' ? <WorkLogGroup
+                entries={item.entries}
+                durationMs={item.durationMs}
+                leadingIdentity={replyIdentity}
+                open={revealRowId === item.id || workLogViews.has(item.id)}
+                onOpenChange={open => setWorkLogView(item.id, open ? 'all' : undefined)}
+              /> : <ConversationRow row={item} leadingIdentity={replyIdentity} onQuote={onQuote} onEdit={onEdit}
+                onEditAndRerun={onEditAndRerun} inlineEdit={inlineEdit}
+                failedMessageId={failedMessageId} retryingFailedRun={retryingFailedRun}
+                onRetryFailedMessage={onRetryFailedMessage} onRollbackRun={onRollbackRun}
+                onOpenRelatedThread={onOpenRelatedThread} onStopSubagent={onStopSubagent}
+                stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
+                onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
+                forceExpandPlan={highlightedRowId === item.id} onQuotePlanStep={onQuotePlanStep}
+                onImplementPlan={onImplementPlan} onCollaboratePlan={onCollaboratePlan} implementingPlan={implementingPlan}
+                changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile}
+                taskLaunchCard={!hasOlderHistory && item.kind === 'message' && item.message.role === 'user' && item.message.id === firstUserMessageId ? taskLaunchCard : undefined} />}
+            </WorkSearchQuery.Provider>
+            {item.id === workingAnchor && workingRow}
+          </div>
+        }}
       />}
       {sourceThreadId && onCite && <AssistantSelectionToolbar viewport={scrollElement} threadId={sourceThreadId} onCite={onCite} onSideChatQuote={onSideChatQuote} />}
       {showReturn && <div className="conversation-return-anchor"><Tooltip label="回到最新消息">
@@ -813,6 +823,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
 
 function ConversationRow({
   row,
+  leadingIdentity,
   onQuote,
   onEdit,
   onEditAndRerun,
@@ -839,6 +850,7 @@ function ConversationRow({
   taskLaunchCard,
 }: {
   readonly row: Exclude<ConversationTimelineRow, { readonly kind: 'work-fold' | 'work-group' }>
+  readonly leadingIdentity?: ReactNode
   readonly onQuote?: ConversationTimelineProps['onQuote']
   readonly onEdit?: ConversationTimelineProps['onEdit']
   readonly onEditAndRerun?: ConversationTimelineProps['onEditAndRerun']
@@ -866,7 +878,7 @@ function ConversationRow({
 }): JSX.Element {
   if (row.kind === 'relation') return <ConversationTimelineRelationRow item={row.item} onOpenRelatedThread={onOpenRelatedThread}
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
-  if (row.kind === 'reasoning') return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} />
+  if (row.kind === 'reasoning') return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
   if (row.kind === 'notice') {
     return (
       <WorkLogRow

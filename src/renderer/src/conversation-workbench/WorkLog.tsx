@@ -1,12 +1,14 @@
-import { createContext, useContext, useId, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
+import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode, type RefObject } from 'react'
 import {
   Brain,
   Braces,
   Check,
   ChevronRight,
+  ChevronUp,
   CircleAlert,
   CircleMinus,
   CircleHelp,
+  Code2,
   PauseCircle,
   Copy,
   FileText,
@@ -15,7 +17,7 @@ import {
   LoaderCircle,
   Pencil,
   Search,
-  Terminal,
+  SquareTerminal,
   Wrench,
   WrapText,
 } from 'lucide-react'
@@ -23,9 +25,11 @@ import { clsx } from 'clsx'
 import { readCommandFile, stripShellWrapper, tokenizeSimpleShell } from '@shared/conversation/command-summary'
 import { ChatCodeText } from '../components/ChatCodeBlock'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
-import { Button, DisclosureGrid, Tooltip, useRetainedValue } from '../my/ui'
-import { AssistantTimelineRow, formatDuration } from './TimelineMessageRows'
-import { workOutputPresentation, type WorkOutputPresentation } from './workOutputLanguage'
+import { Button, ContentClamp, DisclosureGrid, Tooltip, useRetainedValue } from '../my/ui'
+import { ChatMarkdown } from './ChatMarkdown'
+import { formatCompactDuration, formatDuration } from './chatTimestamp'
+import { AssistantTimelineRow } from './TimelineMessageRows'
+import { isMarkdownProseOutput, prepareWorkMarkdown, workOutputPresentation, type WorkOutputPresentation } from './workOutputLanguage'
 import type { ConversationTimelineRow, ConversationTimelineWorkEntry } from './useConversationThread'
 
 export const WorkSearchQuery = createContext<{ readonly query: string; readonly entryId?: string } | undefined>(undefined)
@@ -36,12 +40,14 @@ type RowContent = {
   chip?: ReactNode
   chipMono?: boolean
   meta?: ReactNode
+  duration?: ReactNode
   wrapLabel?: boolean
 }
 
 type LineProps = Omit<ComponentProps<'div'>, 'className' | 'style' | 'children'>
 
 export type ToolCategory = 'artifact' | 'command' | 'search' | 'file' | 'edit' | 'tool'
+export type ActionGlyphKind = ToolCategory | 'thinking'
 
 interface PresentedWorkEntry {
   readonly category: ToolCategory
@@ -51,6 +57,99 @@ interface PresentedWorkEntry {
   readonly isMono: boolean
   readonly isSearchNoMatch: boolean
   readonly effectiveState: ConversationTimelineWorkEntry['state']
+}
+
+function useStickySentinel(open: boolean): {
+  readonly sentinelRef: RefObject<HTMLDivElement>
+  readonly stuck: boolean
+} {
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  const [stuck, setStuck] = useState(false)
+
+  useEffect(() => {
+    if (!open) {
+      setStuck(false)
+      return
+    }
+    const sentinel = sentinelRef.current
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return
+    const scrollRoot = sentinel.closest<HTMLElement>('.conversation-timeline')
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0]
+        if (!entry) return
+        const rootTop = entry.rootBounds?.top ?? 0
+        setStuck(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop + 1)
+      },
+      { root: scrollRoot, threshold: 0 },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [open])
+
+  return { sentinelRef, stuck }
+}
+
+function useStickyHeaderState(open: boolean): {
+  readonly containerRef: RefObject<HTMLDivElement>
+  readonly headerRef: RefObject<HTMLDivElement>
+  readonly sentinelRef: RefObject<HTMLDivElement>
+  readonly stuck: boolean
+} {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const headerRef = useRef<HTMLDivElement>(null)
+  const { sentinelRef, stuck } = useStickySentinel(open)
+
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    const header = headerRef.current
+    if (!open || !container || !header) return
+    const sync = (): void => {
+      const height = Math.floor(header.getBoundingClientRect().height)
+      if (height > 0) container.style.setProperty('--conversation-work-sticky-top', `${height}px`)
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(sync)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [open])
+
+  return { containerRef, headerRef, sentinelRef, stuck }
+}
+
+function shortenPathLabel(rawPath: string): string {
+  const cleaned = rawPath.trim().replace(/^["']|["']$/g, '').replace(/^[./\\]+/, '')
+  const parts = cleaned.split(/[\\/]/).filter(part => part && part !== '.' && part !== '..')
+  if (parts.length <= 2) return parts.join('/') || cleaned
+  return parts.slice(-2).join('/')
+}
+
+function extractMultiFileReadSummary(command: string): { readonly label: string; readonly chip: string } | undefined {
+  const primary = command.split(/[;\r\n]|&&/)[0]?.trim() ?? ''
+  if (!/^(?:cat|get-content|gc|bat|head|tail)\s/i.test(primary) || primary.includes('$(')) return undefined
+  const source = primary.split('|')[0]?.trim() ?? ''
+  const tokens = tokenizeSimpleShell(source)
+  if (tokens.length < 2) return undefined
+  const flagsWithArg = new Set(['-encoding', '-totalcount', '-readcount', '-tail', '-first', '-last', '-filter', '-include', '-exclude', '-delimiter', '-n', '-c', '-l', '-r'])
+  const files: string[] = []
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index]!
+    if (flagsWithArg.has(token.toLowerCase())) {
+      index += 1
+      continue
+    }
+    if (token.startsWith('-')) continue
+    for (const part of token.split(',')) {
+      const trimmed = part.trim()
+      if (!trimmed || /[*?]/.test(trimmed)) continue
+      files.push(trimmed)
+    }
+  }
+  if (files.length === 0) return undefined
+  const first = shortenPathLabel(files[0]!)
+  const chip = files.length === 1 ? first : `${first} 等 ${files.length} 个文件`
+  return { label: '读取文件', chip }
 }
 
 function extractSearchSummary(command: string): { pattern?: string; scope?: string } {
@@ -121,6 +220,18 @@ export function presentWorkEntry(entry: ConversationTimelineWorkEntry): Presente
         effectiveState: entry.state,
       }
     }
+    const multiRead = extractMultiFileReadSummary(cleanDetail)
+    if (multiRead) {
+      return {
+        category: 'file',
+        label: multiRead.label,
+        chip: multiRead.chip,
+        rawCommand: cleanDetail,
+        isMono: false,
+        isSearchNoMatch: false,
+        effectiveState: entry.state,
+      }
+    }
   }
   return {
     category: baseCat,
@@ -145,11 +256,40 @@ export function classifyWorkEntry(entry: Pick<ConversationTimelineWorkEntry, 'to
 
 function categoryIcon(category: ToolCategory): JSX.Element {
   if (category === 'artifact') return <Layers size={13} aria-hidden="true" />
-  if (category === 'command') return <Terminal size={13} aria-hidden="true" />
+  if (category === 'command') return <SquareTerminal size={13} aria-hidden="true" />
   if (category === 'search') return <Search size={13} aria-hidden="true" />
   if (category === 'edit') return <Pencil size={13} aria-hidden="true" />
   if (category === 'file') return <FileText size={13} aria-hidden="true" />
   return <Wrench size={13} aria-hidden="true" />
+}
+
+function actionGlyphIcon(glyph: ActionGlyphKind): JSX.Element {
+  if (glyph === 'thinking') return <Brain size={13} aria-hidden="true" />
+  return categoryIcon(glyph)
+}
+
+function WorkIconCluster({
+  glyphs,
+  running = false,
+}: {
+  readonly glyphs: readonly ActionGlyphKind[]
+  readonly running?: boolean
+}): JSX.Element {
+  return (
+    <span className="conversation-work-icon-cluster" aria-hidden="true">
+      {running ? (
+        <span className="conversation-work-summary-icon">
+          <LoaderCircle size={13} className="conversation-work-spinner animate-spin motion-reduce:animate-none" />
+        </span>
+      ) : (
+        glyphs.map(glyph => (
+          <span key={glyph} className="conversation-work-summary-icon" data-glyph={glyph}>
+            {actionGlyphIcon(glyph)}
+          </span>
+        ))
+      )}
+    </span>
+  )
 }
 
 export function workEntryIcon(
@@ -169,58 +309,65 @@ export function workEntryIcon(
 }
 
 const CATEGORY_PRIORITY: Record<ToolCategory, number> = {
-  edit: 0,
-  command: 1,
+  command: 0,
+  edit: 1,
   artifact: 2,
-  search: 3,
-  file: 4,
-  tool: 5,
+  tool: 3,
+  search: 4,
+  file: 5,
 }
 
 function formatCategoryClause(category: ToolCategory, count: number): string {
   switch (category) {
     case 'edit':
-      return `已更改 ${count} 个文件`
+      return `修改了 ${count} 个文件`
     case 'command':
-      return `已运行 ${count} 条命令`
+      return `运行了 ${count} 条命令`
     case 'artifact':
-      return `已执行 ${count} 项产物操作`
+      return `执行了 ${count} 项产物操作`
     case 'search':
-      return `已搜索 ${count} 次`
+      return `搜索了 ${count} 次`
     case 'file':
-      return `已查看 ${count} 个文件`
+      return `读取了 ${count} 个文件`
     case 'tool':
-      return `已执行 ${count} 项操作`
+      return `使用了 ${count} 个工具`
   }
-}
-
-function joinChineseClauses(clauses: readonly string[]): string {
-  if (clauses.length <= 1) return clauses[0] ?? ''
-  if (clauses.length === 2) return `${clauses[0]}，${clauses[1]}`
-  return `${clauses.slice(0, -1).join('、')}和${clauses[clauses.length - 1]}`
 }
 
 export function summarizeWorkEntries(entries: readonly ConversationTimelineWorkEntry[]): {
   readonly summary: string
   readonly category: ToolCategory
+  readonly categories: readonly ToolCategory[]
   readonly hasFailure: boolean
+  readonly failureCount: number
+  readonly singleHint?: string
 } {
   const counts = new Map<ToolCategory, number>()
-  let hasFailure = false
+  let failureCount = 0
+  let singleHint: string | undefined
   for (const entry of entries) {
     const presented = presentWorkEntry(entry)
-    if (presented.effectiveState === 'failed') hasFailure = true
+    if (presented.effectiveState === 'failed') failureCount += 1
     counts.set(presented.category, (counts.get(presented.category) ?? 0) + 1)
+    if (entries.length === 1) {
+      singleHint = presented.chip || (presented.category === 'tool' ? presented.label : undefined)
+    }
   }
   const ordered = [...counts.entries()].sort(
     ([catA], [catB]) => CATEGORY_PRIORITY[catA] - CATEGORY_PRIORITY[catB],
   )
-  const primaryCategory = ordered[0]?.[0] ?? 'tool'
-  const top = ordered.slice(0, 3).map(([cat, count]) => formatCategoryClause(cat, count))
+  const categories = ordered.map(([cat]) => cat)
+  const primaryCategory: ToolCategory = categories.length === 1 ? categories[0]! : 'tool'
+  const summary = categories.length === 1
+    ? formatCategoryClause(categories[0]!, entries.length)
+    : `使用了 ${entries.length} 个工具`
   return {
-    summary: joinChineseClauses(top) || `${entries.length} 次工具调用`,
+    summary,
     category: primaryCategory,
-    hasFailure,
+    categories,
+    hasFailure: failureCount > 0,
+    failureCount,
+    singleHint,
   }
 }
 
@@ -240,7 +387,7 @@ export function extractReasoningHeadline(text: string): string {
 const STATE_LABELS: Record<ConversationTimelineWorkEntry['state'], string> = {
   running: '进行中',
   done: '已完成',
-  failed: '未通过',
+  failed: '失败',
   cancelled: '已取消',
   unknown: '结果未知',
   waiting: '等待中',
@@ -264,6 +411,8 @@ function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[], h
       !prev.entry.detail &&
       !entry.output &&
       !prev.entry.output &&
+      !entry.outputOmitted &&
+      !prev.entry.outputOmitted &&
       entry.exitCode === undefined &&
       prev.entry.exitCode === undefined &&
       entry.state !== 'running' &&
@@ -278,7 +427,7 @@ function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[], h
   return result
 }
 
-function WorkLogLine({ icon, label, chip, chipMono, meta, wrapLabel }: RowContent) {
+function WorkLogLine({ icon, label, chip, chipMono, meta, duration, wrapLabel }: RowContent) {
   return (
     <div className="conversation-work-line">
       <div className={clsx('conversation-work-label', wrapLabel && 'conversation-work-label-wrap')}>
@@ -296,16 +445,21 @@ function WorkLogLine({ icon, label, chip, chipMono, meta, wrapLabel }: RowConten
             {chip}
           </span>
         ) : null}
-        {meta ? <span className="conversation-work-meta">{meta}</span> : null}
+        {(meta || duration) ? (
+          <span className="conversation-work-row-right">
+            {meta ? <span className="conversation-work-meta">{meta}</span> : null}
+            {duration ? <span className="conversation-work-duration tabular-nums">{duration}</span> : null}
+          </span>
+        ) : null}
       </div>
     </div>
   )
 }
 
-export function WorkLogRow({ icon, label, chip, chipMono, meta, wrapLabel = false, ...rowProps }: RowContent & LineProps) {
+export function WorkLogRow({ icon, label, chip, chipMono, meta, duration, wrapLabel = false, ...rowProps }: RowContent & LineProps) {
   return (
     <div {...rowProps} className="conversation-work-row">
-      <WorkLogLine icon={icon} label={label} chip={chip} chipMono={chipMono} meta={meta} wrapLabel={wrapLabel} />
+      <WorkLogLine icon={icon} label={label} chip={chip} chipMono={chipMono} meta={meta} duration={duration} wrapLabel={wrapLabel} />
     </div>
   )
 }
@@ -331,7 +485,17 @@ function SearchOutput({ output }: { output: string }): ReactNode {
   })
 }
 
-function CommandDetails({ command, name, query }: { command: string; name: string; query?: string }): JSX.Element {
+function CommandDetails({
+  command,
+  name,
+  query,
+  leading,
+}: {
+  readonly command: string
+  readonly name: string
+  readonly query?: string
+  readonly leading?: ReactNode
+}): JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const [dismissed, setDismissed] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -343,7 +507,7 @@ function CommandDetails({ command, name, query }: { command: string; name: strin
     else setExpanded(!open)
   }
   return (
-    <div className="conversation-work-command-details" onKeyDown={event => {
+    <div className="conversation-work-command-details" data-inline-leading={leading ? 'true' : undefined} onKeyDown={event => {
       if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
       event.preventDefault()
       event.stopPropagation()
@@ -351,14 +515,17 @@ function CommandDetails({ command, name, query }: { command: string; name: strin
       trigger.current?.focus({ preventScroll: true })
     }}>
       <div className="conversation-work-command-footer">
-        <button ref={trigger} type="button" className="my-control my-control-sm my-button-ghost conversation-work-command-toggle"
-          data-transcript-disclosure aria-expanded={open} aria-controls={open ? detailsId : undefined}
-          aria-label={`${open ? '收起命令' : '查看完整命令'} ${name}`} onClick={toggle}>
-          <Terminal size={13} aria-hidden="true" />
-          <span>{name}</span>
-          <ChevronRight size={12} className="conversation-work-cmd-chevron" data-open={open || undefined} aria-hidden="true" />
-        </button>
-        <CopyCommandText text={command} target="command" />
+        {leading && <div className="conversation-work-command-leading">{leading}</div>}
+        <div className="conversation-work-command-controls">
+          <button ref={trigger} type="button" className="my-control my-control-sm my-button-ghost conversation-work-command-toggle"
+            data-transcript-disclosure aria-expanded={open} aria-controls={open ? detailsId : undefined}
+            aria-label={`${open ? '收起命令' : '查看完整命令'} ${name}`} onClick={toggle}>
+            <SquareTerminal size={13} aria-hidden="true" />
+            <span>{name}</span>
+            <ChevronRight size={12} className="conversation-work-cmd-chevron" data-open={open || undefined} aria-hidden="true" />
+          </button>
+          <CopyCommandText text={command} target="command" />
+        </div>
       </div>
       <DisclosureGrid open={open} animated={!query}>
         <pre id={detailsId} className="conversation-work-terminal-cmd my-scrollbar" tabIndex={0}>{command}</pre>
@@ -367,24 +534,47 @@ function CommandDetails({ command, name, query }: { command: string; name: strin
   )
 }
 
-function OutputActions({ output, presentation, wrapped, onToggle, rawMatch }: {
-  output: string
-  presentation?: WorkOutputPresentation
-  wrapped: boolean
-  onToggle: () => void
-  rawMatch: boolean
+function OutputActions({
+  output,
+  presentation,
+  proseMode,
+  canToggleProse,
+  onToggleProse,
+  wrapped,
+  onToggleWrap,
+  rawMatch,
+}: {
+  readonly output: string
+  readonly presentation?: WorkOutputPresentation
+  readonly proseMode: boolean
+  readonly canToggleProse: boolean
+  readonly onToggleProse: () => void
+  readonly wrapped: boolean
+  readonly onToggleWrap: () => void
+  readonly rawMatch: boolean
 }): JSX.Element {
   const formatted = presentation?.formatted
   const wrapLabel = formatted ? (wrapped ? '显示原文' : '格式化 JSON') : (wrapped ? '关闭自动换行' : '自动换行')
   const FormatIcon = formatted ? Braces : WrapText
+  const proseLabel = proseMode ? '查看原文' : '文档排版'
+  const ProseIcon = proseMode ? Code2 : FileText
   const target = formatted ? 'json' : presentation ? 'code' : 'output'
   return (
     <div className="conversation-work-terminal-actions" role="group" aria-label="输出操作">
-      {presentation && !rawMatch && <Tooltip label={wrapLabel}>
-        <button type="button" className="my-icon-control" aria-label={wrapLabel} aria-pressed={wrapped} onClick={onToggle}>
-          <FormatIcon size={14} aria-hidden="true" />
-        </button>
-      </Tooltip>}
+      {canToggleProse && !rawMatch && (
+        <Tooltip label={proseLabel}>
+          <button type="button" className="my-icon-control" aria-label={proseLabel} aria-pressed={!proseMode} onClick={onToggleProse}>
+            <ProseIcon size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      )}
+      {!proseMode && presentation && !rawMatch && (
+        <Tooltip label={wrapLabel}>
+          <button type="button" className="my-icon-control" aria-label={wrapLabel} aria-pressed={wrapped} onClick={onToggleWrap}>
+            <FormatIcon size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
+      )}
       <CopyCommandText text={output} target={target} />
     </div>
   )
@@ -405,6 +595,7 @@ function WorkCommandTaskRow({
   const query = !search?.entryId || search.entryId === entry.id ? search?.query : undefined
   const [manual, setManual] = useState<{ query?: string; open: boolean }>()
   const [wrapped, setWrapped] = useState(true)
+  const [preferRawProse, setPreferRawProse] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const outputId = useId()
   const output = entry.output ?? ''
@@ -413,15 +604,34 @@ function WorkCommandTaskRow({
   const open = manual && manual.query === query ? manual.open
     : query ? trimmedOutput.toLowerCase().includes(query) || Boolean(entry.detail?.toLowerCase().includes(query))
       : revealOutput && hasOutput
+  const { sentinelRef: stickySentinelRef, stuck: headingStuck } = useStickySentinel(open)
+
+  const singleFilePath = presented.category === 'file' && presented.isMono ? chipText : undefined
+  const proseEligible = useMemo(() => {
+    if (!open || entry.state !== 'done' || entry.outputOmitted || entry.exitCode || !hasOutput) return false
+    if (presented.category === 'search') return false
+    return isMarkdownProseOutput(output, singleFilePath)
+  }, [open, entry.state, entry.outputOmitted, entry.exitCode, hasOutput, output, presented.category, singleFilePath])
+
   const presentation = useMemo(() => {
     if (!open || entry.state !== 'done' || entry.outputOmitted || entry.exitCode || !hasOutput) return undefined
-    if (presented.category !== 'file' && presented.category !== 'command') return undefined
-    return workOutputPresentation(output, presented.category === 'file' ? chipText : undefined)
-  }, [open, entry.state, entry.outputOmitted, entry.exitCode, hasOutput, output, presented.category, chipText])
+    if (presented.category !== 'file' && presented.category !== 'command' && presented.category !== 'tool' && presented.category !== 'artifact') return undefined
+    return workOutputPresentation(output, singleFilePath)
+  }, [open, entry.state, entry.outputOmitted, entry.exitCode, hasOutput, output, presented.category, singleFilePath])
+
   const lastPresentation = useRetainedValue(presentation)
   const displayed = open ? presentation : lastPresentation
   const formatted = displayed?.formatted
   const rawMatch = Boolean(formatted && query && output.toLowerCase().includes(query) && !formatted.toLowerCase().includes(query))
+  const proseRawMatch = Boolean(proseEligible && query && /[`*#[\]()]/.test(query))
+  const activeRenderAsProse = proseEligible && !preferRawProse && !proseRawMatch
+  const preparedMarkdownLive = useMemo(
+    () => (activeRenderAsProse ? prepareWorkMarkdown(trimmedOutput) : undefined),
+    [activeRenderAsProse, trimmedOutput],
+  )
+  const lastPreparedMarkdown = useRetainedValue(preparedMarkdownLive)
+  const renderAsProse = open ? activeRenderAsProse : Boolean(lastPreparedMarkdown && !preferRawProse && !proseRawMatch)
+  const preparedMarkdown = renderAsProse ? (preparedMarkdownLive ?? lastPreparedMarkdown) : undefined
   const code = wrapped && formatted && !rawMatch ? formatted : output
 
   const badgeTone: 'neutral' | 'danger' | 'muted' = presented.isSearchNoMatch
@@ -430,39 +640,55 @@ function WorkCommandTaskRow({
       ? 'danger'
       : 'neutral'
 
+  const durationText = entry.durationMs ? formatCompactDuration(entry.durationMs) : ''
+
   const statusBadge = presented.isSearchNoMatch
     ? '无匹配'
     : entry.state === 'failed' && entry.exitCode !== undefined && entry.exitCode !== 0
       ? `退出码 ${entry.exitCode}`
       : entry.state !== 'done' ? STATE_LABELS[entry.state]
-        : entry.outputOmitted ? '输出已省略' : hasOutput ? `${trimmedOutput.split(/\r?\n/).length} 行` : undefined
-
+        : entry.outputOmitted ? '输出已省略'
+          : hasOutput && !renderAsProse && !durationText ? `${trimmedOutput.split(/\r?\n/).length} 行`
+            : undefined
   const command = entry.detail
   const showCommand = presented.category === 'command' && Boolean(chipText)
   const inlineCommand = Boolean(showCommand && command && command === chipText && command.length <= 80 && !command.includes('\n'))
   const canExpand = hasOutput || Boolean(command || entry.outputOmitted)
-  const commandName = hasOutput && entry.state === 'done' && !entry.outputOmitted
-    && (presented.category === 'file' || presented.category === 'search')
-    ? presented.rawCommand?.split(/\s+/, 1)[0] : undefined
-  const fileName = open && presented.category === 'file' && !(query && chipText?.toLowerCase().includes(query))
+  const commandName = hasOutput && entry.state === 'done' && !entry.outputOmitted && command && !inlineCommand
+    ? (presented.rawCommand ?? stripShellWrapper(command))?.split(/\s+/, 1)[0] || '查看命令'
+    : undefined
+  const fileName = open && presented.category === 'file' && presented.isMono && !(query && chipText?.toLowerCase().includes(query))
     ? chipText?.split('/').at(-1) : undefined
   const extension = fileName?.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? ''
+
+  const collapseCard = (): void => {
+    setManual({ query, open: false })
+    trigger.current?.focus({ preventScroll: true })
+  }
+
+  const collapseButton = hasOutput ? (
+    <button type="button" className="conversation-work-collapse-btn" onClick={collapseCard}>
+      <ChevronUp size={12} aria-hidden="true" />
+      <span>收起</span>
+    </button>
+  ) : null
 
   return (
     <div
       className="conversation-work-cmd-card"
       data-state={presented.effectiveState}
       data-open={open ? 'true' : undefined}
+      data-prose={renderAsProse ? 'true' : undefined}
       data-find-entry={search?.entryId === entry.id || undefined}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
         event.preventDefault()
         event.stopPropagation()
-        setManual({ query, open: false })
-        trigger.current?.focus({ preventScroll: true })
+        collapseCard()
       }}
     >
-      <div className="conversation-work-cmd-heading">
+      <div ref={stickySentinelRef} className="conversation-work-cmd-sticky-sentinel" aria-hidden="true" />
+      <div className="conversation-work-cmd-heading" data-stuck={headingStuck ? 'true' : undefined}>
         <button
           ref={trigger}
           type="button"
@@ -490,41 +716,83 @@ function WorkCommandTaskRow({
               </> : chipText}
             </span>}
             <span className="conversation-work-cmd-right">
-              {presentation && <span className="conversation-work-cmd-language">{presentation.name}</span>}
+              {!renderAsProse && presentation && <span className="conversation-work-cmd-language">{presentation.name}</span>}
               {statusBadge && !presentation?.formatted && <span className="conversation-work-cmd-badge" data-tone={badgeTone}
                 data-count={entry.state === 'done' && hasOutput && !entry.outputOmitted || undefined}>
                 {statusBadge}
               </span>}
+              {statusBadge && !presentation?.formatted && durationText && (
+                <span className="conversation-work-dot" aria-hidden="true">·</span>
+              )}
+              {durationText && <span className="conversation-work-duration tabular-nums">{durationText}</span>}
             </span>
           </span>
-          {canExpand && <ChevronRight size={12} className="conversation-work-cmd-chevron"
-            data-open={open ? 'true' : undefined} aria-hidden="true" />}
+          {canExpand && (
+            <ChevronRight size={12} className="conversation-work-cmd-chevron" data-open={open || undefined} aria-hidden="true" />
+          )}
         </button>
-        {open && (hasOutput || inlineCommand) && <div className="conversation-work-cmd-tools">
-          {inlineCommand && command && <CopyCommandText text={command} target="command" />}
-          {hasOutput && <OutputActions output={output} presentation={presentation} wrapped={wrapped}
-            onToggle={() => setWrapped(value => !value)} rawMatch={rawMatch} />}
-        </div>}
+        {open && (hasOutput || inlineCommand) && (
+          <div className="conversation-work-cmd-tools">
+            {inlineCommand && command && <CopyCommandText text={command} target="command" />}
+            {hasOutput && (
+              <OutputActions
+                output={output}
+                presentation={displayed}
+                proseMode={renderAsProse}
+                canToggleProse={proseEligible || Boolean(lastPreparedMarkdown)}
+                onToggleProse={() => setPreferRawProse(value => !value)}
+                wrapped={wrapped}
+                onToggleWrap={() => setWrapped(value => !value)}
+                rawMatch={rawMatch || proseRawMatch}
+              />
+            )}
+          </div>
+        )}
       </div>
       {canExpand && <DisclosureGrid open={open} animated={!search && trimmedOutput.length < 32000}>
-        <section id={outputId} className="conversation-work-terminal">
+        <section id={outputId} className="conversation-work-terminal" data-prose={renderAsProse ? 'true' : undefined}>
           {command && !inlineCommand && !commandName && <div className="conversation-work-terminal-bar">
             <pre className="conversation-work-terminal-cmd my-scrollbar" tabIndex={0}>{command}</pre>
             <CopyCommandText text={command} target="command" />
           </div>}
-          {hasOutput && <pre className="conversation-work-terminal-body my-scrollbar" tabIndex={0}
-            data-language={displayed?.id} data-wrap={wrapped}
-            aria-label={displayed ? `${displayed.name} 命令输出` : '命令输出'}>
-            {displayed ? <ChatCodeText code={code} language={displayed.id}>{code}</ChatCodeText>
-              : presented.category === 'search' && !query ? <SearchOutput output={output} /> : output}
-          </pre>}
-          {commandName && command && <CommandDetails command={command} name={commandName} query={query} />}
+          {hasOutput && (
+            <ContentClamp key={entry.id} forceExpanded={Boolean(query)} surface="panel">
+              {renderAsProse && preparedMarkdown ? (
+                <div className="conversation-message-body conversation-work-prose">
+                  {preparedMarkdown.meta.length > 0 && (
+                    <div className="conversation-work-frontmatter">
+                      {preparedMarkdown.meta.map(([key, value]) => (
+                        key === 'name' ? (
+                          <span key={key} className="conversation-work-frontmatter-tag">{value}</span>
+                        ) : (
+                          <span key={key} className="conversation-work-frontmatter-desc">{value}</span>
+                        )
+                      ))}
+                    </div>
+                  )}
+                  <ChatMarkdown text={preparedMarkdown.body} />
+                </div>
+              ) : (
+                <pre className="conversation-work-terminal-body my-scrollbar" tabIndex={0}
+                  data-language={displayed?.id} data-wrap={wrapped}
+                  aria-label={displayed ? `${displayed.name} 命令输出` : '命令输出'}>
+                  {displayed ? <ChatCodeText code={code} language={displayed.id}>{code}</ChatCodeText>
+                    : presented.category === 'search' && !query ? <SearchOutput output={output} /> : output}
+                </pre>
+              )}
+            </ContentClamp>
+          )}
           {!hasOutput && !entry.outputOmitted && inlineCommand && <p className="my-item-description px-3 py-2">
             {entry.state === 'running' ? '等待输出…' : '无输出记录'}
           </p>}
           {entry.outputOmitted && <p className="my-item-description p-3">记录中已省略输出</p>}
           {entry.exitCode !== undefined && entry.exitCode !== 0 && badgeTone !== 'danger' &&
             <span className="conversation-work-terminal-exit">退出码 {entry.exitCode}</span>}
+          {commandName && command ? (
+            <CommandDetails command={command} name={commandName} query={query} leading={collapseButton} />
+          ) : collapseButton ? (
+            <div className="conversation-work-item-footer">{collapseButton}</div>
+          ) : null}
         </section>
       </DisclosureGrid>}
     </div>
@@ -553,38 +821,41 @@ function CopyCommandText({ text, target }: { text: string; target: keyof typeof 
   </Tooltip>
 }
 
-export function WorkTaskList({ entries, revealOutput = false }: {
+function WorkTaskItems({
+  entries,
+  revealOutput = false,
+  inRail = false,
+}: {
   readonly entries: readonly ConversationTimelineWorkEntry[]
   readonly revealOutput?: boolean
+  readonly inRail?: boolean
 }): JSX.Element {
   const search = useContext(WorkSearchQuery)
   const compacted = compactWorkEntries(entries, search?.entryId)
   return (
-    <div className="conversation-work-task-list">
+    <>
       {compacted.map(({ id, entry, count }) => {
         const presented = presentWorkEntry(entry)
         const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
+        const durationText = entry.durationMs ? formatCompactDuration(entry.durationMs) : undefined
         const hasExpandableCommand =
-          Boolean(entry.output?.trim()) || entry.toolName === 'command_execution'
+          Boolean(entry.output?.trim())
+          || Boolean(entry.outputOmitted)
+          || entry.toolName === 'command_execution'
           || (entry.exitCode !== undefined && entry.exitCode !== 0)
           || presented.category === 'command'
           || presented.isSearchNoMatch
           || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
 
-        if (hasExpandableCommand) {
-          return (
-            <WorkCommandTaskRow
-              key={id}
-              entry={entry}
-              presented={presented}
-              chipText={chipText}
-              revealOutput={revealOutput}
-            />
-          )
-        }
-        return (
+        const content = hasExpandableCommand ? (
+          <WorkCommandTaskRow
+            entry={entry}
+            presented={presented}
+            chipText={chipText}
+            revealOutput={revealOutput}
+          />
+        ) : (
           <WorkLogRow
-            key={id}
             data-state={presented.effectiveState}
             data-find-entry={search?.entryId === id || undefined}
             role="group"
@@ -593,10 +864,34 @@ export function WorkTaskList({ entries, revealOutput = false }: {
             chip={chipText}
             chipMono={presented.isMono}
             meta={entry.state === 'done' || entry.state === 'running' ? undefined : STATE_LABELS[entry.state]}
+            duration={durationText}
             icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
           />
         )
+
+        if (!inRail) return <div key={id} className="conversation-work-task-item">{content}</div>
+        return (
+          <div key={id} className="conversation-work-step" data-state={presented.effectiveState}>
+            {content}
+          </div>
+        )
       })}
+    </>
+  )
+}
+
+export function WorkTaskList({
+  entries,
+  revealOutput = false,
+  inRail = false,
+}: {
+  readonly entries: readonly ConversationTimelineWorkEntry[]
+  readonly revealOutput?: boolean
+  readonly inRail?: boolean
+}): JSX.Element {
+  return (
+    <div className={inRail ? 'conversation-work-steps' : 'conversation-work-task-list'}>
+      <WorkTaskItems entries={entries} revealOutput={revealOutput} inRail={inRail} />
     </div>
   )
 }
@@ -605,48 +900,95 @@ export function ReasoningDisclosureRow({
   text,
   streaming = false,
   entryId,
+  durationMs,
+  nested = false,
+  leadingIdentity,
 }: {
   readonly text: string
   readonly streaming?: boolean
   readonly entryId?: string
+  readonly durationMs?: number
+  readonly nested?: boolean
+  readonly leadingIdentity?: ReactNode
 }): JSX.Element {
   const search = useContext(WorkSearchQuery)
   const query = search?.entryId === entryId ? search?.query : undefined
   const [manual, setManual] = useState<{ query?: string; open: boolean }>()
   const open = manual && manual.query === query ? manual.open : Boolean(query && text.toLowerCase().includes(query))
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   const headline = extractReasoningHeadline(text)
   const hasMoreBody = text.trim() !== headline
+  const durationText = !streaming && durationMs ? formatCompactDuration(durationMs) : ''
+  const collapse = (): void => {
+    setManual({ query, open: false })
+    triggerRef.current?.focus({ preventScroll: true })
+  }
+
   return (
-    <div className="conversation-reasoning-row" data-open={open ? 'true' : undefined}
-      data-find-entry={query && entryId ? true : undefined}>
-      <button
-        type="button"
-        className="conversation-work-summary-trigger"
-        data-transcript-disclosure={hasMoreBody || undefined}
-        aria-expanded={open}
-        aria-controls={panelId}
-        disabled={!hasMoreBody && !streaming}
-        onClick={() => { if (hasMoreBody) setManual({ query, open: !open }) }}
-      >
-        <span className="conversation-work-summary-icon" aria-hidden="true">
-          <Brain size={14} />
-        </span>
-        <span className={clsx('conversation-work-summary-text', streaming && 'conversation-live-label')}>
-          {headline}
-        </span>
-        {hasMoreBody && <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />}
-      </button>
+    <div
+      className="conversation-reasoning-row"
+      data-open={open ? 'true' : undefined}
+      data-nested={nested ? 'true' : undefined}
+      data-find-entry={query && entryId ? true : undefined}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        event.stopPropagation()
+        collapse()
+      }}
+    >
+      <div className="conversation-reasoning-heading">
+        {leadingIdentity && (
+          <span className="conversation-work-leading-identity">{leadingIdentity}</span>
+        )}
+        <button
+          ref={triggerRef}
+          type="button"
+          className="conversation-work-summary-trigger"
+          data-transcript-disclosure={hasMoreBody || undefined}
+          aria-expanded={hasMoreBody ? open : undefined}
+          aria-controls={hasMoreBody && open ? panelId : undefined}
+          disabled={!hasMoreBody && !streaming}
+          onClick={() => { if (hasMoreBody) setManual({ query, open: !open }) }}
+        >
+          {!nested && hasMoreBody && (
+            <ChevronRight className="conversation-work-chevron" size={12} aria-hidden="true" />
+          )}
+          <span className="conversation-work-summary-icon" data-glyph="thinking" aria-hidden="true">
+            <Brain size={13} />
+          </span>
+          <span className="conversation-work-summary-kind">思考</span>
+          <span className={clsx('conversation-work-summary-text', streaming && 'conversation-live-label')}>
+            {headline}
+          </span>
+          {durationText && (
+            <>
+              {!nested && <span className="conversation-work-dot" aria-hidden="true">·</span>}
+              <span className="conversation-work-duration tabular-nums">{durationText}</span>
+            </>
+          )}
+          {nested && hasMoreBody && (
+            <ChevronRight className="conversation-work-chevron conversation-work-chevron-end" data-open={open || undefined} size={12} aria-hidden="true" />
+          )}
+        </button>
+      </div>
       {hasMoreBody && (
-        <div id={panelId} className="conversation-work-collapse" data-open={open ? 'true' : 'false'}>
-          <div className="conversation-work-collapse-inner">
-            {open && (
-              <div className="conversation-reasoning-body my-scrollbar">
-                {text}
+        <DisclosureGrid mode={nested ? 'flow' : 'reveal'} open={open} animated={!query}>
+          <div id={panelId} className="conversation-reasoning-panel">
+            <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
+              <div className="conversation-message-body conversation-work-prose conversation-reasoning-prose">
+                <ChatMarkdown text={text} isStreaming={streaming} />
               </div>
-            )}
+            </ContentClamp>
+            <div className="conversation-work-item-footer">
+              <button type="button" className="conversation-work-collapse-btn" onClick={collapse}>
+                <ChevronUp size={12} aria-hidden="true" />
+                <span>收起</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </DisclosureGrid>
       )}
     </div>
   )
@@ -657,68 +999,107 @@ export function WorkLogGroup({
   open,
   onOpenChange,
   variant = 'standalone',
+  durationMs,
+  leadingIdentity,
 }: {
   readonly entries: readonly ConversationTimelineWorkEntry[]
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly variant?: 'standalone' | 'nested'
+  readonly durationMs?: number
+  readonly leadingIdentity?: ReactNode
 }): JSX.Element {
   const panelId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const { containerRef, headerRef, sentinelRef, stuck } = useStickyHeaderState(open)
   const runningEntry = [...entries].reverse().find((entry) => entry.state === 'running')
   const runningPresented = runningEntry ? presentWorkEntry(runningEntry) : undefined
   const isRunning = Boolean(runningEntry)
-  const { summary, category, hasFailure } = summarizeWorkEntries(entries)
+  const { summary, category, hasFailure, failureCount, singleHint } = summarizeWorkEntries(entries)
+  const glyphs: readonly ActionGlyphKind[] = [category]
   const heading = isRunning
     ? `正在${runningPresented?.label ?? '执行工具'}`
     : summary
+  const durationText = !isRunning && durationMs ? formatCompactDuration(durationMs) : ''
 
   return (
     <div
+      ref={containerRef}
       className="conversation-work-group"
       data-variant={variant}
       data-running={isRunning ? 'true' : undefined}
       data-failed={hasFailure ? 'true' : undefined}
       data-open={open ? 'true' : undefined}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
+        event.preventDefault()
+        event.stopPropagation()
+        onOpenChange(false)
+        triggerRef.current?.focus({ preventScroll: true })
+      }}
     >
-      <button
-        type="button"
-        className="conversation-work-summary-trigger"
-        data-transcript-disclosure
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => onOpenChange(!open)}
-      >
-        <span className="conversation-work-summary-icon" aria-hidden="true">
-          {isRunning ? (
-            <LoaderCircle size={14} className="conversation-work-spinner animate-spin motion-reduce:animate-none" />
-          ) : hasFailure ? (
-            <CircleAlert size={14} className="conversation-work-failed-icon" />
-          ) : (
-            categoryIcon(category)
-          )}
-        </span>
-        <span className={isRunning ? 'conversation-live-label' : 'conversation-work-summary-text'}>
-          {heading}
-        </span>
-        {isRunning && runningPresented?.chip && (
-          <span className={clsx('conversation-work-arg-chip', runningPresented.isMono && 'conversation-work-arg-chip-mono')}>
-            {runningPresented.chip}
+      <div ref={sentinelRef} className="conversation-work-sticky-sentinel" aria-hidden="true" />
+      <div ref={headerRef} className="conversation-work-group-header" data-stuck={stuck ? 'true' : undefined}>
+        {leadingIdentity && (
+          <span className="conversation-work-leading-identity">{leadingIdentity}</span>
+        )}
+        <button
+          ref={triggerRef}
+          type="button"
+          className="conversation-work-summary-trigger"
+          data-transcript-disclosure
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => onOpenChange(!open)}
+        >
+          <ChevronRight className="conversation-work-chevron" size={12} aria-hidden="true" />
+          <WorkIconCluster glyphs={glyphs} running={isRunning} />
+          <span className={isRunning ? 'conversation-live-label' : 'conversation-work-summary-text'}>
+            {heading}
           </span>
-        )}
-        {entries.length > 1 && (
-          <span className="conversation-work-trigger-meta tabular-nums">{entries.length} 步</span>
-        )}
-        <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />
-      </button>
-      <div id={panelId} className="conversation-work-collapse" data-open={open ? 'true' : 'false'}>
-        <div className="conversation-work-collapse-inner">
-          {open && (
-            <div className="conversation-work-detail-panel my-scrollbar">
-              <WorkTaskList entries={entries} />
-            </div>
+          {isRunning && runningPresented?.chip && (
+            <span className={clsx('conversation-work-arg-chip', runningPresented.isMono && 'conversation-work-arg-chip-mono')}>
+              {runningPresented.chip}
+            </span>
           )}
-        </div>
+          {!isRunning && singleHint && entries.length === 1 && (
+            <>
+              <span className="conversation-work-dot" aria-hidden="true">·</span>
+              <span className="conversation-work-summary-hint">{singleHint}</span>
+            </>
+          )}
+          {!isRunning && failureCount > 0 && (
+            <>
+              <span className="conversation-work-dot" aria-hidden="true">·</span>
+              <span className="conversation-work-failure-inline tabular-nums">{failureCount} 项失败</span>
+            </>
+          )}
+          {durationText && (
+            <>
+              <span className="conversation-work-dot" aria-hidden="true">·</span>
+              <span className="conversation-work-duration tabular-nums">{durationText}</span>
+            </>
+          )}
+        </button>
       </div>
+      <DisclosureGrid className="conversation-turn-details" mode="reveal" open={open}>
+        <div id={panelId} className="conversation-work-trace">
+          <WorkTaskList entries={entries} inRail />
+          <div className="conversation-work-footer">
+            <button
+              type="button"
+              className="conversation-work-collapse-btn"
+              onClick={() => {
+                onOpenChange(false)
+                triggerRef.current?.focus({ preventScroll: true })
+              }}
+            >
+              <ChevronUp size={12} aria-hidden="true" />
+              <span>收起</span>
+            </button>
+          </div>
+        </div>
+      </DisclosureGrid>
     </div>
   )
 }
@@ -734,7 +1115,7 @@ function WorkFoldEntries({ entries, sourceThreadId }: { entries: WorkFold['entri
   let commands: ConversationTimelineWorkEntry[] = []
   const flush = (): void => {
     if (!commands.length) return
-    blocks.push(<WorkTaskList key={commands[0].id} entries={commands} />)
+    blocks.push(<WorkTaskItems key={commands[0].id} entries={commands} inRail />)
     commands = []
   }
   for (const entry of entries) {
@@ -744,13 +1125,18 @@ function WorkFoldEntries({ entries, sourceThreadId }: { entries: WorkFold['entri
     }
     flush()
     blocks.push(entry.kind === 'message'
-      ? <div key={entry.id} data-find-entry={search?.entryId === entry.id || undefined}>
+      ? (
+        <div key={entry.id} className="conversation-work-step" data-state="done" data-find-entry={search?.entryId === entry.id || undefined}>
           <AssistantTimelineRow row={entry} sourceThreadId={sourceThreadId} />
         </div>
-      : <ReasoningDisclosureRow key={entry.id} entryId={entry.id} text={entry.text} streaming={entry.streaming} />)
+      ) : (
+        <div key={entry.id} className="conversation-work-step" data-state={entry.streaming ? 'running' : 'done'}>
+          <ReasoningDisclosureRow entryId={entry.id} text={entry.text} streaming={entry.streaming} durationMs={entry.durationMs} nested />
+        </div>
+      ))
   }
   flush()
-  return <>{blocks}</>
+  return <div className="conversation-work-steps">{blocks}</div>
 }
 
 export function WorkLogDisclosure({
@@ -758,81 +1144,169 @@ export function WorkLogDisclosure({
   sourceThreadId,
   view,
   onViewChange,
+  leadingIdentity,
 }: {
   readonly row: WorkFold
   readonly sourceThreadId?: string
   readonly view?: WorkLogView
   readonly onViewChange: (view?: WorkLogView) => void
+  readonly leadingIdentity?: ReactNode
 }) {
   const entriesId = useId()
-  const heading = useRef<HTMLDivElement>(null)
   const query = useContext(WorkSearchQuery)
-  const primaryLabel = row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
-  const outcomes = useMemo(() => {
+  const { outcomes, workEntries, reasoningEntries, messageEntries } = useMemo(() => {
     const groups: Record<WorkOutcome, ConversationTimelineWorkEntry[]> = { failed: [], unknown: [], cancelled: [] }
+    const work: ConversationTimelineWorkEntry[] = []
+    const reasoning: Extract<WorkFold['entries'][number], { kind: 'reasoning' }>[] = []
+    const messages: Extract<WorkFold['entries'][number], { kind: 'message' }>[] = []
     for (const entry of row.entries) {
-      if (entry.kind === 'work' && (entry.state === 'failed' || entry.state === 'unknown' || entry.state === 'cancelled')) {
-        groups[entry.state].push(entry)
+      if (entry.kind === 'work') {
+        work.push(entry)
+        if (entry.state === 'failed' || entry.state === 'unknown' || entry.state === 'cancelled') {
+          groups[entry.state].push(entry)
+        }
+      } else if (entry.kind === 'reasoning') {
+        reasoning.push(entry)
+      } else {
+        messages.push(entry)
       }
     }
-    return groups
+    return { outcomes: groups, workEntries: work, reasoningEntries: reasoning, messageEntries: messages }
   }, [row.entries])
+
   const activeView = view && view !== 'all' && !outcomes[view].length ? 'all' : view
+  const isOpen = Boolean(activeView)
+  const { containerRef, headerRef, sentinelRef, stuck } = useStickyHeaderState(isOpen)
   const displayed = useRetainedValue(activeView)
   const selected = displayed && displayed !== 'all' ? outcomes[displayed] : undefined
   const toggle = (next: WorkLogView): void => onViewChange(activeView === next ? undefined : next)
+
+  const workSummary = useMemo(
+    () => (workEntries.length > 0 ? summarizeWorkEntries(workEntries) : undefined),
+    [workEntries],
+  )
+  const singleReasoning = workEntries.length === 0 && messageEntries.length === 0 && reasoningEntries.length === 1
+    ? reasoningEntries[0]
+    : undefined
+
+  const glyphs = useMemo<readonly ActionGlyphKind[]>(() => {
+    const list: ActionGlyphKind[] = workSummary ? [workSummary.category] : []
+    if (reasoningEntries.length > 0) list.push('thinking')
+    return list
+  }, [workSummary, reasoningEntries.length])
+
+  const primaryLabel = singleReasoning
+    ? '思考'
+    : workSummary
+      ? workSummary.summary
+      : reasoningEntries.length > 0
+        ? `思考了 ${reasoningEntries.length} 次`
+        : row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
+
+  const summaryHint = singleReasoning
+    ? extractReasoningHeadline(singleReasoning.text)
+    : workSummary && workEntries.length === 1 && workSummary.singleHint
+      ? workSummary.singleHint
+      : undefined
+
+  const durationText = row.durationMs > 0 ? formatCompactDuration(row.durationMs) : ''
+  const collapseAll = (): void => {
+    onViewChange(undefined)
+    headerRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+  }
+
   return (
     <div
+      ref={containerRef}
       className="conversation-work-fold"
-      data-open={activeView ? 'true' : undefined}
+      data-open={isOpen ? 'true' : undefined}
       onKeyDown={event => {
-        if (event.key !== 'Escape' || !activeView || event.defaultPrevented || event.nativeEvent.isComposing) return
+        if (event.key !== 'Escape' || !isOpen || event.defaultPrevented || event.nativeEvent.isComposing) return
         event.preventDefault()
         event.stopPropagation()
-        heading.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true })
+        headerRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus({ preventScroll: true })
         onViewChange()
       }}
     >
-      <div className="conversation-work-heading" ref={heading}>
+      <div ref={sentinelRef} className="conversation-work-sticky-sentinel" aria-hidden="true" />
+      <div className="conversation-work-heading" ref={headerRef} data-stuck={stuck ? 'true' : undefined}>
+        {leadingIdentity && (
+          <span className="conversation-work-leading-identity">{leadingIdentity}</span>
+        )}
         <button
           type="button"
           className="conversation-work-trigger"
           data-transcript-disclosure
-          aria-label={`${primaryLabel}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
+          aria-label={`${primaryLabel}${summaryHint ? ` ${summaryHint}` : ''}${durationText ? `，${durationText}` : ''}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
           aria-expanded={activeView === 'all'}
           aria-controls={activeView === 'all' ? entriesId : undefined}
           onClick={() => toggle('all')}
         >
+          <ChevronRight className="conversation-work-chevron" size={12} aria-hidden="true" />
+          {glyphs.length > 0 && <WorkIconCluster glyphs={glyphs} />}
           <span className="conversation-work-trigger-label">{primaryLabel}</span>
-          <ChevronRight className="conversation-work-chevron" size={13} aria-hidden="true" />
+          {summaryHint && (
+            <>
+              {!singleReasoning && <span className="conversation-work-dot" aria-hidden="true">·</span>}
+              <span className="conversation-work-summary-hint">{summaryHint}</span>
+            </>
+          )}
         </button>
         {outcomeStates.map(state => {
+          if (state === 'unknown') return null
           const count = outcomes[state].length
           if (!count) return null
-          const Icon = state === 'failed' ? CircleAlert : state === 'unknown' ? CircleHelp : CircleMinus
           const expanded = activeView === state
-          const description = `${expanded ? '收起' : '查看'} ${count} 项${STATE_LABELS[state]}的操作`
-          return <Tooltip key={state} label={description}>
-            <button
-              type="button"
-              className="conversation-work-outcome"
-              data-state={state}
-              data-transcript-disclosure
-              aria-label={description}
-              aria-expanded={expanded}
-              aria-controls={expanded ? entriesId : undefined}
-              onClick={() => toggle(state)}
-            >
-              <Icon size={13} aria-hidden="true" />
-              {count}
-            </button>
-          </Tooltip>
+          const label = state === 'failed' ? `${count} 项失败` : `${count} 项${STATE_LABELS[state]}`
+          const description = `${expanded ? '收起' : '查看'} ${label}的操作`
+          return (
+            <Fragment key={state}>
+              <span className="conversation-work-dot" aria-hidden="true">·</span>
+              <Tooltip label={description}>
+                <button
+                  type="button"
+                  className="conversation-work-outcome"
+                  data-state={state}
+                  data-transcript-disclosure
+                  aria-label={description}
+                  aria-expanded={expanded}
+                  aria-controls={expanded ? entriesId : undefined}
+                  onClick={() => toggle(state)}
+                >
+                  <span className="tabular-nums">{label}</span>
+                </button>
+              </Tooltip>
+            </Fragment>
+          )
         })}
+        {durationText && (
+          <>
+            <span className="conversation-work-dot" aria-hidden="true">·</span>
+            <span className="conversation-work-duration tabular-nums" aria-hidden="true">{durationText}</span>
+          </>
+        )}
       </div>
-      <DisclosureGrid className="conversation-turn-details" open={Boolean(activeView)} animated={!query && (selected ?? row.entries).length <= 40}>
-        <div id={entriesId} className="conversation-work-trace">
-          {selected ? <WorkTaskList key={displayed} entries={selected} revealOutput={selected.length === 1} />
-            : <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} />}
+      <DisclosureGrid className="conversation-turn-details" mode="reveal" open={isOpen} animated={!query}>
+        <div id={entriesId} className="conversation-work-trace" data-single-prose={singleReasoning && !selected ? 'true' : undefined}>
+          {selected ? (
+            <WorkTaskList key={displayed} entries={selected} revealOutput={selected.length === 1} inRail />
+          ) : singleReasoning ? (
+            <div className="conversation-reasoning-direct" data-find-entry={query?.entryId === singleReasoning.id || undefined}>
+              <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
+                <div className="conversation-message-body conversation-work-prose conversation-reasoning-prose">
+                  <ChatMarkdown text={singleReasoning.text} isStreaming={singleReasoning.streaming} />
+                </div>
+              </ContentClamp>
+            </div>
+          ) : (
+            <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} />
+          )}
+          <div className="conversation-work-footer">
+            <button type="button" className="conversation-work-collapse-btn" onClick={collapseAll}>
+              <ChevronUp size={12} aria-hidden="true" />
+              <span>收起</span>
+            </button>
+          </div>
         </div>
       </DisclosureGrid>
     </div>

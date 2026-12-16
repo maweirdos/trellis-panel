@@ -37,6 +37,29 @@ interface CalendarDay {
   readonly index: number
 }
 
+const SECOND = 1000
+
+export function formatDuration(ms: number): string {
+  const total = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / SECOND)) : 0
+  if (total < 60) return `${total} 秒`
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (hours === 0) return `${minutes} 分 ${seconds} 秒`
+  return `${hours} 小时 ${minutes} 分 ${seconds} 秒`
+}
+
+export function formatCompactDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return ''
+  if (ms < SECOND) return `${Math.max(1, Math.round(ms))}ms`
+  if (ms < 10 * SECOND) {
+    const sec = (ms / SECOND).toFixed(1)
+    return sec.endsWith('.0') ? `${sec.slice(0, -2)}s` : `${sec}s`
+  }
+  if (ms < 60 * SECOND) return `${Math.round(ms / SECOND)}s`
+  return formatDuration(ms)
+}
+
 function calendarDay(date: Date): CalendarDay {
   const year = date.getFullYear()
   return { year, index: Date.UTC(year, date.getMonth(), date.getDate()) / 86_400_000 }

@@ -15,7 +15,9 @@ import { ChatMarkdown } from './ChatMarkdown'
 import { SlashCommandChip } from './SlashCommandChip'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationMessage, ConversationTimelineRow } from './useConversationThread'
-import { formatDayAwareTimestamp } from './chatTimestamp'
+import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from './chatTimestamp'
+
+export { formatCompactDuration, formatDuration }
 
 export interface InlineMessageEditState {
   readonly messageId: string
@@ -534,16 +536,6 @@ export function WorkingTimelineRow({ identity, startedAt, label, showStatus, wai
 }
 
 const SECOND = 1000
-
-export function formatDuration(ms: number): string {
-  const total = Number.isFinite(ms) ? Math.max(0, Math.floor(ms / SECOND)) : 0
-  if (total < 60) return `${total} 秒`
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const seconds = total % 60
-  if (hours === 0) return `${minutes} 分 ${seconds} 秒`
-  return `${hours} 小时 ${minutes} 分 ${seconds} 秒`
-}
 
 function useElapsedLabel(startedAt?: string): string {
   const [now, setNow] = useState(() => Date.now())

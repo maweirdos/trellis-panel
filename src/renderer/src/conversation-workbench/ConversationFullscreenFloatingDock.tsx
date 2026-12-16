@@ -68,13 +68,13 @@ function DrawerRow({ row }: { readonly row: ConversationTimelineRow }): JSX.Elem
       : <AssistantTimelineRow row={row} />
   }
   if (row.kind === 'work-group') {
-    return <WorkLogGroup entries={row.entries} open={Boolean(view)} onOpenChange={open => setView(open ? 'all' : undefined)} />
+    return <WorkLogGroup entries={row.entries} durationMs={row.durationMs} open={Boolean(view)} onOpenChange={open => setView(open ? 'all' : undefined)} />
   }
   if (row.kind === 'work-fold') {
     return <WorkLogDisclosure row={row} view={view} onViewChange={setView} />
   }
   if (row.kind === 'reasoning') {
-    return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} />
+    return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} durationMs={row.durationMs} />
   }
   if (row.kind === 'notice') {
     return (

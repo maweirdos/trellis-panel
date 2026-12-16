@@ -52,6 +52,93 @@ function indentJson(source: string): string | undefined {
   return result
 }
 
+const MARKDOWN_FILE = /\.(?:md|mdx|markdown)$/i
+const RG_OUTPUT_SAMPLE = /^(?:[A-Za-z]:)?[^\r\n:]{1,260}:\d+:/
+const STACK_TRACE_SAMPLE = /^\s+at\s+\S+\s+\([^)]+:\d+:\d+\)/m
+const MARKDOWN_HEADING = /^#{1,4}\s+\S/m
+const MARKDOWN_LIST = /^(?:[-*+]\s+\S|\d+\.\s+\S)/m
+const MARKDOWN_INLINE = /`[^`\n]{1,80}`|\*\*[^*\n]{1,80}\*\*|\[[^\]\n]{1,80}\]\([^)\n]{1,200}\)/
+
+export interface PreparedWorkMarkdown {
+  readonly meta: ReadonlyArray<readonly [string, string]>
+  readonly body: string
+}
+
+const LEADING_FRONTMATTER = /^---[ \t]*\r?\n([\s\S]{1,1800}?)\r?\n---[ \t]*(?:\r?\n|$)/
+
+function parseFrontmatterEntries(block: string): ReadonlyArray<readonly [string, string]> | null {
+  const entries: Array<readonly [string, string]> = []
+  let currentKey: string | null = null
+  let currentVal = ''
+  for (const rawLine of block.split(/\r?\n/)) {
+    if (!rawLine.trim()) continue
+    if (/^[ \t]+/.test(rawLine) && currentKey) {
+      currentVal = `${currentVal} ${rawLine.trim()}`.trim()
+      continue
+    }
+    const match = /^([a-zA-Z0-9_-]{1,32})\s*:\s*(.*)$/.exec(rawLine)
+    if (!match) return null
+    if (currentKey) entries.push([currentKey, stripQuotes(currentVal)])
+    currentKey = match[1]
+    currentVal = match[2].trim()
+  }
+  if (currentKey) entries.push([currentKey, stripQuotes(currentVal)])
+  return entries.length > 0 ? entries : null
+}
+
+function stripQuotes(value: string): string {
+  const trimmed = value.trim()
+  if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed
+}
+
+/**
+ * Strips valid YAML frontmatter from Markdown tool output for comfortable prose rendering
+ * without mutating the original output used by raw view, copy, and find.
+ */
+export function prepareWorkMarkdown(output: string): PreparedWorkMarkdown {
+  const match = LEADING_FRONTMATTER.exec(output)
+  if (!match) return { meta: [], body: output }
+  const entries = parseFrontmatterEntries(match[1])
+  if (!entries) return { meta: [], body: output }
+  const rest = output.slice(match[0].length).replace(/^\r?\n+/, '')
+  return { meta: entries, body: rest || output }
+}
+
+export function isMarkdownProseOutput(output: string, file?: string): boolean {
+  if (!output || output.length > 32_000) return false
+  const trimmed = output.trim()
+  if (!trimmed) return false
+  if (file) {
+    if (MARKDOWN_FILE.test(file)) return true
+    if (fileLanguage(file, output)) return false
+  }
+  if (/^\s*[[{]/.test(trimmed)) {
+    try {
+      JSON.parse(trimmed)
+      return false
+    } catch {
+      // Not valid JSON; continue checking prose heuristics.
+    }
+  }
+  if (/^diff --git .+\r?\n/.test(trimmed)) return false
+  const sampleLines = trimmed.split(/\r?\n/).slice(0, 12)
+  if (sampleLines.some(line => RG_OUTPUT_SAMPLE.test(line))) return false
+  if (STACK_TRACE_SAMPLE.test(trimmed)) return false
+  if (VUE_BLOCK.test(trimmed) || TYPE_DECLARATION.test(trimmed) || JAVASCRIPT.test(trimmed)) return false
+
+  const hasHeading = MARKDOWN_HEADING.test(trimmed)
+  const hasParagraphBreak = /\r?\n\s*\r?\n/.test(trimmed)
+  const hasList = MARKDOWN_LIST.test(trimmed)
+  const hasInline = MARKDOWN_INLINE.test(trimmed)
+  if (hasHeading && (hasParagraphBreak || hasList || hasInline)) return true
+  if (hasParagraphBreak && hasInline && trimmed.length >= 120) return true
+  if (hasParagraphBreak && hasList && trimmed.length >= 120) return true
+  return false
+}
+
 export function workOutputPresentation(output: string, file?: string): WorkOutputPresentation | undefined {
   if (!output || output.length > 32_000) return undefined
   let language = file ? fileLanguage(file, output) : undefined
