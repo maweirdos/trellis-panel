@@ -1,87 +1,893 @@
-import { documentMaterialKinds } from '@shared/contracts/document-material'
-import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { FileText, Plus, MessageSquare, ArrowUpRight, Copy, RefreshCw } from 'lucide-react'
-import { type TeamProject, type TeamSession, type TeamMaterialVersion, type TeamPublishedDocument, teamMaterialVersionSchema, teamPublishedDocumentSchema, teamFeedbackSchema, TEAM_MAX_DOCUMENT_BYTES } from './contracts'
-import { digest, request, verifyDocument } from './client'
-import { usePage, useQuery, useWrite } from './hooks'
-import { Empty, ErrorLine, Modal, Notice, Pager, kindName, time, visibilityName } from './ui'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
+import {
+  FilePlus2,
+  FileUp,
+  FolderPlus,
+  LayoutGrid,
+  List,
+  PanelLeft,
+  Plus,
+  RefreshCw,
+  Stamp,
+  Upload,
+  X
+} from 'lucide-react'
+import type {
+  KbCollection,
+  KbDocument,
+  KbRetrievalMode,
+  KbSearchHit,
+  KbSearchResponse,
+  KbWorkspaceStats
+} from '@shared/kb-v2'
+import {
+  Button,
+  Dropdown,
+  DropdownDivider,
+  DropdownItem,
+  Modal,
+  SearchInput,
+  Segmented,
+  useRetainedValue
+} from '@workspace/controls/ui'
+import { useEscLayer } from '@workspace/controls/use-esc-layer'
+import {
+  teamMaterialVersionSchema,
+  type TeamMaterialVersion,
+  type TeamProject,
+  type TeamPublishedDocument,
+  type TeamSession
+} from './contracts'
+import { usePage } from './hooks'
+import {
+  fileToKbUploadItem,
+  isKbNotFoundError,
+  kbCreateCollection,
+  kbDeleteCollection,
+  kbDeleteDocument,
+  kbGetStats,
+  kbListCollections,
+  kbListDocuments,
+  kbReindexDocument,
+  kbSearch,
+  kbSyncMaterials,
+  kbUpdateDocument,
+  kbUploadDocuments,
+  type KbRequestContext
+} from './api'
+import { KbRail, type KbNavSelection } from './kb/KbRail'
+import { KbDocumentList, type KbViewMode } from './kb/KbDocumentList'
+import { KbMaterialsList } from './kb/KbMaterialsList'
+import { KbHitTesting } from './kb/KbHitTesting'
+import { KbReaderDrawer, type DrawerTarget } from './kb/KbReaderDrawer'
+import {
+  AdoptTaskModal,
+  CollectionModal,
+  CreateNoteModal,
+  PublishMaterialModal,
+  UploadFilesModal
+} from './kb/KbModals'
+import { kbModeShortLabel } from './kb/kb-helpers'
+import './crux-workspace.css'
+import './kb/kb-web.css'
 
-type Selection = { materialId: string; version: number }
-const safeLink = (url: string): boolean => /^https?:\/\//i.test(url)
-const markdownComponents: import('react-markdown').Components = {
-  a: ({ href, children }) => safeLink(href ?? '') ? <a href={href} target="_blank" rel="noopener noreferrer">{children}<ArrowUpRight size={12} /></a> : <span title="该链接未作为在线资源发布">{children}</span>,
-  img: ({ alt }) => <span className="unpublished-image">图像：{alt || '未命名'}（图像附件尚未发布）</span>
-}
-export function Documents({ project, session, authEpoch }: { project: TeamProject; session: TeamSession; authEpoch: number }) {
-  const scope = `${session.person.userId}:${project.projectId}:${authEpoch}`
-  const materials = usePage(scope, `/api/materials?projectId=${project.projectId}`, teamMaterialVersionSchema)
-  const [selection, select] = useState<Selection | null>(null), [publish, setPublish] = useState<TeamPublishedDocument | 'new' | null>(null)
-  useEffect(() => { if (!selection && materials.items[0]) select({ materialId: materials.items[0].materialId, version: materials.items[0].version }) }, [selection, materials.items])
-  const selected = selection ?? (materials.items[0] ? { materialId: materials.items[0].materialId, version: materials.items[0].version } : null)
-  const selectedKey = selected ? `${scope}:${selected.materialId}:${selected.version}` : scope + ':empty'
-  const document = useQuery(selectedKey, async (signal) => {
-    const value = await request(`/api/materials/${selected!.materialId}/versions/${selected!.version}`, teamPublishedDocumentSchema, { signal, notifyDenied: false })
-    if (value.material.projectId !== project.projectId || value.material.materialId !== selected!.materialId || value.material.version !== selected!.version) throw Error('文档不属于所选工作区或版本')
-    await verifyDocument(value.text, value.material.bodyDigest, value.material.byteLength)
-    return value
-  }, Boolean(selected), 30_000)
-  const latest = materials.items.find((item) => item.materialId === selected?.materialId)
-  return <div className="document-workspace">
-    <aside className="document-list"><div className="pane-caption"><span>已发布资料</span><button type="button" className="icon" aria-label="刷新资料列表" disabled={materials.loading} onClick={materials.refresh}><RefreshCw size={15} /></button></div>
-      {materials.items.map((item) => <button type="button" className={'document-row' + (item.materialId === selected?.materialId ? ' selected' : '')} key={item.materialId} onClick={() => select({ materialId: item.materialId, version: item.version })}>
-        <FileText size={17} /><span><strong>{item.title}</strong><small>{kindName(item.kind)} · v{item.version} · {visibilityName(item.visibility)}</small></span>
-      </button>)}
-      {!materials.loading && !materials.items.length && !materials.error && <Empty title={materials.more ? '当前页暂无可见资料' : '还没有发布资料'}>{materials.more ? '还有后续页面，继续加载以核对可见资料。' : '发布后的固定版本会出现在这里。'}</Empty>}
-      <Pager page={materials} /><button type="button" className="new-document" onClick={() => setPublish('new')}><Plus size={15} />发布文本资料</button>
-    </aside>
-    <section className="document-main" aria-label="固定版本阅读区">
-      {document.error && <Notice>读取或授权核对失败：{document.error}。{document.value && '当前保留的是上次已读取版本，请恢复连接后核对。'}</Notice>}
-      {!document.value ? document.loading ? <Empty title="正在读取固定版本…" /> : <Empty title="选择一份资料">查看发布内容、版本来源与相关反馈。</Empty> : <>
-        <header className="document-heading"><div><div className="eyebrow">{kindName(document.value.material.kind)} <span>· {visibilityName(document.value.material.visibility)}</span></div><h1>{document.value.material.title}</h1><p>发布于 {time(document.value.material.createdAt)} · 当前阅读 v{document.value.material.version}</p></div><div className="document-actions"><Versions key={scope + document.value.material.materialId} material={document.value.material} select={select} />{document.value.material.ownerId === session.person.userId && <button type="button" onClick={() => setPublish(document.value!)}>发布下一版</button>}</div></header>
-        {latest && latest.version > document.value.material.version && <Notice>列表已有 v{latest.version}，你正在阅读的 v{document.value.material.version} 保持不变。<button type="button" onClick={() => select({ materialId: latest.materialId, version: latest.version })}>查看新版</button></Notice>}
-        <Reader key={selectedKey} document={document.value} scope={scope} />
-      </>}
+type StatusBanner = { tone: 'neutral' | 'danger'; text: string } | null
+type DeleteConfirm =
+  | { kind: 'collection'; item: KbCollection }
+  | { kind: 'document'; item: KbDocument }
+  | null
+
+const DROP_FORMAT_CHIPS = ['MD', 'PDF', 'DOCX', 'XLSX', 'CSV', 'JSON', 'CODE'] as const
+
+export function Documents({
+  project,
+  session,
+  authEpoch
+}: {
+  project: TeamProject
+  session: TeamSession
+  authEpoch: number
+}): JSX.Element {
+  const scopeKey = `${session.person.userId}:${project.projectId}:${authEpoch}`
+  const ctx = useMemo<KbRequestContext>(
+    () => ({ projectId: project.projectId, session }),
+    [project.projectId, session]
+  )
+
+  const materials = usePage(
+    scopeKey,
+    `/api/materials?projectId=${project.projectId}`,
+    teamMaterialVersionSchema
+  )
+
+  const [kbAvailable, setKbAvailable] = useState(true)
+  const [nav, setNav] = useState<KbNavSelection>({ kind: 'all' })
+  const [viewMode, setViewMode] = useState<KbViewMode>('grid')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchMode, setSearchMode] = useState<KbRetrievalMode>('hybrid')
+  const [searchResponse, setSearchResponse] = useState<KbSearchResponse | null>(null)
+  const [searching, setSearching] = useState(false)
+
+  const [stats, setStats] = useState<KbWorkspaceStats | null>(null)
+  const [collections, setCollections] = useState<KbCollection[]>([])
+  const [documents, setDocuments] = useState<KbDocument[]>([])
+  const [totalDocuments, setTotalDocuments] = useState(0)
+  const [loadingDocs, setLoadingDocs] = useState(false)
+  const [syncing, setSyncing] = useState(false)
+  const [uploadingDrop, setUploadingDrop] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const dragDepthRef = useRef(0)
+
+  const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
+  const [mobileRailOpen, setMobileRailOpen] = useState(false)
+  const [banner, setBanner] = useState<StatusBanner>(null)
+
+  const [collectionModalOpen, setCollectionModalOpen] = useState(false)
+  const [editingCollection, setEditingCollection] = useState<KbCollection | null>(null)
+  const [noteModalOpen, setNoteModalOpen] = useState(false)
+  const [uploadModalOpen, setUploadModalOpen] = useState(false)
+  const [uploadInitialFiles, setUploadInitialFiles] = useState<File[]>([])
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [publishInitial, setPublishInitial] = useState<TeamPublishedDocument | null>(null)
+  const [adoptTarget, setAdoptTarget] = useState<{ doc: KbDocument; chunkSeq?: number } | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [drawerRefreshNonce, setDrawerRefreshNonce] = useState(0)
+  const retainedAdoptTarget = useRetainedValue(adoptTarget)
+  const retainedDeleteConfirm = useRetainedValue(deleteConfirm)
+
+  const stageRef = useRef<HTMLDivElement>(null)
+
+  useEscLayer(mobileRailOpen, {
+    kind: 'overlay',
+    id: 'team-web-kb-mobile-rail',
+    onClose: () => setMobileRailOpen(false)
+  })
+
+  const refreshMetadata = useCallback(
+    async (signal?: AbortSignal): Promise<void> => {
+      try {
+        const [statsRes, colsRes] = await Promise.all([
+          kbGetStats({ ...ctx, signal, notifyDenied: false }),
+          kbListCollections({ ...ctx, signal, notifyDenied: false })
+        ])
+        if (signal?.aborted) return
+        setKbAvailable(true)
+        setStats(statsRes.stats)
+        setCollections(colsRes.collections)
+      } catch (err) {
+        if (signal?.aborted) return
+        if (isKbNotFoundError(err)) {
+          setKbAvailable(false)
+          setStats(null)
+          setCollections([])
+          setNav((prev) => (prev.kind === 'materials' ? prev : { kind: 'materials' }))
+          return
+        }
+        setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '知识库加载失败' })
+      }
+    },
+    [ctx]
+  )
+
+  const refreshDocuments = useCallback(
+    async (signal?: AbortSignal): Promise<void> => {
+      if (!kbAvailable || nav.kind === 'materials' || nav.kind === 'hit-testing') return
+      setLoadingDocs(true)
+      try {
+        const res = await kbListDocuments(
+          { ...ctx, signal, notifyDenied: false },
+          {
+            collectionId: nav.kind === 'collection' ? nav.collectionId : undefined,
+            limit: 100
+          }
+        )
+        if (signal?.aborted) return
+        setDocuments(res.documents)
+        setTotalDocuments(res.total)
+      } catch (err) {
+        if (signal?.aborted) return
+        if (isKbNotFoundError(err)) {
+          setKbAvailable(false)
+          setNav({ kind: 'materials' })
+          return
+        }
+        setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '文档读取失败' })
+      } finally {
+        if (!signal?.aborted) setLoadingDocs(false)
+      }
+    },
+    [ctx, kbAvailable, nav]
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void refreshMetadata(controller.signal)
+    return () => controller.abort()
+  }, [refreshMetadata, authEpoch])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void refreshDocuments(controller.signal)
+    return () => controller.abort()
+  }, [refreshDocuments, authEpoch])
+
+  // 实时混合检索（防抖 240ms）
+  useEffect(() => {
+    const trimmed = searchQuery.trim()
+    if (!kbAvailable || !trimmed || nav.kind === 'materials' || nav.kind === 'hit-testing') {
+      setSearchResponse(null)
+      setSearching(false)
+      return
+    }
+    const controller = new AbortController()
+    setSearching(true)
+    const timer = window.setTimeout(() => {
+      void kbSearch(
+        { ...ctx, signal: controller.signal, notifyDenied: false },
+        {
+          query: trimmed,
+          mode: searchMode,
+          collectionIds: nav.kind === 'collection' ? [nav.collectionId] : undefined,
+          topK: 20
+        }
+      )
+        .then((res) => {
+          if (!controller.signal.aborted) setSearchResponse(res.response)
+        })
+        .catch((err) => {
+          if (!controller.signal.aborted) {
+            setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '检索失败' })
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false)
+        })
+    }, 240)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [ctx, kbAvailable, nav, searchMode, searchQuery])
+
+  // 快捷键：/ 聚焦搜索，N 新建笔记或发布固定版
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return
+      }
+      if (event.key === '/') {
+        const input = stageRef.current?.querySelector<HTMLInputElement>('.my-search-input')
+        if (input) {
+          event.preventDefault()
+          input.focus()
+        }
+      } else if (event.key === 'n' || event.key === 'N') {
+        event.preventDefault()
+        if (nav.kind === 'materials' || !kbAvailable) {
+          setPublishInitial(null)
+          setPublishOpen(true)
+        } else {
+          setNoteModalOpen(true)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [kbAvailable, nav.kind])
+
+  const activeCollection =
+    nav.kind === 'collection' ? collections.find((c) => c.id === nav.collectionId) ?? null : null
+  const writableCollections = useMemo(
+    () => collections.filter((c) => !c.readonly),
+    [collections]
+  )
+  const defaultCollectionId =
+    (activeCollection && !activeCollection.readonly
+      ? activeCollection.id
+      : writableCollections[0]?.id) ?? ''
+
+  const handleRefreshAll = (): void => {
+    setBanner(null)
+    materials.refresh()
+    void refreshMetadata()
+    void refreshDocuments()
+  }
+
+  const handleSyncMaterials = async (): Promise<void> => {
+    if (syncing || !kbAvailable) return
+    setSyncing(true)
+    setBanner(null)
+    try {
+      const res = await kbSyncMaterials(ctx, {})
+      setCollections(res.collections)
+      setBanner({ tone: 'neutral', text: `已同步 ${res.synced} 份，跳过 ${res.skipped} 份` })
+      void refreshMetadata()
+      void refreshDocuments()
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '同步失败' })
+    } finally {
+      setSyncing(false)
+    }
+  }
+
+  const handleDropUpload = async (fileList: FileList): Promise<void> => {
+    const files = Array.from(fileList)
+    if (!files.length || !kbAvailable || uploadingDrop) return
+    setUploadingDrop(true)
+    setBanner(null)
+    try {
+      let targetCollectionId = defaultCollectionId
+      if (!targetCollectionId) {
+        const created = await kbCreateCollection(ctx, {
+          name: '默认知识库',
+          scope: 'team',
+          visibility: 'project'
+        })
+        targetCollectionId = created.collection.id
+      }
+      const items = await Promise.all(files.map(fileToKbUploadItem))
+      const res = await kbUploadDocuments(ctx, {
+        collectionId: targetCollectionId,
+        files: items,
+        visibility: 'project'
+      })
+      const parts = [`导入 ${res.ingested.length} 份`]
+      if (res.skipped.length) parts.push(`跳过 ${res.skipped.length}`)
+      if (res.errors.length) parts.push(`失败 ${res.errors.length}`)
+      setBanner({ tone: res.errors.length ? 'danger' : 'neutral', text: parts.join(' · ') })
+      void refreshMetadata()
+      void refreshDocuments()
+      if (res.ingested[0]) {
+        setDrawer({ kind: 'kb', documentId: res.ingested[0].id })
+      }
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '拖拽导入失败' })
+    } finally {
+      setUploadingDrop(false)
+    }
+  }
+
+  const canDropFiles = kbAvailable && nav.kind !== 'materials' && nav.kind !== 'hit-testing'
+
+  const onDragEnter = (e: DragEvent<HTMLDivElement>): void => {
+    if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    dragDepthRef.current += 1
+    setDragging(true)
+  }
+
+  const onDragOver = (e: DragEvent<HTMLDivElement>): void => {
+    if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+  }
+
+  const onDragLeave = (e: DragEvent<HTMLDivElement>): void => {
+    if (!canDropFiles) return
+    e.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragging(false)
+  }
+
+  const onDrop = (e: DragEvent<HTMLDivElement>): void => {
+    if (!canDropFiles) return
+    e.preventDefault()
+    dragDepthRef.current = 0
+    setDragging(false)
+    if (e.dataTransfer.files.length) void handleDropUpload(e.dataTransfer.files)
+  }
+
+  const handleToggleEnabled = async (doc: KbDocument): Promise<void> => {
+    try {
+      const res = await kbUpdateDocument(ctx, doc.id, { enabled: !doc.enabled })
+      setDocuments((prev) => prev.map((item) => (item.id === doc.id ? res.document : item)))
+      void refreshMetadata()
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '操作失败' })
+    }
+  }
+
+  const handleReindexDoc = async (doc: KbDocument): Promise<void> => {
+    try {
+      const res = await kbReindexDocument(ctx, doc.id)
+      setDocuments((prev) => prev.map((item) => (item.id === doc.id ? res.document : item)))
+      setBanner({ tone: 'neutral', text: `已重建「${doc.title}」索引` })
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '重建索引失败' })
+    }
+  }
+
+  const confirmDelete = async (): Promise<void> => {
+    if (!deleteConfirm || deleting) return
+    setDeleting(true)
+    try {
+      if (deleteConfirm.kind === 'collection') {
+        await kbDeleteCollection(ctx, deleteConfirm.item.id)
+        if (nav.kind === 'collection' && nav.collectionId === deleteConfirm.item.id) {
+          setNav({ kind: 'all' })
+        }
+        setBanner({ tone: 'neutral', text: `已删除合集「${deleteConfirm.item.name}」` })
+      } else {
+        await kbDeleteDocument(ctx, deleteConfirm.item.id)
+        if (drawer?.kind === 'kb' && drawer.documentId === deleteConfirm.item.id) {
+          setDrawer(null)
+        }
+        setBanner({ tone: 'neutral', text: `已删除「${deleteConfirm.item.title}」` })
+      }
+      setDeleteConfirm(null)
+      void refreshMetadata()
+      void refreshDocuments()
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '删除失败' })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const headerTitle =
+    nav.kind === 'all'
+      ? '全部知识'
+      : nav.kind === 'materials'
+        ? '固定版本'
+        : nav.kind === 'hit-testing'
+          ? '检索测试'
+          : activeCollection?.name ?? '知识合集'
+
+  const headerCount =
+    nav.kind === 'all'
+      ? stats?.totalDocuments ?? totalDocuments
+      : nav.kind === 'materials'
+        ? materials.items.length
+        : nav.kind === 'collection'
+          ? activeCollection?.documentCount ?? totalDocuments
+          : null
+
+  const latestMaterialForDrawer =
+    drawer?.kind === 'material'
+      ? materials.items.find((item) => item.materialId === drawer.materialId)
+      : undefined
+
+  return (
+    <section className="my-root crux-host tw-kb-shell" aria-label="资料与团队知识库">
+      {mobileRailOpen && (
+        <div
+          className="tw-kb-scrim tw-kb-rail-scrim"
+          aria-hidden="true"
+          onClick={() => setMobileRailOpen(false)}
+        />
+      )}
+
+      <KbRail
+        nav={nav}
+        onSelect={(next) => {
+          setNav(next)
+          setSearchQuery('')
+          if (next.kind === 'hit-testing') setDrawer(null)
+        }}
+        collections={collections}
+        stats={stats}
+        materialsCount={materials.items.length}
+        kbAvailable={kbAvailable}
+        syncing={syncing}
+        mobileOpen={mobileRailOpen}
+        onCloseMobile={() => setMobileRailOpen(false)}
+        onCreateCollection={() => {
+          setEditingCollection(null)
+          setCollectionModalOpen(true)
+        }}
+        onRenameCollection={(col) => {
+          setEditingCollection(col)
+          setCollectionModalOpen(true)
+        }}
+        onDeleteCollection={(col) => setDeleteConfirm({ kind: 'collection', item: col })}
+        onSyncMaterials={() => void handleSyncMaterials()}
+        onRefresh={handleRefreshAll}
+      />
+
+      <div
+        ref={stageRef}
+        className="tw-kb-stage"
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        <header className="tw-kb-header">
+          <div className="tw-kb-header-left">
+            <button
+              type="button"
+              className="my-icon-control tw-kb-mobile-rail-btn"
+              aria-label="打开目录"
+              onClick={() => setMobileRailOpen(true)}
+            >
+              <PanelLeft size={16} aria-hidden="true" />
+            </button>
+            <span className="tw-kb-header-title">{headerTitle}</span>
+            {headerCount !== null && <span className="tw-kb-count-pill">{headerCount}</span>}
+          </div>
+
+          <div className="tw-kb-header-right">
+            {nav.kind !== 'hit-testing' && (
+              <div className="tw-kb-search-group">
+                <SearchInput
+                  size="sm"
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder={nav.kind === 'materials' ? '筛选固定版…' : '检索知识…'}
+                  className="tw-kb-search-box"
+                />
+                {kbAvailable && nav.kind !== 'materials' && searchQuery.trim().length > 0 && (
+                  <Segmented value={searchMode} size="sm" ariaLabel="检索模式">
+                    {(['hybrid', 'semantic', 'lexical'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className="my-segment my-segment-label"
+                        aria-pressed={searchMode === m}
+                        onClick={() => setSearchMode(m)}
+                      >
+                        {kbModeShortLabel(m)}
+                      </button>
+                    ))}
+                  </Segmented>
+                )}
+              </div>
+            )}
+
+            {nav.kind !== 'hit-testing' && (
+              <Segmented value={viewMode} size="sm" ariaLabel="视图切换">
+                <button
+                  type="button"
+                  className="my-segment"
+                  aria-label="卡片视图"
+                  aria-pressed={viewMode === 'grid'}
+                  onClick={() => setViewMode('grid')}
+                >
+                  <LayoutGrid size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="my-segment"
+                  aria-label="列表视图"
+                  aria-pressed={viewMode === 'list'}
+                  onClick={() => setViewMode('list')}
+                >
+                  <List size={14} aria-hidden="true" />
+                </button>
+              </Segmented>
+            )}
+
+            <Dropdown
+              align="right"
+              trigger={({ open, toggle }) => (
+                <Button
+                  variant={drawer ? 'outline' : 'soft'}
+                  size="sm"
+                  aria-expanded={open}
+                  onClick={toggle}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>导入 / 发布</span>
+                </Button>
+              )}
+            >
+              {(close) => (
+                <>
+                  {kbAvailable && (
+                    <>
+                      <DropdownItem
+                        icon={<FileUp size={14} />}
+                        onClick={() => {
+                          close()
+                          setUploadInitialFiles([])
+                          setUploadModalOpen(true)
+                        }}
+                      >
+                        导入文件
+                      </DropdownItem>
+                      <DropdownItem
+                        icon={<FilePlus2 size={14} />}
+                        onClick={() => {
+                          close()
+                          setNoteModalOpen(true)
+                        }}
+                      >
+                        新建笔记
+                      </DropdownItem>
+                    </>
+                  )}
+                  <DropdownItem
+                    icon={<Stamp size={14} />}
+                    onClick={() => {
+                      close()
+                      setPublishInitial(null)
+                      setPublishOpen(true)
+                    }}
+                  >
+                    发布固定版
+                  </DropdownItem>
+                  {kbAvailable && (
+                    <>
+                      <DropdownDivider />
+                      <DropdownItem
+                        icon={<FolderPlus size={14} />}
+                        onClick={() => {
+                          close()
+                          setEditingCollection(null)
+                          setCollectionModalOpen(true)
+                        }}
+                      >
+                        新建合集
+                      </DropdownItem>
+                      <DropdownItem
+                        icon={<RefreshCw size={14} />}
+                        disabled={syncing}
+                        onClick={() => {
+                          close()
+                          void handleSyncMaterials()
+                        }}
+                      >
+                        同步固定版
+                      </DropdownItem>
+                    </>
+                  )}
+                </>
+              )}
+            </Dropdown>
+          </div>
+        </header>
+
+        {(banner || uploadingDrop) && (
+          <div
+            className="tw-kb-inline-alert"
+            data-tone={banner?.tone === 'danger' ? 'danger' : 'neutral'}
+            role={banner?.tone === 'danger' ? 'alert' : 'status'}
+          >
+            <span>{uploadingDrop ? '正在导入文件…' : banner?.text}</span>
+            {!uploadingDrop && (
+              <button
+                type="button"
+                className="my-icon-control"
+                aria-label="关闭提示"
+                onClick={() => setBanner(null)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="tw-kb-body">
+          <div className="tw-kb-content">
+            {nav.kind === 'hit-testing' && kbAvailable ? (
+              <KbHitTesting
+                ctx={ctx}
+                collections={collections}
+                onOpenHit={(hit: KbSearchHit) =>
+                  setDrawer({ kind: 'kb', documentId: hit.documentId, highlightChunkSeq: hit.chunkSeq })
+                }
+              />
+            ) : (
+              <div className="tw-kb-scroll my-scrollbar">
+                {nav.kind === 'materials' ? (
+                  <KbMaterialsList
+                    items={materials.items}
+                    loading={materials.loading}
+                    more={materials.more}
+                    error={materials.error}
+                    viewMode={viewMode}
+                    selectedMaterialId={drawer?.kind === 'material' ? drawer.materialId : null}
+                    searchQuery={searchQuery}
+                    onSelect={(item: TeamMaterialVersion) =>
+                      setDrawer({ kind: 'material', materialId: item.materialId, version: item.version })
+                    }
+                    onLoadMore={materials.next}
+                    onRefresh={materials.refresh}
+                    onPublishNew={() => {
+                      setPublishInitial(null)
+                      setPublishOpen(true)
+                    }}
+                  />
+                ) : (
+                  <KbDocumentList
+                    documents={documents}
+                    loading={loadingDocs}
+                    viewMode={viewMode}
+                    selectedDocId={drawer?.kind === 'kb' ? drawer.documentId : null}
+                    searchQuery={searchQuery}
+                    searchResponse={searchResponse}
+                    searching={searching}
+                    onSelectDoc={(doc) => setDrawer({ kind: 'kb', documentId: doc.id })}
+                    onSelectHit={(hit) =>
+                      setDrawer({
+                        kind: 'kb',
+                        documentId: hit.documentId,
+                        highlightChunkSeq: hit.chunkSeq
+                      })
+                    }
+                    onReindexDoc={(doc) => void handleReindexDoc(doc)}
+                    onToggleEnabled={(doc) => void handleToggleEnabled(doc)}
+                    onAdoptTask={(doc) => setAdoptTarget({ doc })}
+                    onDeleteDoc={(doc) => setDeleteConfirm({ kind: 'document', item: doc })}
+                    onOpenUpload={() => {
+                      setUploadInitialFiles([])
+                      setUploadModalOpen(true)
+                    }}
+                    onOpenNote={() => setNoteModalOpen(true)}
+                  />
+                )}
+              </div>
+            )}
+
+            {dragging && canDropFiles && (
+              <div className="tw-kb-dropzone" aria-hidden="true">
+                <Upload size={22} className="text-my-icon-primary" />
+                <span className="my-item-title">松开导入</span>
+                <div className="tw-kb-dropzone-chips">
+                  {DROP_FORMAT_CHIPS.map((ext) => (
+                    <span key={ext} className="tw-kb-badge">
+                      {ext}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {drawer && (
+            <>
+              <div
+                className="tw-kb-scrim tw-kb-drawer-scrim"
+                aria-hidden="true"
+                onClick={() => setDrawer(null)}
+              />
+              <KbReaderDrawer
+                target={drawer}
+                project={project}
+                session={session}
+                scopeKey={scopeKey}
+                ctx={ctx}
+                refreshNonce={drawerRefreshNonce}
+                latestMaterialVersion={latestMaterialForDrawer}
+                onSelectMaterialVersion={(materialId, version) =>
+                  setDrawer({ kind: 'material', materialId, version })
+                }
+                onPublishNextVersion={(doc) => {
+                  setPublishInitial(doc)
+                  setPublishOpen(true)
+                }}
+                onDocUpdated={(updated) => {
+                  setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+                  void refreshMetadata()
+                }}
+                onDeleteDoc={(doc) => setDeleteConfirm({ kind: 'document', item: doc })}
+                onAdoptTask={(doc, chunkSeq) => setAdoptTarget({ doc, chunkSeq })}
+                onClose={() => setDrawer(null)}
+              />
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 弹窗组：全部使用 workspace-ui Modal（零原生 dialog / select） */}
+      <CollectionModal
+        open={collectionModalOpen}
+        editing={editingCollection}
+        ctx={ctx}
+        onClose={() => setCollectionModalOpen(false)}
+        onDone={(col) => {
+          setCollectionModalOpen(false)
+          setNav({ kind: 'collection', collectionId: col.id })
+          void refreshMetadata()
+        }}
+      />
+
+      <CreateNoteModal
+        open={noteModalOpen}
+        collections={collections}
+        defaultCollectionId={defaultCollectionId}
+        ctx={ctx}
+        onClose={() => setNoteModalOpen(false)}
+        onDone={(doc) => {
+          setNoteModalOpen(false)
+          setDrawer({ kind: 'kb', documentId: doc.id })
+          void refreshMetadata()
+          void refreshDocuments()
+        }}
+      />
+
+      <UploadFilesModal
+        open={uploadModalOpen}
+        initialFiles={uploadInitialFiles}
+        collections={collections}
+        defaultCollectionId={defaultCollectionId}
+        ctx={ctx}
+        onClose={() => setUploadModalOpen(false)}
+        onDone={(summary) => {
+          setUploadModalOpen(false)
+          const parts = [`导入 ${summary.ingested.length} 份`]
+          if (summary.skipped) parts.push(`跳过 ${summary.skipped}`)
+          if (summary.errors) parts.push(`失败 ${summary.errors}`)
+          setBanner({ tone: summary.errors ? 'danger' : 'neutral', text: parts.join(' · ') })
+          if (summary.ingested[0]) {
+            setDrawer({ kind: 'kb', documentId: summary.ingested[0].id })
+          }
+          void refreshMetadata()
+          void refreshDocuments()
+        }}
+      />
+
+      <PublishMaterialModal
+        open={publishOpen}
+        project={project}
+        initial={publishInitial}
+        onClose={() => setPublishOpen(false)}
+        onDone={(item) => {
+          setPublishOpen(false)
+          setPublishInitial(null)
+          materials.refresh()
+          setNav({ kind: 'materials' })
+          setDrawer({ kind: 'material', materialId: item.materialId, version: item.version })
+        }}
+      />
+
+      <AdoptTaskModal
+        open={Boolean(adoptTarget)}
+        doc={retainedAdoptTarget?.doc ?? null}
+        chunkSeq={retainedAdoptTarget?.chunkSeq}
+        ctx={ctx}
+        onClose={() => setAdoptTarget(null)}
+        onDone={() => {
+          setAdoptTarget(null)
+          setDrawerRefreshNonce((n) => n + 1)
+          setBanner({ tone: 'neutral', text: '已关联到任务' })
+          void refreshDocuments()
+        }}
+      />
+
+      <Modal
+        open={Boolean(deleteConfirm)}
+        onClose={() => !deleting && setDeleteConfirm(null)}
+        placement="center"
+        width={380}
+        ariaLabel="确认删除"
+      >
+        <div className="flex flex-col">
+          <header className="flex items-center justify-between border-b border-my-line px-5 py-3.5">
+            <h2 className="text-my-md font-semibold">
+              {retainedDeleteConfirm?.kind === 'collection' ? '删除合集' : '删除文档'}
+            </h2>
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="关闭"
+              disabled={deleting}
+              onClick={() => setDeleteConfirm(null)}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </header>
+          <div className="px-5 py-4 text-my-sm text-my-secondary">
+            确认删除「{retainedDeleteConfirm?.kind === 'collection' ? retainedDeleteConfirm.item.name : retainedDeleteConfirm?.item.title}」？
+          </div>
+          <footer className="flex justify-end gap-2 border-t border-my-line px-5 py-3">
+            <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setDeleteConfirm(null)}>
+              取消
+            </Button>
+            <Button variant="danger" size="sm" disabled={deleting} onClick={() => void confirmDelete()}>
+              {deleting ? '删除中…' : '确认删除'}
+            </Button>
+          </footer>
+        </div>
+      </Modal>
     </section>
-    {publish && <Publish key={publish === 'new' ? 'new' : publish.material.materialId + publish.material.version} project={project} initial={publish === 'new' ? null : publish} onClose={() => setPublish(null)} onDone={(item) => { setPublish(null); materials.refresh(); select({ materialId: item.materialId, version: item.version }) }} />}
-  </div>
-}
-function Versions({ material, select }: { material: TeamMaterialVersion; select: (selection: Selection) => void }) {
-  const versions = usePage(material.materialId, `/api/materials/${material.materialId}/versions`, teamMaterialVersionSchema)
-  const options = new Map([[material.version, material], ...versions.items.map((item) => [item.version, item] as const)])
-  return <div className="version-select"><label>阅读版本<select aria-label="阅读版本" value={material.version} onChange={(event) => select({ materialId: material.materialId, version: Number(event.target.value) })}>{[...options.values()].sort((a, b) => b.version - a.version).map((item) => <option key={item.version} value={item.version}>v{item.version} · {time(item.createdAt)}</option>)}</select></label><Pager page={versions} /></div>
-}
-function Reader({ document: doc, scope }: { document: TeamPublishedDocument; scope: string }) {
-  const [raw, setRaw] = useState(false), [quote, setQuote] = useState<{ text: string; start: number; end: number } | null>(null), [feedback, setFeedback] = useState(''), [saved, setSaved] = useState(false)
-  const source = useRef<HTMLTextAreaElement>(null)
-  const comments = usePage(`${scope}:${doc.material.materialId}:${doc.material.version}`, `/api/materials/${doc.material.materialId}/feedback?version=${doc.material.version}`, teamFeedbackSchema)
-  const write = useWrite('/api/feedback', teamFeedbackSchema, doc.material.projectId, () => { setSaved(true); setFeedback(''); setQuote(null); comments.refresh() })
-  return <div className="reading-layout"><article className="reading-paper">
-    <div className="reading-tools"><button type="button" aria-pressed={raw} onClick={() => setRaw((old) => !old)}>{raw ? '返回排版阅读' : '选择原文批注'}</button><details><summary>版本来源</summary><p>SHA-256 <code>{doc.material.bodyDigest}</code></p><p>UTF-8 {doc.material.byteLength.toLocaleString()} 字节 · 发布者 {doc.material.authorId}</p><pre>{JSON.stringify(doc.material.source, null, 2)}</pre><p>固定发布记录不代表业务确认、反馈已接入或测试通过。</p></details></div>
-    {raw ? <><p className="subtle">在原文中选择一段文字，再点“引用所选文字”。批注将保留在 v{doc.material.version}。</p><textarea ref={source} className="source-reader" aria-label="用于批注的固定版本原文" readOnly value={doc.text} /><button type="button" onClick={() => { const element = source.current; if (!element || element.selectionStart === element.selectionEnd) return; const start = element.selectionStart, end = element.selectionEnd; if (end - start > 4000) { setQuote(null); return }; setQuote({ text: doc.text.slice(start, end), start, end }); setSaved(false) }}><Copy size={14} />引用所选文字（最多 4000 字）</button></> : <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{doc.text}</ReactMarkdown></div>}
-  </article><aside className="feedback-pane"><div className="pane-caption"><span><MessageSquare size={15} />版本反馈</span><small>v{doc.material.version}</small></div>
-    <form onSubmit={(event) => { event.preventDefault(); setSaved(false); void write.submit({ feedbackId: crypto.randomUUID(), materialId: doc.material.materialId, version: doc.material.version, body: feedback, ...(quote ? { quote: quote.text, anchor: { start: quote.start, end: quote.end } } : {}) }) }}>
-      {quote && <blockquote><p>{quote.text}</p><button type="button" disabled={write.busy || write.uncertain} onClick={() => setQuote(null)}>移除引用</button></blockquote>}
-      <label>给这份版本留下反馈<textarea aria-label="反馈内容" rows={4} maxLength={20_000} required disabled={write.busy || write.uncertain} value={feedback} onChange={(event) => { setFeedback(event.target.value); setSaved(false) }} placeholder="描述需要澄清或调整的地方…" /></label><button type="submit" className="primary" disabled={write.busy || !feedback.trim()}>{write.busy ? '正在记录…' : write.uncertain ? '以原操作标识重试' : '记录反馈'}</button>
-      <ErrorLine>{write.error}</ErrorLine>{write.uncertain && <Notice>结果尚未确认。保留了原操作标识，可在顶部核对；重试使用同一内容。</Notice>}{saved && <Notice>反馈已记录，尚未接入开发。</Notice>}
-    </form><div className="feedback-list">{comments.items.map((item) => <article className="feedback-item" key={item.feedbackId}><header><strong>{item.authorId === doc.material.authorId ? '发布者' : '工作区成员'}</strong><small>{time(item.createdAt)}</small></header>{item.quote && <blockquote>{item.quote}</blockquote>}<p>{item.body}</p><span className="tag">已记录 · 尚未接入</span></article>)}{!comments.loading && !comments.items.length && !comments.error && <p className="subtle">当前版本还没有反馈。</p>}<Pager page={comments} /></div>
-  </aside></div>
-}
-function Publish({ project, initial, onClose, onDone }: { project: TeamProject; initial: TeamPublishedDocument | null; onClose: () => void; onDone: (result: TeamMaterialVersion) => void }) {
-  const [title, setTitle] = useState(initial?.material.title ?? ''), [body, setBody] = useState(initial?.text ?? ''), [kind, setKind] = useState(initial?.material.kind ?? 'product-requirement'), [visibility, setVisibility] = useState(initial?.material.visibility ?? 'personal')
-  const materialId = useRef(initial?.material.materialId ?? crypto.randomUUID()), sourceId = useRef(crypto.randomUUID())
-  const [stage, setStage] = useState<'edit' | 'review'>('edit'), [previewDigest, setDigest] = useState('')
-  const write = useWrite('/api/materials', teamMaterialVersionSchema, project.projectId, onDone)
-  const bytes = new TextEncoder().encode(body).byteLength, locked = write.busy || write.uncertain
-  return <Modal title={initial ? `发布下一版 · 当前 v${initial.material.version}` : '发布文本资料'} onClose={onClose} wide>
-    <Notice>发布的是本次明确选择的文本版本。文中本地图片和文件不会自动上传。</Notice>
-    <form onSubmit={(event) => { event.preventDefault(); if (stage === 'edit') { void digest(body).then((value) => { setDigest(value); setStage('review') }); return }; void write.submit({ materialId: materialId.current, projectId: project.projectId, title, kind, visibility, text: body, expectedVersion: initial?.material.version ?? null, expectedDigest: previewDigest, source: { kind: 'authored', sourceId: sourceId.current, version: previewDigest } }) }}>
-      <fieldset disabled={locked || stage === 'review'}><label>标题<input value={title} maxLength={300} required onChange={(event) => setTitle(event.target.value)} /></label><div className="form-row"><label>资料类型<select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>{documentMaterialKinds.map((value) => <option key={value} value={value}>{kindName(value)}</option>)}</select></label><label>可见范围<select value={visibility} onChange={(event) => setVisibility(event.target.value as typeof visibility)}>{['personal', 'project', 'team'].map((value) => <option key={value} value={value}>{visibilityName(value)}</option>)}</select></label></div><label>正文（Markdown）<textarea aria-label="发布正文" className="publish-body" rows={12} value={body} required onChange={(event) => setBody(event.target.value)} /></label></fieldset>
-      <p className="subtle">{bytes.toLocaleString()} / {TEAM_MAX_DOCUMENT_BYTES.toLocaleString()} UTF-8 字节 · 工作区 {project.name}</p>
-      {stage === 'review' && <Notice>即将发布到“{visibilityName(visibility)}”，{initial ? `基于 v${initial.material.version} 创建下一版` : '创建 v1'}。旧版本与反馈保留。<details><summary>核对内容摘要</summary><code>{previewDigest}</code></details></Notice>}
-      <ErrorLine>{write.error}</ErrorLine>{write.uncertain && <Notice>发布结果尚未确认，当前内容已锁定。顶部可核对原操作；重试不会生成新标识。</Notice>}
-      <div className="dialog-actions">{stage === 'review' && <button type="button" disabled={locked} onClick={() => setStage('edit')}>返回修改</button>}<button className="primary" type="submit" disabled={write.busy || !title.trim() || !body.trim() || bytes > TEAM_MAX_DOCUMENT_BYTES}>{write.busy ? '正在发布…' : write.uncertain ? '以原操作标识重试' : stage === 'edit' ? '核对发布内容' : '确认发布此版本'}</button></div>
-    </form>
-  </Modal>
+  )
 }
