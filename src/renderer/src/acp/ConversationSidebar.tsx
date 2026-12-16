@@ -4,6 +4,7 @@ import { clsx } from 'clsx'
 import { Button } from '../my/ui'
 import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { SidebarResizeHandle } from '../my/layout/SidebarResizeHandle'
+import { RuntimeUpdateDock } from '../my/layout/RuntimeUpdateCard'
 
 export interface ConversationSidebarProps {
   title: ReactNode
@@ -29,6 +30,7 @@ export function ConversationSidebar({ title, actions, primaryAction, label, chil
       {label && <div className="acp-navigation-label">{label}</div>}
       <div className="acp-navigation-scroll my-scrollbar" onScroll={onScroll}>{children}</div>
       {footer}
+      <RuntimeUpdateDock />
       {resizable && <SidebarResizeHandle label={resizeLabel} />}
     </aside>
   </>

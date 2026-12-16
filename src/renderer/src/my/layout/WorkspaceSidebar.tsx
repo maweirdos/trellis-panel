@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useState, type JSX, type ReactNode } from '
 import { clsx } from 'clsx'
 import { BookOpen, ChevronRight, CircleUser, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Workflow, Wrench, X } from 'lucide-react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
+import { retainAgentUpdateCenter, useAgentUpdateCenter } from '../../acp/useAgentUpdateCenter'
 import { useApp, type Page } from '../../store'
 import { inboxGroups, useCrux } from '../../crux/store'
 import { useTaskExecutions } from '../../crux/execution/useTaskExecutions'
@@ -14,7 +15,8 @@ import { contextButtonClass } from './ModuleLinks'
 import { AccountMenu } from './AccountMenu'
 import { ContextSidebarPane } from './ContextRegion'
 import { PrimaryQuotaRailButton } from './PrimaryQuotaRailButton'
-import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
+import { RuntimeUpdateRailButton } from './RuntimeUpdateCard'
+import { activeModule, DOMAIN_LABELS, getPageNavigation, hasContextNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
 import { preloadPage } from './page-registry'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../../utils/intent-prewarm'
 import { GUIDE_ANCHORS, guideAnchorProps, type GuideAnchorId } from '../guides/anchors'
@@ -52,6 +54,7 @@ export function WorkspaceSidebar(): JSX.Element {
   const sessions = useTaskExecutions((state) => state.sessions)
   const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const [readyRuntimeCount, setReadyRuntimeCount] = useState<number>(() => countReadyRuntimes(getRuntimeInventorySnapshot()))
+  const { visibleCandidates, activeTasks } = useAgentUpdateCenter()
 
   useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
 
@@ -60,6 +63,8 @@ export function WorkspaceSidebar(): JSX.Element {
     void ensureRuntimeInventoryLoaded()
     return unsubscribe
   }, [])
+
+  useEffect(() => retainAgentUpdateCenter(), [])
 
   const unreadInbox = cruxSnapshot ? (() => {
     const groups = inboxGroups(cruxSnapshot.inbox, Date.now())
@@ -140,11 +145,21 @@ export function WorkspaceSidebar(): JSX.Element {
       </nav>
       <div className="my-module-footer mt-4 flex w-full shrink-0 flex-col items-center">
         <div className="my-module-divider" aria-hidden="true" />
+        <RuntimeUpdateRailButton active={sidebarCollapsed || !hasContextNavigation(page)} />
         <button
           type="button"
           aria-label="机器与 Runtime 中心"
           {...guideAnchorProps(GUIDE_ANCHORS.railMachines)}
-          title={readyRuntimeCount > 0 ? `机器与 Runtime 中心（检测到 ${readyRuntimeCount} 个本机引擎）` : '机器与 Runtime 中心（待探测或配置引擎）'}
+          title={(() => {
+            const updateNote = activeTasks.some((task) => task.state === 'running')
+              ? ' · 正在更新 Agent'
+              : visibleCandidates.length > 0
+                ? ` · ${visibleCandidates.length} 项可用更新`
+                : ''
+            return readyRuntimeCount > 0
+              ? `机器与 Runtime 中心（检测到 ${readyRuntimeCount} 个本机引擎${updateNote}）`
+              : `机器与 Runtime 中心（待探测或配置引擎${updateNote}）`
+          })()}
           aria-current={page === 'machines' ? 'page' : undefined}
           onPointerEnter={() => preloadPage('machines')}
           onFocus={() => preloadPage('machines')}

@@ -10,6 +10,7 @@ import { Button, LazyStage, Modal } from '../my/ui'
 import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
+import { RuntimeUpdateDock } from '../my/layout/RuntimeUpdateCard'
 import type { WebInvitationCapability } from './pages/MembersPage'
 import './collaboration.css'
 
@@ -151,6 +152,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             </header>
           )}
           <WorkspaceNavigation key={workspaceContext.key} unread={unread} unreadBySpace={inboxSummary.bySpace} />
+          {host === 'desktop' && <RuntimeUpdateDock />}
           {host === 'desktop' && orgDialogOpen && (
             <Suspense fallback={null}>
               <ConnectionPanel hideTrigger open={orgDialogOpen} onOpenChange={setOrgDialogOpen} />

@@ -3,6 +3,7 @@ import { clsx } from 'clsx'
 import { InteractionScope } from '../../utils/interaction-scope'
 import { useMy } from '../store'
 import { SidebarResizeHandle, useSidebarWidthStyle } from './SidebarResizeHandle'
+import { RuntimeUpdateDock } from './RuntimeUpdateCard'
 
 export function ContextRegion({ collapsed, children }: { collapsed: boolean; children: ReactNode }): JSX.Element {
   const regionRef = useRef<HTMLDivElement>(null)
@@ -23,6 +24,7 @@ export interface ContextSidebarPaneProps {
   ariaLabel: string
   resizeLabel?: string
   collapsed?: boolean
+  hideUpdateDock?: boolean
   className?: string
   children: ReactNode
 }
@@ -32,6 +34,7 @@ export function ContextSidebarPane({
   ariaLabel,
   resizeLabel,
   collapsed,
+  hideUpdateDock = false,
   className,
   children
 }: ContextSidebarPaneProps): JSX.Element {
@@ -47,6 +50,7 @@ export function ContextSidebarPane({
       >
         <SidebarResizeHandle label={resizeLabel} />
         {children}
+        {!hideUpdateDock && <RuntimeUpdateDock className="mt-auto" />}
       </aside>
     </ContextRegion>
   )

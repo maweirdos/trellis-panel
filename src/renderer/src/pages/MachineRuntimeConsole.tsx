@@ -19,6 +19,13 @@ import {
   runtimeSettingsState, useRuntimeSettingsCatalog
 } from '../acp/runtime-settings'
 import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
+import {
+  consumeFocusRuntimeRequest,
+  dismissAgentUpdateTask,
+  retryAgentUpdate,
+  startAgentUpdate,
+  useAgentUpdateCenter
+} from '../acp/useAgentUpdateCenter'
 import { useInteractionActive, useInteractionSignal } from '../utils/interaction-scope'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { confirmDialog } from '../components/Dialogs'
@@ -609,6 +616,7 @@ export function MachineRuntimeConsole({
   const [setupNow, setSetupNow] = useState<number>(() => Date.now())
   const setupLogEndRef = useRef<HTMLDivElement | null>(null)
   const activeSetupCallRef = useRef<string | null>(null)
+  const updateCenter = useAgentUpdateCenter()
   const [latencyHistory, setLatencyHistory] = useState<Record<string, RuntimeProbe[]>>({})
   const [sampleTime, setSampleTime] = useState<number | null>(null)
   const [focusSample, setFocusSample] = useState<number | null>(null)
@@ -744,8 +752,9 @@ export function MachineRuntimeConsole({
       const id = runtimeInstanceId(agent)
       const details = runtimeSettingsState(agent, modelCatalog, settings?.acp?.runtimeDefaults?.[id]?.modelId)
       const updateAvailable = canInstallRuntime(agent) && agent.available && agent.updateStatus === 'available'
+      const cliUpdateAvailable = Boolean(agent.cliUpdate && agent.cliUpdate.status === 'available' && agent.cliUpdate.latestVersion)
       const probeError = probeErrors[id]?.source === probeSource(agent) ? probeErrors[id].message : undefined
-      const needsAttention = details.needsAttention || updateAvailable || Boolean(probeError)
+      const needsAttention = details.needsAttention || updateAvailable || cliUpdateAvailable || Boolean(probeError)
       const awaitingVerification = !details.modelReady && !needsAttention
       const community = id === 'zcode' && agent.launchKind === 'bundled' && zcodeAdapter === 'community'
       const rawCmd = community ? `${MANAGED_ADAPTERS.zcode.packageName}@${MANAGED_ADAPTERS.zcode.version}` : agent.executable || agent.command || id
@@ -1035,10 +1044,19 @@ export function MachineRuntimeConsole({
     return () => { current = false }
   }, [active, syncSetupStatus])
 
+  useEffect(() => {
+    const request = updateCenter.focusRuntimeRequest
+    if (!active || !request) return
+    setSelectedId(request.runtimeId)
+    consumeFocusRuntimeRequest(request.nonce)
+  }, [active, updateCenter.focusRuntimeRequest])
+
   const activeSetupRuntimeId = useMemo(() => {
     if (pendingAction?.startsWith('setup:')) return pendingAction.slice('setup:'.length)
-    return Object.values(setupTasks).find((task) => task.state === 'running')?.runtimeId ?? null
-  }, [pendingAction, setupTasks])
+    return Object.values(setupTasks).find((task) => task.state === 'running')?.runtimeId
+      ?? updateCenter.activeTasks.find((task) => task.state === 'running')?.targetId
+      ?? null
+  }, [pendingAction, setupTasks, updateCenter.activeTasks])
 
   // 仅当存在运行中的升级/安装任务时驱动等宽秒表与后台阶段轮询
   useEffect(() => {
@@ -1289,6 +1307,7 @@ export function MachineRuntimeConsole({
   }
 
   const handleDismissSetupTask = (runtimeId: string): void => {
+    dismissAgentUpdateTask(runtimeId)
     setSetupTasks((prev) => {
       const cur = prev[runtimeId]
       if (!cur || cur.state === 'running') return prev
@@ -1968,8 +1987,19 @@ export function MachineRuntimeConsole({
   }
 
   const isSelectedPrimary = Boolean(selected && selected.id === defaultRuntimeId)
-  const selectedSetupTask = selected ? setupTasks[selected.id] : undefined
-  const isSelectedSettingUp = Boolean(selected && (pendingAction === `setup:${selected.id}` || selectedSetupTask?.state === 'running'))
+  const selectedCliUpdate = selected?.agent?.cliUpdate
+  const selectedCliTargetId = selectedCliUpdate?.targetId
+  const selectedCenterTask = selected
+    ? updateCenter.activeTasks.find((task) => task.targetId === selected.id || (selectedCliTargetId !== undefined && task.targetId === selectedCliTargetId))
+    : undefined
+  const selectedSetupTask: SetupTaskView | undefined = selected
+    ? (selectedCenterTask ?? setupTasks[selected.id] ?? (selectedCliTargetId ? setupTasks[selectedCliTargetId] : undefined))
+    : undefined
+  const isSelectedSettingUp = Boolean(selected && (
+    pendingAction === `setup:${selected.id}`
+    || (selectedCliTargetId !== undefined && pendingAction === `setup:${selectedCliTargetId}`)
+    || selectedSetupTask?.state === 'running'
+  ))
   const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
   const canTestSelected = Boolean(selected?.agent && canTestRuntime(selected.agent))
   const canPickPath = selected?.agent?.launchKind === 'native' && !selected.agent.openCodeServerConfigured || selected?.agent?.launchKind === 'bundled'
@@ -2570,6 +2600,26 @@ export function MachineRuntimeConsole({
                         <Download size={14} />{selected.updateAvailable ? '升级' : '安装'}
                       </Button>
                     )}
+                    {selectedCliUpdate && selectedCliUpdate.status === 'available' && selectedCliUpdate.latestVersion && selectedCliUpdate.canAutoUpdate && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!hasIpc || daemonStopped || isSelectedSettingUp}
+                        onClick={() => void startAgentUpdate({
+                          targetId: selectedCliUpdate.targetId,
+                          runtimeId: selected.id,
+                          name: selectedCliUpdate.name,
+                          brand: selected.brand ?? selected.id,
+                          currentVersion: selectedCliUpdate.currentVersion,
+                          latestVersion: selectedCliUpdate.latestVersion ?? '',
+                          packageName: selectedCliUpdate.packageName,
+                          canAutoUpdate: selectedCliUpdate.canAutoUpdate,
+                          blockedReason: selectedCliUpdate.blockedReason,
+                        })}
+                      >
+                        <Download size={14} />升级 CLI {selectedCliUpdate.latestVersion}
+                      </Button>
+                    )}
                     {migration && (
                       <Button size="sm" variant="ghost" onClick={() => void api.openExternal(migration.guideUrl)}>
                         <ExternalLink size={13} />迁移指南
@@ -2613,6 +2663,15 @@ export function MachineRuntimeConsole({
                       {details.native && selected.id !== 'opencode' ? 'ACP 适配器 · ' : ''}{details.detection}
                     </span>
                   )}
+                  {selectedCliUpdate && selectedCliUpdate.currentVersion && (
+                    <span className="my-item-description">
+                      本机 CLI {selectedCliUpdate.currentVersion}
+                      {selectedCliUpdate.status === 'available' && selectedCliUpdate.latestVersion
+                        ? ` → 可更新至 ${selectedCliUpdate.latestVersion}`
+                        : ''}
+                      {selectedCliUpdate.blockedReason ? `（${selectedCliUpdate.blockedReason}）` : ''}
+                    </span>
+                  )}
                   {details?.taskAccess && <span className="my-item-description">{details.taskAccess}</span>}
                   {customRuntime && <span className="my-item-description">仅保存命令和模型名称。用于对话前，请登记本地 ACP 程序。</span>}
                   {(customRuntime || selected.agent?.launchKind === 'local') && hasIpc && (
@@ -2633,8 +2692,11 @@ export function MachineRuntimeConsole({
                   const isSucceeded = task.state === 'succeeded'
                   const isFailed = task.state === 'failed'
                   const isUnknown = task.outcome === 'unknown'
-                  const steps = selected.agent?.launchKind === 'managed' || selected.id === 'zcode' ? MANAGED_SETUP_STEPS : NATIVE_SETUP_STEPS
-                  const failedAnchor = setupLastPhase[selected.id]
+                  const isCliUpdateTask = selectedCliTargetId !== undefined && task.runtimeId === selectedCliTargetId
+                  const steps = !isCliUpdateTask && (selected.agent?.launchKind === 'managed' || selected.id === 'zcode')
+                    ? MANAGED_SETUP_STEPS
+                    : NATIVE_SETUP_STEPS
+                  const failedAnchor = setupLastPhase[task.runtimeId] ?? setupLastPhase[selected.id]
                   const elapsedLabel = formatSetupElapsed(task.startedAt, task.finishedAt, setupNow)
                   const latestLog = task.logs[task.logs.length - 1]
                   const logsOpen = Boolean(setupLogsOpen[selected.id])
@@ -2643,7 +2705,8 @@ export function MachineRuntimeConsole({
                     : task.targetVersion
                       ? `v${task.targetVersion}`
                       : null
-                  const canRetrySetup = isFailed && !isUnknown && !pendingAction && selected.kind === 'builtin' && !selected.agent?.setupBlockedReason
+                  const canRetrySetup = isFailed && !isUnknown && !pendingAction && selected.kind === 'builtin'
+                    && (isCliUpdateTask ? Boolean(selectedCliUpdate?.canAutoUpdate) : !selected.agent?.setupBlockedReason)
 
                   return (
                     <section
@@ -2686,7 +2749,17 @@ export function MachineRuntimeConsole({
                             {elapsedLabel}
                           </span>
                           {canRetrySetup && (
-                            <Button size="sm" variant="outline" onClick={() => void handleSetupRuntime(selected)}>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                if (selectedCenterTask && isCliUpdateTask) {
+                                  retryAgentUpdate(selectedCenterTask)
+                                  return
+                                }
+                                void handleSetupRuntime(selected)
+                              }}
+                            >
                               <RotateCcw size={11} aria-hidden="true" />重试
                             </Button>
                           )}
@@ -2700,7 +2773,7 @@ export function MachineRuntimeConsole({
                               size="sm"
                               variant="ghost"
                               aria-label="关闭本次升级进度提示"
-                              onClick={() => handleDismissSetupTask(selected.id)}
+                              onClick={() => handleDismissSetupTask(task.runtimeId)}
                             >
                               <X size={13} />
                             </Button>
@@ -2790,8 +2863,8 @@ export function MachineRuntimeConsole({
                               className="mc-setup-copy-btn"
                               onClick={() => handleCopySetupLogs(task, selected.name)}
                             >
-                              {setupCopiedId === selected.id ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} />}
-                              <span>{setupCopiedId === selected.id ? '已复制' : '复制日志'}</span>
+                              {setupCopiedId === task.runtimeId ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} />}
+                              <span>{setupCopiedId === task.runtimeId ? '已复制' : '复制日志'}</span>
                             </button>
                           </div>
                           <div className="mc-setup-console-body my-scrollbar" role="log" aria-label="后台升级实时输出">
