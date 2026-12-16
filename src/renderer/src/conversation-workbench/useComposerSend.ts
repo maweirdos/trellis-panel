@@ -21,7 +21,7 @@ import type { SideChatInput } from './useSideChat'
 import { useComposerAttachments } from './useComposerAttachments'
 import {
   CONVERSATION_TEXT_LIMIT, composerDraftKey, emptyDraftContent, hasComposerDraftContent,
-  readComposerDraft, updateComposerDraft, useComposerDraft, type ComposerDraftContent, type ComposerReference,
+  readComposerDraft, recoverPrivateDraft, updateComposerDraft, useComposerDraft, type ComposerDraftContent, type ComposerReference,
 } from './useComposerDraft'
 
 export interface ComposerModel {
@@ -86,6 +86,8 @@ export interface ComposerSendInput {
   readonly root: string
   readonly threadId: string | null
   readonly scopeKey?: string
+  readonly newChatScope?: string
+  readonly previousScope?: string
   readonly task?: ConversationTaskLocator
   readonly role?: ConversationProjectRoleSelection
   readonly runtimeMode?: RuntimeMode
@@ -96,6 +98,7 @@ export interface ComposerSendInput {
   readonly interactive: boolean
   readonly running: boolean
   readonly canSteer: boolean
+  readonly targetRunId?: string
   readonly onAccepted: (receipt: ComposerReceipt, message: OptimisticUserMessage, workTask?: ComposerWorkTaskSelection,
     codeTask?: ComposerCodeTaskSelection) => void
   readonly onSideChat?: (input: SideChatInput) => Promise<boolean>
@@ -116,7 +119,7 @@ function matchesReceipt(
     receipt.messageId === submission.message.id && (!submission.threadId || receipt.threadId === submission.threadId))
 }
 
-async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 'steer') {
+async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 'steer', targetRunId?: string) {
   const { commandId, model, message, root, threadId, task } = submission
   const attachmentIds = submittedContent(submission).attachments.map(attachment => attachment.id)
   const attachments = attachmentIds.length && submission.draftId ? { draftId: submission.draftId, attachmentIds } : {}
@@ -144,6 +147,7 @@ async function startThreadTurn(submission: Submission, deliveryIntent: 'auto' | 
   const result = await api.conversationApply({ cwd: root, ...(task ? { task } : {}), command: {
     type: 'message.dispatch', threadId, commandId, messageId: message.id, text, ...workTaskSource,
     instanceId: model.instanceId, model: model.id, deliveryIntent, ...(options ? { options } : {}), ...attachments,
+    ...(deliveryIntent === 'steer' && { targetRunId }),
     ...(references.length && { references }),
   } })
   return result.ok ? { ok: true as const, ...result.receipt } : result
@@ -180,14 +184,21 @@ export function parseSideChatCommand(text: string): { readonly prompt: string } 
 }
 
 export function useComposerSend({
-  root, threadId, scopeKey, task, role, runtimeMode, interactionMode, agentContext, validateSelection, workTaskSource, interactive, running, canSteer, onAccepted, onSideChat, onSideChatError,
+  root, threadId, scopeKey, newChatScope, previousScope, task, role, runtimeMode, interactionMode, agentContext, validateSelection, workTaskSource, interactive, running, canSteer, targetRunId, onAccepted, onSideChat, onSideChatError,
 }: ComposerSendInput) {
-  const key = composerDraftKey(root, threadId, !threadId && role ? JSON.stringify([scopeKey, 'project-role', role.id]) : scopeKey)
+  const keyFor = (scope?: string) => composerDraftKey(root, threadId,
+    !threadId && role ? JSON.stringify([scope, 'project-role', role.id]) : scope)
+  const key = keyFor(!threadId && newChatScope ? newChatScope : scopeKey)
+  const previousKey = previousScope && (threadId || !newChatScope) ? keyFor(previousScope) : undefined
   const currentKey = useRef(key)
   currentKey.current = key
   const canInteract = useInteractionGuard()
   const activeDraft = useComposerDraft(key)
   const attachmentIntake = useComposerAttachments(root, threadId, key, interactive, task)
+  const attachmentPending = attachmentIntake.state.pending
+  useLayoutEffect(() => {
+    if (interactive && previousKey && !attachmentPending) recoverPrivateDraft(key, previousKey)
+  }, [attachmentPending, interactive, key, previousKey])
   const { text: draft, state, model, stash, attachments, references } = activeDraft
   const hasContent = hasComposerDraftContent(activeDraft)
   const outgoingLength = references.length ? outgoingText(activeDraft).length : draft.length
@@ -269,7 +280,7 @@ export function useComposerSend({
       }
       return
     }
-    if (deliveryIntent === 'steer' && (!threadId || !running || !canSteer || hasAttachments || references.length || selection.options?.length)) return
+    if (deliveryIntent === 'steer' && (!threadId || !targetRunId || !running || !canSteer || hasAttachments || references.length || selection.options?.length)) return
     const attachmentOnlyPrompt = '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]'
     const wireText = text || (references.length ? '请结合引用的会话内容回复。' : attachmentOnlyPrompt)
     const standingInstructions = !threadId && agentContext ? formatAgentStandingInstructions(agentContext) : undefined
@@ -305,7 +316,7 @@ export function useComposerSend({
     if (started.state !== submitting) return
     let reason: string
     try {
-      const result = await startThreadTurn(submission, deliveryIntent)
+      const result = await startThreadTurn(submission, deliveryIntent, targetRunId)
       if (result.ok && matchesReceipt(result, submission)) {
         if (result.dispatch !== 'pending-reconciliation') {
           withSubmission(key, submitting, (latest) => ({ ...latest, state: { phase: 'accepted', submission, receipt: result } }))

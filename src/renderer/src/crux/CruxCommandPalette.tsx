@@ -12,7 +12,7 @@ import {
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
 import { openExecutionSessionConversation } from './execution/navigation'
-import { useTaskExecutions } from './execution/useTaskExecutions'
+import { useWorkspaceSessions } from './useWorkspaceSessions'
 import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
 import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from './collaboration-platform-store'
@@ -46,7 +46,7 @@ export function CruxCommandPalette({
   onOpenOrgSwitcher?: () => void
 }): JSX.Element {
   const snapshot = useCrux((state) => state.snapshot)
-  const executionSessions = useTaskExecutions((state) => state.sessions)
+  const executionSessions = useWorkspaceSessions()
   const currentSpaceId = useCrux((state) => state.currentSpaceId)
   const setModule = useCrux((state) => state.setModule)
   const setCurrentSpace = useCrux((state) => state.setCurrentSpace)

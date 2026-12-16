@@ -60,6 +60,7 @@ import { openExecutionSessionConversation, openFocusedConversationInHome } from 
 import { taskExecutionApi } from '../execution/api'
 import { launchAssignedTask, rerunPanelSession } from '../execution/launch-helpers'
 import { useTaskExecutions } from '../execution/useTaskExecutions'
+import { useWorkspaceSessions } from '../useWorkspaceSessions'
 import { CollaborationPresetSettings } from './CollaborationPresetSettings'
 import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
@@ -141,7 +142,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
   const { snapshot, currentSpaceId, workspaceContext, busy, run, setCurrentSpace, setModule, openTask, beginCreateTask } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule, openTask: s.openTask, beginCreateTask: s.beginCreateTask })))
   const inspectAgentId = useAgentChatBridge((s) => s.inspectAgentId)
   const setInspectAgentId = useAgentChatBridge((s) => s.setInspectAgentId)
-  const sessions = useTaskExecutions((s) => s.sessions)
+  const sessions = useWorkspaceSessions()
   const ensureSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
   const stopExecution = useTaskExecutions((s) => s.stop)
   const { resolveAgentSlot } = useLocalExecutionSlot(useShallow(state => ({
@@ -897,7 +898,7 @@ function AgentInspectorDrawer({
   rerunSession: (session: TaskExecutionSession) => void
 }): JSX.Element | null {
   const { snapshot, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
-  const sessions = useTaskExecutions((s) => s.sessions)
+  const sessions = useWorkspaceSessions()
   const slot = useLocalExecutionSlot(useShallow(state => state.resolveAgentSlot(agent.id, agent).slot))
   const meta = useCollaborationPlatform((s) => s.getAgentMeta(agent.id))
   const updateAgentMeta = useCollaborationPlatform((s) => s.updateAgentMeta)
@@ -1189,7 +1190,7 @@ function AgentInspectorDrawer({
     for (const threadEntry of aggregatedThreads ?? []) {
       if (coveredThreadIds.has(threadEntry.thread.id)) continue
       const binding = resolveConversationThreadAgent(threadEntry.thread, knownAgents)
-      if (binding?.id !== agent.id) continue
+      if (binding?.id !== agent.id || binding.legacy) continue
       const origin = resolveConversationThreadOrigin(threadEntry.thread)
       const originLabel = origin?.kind === 'external-work'
         ? `${origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase()} · ${origin.id}`
@@ -2997,7 +2998,7 @@ function CrewInspectorDrawer({
   onSaveQuickReplies: (replies: Array<{ id: string; label: string; prompt: string }>) => void
 }): JSX.Element | null {
   const { snapshot, busy, run } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, busy: s.busy, run: s.run })))
-  const sessions = useTaskExecutions((s) => s.sessions)
+  const sessions = useWorkspaceSessions()
   const [tab, setTab] = useState<'overview' | 'tasks'>('overview')
   const [replyLabel, setReplyLabel] = useState('')
   const [replyPrompt, setReplyPrompt] = useState('')

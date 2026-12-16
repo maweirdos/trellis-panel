@@ -311,12 +311,14 @@ export function WorkspaceCompanionShell({
   const embeddedCruxConfig = useMemo(() => ({
     onClose: closeCompanionStage,
     hideCloseButton: true,
+    draftContext: ownerKey ?? undefined,
     pendingDraft,
+    onDraftApplied: (nonce: number) => setPendingDraft(current => current?.nonce === nonce ? null : current),
     onOpenSettings: (agentId: string) => {
       setInspectAgentId(agentId)
       setModule('all-agents')
     }
-  }), [closeCompanionStage, pendingDraft, setInspectAgentId, setModule])
+  }), [closeCompanionStage, ownerKey, pendingDraft, setInspectAgentId, setModule])
 
   if (!presence.mounted) return null
 
@@ -595,7 +597,7 @@ export function WorkspaceCompanionShell({
                   onReferenceToAgent={handleCanvasReference}
                 />
               )}
-              {open && hasAgentTab && activeTab?.kind === 'agent' && (
+              {open && ownerKey && lastOwnerRef.current === ownerKey && hasAgentTab && activeTab?.kind === 'agent' && (
                 <div className="companion-chat-host">
                   <EmbeddedChat active embeddedCrux={embeddedCruxConfig} />
                 </div>

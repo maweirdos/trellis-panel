@@ -51,7 +51,7 @@ import { ContextRegion } from '../my/layout/ContextRegion'
 import { ModuleLinks } from '../my/layout/ModuleLinks'
 import { useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '../my/navigation'
-import { useMy } from '../my/store'
+import { useMy, type ChatWorkdirMode } from '../my/store'
 import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
 import { useApp } from '../store'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
@@ -116,6 +116,7 @@ import type { CollaborationSource, CollaborationTarget } from '@shared/model-col
 import { isCollaborationApi } from '@shared/collaboration-file-scope'
 import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { modelSettingsOwner } from './model-settings-navigation'
+import { openChatProject, selectChatDirectory } from './open-chat-project'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
 const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
 const AssistantCompanionDrawer = lazy(() => import('../bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
@@ -243,9 +244,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const agentView = useMy((state) => state.agentTarget)
   const workspaceContext = useCrux(state => state.workspaceContext)
   const cruxSnapshot = useCrux(state => state.snapshot)
-  const selectedAgentId = useAgentChatBridge(state => state.selectedAgentId)
-  const selectChatAgent = useAgentChatBridge(state => state.selectAgent)
-  const startChatNonce = useAgentChatBridge(state => state.startNonce)
+  const selectedAgentId = useAgentChatBridge(state => embeddedCrux ? state.selectedAgentId : state.personalAgentId)
+  const selectChatAgent = useAgentChatBridge(state => embeddedCrux ? state.selectAgent : state.selectPersonalAgent)
+  const startChatNonce = useAgentChatBridge(state => embeddedCrux && !embeddedCrux.lockedThread ? state.startNonce : 0)
   const lastHandledStartNonce = useRef(startChatNonce)
   const chatEligibleAgents = useMemo(() => listChatEligibleAgents(cruxSnapshot), [cruxSnapshot])
   const knownAgents = useMemo<readonly ConversationKnownAgent[]>(() => {
@@ -270,7 +271,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   ]) : `${source}:${projectRootKey(root) ?? root}`
   const code = source === 'code'
   const aggregatedMode = (source === 'work' || source === 'code') && !taskScope && !compact && !embeddedCrux
-  const supportsProjectRole = code && !taskScope && !compact
+  const supportsProjectRole = code && !taskScope && !compact && !embeddedCrux
   const workspaceLabel = taskScope ? '任务对话' : source === 'work' ? 'Work 对话' : code ? 'Code 对话' : '原生对话'
   const interactive = useInteractionActive()
   const canInteract = useInteractionGuard()
@@ -341,7 +342,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const [target, setTarget] = useState<ThreadReadTarget | null>(() => {
     const pending = useConversationNavigation.getState().pendingOpen
     if (
-      pending &&
+      aggregatedMode && pending &&
       Date.now() - pending.issuedAt < 15_000 &&
       pending.source === source &&
       (projectRootKey(pending.cwd) ?? pending.cwd) === (projectRootKey(root) ?? root)
@@ -350,7 +351,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       rememberThread(rootKey, pending.threadId)
       return { threadId: pending.threadId }
     }
-    const threadId = lockedThread?.threadId ?? (initialThreadId ? initialThreadId : savedThread(rootKey))
+    const threadId = lockedThread?.threadId ?? initialThreadId ?? (embeddedCrux ? null : savedThread(rootKey))
     return threadId ? { threadId } : null
   })
   const [projectRole, setProjectRole] = useState(() => supportsProjectRole ? savedProjectRole(rootKey) : undefined)
@@ -402,9 +403,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelScopeKey = taskScope ? rootKey : JSON.stringify([
     rootKey, workspaceContext.key, workspaceContext.actorId, workspaceContext.instanceId, workspaceContext.epoch,
   ])
-  // Existing unscoped drafts belong to the local profile. Connected accounts use their own draft keys.
-  const draftScopeKey = workspaceContext.state === 'local' ? rootKey : panelScopeKey
-  const readScopeKey = JSON.stringify([conversationPanelScope(panelScopeKey), workspaceContext.authorizationRevision ?? 0])
+  // Team operations keep their own authority. A private conversation follows its native directory and thread.
+  const privateChat = aggregatedMode || Boolean(embeddedCrux && !lockedThread)
+  const draftScopeKey = privateChat || workspaceContext.state === 'local' ? rootKey : panelScopeKey
+  const newChatScope = !draftRole && !lockedThread && (embeddedCrux || effectiveAgentId)
+    ? JSON.stringify([rootKey, embeddedCrux ? 'workspace-agent' : 'agent', effectiveAgentId, embeddedCrux?.draftContext])
+    : undefined
+  const readScopeKey = JSON.stringify([conversationPanelScope(panelScopeKey), workspaceContext.authorizationRevision ?? 0, workspaceContext.state])
   const currentReadScope = useRef(readScopeKey)
   currentReadScope.current = readScopeKey
   const finishCitationRoute = useCallback((request: CitationRouteRequest, found: boolean): void => {
@@ -677,7 +682,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (surface.kind !== 'thread' || !hostThreadId || !panelKey || sideCleanup?.owner === panelKey || pendingSideCleanup(sideCleanupKey)) return
     const relation = projection?.relations.children.find(item => item.childThreadId === surface.threadId)
     if (relation?.kind !== 'side-chat') return
-    const draft = readComposerDraft(composerDraftKey(root, surface.threadId, sideThreadDraftScope(panelScopeKey, root, hostThreadId)))
+    const draft = readComposerDraft(composerDraftKey(root, surface.threadId, sideThreadDraftScope(draftScopeKey, root, hostThreadId)))
     if (hasComposerDraftContent(draft) || draft.state.phase !== 'idle' || draft.stash) return
     void settleSideCleanup(surface.threadId, crypto.randomUUID())
   }
@@ -740,7 +745,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   function select(next: ThreadReadTarget | null): void {
     citationRouteGeneration.current += 1
     if (currentCitationRoute.current) finishCitationRoute(currentCitationRoute.current, false)
-    rememberThread(rootKey, next?.threadId ?? null)
+    if (!embeddedCrux) rememberThread(rootKey, next?.threadId ?? null)
     targetRef.current = next
     setTarget(next)
     setControlFailure(undefined)
@@ -765,13 +770,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   useEffect(() => {
-    if (!pendingOpen || Date.now() - pendingOpen.issuedAt >= 15_000) return
+    if (!aggregatedMode || !pendingOpen || Date.now() - pendingOpen.issuedAt >= 15_000) return
     if (pendingOpen.source !== source || (projectRootKey(pendingOpen.cwd) ?? pendingOpen.cwd) !== (projectRootKey(root) ?? root)) return
     useConversationNavigation.getState().consumePendingOpen()
     if (targetRef.current?.threadId !== pendingOpen.threadId) {
       select({ threadId: pendingOpen.threadId })
     }
-  }, [pendingOpen, root, source])
+  }, [aggregatedMode, pendingOpen, root, source])
 
   useEffect(() => {
     if (!lockedThread?.threadId) return
@@ -1116,7 +1121,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [onProjectRoleOpened, projectRoleRequest, supportsProjectRole, writable, catalog.ensure])
 
   const composer = useComposerSend({
-    root, threadId: target?.threadId ?? null, scopeKey: draftScopeKey, interactive: writable, task,
+    root, threadId: target?.threadId ?? null, scopeKey: draftScopeKey, newChatScope, interactive: writable, task,
+    previousScope: privateChat && workspaceContext.state === 'connected' ? panelScopeKey : undefined,
     role: draftRole,
     runtimeMode: supportsPersonalModes && !target ? draftRuntimeMode : undefined,
     interactionMode: supportsPersonalModes && !target ? draftInteractionMode : undefined,
@@ -1124,7 +1130,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     validateSelection: selection => {
       const unavailable = unavailableModelReason(catalog, selection)
       if (unavailable || target || draftRole || !supportsAgent || lockedThread) return unavailable
-      const currentId = useAgentChatBridge.getState().selectedAgentId
+      const bridge = useAgentChatBridge.getState()
+      const currentId = embeddedCrux ? bridge.selectedAgentId : bridge.personalAgentId
       if (currentId !== effectiveAgentId) return '对话对象已变更，请确认后再发送。'
       if (!currentId) return undefined
       const current = buildCruxAgentContext(useCrux.getState().snapshot, currentId)
@@ -1140,7 +1147,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       return undefined
     },
     workTaskSource: source === 'work' && !taskScope,
-    running: Boolean(activeRun), canSteer, onAccepted,
+    running: Boolean(activeRun), canSteer, targetRunId: activeRun?.id, onAccepted,
     onSideChat: projection && !archivedThread ? input => { setSideInputFailure(undefined); return sideChat.open(input) } : undefined,
     onSideChatError: reason => { if (panelKey) setSideInputFailure({ owner: panelKey, reason }) },
   })
@@ -1308,17 +1315,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       )}
     </div>
   ) : undefined
-  // 当从工作台点「CruxBot」或从 Agent 卡片点「发起对话」进入时，自动清草稿开新会话
+  // A workspace launch belongs to the embedded chat, including when the private editor is parked.
   useEffect(() => {
     if (startChatNonce === lastHandledStartNonce.current) return
     lastHandledStartNonce.current = startChatNonce
-    if ((source === 'work' || source === 'code') && !taskScope && !compact) {
+    if (embeddedCrux && !lockedThread && supportsAgent) {
       openDraft()
       requestAnimationFrame(() => {
         if (!targetRef.current && canInteract()) composerRef.current?.focus()
       })
     }
-  }, [startChatNonce, source, taskScope, compact, canInteract])
+  }, [startChatNonce, embeddedCrux, lockedThread, supportsAgent, canInteract])
 
   // 响应伴随舞台传入的外部引用/润色/快捷指令草稿注入
   const lastHandledDraftNonce = useRef(0)
@@ -1326,7 +1333,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const pendingDraftText = embeddedCrux?.pendingDraft?.text ?? ''
   const pendingDraftMode = embeddedCrux?.pendingDraft?.mode ?? 'append'
   useEffect(() => {
-    if (!pendingDraftNonce || pendingDraftNonce === lastHandledDraftNonce.current || !pendingDraftText.trim()) return
+    if (!writable || !canInteract() || !pendingDraftNonce || pendingDraftNonce === lastHandledDraftNonce.current || !pendingDraftText.trim()) return
     lastHandledDraftNonce.current = pendingDraftNonce
     updateComposerDraft(composer.draftKey, (current) => {
       const nextText = pendingDraftMode === 'replace' || !current.text.trim()
@@ -1334,10 +1341,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         : `${current.text.trimEnd()}\n\n${pendingDraftText}`
       return { ...current, text: nextText }
     })
+    embeddedCrux?.onDraftApplied?.(pendingDraftNonce)
     requestAnimationFrame(() => {
       if (canInteract()) composerRef.current?.focus()
     })
-  }, [pendingDraftNonce, pendingDraftText, pendingDraftMode, composer.draftKey, canInteract])
+  }, [pendingDraftNonce, pendingDraftText, pendingDraftMode, composer.draftKey, canInteract, embeddedCrux, writable])
 
   const runtimeLaunchConfigs = useCollaborationPlatform((state) => state.runtimeLaunchConfigs)
   const [assignedOverride, setAssignedOverride] = useState<{ key: string; model: ComposerModel }>()
@@ -1372,8 +1380,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (!writable || !resumingAfterModelSettings || !modelSettingsResumeDraft) return
     setSettingsCatalogId(modelSettingsResumeDraft.id)
     const frame = requestAnimationFrame(() => {
-      if (canInteract() && currentComposerDraftKey.current === composer.draftKey &&
-        modelSettingsOwner(code) === modelSettingsResumeDraft.owner) composerRef.current?.focus()
+      if (!canInteract() || currentComposerDraftKey.current !== composer.draftKey) return
+      if (useApp.getState().consumeModelSettingsResume(composer.draftKey, modelSettingsOwner(code), modelSettingsResumeDraft.id)) {
+        composerRef.current?.focus()
+      }
     })
     return () => cancelAnimationFrame(frame)
   }, [writable, resumingAfterModelSettings, modelSettingsResumeDraft, composer.draftKey, code, canInteract])
@@ -1425,11 +1435,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [writable, root, target, instanceId, assignedDraft, assignedInstance, primaryRuntime, explicitPrimary, composer.model, catalog.status, catalog.instances, catalogEnsure,
     resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft?.id, usableModels.length])
-
-  useEffect(() => {
-    if (!writable || !resumingAfterModelSettings || !modelSettingsResumeDraft || settingsCatalogId !== modelSettingsResumeDraft.id) return
-    useApp.getState().consumeModelSettingsResume(composer.draftKey, modelSettingsOwner(code), modelSettingsResumeDraft.id)
-  }, [writable, resumingAfterModelSettings, settingsCatalogId, modelSettingsResumeDraft, composer.draftKey, code])
 
   const usePrimary = !target && !assignedDraft && !composer.model && explicitPrimary
   const primaryModel = usePrimary && primaryRuntime
@@ -1564,7 +1569,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       setProjectRole(role)
     }
     select(null)
-    updateComposerDraft(composerDraftKey(root, null, draftScopeKey), current => {
+    updateComposerDraft(composerDraftKey(root, null, newChatScope ?? draftScopeKey), current => {
       const clearRejected = current.state.phase === 'rejected' && current.state.restored
       const nextText = text ? (current.text || text) : current.text
       if (!clearRejected && nextText === current.text) return current
@@ -1584,7 +1589,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const threadId = newConversation ? null : targetRef.current?.threadId ?? null
     if (!newConversation && (!threadId || projection?.thread.id !== threadId || archivedThread)) return false
     let appended = false
-    updateComposerDraft(composerDraftKey(root, threadId, draftScopeKey), current => {
+    updateComposerDraft(composerDraftKey(root, threadId, threadId ? draftScopeKey : newChatScope ?? draftScopeKey), current => {
       if (current.state.phase !== 'idle' && (current.state.phase !== 'rejected' || !current.state.restored)) return current
       const next = [current.text, text].filter(part => part.trim()).join('\n\n')
       if (next.length > CONVERSATION_TEXT_LIMIT) return current
@@ -1791,24 +1796,41 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [appRoot, cruxSnapshot, selectChatAgent, source])
 
   const newChat = useApp(state => state.page === 'chat' && state.pageTarget?.kind === 'new-chat' ? state.pageTarget : null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (newChat && aggregatedMode && writable && useApp.getState().consumePageTarget(newChat)) startNewConversation()
   }, [newChat, aggregatedMode, writable, startNewConversation])
 
-  const openLocalDirectoryForNewChat = useCallback((): void => {
-    if (!canOpenLocalProject) return
-    void useApp.getState().pickAndOpen({ keepPage: true }).then(() => {
-      const openedRoot = useApp.getState().snapshot?.meta.root
-      if (!openedRoot) return
-      rememberThread(`code:${projectRootKey(openedRoot) ?? openedRoot}`, null)
-      useConversationNavigation.getState().setPendingOpen(null)
-      if (source === 'code' && projectRootKey(openedRoot) === projectRootKey(root)) {
-        openDraft()
-      } else {
-        useMy.getState().setChatWorkdirMode('directory')
+  const openNewChatInDirectory = useCallback((mode: ChatWorkdirMode): void => {
+    selectChatDirectory(mode)
+    // Changing the global project may already have mounted its last thread.
+    if (aggregatedMode && useApp.getState().page === 'chat') {
+      useApp.getState().setPage('chat', { target: { kind: 'new-chat' } })
+    }
+  }, [aggregatedMode])
+
+  const openLocalDirectoryForNewChat = useCallback(async (recentPath?: string): Promise<void> => {
+    if (!canOpenLocalProject || !canInteract()) return
+    const { navigationRevision, projectOpenRevision } = useApp.getState()
+    const owner = modelSettingsOwner(false)
+    const draftKey = currentComposerDraftKey.current
+    const isCurrent = (): boolean => useApp.getState().navigationRevision === navigationRevision &&
+      modelSettingsOwner(false) === owner && currentComposerDraftKey.current === draftKey
+    try {
+      const path = recentPath ?? await api.pickProject()
+      if (!path || !mounted.current || !canInteract() || !isCurrent() || useApp.getState().projectOpenRevision !== projectOpenRevision) return
+      const key = await openChatProject(path)
+      if (!key || !isCurrent()) return
+      if (!aggregatedMode) {
+        rememberThread(`code:${key}`, null)
+        if (source === 'code' && key === projectRootKey(root)) openDraft()
       }
-    })
-  }, [canOpenLocalProject, root, source])
+      openNewChatInDirectory('directory')
+    } catch (error) {
+      if (mounted.current && canInteract() && isCurrent()) {
+        useApp.getState().pushToast({ kind: 'error', title: '工程打开失败', body: conversationError(error) })
+      }
+    }
+  }, [canOpenLocalProject, canInteract, aggregatedMode, root, source, openNewChatInDirectory])
 
   const searchRemoteAggregated = useCallback(async (searchQuery: string): Promise<readonly ConversationAggregatedThread[] | null> => {
     if (!hasIpc || typeof api.conversationListAll !== 'function') return null
@@ -1871,7 +1893,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       if (aggregatedMode && key === 'o' && !event.shiftKey && canOpenLocalProject && (quickSearchOpen || (!inEditor && !management))) {
         event.preventDefault()
         setQuickSearchOpen(false)
-        openLocalDirectoryForNewChat()
+        void openLocalDirectoryForNewChat()
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -1972,7 +1994,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     select({ threadId })
   }, [aggregatedMode, aggregatedThreads, executionSessions, knownAgents, openAggregatedThread, threads])
   const isPersonalAssistantHost = Boolean(hasIpc && !compact && !taskScope)
-  const isPersonalBriefHost = Boolean(isPersonalAssistantHost && !lockedThread && (embeddedCrux?.assistantMode || (source === 'work' && !activeAgentContext)))
+  const isPersonalBriefHost = Boolean(isPersonalAssistantHost && !lockedThread &&
+    (embeddedCrux ? embeddedCrux.assistantMode : source === 'work' && !effectiveAgentId))
   const assistant = usePersonalAssistant(isPersonalAssistantHost)
   const currentAdoptedRoute = useMemo(
     () => (target?.threadId ? assistant.snapshot?.adoptedRoutes.find(item => item.threadId === target.threadId) : undefined),
@@ -2017,19 +2040,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   const embeddedFilteredThreads = useMemo(() => {
     const raw = threads ?? []
-    const scoped = !embeddedCrux
-      ? raw
-      : activeAgentContext
-        ? (() => {
-            const matched = raw.filter((thread) => resolveConversationThreadAgent(thread, knownAgents)?.id === activeAgentContext.id)
-            return matched.length > 0 || query.trim() ? matched : raw
-          })()
-        : raw.filter((thread) => !resolveConversationThreadAgent(thread, knownAgents))
+    if (!embeddedCrux) return raw
+    if (effectiveAgentId && !activeAgentContext) return []
+    const scoped = effectiveAgentId
+      ? raw.filter(thread => resolveConversationThreadAgent(thread)?.id === effectiveAgentId)
+      : raw.filter(thread => !resolveConversationThreadAgent(thread, knownAgents))
     if (!assistant.pinnedThreadId || activeAgentContext) return scoped
     const pinnedIdx = scoped.findIndex(item => item.id === assistant.pinnedThreadId)
     if (pinnedIdx <= 0) return scoped
     return [scoped[pinnedIdx], ...scoped.slice(0, pinnedIdx), ...scoped.slice(pinnedIdx + 1)]
-  }, [activeAgentContext, assistant.pinnedThreadId, embeddedCrux, knownAgents, query, threads])
+  }, [activeAgentContext, assistant.pinnedThreadId, effectiveAgentId, embeddedCrux, knownAgents, threads])
 
   const defaultAdoptObjective = useMemo(() => {
     const lastUser = projection?.messages.filter(m => m.role === 'user').at(-1)?.text.trim()
@@ -2133,9 +2153,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const directoryChoices = projectChoices(appRoot, recentProjects)
   const workdirControl = (source === 'work' || source === 'code') && !taskScope && !compact ? (
     target ? (
-      <Tooltip side="bottom" wrap label={`工作目录已固定 · ${projection?.thread.worktreePath ?? root}`}>
+      <Tooltip side="bottom" wrap label={`新建对话可切换工作目录 · ${projection?.thread.worktreePath ?? root}`}>
         <span tabIndex={0} className="conversation-fixed-directory" role="img"
-          aria-label={`工作目录已固定 · ${projection?.thread.worktreePath ?? root}`}>
+          aria-label={`工作目录已固定，新建对话可切换 · ${projection?.thread.worktreePath ?? root}`}>
           <Lock size={13} aria-hidden="true" />
         </span>
       </Tooltip>
@@ -2151,7 +2171,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         {(close) => (
           <div className="flex flex-col gap-0.5 p-1">
             <DropdownHeader>新建对话工作目录</DropdownHeader>
-            <button type="button" onClick={() => { useMy.getState().setChatWorkdirMode('default'); close() }}
+            <button type="button" onClick={() => {
+              close()
+              if (code) openNewChatInDirectory('default')
+            }}
               className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
               <FolderOpen size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">默认托管目录（无仓库门槛）</span>
@@ -2163,8 +2186,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 <button key={projectRootKey(path)} type="button" disabled={!canOpenLocalProject}
                   onClick={() => {
                     close()
-                    if (projectRootKey(path) !== projectRootKey(appRoot)) void useApp.getState().openProjectPath(path, { keepPage: true })
-                    useMy.getState().setChatWorkdirMode('directory')
+                    if (!selected) void openLocalDirectoryForNewChat(path)
                   }}
                   className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
                   <FolderOpen size={14} className="shrink-0" />
@@ -2177,7 +2199,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             <button type="button" disabled={!canOpenLocalProject}
               onClick={() => {
                 close()
-                openLocalDirectoryForNewChat()
+                void openLocalDirectoryForNewChat()
               }}
               className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
               <FolderOpen size={14} className="shrink-0" />
@@ -2716,7 +2738,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onOpenCitation={openAssistantCitation}
     projectPaths={code && projectAvailable && projection ? { cwd: root, threadId: projection.thread.id, task } : undefined}
     artifactBanner={artifactBanner}
-    mentionableThreads={(threads ?? []).filter(thread => thread.id !== visibleThreadId)
+    mentionableThreads={embeddedFilteredThreads.filter(thread => thread.id !== visibleThreadId)
       .map(({ id, title }) => ({ id, title }))}
     runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
     interactionMode={supportsPersonalModes ? effectiveInteractionMode : undefined}
@@ -3380,6 +3402,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               <strong className="truncate">{selectedThreadAgent?.name ?? activeAgentContext?.name ?? 'CruxBot'}</strong>
             </span>
           )}
+          {!lockedThread && <span className="shrink-0 text-my-xs text-my-tertiary">仅本机所有者可见</span>}
           {selectedThreadTitle && (
             <>
               <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
@@ -3533,8 +3556,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         </>} />
       : <ConversationWorkspaceHeader leading={<>
         {aggregatedMode && interactive && <ConversationHistoryControls
-          scope={JSON.stringify([workspaceContext.key, workspaceContext.actorId, workspaceContext.instanceId,
-            workspaceContext.epoch, workspaceContext.authorizationRevision])}
+          scope="personal"
           source={source} root={root} threadId={target?.threadId} items={sidebarAggregatedItems} onOpen={openAggregatedThread} />}
         {onBackToTask && <button type="button" className="my-icon-control" title="返回任务" aria-label="返回任务" onClick={onBackToTask}>
           <ArrowLeft size={16} aria-hidden="true" />
@@ -3587,6 +3609,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               ) : null
             })()
           )}
+          {aggregatedMode && <span className="shrink-0 text-my-xs text-my-tertiary">仅本机所有者可见</span>}
           {workdirControl}
         </div>}
         actions={<>
@@ -3933,7 +3956,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             focusComposer()
           } : undefined}
           renderComposer={({ threadId, controller: childController }) => <ConversationSideThreadComposer root={root}
-            scopeKey={sideThreadDraftScope(panelScopeKey, root, hostThreadId)} task={task} threadId={threadId}
+            scopeKey={sideThreadDraftScope(draftScopeKey, root, hostThreadId)}
+            previousScope={privateChat ? sideThreadDraftScope(panelScopeKey, root, hostThreadId) : undefined}
+            task={task} threadId={threadId}
             citationDraftRef={sideCitationDraftRef} onOpenCitation={openAssistantCitation}
             controller={childController} catalog={catalog} writable={writable} />} />
           : projectAvailable ? <ConversationProjectSurfaces selected={selected}

@@ -72,7 +72,7 @@ export function createOnboarding(userData: string): {
         // Refuse to replace an externally changed, corrupt or unknown record.
         const current = stateSchema.parse(JSON.parse(readBounded(file, 4096)))
         if (current.state !== stored.state) throw new Error('首启状态已变化，请重新启动后重试。')
-        writeAtomic(file, JSON.stringify(next))
+        writeAtomic(file, JSON.stringify(next), { retryWindowsRename: true })
       } else {
         writeExclusiveAtomic(file, JSON.stringify(next))
       }

@@ -247,6 +247,9 @@ function AppWindow(): JSX.Element {
         setOnboardingStorageUnavailable(false)
       }
       setOnboardingOpen(false)
+    } catch (error) {
+      setOnboardingStorageUnavailable(true)
+      throw error
     } finally {
       onboardingFinishLock.current = false
     }

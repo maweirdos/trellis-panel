@@ -37,6 +37,7 @@ import type { SpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import { openFocusedConversationInHome } from './execution/navigation'
 import { taskExecutionApi } from './execution/api'
 import { useTaskExecutions } from './execution/useTaskExecutions'
+import { useWorkspaceSessions } from './useWorkspaceSessions'
 import { warmSpaceGitForSpace } from './git/space-git-repos'
 import { executorDisplayName, toAvatarId } from '@workspace/collaboration/execution/helpers'
 
@@ -240,9 +241,10 @@ export function WorkspaceNavigation({
   const activeChatAgentId = useAgentChatBridge((state) => state.selectedAgentId)
   const focusedThread = useAgentChatBridge((state) => state.focusedThread)
   const { attentionCount: assistantAttentionCount } = useAssistantAttentionCount(true)
-  const sessions = useTaskExecutions((state) => state.sessions)
+  const sessions = useWorkspaceSessions()
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
-  const aggregatedThreads = useConversationNavigation((state) => state.aggregatedThreads)
+  const local = workspaceContext.state === 'local'
+  const aggregatedThreads = useConversationNavigation((state) => local ? state.aggregatedThreads : undefined)
   const setAggregatedThreads = useConversationNavigation((state) => state.setAggregatedThreads)
   const favorites = useCollaborationPlatform((state) => state.favorites)
   const toggleFavorite = useCollaborationPlatform((state) => state.toggleFavorite)
@@ -309,7 +311,7 @@ export function WorkspaceNavigation({
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
   useEffect(() => {
-    if (aggregatedThreads || typeof api.conversationListAll !== 'function') return
+    if (!local || aggregatedThreads || typeof api.conversationListAll !== 'function') return
     let cancelled = false
     void api.conversationListAll().then((result) => {
       if (!cancelled && result.ok) {
@@ -317,7 +319,7 @@ export function WorkspaceNavigation({
       }
     }).catch(() => undefined)
     return () => { cancelled = true }
-  }, [aggregatedThreads, setAggregatedThreads])
+  }, [local, aggregatedThreads, setAggregatedThreads])
 
   useEffect(() => {
     if (!confirmNavDeleteId) return
@@ -330,20 +332,20 @@ export function WorkspaceNavigation({
     if (module === 'runtimes' || module === 'members') setOrgOpen(true)
   }, [module, currentSpaceId])
 
-  if (!snapshot) return null
+  const focusConversations = useMemo(
+    () => snapshot && buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId),
+    [aggregatedThreads, focusedThread?.threadId, sessions, snapshot],
+  )
+  if (!snapshot || !focusConversations) return null
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : null)
   const spaces = snapshot.spaces.filter((space) => !space.archived && actorId && space.memberIds.includes(actorId))
   const activeSpace = spaces.find((space) => space.id === currentSpaceId) ?? spaces[0]
   const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
-  const focusConversations = useMemo(
-    () => buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId),
-    [aggregatedThreads, focusedThread?.threadId, sessions, snapshot],
-  )
   const refreshNavThreads = async (removedThreadId?: string): Promise<void> => {
     if (removedThreadId && focusedThread?.threadId === removedThreadId) {
       useAgentChatBridge.getState().startAgentChat(null)
     }
-    if (typeof api.conversationListAll === 'function') {
+    if (local && typeof api.conversationListAll === 'function') {
       const res = await api.conversationListAll().catch(() => null)
       if (res?.ok) setAggregatedThreads(res.items)
     }
@@ -730,15 +732,15 @@ export function WorkspaceNavigation({
             onClick={() => setChatsOpen((prev) => !prev)}
             className="collab-nav-collapse-btn"
           >
-            <span>对话</span>
+            <span>{local ? '本机对话' : '对话'}</span>
             <ChevronRight size={11} className="my-disclosure-chevron" data-open={chatsOpen || undefined} />
           </button>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Tooltip label="全部对话">
+            <Tooltip label="本机私人对话 · 仅本机所有者可见">
               <button
                 type="button"
                 className="my-icon-control collab-nav-section-action"
-                aria-label="在全部对话中查看"
+                aria-label="打开本机私人对话"
                 onClick={() => useApp.getState().setPage('chat')}
               >
                 <ArrowUpRight size={13} />
@@ -770,7 +772,7 @@ export function WorkspaceNavigation({
               className="collab-nav-item text-my-xs text-my-tertiary"
             >
               <Plus size={14} className="shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">发起对话</span>
+              <span className="min-w-0 flex-1 truncate">发起私人对话</span>
             </button>
           ) : (
             <>

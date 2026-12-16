@@ -10,6 +10,9 @@ export interface EmbeddedCruxChatConfig {
   hideCloseButton?: boolean
   /** 开启常驻 CruxBot（摘要、待拍板、托管与盯梢伴随工作台） */
   assistantMode?: boolean
+  /** 伴随舞台的新对话草稿属于当前任务入口。 */
+  draftContext?: string
+  onDraftApplied?: (nonce: number) => void
   /** 外部注入到输入框的引用或指令草稿（由递增 nonce 触发一次） */
   pendingDraft?: { readonly nonce: number; readonly text: string; readonly mode: 'append' | 'replace' } | null
   /** 直接锁定渲染指定项目目录与已有对话线程（用于聚焦会话与执行舞台复用通用对话组件） */

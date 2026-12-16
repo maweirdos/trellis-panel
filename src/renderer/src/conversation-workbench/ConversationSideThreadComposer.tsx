@@ -14,8 +14,8 @@ export function sideThreadDraftScope(scopeKey: string, root: string, hostThreadI
   return JSON.stringify([scopeKey, root, hostThreadId])
 }
 
-export function ConversationSideThreadComposer({ root, task, scopeKey, threadId, controller, catalog, writable, citationDraftRef, onOpenCitation }: {
-  root: string; task?: ConversationTaskLocator; scopeKey: string; threadId: string
+export function ConversationSideThreadComposer({ root, task, scopeKey, previousScope, threadId, controller, catalog, writable, citationDraftRef, onOpenCitation }: {
+  root: string; task?: ConversationTaskLocator; scopeKey: string; previousScope?: string; threadId: string
   controller: ConversationThreadController; catalog: ConversationModelCatalog; writable: boolean
   citationDraftRef?: RefObject<CitationDraftHandle | null>
   onOpenCitation?: OpenAssistantCitation
@@ -27,7 +27,7 @@ export function ConversationSideThreadComposer({ root, task, scopeKey, threadId,
   const instance = catalog.instances.find(item => item.instanceId === selection?.instanceId)
   const descriptor = instance?.read?.status === 'ready' ? instance.read.descriptor : undefined
   const canSteer = Boolean(running && descriptor?.actions.steer.state === 'verified')
-  const send = useComposerSend({ root, task, scopeKey, threadId, running, canSteer, interactive: writable,
+  const send = useComposerSend({ root, task, scopeKey, previousScope, threadId, running, canSteer, targetRunId: activeRun?.id, interactive: writable,
     onAccepted: () => controller.reload() })
   const editorRef = useRef<ComposerPromptEditorHandle>(null)
   const canInteract = useInteractionGuard()

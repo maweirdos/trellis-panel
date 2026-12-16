@@ -25,9 +25,12 @@ export type TaskConversationTarget = TaskConversationOrigin & { kind: 'ordinary'
 export function ownsTaskConversation(target: TaskConversationTarget): boolean {
   const state = useCrux.getState()
   const task = state.snapshot?.tasks.find(item => item.id === target.taskId && item.createdAt === target.taskCreatedAt && item.spaceId === target.spaceId)
-  return Boolean(state.snapshot && task && taskSourceKey(state.snapshot, state.workspaceContext) === target.sourceKey &&
+  return Boolean(state.snapshot && task && state.currentSpaceId === target.selectedSpaceId &&
+    taskSourceKey(state.snapshot, state.workspaceContext) === target.sourceKey &&
     state.workspaceContext.key === target.workspaceKey && canReadTaskSpace(state.snapshot, state.workspaceContext, target.spaceId) &&
-    state.workspaceContext.state === 'connected' && task.assigneeIds[0] === target.scope.handlerId && isOrdinaryConversationTask(task))
+    state.workspaceContext.state === 'connected' && state.workspaceContext.actorId === target.scope.actorId &&
+    task.assigneeIds[0] === target.scope.handlerId && task.assigneeGeneration === target.scope.binding.assigneeGeneration &&
+    isOrdinaryConversationTask(task))
 }
 
 function taskConversationOrigin(workspaceKey: string, task: CruxTask): TaskConversationOrigin {
@@ -66,5 +69,8 @@ export function returnToConversationTask(target: TaskConversationTarget): void {
 // A source change invalidates even a batched A → B → A; no target grants authority.
 useCrux.subscribe(() => {
   const target = useMy.getState().taskConversationTarget
-  if (target && !ownsTaskConversation(target)) useMy.getState().setTaskConversationTarget(null)
+  if (!target || ownsTaskConversation(target)) return
+  // Clearing the target while ACP is visible would reveal the last private project thread.
+  if (useApp.getState().page === 'acp') useApp.getState().setPage('crux')
+  useMy.getState().setTaskConversationTarget(null)
 })

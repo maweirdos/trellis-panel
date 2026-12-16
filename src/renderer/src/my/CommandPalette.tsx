@@ -12,7 +12,7 @@ import { FlowIcon } from '@workspace/collaboration/icons'
 import { AgentAvatar } from '../crux/AgentAvatar'
 import { useAgentChatBridge } from '../crux/agent-chat-bridge'
 import { openExecutionSessionConversation } from '../crux/execution/navigation'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
+import { useWorkspaceSessions } from '../crux/useWorkspaceSessions'
 import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
 import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
@@ -49,7 +49,10 @@ export function CommandPalette(): JSX.Element {
   const projectRoot = useApp((s) => s.snapshot?.meta.root)
   const page = useApp((s) => s.page)
   const collaboration = useCrux((s) => s.snapshot)
-  const executionSessions = useTaskExecutions((s) => s.sessions)
+  const taskConversation = useMy(s => s.taskConversationTarget)
+  const teamTasksPage = useApp(s => s.page === 'tasks' && s.personalTaskSource === 'team' && !s.openTaskDir)
+  const workspaceOnly = page === 'crux' || teamTasksPage || (page === 'acp' && Boolean(taskConversation))
+  const executionSessions = useWorkspaceSessions(workspaceOnly)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
   const favorites = useCollaborationPlatform((s) => s.favorites)
   const theme = useMy((s) => s.theme)
@@ -217,7 +220,7 @@ export function CommandPalette(): JSX.Element {
         }
       })
 
-    const localIssues: CommandPaletteItem[] = (page === 'crux' || (hasIpc && !projectRoot) ? [] : data.issues)
+    const localIssues: CommandPaletteItem[] = (workspaceOnly || (hasIpc && !projectRoot) ? [] : data.issues)
       .slice(0, 60)
       .map((issue) => {
         const st = data.states.find((s) => s.id === issue.stateId)
@@ -678,7 +681,7 @@ export function CommandPalette(): JSX.Element {
     ]
 
     return { items: allItems, categories: cats }
-  }, [data, collaboration, executionSessions, currentSpaceId, favorites, theme, go, close, setWorkItemsView, setPageMain, openIssue, setCreateIssueOpen, page, projectRoot])
+  }, [data, collaboration, executionSessions, currentSpaceId, favorites, theme, go, close, setWorkItemsView, setPageMain, openIssue, setCreateIssueOpen, page, projectRoot, workspaceOnly])
 
   return (
     <CommandPaletteSurface

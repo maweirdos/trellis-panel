@@ -128,6 +128,21 @@ function notify(key: string): void {
   for (const listener of listeners.get(key) ?? []) listener()
 }
 
+/** Earlier desktop builds saved some private drafts under the then-connected account. */
+export function recoverPrivateDraft(key: string, previousKey: string): void {
+  if (key === previousKey) return
+  const previous = readComposerDraft(previousKey)
+  if (previous === emptyDraft || previous.state.phase === 'submitting') return
+  const restored = updateComposerDraft(key, current => {
+    if (current.state.phase !== 'idle' || hasComposerDraftContent(current) || current.stash ||
+      current.workTask || current.codeTask) return current
+    if (current.model && !hasComposerDraftContent(previous) && !previous.stash && previous.state.phase === 'idle') return current
+    return previous
+  })
+  if (restored !== previous || entries.get(key)?.inMemory) return
+  updateComposerDraft(previousKey, draft => draft === previous ? emptyDraft : draft)
+}
+
 function persistDraft(key: string, serialized: string | null): boolean {
   let storage: Storage
   let isNew: boolean

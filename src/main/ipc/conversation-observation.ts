@@ -239,13 +239,18 @@ export function registerConversationObservations(getMain: () => BrowserWindow | 
       pathKey(previous.root) !== pathKey(scope.root)))) return denied()
     if (!scope.canObserve || (!previous && readers.size >= MAX_OBSERVATIONS)) return read()
     if (previous?.reading) return busy()
-    if (!Number.isFinite(cruxStableWorkspaceGeneration())) return unavailable()
+    // A new private read still has its native window and directory grant during a team switch.
+    if (!Number.isFinite(cruxStableWorkspaceGeneration())) return previous ? unavailable() : read()
     const reader = previous ?? createReader(id, window, scope, threadId)
     reader.reading = true
     try {
       if (previous) {
         await reader.observation?.checking
         if (!reader.binding.isCurrent()) { reader.stop(); return denied() }
+      } else if (!await reader.current()) {
+        const active = reader.binding.isCurrent()
+        reader.stop()
+        return active ? read() : denied()
       }
       const result = await read(reader.binding)
       if (!await reader.current() || !scope.isCurrent()) { reader.stop(); return denied() }

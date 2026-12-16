@@ -1,34 +1,7 @@
-import { useSyncExternalStore } from 'react'
 import type { CruxTask } from '@shared/crux'
 import { api } from '../api'
 import { useCrux } from '../crux/store'
-import { useMy } from '../my/store'
-import { useApp } from '../store'
-
-interface WorkThreadIntent {
-  key: string
-  root: string
-  threadId: string
-  workspaceKey: string
-  actorId: string
-  instanceId: string | null | undefined
-  epoch: string | null | undefined
-}
-
-let intent: WorkThreadIntent | null = null
-const listeners = new Set<() => void>()
-const subscribe = (listener: () => void): (() => void) => {
-  listeners.add(listener)
-  return () => { listeners.delete(listener) }
-}
-const snapshot = (): WorkThreadIntent | null => intent
-
-export function useTaskWorkThread(root: string | undefined): WorkThreadIntent | null {
-  const current = useSyncExternalStore(subscribe, snapshot, snapshot)
-  const { key, actorId, state, instanceId, epoch } = useCrux(store => store.workspaceContext)
-  return current && root === current.root && state === 'connected' && key === current.workspaceKey
-    && actorId === current.actorId && instanceId === current.instanceId && epoch === current.epoch ? current : null
-}
+import { openConversationInGlobalChat } from '../crux/execution/navigation'
 
 export async function openTaskWorkThread(task: CruxTask, threadId: string, current: () => boolean): Promise<void> {
   const context = useCrux.getState().workspaceContext
@@ -51,9 +24,5 @@ export async function openTaskWorkThread(task: CruxTask, threadId: string, curre
   const read = await api.conversationRead(threadId, root.root)
   assertLinked()
   if (!read.ok || read.thread.id !== threadId) throw Error(read.ok ? '原 Work 对话身份不一致。' : read.error)
-  intent = { key: crypto.randomUUID(), root: root.root, threadId, workspaceKey: context.key, actorId,
-    instanceId: context.instanceId, epoch: context.epoch }
-  for (const listener of listeners) listener()
-  useMy.getState().setChatWorkdirMode('default')
-  useApp.getState().setPage('chat')
+  openConversationInGlobalChat({ cwd: root.root, threadId, source: 'work' })
 }

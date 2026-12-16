@@ -7,7 +7,7 @@ import { useMy } from '../my/store'
 import { FeedbackNotice } from '../my/FeedbackNotice'
 import { Button, EmptyState } from '../my/ui'
 import { useApp } from '../store'
-import { useTaskWorkThread } from '../conversation-workbench/task-work-navigation'
+import { useAgentChatBridge } from '../crux/agent-chat-bridge'
 import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
 import { ThreadRouteView } from '../conversation-workbench/ThreadRouteView'
 import { rememberWorkRoot, savedWorkRoot } from '../conversation-workbench/conversation-storage'
@@ -37,7 +37,6 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
   const [root, setRoot] = useState<string | undefined>(() => retainedWorkRoot)
   const [issue, setIssue] = useState('')
   const [retry, setRetry] = useState(0)
-  const taskThread = useTaskWorkThread(root)
 
   useEffect(() => {
     if (!active || !hasIpc) return
@@ -59,7 +58,7 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
     return () => { current = false }
   }, [active, retry])
 
-  if (root) return <><ThreadRouteView root={root} source="work" target={taskThread} embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
+  if (root) return <><ThreadRouteView root={root} source="work" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
   if (!hasIpc) return <><EmptyState title="请在 crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
   if (issue) return <><section className="flex h-full min-h-0 flex-col items-center justify-center p-6">
     <div className="w-full max-w-2xl">
@@ -106,7 +105,9 @@ function CodeProjectPrompt(): JSX.Element {
 }
 
 export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCrux?: EmbeddedCruxChatConfig }): JSX.Element {
-  const directoryMode = useMy((state) => state.chatWorkdirMode === 'directory')
+  const privateMode = useMy(state => state.chatWorkdirMode)
+  const agentMode = useAgentChatBridge(state => state.workdirMode)
+  const directoryMode = (embeddedCrux ? agentMode : privateMode) === 'directory'
   const root = useApp((state) => state.snapshot?.meta.root)
   const activeCodeTarget = useConversationNavigation((state) => state.activeCodeTarget)
   if (embeddedCrux?.lockedThread) {

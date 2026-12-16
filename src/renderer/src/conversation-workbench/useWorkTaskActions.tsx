@@ -72,7 +72,8 @@ export function useWorkTaskActions({ root, threadId, enabled, isWork, draftKey, 
   useLayoutEffect(() => {
     if (!isWork) return
     return useCrux.subscribe((next, previous) => {
-      if (authorityKey(next.workspaceContext) === authorityKey(previous.workspaceContext)) return
+      if (next.currentSpaceId === previous.currentSpaceId &&
+        authorityKey(next.workspaceContext) === authorityKey(previous.workspaceContext)) return
       liveSession.current = crypto.randomUUID()
       setSession(liveSession.current)
     })
@@ -177,7 +178,7 @@ export function useWorkTaskActions({ root, threadId, enabled, isWork, draftKey, 
       crux.openTask(linkedTask.id)
       useApp.getState().setPage('crux')
     },
-    dialog: <ModalPresence value={mode}>{(activeMode) => <WorkTaskActionDialog key={JSON.stringify([key, activeMode])} mode={activeMode} scopeKey={key} root={root} threadId={threadId ?? undefined}
+    dialog: <ModalPresence key={authority} value={mode}>{(activeMode) => <WorkTaskActionDialog key={JSON.stringify([key, activeMode])} mode={activeMode} scopeKey={key} root={root} threadId={threadId ?? undefined}
       spaces={spaces} selectedSpace={selectedSpace} current={current} preselection={pending}
       onPreselect={(spaceId, target) => {
         if (!current() || !canPreselect || threadId || context.authorizationRevision === undefined) return
@@ -331,7 +332,7 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
           {mode === 'create' ? '用当前模型整理草稿' : threadId ? '确认关联' : '发送后关联'}
         </Button>
       </> : value.state === 'candidate' ? <>
-        <p className="my-item-description">发布前可以修改。只有这里的标题和正文会共享给「{spaces.find(space => space.id === spaceId)?.name ?? '所选空间'}」，原私聊不会进入任务。</p>
+        <p className="my-item-description">「{spaces.find(space => space.id === spaceId)?.name ?? '所选空间'}」中能查看任务的成员可见以下标题和正文。任务会记录会话编号和关联人，原对话和附件仅本机可见。</p>
         <fieldset disabled={busy} className="space-y-3">
           {mode === 'create' && <Select ariaLabel="任务空间" value={spaceId} options={spaces.map(space => ({ value: space.id, label: space.name }))}
             onChange={id => setSpaceId(id)} />}

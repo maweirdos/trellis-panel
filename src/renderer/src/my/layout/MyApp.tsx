@@ -544,7 +544,9 @@ export function MyApp(): JSX.Element {
       const app = useApp.getState()
       const snapshot = app.snapshot
       if (!navigationRestored.current || useMy.getState().projectRoot !== projectRootKey(snapshot?.meta.root)) return
-      saveNavigationLocation(snapshot?.meta.root ?? null, snapshot?.meta.developer, app.page, useMy.getState(), app.personalTaskSource)
+      // A chat's return button only exists for this window. Reopen the draft if setup is interrupted.
+      const page = app.page === 'models' && app.modelSettingsReturn ? 'chat' : app.page
+      saveNavigationLocation(snapshot?.meta.root ?? null, snapshot?.meta.developer, page, useMy.getState(), app.personalTaskSource)
     }
     const offApp = useApp.subscribe((state, previous) => {
       if (state.page !== previous.page) {

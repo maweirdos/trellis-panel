@@ -6,7 +6,7 @@ import {
   CONVERSATION_AGENT_WIRE_USER_MARKER,
 } from '../../../shared/conversation/agent-binding'
 import { useApp } from '../store'
-import { useMy } from '../my/store'
+import type { ChatWorkdirMode } from '../my/store'
 import { useLocalExecutionSlot } from './local-execution-slot'
 import { useCrux, type CruxModule } from './store'
 import type { ComposerModel } from '../conversation-workbench/useComposerSend'
@@ -40,7 +40,10 @@ export interface FocusedConversationTarget {
 }
 
 interface AgentChatBridgeState {
+  personalAgentId: string | null
+  selectPersonalAgent: (agentId: string | null) => void
   selectedAgentId: string | null
+  workdirMode: ChatWorkdirMode
   focusedThread: FocusedConversationTarget | null
   startNonce: number
   returnModule: CruxModule
@@ -57,13 +60,26 @@ interface AgentChatBridgeState {
   ) => void
 }
 
+function agentWorkdirMode(agentId: string | null, fallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp' }): ChatWorkdirMode {
+  if (!agentId || !useApp.getState().snapshot?.meta.root) return 'default'
+  const agent = fallback ?? useCrux.getState().snapshot?.agents.find(item => item.id === agentId)
+  const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, agent)
+  return slot.workingDirectory === 'repo' ? 'directory' : 'default'
+}
+
 export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
+  personalAgentId: null,
+  selectPersonalAgent: (personalAgentId) => set({ personalAgentId }),
   selectedAgentId: null,
+  workdirMode: 'default',
   focusedThread: null,
   startNonce: 0,
   returnModule: 'all-agents',
   inspectAgentId: null,
-  selectAgent: (selectedAgentId) => set({ selectedAgentId, focusedThread: null }),
+  selectAgent: (selectedAgentId) => set({
+    selectedAgentId, focusedThread: null,
+    workdirMode: agentWorkdirMode(selectedAgentId),
+  }),
   setInspectAgentId: (inspectAgentId) => set({ inspectAgentId }),
   openFocusedThread: (target) => {
     const crux = useCrux.getState()
@@ -80,35 +96,19 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
   },
   clearFocusedThread: () => set({ focusedThread: null }),
   selectAgentForCompanion: (agentId, sharedFallback, options) => {
-    if (agentId) {
-      const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, sharedFallback)
-      const hasProject = Boolean(useApp.getState().snapshot?.meta.root)
-      if (slot.workingDirectory === 'repo' && hasProject) {
-        useMy.getState().setChatWorkdirMode('directory')
-      } else if (slot.workingDirectory === 'temp') {
-        useMy.getState().setChatWorkdirMode('default')
-      }
-    }
     set((state) => ({
       selectedAgentId: agentId,
+      workdirMode: agentWorkdirMode(agentId, sharedFallback),
       focusedThread: null,
       startNonce: options?.freshThread ? state.startNonce + 1 : state.startNonce
     }))
   },
   startAgentChat: (agentId, sharedFallback) => {
-    if (agentId) {
-      const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, sharedFallback)
-      const hasProject = Boolean(useApp.getState().snapshot?.meta.root)
-      if (slot.workingDirectory === 'repo' && hasProject) {
-        useMy.getState().setChatWorkdirMode('directory')
-      } else if (slot.workingDirectory === 'temp') {
-        useMy.getState().setChatWorkdirMode('default')
-      }
-    }
     const crux = useCrux.getState()
     const currentModule = crux.module
     set((state) => ({
       selectedAgentId: agentId,
+      workdirMode: agentWorkdirMode(agentId, sharedFallback),
       focusedThread: null,
       startNonce: state.startNonce + 1,
       returnModule: currentModule !== 'chat' ? currentModule : state.returnModule
@@ -119,6 +119,18 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
     crux.setModule('chat')
   }
 }))
+
+// An embedded selection must not reopen a previously focused thread in the next workspace.
+useCrux.subscribe((next, previous) => {
+  const before = previous.workspaceContext
+  const after = next.workspaceContext
+  if (before.key === after.key && before.actorId === after.actorId && before.instanceId === after.instanceId &&
+    before.epoch === after.epoch && next.currentSpaceId === previous.currentSpaceId && after.state !== 'access-revoked') return
+  const bridge = useAgentChatBridge.getState()
+  if (!bridge.selectedAgentId && !bridge.focusedThread) return
+  useAgentChatBridge.setState({ selectedAgentId: null, focusedThread: null, workdirMode: 'default' })
+  if (next.module === 'chat') next.setModule(bridge.returnModule)
+})
 
 export function buildCruxAgentContext(snapshot: CruxSnapshot | null, agentId: string | null): ConversationAgentContext | null {
   if (!snapshot || !agentId) return null
