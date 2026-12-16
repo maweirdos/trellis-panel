@@ -70,6 +70,7 @@ import {
 } from './optimisticUserMessages'
 import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
 import type { ComposerDockedNotice } from './ComposerDockedTray'
+import { ComposerTelemetryBar } from './ComposerTelemetryBar'
 import { ConversationComposer } from './ConversationComposer'
 import type { InlineMessageEditState } from './TimelineMessageRows'
 import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '../open-artifact/frame-types'
@@ -2676,6 +2677,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
     queueTray={queueTray}
+    footerTray={
+      <ComposerTelemetryBar
+        root={root}
+        source={source}
+        projection={projection}
+        activeProvider={instance?.driverKind ?? selectedModel?.instanceId}
+      />
+    }
     collapsed={Boolean(inlineMessageEdit)}
     quietDisabled={isChassisUnavailable}
     suppressModelStatusHint={isChassisUnavailable}

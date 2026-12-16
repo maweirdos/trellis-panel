@@ -13,6 +13,7 @@ import { NavIcon } from '../icons'
 import { contextButtonClass } from './ModuleLinks'
 import { AccountMenu } from './AccountMenu'
 import { ContextSidebarPane } from './ContextRegion'
+import { PrimaryQuotaRailButton } from './PrimaryQuotaRailButton'
 import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
 import { preloadPage } from './page-registry'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../../utils/intent-prewarm'
@@ -174,6 +175,7 @@ export function WorkspaceSidebar(): JSX.Element {
         >
           <CircleHelp className="my-module-icon" aria-hidden="true" />
         </button>
+        <PrimaryQuotaRailButton />
         <button
           type="button"
           aria-label="设置"

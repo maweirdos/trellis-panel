@@ -21,12 +21,14 @@ function Main(props: ComponentProps<'div'>) {
 function Host({
   dockedTray,
   queue,
+  footerTray,
   quietDisabled = false,
   children,
   ...props
 }: ComponentProps<'form'> & {
   readonly dockedTray?: ReactNode
   readonly queue?: ReactNode
+  readonly footerTray?: ReactNode
   readonly quietDisabled?: boolean
 }) {
   return (
@@ -42,6 +44,7 @@ function Host({
       >
         <Main>{children}</Main>
       </form>
+      {footerTray}
     </div>
   )
 }

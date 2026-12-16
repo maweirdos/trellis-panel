@@ -55,7 +55,11 @@ export function ComposerAddMenu({
   const showMultiModel = Boolean(multiModel && multiModel.models.length >= 2)
   const compareCount = multiModel?.selectedModels.length ?? 0
   const hasModeOrTools = Boolean(planMode || showMultiModel || usage.available || onCollaborate)
-  const usageBadge = usage.highestPercent !== null ? `${Math.round(usage.highestPercent)}%` : null
+  const usageBadge = usage.primaryWindow?.remainingPercent != null
+    ? `剩 ${Math.round(usage.primaryWindow.remainingPercent)}%`
+    : usage.highestPercent !== null
+      ? `剩 ${Math.round(Math.max(0, 100 - usage.highestPercent))}%`
+      : null
 
   const activeView: AddMenuView =
     (view === 'compare' && showMultiModel) || (view === 'usage' && usage.available)
@@ -73,7 +77,7 @@ export function ComposerAddMenu({
       <Dropdown
         placement="top"
         align="left"
-        width={300}
+        width={activeView === 'usage' ? 360 : 300}
         gap={8}
         layoutKey={`${activeView}:${compareCount}:${usage.report?.providers.length ?? 0}:${Boolean(usage.loading)}`}
         positionAnchorRef={triggerRef}
@@ -121,6 +125,7 @@ export function ComposerAddMenu({
                 onBack={() => setView('root')}
                 onOpenFullUsage={() => {
                   close()
+                  useMy.getState().requestUsageTab('quotas')
                   useMy.getState().setSettingsView('usage')
                   useApp.getState().setPage('settings')
                 }}

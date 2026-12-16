@@ -74,6 +74,7 @@ export interface ConversationComposerProps {
   readonly draftReferences?: ReactNode
   readonly artifactBanner?: ReactNode
   readonly queueTray?: ReactNode
+  readonly footerTray?: ReactNode
   readonly dockedNotice?: ComposerDockedNotice | null
   readonly collapsed?: boolean
   readonly quietDisabled?: boolean
@@ -175,7 +176,7 @@ export function ConversationComposer({
   interactive, root, send, catalog, model, onModelChange, onCurrentModelSelected, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
   canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
-  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray,
+  canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray, footerTray,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
@@ -594,6 +595,7 @@ export function ConversationComposer({
     <ComposerSurface.Host
       dockedTray={<ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />}
       queue={queueTray}
+      footerTray={footerTray}
       quietDisabled={quietDisabled}
       onSubmit={event => { event.preventDefault(); submit() }}
       onDragOver={event => {

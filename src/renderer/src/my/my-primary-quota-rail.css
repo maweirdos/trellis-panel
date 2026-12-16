@@ -1,0 +1,61 @@
+/* 左侧一级模块栏底部：主力引擎订阅圆形用量环按钮样式 */
+
+@keyframes myPrimaryQuotaEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-primary-quota-btn {
+  animation: myPrimaryQuotaEnter var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-primary-quota-btn[data-viewing-usage='true'] {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-primary-quota-svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  transition: transform var(--my-motion-fast) var(--my-ease-spring);
+}
+
+.my-root .my-primary-quota-btn:hover .my-primary-quota-svg {
+  transform: scale(1.06);
+}
+
+.my-root .my-primary-quota-track {
+  stroke: color-mix(in oklab, currentColor 16%, transparent);
+}
+
+.my-root .my-primary-quota-arc {
+  transition:
+    stroke-dashoffset var(--my-motion-slow) var(--my-ease-spring),
+    stroke var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-primary-quota-value {
+  fill: currentColor;
+  font-family: var(--my-font-sans);
+  font-weight: var(--my-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-primary-quota-btn {
+    animation: none;
+  }
+  .my-root .my-primary-quota-svg,
+  .my-root .my-primary-quota-arc {
+    transition: none;
+  }
+  .my-root .my-primary-quota-btn:hover .my-primary-quota-svg {
+    transform: none;
+  }
+}
