@@ -1,9 +1,9 @@
 import { memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
-import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, Search, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Code2, FileText, Grid2X2, LineChart, Link2, List, Loader2, LockKeyhole, MessageSquare, Monitor, MousePointer2, Pencil, Plus, RefreshCw, Save, X } from 'lucide-react'
 import { creationTargetSchema, type CreationComment, type CreationSummary, type CreationView } from '@shared/creations'
 import { WHITEBOARD_V2_CAPABILITIES } from '@shared/creation-whiteboard-v2'
 import { creationTargetToPreviewTarget, previewTargetToCreationTarget, type PreviewAnchorStatus, type PreviewTarget } from '@shared/creation-preview'
-import { Button, DisclosureGrid, Dropdown, DropdownHeader, DropdownItem, EmptyState, ModalPresence, Tabs } from '../my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownHeader, DropdownItem, EmptyState, ModalPresence, SearchInput, Segmented, Tabs } from '../my/ui'
 import { Select } from '../components/Select'
 import { CreationSource } from './CreationSource'
 import { PageBody, PageHeader, PageLayout, PageToolbar } from '../my/layout/PageLayout'
@@ -339,10 +339,12 @@ function artifactCategoryOf(artifactType: string): CreationCategory {
 
 export function CreationWorkspace({
   scope = 'personal',
-  embedded = false
+  embedded = false,
+  showSpacePicker = true
 }: {
   scope?: 'personal' | 'team'
   embedded?: boolean
+  showSpacePicker?: boolean
 }): JSX.Element {
   const context = useCrux((state) => state.workspaceContext)
   const snapshot = useCrux((state) => state.snapshot)
@@ -625,18 +627,14 @@ export function CreationWorkspace({
   const showQuickCreateCards = activeScope === 'personal' && (hasOpenArtifact || Boolean(designClient()))
 
   const searchField = (
-    <label className="creation-search">
-      <Search size={14} aria-hidden="true" />
-      <input
-        className="my-input"
-        type="search"
-        maxLength={200}
-        aria-label="搜索文档或产物名称"
-        placeholder={activeScope === 'team' ? '搜索空间文档与产物' : '搜索文档与产物'}
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-      />
-    </label>
+    <SearchInput
+      size="sm"
+      value={search}
+      onChange={setSearch}
+      ariaLabel="搜索文档或产物名称"
+      placeholder={activeScope === 'team' ? '搜索空间文档' : '搜索文档与产物'}
+      className="creation-search-input"
+    />
   )
 
   return (
@@ -644,7 +642,7 @@ export function CreationWorkspace({
       {!embedded && (
         <PageHeader>
           <h1 className="creation-header-title">{pageTitle}</h1>
-          {activeScope === 'team' && accessibleSpaces.length > 0 && (
+          {activeScope === 'team' && showSpacePicker && accessibleSpaces.length > 0 && (
             <Select
               size="sm"
               ariaLabel="切换空间"
@@ -718,9 +716,10 @@ export function CreationWorkspace({
                   { value: 'name', label: '名称' }
                 ]}
               />
-              <div className="creation-view-switch" role="group" aria-label="视图切换">
+              <Segmented size="sm" value={layout} ariaLabel="视图切换">
                 <button
                   type="button"
+                  className="my-segment"
                   aria-label="网格视图"
                   aria-pressed={layout === 'grid'}
                   onClick={() => setLayout('grid')}
@@ -729,13 +728,14 @@ export function CreationWorkspace({
                 </button>
                 <button
                   type="button"
+                  className="my-segment"
                   aria-label="列表视图"
                   aria-pressed={layout === 'list'}
                   onClick={() => setLayout('list')}
                 >
                   <List size={14} />
                 </button>
-              </div>
+              </Segmented>
               {embedded && (
                 <>
                   <Button
@@ -853,21 +853,14 @@ export function CreationWorkspace({
                   <EmptyState
                     title={
                       filtered
-                        ? '没有找到匹配的文档或产物'
+                        ? '无匹配结果'
                         : activeScope === 'team'
-                          ? '当前空间还没有文档与产物'
-                          : '还没有个人文档与产物'
-                    }
-                    description={
-                      filtered
-                        ? '试试调整关键词或切换分类筛选'
-                        : activeScope === 'team'
-                          ? '新建或导入 Markdown 文档与交互原型，供空间成员和 Agent 共同评审与采纳到任务。'
-                          : '点击上方新建卡片，即可创建设计稿、文档、幻灯片、图表或白板。'
+                          ? '暂无空间文档'
+                          : '暂无个人产物'
                     }
                     action={
                       !filtered && !showQuickCreateCards && canCreate ? (
-                        <Button variant="primary" size="sm" onClick={() => setCreating(true)}>
+                        <Button variant="soft" size="sm" onClick={() => setCreating(true)}>
                           <Plus size={14} />
                           {activeScope === 'team' ? '新建空间文档' : '新建文档'}
                         </Button>

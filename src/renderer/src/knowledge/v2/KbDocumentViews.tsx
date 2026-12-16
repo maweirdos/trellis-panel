@@ -1,0 +1,443 @@
+import type { JSX, MouseEvent } from 'react'
+import { clsx } from 'clsx'
+import {
+  BookOpen,
+  ExternalLink,
+  FolderOpen,
+  Link2,
+  RefreshCw,
+  Search,
+  Share2,
+  Sparkles,
+  Trash2,
+  Upload
+} from 'lucide-react'
+import {
+  kbFormatLabel,
+  kbStatusLabel,
+  type KbDocument,
+  type KbSearchHit
+} from '@shared/kb-v2'
+import { Button, Checkbox, EmptyState, SignalMeter, Tooltip } from '../../my/ui'
+import { ActionMenu, type ActionMenuEntry } from '../../crux/ActionMenu'
+import { relTime } from '../../utils/format'
+import {
+  formatDocIcon,
+  isLocalFileUri,
+  middleTruncate,
+  renderHighlightedSnippet,
+  scoreToPercent,
+  scoreToSignalLevel
+} from './kb-v2-helpers'
+import type { KbViewMode } from './kb-v2-store'
+
+export interface KbDocumentViewsProps {
+  docs: readonly KbDocument[]
+  searchHits: readonly KbSearchHit[] | null
+  searchQuery: string
+  viewMode: KbViewMode
+  loading: boolean
+  apiReady: boolean
+  hasFilters: boolean
+  selectedDocId: string | null
+  checkedDocIds: readonly string[]
+  onOpenDoc: (docId: string, chunkSeq?: number | null) => void
+  onToggleCheck: (docId: string, shiftKey: boolean) => void
+  onCiteDoc: (doc: KbDocument) => void
+  onCiteHit: (hit: KbSearchHit) => void
+  onAdoptDoc: (doc: KbDocument) => void
+  onShareDoc: (doc: KbDocument) => void
+  onToggleEnabled: (doc: KbDocument) => void
+  onReindexDoc: (doc: KbDocument) => void
+  onDeleteDoc: (doc: KbDocument) => void
+  onRevealDoc?: (doc: KbDocument) => void
+  onImport: () => void
+  onClearFilters: () => void
+}
+
+function StatusDot({ doc }: { doc: KbDocument }): JSX.Element {
+  const effectiveStatus = !doc.enabled ? 'disabled' : doc.status
+  const label = doc.status === 'error' && doc.errorMessage
+    ? `${kbStatusLabel(doc.status)} · ${doc.errorMessage}`
+    : kbStatusLabel(effectiveStatus)
+  return (
+    <Tooltip label={label}>
+      <span className="kb2-status-dot" data-status={effectiveStatus} aria-label={label} />
+    </Tooltip>
+  )
+}
+
+export function KbDocumentViews({
+  docs,
+  searchHits,
+  searchQuery,
+  viewMode,
+  loading,
+  apiReady,
+  hasFilters,
+  selectedDocId,
+  checkedDocIds,
+  onOpenDoc,
+  onToggleCheck,
+  onCiteDoc,
+  onCiteHit,
+  onAdoptDoc,
+  onShareDoc,
+  onToggleEnabled,
+  onReindexDoc,
+  onDeleteDoc,
+  onRevealDoc,
+  onImport,
+  onClearFilters
+}: KbDocumentViewsProps): JSX.Element {
+  const checkedSet = new Set(checkedDocIds)
+  const selecting = checkedDocIds.length > 0
+
+  const buildDocActions = (doc: KbDocument): ActionMenuEntry[] => {
+    const entries: ActionMenuEntry[] = [
+      {
+        kind: 'item',
+        id: 'cite',
+        label: '引用到 Agent',
+        icon: <Sparkles size={13} />,
+        onSelect: () => onCiteDoc(doc)
+      },
+      {
+        kind: 'item',
+        id: 'adopt',
+        label: '关联任务',
+        icon: <Link2 size={13} />,
+        onSelect: () => onAdoptDoc(doc)
+      },
+      ...(doc.scope === 'personal'
+        ? [{
+            kind: 'item' as const,
+            id: 'share',
+            label: '共享到空间',
+            icon: <Share2 size={13} />,
+            onSelect: () => onShareDoc(doc)
+          }]
+        : []),
+      { kind: 'divider', id: 'd1' },
+      {
+        kind: 'item',
+        id: 'toggle',
+        label: doc.enabled ? '停用检索' : '启用检索',
+        onSelect: () => onToggleEnabled(doc)
+      },
+      {
+        kind: 'item',
+        id: 'reindex',
+        label: '重建索引',
+        icon: <RefreshCw size={13} />,
+        onSelect: () => onReindexDoc(doc)
+      }
+    ]
+    if (isLocalFileUri(doc.sourceUri) && onRevealDoc) {
+      entries.push({
+        kind: 'item',
+        id: 'reveal',
+        label: '定位源文件',
+        icon: <FolderOpen size={13} />,
+        onSelect: () => onRevealDoc(doc)
+      })
+    }
+    entries.push({ kind: 'divider', id: 'd2' })
+    entries.push({
+      kind: 'item',
+      id: 'delete',
+      label: '删除',
+      icon: <Trash2 size={13} />,
+      danger: true,
+      onSelect: () => onDeleteDoc(doc)
+    })
+    return entries
+  }
+
+  if (!apiReady) {
+    return (
+      <EmptyState
+        icon={<BookOpen size={18} />}
+        title="知识库服务准备中"
+      />
+    )
+  }
+
+  // 搜索命中模式
+  if (searchQuery.trim() && searchHits !== null) {
+    if (!loading && searchHits.length === 0) {
+      return (
+        <EmptyState
+          icon={<Search size={18} />}
+          title="无匹配结果"
+          action={hasFilters ? <Button variant="primary" size="sm" onClick={onClearFilters}>清空筛选</Button> : undefined}
+        />
+      )
+    }
+
+    return (
+      <div className="kb2-chunk-list my-subview-stage">
+        {searchHits.map((hit, idx) => (
+          <article key={`${hit.chunkId}-${idx}`} className="kb2-hit-card">
+            <div className="kb2-hit-head">
+              <span className="kb2-card-icon-well">{formatDocIcon(hit.format, 15)}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    className="my-item-title truncate text-left hover:text-my-primary"
+                    onClick={() => onOpenDoc(hit.documentId, hit.chunkSeq)}
+                  >
+                    {hit.documentTitle}
+                  </button>
+                  <span className="kb2-format-chip">{kbFormatLabel(hit.format)}</span>
+                  <span className="text-my-2xs text-my-tertiary tabular-nums">#{hit.chunkSeq}</span>
+                </div>
+                {hit.headingPath.length > 0 && (
+                  <div className="my-item-description truncate">§ {hit.headingPath.join(' / ')}</div>
+                )}
+              </div>
+              <span className="kb2-score-bar" title={`相关度 ${scoreToPercent(hit.score)}%`}>
+                <SignalMeter level={scoreToSignalLevel(hit.score)} tone="neutral" />
+                <span>{scoreToPercent(hit.score)}%</span>
+              </span>
+            </div>
+
+            <div className="kb2-chunk-text">
+              {renderHighlightedSnippet(hit.snippet || hit.chunkText, hit.highlights, searchQuery)}
+            </div>
+
+            <div className="kb2-hit-foot">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="truncate">{hit.collectionName}</span>
+                {hit.startLine > 0 && (
+                  <span className="tabular-nums">L{hit.startLine}–L{hit.endLine}</span>
+                )}
+                {hit.lexicalScore !== undefined && (
+                  <span className="tabular-nums">词 {scoreToPercent(hit.lexicalScore)}%</span>
+                )}
+                {hit.semanticScore !== undefined && (
+                  <span className="tabular-nums">义 {scoreToPercent(hit.semanticScore)}%</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button size="sm" variant="ghost" onClick={() => onCiteHit(hit)}>
+                  <Sparkles size={13} />
+                  引用
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => onOpenDoc(hit.documentId, hit.chunkSeq)}>
+                  <ExternalLink size={13} />
+                  打开
+                </Button>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    )
+  }
+
+  // 空状态
+  if (!loading && docs.length === 0) {
+    return (
+      <EmptyState
+        icon={<BookOpen size={18} />}
+        title={hasFilters ? '无匹配文档' : '暂无知识文档'}
+        action={
+          hasFilters ? (
+            <Button variant="primary" size="sm" onClick={onClearFilters}>清空筛选</Button>
+          ) : (
+            <Button variant="primary" size="sm" onClick={onImport}>
+              <Upload size={14} />
+              导入文件
+            </Button>
+          )
+        }
+      />
+    )
+  }
+
+  // 网格视图
+  if (viewMode === 'grid') {
+    return (
+      <div className="kb2-card-grid my-subview-stage">
+        {docs.map((doc) => {
+          const selected = selectedDocId === doc.id
+          const checked = checkedSet.has(doc.id)
+          return (
+            <article
+              key={doc.id}
+              className="kb2-doc-card"
+              data-selected={selected || undefined}
+              data-disabled={!doc.enabled || undefined}
+            >
+              <button
+                type="button"
+                className="kb2-card-open-layer"
+                aria-label={`打开 ${doc.title}`}
+                onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                    onToggleCheck(doc.id, event.shiftKey)
+                  } else {
+                    onOpenDoc(doc.id)
+                  }
+                }}
+              />
+
+              <div className={clsx('kb2-card-check', !checked && !selecting && 'my-hover-reveal')}>
+                <Checkbox
+                  checked={checked}
+                  ariaLabel={`选择 ${doc.title}`}
+                  onChange={() => onToggleCheck(doc.id, false)}
+                />
+              </div>
+
+              <div className="kb2-card-head">
+                <span className="kb2-card-icon-well">{formatDocIcon(doc.format, 16)}</span>
+                <div className="kb2-card-title-col">
+                  <div className="kb2-card-title-row">
+                    <span className="my-item-title truncate" title={doc.title}>{doc.title}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="kb2-format-chip">{kbFormatLabel(doc.format)}</span>
+                    <StatusDot doc={doc} />
+                    {doc.stale && <span className="my-chip bg-my-warning-subtle text-my-warning-text">待更新</span>}
+                  </div>
+                </div>
+              </div>
+
+              <div className="kb2-card-excerpt">
+                {doc.excerpt || (doc.relativePath ? middleTruncate(doc.relativePath, 48) : '—')}
+              </div>
+
+              <div className="kb2-card-foot">
+                <span className="kb2-card-meta-group">
+                  <span>{doc.chunkCount} 段</span>
+                  <span>·</span>
+                  <span>{relTime(doc.updatedAt)}</span>
+                  {doc.linkedTaskIds.length > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <Link2 size={10} />
+                        {doc.linkedTaskIds.length}
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="kb2-card-actions my-hover-reveal">
+                <Tooltip label="引用到 Agent">
+                  <button
+                    type="button"
+                    className="my-icon-control"
+                    aria-label={`引用 ${doc.title} 到 Agent`}
+                    onClick={() => onCiteDoc(doc)}
+                  >
+                    <Sparkles size={13} />
+                  </button>
+                </Tooltip>
+                <ActionMenu ariaLabel={`${doc.title} 操作`} items={buildDocActions(doc)} />
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    )
+  }
+
+  // 紧凑列表与分栏列表（零抖动图标/勾选槽位互换）
+  return (
+    <div className="kb2-list my-subview-stage" data-selecting={selecting || undefined}>
+      <div className="kb2-list-head" aria-hidden="true">
+        <span />
+        <span>名称</span>
+        <span className="kb2-list-col-hide-sm">类型</span>
+        <span className="kb2-list-col-hide-sm text-right">分段</span>
+        <span className="text-right">更新</span>
+      </div>
+
+      {docs.map((doc) => {
+        const selected = selectedDocId === doc.id
+        const checked = checkedSet.has(doc.id)
+        return (
+          <div
+            key={doc.id}
+            className="kb2-list-row"
+            data-selected={selected || undefined}
+            data-checked={checked || undefined}
+            data-disabled={!doc.enabled || undefined}
+          >
+            <button
+              type="button"
+              className="kb2-list-open-layer"
+              aria-label={`打开 ${doc.title}`}
+              onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                  onToggleCheck(doc.id, event.shiftKey)
+                } else {
+                  onOpenDoc(doc.id)
+                }
+              }}
+            />
+
+            <div className="kb2-list-lead-slot">
+              <span className="kb2-list-lead-icon">{formatDocIcon(doc.format, 15)}</span>
+              <span className="kb2-list-lead-check">
+                <Checkbox
+                  checked={checked}
+                  ariaLabel={`选择 ${doc.title}`}
+                  onChange={() => onToggleCheck(doc.id, false)}
+                />
+              </span>
+            </div>
+
+            <div className="kb2-list-title-col">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="my-item-title truncate" title={doc.title}>{doc.title}</span>
+                {doc.stale && <span className="my-chip bg-my-warning-subtle text-my-warning-text">待更新</span>}
+                {doc.linkedTaskIds.length > 0 && (
+                  <span className="my-chip bg-my-layer-3 text-my-tertiary tabular-nums">
+                    <Link2 size={10} />
+                    {doc.linkedTaskIds.length}
+                  </span>
+                )}
+              </div>
+              <span className="my-item-description truncate">
+                {doc.relativePath ? middleTruncate(doc.relativePath, 54) : doc.excerpt || '—'}
+              </span>
+            </div>
+
+            <div className="kb2-list-cell kb2-list-col-hide-sm">
+              <StatusDot doc={doc} />
+              <span className="kb2-format-chip">{kbFormatLabel(doc.format)}</span>
+            </div>
+
+            <div className="kb2-list-cell kb2-list-cell-right kb2-list-col-hide-sm">
+              <span>{doc.chunkCount}</span>
+            </div>
+
+            <div className="kb2-list-cell kb2-list-cell-right">
+              <span>{relTime(doc.updatedAt)}</span>
+            </div>
+
+            <div className="kb2-list-actions my-hover-reveal">
+              <Tooltip label="引用到 Agent">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label={`引用 ${doc.title} 到 Agent`}
+                  onClick={() => onCiteDoc(doc)}
+                >
+                  <Sparkles size={13} />
+                </button>
+              </Tooltip>
+              <ActionMenu ariaLabel={`${doc.title} 操作`} items={buildDocActions(doc)} />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

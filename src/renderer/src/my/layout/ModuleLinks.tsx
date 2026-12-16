@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { Bot, BookOpen, Cloud, FileText, FolderOpen, Hash, MessageSquare, MessagesSquare, PanelsTopLeft, Sparkles } from 'lucide-react'
+import { Bot, BookOpen, FileText, Hash, MessageSquare, MessagesSquare, PanelsTopLeft, Sparkles } from 'lucide-react'
 import { useApp, type Page } from '../../store'
 import { useMy } from '../store'
 import type { AgentView, KnowledgeView } from '../navigation'
@@ -43,13 +43,9 @@ export function ModuleLinks(props:
       {route('channels', '频道', <Hash size={16} />)}
       </>}
     </> : <>
-      {row('team', '空间文档库', page === 'knowledge' && knowledgeView === 'team', <FileText size={16} />, () => knowledge('team'))}
-      {row('personal', '我的文档与产物', page === 'knowledge' && knowledgeView === 'personal', <PanelsTopLeft size={16} />, () => knowledge('personal'), props.onPersonalIntent)}
-      {row('company', '企业知识库', page === 'knowledge' && knowledgeView === 'company', <Cloud size={16} />, () => knowledge('company'))}
-      {hasProject ? <>
-        {row('project', '当前目录资料', page === 'knowledge' && knowledgeView === 'project', <FolderOpen size={16} />, () => knowledge('project'))}
-        {route('spec', '项目规范', <BookOpen size={16} />)}
-      </> : row('project', '本机目录资料', page === 'knowledge' && knowledgeView === 'project', <FolderOpen size={16} />, () => knowledge('project'))}
+      {row('kb', '全部知识', (page === 'knowledge' && (knowledgeView === 'project' || knowledgeView === 'company')) || page === 'spec', <BookOpen size={16} />, () => knowledge('project'))}
+      {row('team', '空间文档', page === 'knowledge' && knowledgeView === 'team', <FileText size={16} />, () => knowledge('team'))}
+      {row('personal', '个人产物', page === 'knowledge' && knowledgeView === 'personal', <PanelsTopLeft size={16} />, () => knowledge('personal'), props.onPersonalIntent)}
     </>}
   </nav>
 }

@@ -44,9 +44,7 @@ export const PAGE_NAVIGATION = {
     title: '对话', domain: 'agents', scope: 'local', icon: 'inbox', keywords: '个人 助手 私人 本机 跨项目 会话'
   },
   knowledge: {
-    title: '资料', domain: 'knowledge', scope: 'mixed', icon: 'pages', keywords: '文档 知识库',
-    scopeNote: '项目资料来自当前目录；知识库与个人对话历史可跨项目访问。',
-    commandHint: '当前项目 · 知识库与个人资料'
+    title: '资料空间', domain: 'knowledge', scope: 'mixed', icon: 'pages', keywords: '文档 知识库 检索 规范 产物'
   },
   spec: { title: '规范', domain: 'knowledge', scope: 'project', icon: 'views', keywords: '规范文档 日志' },
   models: { title: '模型供应商', domain: 'settings', scope: 'application', icon: 'models' },
