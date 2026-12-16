@@ -1,6 +1,6 @@
 // 项目工作区：固定模块栏 + 按需上下文 + 稳定的来源页与任务阅读面。
 // 路由唯一事实是主 store 的 useApp.page，IPC 事件联动不受换壳影响。
-import { useEffect, useLayoutEffect, Suspense, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
 import { clsx } from "clsx"
 import { ArrowUpRight, BookOpen, CircleHelp, FolderOpen, Keyboard, ListTodo, MessageCircle, X } from 'lucide-react'
 import { useApp, type Page } from '../../store'
@@ -20,7 +20,7 @@ import { IssuePeek } from '../pages/IssuePeek'
 import { CreateIssueModal } from '../pages/work-items/CreateIssueModal'
 import { PageFrame } from './PageFrame'
 import { PAGE_LAYOUTS, PageLayout } from './PageLayout'
-import { PageLoading } from '@workspace/controls/PageLoading'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import { ErrorBoundary } from '../../components/ErrorBoundary'
 import { escLayerCount } from '../../../../../packages/workspace-ui/src/esc-layer'
 import { InteractionScope, useInteractionActive } from '../../utils/interaction-scope'
@@ -383,16 +383,15 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
       <div className="my-route-pending-bar" data-visible={showPendingBar || undefined} aria-hidden="true" />
       <div className="knowledge-discussion-layout">
       <StartupContentRegion identity={`chat:${chatOwner ?? 'empty'}`} active={outerInteractive && chatActive}>
-        <Suspense fallback={chatActive && outerInteractive ? <PageLoading /> : null}>
-          <InteractionScope key={chatOwner ?? 'empty'} active={chatActive}>
-            {chatOwner !== null && <div ref={(element) => { chatRef.current = element; if (element) element.inert = !chatActive || !outerInteractive }} data-chat-source-owner={chatOwner} hidden={!chatVisible} aria-hidden={!chatActive || undefined} data-route-state={chatRouteState} className="knowledge-discussion-content my-route-stage">
+        <InteractionScope key={chatOwner ?? 'empty'} active={chatActive}>
+          {chatOwner !== null && <div ref={(element) => { chatRef.current = element; if (element) element.inert = !chatActive || !outerInteractive }} data-chat-source-owner={chatOwner} hidden={!chatVisible} aria-hidden={!chatActive || undefined} data-route-state={chatRouteState} className="knowledge-discussion-content my-route-stage">
+            <LazyStage variant="page" showFallback={chatActive && outerInteractive} animateOnlyAfterLoad>
               <ErrorBoundary key={`chat:${chatOwner}`}><PageLayout variant={PAGE_LAYOUTS.chat}><ChatPage active={chatActive && outerInteractive} /></PageLayout></ErrorBoundary>
-            </div>}
-          </InteractionScope>
-        </Suspense>
+            </LazyStage>
+          </div>}
+        </InteractionScope>
       </StartupContentRegion>
       <StartupContentRegion identity={`acp:${root}:${acpSource?.owner ?? 'empty'}`} active={outerInteractive && acpActive}>
-      <Suspense fallback={acpActive && outerInteractive ? <PageLoading /> : null}>
       <InteractionScope key={acpSource?.owner ?? 'empty'} active={acpActive}>
         {retained && <div ref={(element) => { sourceRef.current = element; if (element) element.inert = !acpActive || !outerInteractive }} data-acp-source-owner={acpSource.owner} data-panel={panelActive} hidden={!acpActive} aria-hidden={!acpActive || undefined} data-route-state={page === 'acp' ? enterState : undefined} className="knowledge-discussion-source my-route-stage">
           {panelActive && <header className="knowledge-discussion-header"><strong>知识讨论</strong><Button size="sm" variant="ghost" title="在对话中打开" aria-label="在对话中打开" onClick={() => {
@@ -400,10 +399,11 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
             useMy.getState().requestAgentView('conversation')
             useApp.getState().setPage('acp')
           }}><ArrowUpRight size={15} /></Button><Button size="sm" variant="ghost" aria-label="收起知识讨论" onClick={() => useKnowledgeDiscussion.getState().hide()}><X size={15} /></Button></header>}
-          <ErrorBoundary key={`acp:${acpSource.root ?? 'preview'}:${acpSource.owner}`}><PageLayout variant={PAGE_LAYOUTS.acp}><AcpConsolePage compact={panelActive} /><StartupContentCommit active={acpActive} /></PageLayout></ErrorBoundary>
+          <LazyStage variant="page" showFallback={acpActive && outerInteractive} animateOnlyAfterLoad>
+            <ErrorBoundary key={`acp:${acpSource.root ?? 'preview'}:${acpSource.owner}`}><PageLayout variant={PAGE_LAYOUTS.acp}><AcpConsolePage compact={panelActive} /><StartupContentCommit active={acpActive} /></PageLayout></ErrorBoundary>
+          </LazyStage>
         </div>}
       </InteractionScope>
-      </Suspense>
       </StartupContentRegion>
       {visitedKeepAlive.map((slot) => {
         const isSettingsSlot = slot === 'settings'
@@ -419,40 +419,44 @@ export function PageBody({ stage: externalStage, showPendingBar: externalPending
         const slotContent = isSettingsSlot ? null : FRAMED_PAGES[slot]
         return (
           <StartupContentRegion key={slot} identity={regionIdentity} active={outerInteractive && isActive}>
-            <Suspense fallback={isActive && outerInteractive ? <PageLoading /> : null}>
-              <InteractionScope active={isActive}>
-                <div
-                  ref={(element) => {
-                    if (slot === 'knowledge') knowledgeContent.current = element
-                    if (element) element.inert = !isActive || !outerInteractive
-                  }}
-                  hidden={!isVisible}
-                  aria-hidden={!isActive || undefined}
-                  data-route-state={slotRouteState}
-                  className="knowledge-discussion-content my-route-stage"
-                >
+            <InteractionScope active={isActive}>
+              <div
+                ref={(element) => {
+                  if (slot === 'knowledge') knowledgeContent.current = element
+                  if (element) element.inert = !isActive || !outerInteractive
+                }}
+                hidden={!isVisible}
+                aria-hidden={!isActive || undefined}
+                data-route-state={slotRouteState}
+                className="knowledge-discussion-content my-route-stage"
+              >
+                <LazyStage variant="page" showFallback={isActive && outerInteractive} animateOnlyAfterLoad>
                   <ErrorBoundary key={slotKey}>
                     {isSettingsSlot
                       ? <SettingsWorkspace activePage={effectiveSettingsPage} />
                       : (slotContent && <PageFrame page={slot}>{slotContent}</PageFrame>)}
                     <StartupContentCommit active={isActive} />
                   </ErrorBoundary>
-                </div>
-              </InteractionScope>
-            </Suspense>
+                </LazyStage>
+              </div>
+            </InteractionScope>
           </StartupContentRegion>
         )
       })}
       {/* 其余低频页面按需挂载，不常驻占用内存 */}
-      {isTransientPage && <div className="knowledge-discussion-content"><StartupContentRegion identity={contentKey} active={outerInteractive}><Suspense fallback={<PageLoading />}><ErrorBoundary key={contentKey}>
-        {hasLegacyContextSidebar(page) ? (
-          <div className="flex h-full min-h-0 min-w-0 flex-1 flex-row">
-            <LegacyContextSidebar layoutPage={page} />
-            <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{transientBody}</div>
-          </div>
-        ) : transientBody}
-        <StartupContentCommit />
-      </ErrorBoundary></Suspense></StartupContentRegion></div>}
+      {isTransientPage && <div className="knowledge-discussion-content"><StartupContentRegion identity={contentKey} active={outerInteractive}>
+        <LazyStage variant="page" animateOnlyAfterLoad>
+          <ErrorBoundary key={contentKey}>
+            {hasLegacyContextSidebar(page) ? (
+              <div className="flex h-full min-h-0 min-w-0 flex-1 flex-row">
+                <LegacyContextSidebar layoutPage={page} />
+                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">{transientBody}</div>
+              </div>
+            ) : transientBody}
+            <StartupContentCommit />
+          </ErrorBoundary>
+        </LazyStage>
+      </StartupContentRegion></div>}
     </div></div>
   )
 }
@@ -651,12 +655,12 @@ export function MyApp(): JSX.Element {
             className={`my-task-surface absolute inset-y-0 right-0 z-20 flex max-w-full bg-my-surface-1 ${visibleTask.workspace ? 'left-0' : 'border-l border-my-line-strong shadow-[var(--my-shadow-overlay-200)]'}`}
           >
             <StartupContentRegion identity={`task:${root}:${visibleTask.dir}:${visibleTask.workspace}`} active={taskPresence.state === 'open'}>
-              <Suspense fallback={<PageLoading />}>
+              <LazyStage variant="subview" animateOnlyAfterLoad>
                 <ErrorBoundary key={`${root}:${visibleTask.dir}`}>
                   <TaskDetail presentation={visibleTask.workspace ? 'workspace' : 'preview'} />
                   <StartupContentCommit active={taskPresence.state === 'open'} />
                 </ErrorBoundary>
-              </Suspense>
+              </LazyStage>
             </StartupContentRegion>
           </div>
         )}

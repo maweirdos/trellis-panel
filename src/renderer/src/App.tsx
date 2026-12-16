@@ -20,25 +20,16 @@ import { getReading } from './utils/reading'
 import { attachDocumentChangedSource } from './reader/document-session-hub'
 import { dispatchEscKey } from '../../../packages/workspace-ui/src/esc-layer'
 import { MyApp } from './my/layout/MyApp'
-import { BrandMotion } from './my/BrandMotion'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
 import { ensureDaemonHealthSubscribed, notifyRendererDaemonIssue, shouldSuppressDaemonCascadeError, useDaemonHealth } from './daemon/useDaemonHealth'
-import { Modal } from './my/ui'
+import { LazyStage, Modal } from './my/ui'
 import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
 const QuickTodoView = lazy(() => import('./components/QuickTodoView').then((module) => ({ default: module.QuickTodoView })))
 const ArtifactViewer = lazy(() => import('./components/ArtifactViewer').then((module) => ({ default: module.ArtifactViewer })))
 const DocWindowApp = lazy(() => import('./my/pages/DocWindow').then((module) => ({ default: module.DocWindowApp })))
 const DaemonSettingsDialog = lazy(() => import('./daemon/DaemonSettingsDialog').then((module) => ({ default: module.DaemonSettingsDialog })))
-
-function PageLoading(): JSX.Element {
-  return (
-    <div className="flex h-full w-full items-center justify-center text-my-tertiary" role="status" aria-label="正在载入">
-      <BrandMotion state="loading" size={32} />
-    </div>
-  )
-}
 
 function MainApp(): JSX.Element {
   useTrayWorkspace()
@@ -151,18 +142,18 @@ function MainApp(): JSX.Element {
     }
   }, [projectRoot])
 
-  if (hasIpc && !bootstrapped) return <PageLoading />
-
-  if (!snapshot && pageRequiresProject(page) && !(page === 'acp' && taskConversation)) {
-    return <><Onboarding /><StartupContentCommit /></>
-  }
+  const bootstrapping = hasIpc && !bootstrapped
 
   return (
     <div className="flex min-h-0 flex-1">
-      <Suspense fallback={<PageLoading />}>
-        <MyApp />
-      </Suspense>
-      {snapshot && viewerTabs.length > 0 && <Suspense fallback={null}><ArtifactViewer projectName={snapshot.meta.name} /></Suspense>}
+      <LazyStage variant="page" loading={bootstrapping} animateOnlyAfterLoad>
+        {!bootstrapping && (
+          !snapshot && pageRequiresProject(page) && !(page === 'acp' && taskConversation)
+            ? <><Onboarding /><StartupContentCommit /></>
+            : <MyApp />
+        )}
+      </LazyStage>
+      {!bootstrapping && snapshot && viewerTabs.length > 0 && <Suspense fallback={null}><ArtifactViewer projectName={snapshot.meta.name} /></Suspense>}
     </div>
   )
 }
@@ -339,7 +330,7 @@ function AppWindow(): JSX.Element {
   if (bootstrapFailure) throw bootstrapFailure.error
 
   if (docMode) {
-    return <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root flex h-full w-full flex-col bg-my-canvas text-my-md text-my-primary"><Suspense fallback={<PageLoading />}><DocWindowApp /></Suspense></div>
+    return <div data-my-theme={effectiveTheme} data-my-font-size={fontSize} data-my-font={fontFamily} data-my-code-font={codeFontFamily} data-my-code-size={codeFontSize} className="my-root flex h-full w-full flex-col bg-my-canvas text-my-md text-my-primary"><LazyStage variant="page"><DocWindowApp /></LazyStage></div>
   }
 
   if (quickTodoMode) {
@@ -388,7 +379,7 @@ function AppWindow(): JSX.Element {
         <DialogHost />
         <Suspense fallback={null}><DaemonSettingsDialog /></Suspense>
         <Modal open={onboardingOpen} fullScreen ariaLabel="首次设置" onClose={() => undefined}>
-          <Suspense fallback={<PageLoading />}><OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} /></Suspense>
+          <LazyStage variant="page"><OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} /></LazyStage>
         </Modal>
       </div>
     </ErrorBoundary>

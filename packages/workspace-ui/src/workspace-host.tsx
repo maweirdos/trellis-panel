@@ -1,7 +1,7 @@
-import { createContext, Suspense, useContext, type ComponentType, type ReactNode } from 'react'
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
 import type { OpenArtifactFrameProps } from './frame-types'
 import { EmptyState } from './controls/ui'
-import { PageLoading } from './controls/PageLoading'
+import { LazyStage } from './controls/PageLoading'
 
 export interface EmbeddedCruxChatConfig {
   onClose: () => void
@@ -41,5 +41,5 @@ export const WorkspaceHostContext = createContext<WorkspaceHost>({})
 export function EmbeddedChat(props: EmbeddedChatProps): JSX.Element {
   const { Chat } = useContext(WorkspaceHostContext)
   if (!Chat) return <EmptyState title="请在 crux 桌面端打开对话" />
-  return <Suspense fallback={props.active ? <PageLoading /> : null}><Chat {...props} /></Suspense>
+  return <LazyStage variant="page" showFallback={props.active}><Chat {...props} /></LazyStage>
 }
