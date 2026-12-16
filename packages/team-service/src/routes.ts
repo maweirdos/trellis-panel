@@ -17,6 +17,7 @@ import { registerImportRoutes } from './imports-routes'
 import { registerCutoverRoutes } from './cutovers-routes'
 import { registerJiraBusinessHookRoutes } from './jira-business-hooks-routes'
 import { registerFeishuMemberRoutes } from './integrations/feishu-member-routes'
+import { registerKbRoutes } from './kb/kb-routes'
 
 const noBrowser = (request: FastifyRequest): void => { if (request.headers.origin !== undefined || request.cookies.tp_team_session) throw new TeamServiceError('FORBIDDEN', 'Device enrollment must be initiated by the local desktop client', 403) }
 export async function registerTeamRoutes(app: FastifyInstance, store: TeamStore, auth: TeamAuthentication, config: TeamServiceConfig): Promise<void> {
@@ -43,6 +44,7 @@ export async function registerTeamRoutes(app: FastifyInstance, store: TeamStore,
     await registerCutoverRoutes(api, store, auth)
     await registerJiraBusinessHookRoutes(api, store, auth)
     registerFeishuMemberRoutes(api, store, auth)
+    await registerKbRoutes(api, store, auth, config)
     api.get('/api/session', async (request) => ({ ok: true, value: auth.session(request) }))
     api.get('/api/identity', async (request) => ({ ok: true, value: await auth.identity(request) }))
     const get = (path: string, operation: StoreOperation, fields: (request: FastifyRequest) => Record<string, unknown> = () => ({})): void => {
