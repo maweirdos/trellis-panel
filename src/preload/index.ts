@@ -1,5 +1,5 @@
 import '../shared/csp-validation'
-import { contextBridge, ipcRenderer, webFrame } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
 import type { PrewarmIntent, ResourceTierEvent } from '../shared/resource-tier'
 import { subscribe } from './subscribe'
@@ -32,6 +32,7 @@ import { createFeishuBridge } from '../shared/feishu-integration'
 import type { DaemonApi } from '../shared/daemon'
 import type { BootstrapApi } from '../shared/bootstrap'
 import type { KnowledgeApi } from '../shared/knowledge-access'
+import { KB_V2_EVENTS, KB_V2_IPC, type KbIndexProgressEvent, type KbV2Api } from '../shared/kb-v2'
 import type { DesktopApi } from '../shared/types'
 import type { ProjectSnapshotDelta, ProjectSnapshotSync } from '../shared/project-snapshot'
 import type { TaskConversationsApi } from '../shared/task-conversations'
@@ -548,6 +549,43 @@ const api = {
     resolvePublication: (input) => ipcRenderer.invoke(ipcInvoke.knowledgeAccess.resolvePublication, input),
     clearHistory: (input) => ipcRenderer.invoke(ipcInvoke.knowledgeAccess.clearHistory, input)
   } satisfies KnowledgeApi,
+  kbV2: {
+    getStats: (input) => ipcRenderer.invoke(KB_V2_IPC.getStats, input),
+    listCollections: (input) => ipcRenderer.invoke(KB_V2_IPC.listCollections, input),
+    createCollection: (input) => ipcRenderer.invoke(KB_V2_IPC.createCollection, input),
+    updateCollection: (input) => ipcRenderer.invoke(KB_V2_IPC.updateCollection, input),
+    deleteCollection: (input) => ipcRenderer.invoke(KB_V2_IPC.deleteCollection, input),
+    listDocuments: (input) => ipcRenderer.invoke(KB_V2_IPC.listDocuments, input),
+    getDocument: (input) => ipcRenderer.invoke(KB_V2_IPC.getDocument, input),
+    listChunks: (input) => ipcRenderer.invoke(KB_V2_IPC.listChunks, input),
+    ingestFiles: (input) => ipcRenderer.invoke(KB_V2_IPC.ingestFiles, input),
+    pickAndIngestFiles: (input) => ipcRenderer.invoke(KB_V2_IPC.pickAndIngestFiles, input),
+    ingestNote: (input) => ipcRenderer.invoke(KB_V2_IPC.ingestNote, input),
+    ingestUrl: (input) => ipcRenderer.invoke(KB_V2_IPC.ingestUrl, input),
+    saveDocument: (input) => ipcRenderer.invoke(KB_V2_IPC.saveDocument, input),
+    setDocumentEnabled: (input) => ipcRenderer.invoke(KB_V2_IPC.setDocumentEnabled, input),
+    deleteDocument: (input) => ipcRenderer.invoke(KB_V2_IPC.deleteDocument, input),
+    batchDocuments: (input) => ipcRenderer.invoke(KB_V2_IPC.batchDocuments, input),
+    reindexDocument: (input) => ipcRenderer.invoke(KB_V2_IPC.reindexDocument, input),
+    reindexCollection: (input) => ipcRenderer.invoke(KB_V2_IPC.reindexCollection, input),
+    syncProject: (input) => ipcRenderer.invoke(KB_V2_IPC.syncProject, input),
+    syncTeamSpace: (input) => ipcRenderer.invoke(KB_V2_IPC.syncTeamSpace, input),
+    search: (input) => ipcRenderer.invoke(KB_V2_IPC.search, input),
+    buildRagContext: (input) => ipcRenderer.invoke(KB_V2_IPC.buildRagContext, input),
+    shareToTeam: (input) => ipcRenderer.invoke(KB_V2_IPC.shareToTeam, input),
+    adoptToTask: (input) => ipcRenderer.invoke(KB_V2_IPC.adoptToTask, input),
+    listAvailableTasks: (input) => ipcRenderer.invoke(KB_V2_IPC.listAvailableTasks, input),
+    getEmbeddingSettings: () => ipcRenderer.invoke(KB_V2_IPC.getEmbeddingSettings),
+    updateEmbeddingSettings: (input) => ipcRenderer.invoke(KB_V2_IPC.updateEmbeddingSettings, input),
+    onIndexProgress: (listener) => subscribe<KbIndexProgressEvent>(KB_V2_EVENTS.indexProgress, listener),
+    getPathForFile: (file) => {
+      try {
+        return webUtils.getPathForFile(file)
+      } catch {
+        return ''
+      }
+    }
+  } satisfies KbV2Api,
   onDaemonRuntimeUnavailable: (callback: (event: { projectRoot: string; error: string }) => void) => subscribe(ipcEvent.daemonRuntimeUnavailable, callback),
   onDaemonRuntimeReset: (callback: (event: { projectRoot: string }) => void) => subscribe(ipcEvent.daemonRuntimeReset, callback),
   daemon: {

@@ -22,6 +22,7 @@ import { GITLAB_IPC } from './gitlab-integration'
 import { DINGTALK_IPC } from './dingtalk-integration'
 import { FEISHU_IPC } from './feishu-integration'
 import { ipcEvent as windowEvents, ipcInvoke as windowInvocations } from './contracts/window-channels'
+import { KB_V2_EVENTS, KB_V2_IPC } from './kb-v2'
 
 /** 主进程提供的 invoke 通道（渲染层请求 → 响应） */
 export const ipcInvoke = {
@@ -661,7 +662,8 @@ export const ipcInvoke = {
     customSourceDelete: 'modelUsage:customSourceDelete',
     customSourceTest: 'modelUsage:customSourceTest',
     rebuildCache: 'modelUsage:rebuildCache'
-  }
+  },
+  kbV2: KB_V2_IPC
 } as const
 
 /** 主进程 → 渲染层的事件通道（广播/推送） */
@@ -732,6 +734,7 @@ export const ipcEvent = {
    * 遗留通道：渲染层仍订阅，但主进程当前无发送方（新任务走系统通知）。
    * 保留常量以免 preload 断链；确认无消费方后可移除。
    */
+  kbV2IndexProgress: KB_V2_EVENTS.indexProgress,
   inboxNew: 'inbox:new'
 } as const
 

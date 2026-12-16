@@ -997,6 +997,8 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   onboarding: import('./onboarding').OnboardingApi
   gitWorkspace: import('./git-workspace').GitWorkspaceApi
   knowledgeAccess: import('./knowledge-access').KnowledgeApi
+  /** 资料空间与知识库 v2（统一混合检索、多格式入库、团队协同与 Agent RAG） */
+  kbV2?: import('./kb-v2').KbV2Api
   /** crux 协作域：空间/成员/任务/专项/迭代/视图/分拣台/自动化/收件箱/Agent/技能/小队 */
   crux: import('./crux').CruxApi
   conversations: import('./private-conversations').ConversationApi
