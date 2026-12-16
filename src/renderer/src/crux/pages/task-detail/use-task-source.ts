@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CruxFailure, CruxSnapshot } from '@shared/crux'
 import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 import { hasIpc } from '../../../api'
@@ -52,7 +52,9 @@ export function useTaskSource({ spaceId, taskId, creating, embedded }: TaskSourc
   const invalidated = useRef(false)
   const canInteract = useInteractionGuard()
   const parentSignal = useInteractionSignal()
-  const [controller] = useState(() => new AbortController())
+  // A retained task drawer gets a new interaction signal when the user returns to it.
+  const controller = useMemo(() => new AbortController(), [parentSignal])
+  const activeController = useRef(controller)
   const [origin] = useState(() => {
     const state = useCrux.getState()
     return {
@@ -76,8 +78,9 @@ export function useTaskSource({ spaceId, taskId, creating, embedded }: TaskSourc
   }
   useLayoutEffect(() => {
     mounted.current = true
+    activeController.current = controller
     const abort = (): void => controller.abort()
-    if (parentSignal?.aborted) abort()
+    if (parentSignal?.aborted || invalidated.current) abort()
     parentSignal?.addEventListener('abort', abort, { once: true })
     const inspect = (): void => {
       if (invalidated.current || matches()) return
@@ -93,12 +96,13 @@ export function useTaskSource({ spaceId, taskId, creating, embedded }: TaskSourc
       parentSignal?.removeEventListener('abort', abort)
       mounted.current = false
       generation.current++
-      queueMicrotask(() => { if (!mounted.current) controller.abort() })
+      queueMicrotask(() => { if (!mounted.current || activeController.current !== controller) controller.abort() })
     }
     // This owner is immutable; the caller keys a new source by workspace/actor/task.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [origin, spaceId, taskId, controller, parentSignal])
-  const owns = (ticket = generation.current): boolean => mounted.current && !invalidated.current && !controller.signal.aborted &&
+  const owns = (ticket = generation.current): boolean => mounted.current && activeController.current === controller &&
+    !invalidated.current && !controller.signal.aborted &&
     ticket === generation.current && canInteract() && matches()
   return {
     available,

@@ -215,11 +215,15 @@ function navigate(action: TrayNavigation, published: Published | undefined): voi
       crux.beginCreateTask({ spaceId: action.id })
       return
     case 'notification': {
-      const thread = readInbox(scope, published.models.inbox, Date.now()).find(item => item.primaryItem.id === action.id)
+      const thread = readInbox(scope, published.models.inbox, Date.now()).find(item => item.allIds.includes(action.id))
       if (!thread?.spaceId || !published.workspace.inbox.some(item => item.id === action.id)) return unavailable()
+      const task = thread.taskId ? scope.tasks.get(thread.taskId) : undefined
       if (crux.currentSpaceId !== thread.spaceId) crux.setCurrentSpace(thread.spaceId)
       crux.setModule('inbox')
-      app.setPage('crux', { target: { kind: 'notification', id: action.id, spaceId: thread.spaceId, source: scope.source } })
+      app.setPage('crux', { target: {
+        kind: 'notification', id: action.id, spaceId: thread.spaceId, source: scope.source,
+        ...(task && { taskId: task.id, taskCreatedAt: task.createdAt })
+      } })
       return
     }
     case 'my-tasks':

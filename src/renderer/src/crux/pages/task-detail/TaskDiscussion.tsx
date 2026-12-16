@@ -255,7 +255,9 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
       ? await promptDialog({ title: '撤回补充', label: '撤回原因', validator: (text) => text.trim() && text.trim().length <= 500 ? null : '请输入 1 到 500 字的原因' })
       : undefined
     if (reason === null) return
-    await mutate('更新任务补充', () => api.crux.updateTask({ id: task.id, patch: { clarification: { commentId, action, expectedCount, reason } } }))
+    await mutate('更新任务补充', () => api.crux.updateTask({
+      id: task.id, patch: { clarification: { commentId, action, expectedCount, ...(reason ? { reason } : {}) } }
+    }))
   }
   const chooseMention = (member: MentionOption): void => {
     if (!mention) return
@@ -276,7 +278,9 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
   const send = async (): Promise<void> => {
     if (disabled || !actorId || !draft.trim()) return
     const submitted = draft
-    const result = await mutate('发表评论', () => api.crux.addComment({ taskId: task.id, body: submitted.trim(), authorId: actorId, parentId: replying?.id }))
+    const result = await mutate('发表评论', () => api.crux.addComment({
+      taskId: task.id, body: submitted.trim(), authorId: actorId, ...(replying ? { parentId: replying.id } : {})
+    }))
     if (result) {
       setDraft((current) => current === submitted ? '' : current)
       setReplyToId(null)
@@ -355,6 +359,7 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
           }
           const { root, replies } = block
           const rootAuthor = authorOf(snapshot, root.authorId)
+          const rootConfirmed = task.clarifications?.some(note => note.commentId === root.id && !note.withdrawn)
           return (
             <article key={block.key} id={`task-comment-${root.id}`} tabIndex={-1} data-comment-id={root.id} className="task-discussion-thread">
               <div className="task-discussion-message">
@@ -363,19 +368,19 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
                   <div className="task-discussion-message-meta">
                     <span className="task-discussion-author">{rootAuthor.name}</span>
                     <time dateTime={root.createdAt}>{formatCollaborationTime(root.createdAt)}</time>
+                    {rootConfirmed && <span className="my-item-description">已确认补充</span>}
                     {root.resolved && <span className="task-discussion-resolved">已解决</span>}
                   </div>
                   <div className="task-discussion-actions">
                     <Button size="sm" variant="ghost" aria-label={`回复 ${rootAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => startReply(root.id)}><CornerUpLeft size={13} /></Button>
                     <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多评论操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={13} /></Button>}>
                       {(close) => {
-                        const active = task.clarifications?.some((note) => note.commentId === root.id && !note.withdrawn)
                         return <>
                           <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: root.id, resolved: !root.resolved })) }}>
                             {root.resolved ? '重新打开' : '标记解决'}
                           </DropdownItem>
-                          {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(root.id, active ? 'withdraw' : 'confirm') }}>
-                            {active ? '撤回补充' : '确认为补充'}
+                          {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(root.id, rootConfirmed ? 'withdraw' : 'confirm') }}>
+                            {rootConfirmed ? '撤回补充' : '确认为补充'}
                           </DropdownItem>}
                         </>
                       }}
@@ -393,6 +398,7 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
                     const parent = comments.find((candidate) => candidate.id === reply.parentId)
                     const parentAuthor = parent ? authorOf(snapshot, parent.authorId) : undefined
                     const replyAuthor = authorOf(snapshot, reply.authorId)
+                    const replyConfirmed = task.clarifications?.some(note => note.commentId === reply.id && !note.withdrawn)
                     return (
                       <div key={reply.id} id={`task-comment-${reply.id}`} tabIndex={-1} data-comment-id={reply.id} className="task-discussion-message is-reply">
                         <div className="task-discussion-message-head">
@@ -401,19 +407,19 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
                             <span className="task-discussion-author">{replyAuthor.name}</span>
                             {parentAuthor && parent?.id !== root.id && <span className="task-discussion-parent">回复 {parentAuthor.name}</span>}
                             <time dateTime={reply.createdAt}>{formatCollaborationTime(reply.createdAt)}</time>
+                            {replyConfirmed && <span className="my-item-description">已确认补充</span>}
                             {reply.resolved && <span className="task-discussion-resolved">已解决</span>}
                           </div>
                           <div className="task-discussion-actions">
                             <Button size="sm" variant="ghost" aria-label={`回复 ${replyAuthor.name} 的评论`} disabled={disabled || !actorId} onClick={() => startReply(reply.id)}><CornerUpLeft size={13} /></Button>
                             <Dropdown align="right" width={150} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" aria-label="更多回复操作" aria-expanded={open} disabled={disabled} onClick={toggle}><MoreHorizontal size={13} /></Button>}>
                               {(close) => {
-                                const active = task.clarifications?.some((note) => note.commentId === reply.id && !note.withdrawn)
                                 return <>
                                   <DropdownItem onClick={() => { close(); void mutate('更新评论', () => api.crux.resolveComment({ id: reply.id, resolved: !reply.resolved })) }}>
                                     {reply.resolved ? '重新打开' : '标记解决'}
                                   </DropdownItem>
-                                  {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(reply.id, active ? 'withdraw' : 'confirm') }}>
-                                    {active ? '撤回补充' : '确认为补充'}
+                                  {canConfirm && <DropdownItem onClick={() => { close(); void changeClarification(reply.id, replyConfirmed ? 'withdraw' : 'confirm') }}>
+                                    {replyConfirmed ? '撤回补充' : '确认为补充'}
                                   </DropdownItem>}
                                 </>
                               }}

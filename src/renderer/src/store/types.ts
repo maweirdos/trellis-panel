@@ -101,7 +101,7 @@ export interface TaskExpandOrigin {
 type PageTarget =
   | { kind: 'new-chat' }
   | { kind: 'engine'; id: string }
-  | { kind: 'notification'; id: string; source: string; spaceId: string }
+  | { kind: 'notification'; id: string; source: string; spaceId: string; taskId?: string; taskCreatedAt?: string }
 
 export interface UiSlice {
   navigationRevision: number

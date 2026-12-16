@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ChevronRight, FileText, Plus, RefreshCw } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import type { TaskInputRead } from '@shared/team-task-inputs'
 import type { TeamTaskMaterialCommand, TeamTaskMaterialKind, TeamTaskMaterialList, TeamTaskMaterialMetadata, TeamTaskMaterialReceipt, TeamTaskMaterialView } from '@shared/team-task-materials'
 import type { CruxMaterialPending } from '@shared/crux-task-materials'
 import { api } from '../../api'
@@ -22,11 +23,14 @@ import { Field, inputClass, textareaClass, Select } from '../ui'
 import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '../pages/task-detail/use-task-source'
 import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
 import { TaskMaterialDocument, type MaterialSaveState } from './TaskMaterialDocument'
+import { TaskMaterialHistory } from './TaskMaterialHistory'
+import { TaskDocumentScope } from './task-document-scope'
+import { documentSource, initialPlan, planBasis, suggestedAddition } from './task-document-suggestions'
 import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from '@workspace/collaboration/task-materials/material-presentation'
 import './task-materials.css'
 
-type Draft = { documentId: string; baseDraftRevision: number; baseVersionId: string; title: string; text: string; fromCollaboration?: boolean }
-type CreateDraft = { kind: TeamTaskMaterialKind; title: string; text: string; approverId: string }
+type Draft = { documentId: string; baseDraftRevision: number; baseVersionId: string; title: string; text: string; fromCollaboration?: boolean; source?: string }
+type CreateDraft = { kind: TeamTaskMaterialKind; title: string; text: string; approverId: string; requirementOrigin?: { taskUpdatedAt: string; sourceDigest: string }; source?: string }
 const message = (cause: unknown): string => cause instanceof Error ? cause.message : '任务材料暂不可用，请重试。'
 
 export interface TaskMaterialEntryRequest { requestId: number; kind: TeamTaskMaterialKind; mode?: 'work' | 'review'; documentId?: string; versionId?: string; planText?: string; creationReference?: { creationId: string; revisionId: string; bodyDigest: string } }
@@ -49,6 +53,23 @@ interface TaskMaterialsProps {
 }
 
 export function TaskMaterials(props: TaskMaterialsProps): JSX.Element {
+  const documents = useContext(TaskDocumentScope)
+  const last = useRef<number | undefined>(undefined)
+  const { onReviewState, entryRequest, onPlanHandled } = props
+  useEffect(() => {
+    if (documents) onReviewState?.(documents.review)
+  }, [documents?.review, onReviewState])
+  useEffect(() => {
+    if (!documents || !entryRequest || last.current === entryRequest.requestId) return
+    last.current = entryRequest.requestId
+    documents.showEditor(entryRequest)
+    if (entryRequest.planText) onPlanHandled?.(entryRequest.requestId)
+  }, [documents?.showEditor, entryRequest, onPlanHandled])
+  if (!documents) return <TaskDocumentEditor {...props} />
+  return <Button variant="ghost" size="sm" onClick={() => documents.showEditor()}>查看需求与文档</Button>
+}
+
+export function TaskDocumentEditor(props: TaskMaterialsProps): JSX.Element {
   const { snapshot, task } = props
   const context = useCrux((state) => state.workspaceContext)
   const generation = useTaskSurfaceGeneration()
@@ -56,6 +77,8 @@ export function TaskMaterials(props: TaskMaterialsProps): JSX.Element {
 }
 
 function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, onPlanHandled, onOpenInputs }: TaskMaterialsProps): JSX.Element {
+  const documents = useContext(TaskDocumentScope)
+  const inputs = documents?.inputs
   const context = useCrux((state) => state.workspaceContext)
   const active = useInteractionActive()
   const owner = useTaskSource({ spaceId: task.spaceId, taskId: task.id })
@@ -68,12 +91,13 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
   const [intent, setIntent] = useTaskDraftField<TeamTaskMaterialCommand | null>(draftScope, 'command', null)
   const [list, setList] = useState<TeamTaskMaterialList | null>(null)
   const [view, setView] = useState<TeamTaskMaterialView | null>(null)
+  const [readRevision, setReadRevision] = useState<number>()
   const [pending, setPending] = useState<CruxMaterialPending[]>([])
   const [directoryLoading, setDirectoryLoading] = useState(false), [reading, setReading] = useState(false)
   const loading = directoryLoading || reading
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [directoryError, setDirectoryError] = useState('')
   const [notice, setNotice] = useState(''), [saveState, setSaveState] = useState<MaterialSaveState>('clean')
-  const [autoSave, setAutoSave] = useState(!draft?.fromCollaboration)
+  const [autoSave, setAutoSave] = useState(!draft?.fromCollaboration && !draft?.source)
   const [access, setAccess] = useState<{ documentId: string; revision: number; editors: string[]; approvers: string[] } | null>(null)
   const flight = useRef(false), reads = useRef(0), directoryReads = useRef(0), editGeneration = useRef(0), mounted = useRef(false)
   const latest = useRef({ draft, view, intent, creation }); latest.current = { draft, view, intent, creation }
@@ -88,6 +112,67 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
   const canCreate = writable && (task.creatorId === actor || (task.workflow ? task.workflow.handlerId === actor : task.assigneeIds.includes(actor)) || snapshot.spaces.find((space) => space.id === task.spaceId)?.ownerId === actor)
   const changed = Boolean(draft && view && draft.documentId === view.document.documentId && (draft.title !== view.selected.title || draft.text !== view.text))
   const stale = Boolean(draft && view && draft.documentId === view.document.documentId && draft.baseDraftRevision !== view.document.draftRevision)
+  const reviewStale = Boolean(view && (view.document.revision !== readRevision || view.authorizationRevision !== list?.authorizationRevision ||
+    view.authorizationRevision !== context.authorizationRevision || directoryError))
+  const originStale = Boolean(creation?.requirementOrigin && (creation.requirementOrigin.sourceDigest !== inputs?.adoption?.fence.sourceDigest ||
+    creation.requirementOrigin.taskUpdatedAt !== inputs?.adoption?.fence.taskUpdatedAt))
+  const currentSource = inputs?.adoption?.fence.taskUpdatedAt === task.updatedAt &&
+    inputs?.authorizationRevision === context.authorizationRevision && inputs?.instanceId === context.instanceId &&
+    inputs?.epoch === context.epoch && inputs?.projectId === context.projectId ? documentSource(inputs, task) : undefined
+  const waitingForSource = Boolean(documents && (!inputs || inputs.adoption && !currentSource))
+  const candidateSource = creation?.source ?? draft?.source
+  const sourceChanged = Boolean(candidateSource && candidateSource !== currentSource)
+  const plan = currentSource && planBasis(inputs)
+  const addition = useMemo(() => {
+    if (!documents || !inputs || !view || !currentSource || draft || creation || reviewStale ||
+      view.selected.versionId !== view.document.draft.versionId || !view.document.editorIds.includes(actor)) return ''
+    return suggestedAddition(view.document.kind, view.text, inputs, documents.confirmed)
+  }, [documents?.confirmed, inputs, view, currentSource, draft, creation, reviewStale, actor])
+  const adopted = inputs?.current?.documents.find(item => item.documentId === view?.document.documentId)
+  const canAdopt = writable && inputs?.adoption?.canAdopt && !['testing', 'acceptance', 'needs_info', 'done'].includes(task.workflow?.stage ?? '')
+  async function readBasis(expected?: string): Promise<TaskInputRead> {
+    const result = await api.cruxGovernance?.inputs(scope)
+    const live = useCrux.getState()
+    const original = live.snapshot?.tasks.find(item => item.id === task.id && item.createdAt === task.createdAt && item.spaceId === task.spaceId)
+    if (!result?.ok || !original || !currentOwner.current.canWrite() || live.workspaceContext.state !== 'connected' ||
+      result.value.instanceId !== context.instanceId || result.value.epoch !== context.epoch || result.value.projectId !== context.projectId ||
+      live.workspaceContext.authorizationRevision !== context.authorizationRevision || result.value.authorizationRevision !== context.authorizationRevision ||
+      !documentSource(result.value, original) || expected && (documentSource(result.value, original) !== expected ||
+        result.value.adoption?.fence.taskUpdatedAt !== original.updatedAt)) {
+      throw Error('任务依据或访问权限已变化，请刷新本轮依据并核对。')
+    }
+    return result.value
+  }
+
+  async function beginDraft(kind: TeamTaskMaterialKind): Promise<void> {
+    const generation = editGeneration.current
+    const ticket = ++reads.current
+    setNotice('')
+    setError('')
+    setReading(true)
+    try {
+      // A just-committed adoption may still be travelling through the task snapshot.
+      const basis = inputs?.adoption && (kind === 'prd' || kind === 'implement') ? await readBasis() : inputs
+      if (!currentOwner.current.canWrite() || reads.current !== ticket || editGeneration.current !== generation ||
+        latest.current.draft || latest.current.intent || latest.current.creation || flight.current) return
+      const source = basis?.adoption
+      const template = initialTaskMaterial(kind, source?.brief.title ?? task.title)
+      const selectedPlan = kind === 'implement' && planBasis(basis)
+      if (kind === 'prd' && source) {
+        const { title, description, acceptanceCriteria } = source.brief
+        const text = [`# ${title}`, description, '## 验收标准', acceptanceCriteria.map(item => `- ${item}`).join('\n')].filter(Boolean).join('\n\n')
+        setCreation({ kind, title: template.title, text, approverId: '',
+          requirementOrigin: { taskUpdatedAt: source.fence.taskUpdatedAt, sourceDigest: source.fence.sourceDigest } })
+      } else if (selectedPlan) {
+        setCreation({ kind, title: template.title, text: initialPlan(template.title, selectedPlan), approverId: '', source: documentSource(basis, task) })
+      } else setCreation({ kind, ...template, approverId: '' })
+      editGeneration.current++
+    } catch (cause) {
+      if (currentOwner.current.owns() && reads.current === ticket) setError(message(cause))
+    } finally {
+      if (mounted.current && reads.current === ticket) setReading(false)
+    }
+  }
 
   const load = useCallback(async (requireClear = false): Promise<TeamTaskMaterialList | null> => {
     if (!bridge || !isShared || !currentOwner.current.owns()) return null
@@ -103,6 +188,7 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
       setView((current) => {
         if (!current) return current
         const document = documents.value.page.items.find((item) => item.documentId === current.document.documentId)
+        if (document && document.revision < current.document.revision) return current
         return document ? { ...current, document } : documents.value.page.hasMore ? current : null
       })
       if (operations.ok) setPending(operations.value)
@@ -131,14 +217,18 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
     if (!bridge || !currentOwner.current.owns()) return null
     const ticket = ++reads.current
     const inputGeneration = editGeneration.current
-    const resuming = !latest.current.view && !versionId && latest.current.draft?.documentId === documentId
+    const resuming = !latest.current.view && latest.current.draft?.documentId === documentId
     setReading(true); setError('')
     try {
       const result = await bridge.read({ ...scope, documentId, ...(versionId ? { versionId } : {}) })
       if (!currentOwner.current.owns() || ticket !== reads.current) return null
       if (!result.ok) { if (result.code !== 'NETWORK_UNAVAILABLE') setView(null); throw Error(result.error) }
       const next = result.value
-      if (next.document.taskId !== task.id || next.document.taskCreatedAt !== task.createdAt || next.document.spaceId !== task.spaceId || next.document.documentId !== documentId || versionId && next.selected.versionId !== versionId) throw Error('返回的材料不属于原任务或选定版本。')
+      if (next.instanceId !== context.instanceId || next.epoch !== context.epoch || next.document.projectId !== context.projectId ||
+        next.document.taskId !== task.id || next.document.taskCreatedAt !== task.createdAt || next.document.spaceId !== task.spaceId ||
+        next.document.documentId !== documentId || versionId && next.selected.versionId !== versionId) throw Error('返回的材料不属于原任务或选定版本。')
+      if (!preserveDraft && inputGeneration !== editGeneration.current) return null
+      setReadRevision(next.document.revision)
       setView(next)
       if (!preserveDraft && !resuming && inputGeneration === editGeneration.current) { setDraft(null); setSaveState('clean'); editGeneration.current++ }
       else if (resuming) {
@@ -233,22 +323,25 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
     finally { flight.current = false; if (mounted.current) setBusy(false); void load() }
   }
 
-  async function save(): Promise<void> {
+  async function save(preserveConflict = false): Promise<void> {
     const editor = latest.current.draft, current = latest.current.view
-    if (!editor || !current || !writable || flight.current || latest.current.intent || editor.baseDraftRevision !== current.document.draftRevision || !context.epoch) return
+    if (!editor || !current || editor.documentId !== current.document.documentId || !writable || flight.current || latest.current.intent ||
+      !current.document.editorIds.includes(actor) || !preserveConflict && editor.baseDraftRevision !== current.document.draftRevision ||
+      !context.epoch || editor.source && editor.source !== currentSource) return
     const references = [...current.selected.references]
     const creationReference = latestEntry.current?.creationReference
     if (creationReference && current.document.kind === 'design' && !references.some((reference) => reference.kind === 'creation' && reference.creationId === creationReference.creationId && reference.revisionId === creationReference.revisionId)) references.push({ kind: 'creation', ...creationReference })
     const generation = editGeneration.current
     try {
       const expectedDigest = await taskMaterialDigest(editor.text)
+      if (editor.source) await readBasis(editor.source)
       if (!currentOwner.current.canWrite() || generation !== editGeneration.current || flight.current || latest.current.intent) return
       await execute({ action: 'saveDraft', commandId: crypto.randomUUID(), expectedEpoch: context.epoch, spaceId: task.spaceId, taskCreatedAt: task.createdAt,
         documentId: editor.documentId, expectedDraftRevision: editor.baseDraftRevision, title: editor.title, text: editor.text, expectedDigest, references })
     } catch (cause) { if (currentOwner.current.owns()) { setError(message(cause)); setAutoSave(false) } }
   }
   useEffect(() => {
-    if (!writable || !autoSave || !changed || stale || !active || busy || intent || saveState === 'unknown' || saveState === 'conflict' || !draft?.title.trim() || !draft.text.trim()) return
+    if (!writable || !autoSave || !changed || stale || !active || busy || intent || saveState === 'unknown' || saveState === 'conflict' || !draft?.title.trim() || !draft.text.trim() || draft.source) return
     const timer = window.setTimeout(() => { void save() }, 1000)
     return () => window.clearTimeout(timer)
     // The captured draft identity/value determines the next bounded autosave.
@@ -256,17 +349,21 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
   }, [writable, autoSave, changed, stale, active, busy, intent, saveState, draft, context.epoch])
 
   async function create(): Promise<void> {
-    if (!creation || !canCreate || !actor || !context.epoch || !creation.approverId || flight.current || intent) return
+    if (!creation || !canCreate || !actor || !context.epoch || !creation.approverId || flight.current || intent || originStale || sourceChanged) return
     const captured = creation, generation = editGeneration.current
     try {
       const expectedDigest = await taskMaterialDigest(captured.text)
+      if (captured.source) await readBasis(captured.source)
       if (!currentOwner.current.canWrite() || generation !== editGeneration.current || flight.current || latest.current.intent) return
       await execute({ action: 'create', commandId: crypto.randomUUID(), expectedEpoch: context.epoch, spaceId: task.spaceId, taskCreatedAt: task.createdAt,
+        ...(captured.requirementOrigin ? { requirementOrigin: captured.requirementOrigin } : {}),
         kind: captured.kind, title: captured.title, text: captured.text, expectedDigest, references: latestEntry.current?.creationReference && captured.kind === 'design' ? [{ kind: 'creation' as const, ...latestEntry.current.creationReference }] : [], editorIds: [actor], approverIds: [captured.approverId] })
     } catch (cause) { if (currentOwner.current.owns()) setError(message(cause)) }
   }
   useEffect(() => {
     if (!entryRequest || entryRequest.requestId === handledEntry.current || !active || loading || busy || !currentOwner.current.owns()) return
+    if (waitingForSource && !entryRequest.documentId && !entryRequest.planText && entryRequest.mode !== 'review' &&
+      (entryRequest.kind === 'prd' || entryRequest.kind === 'implement')) return
     handledEntry.current = entryRequest.requestId
     const planText = entryRequest.kind === 'implement' ? entryRequest.planText : undefined
     if (planText) onPlanHandled?.(entryRequest.requestId)
@@ -321,12 +418,12 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
         await open(existing.documentId, review?.versionId)
       }
       else if (entryRequest.mode === 'review') setNotice(`尚无${TASK_MATERIAL_LABELS[entryRequest.kind]}共享材料，请先创建或核对材料目录。`)
-      else if (canCreate && !current.page.hasMore) { setCreation({ kind: entryRequest.kind, ...initialTaskMaterial(entryRequest.kind, task.title), approverId: '' }); editGeneration.current++ }
+      else if (canCreate && !current.page.hasMore) await beginDraft(entryRequest.kind)
     })()
-  }, [entryRequest, active, loading, busy, canCreate, load])
+  }, [entryRequest, active, loading, busy, canCreate, load, waitingForSource])
   function decide(action: 'submit' | 'approve' | 'reject', reason?: string): void {
-    if (!view || !context.epoch || !writable || changed || intent) return
-    const base = { commandId: crypto.randomUUID(), expectedEpoch: context.epoch, spaceId: task.spaceId, taskCreatedAt: task.createdAt, documentId: view.document.documentId, expectedRevision: view.document.revision }
+    if (!view || !context.epoch || !writable || changed || intent || reviewStale || loading || readRevision === undefined) return
+    const base = { commandId: crypto.randomUUID(), expectedEpoch: context.epoch, spaceId: task.spaceId, taskCreatedAt: task.createdAt, documentId: view.document.documentId, expectedRevision: readRevision }
     if (action === 'submit') void execute({ ...base, action, expectedDraftRevision: view.document.draftRevision, versionId: view.selected.versionId, bodyDigest: view.selected.bodyDigest })
     else {
       const submission = view.document.latestSubmission
@@ -343,18 +440,62 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
       {error && <p role="alert" className="collab-inline-error">{error}</p>}{notice && <p role="status" className="text-my-xs text-my-secondary">{notice}</p>}
       {context.state === 'offline' && <p role="status" className="text-my-xs text-my-warning-text">{changed || creation ? '离线修改仅保留在当前页，尚未安全保存；关闭或刷新可能丢失。' : '当前离线，正在显示上次已核对的材料。'}</p>}
       {loading && !list && <p role="status" className="text-my-xs text-my-tertiary">正在读取任务材料…</p>}
-      {list && <div className="flex flex-wrap gap-2">{list.page.items.map((item) => <Button key={item.documentId} size="sm" variant={view?.document.documentId === item.documentId ? 'neutral' : 'outline'} disabled={busy || changed} onClick={() => void open(item.documentId)}>{TASK_MATERIAL_LABELS[item.kind]} · v{item.draft.number}{item.approved ? ' · 已有批准版' : ''}</Button>)}
-        {canCreate && !list.page.hasMore && (Object.keys(TASK_MATERIAL_LABELS) as TeamTaskMaterialKind[]).filter((kind) => !list.page.items.some((item) => item.kind === kind)).map((kind) => <Button key={kind} size="sm" variant="ghost" disabled={busy || Boolean(creation) || changed} onClick={() => { setCreation({ kind, ...initialTaskMaterial(kind, task.title), approverId: '' }); editGeneration.current++ }}><Plus size={13} />{TASK_MATERIAL_LABELS[kind]}</Button>)}
+      {list && <div className="flex flex-wrap gap-2">{list.page.items.map(item => {
+        const fixed = inputs?.current?.documents.find(doc => doc.documentId === item.documentId)
+        const reviewing = item.latestSubmission?.status === 'pending' ? item.latestSubmission : null
+        const version = draft?.documentId === item.documentId ? item.draft.versionId : fixed?.versionId ?? reviewing?.versionId ?? item.approved?.versionId
+        return <Button key={item.documentId} size="sm" variant={view?.document.documentId === item.documentId ? 'neutral' : 'outline'}
+          disabled={busy || Boolean(creation || intent) || changed || Boolean(draft && draft.documentId !== item.documentId)}
+          onClick={() => void open(item.documentId, version)}>
+          {TASK_MATERIAL_LABELS[item.kind]}{fixed && inputs?.withdrawnVersions?.includes(fixed.versionId) ? ' · 已撤回' : fixed ? ' · 本轮采用' : item.approved ? ' · 已批准' : ''}
+          {reviewing ? ' · 待审' : item.draft.versionId !== fixed?.versionId && item.draft.versionId !== item.approved?.versionId ? ` · 草稿 v${item.draft.number}` : ''}
+        </Button>
+      })}
+        {canCreate && !list.page.hasMore && (Object.keys(TASK_MATERIAL_LABELS) as TeamTaskMaterialKind[]).filter((kind) => !list.page.items.some((item) => item.kind === kind)).map((kind) => <Button key={kind} size="sm" variant="ghost"
+          disabled={busy || loading || Boolean(creation || draft || intent) || changed || waitingForSource && (kind === 'prd' || kind === 'implement')}
+          onClick={() => void beginDraft(kind)}><Plus size={13} />{TASK_MATERIAL_LABELS[kind]}</Button>)}
       </div>}
+      {waitingForSource && canCreate && <p role="status" className="my-item-description">任务与本轮依据尚未同步，请在「本轮采用与规则」中核对。</p>}
       {list?.page.hasMore && <p role="status" className="text-my-xs text-my-warning-text">材料目录尚不完整，请重新核对后再创建同类材料。</p>}
+      {(creation?.kind ?? view?.document.kind) === 'implement' && inputs?.adoption && !plan &&
+        <p role="status" className="my-item-description">请先核对本轮依据，再把确认的范围和验收项带入实施计划。</p>}
+      {sourceChanged && <div role="status" className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">
+        <p>请重新核对带入的依据，当前编辑仍保留。</p>
+        {inputs?.adoption && currentSource && <>
+          <p className="whitespace-pre-wrap break-words">{inputs.adoption.brief.description}</p>
+          {inputs.adoption.brief.acceptanceCriteria.map((value, index) => <p key={index} className="break-words">{value}</p>)}
+          {plan && <p className="break-words">{plan.label}</p>}
+          {((creation?.kind ?? view?.document.kind) === 'prd' || plan) &&
+            <Button size="sm" disabled={busy || !writable || Boolean(intent)} onClick={() => {
+              if (creation) setCreation({ ...creation, source: currentSource })
+              else if (draft) setDraft({ ...draft, source: currentSource })
+              editGeneration.current++
+            }}>已核对，保留我的编辑</Button>}
+        </>}
+      </div>}
       {creation && <div className="space-y-3 rounded-my-base bg-my-layer-1 p-3">
         <h4 className="text-my-sm font-medium">创建{TASK_MATERIAL_LABELS[creation.kind]}共享草稿</h4>
+        <p className="my-item-description">保存后，能访问此任务和所引材料的成员可阅读下方正文。评审人可以批准或退回。</p>
+        {originStale && inputs?.adoption && <div className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">
+          <p>任务来源已更新，请把下面的内容与草稿比较。</p>
+          <p className="whitespace-pre-wrap break-words">{inputs.adoption.brief.description}</p>
+          {inputs.adoption.brief.acceptanceCriteria.map((value, index) => <p key={index}>{value}</p>)}
+          <Button size="sm" disabled={busy || Boolean(intent)} onClick={() => {
+            if (!inputs.adoption) return
+            const { taskUpdatedAt, sourceDigest } = inputs.adoption.fence
+            setCreation({ ...creation, requirementOrigin: { taskUpdatedAt, sourceDigest } })
+            editGeneration.current++
+          }}>已核对，保留我的草稿</Button>
+        </div>}
         <Field label="标题"><input autoFocus className={inputClass} value={creation.title} disabled={busy} maxLength={300} onChange={(event) => { setCreation({ ...creation, title: event.target.value }); editGeneration.current++ }} /></Field>
         <Field label="正文"><textarea className={textareaClass} rows={12} value={creation.text} disabled={busy} onChange={(event) => { setCreation({ ...creation, text: event.target.value }); editGeneration.current++ }} /></Field>
         <Field label="评审人"><Select value={creation.approverId} disabled={busy} onChange={(val) => { setCreation({ ...creation, approverId: val }); editGeneration.current++ }} options={[{ value: '', label: '请选择空间成员' }, ...members.map((member) => ({ value: member.id, label: member.name }))]} /></Field>
-        <div className="flex justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy || Boolean(intent)} onClick={() => setCreation(null)}>取消</Button><Button size="sm" variant="primary" disabled={!canCreate || busy || Boolean(intent) || !creation.title.trim() || !creation.text.trim() || !creation.approverId} onClick={() => void create()}>创建共享草稿</Button></div>
+        <div className="flex justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy || Boolean(intent)} onClick={() => {
+          editGeneration.current++
+          setCreation(null)
+        }}>取消</Button><Button size="sm" variant="primary" disabled={!canCreate || busy || originStale || sourceChanged || Boolean(intent) || !creation.title.trim() || !creation.text.trim() || !creation.approverId} onClick={() => void create()}>创建共享草稿</Button></div>
       </div>}
-      {view && <>
+      {view && !creation && <>
         {(canCreate || view.document.ownerId === actor && writable) && <Button size="sm" variant="ghost" disabled={busy || Boolean(intent)} onClick={() => setAccess({ documentId: view.document.documentId, revision: view.document.revision, editors: [...view.document.editorIds], approvers: [...view.document.approverIds] })}>管理文档协作者</Button>}
         {access?.documentId === view.document.documentId && <div className="space-y-3 rounded-my-base bg-my-layer-1 p-3" aria-label="文档协作者设置">
           <fieldset className="min-w-0 space-y-2" disabled={busy || Boolean(intent)}><legend className="text-my-xs font-medium">可编辑草稿</legend><div className="flex flex-wrap gap-3">{members.map((member) => <label key={member.id} className="flex items-center gap-2 text-my-xs"><Checkbox checked={access.editors.includes(member.id)} onChange={(checked) => setAccess({ ...access, editors: checked ? [...access.editors, member.id] : access.editors.filter((id) => id !== member.id) })} />{member.name}</label>)}</div></fieldset>
@@ -362,14 +503,73 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
           {access.revision !== view.document.revision && <p role="status" className="text-my-xs text-my-warning-text">协作者设置的原版本已变化，请重新打开并核对。</p>}
           <div className="flex justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setAccess(null)}>取消</Button><Button size="sm" disabled={!writable || busy || Boolean(intent) || !context.epoch || !access.editors.length || !access.approvers.length || access.revision !== view.document.revision} onClick={() => { if (context.epoch) void execute({ action: 'setAccess', commandId: crypto.randomUUID(), expectedEpoch: context.epoch, spaceId: task.spaceId, taskCreatedAt: task.createdAt, documentId: access.documentId, expectedRevision: access.revision, editorIds: access.editors, approverIds: access.approvers }) }}>保存协作者</Button></div>
         </div>}
-        {view.document.editorIds.includes(actor) && <div className="flex items-center gap-2 text-my-xs text-my-secondary"><span>自动保存草稿</span><Switch label="自动保存共享草稿" checked={autoSave} disabled={!writable || busy || Boolean(intent) || stale || saveState === 'conflict'} onChange={setAutoSave} /></div>}
-        {(stale || saveState === 'conflict') && draft && <div className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text"><p>共享草稿已变化，你的修改仍保留。先查看当前稿并合并，再重新确认编辑基线。</p><Button size="sm" disabled={busy} onClick={() => void open(view.document.documentId, view.document.draft.versionId, true)}>查看当前共享稿，保留我的修改</Button>{view.selected.versionId === view.document.draft.versionId && <Button size="sm" disabled={busy || Boolean(intent)} onClick={() => { setDraft({ ...draft, baseDraftRevision: view.document.draftRevision, baseVersionId: view.selected.versionId }); setSaveState('dirty'); setAutoSave(false) }}>已核对，按当前版本继续编辑</Button>}<DraftConflictDisclosure text={draft.text} /></div>}
-        <TaskMaterialDocument key={`${view.document.documentId}:${entryRequest?.requestId ?? 0}`} view={view} actorId={actor} initialMode={entryRequest?.kind === view.document.kind && entryRequest.mode !== 'review' ? 'edit' : 'read'} title={draft?.documentId === view.document.documentId ? draft.title : view.selected.title}
-          text={draft?.documentId === view.document.documentId ? draft.text : view.text} saveState={saveState} busy={busy} writable={writable} changed={changed}
-          onChange={(value) => { if (!currentOwner.current.canWrite()) return; setDraft({ documentId: view.document.documentId, baseDraftRevision: draft?.baseDraftRevision ?? view.document.draftRevision, baseVersionId: draft?.baseVersionId ?? view.selected.versionId, fromCollaboration: draft?.fromCollaboration, ...value }); editGeneration.current++; setSaveState('dirty') }}
+        {view.document.editorIds.includes(actor) && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary">
+          <span>自动保存草稿</span>
+          <Switch label="自动保存共享草稿" checked={autoSave} disabled={!writable || busy || Boolean(intent || draft?.source) || stale || saveState === 'conflict'} onChange={setAutoSave} />
+          {draft?.source && <span>已带入本机草稿，手动保存后对可读此材料的成员可见。</span>}
+        </div>}
+        {(stale || saveState === 'conflict') && draft && <div className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">
+          <p>共享草稿已变化，请比较双方的修改。</p>
+          {stale && saveState !== 'conflict' && writable && view.document.editorIds.includes(actor) &&
+            <Button size="sm" disabled={busy || sourceChanged || Boolean(intent)} onClick={() => void save(true)}>将我的修改另存为并发副本</Button>}
+          <Button size="sm" disabled={busy || loading} onClick={() => void open(view.document.documentId, view.document.draft.versionId, true)}>读取当前共享稿</Button>
+          {view.selected.versionId === view.document.draft.versionId && <div className="space-y-2">
+            <pre className="my-scrollbar max-h-52 overflow-auto whitespace-pre-wrap break-words">{view.text}</pre>
+            <Button size="sm" disabled={busy || Boolean(intent) || !writable} onClick={() => {
+              setDraft({ ...draft, baseDraftRevision: view.document.draftRevision, baseVersionId: view.selected.versionId })
+              setSaveState('dirty')
+              setAutoSave(false)
+            }}>已核对，按当前版本继续编辑</Button>
+          </div>}
+          <DraftConflictDisclosure text={draft.text} />
+        </div>}
+        <TaskMaterialDocument key={`${view.document.documentId}:${entryRequest?.requestId ?? 0}`} view={inputs?.withdrawnVersions?.includes(view.selected.versionId) ? { ...view, withdrawn: true } : view} actorId={actor} initialMode={entryRequest?.kind === view.document.kind && entryRequest.mode !== 'review' ? 'edit' : 'read'} title={draft?.documentId === view.document.documentId ? draft.title : view.selected.title}
+          text={draft?.documentId === view.document.documentId ? draft.text : view.text} saveState={stale ? 'conflict' : saveState} busy={busy || loading || Boolean(intent)} writable={writable} changed={changed}
+          reviewStale={reviewStale} adoptedVersion={adopted?.versionId} sourceChanged={sourceChanged}
+          addition={pending.length ? undefined : addition}
+          onAppend={() => {
+            if (!addition || !currentSource || latest.current.draft || latest.current.intent || flight.current || !currentOwner.current.canWrite()) return
+            editGeneration.current++
+            setAutoSave(false)
+            setDraft({ documentId: view.document.documentId, baseDraftRevision: view.document.draftRevision, baseVersionId: view.selected.versionId,
+              title: view.selected.title, text: `${view.text}\n\n${addition}`, source: currentSource })
+            setSaveState('dirty')
+          }}
+          onDiscard={draft?.source && !stale && saveState !== 'conflict' ? () => {
+            editGeneration.current++
+            setDraft(null)
+            setSaveState('clean')
+            setError('')
+          } : undefined}
+          onReload={() => void open(view.document.documentId, view.selected.versionId)}
+          onAdopt={canAdopt && inputs && documents ? () => documents.showInputs({ document: view, inputs }) : undefined}
+          onChange={value => {
+            if (!currentOwner.current.canWrite()) return
+            editGeneration.current++
+            if (!flight.current && !intent && !stale && value.title === view.selected.title && value.text === view.text) {
+              setDraft(null)
+              setSaveState('clean')
+              return
+            }
+            setDraft({
+              documentId: view.document.documentId, baseDraftRevision: draft?.baseDraftRevision ?? view.document.draftRevision,
+              baseVersionId: draft?.baseVersionId ?? view.selected.versionId, fromCollaboration: draft?.fromCollaboration, source: draft?.source, ...value
+            })
+            setSaveState('dirty')
+          }}
           onSave={() => void save()} onSubmit={() => decide('submit')} onDecide={decide} onSelectVersion={(versionId) => { if (!changed) void open(view.document.documentId, versionId) }} />
-        {onOpenInputs && view.document.kind === 'implement' && view.document.approved?.versionId === view.selected.versionId &&
-          !changed && <Button size="sm" variant="outline" disabled={busy} onClick={onOpenInputs}>选择已批准的实施计划</Button>}
+        {!reviewStale && <TaskMaterialHistory key={`${view.document.documentId}:${view.document.revision}:${view.selected.versionId}:${view.authorizationRevision}`}
+          bridge={bridge} scope={scope} view={view} busy={busy || changed || Boolean(intent)} onSelect={id => void open(view.document.documentId, id)}
+          onMerge={writable && view.document.editorIds.includes(actor) && view.selected.versionId === view.document.draft.versionId ? candidate => {
+            editGeneration.current++
+            setDraft({ documentId: view.document.documentId, baseDraftRevision: view.document.draftRevision, baseVersionId: view.selected.versionId,
+              title: candidate.selected.title, text: candidate.text })
+            setAutoSave(false)
+            setSaveState('dirty')
+            setNotice('并发副本已放入本机草稿，请核对修改后保存。')
+          } : undefined} />}
+        {!inputs?.adoption && onOpenInputs && view.document.kind === 'implement' && view.document.approved?.versionId === view.selected.versionId &&
+          !changed && <Button size="sm" variant="outline" disabled={busy} onClick={() => onOpenInputs()}>选择已批准的实施计划</Button>}
       </>}
       {(intent || pending.length > 0) && <div className="space-y-2 border-t border-my-line pt-3" aria-label="材料待核对操作"><h4 className="text-my-xs font-medium">待核对操作</h4>{[...new Set([...(intent ? [intent.commandId] : []), ...pending.map((item) => item.commandId)])].map((id) => <div key={id} data-command-id={id} className="flex flex-wrap items-center gap-2 text-my-xs"><span className="min-w-0 flex-1">{pending.find((item) => item.commandId === id)?.error ?? '原操作结果待核对'}</span><Button size="sm" disabled={busy} onClick={() => void recover(id)}>核对原结果</Button><Button size="sm" disabled={busy || !writable} onClick={() => void recover(id, true)}>以原内容重试</Button></div>)}</div>}
     </>}

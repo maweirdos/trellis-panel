@@ -76,12 +76,15 @@ import { statusDisplayName, statusOf, useCrux } from '../store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
 import { Drawer, formatCollaborationTime, MemberChip, PriorityBadge } from '../ui'
 import { EmbeddedTaskPost, type TaskFocusTarget } from './TaskDetailDrawer'
+import { InboxReviewResult, reviewSubmissionId } from './InboxReviewResult'
 import { CorrectionLessonQueue } from '../governance/CorrectionLessonQueue'
 import { InboxPreflightQueue } from '../../bot-assistant/PreflightReviewList'
 
 type SnoozeOption = '20m' | '2h' | 'tomorrow' | 'nextweek'
 type ClearMode = 'all' | 'by-status'
-type OverlayState = { kind: 'thread'; threadKey: string } | null
+type OverlayState = { kind: 'thread'; threadKey: string }
+  | { kind: 'review'; taskId: string; spaceId: string; taskCreatedAt: string; submissionId: string }
+  | null
 
 interface ResolvedBannerState {
   kind: 'done' | 'reviewed' | 'handoff' | 'replied'
@@ -1667,6 +1670,7 @@ export function InboxPage(): JSX.Element | null {
   const [hasPreflights, setHasPreflights] = useState(false)
 
   const baselineRef = useRef<ThreadBaseline | null>(null)
+  const openRequest = useRef(0)
   const inFlightKeysRef = useRef<Set<string>>(new Set())
   const overlaySnoozeRef = useRef<HTMLSpanElement>(null)
   const listScrollRef = useRef<HTMLDivElement>(null)
@@ -1675,6 +1679,7 @@ export function InboxPage(): JSX.Element | null {
   const initialClearPrefs = useMemo(() => loadClearPrefs(), [])
 
   const selectTab = useCallback((next: InboxTab): void => {
+    openRequest.current++
     setTab(next)
     saveTab(next)
     setFocusedKey(null)
@@ -1682,6 +1687,8 @@ export function InboxPage(): JSX.Element | null {
     setOverlay(null)
     setAutomationThreadKey(null)
   }, [])
+
+  useLayoutEffect(() => () => { openRequest.current++ }, [owner, currentSpaceId, workspaceContext.authorizationRevision])
 
   useLayoutEffect(() => {
     setOverlay(null)
@@ -1775,8 +1782,13 @@ export function InboxPage(): JSX.Element | null {
 
   const activeOverlayTask = useMemo(() => {
     if (!overlay) return null
+    if (overlay.kind === 'review') {
+      const task = taskMap.get(overlay.taskId)
+      return task?.spaceId === overlay.spaceId && task.createdAt === overlay.taskCreatedAt &&
+        visibleSpaces.some(space => space.id === task.spaceId) ? task : null
+    }
     return activeOverlayThread?.taskId ? taskMap.get(activeOverlayThread.taskId) ?? null : null
-  }, [overlay, activeOverlayThread, taskMap])
+  }, [overlay, activeOverlayThread, taskMap, visibleSpaces])
 
   const openedAutomationThread = useMemo(
     () => (automationThreadKey ? orderedThreads.find((thread) => thread.key === automationThreadKey) ?? null : null),
@@ -1785,10 +1797,10 @@ export function InboxPage(): JSX.Element | null {
 
   // 若叠层中正在查看的线程已被远端或其他操作移出当前桶，平滑回到列表
   useEffect(() => {
-    if (overlay?.kind === 'thread' && !activeOverlayThread) {
+    if (overlay && !activeOverlayTask) {
       setOverlay(null)
     }
-  }, [overlay, activeOverlayThread])
+  }, [overlay, activeOverlayTask])
 
   // 叠层详情中的业务完成软消解侦测
   useEffect(() => {
@@ -1818,8 +1830,8 @@ export function InboxPage(): JSX.Element | null {
     }
   }, [snapshot, activeOverlayThread, activeOverlayTask, actorId, run])
 
-  const openThread = useCallback(
-    (thread: InboxThread, explicitItem?: CruxInboxItem): void => {
+  const showThread = useCallback(
+    (thread: InboxThread, task: CruxTask | undefined, explicitItem?: CruxInboxItem): void => {
       if (listScrollRef.current && overlay === null) {
         listScrollTopRef.current = listScrollRef.current.scrollTop
       }
@@ -1830,7 +1842,6 @@ export function InboxPage(): JSX.Element | null {
         void run('标记已读', () => api.crux.markInboxRead({ ids: thread.unreadIds, read: true }))
       }
 
-      const task = thread.taskId ? taskMap.get(thread.taskId) ?? null : null
       if (task) {
         setAutomationThreadKey(null)
         setOverlay({ kind: 'thread', threadKey: thread.key })
@@ -1840,7 +1851,65 @@ export function InboxPage(): JSX.Element | null {
         setAutomationThreadKey(thread.key)
       }
     },
-    [onlyUnread, overlay, run, taskMap]
+    [onlyUnread, overlay, run]
+  )
+
+  const openTaskNotice = useCallback(
+    async (task: CruxTask, itemId: string, bucket: InboxTab): Promise<void> => {
+      const ticket = ++openRequest.current
+      const state = useCrux.getState()
+      if (!state.snapshot) return
+      if (state.busy) {
+        useApp.getState().pushToast({ kind: 'warn', title: '正在同步工作区，请稍后再打开通知' })
+        return
+      }
+      const source = taskSourceKey(state.snapshot, state.workspaceContext)
+      await state.bootstrap()
+      if (ticket !== openRequest.current) return
+      const { snapshot: latest, workspaceContext: context, loadError, busy } = useCrux.getState()
+      if (!latest || source !== taskSourceKey(latest, context) ||
+        context.authorizationRevision !== state.workspaceContext.authorizationRevision) return
+      if (busy || loadError || context.state !== 'connected') {
+        useApp.getState().pushToast({ kind: 'warn', title: '暂时无法核对通知，请稍后重试' })
+        return
+      }
+      const current = latest.tasks.find(item => item.id === task.id && item.spaceId === task.spaceId && item.createdAt === task.createdAt)
+      const member = latest.spaces.some(space => space.id === task.spaceId && !space.archived &&
+        context.actorId && space.memberIds.includes(context.actorId))
+      if (!current || !member) {
+        useApp.getState().pushToast({ kind: 'warn', title: '这条通知已不可用' })
+        return
+      }
+      const threads = buildInboxBuckets(latest, Date.now(), task.spaceId)
+      const thread = threads[bucket].find(candidate => candidate.taskId === current.id && candidate.allIds.includes(itemId))
+      if (thread) {
+        showThread(thread, current, thread.items.find(item => item.id === itemId))
+        return
+      }
+      const submissionId = reviewSubmissionId(itemId)
+      if (submissionId && !latest.inbox.some(item => item.id === itemId)) {
+        if (listScrollRef.current) listScrollTopRef.current = listScrollRef.current.scrollTop
+        setAutomationThreadKey(null)
+        setOverlay({ kind: 'review', taskId: current.id, spaceId: current.spaceId, taskCreatedAt: current.createdAt, submissionId })
+        setFocusTarget({ key: itemId, tab: 'workflow' })
+        return
+      }
+      useApp.getState().pushToast({ kind: 'warn', title: '这条通知已不可用' })
+    },
+    [showThread]
+  )
+
+  const openThread = useCallback(
+    (thread: InboxThread, explicitItem?: CruxInboxItem): void => {
+      const task = thread.taskId ? taskMap.get(thread.taskId) : undefined
+      if (task && workspaceContext.state !== 'local') {
+        void openTaskNotice(task, (explicitItem ?? thread.primaryItem).id, thread.bucket)
+        return
+      }
+      openRequest.current++
+      showThread(thread, task, explicitItem)
+    },
+    [openTaskNotice, showThread, taskMap, workspaceContext.state]
   )
 
   useLayoutEffect(() => {
@@ -1848,19 +1917,25 @@ export function InboxPage(): JSX.Element | null {
     const source = taskSourceKey(snapshot, workspaceContext) + ':' + workspaceContext.authorizationRevision
     const thread = [...buckets.important, ...buckets.other].find(candidate =>
       candidate.spaceId === notification.spaceId && candidate.allIds.includes(notification.id))
+    const original = notification.taskId ? taskMap.get(notification.taskId) : undefined
+    const sameTask = original && original.createdAt === notification.taskCreatedAt && original.spaceId === notification.spaceId
     if (source !== notification.source || workspaceContext.state === 'access-revoked' ||
-        !visibleSpaces.some(space => space.id === notification.spaceId) || !thread || hiddenKeys.has(thread.key)) {
+        !visibleSpaces.some(space => space.id === notification.spaceId) ||
+        (notification.taskId && (!sameTask || thread && thread.taskId !== original?.id)) ||
+        (thread ? hiddenKeys.has(thread.key) : !sameTask || !reviewSubmissionId(notification.id))) {
       useApp.getState().pushToast({ kind: 'warn', title: '这条通知已不可用' })
       return
     }
     setKeyword('')
     setIntent('all')
     setOnlyUnread(false)
-    selectTab(thread.bucket)
-    openThread(thread, thread.items.find(item => item.id === notification.id))
-  }, [notification, snapshot, buckets, workspaceContext, visibleSpaces, hiddenKeys, selectTab, openThread])
+    selectTab(thread?.bucket ?? 'important')
+    if (thread) openThread(thread, thread.items.find(item => item.id === notification.id))
+    else if (original) void openTaskNotice(original, notification.id, 'important')
+  }, [notification, snapshot, buckets, workspaceContext, visibleSpaces, hiddenKeys, selectTab, openThread, openTaskNotice, taskMap])
 
   const closeOverlay = useCallback((): void => {
+    openRequest.current++
     setOverlay(null)
     setResolvedBanner(null)
     baselineRef.current = null
@@ -1882,13 +1957,13 @@ export function InboxPage(): JSX.Element | null {
       if (onlyUnread) setPinnedKey(next?.key ?? null)
       if (overlay?.kind !== 'thread' || overlay.threadKey !== removedKey) return
 
-      if (next && next.taskId && taskMap.has(next.taskId)) {
-        openThread(next)
+      if (next?.taskId && taskMap.has(next.taskId)) {
+        showThread(next, taskMap.get(next.taskId))
       } else {
         closeOverlay()
       }
     },
-    [closeOverlay, nextThreadAfter, onlyUnread, openThread, overlay, taskMap]
+    [closeOverlay, nextThreadAfter, onlyUnread, overlay, showThread, taskMap]
   )
 
   const clearThread = useCallback(
@@ -1990,7 +2065,7 @@ export function InboxPage(): JSX.Element | null {
   // 全局键盘流：区分列表态与原地叠层态
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]')) return
       if (document.querySelector('.my-modal-panel, .my-menu')) return
@@ -2325,7 +2400,10 @@ export function InboxPage(): JSX.Element | null {
       </>
     ) : undefined
 
-    const headerBanner = isThreadOverlay
+    const headerBanner = overlay.kind === 'review'
+      ? <InboxReviewResult key={`${overlay.submissionId}:${workspaceContext.authorizationRevision}:${workspaceContext.revision}`}
+          task={activeOverlayTask} submissionId={overlay.submissionId} />
+      : isThreadOverlay
       ? buildOverlayBanner({
           thread: activeOverlayThread,
           task: activeOverlayTask,

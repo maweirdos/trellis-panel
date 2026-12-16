@@ -3,6 +3,7 @@ import { CircleDot, Ellipsis, ListFilter, UserRound } from 'lucide-react'
 import type { CruxPriority, CruxSnapshot, CruxTask } from '@shared/crux'
 import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
+import { canSetTaskStatusDirectly, type TeamTaskStatusView } from '@shared/team-task-inputs'
 import { api } from '../../../api'
 import { Button, Dropdown, DropdownItem } from '../../../my/ui'
 import { memberOf, PRIORITY_LABEL, statusDisplayName, statusOf } from '../../store'
@@ -15,7 +16,7 @@ export function updatePostAssignmentOrStatus(task: CruxTask, patch: { statusId: 
 }
 
 export function TaskPostControls({ snapshot, task, actor, disabled, mutate, onProperties, onWorkflow }: {
-  snapshot: CruxSnapshot; task: CruxTask; actor?: string; disabled: boolean; mutate: TaskMutation; onProperties(): void; onWorkflow(): void
+  snapshot: CruxSnapshot; task: TeamTaskStatusView; actor?: string; disabled: boolean; mutate: TaskMutation; onProperties(): void; onWorkflow(): void
 }): JSX.Element {
   const space = snapshot.spaces.find(item => item.id === task.spaceId)
   const flow = getCruxLightweightTaskCapabilities(snapshot, task, actor)
@@ -45,10 +46,14 @@ export function TaskPostControls({ snapshot, task, actor, disabled, mutate, onPr
         }}>{member.name}</DropdownItem>)}
     </Dropdown>
     {simple ? <Dropdown disabled={!canChooseStatus} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" disabled={!canChooseStatus} aria-label={`更改状态，当前${stage}`} aria-expanded={open} onClick={toggle}><CircleDot size={14} />{stage}</Button>}>
-      {close => flow.statusOptions.map(status => <DropdownItem key={status.id} selected={status.id === task.statusId} onClick={() => {
-        close()
-        if (status.id !== task.statusId) void mutate('更新任务状态', () => updatePostAssignmentOrStatus(task, { statusId: status.id }))
-      }}>{statusDisplayName(status)}</DropdownItem>)}
+      {close => <>
+        {flow.statusOptions.filter(status => canSetTaskStatusDirectly(task, status)).map(status =>
+          <DropdownItem key={status.id} selected={status.id === task.statusId} onClick={() => {
+            close()
+            if (status.id !== task.statusId) void mutate('更新任务状态', () => updatePostAssignmentOrStatus(task, { statusId: status.id }))
+          }}>{statusDisplayName(status)}</DropdownItem>)}
+        {task.requiresCodeDelivery && !closed && <DropdownItem onClick={() => { close(); onWorkflow() }}>在工作记录中安排研发</DropdownItem>}
+      </>}
     </Dropdown> : <Button size="sm" variant="ghost" onClick={onWorkflow}><CircleDot size={14} />{stage}</Button>}
     <Dropdown disabled={disabled} trigger={({ toggle, open }) => <Button size="sm" variant="ghost" disabled={disabled}
       aria-label="更改优先级" aria-expanded={open} onClick={toggle}><ListFilter size={14} />{task.priority === 'none' ? '优先级' : PRIORITY_LABEL[task.priority]}</Button>}>

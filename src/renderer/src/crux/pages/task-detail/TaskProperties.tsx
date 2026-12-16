@@ -1,6 +1,7 @@
 import { useRef, useState, type JSX } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { CruxPriority, CruxSnapshot, CruxTask, CruxTaskPatchInput } from '@shared/crux'
+import { canSetTaskStatusDirectly } from '@shared/team-task-inputs'
 import { api } from '../../../api'
 import { Button, Dropdown, DropdownHeader, DropdownItem, Tooltip } from '../../../my/ui'
 import { memberOf, PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels } from '../../store'
@@ -46,7 +47,8 @@ export function TaskProperties({ snapshot, task, disabled, actorId, source, muta
     typeId: (draft.typeId === undefined ? task.typeId : draft.typeId) ?? undefined,
     statusId: draft.statusId ?? task.statusId
   }, typeWorkflows)
-  const statuses = snapshot.taskStatuses.filter((status) => status.spaceId === task.spaceId && allowed.has(status.id)).sort((a, b) => a.order - b.order)
+  const statuses = snapshot.taskStatuses.filter(status => status.spaceId === task.spaceId && allowed.has(status.id) &&
+    canSetTaskStatusDirectly(task, status)).sort((a, b) => a.order - b.order)
   const types = snapshot.taskTypes.filter((type) => type.spaceId === task.spaceId)
   const visible = visibleLabels(snapshot, task.spaceId)
   const labels = snapshot.taskLabels.filter((label) => visible.some((candidate) => candidate.id === label.id) || task.labelIds.includes(label.id))

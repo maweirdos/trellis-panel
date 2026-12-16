@@ -1,25 +1,49 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Check, ChevronRight, FileText, FolderGit2, RefreshCw } from 'lucide-react'
-import type { GovernanceVersion, TeamGovernanceApi } from '@shared/team-governance'
+import { canStartAssignedTaskPlan } from '@shared/crux-domain/workflow'
+import { createEngineeringImplementationPreset, type GovernanceVersion, type TeamGovernanceApi } from '@shared/team-governance'
 import { RULE_TREE_AUTO_GROUP_THRESHOLD, buildRuleTree, filterRuleItems } from '@shared/team-rule-tree'
 import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import type { CruxTaskMaterialsApi } from '@shared/crux-task-materials'
-import type { TaskInputBundle, TaskInputCandidates, TaskInputRead } from '@shared/team-task-inputs'
+import { taskAdoptionImpact, type TaskInputBundle, type TaskInputCandidates, type TaskInputRead } from '@shared/team-task-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { workflowRoleIssue } from '@shared/team-collaboration-policy'
+import { TaskDocumentScope } from '../task-materials/task-document-scope'
+import { TaskAdoptionReview, TaskCriteriaEditor } from '../task-materials/TaskAdoptionReview'
 import { Button, Checkbox, DisclosureGrid, SearchInput, SummaryDisclosure } from '../../my/ui'
 import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { Field, textareaClass } from '../ui'
 import { Select } from '../../components/Select'
+import { useCrux } from '../store'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 import { CollaborationPolicySummary } from './CollaborationPolicyEditor'
+import { ExecutionDefinitionPreview } from './WorkflowComposer'
 
 export type TaskInputPanelProps = {
   api: TeamGovernanceApi; workspaceKey: string; spaceId: string; taskId: string; taskCreatedAt: string; canAdopt: boolean;
   actorId?: string; materialsApi?: CruxTaskMaterialsApi; onAdopted?(bundle: TaskInputBundle): void | Promise<void>
   onRead?(inputs: TaskInputRead | null): void
+  onCommitted?(): void | Promise<void>
   refreshRevision?: number
   workspaceRevision?: number
 }
 type Selection = { documents: { documentId: string; versionId: string }[]; rules: { packageId: string; versionId: string }[]; template: { packageId: string; versionId: string } | null }
+
+function suggestedEngineeringTemplate(read: TaskInputRead, templates: GovernanceVersion[], workspaceKey: string) {
+  if (read.current || templates.length !== 1 || !read.adoption?.canAdopt) return null
+  const { snapshot, workspaceContext } = useCrux.getState()
+  if (!snapshot || !workspaceContext.actorId || workspaceContext.key !== workspaceKey || workspaceContext.state !== 'connected' ||
+    workspaceContext.instanceId !== read.instanceId || workspaceContext.projectId !== read.projectId ||
+    workspaceContext.epoch !== read.epoch || workspaceContext.authorizationRevision !== read.authorizationRevision) return null
+  const task = snapshot.tasks.find(item => item.id === read.taskId && item.createdAt === read.taskCreatedAt && item.spaceId === read.spaceId)
+  if (!task || task.executor?.kind !== 'agent' || task.updatedAt !== read.adoption.fence.taskUpdatedAt ||
+    (task.workKind !== 'code' && !canStartAssignedTaskPlan(task, workspaceContext.actorId)) ||
+    !snapshot.agents.some(agent => agent.id === task.executor?.id && agent.spaceId === task.spaceId &&
+      !agent.exclusiveCrewId && agent.enabled && !agent.archived)) return null
+  const [template] = templates
+  if (taskInputCanonical(template.settings) !== taskInputCanonical(createEngineeringImplementationPreset())) return null
+  return { packageId: template.packageId, versionId: template.versionId }
+}
 type Preview = { title: string; previous: { title: string; text: string } | null; selected: { title: string; text: string }; withdrawal: { documentId: string; versionId: string } | null }
 const docName = { prd: 'PRD', design: '设计', implement: '实施计划', 'delivery-note': '交付说明' }
 const short = (digest: string): string => digest.slice(0, 10)
@@ -28,7 +52,11 @@ const recommendationReasonLabel: Record<string, string> = { repository: '仓库�
 const same = (a: Selection, b: Selection): boolean => JSON.stringify({ documents: [...a.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...a.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: a.template }) === JSON.stringify({ documents: [...b.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...b.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: b.template })
 
 export function TaskInputPanel(props: TaskInputPanelProps): JSX.Element { return <TaskInputs key={`${props.workspaceKey}:${props.spaceId}:${props.taskId}:${props.taskCreatedAt}`} {...props} /> }
-function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onRead, refreshRevision = 0, workspaceRevision = 0 }: TaskInputPanelProps): JSX.Element {
+function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onCommitted, onRead, refreshRevision = 0, workspaceRevision = 0 }: TaskInputPanelProps): JSX.Element {
+  const documents = useContext(TaskDocumentScope)
+  const request = documents?.request
+  const [criteriaDraft, setCriteriaDraft] = useState<string[] | null>(null)
+  const [draftSource, setDraftSource] = useState<string>()
   const [inputs, setInputs] = useState<TaskInputRead | null>(null), [candidates, setCandidates] = useState<TaskInputCandidates | null>(null)
   const [selection, setSelection] = useState<Selection>({ documents: [], rules: [], template: null }), [selectionRevision, setSelectionRevision] = useState<number | null>(null)
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [review, setReview] = useState(false), [preview, setPreview] = useState<Preview | null>(null), [previewing, setPreviewing] = useState(false), [reason, setReason] = useState('')
@@ -39,12 +67,15 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
   const scope = { workspaceKey, spaceId, taskId, taskCreatedAt }
   const load = async (resetSelection = false): Promise<void> => {
     const generation = alive.current, requestId = ++loadId.current
+    if (resetSelection) initialized.current = false
+    previewId.current++
+    setPreviewing(false); setPreview(null); setReason(''); setReview(false)
     setLoading(true); setError('')
     try {
       const results = await Promise.allSettled([api.inputs(scope), api.candidates(scope)])
       if (generation !== alive.current || requestId !== loadId.current) return
       const a = results[0], b = results[1]
-      if (a.status !== 'fulfilled' || b.status !== 'fulfilled') { setError('任务输入暂不可用，请重试。'); return }
+      if (a.status !== 'fulfilled' || b.status !== 'fulfilled') { setInputs(null); setCandidates(null); setError('任务输入暂不可用，请重试。'); return }
       if (!a.value.ok || !b.value.ok) {
         const failure = !a.value.ok ? a.value : !b.value.ok ? b.value : null
         setError(failure?.error ?? '任务输入暂不可用。')
@@ -53,19 +84,45 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
         return
       }
       const read = a.value.value, available = b.value.value
+      if (read.instanceId !== available.instanceId || read.epoch !== available.epoch || read.authorizationRevision !== available.authorizationRevision ||
+        read.projectId !== available.projectId || read.spaceId !== spaceId || available.spaceId !== spaceId ||
+        read.taskId !== taskId || available.taskId !== taskId || read.taskCreatedAt !== taskCreatedAt || available.taskCreatedAt !== taskCreatedAt) {
+        setInputs(null); setCandidates(null)
+        setError('任务或访问权限已变化，请重新核对。')
+        return
+      }
       setInputs(read); setCandidates(available)
       const recommended = new Set(available.ruleRecommendations.filter(item => item.recommended).map(item => item.versionId))
       const suggestedRules = available.rules.filter(rule => rule.settings.kind === 'rule' && (rule.settings.obligation === 'required' || recommended.has(rule.versionId)))
         .map(rule => ({ packageId: rule.packageId, versionId: rule.versionId }))
       if (!initialized.current || resetSelection) {
-        setSelection(read.current ? { documents: read.current.documents.map(doc => ({ documentId: doc.documentId, versionId: doc.versionId })), rules: read.current.rules.map(rule => ({ packageId: rule.packageId, versionId: rule.versionId })), template: read.current.template ? { packageId: read.current.template.packageId, versionId: read.current.template.versionId } : null } : { documents: available.documents.filter(doc => doc.kind === 'prd').map(doc => ({ documentId: doc.documentId, versionId: doc.versionId })), rules: suggestedRules, template: null })
+        setCriteriaDraft(null); setDraftSource(undefined)
+        setSelection(read.current ? {
+          documents: read.current.documents.map(doc => ({ documentId: doc.documentId, versionId: doc.versionId })),
+          rules: read.current.rules.map(rule => ({ packageId: rule.packageId, versionId: rule.versionId })),
+          template: read.current.template ? { packageId: read.current.template.packageId, versionId: read.current.template.versionId } : null,
+        } : {
+          documents: available.documents.filter(doc => doc.kind === 'prd').map(doc => ({ documentId: doc.documentId, versionId: doc.versionId })),
+          rules: suggestedRules,
+          template: resetSelection ? null : suggestedEngineeringTemplate(read, available.templates, workspaceKey),
+        })
         setSelectionRevision(read.revision); initialized.current = true
         rulesEdited.current = false
       } else if (!read.current && !rulesEdited.current) setSelection(value => ({ ...value, rules: suggestedRules }))
-    } catch { if (generation === alive.current) setError('任务输入暂不可用，请重试。') }
+    } catch {
+      if (generation === alive.current && requestId === loadId.current) {
+        setInputs(null)
+        setCandidates(null)
+        setError('任务输入暂不可用，请重试。')
+      }
+    }
     finally { if (generation === alive.current && requestId === loadId.current) setLoading(false) }
   }
-  const commands = useGovernanceCommands(api, { ...scope, lane: 'inputs' }, () => { setReview(false); void load(true) })
+  const commands = useGovernanceCommands(api, { ...scope, lane: 'inputs' }, () => {
+    setReview(false)
+    void load(true)
+    void onCommitted?.()
+  })
   useEffect(() => { alive.current++; void load(); return () => { alive.current++; previewId.current++ } }, [api, workspaceKey, spaceId, taskId, taskCreatedAt])
   useEffect(() => {
     if (seenRefresh.current[0] === refreshRevision && seenRefresh.current[1] === workspaceRevision) return
@@ -75,17 +132,62 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     void load()
   }, [refreshRevision, workspaceRevision])
   const current = inputs?.current
+  const adoption = inputs?.adoption
+  const selectedView = request?.document
+  const pending = selectedView?.document.latestSubmission
+  const approval = pending?.status === 'pending' && pending.versionId === selectedView?.selected.versionId && pending.bodyDigest === selectedView.selected.bodyDigest
+    ? { documentId: pending.documentId, submissionId: pending.submissionId, bodyDigest: pending.bodyDigest, expectedRevision: selectedView.document.revision }
+    : undefined
+  const provisional: TaskMaterialInputReference | undefined = selectedView && {
+    documentId: selectedView.document.documentId, versionId: selectedView.selected.versionId, kind: selectedView.document.kind,
+    title: selectedView.selected.title, bodyDigest: selectedView.selected.bodyDigest, byteLength: selectedView.selected.byteLength,
+    spaceId: selectedView.document.spaceId, taskCreatedAt: selectedView.document.taskCreatedAt
+  }
+  useEffect(() => {
+    if (!request || !provisional) return
+    setSelection(value => ({
+      ...value, documents: [...value.documents.filter(doc => doc.documentId !== provisional.documentId),
+        { documentId: provisional.documentId, versionId: provisional.versionId }]
+    }))
+    setPreview(null)
+    setReview(true)
+  }, [request])
   const priorSelection: Selection = { documents: current?.documents.map(doc => ({ documentId: doc.documentId, versionId: doc.versionId })) ?? [], rules: current?.rules.map(rule => ({ packageId: rule.packageId, versionId: rule.versionId })) ?? [], template: current?.template ? { packageId: current.template.packageId, versionId: current.template.versionId } : null }
-  const dirty = !same(selection, priorSelection)
-  const stale = inputs !== null && selectionRevision !== inputs.revision
-  const locked = loading || commands.locked || !canAdopt || !!error
-  const docs = [...(candidates?.documents ?? []), ...(current?.documents ?? [])].filter((doc, i, all) => all.findIndex(other => other.documentId === doc.documentId && other.versionId === doc.versionId) === i)
+  const criteriaValues = criteriaDraft ?? adoption?.brief.acceptanceCriteria ?? []
+  const criteria = criteriaValues.map(value => value.trim())
+  const criteriaChanged = Boolean(adoption && taskInputCanonical(adoption.brief.acceptanceCriteria) !== taskInputCanonical(criteria))
+  const dirty = !same(selection, priorSelection) || criteriaChanged || Boolean(adoption && adoption.brief.sourceDigest !== current?.requirement?.brief.sourceDigest)
+  const staleRequest = Boolean(request && inputs && (!adoption || request.inputs.revision !== inputs.revision ||
+    request.inputs.instanceId !== inputs.instanceId || request.inputs.epoch !== inputs.epoch || request.inputs.projectId !== inputs.projectId ||
+    request.document.authorizationRevision !== inputs.authorizationRevision || request.document.document.taskId !== taskId ||
+    request.document.document.spaceId !== spaceId || request.document.document.taskCreatedAt !== taskCreatedAt ||
+    taskInputCanonical(request.inputs.adoption?.fence ?? null) !== taskInputCanonical(adoption.fence)))
+  const stale = inputs !== null && (selectionRevision !== inputs.revision || !!draftSource && draftSource !== adoption?.brief.sourceDigest)
+  const mayAdopt = canAdopt && (adoption?.canAdopt ?? true)
+  const locked = loading || commands.locked || !mayAdopt || !!error
+  const docs = [...(provisional && !staleRequest ? [provisional] : []), ...(candidates?.documents ?? []), ...(current?.documents ?? [])].filter((doc, i, all) => all.findIndex(other => other.documentId === doc.documentId && other.versionId === doc.versionId) === i)
   const rules = [...(candidates?.rules ?? []), ...(current?.rules ?? [])].filter((rule, i, all) => all.findIndex(other => other.packageId === rule.packageId && other.versionId === rule.versionId) === i)
   const templates = [...(candidates?.templates ?? []), ...(current?.template ? [current.template] : [])].filter((template, i, all) => all.findIndex(other => other.packageId === template.packageId && other.versionId === template.versionId) === i)
   const selectedDocs = selection.documents.map(ref => docs.find(doc => doc.documentId === ref.documentId && doc.versionId === ref.versionId)).filter((doc): doc is TaskMaterialInputReference => Boolean(doc))
   const selectedRules = selection.rules.map(ref => rules.find(rule => rule.packageId === ref.packageId && rule.versionId === ref.versionId)).filter((rule): rule is GovernanceVersion => Boolean(rule))
   const selectedTemplate = templates.find(template => template.packageId === selection.template?.packageId && template.versionId === selection.template.versionId)
-  const blockers = [...new Set(candidates?.blockers ?? [])]
+  const policy = selectedTemplate?.settings.kind === 'workflow-template' ? selectedTemplate.settings.collaboration : undefined
+  const roleIssue = useCrux(state => policy && state.snapshot ? workflowRoleIssue(policy, spaceId, state.snapshot) : '')
+  const approving = approval && selectedDocs.some(doc => doc.versionId === pending?.versionId) ? approval : undefined
+  const blockers = [...new Set(candidates?.blockers ?? [])].filter(message => !(approving && provisional?.kind === 'prd' && message.startsWith('PRD ')))
+  if (selectedDocs.some(doc => inputs?.withdrawnVersions?.includes(doc.versionId))) blockers.push('已选版本的批准已撤回，请改选有效版本。')
+  const impact = adoption && taskAdoptionImpact(current ?? null, adoption, selectedDocs, criteria)
+  if (adoption) {
+    if (['testing', 'acceptance'].includes(adoption.fence.stage ?? '')) blockers.push('调整本轮依据前，请先退回处理中。')
+    if (adoption.fence.stage === 'needs_info') blockers.push('请先完成待补充的问题。')
+    if (impact?.baseline && !adoption.canRevise) blockers.push('修订基线需要产品负责人确认。')
+    if (!selectedDocs.some(doc => doc.kind === 'prd') && !adoption.brief.description.trim()) blockers.push('请先补充任务描述。')
+    if (!criteria.length || criteria.some(item => !item)) blockers.push('请填写每条验收项的预期结果。')
+    if (new Set(criteria).size !== criteria.length) blockers.push('请合并重复的验收项。')
+    if (selectedDocs.length !== selection.documents.length || selectedRules.length !== selection.rules.length || selection.template && !selectedTemplate) {
+      blockers.push('已选版本有变化，请重新核对选择。')
+    }
+  }
   const ruleEntries = useMemo(() => {
     return [...new Map(rules.map(rule => [rule.packageId, rule])).entries()].map(([packageId, packageRule]) => {
       const versions = rules.filter(rule => rule.packageId === packageId)
@@ -119,15 +221,20 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     [filteredSecondaryRules]
   )
   const adoptionMissing = (candidates?.documents.some(doc => doc.kind === 'prd') && !selectedDocs.some(doc => doc.kind === 'prd')) || candidates?.rules.some(rule => rule.settings.kind === 'rule' && rule.settings.obligation === 'required' && !selectedRules.some(selected => selected.packageId === rule.packageId && selected.settings.kind === 'rule' && selected.settings.obligation === 'required'))
+  const blocked = locked || stale || staleRequest || Boolean(roleIssue) || blockers.length > 0 || Boolean(adoptionMissing) || !dirty ||
+    !adoption && !selectedDocs.length && !selectedRules.length && !selectedTemplate
   const change = (value: Selection): void => {
     if (value.rules !== selection.rules) rulesEdited.current = true
-    setSelection(value); setReview(false); setPreview(null); previewId.current++
+    setSelection(value); setReview(false); setPreview(null); setPreviewing(false); previewId.current++
   }
   const showDocument = async (doc: TaskMaterialInputReference): Promise<void> => {
     if (typeof api.readDocument !== 'function') { setError('当前客户端尚不支持固定正文比较，请更新客户端后重试。'); return }
     const generation = alive.current, requestId = ++previewId.current, previous = current?.documents.find(item => item.documentId === doc.documentId)
     setPreviewing(true); setPreview(null); setError('')
-    const [a, b] = await Promise.allSettled([api.readDocument({ ...scope, reference: doc }), previous && previous.versionId !== doc.versionId ? api.readDocument({ ...scope, reference: previous }) : Promise.resolve(null)])
+    const proposed = selectedView && doc.versionId === provisional?.versionId && !staleRequest
+      ? Promise.resolve({ ok: true as const, value: { text: selectedView.text, canWithdraw: false } })
+      : api.readDocument({ ...scope, reference: doc })
+    const [a, b] = await Promise.allSettled([proposed, previous && previous.versionId !== doc.versionId ? api.readDocument({ ...scope, reference: previous }) : Promise.resolve(null)])
     if (generation !== alive.current || requestId !== previewId.current) return
     setPreviewing(false)
     if (a.status !== 'fulfilled' || !a.value.ok || b.status === 'rejected' || b.value && !b.value.ok) { setError(a.status === 'fulfilled' && !a.value.ok ? a.value.error : '固定正文无法读取，请核对访问权限。'); return }
@@ -143,13 +250,16 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     setPreview({ title: ref.title, selected: { title: `选择版本 v${ref.number}`, text: a.value.value.text }, previous: b.value?.ok ? { title: `当前采用 v${previous?.number}`, text: b.value.value.text } : null, withdrawal: null })
   }
   const adopt = async (): Promise<void> => {
-    if (!inputs || !review || locked || stale || !dirty || blockers.length || adoptionMissing) return
+    if (!inputs || !review || blocked) return
     const generation = alive.current
-    const receipt = await commands.submit({ commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, action: 'adopt', spaceId, taskCreatedAt, ...selection })
+    const receipt = await commands.submit({
+      commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, action: 'adopt', spaceId, taskCreatedAt, ...selection,
+      ...(adoption ? { adoption: { fence: adoption.fence, ...(criteriaChanged ? { criteria } : {}), ...(approving ? { approve: approving } : {}) } } : {})
+    })
     if (!receipt || !('taskId' in receipt) || generation !== alive.current) return
     const read = await api.inputs(scope)
     if (generation !== alive.current) return
-    if (read.ok && read.value.current) {
+    if (read.ok && read.value.current && read.value.current.bundleId === receipt.bundleId && read.value.current.digest === receipt.digest) {
       try { await onAdopted?.(read.value.current) }
       catch { if (generation === alive.current) setError('团队输入已采纳；本机衔接未确认，请从原任务核对后继续。') }
     }
@@ -172,18 +282,40 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
       <Button size="sm" variant="ghost" disabled={commands.busy || previewing} onClick={() => void showRule(selected, current?.rules.find(rule => rule.packageId === packageId))}>比较正文</Button>
     </div>
   }
-  return <section aria-label="任务固定输入" className="my-card min-w-0 space-y-4 p-4">
-    <header className="flex flex-wrap items-center gap-2"><FileText size={16} className="text-my-tertiary" /><h3 className="flex-1 text-my-sm font-medium text-my-primary">任务固定输入</h3>{current && <span className="my-chip text-my-secondary">已采纳 r{current.revision}</span>}<Button size="sm" variant="ghost" disabled={loading || commands.busy} onClick={() => { void load(); void commands.refreshPending() }}><RefreshCw size={14} />刷新</Button></header>
+  return <section aria-label="本轮采用" className="min-w-0 space-y-4">
+    <header className="flex flex-wrap items-center gap-2"><FileText size={16} className="text-my-tertiary" /><h3 className="flex-1 text-my-sm font-medium text-my-primary">本轮依据</h3>{current && <span className="my-item-description tabular-nums">第 {current.revision} 版</span>}<Button size="sm" variant="ghost" disabled={loading || commands.busy} onClick={() => { void load(); void commands.refreshPending() }}><RefreshCw size={14} />刷新</Button></header>
     {loading && !inputs && <p role="status" className="text-my-xs text-my-secondary">正在核对任务输入…</p>}
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重新核对</Button></p>}
     {inputs && <>
       {inputs.admission.status !== 'ready' && <div role="status" className="space-y-1 rounded-my-base bg-my-layer-1 p-3 text-my-xs text-my-warning-text">{inputs.admission.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}</div>}
-      {inputs.legacySummary && <div className="rounded-my-base bg-my-layer-1 p-3"><p className="text-my-xs text-my-secondary">本任务尚无必需共享资料，可使用当前正式任务摘要。</p><p className="mt-2 text-my-sm text-my-primary">{inputs.legacySummary.title}</p><SummaryDisclosure className="mt-2 text-my-xs text-my-tertiary" summary="固定摘要信息"><code className="break-all">{inputs.legacySummary.bodyDigest}</code></SummaryDisclosure></div>}
+      {inputs.legacySummary && <p className="my-item-description">可以直接采用任务描述和验收项。</p>}
+      {adoption && mayAdopt && adoption.canRevise && <TaskCriteriaEditor criteria={criteriaValues}
+        disabled={locked || ['testing', 'acceptance', 'needs_info', 'done'].includes(adoption.fence.stage ?? '')}
+        structured={Boolean(adoption.fence.baselineId)} onChange={items => {
+          if (!criteriaDraft) setDraftSource(adoption.brief.sourceDigest)
+          setCriteriaDraft(items)
+          setReview(false)
+        }} />}
       <div className="space-y-4">
-        <div><h4 className="mb-2 text-my-xs font-medium text-my-secondary">已批准文档</h4>{docs.length === 0 && <p className="text-my-xs text-my-tertiary">暂无可采用的批准文档。</p>}{[...new Set(docs.map(doc => doc.documentId))].map(documentId => {
+        {!!docs.length && <div><h4 className="mb-2 text-my-xs font-medium text-my-secondary">任务文档</h4>{[...new Set(docs.map(doc => doc.documentId))].map(documentId => {
           const versions = docs.filter(doc => doc.documentId === documentId), chosen = selection.documents.find(doc => doc.documentId === documentId), latest = versions[0], previous = current?.documents.find(doc => doc.documentId === documentId)
-          return <div key={documentId} className="flex min-w-0 flex-wrap items-center gap-2 border-b border-my-line py-2"><label className={`flex min-w-0 basis-full items-center gap-2 text-my-sm text-my-primary sm:basis-auto sm:flex-1 ${locked ? 'cursor-not-allowed' : 'cursor-pointer'}`}><Checkbox disabled={locked} checked={!!chosen} ariaLabel={`${docName[latest.kind]} · ${latest.title}`} onChange={checked => change({ ...selection, documents: checked ? [...selection.documents, { documentId, versionId: latest.versionId }] : selection.documents.filter(doc => doc.documentId !== documentId) })} /><span>{docName[latest.kind]} · {latest.title}</span></label><Select ariaLabel={`${docName[latest.kind]} 固定版本`} size="sm" className="max-w-full text-my-xs sm:w-auto" value={chosen?.versionId ?? latest.versionId} disabled={locked || !chosen} onChange={val => change({ ...selection, documents: selection.documents.map(doc => doc.documentId === documentId ? { documentId, versionId: val } : doc) })} options={versions.map(version => ({ value: version.versionId, label: `${version.versionId === previous?.versionId ? '当前采用' : '已批准候选'} · ${short(version.bodyDigest)}` }))} />{materialsApi && <Button size="sm" variant="ghost" disabled={commands.busy || previewing} onClick={() => void showDocument(versions.find(doc => doc.versionId === chosen?.versionId) ?? latest)}>比较正文</Button>}</div>
-        })}</div>
+          const selected = versions.find(doc => doc.versionId === chosen?.versionId) ?? latest
+          return <div key={documentId} className="flex min-w-0 flex-wrap items-center gap-2 border-b border-my-line py-2">
+            <label className="flex min-w-0 flex-auto items-center gap-2">
+              <Checkbox disabled={locked} checked={!!chosen} ariaLabel={`${docName[selected.kind]} · ${selected.title}`}
+                onChange={checked => change({ ...selection, documents: checked ? [...selection.documents, { documentId, versionId: latest.versionId }] : selection.documents.filter(doc => doc.documentId !== documentId) })} />
+              <span className="my-item-title break-words">{docName[selected.kind]} · {selected.title}</span>
+            </label>
+            <Select ariaLabel={`${docName[latest.kind]} 固定版本`} size="sm" className="max-w-full text-my-xs sm:w-auto"
+              value={selected.versionId} disabled={locked || !chosen}
+              onChange={val => change({ ...selection, documents: selection.documents.map(doc => doc.documentId === documentId ? { documentId, versionId: val } : doc) })}
+              options={versions.map(version => {
+                const label = version.versionId === pending?.versionId && approval ? '待批准' : version.versionId === previous?.versionId ? '本轮采用' : '已批准'
+                return { value: version.versionId, label: `${label} · ${short(version.bodyDigest)}` }
+              })} />
+            {materialsApi && <Button size="sm" variant="ghost" disabled={commands.busy || previewing} onClick={() => void showDocument(selected)}>比较正文</Button>}
+          </div>
+        })}</div>}
         <div><h4 className="mb-2 text-my-xs font-medium text-my-secondary">团队规则</h4>{rules.length === 0 && <p className="text-my-xs text-my-tertiary">暂无发布规则。</p>}
           {primaryRules.map(renderRuleRow)}
           {secondaryRules.length > 0 && (
@@ -236,14 +368,41 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
         </div>
         <Field label="流程模板"><Select ariaLabel="任务流程模板" value={selection.template ? `${selection.template.packageId}:${selection.template.versionId}` : ''} disabled={locked} onChange={val => { const template = templates.find(item => `${item.packageId}:${item.versionId}` === val); change({ ...selection, template: template ? { packageId: template.packageId, versionId: template.versionId } : null }) }} options={[{ value: '', label: '沿用当前正式任务阶段' }, ...templates.map(template => ({ value: `${template.packageId}:${template.versionId}`, label: `${template.title} · v${template.number}${current?.template?.versionId === template.versionId ? ' · 当前采用' : ''}` }))]} /></Field>
         {selectedTemplate && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary"><span className="flex-1">{selectedTemplate.settings.kind === 'workflow-template' && selectedTemplate.settings.nodes.map(node => node.label).join(' → ')}</span><Button size="sm" variant="ghost" disabled={commands.busy || previewing} onClick={() => void showRule(selectedTemplate, current?.template ?? undefined)}>比较流程正文</Button></div>}
-        {selectedTemplate?.settings.kind === 'workflow-template' && selectedTemplate.settings.collaboration && <CollaborationPolicySummary policy={selectedTemplate.settings.collaboration} />}
+        {selectedTemplate?.settings.kind === 'workflow-template' && selectedTemplate.settings.execution &&
+          <ExecutionDefinitionPreview definition={selectedTemplate.settings.execution} collaboration={!!selectedTemplate.settings.collaboration} />}
+        {selectedTemplate?.settings.kind === 'workflow-template' && selectedTemplate.settings.collaboration && (
+          <CollaborationPolicySummary
+            policy={selectedTemplate.settings.collaboration}
+            spaceId={spaceId}
+            selection={{ taskId, taskCreatedAt, template: selectedTemplate, documents: selectedDocs }}
+            previous={current?.template?.settings.kind === 'workflow-template' ? current.template.settings.collaboration : undefined}
+          />
+        )}
       </div>
       {previewing && <p role="status" className="text-my-xs text-my-secondary">正在读取受权固定正文…</p>}
       {preview && <div className="space-y-3 rounded-my-base border border-my-line p-3"><header className="flex items-center gap-2"><h4 className="min-w-0 flex-1 text-my-sm font-medium text-my-primary">{preview.title}</h4><Button size="sm" variant="ghost" onClick={() => { setPreview(null); setReason('') }}>关闭比较</Button></header><div className={`grid gap-4 ${preview.previous ? 'lg:grid-cols-2' : ''}`}>{[preview.previous, preview.selected].filter((item): item is NonNullable<typeof item> => Boolean(item)).map((item, i) => <div key={i} className="min-w-0"><h5 className="mb-2 text-my-xs font-medium text-my-secondary">{item.title}</h5><div className="my-scrollbar max-h-80 overflow-auto"><TeamMarkdown text={item.text} identity={`${workspaceKey}:${taskId}:${item.title}:${i}`} /></div></div>)}</div>{preview.withdrawal && <SummaryDisclosure className="border-t border-my-line pt-3 text-my-xs text-my-secondary" summary="撤回该版批准并要求重审"><div className="space-y-2"><p>保留原输入和历史回执，后续执行需要重新审阅。</p><textarea className={textareaClass} aria-label="文档批准撤回原因" maxLength={2000} placeholder="撤回原因" value={reason} onChange={event => setReason(event.target.value)} /><Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => { if (inputs && preview.withdrawal) void commands.submit({ action: 'withdrawDocument', commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, spaceId, taskCreatedAt, ...preview.withdrawal, reason }) }}>确认撤回批准</Button></div></SummaryDisclosure>}</div>}
       {blockers.length > 0 && <div role="alert" className="space-y-1 text-my-xs text-my-warning-text">{blockers.map(blocker => <p key={blocker}>{blocker}</p>)}</div>}
-      {stale && <p role="alert" className="text-my-xs text-my-warning-text">共享输入已变更，选择仍保留。<Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { setSelectionRevision(inputs.revision); setReview(false) }}>已比较，按当前修订继续选择</Button></p>}
-      {canAdopt && <div className="flex flex-wrap items-center gap-2 border-t border-my-line pt-3"><Button size="sm" variant="primary" disabled={locked || stale || blockers.length > 0 || !!adoptionMissing || !dirty || !selectedDocs.length && !selectedRules.length && !selectedTemplate} onClick={() => setReview(true)}>比较并采纳</Button>{dirty && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void load(true)}>恢复当前采用选择</Button>}{adoptionMissing && <span className="text-my-xs text-my-warning-text">请选择必需 PRD 与规则。</span>}</div>}
-      {review && <div aria-label="确认采纳固定输入" className="space-y-3 rounded-my-base border border-my-line bg-my-layer-1 p-3"><h4 className="text-my-sm font-medium text-my-primary">{current ? `从输入 r${current.revision} 采纳新版本` : '首次采纳固定输入'}</h4><ul className="space-y-1 text-my-xs text-my-secondary">{selectedDocs.map(doc => <li key={doc.documentId}>{docName[doc.kind]} · {doc.title} · {short(doc.bodyDigest)}</li>)}{selectedRules.map(rule => <li key={rule.packageId}>{rule.title} · v{rule.number} · {short(rule.bodyDigest)}</li>)}{selectedTemplate && <li>{selectedTemplate.title} · v{selectedTemplate.number}</li>}</ul><p className="text-my-xs text-my-secondary">旧输入与本机编辑保留；运行中的会话继续使用原输入，新输入在安全边界核对后用于新的执行尝试。</p><div className="flex gap-2"><Button size="sm" variant="primary" disabled={locked || stale || !dirty} onClick={() => void adopt()}><Check size={14} />确认采纳固定输入</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setReview(false)}>取消</Button></div></div>}
+      {stale && <div role="alert" className="space-y-2 text-my-xs text-my-warning-text">
+        <p>任务依据已变化，你的选择仍保留。</p>
+        {adoption?.brief.acceptanceCriteria.map((item, index) => <p key={index}>当前验收项 · {item}</p>)}
+        <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => {
+          setSelectionRevision(inputs.revision); setDraftSource(adoption?.brief.sourceDigest); setReview(false)
+        }}>已比较，按当前修订继续选择</Button>
+      </div>}
+      {staleRequest && <p role="alert" className="text-my-xs text-my-warning-text">评审或采用依据已更新，请重新阅读原文。</p>}
+      {mayAdopt && <div className="flex flex-wrap items-center gap-2 border-t border-my-line pt-3">
+        {!review && <Button size="sm" variant="primary" disabled={blocked} onClick={() => setReview(true)}>预览本轮采用</Button>}
+        {(dirty || request) && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { documents?.setRequest(null); void load(true) }}>恢复当前采用选择</Button>}
+        {adoptionMissing && <span className="text-my-xs text-my-warning-text">请选择必需的需求说明和规则。</span>}
+      </div>}
+      {review && mayAdopt && !staleRequest && <div aria-label="确认本轮采用" className="space-y-3 rounded-my-base border border-my-line bg-my-layer-1 p-3">
+        <h4 className="text-my-sm font-medium text-my-primary">{approving ? `批准 v${selectedView?.selected.number} 并采用` : '确认本轮依据'}</h4>
+        <TaskAdoptionReview inputs={inputs} documents={selectedDocs} rules={selectedRules} template={selectedTemplate} criteria={criteria} impact={impact} />
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" disabled={blocked} onClick={() => void adopt()}><Check size={14} />{approving ? '批准并采用' : '确认本轮采用'}</Button>
+          <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setReview(false)}>取消</Button>
+        </div>
+      </div>}
       {current && <SummaryDisclosure summary="当前输入回执"><p className="break-all">{current.bundleId}</p><code className="break-all">{current.digest}</code><p className="mt-1">采纳人 {current.adoptedBy} · {new Date(current.adoptedAt).toLocaleString()}</p></SummaryDisclosure>}
     </>}
     <GovernanceRecovery commands={commands} />

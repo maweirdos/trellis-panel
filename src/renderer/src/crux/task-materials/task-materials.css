@@ -4,3 +4,9 @@
   gap: 0;
   border: 0;
 }
+
+.task-material-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.75rem;
+}
