@@ -124,6 +124,27 @@ export function warmSpaceGitForSpace(spaceId: string | null): void {
   if (repoPath) warmGitRepoHistory(repoPath)
 }
 
+/** 原子化地将本地 Git 仓库绑定到指定团队空间（只写当前空间映射，不污染全局或个人目录）。 */
+export function bindSpaceGitRepo(spaceId: string | null, path: string): void {
+  const trimmed = path.trim()
+  if (!trimmed) return
+  const scopeKey = spaceId ? `space:${spaceId}` : 'global'
+  const key = projectRootKey(trimmed)
+
+  const pinnedMap = readRecord<string[]>(PINNED_KEY)
+  const existing = pinnedMap[scopeKey] ?? []
+  pinnedMap[scopeKey] = [trimmed, ...existing.filter((item) => projectRootKey(item) !== key)]
+  writeRecord(PINNED_KEY, pinnedMap)
+
+  const selectedMap = readRecord<string>(SELECTED_KEY)
+  selectedMap[scopeKey] = trimmed
+  writeRecord(SELECTED_KEY, selectedMap)
+
+  if (spaceId) {
+    useCollaborationPlatform.getState().rememberProjectRepo(`space:${spaceId}`, trimmed)
+  }
+}
+
 export interface SpaceGitReposState {
   choices: GitRepoChoice[]
   selectedPath: string | null
@@ -131,6 +152,7 @@ export interface SpaceGitReposState {
   picking: boolean
   pickError: string | null
   selectPath: (path: string) => void
+  pinPath: (path: string) => void
   pickAndAddRepo: () => Promise<string | null>
   removePinnedRepo: (path: string) => void
 }
@@ -289,6 +311,29 @@ export function useSpaceGitRepos(spaceId: string | null): SpaceGitReposState {
     [choices, rememberProjectRepo, scopeKey, spaceId]
   )
 
+  const pinPath = useCallback(
+    (path: string): void => {
+      const trimmed = path.trim()
+      if (!trimmed) return
+      setPickError(null)
+      setPinnedMap((prev) => {
+        const existing = prev[scopeKey] ?? []
+        const key = projectRootKey(trimmed)
+        const nextList = [trimmed, ...existing.filter((item) => projectRootKey(item) !== key)]
+        const next = { ...prev, [scopeKey]: nextList }
+        writeRecord(PINNED_KEY, next)
+        return next
+      })
+      if (spaceId) rememberProjectRepo(`space:${spaceId}`, trimmed)
+      setSelectedMap((prev) => {
+        const next = { ...prev, [scopeKey]: trimmed }
+        writeRecord(SELECTED_KEY, next)
+        return next
+      })
+    },
+    [rememberProjectRepo, scopeKey, spaceId]
+  )
+
   const pickAndAddRepo = useCallback(async (): Promise<string | null> => {
     const bridge = taskExecutionApi()
     if (!bridge) {
@@ -353,6 +398,7 @@ export function useSpaceGitRepos(spaceId: string | null): SpaceGitReposState {
     picking,
     pickError,
     selectPath,
+    pinPath,
     pickAndAddRepo,
     removePinnedRepo
   }
