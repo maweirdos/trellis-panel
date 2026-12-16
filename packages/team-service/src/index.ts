@@ -52,6 +52,13 @@ export async function createTeamService(input: TeamServiceConfigInput): Promise<
   })
   try {
     await app.register(cookie)
+    // A cold task view loads about 100 bundled files. Keep their requests
+    // (including 304s) out of the team's API and event polling budget.
+    app.addHook('onRoute', route => {
+      if (route.url === '/assets/*') {
+        route.config = { ...route.config, rateLimit: { max: 1200, timeWindow: '1 minute' } }
+      }
+    })
     await app.register(rateLimit, { max: 300, timeWindow: '1 minute' })
     const auth = new TeamAuthentication(config, store)
     auth.registerRoutes(app)

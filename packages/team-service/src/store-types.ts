@@ -17,10 +17,10 @@ export type StoreOperation = 'health' | 'createLogin' | 'consumeLogin' | 'comple
   | 'cruxSnapshot' | 'cruxCommand' | 'cruxHead' | 'taskDevelopmentContext'
   | FeishuMemberOperation
   | 'taskProgressRead' | 'taskProgressCommand' | 'taskProgressReceipt'
-  | 'taskExecutionRead' | 'taskExecutionCommand' | 'taskExecutionReconcile' | 'taskExecutionHistory' | 'taskExecutionArtifact'
+  | 'taskExecutionRead' | 'taskExecutionCommand' | 'taskExecutionCancelClaim' | 'taskExecutionReconcile' | 'taskExecutionHistory' | 'taskExecutionArtifact'
   | 'executionInputRead' | 'executionInputResource' | 'executionInputCommand' | 'executionInputReconcile'
   | 'cutoverCommand' | 'cutoverReconcile' | 'cutoverRead' | 'cutoverTask'
-  | 'importCommand' | 'importReconcile' | 'importNamespaces' | 'importItems' | 'importRead' | 'importBatch'
+  | 'importCommand' | 'importReconcile' | 'importNamespaces' | 'importMappings' | 'importItems' | 'importRead' | 'importBatch'
   | 'taskMaterialList' | 'taskMaterialRead' | 'taskMaterialVersions' | 'taskMaterialSubmissions' | 'taskMaterialCommand' | 'taskMaterialReceipt' | 'taskSourcePartRead' | 'taskSourcePartPut'
   | 'governanceList' | 'governanceRead' | 'governanceCommand' | 'governanceReceipt'
   | 'taskInputRead' | 'taskInputCandidates' | 'taskInputRecommendedCandidates' | 'taskInputRevision' | 'taskInputReadDocument' | 'taskInputCommand' | 'taskInputReceipt'

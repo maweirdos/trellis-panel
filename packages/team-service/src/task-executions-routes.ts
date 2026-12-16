@@ -20,7 +20,9 @@ export async function registerTaskExecutionRoutes(api: FastifyInstance, store: T
     const params = paramsSchema.parse(request.params), query = teamExecutionReadQuerySchema.parse(request.query)
     return { ok: true, value: await store.call('taskExecutionRead', { actor: auth.principal(request).actor, task: { ...params, instanceId: query.instanceId, spaceId: query.spaceId, taskCreatedAt: query.taskCreatedAt } }) }
   })
-  for (const [suffix, operation] of [['/commands', 'taskExecutionCommand'], ['/reconcile', 'taskExecutionReconcile']] as const) {
+  for (const [suffix, operation] of [
+    ['/commands', 'taskExecutionCommand'], ['/reconcile', 'taskExecutionReconcile'], ['/cancel-claim', 'taskExecutionCancelClaim'],
+  ] as const) {
     api.post(path + suffix, async request => {
       const params = paramsSchema.parse(request.params); version(request.body)
       const command = teamExecutionCommandSchema.parse(request.body)

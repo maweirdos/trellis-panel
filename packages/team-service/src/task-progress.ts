@@ -16,10 +16,15 @@ import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
 
 const RECEIPTS_PER_TASK = 32
-type Host = Pick<CruxWorkspaceHost, 'identity' | 'transaction' | 'get' | 'all' | 'run' | 'authenticate' | 'project'> & { assertNoExecutionWriter(projectId: string, taskId: string): void; assertCutoverBind(projectId: string, taskId: string): void }
+type Host = Pick<CruxWorkspaceHost, 'identity' | 'transaction' | 'get' | 'all' | 'run' | 'authenticate' | 'project'> & {
+  assertNoExecutionWriter(projectId: string, taskId: string): void
+  assertCutoverBind(projectId: string, taskId: string): void
+  progressChanged(task: Pick<Authority, 'projectId' | 'spaceId' | 'taskId' | 'taskCreatedAt'>): void
+  executionSummary(actor: StoreActor, task: Pick<Authority, 'projectId' | 'spaceId' | 'taskId' | 'taskCreatedAt'>): TeamTaskProgressDto['execution']
+}
 type Current = { generation: number; binding: TeamTaskProgressBinding | null; progress: TeamTaskProgressRecord | null; ownerKey: string | null }
 type ResourceFence = { fence: string; resourceAvailable: boolean }
-type Authority = ResourceFence & { principal: StorePrincipal; projectId: string; taskId: string; spaceId: string }
+type Authority = ResourceFence & { principal: StorePrincipal; projectId: string; taskId: string; spaceId: string; taskCreatedAt: string }
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
 // A one-way actor fence, never a stored bearer token, browser cookie or native path.
 const ownerKey = (actor: StoreActor): string => hash(`task-progress:${actor.kind}:${actor.credentialHash}`)
@@ -92,7 +97,7 @@ export class TeamTaskProgress {
     const handler = this.host.get('SELECT p.userId FROM people p JOIN project_members pm ON pm.userId=p.userId JOIN projects pr ON pr.projectId=pm.projectId JOIN team_members tm ON tm.teamId=pr.teamId AND tm.userId=p.userId WHERE p.userId=? AND pm.projectId=? AND p.active=1 AND pm.active=1 AND tm.active=1', handlerId, projectId)
     if (!handler || !space.memberIds.includes(handlerId)) conflict('TASK_PROGRESS_INACTIVE', 'Task handler is no longer an active space member')
     if (writing && (space.archived || handlerId !== principal.person.userId)) throw new TeamServiceError('TASK_PROGRESS_FORBIDDEN', 'Only the current handler can report progress in an active space', 403)
-    return { principal, projectId, taskId, spaceId: task.spaceId, ...taskProgressFence(this.host, projectId, task) }
+    return { principal, projectId, taskId, spaceId: task.spaceId, taskCreatedAt: task.createdAt, ...taskProgressFence(this.host, projectId, task) }
   }
 
   private current(authority: Authority): Current {
@@ -113,13 +118,18 @@ export class TeamTaskProgress {
   }
 
   private view(authority: Authority, current: Current): TeamTaskProgressDto {
+    const binding = current.binding?.source.kind === 'desktop' && current.ownerKey !== ownerKey(authority.principal.actor)
+      ? { ...current.binding, deviceId: null, source: { kind: 'desktop', sessionId: 'private', engine: 'private', directoryName: '团队设备' } }
+      : current.binding
     return teamTaskProgressDtoSchema.parse({ ...this.host.identity(), projectId: authority.projectId, taskId: authority.taskId, spaceId: authority.spaceId,
-      generation: current.generation, binding: current.binding, progress: current.progress, serverTime: Date.now() })
+      generation: current.generation, binding, progress: current.progress, serverTime: Date.now() })
   }
 
   read(actor: StoreActor, raw: Record<string, unknown>): TeamTaskProgressDto {
     const authority = this.authorize(actor, raw)
-    return this.view(authority, this.current(authority))
+    const value = this.view(authority, this.current(authority))
+    if (raw.includeExecution && !value.binding) value.execution = this.host.executionSummary(actor, authority)
+    return value
   }
 
   receipt(actor: StoreActor, raw: Record<string, unknown>): TeamTaskProgressReceipt | null {
@@ -139,7 +149,7 @@ export class TeamTaskProgress {
     return this.host.transaction(() => {
       const authority = this.authorize(actor, raw, true)
       const identity = this.host.identity(), actorKey = ownerKey(actor)
-      if (this.host.get("SELECT commandId FROM commands WHERE userId=? AND commandId=? AND kind='taskExecutionCommand'", authority.principal.person.userId, input.commandId)) conflict('COMMAND_CONFLICT', 'Command UUID already belongs to a v2 execution operation')
+      if (this.host.get("SELECT commandId FROM commands WHERE userId=? AND commandId=? AND kind IN ('taskExecutionCommand','taskExecutionCancelClaim')", authority.principal.person.userId, input.commandId)) conflict('COMMAND_CONFLICT', 'Command UUID already belongs to a v2 execution operation')
       if (input.expectedEpoch !== identity.epoch) conflict('WORKSPACE_EPOCH_CHANGED', 'Reload task progress and reconcile the original command after service recovery')
       // Parsed objects have a fixed schema order: equivalent JSON key order hashes identically.
       const requestHash = hash(JSON.stringify({ projectId: authority.projectId, taskId: authority.taskId, input }))
@@ -174,6 +184,7 @@ export class TeamTaskProgress {
       this.host.run('INSERT INTO crux_task_progress_receipts(projectId,taskId,commandId,userId,ownerKey,requestHash,receiptJson,createdAt) VALUES(?,?,?,?,?,?,?,?)', authority.projectId, authority.taskId, input.commandId, authority.principal.person.userId, actorKey, requestHash, JSON.stringify(receipt), receipt.committedAt)
       // Evict receipt bodies only; command identities must still reject changed payloads.
       this.host.run('DELETE FROM crux_task_progress_receipts WHERE projectId=? AND taskId=? AND rowid NOT IN (SELECT rowid FROM crux_task_progress_receipts WHERE projectId=? AND taskId=? ORDER BY rowid DESC LIMIT ?)', authority.projectId, authority.taskId, authority.projectId, authority.taskId, RECEIPTS_PER_TASK)
+      this.host.progressChanged(authority)
       return { status: 'committed', commandId: input.commandId, result: this.view(authority, current) }
     })
   }

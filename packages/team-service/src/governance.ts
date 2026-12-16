@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
+import { collaborationPolicyForStage, workflowRoleIssue } from '../../../src/shared/team-collaboration-policy'
 import type { CruxSpace } from '../../../src/shared/crux'
 import {
   governanceCommandSchema, governanceListQuerySchema, governancePackageSchema, governanceReceiptSchema, governanceVersionSchema,
@@ -12,6 +13,7 @@ import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamServiceError } from './errors'
 import { createStoredDecoder } from './stored-decoder'
+import { workcopyRestricted } from './rule-storage'
 import type { TaskMaterialsHost } from './task-materials'
 import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 import type { StoreActor, StorePrincipal } from './store-types'
@@ -102,10 +104,18 @@ export class TeamGovernance {
   }
 
   read(principal: StorePrincipal, raw: Record<string, unknown>): unknown {
-    const query = z.object({ versionId: teamIdSchema.optional() }).strict().parse(raw.query ?? {})
+    const query = z.union([
+      z.strictObject({ versionId: teamIdSchema.optional(), history: z.literal('1').optional() }),
+      z.strictObject({ versionId: teamIdSchema, workcopy: z.literal('1') }),
+    ]).parse(raw.query ?? {})
     const ctx = this.context(principal, teamIdSchema.parse(raw.projectId), teamTaskProgressResourceIdSchema.parse(raw.spaceId))
-    const pkg = this.package(ctx, teamIdSchema.parse(raw.packageId)), selected = this.version(ctx, pkg.packageId, query.versionId ?? pkg.draft.versionId)
-    return { ...this.host.identity(), package: pkg, selected, text: this.text(selected) }
+    const pkg = this.package(ctx, teamIdSchema.parse(raw.packageId))
+    const selected = this.version(ctx, pkg.packageId, query.versionId ?? pkg.draft.versionId, 'workcopy' in query)
+    const versions = 'history' in query && query.history && pkg.kind === 'workflow-template'
+      ? this.host.all('SELECT versionId, number FROM governance_versions WHERE packageId=? ORDER BY number DESC LIMIT 1000', pkg.packageId)
+      : undefined
+    return { ...this.host.identity(), package: pkg, selected, text: this.text(selected), ...(versions && { versions }),
+      ...('workcopy' in query && { workcopyRestricted: workcopyRestricted(this.host, ctx.projectId, selected, governanceHash) }) }
   }
 
   authorizeReceipt(principal: StorePrincipal, raw: unknown): GovernanceReceipt {
@@ -240,6 +250,25 @@ export class TeamGovernance {
     return version
   }
 
+  checkWorkflow(ctx: GovernanceContext, version: GovernanceVersion): void {
+    const settings = version.settings
+    if (settings.kind !== 'workflow-template' || !settings.collaboration) return
+    const policy = settings.collaboration
+    if (policy.steps.every(step => step.kind === 'check')) governanceFail('GOVERNANCE_WORKFLOW_CONFLICT', '请至少选择一个执行岗位。')
+    try {
+      collaborationPolicyForStage(policy, 'planning')
+      collaborationPolicyForStage(policy, 'developing')
+    } catch (error) {
+      governanceFail('GOVERNANCE_WORKFLOW_CONFLICT', error instanceof Error ? error.message : '请核对规划和开发的依赖。')
+    }
+    if (!policy.steps.some(step => step.agentId)) return
+    const row = this.host.get('SELECT snapshotJson FROM crux_workspaces WHERE projectId=?', ctx.projectId)
+    if (!row) governanceFail('GOVERNANCE_UNAVAILABLE', '原工作区不可用。')
+    const snapshot = governanceStored(cruxSnapshotSchema.pick({ agents: true, skills: true }), row.snapshotJson)
+    const issue = workflowRoleIssue(policy, ctx.space.id, snapshot)
+    if (issue) governanceFail('GOVERNANCE_WORKFLOW_CONFLICT', issue)
+  }
+
   private apply(ctx: GovernanceContext, input: GovernanceCommand, correctionLessonId?: string): GovernanceReceipt {
     let pkg: GovernancePackage
     let versionId: string | null = null
@@ -271,6 +300,7 @@ export class TeamGovernance {
       } else {
         if (input.versionId !== pkg.draft.versionId) governanceFail('GOVERNANCE_VERSION_CONFLICT', 'Submit and publish must name the exact current fixed draft')
         this.text(pkg.draft)
+        this.checkWorkflow(ctx, pkg.draft)
         if (input.action === 'submit') { pkg.submittedVersionId = input.versionId; pkg.status = 'review' }
         else {
           if (pkg.status !== 'review' || pkg.submittedVersionId !== input.versionId) governanceFail('GOVERNANCE_REVIEW_REQUIRED', 'Publish the exact submitted version after review')

@@ -4,23 +4,81 @@ import { posix } from 'node:path'
 import { readDatabaseDeliveryDescriptor } from '../../../src/shared/database-delivery'
 import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { z } from 'zod'
-import type { CruxTask, CruxTaskStage, CruxTransitionTaskInput } from '../../../src/shared/crux'
+import type { CruxSnapshot, CruxTask, CruxTaskStage, CruxTransitionTaskInput, TaskDeliveryDependencies } from '../../../src/shared/crux'
 import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '../../../src/shared/crux-schema'
+import { cruxMutationInputSchemas, type CruxMutationName } from '../../../src/shared/crux-domain/commands'
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { GovernanceVersion } from '../../../src/shared/team-governance'
 import type { TaskMaterialInputReference } from '../../../src/shared/task-material-inputs'
-import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
+import { TEAM_MAX_RESPONSE_BYTES, teamCommandIdSchema, teamIdSchema, teamPersonSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskMaterialMetadataSchema, teamTaskMaterialScopeSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialMetadata, type TeamTaskMaterialVersion } from '../../../src/shared/team-task-materials'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import {
-  taskInputBundleDigestText, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
+  codeDeliveryRequiredMessage, generalWorkIsFixed, requiresPlanReviewOnSwitch, requiresWorkflowCodeDelivery, taskInputBundleDigestText, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
   type TaskInputBundle, type TaskInputCandidates, type TaskInputCommand, type TaskInputRead, type TaskInputReceipt
 } from '../../../src/shared/team-task-inputs'
 import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
+import { TeamServiceError } from './errors'
+import { availableMaterialApproval, TeamTaskMaterials } from './task-materials'
+import { adoptionPreview, commitRequirement } from './task-requirements'
 import type { StoreActor, StorePrincipal } from './store-types'
 import type { TeamTaskCodeResourceDto } from '../../../src/shared/team-code-resources'
 
 type Context = GovernanceContext & { task: CruxTask }
+
+const generalWorkflowConflict = '这项任务已按日常工作安排。请在「本轮采用与规则」中选择「沿用当前正式任务阶段」或适用的非代码流程，再确认采用。'
+
+/** Verify the pinned record without fetching any document bodies on a status edit. */
+function storedBundle(host: Pick<GovernanceHost, 'get'>, projectId: string, task: CruxTask, bundleId: string): TaskInputBundle {
+  const row = host.get('SELECT recordJson FROM task_input_bundles WHERE bundleId=? AND projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=?', bundleId, projectId, task.id, task.spaceId, task.createdAt)
+  if (!row) governanceFail('TASK_INPUT_UNAVAILABLE', 'Original input revision is unavailable', 404)
+  const bundle = governanceStored(taskInputBundleSchema, row.recordJson)
+  if (bundle.bundleId !== bundleId || bundle.taskId !== task.id || bundle.spaceId !== task.spaceId ||
+    bundle.taskCreatedAt !== task.createdAt || bundle.projectId !== projectId) governanceFail('CORRUPT_STORE', '采用记录与原任务不一致。', 503)
+  if (governanceHash(taskInputBundleDigestText(bundle)) !== bundle.digest) governanceFail('CORRUPT_STORE', 'Input bundle digest failed verification', 503)
+  return bundle
+}
+
+function currentlyRequiresCode(host: Pick<GovernanceHost, 'get'>, projectId: string, task: CruxTask): boolean {
+  const head = host.get('SELECT currentBundleId FROM task_input_heads WHERE projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=?',
+    projectId, task.id, task.spaceId, task.createdAt)
+  if (!head || head.currentBundleId === null) return false
+  return requiresWorkflowCodeDelivery(storedBundle(host, projectId, task, teamIdSchema.parse(head.currentBundleId)))
+}
+
+/** One query for the visible, still manually editable tasks. Only the decision leaves the service. */
+export function codeDeliveryTaskIds(host: Pick<GovernanceHost, 'all'>, projectId: string, tasks: CruxTask[]): Set<string> {
+  const editable = new Map(tasks.filter(task => !task.workflow).map(task => [task.id, task]))
+  const required = new Set<string>()
+  if (!editable.size) return required
+  const rows = host.all(`SELECT h.taskId,h.spaceId,h.taskCreatedAt,json_extract(b.recordJson,'$.template') AS template
+    FROM task_input_heads h JOIN task_input_bundles b ON b.bundleId=h.currentBundleId
+      AND b.projectId=h.projectId AND b.taskId=h.taskId AND b.spaceId=h.spaceId AND b.taskCreatedAt=h.taskCreatedAt
+    WHERE h.projectId=? AND h.taskId IN (SELECT value FROM json_each(?))`, projectId, JSON.stringify([...editable.keys()]))
+  for (const row of rows) {
+    const task = editable.get(String(row.taskId))
+    if (!task || task.spaceId !== row.spaceId || task.createdAt !== row.taskCreatedAt || row.template === null) continue
+    const template = governanceStored(taskInputBundleSchema.shape.template, row.template)
+    if (requiresWorkflowCodeDelivery({ template })) required.add(task.id)
+  }
+  return required
+}
+
+/** Check every newly completed task, including secondary changes, in the committing transaction. */
+export function validateTaskCompletions(host: Pick<GovernanceHost, 'get'>, projectId: string, before: CruxSnapshot,
+  after: CruxSnapshot, acceptedTaskId?: string): void {
+  const done = new Set(after.taskStatuses.filter(status => status.category === 'done').map(status => status.id))
+  const wasDone = new Set(before.taskStatuses.filter(status => status.category === 'done').map(status => status.id))
+  const originals = new Map(before.tasks.map(task => [task.id, task]))
+  for (const task of after.tasks) {
+    if (!done.has(task.statusId) || task.id === acceptedTaskId) continue
+    const previous = originals.get(task.id)
+    if (!previous || previous.spaceId !== task.spaceId || previous.createdAt !== task.createdAt || wasDone.has(previous.statusId)) continue
+    if (currentlyRequiresCode(host, projectId, task)) governanceFail('INVALID_INPUT', codeDeliveryRequiredMessage, 400)
+  }
+}
+
+const materialNames = { prd: 'PRD', design: '设计说明', implement: '实施计划', 'delivery-note': '交付说明' }
 export type TaskContentRule = { version: GovernanceVersion; text: string }
 function conflicts(rule: GovernanceVersion, other: GovernanceVersion): boolean {
   const a = rule.settings, b = other.settings
@@ -82,6 +140,73 @@ export class TeamTaskInputs {
     if (document.bodyDigest !== ref.bodyDigest || this.withdrawnDocument(ref.documentId, ref.versionId)) governanceFail('EXECUTION_DEPENDENCY_CONFLICT', 'Original confirmed document has changed or was withdrawn')
   }
 
+  /** A fixed document must be readable by the actual recipient, including its original upstream references. */
+  private recipient(ctx: Context, userId: string): Context {
+    if (!ctx.space.memberIds.includes(userId)) governanceFail('TASK_INPUT_FORBIDDEN', '接收人已离开任务空间。', 403)
+    if (userId === ctx.principal.person.userId) return ctx
+    const row = this.host.get('SELECT userId,displayName,revision FROM people WHERE userId=? AND active=1', userId)
+    if (!row) governanceFail('TASK_INPUT_FORBIDDEN', '接收账号已停用。', 403)
+    const principal: StorePrincipal = {
+      person: teamPersonSchema.parse({ ...row, active: true, isPlatformAdmin: false }),
+      actor: { kind: 'session', credentialHash: '' }, deviceId: null, projectId: null, csrfToken: null
+    }
+    this.host.project(principal, ctx.projectId)
+    return { ...ctx, principal }
+  }
+
+  /** Generic workspace commands cannot switch an adopted baseline independently of its input head. */
+  workspaceDeliveryDependencies(principal: StorePrincipal, projectId: string, operation: CruxMutationName, raw: unknown): TaskDeliveryDependencies | undefined {
+    if (operation !== 'recordTaskDelivery' && operation !== 'transitionTask') return undefined
+    const delivery = operation === 'recordTaskDelivery' ? cruxMutationInputSchemas.recordTaskDelivery.parse(raw) : undefined
+    const transition = operation === 'transitionTask' ? cruxTransitionTaskInputSchema.parse(raw) : undefined
+    const taskId = delivery?.taskId ?? transition?.taskId
+    if (!taskId) return undefined
+    const row = this.host.get("SELECT t.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.tasks') t WHERE w.projectId=? AND json_extract(t.value,'$.id')=?", projectId, taskId)
+    if (!row) governanceFail('TASK_INPUT_UNAVAILABLE', '原任务已不可用。', 404)
+    const task = governanceStored(cruxSnapshotSchema.shape.tasks.element, row.body)
+    const switching = delivery?.operation === 'adopt' || delivery?.operation === 'baseline' || transition?.adoptDeliveryProtocol
+    if (!switching && !task.workflow?.deliveryState) return undefined
+    const ctx = this.context(principal, { projectId, taskId }, { spaceId: task.spaceId, taskCreatedAt: task.createdAt }, true)
+    if (switching) {
+      const prd = this.host.get("SELECT 1 FROM task_material_documents WHERE projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=? AND kind='prd'",
+        projectId, task.id, task.spaceId, task.createdAt)
+      if (this.head(ctx).currentBundleId || prd) governanceFail('TASK_INPUT_REVISION_CONFLICT', '请在本轮采用中一起确认需求说明与交付基线。')
+    }
+    return this.deliveryDependencies(principal, projectId)
+  }
+
+  /** Server-only resolver. External environment and closure evidence must come from their respective owners. */
+  private deliveryDependencies(principal: StorePrincipal, projectId: string): TaskDeliveryDependencies {
+    return {
+      digestBody: governanceHash,
+      verifyMaterial: (authority, ref) => {
+        if (authority.actorId !== principal.person.userId || ref.sourceKind !== 'document') {
+          governanceFail('DELIVERY_UNVERIFIED', '请先核对材料的原始交付记录。')
+        }
+        const ctx = this.context(principal, { projectId, taskId: authority.taskId }, authority, true)
+        if (this.withdrawnDocument(ref.sourceId, ref.revision)) governanceFail('TASK_INPUT_WITHDRAWN', '材料批准已撤回，请重新确认。')
+        for (const id of new Set([authority.actorId, ...authority.recipientIds])) {
+          const fixed = this.document(this.recipient(ctx, id), ref.sourceId, ref.revision)
+          if (fixed.bodyDigest !== ref.digest) governanceFail('DELIVERY_UNVERIFIED', '交付材料与原批准版本不一致。')
+        }
+        return { readable: true, digest: ref.digest }
+      },
+      verifyTestReadiness: () => governanceFail('DELIVERY_UNVERIFIED', '缺少已核验的测试环境、部署或数据准备记录。'),
+      checkClosure: () => governanceFail('DELIVERY_UNVERIFIED', '缺少已核验的准出记录。')
+    }
+  }
+
+  private canAdopt(ctx: Context, manager = this.governance.manager(ctx)): boolean {
+    const actor = ctx.principal.person.userId
+    return !ctx.space.archived && ctx.space.memberIds.includes(actor) && (manager || ctx.task.creatorId === actor ||
+      (ctx.task.workflow ? ctx.task.workflow.handlerId === actor : ctx.task.assigneeIds.includes(actor)))
+  }
+
+  private preview(ctx: Context): NonNullable<TaskInputRead['adoption']> {
+    const manager = this.governance.manager(ctx)
+    return adoptionPreview(this.host, ctx, this.canAdopt(ctx, manager), manager)
+  }
+
   private context(principal: StorePrincipal, raw: Record<string, unknown>, scope: z.infer<typeof teamTaskMaterialScopeSchema>, writing = false): Context {
     const base = this.governance.context(principal, teamIdSchema.parse(raw.projectId), scope.spaceId, writing)
     const row = this.host.get("SELECT t.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.tasks') t WHERE w.projectId=? AND json_extract(t.value,'$.id')=?", base.projectId, teamTaskProgressResourceIdSchema.parse(raw.taskId))
@@ -108,7 +233,7 @@ export class TeamTaskInputs {
     const row = this.host.get('SELECT metadataJson FROM task_material_submissions WHERE documentId=? AND versionId=?', documentId, versionId)
     const approval = row ? governanceStored(teamTaskMaterialSubmissionSchema, row.metadataJson) : null
     if (!approval || approval.status !== 'approved' || !approval.decidedBy || approval.decidedAt === null) governanceFail('TASK_INPUT_APPROVAL_REQUIRED', 'A selected document version has no fixed approval')
-    if (approval.documentId !== documentId || approval.versionId !== versionId || approval.bodyDigest !== view.selected.bodyDigest) governanceFail('CORRUPT_STORE', 'Fixed approval does not match its original document bytes', 503)
+    if (approval.documentId !== documentId || approval.versionId !== versionId || approval.bodyDigest !== view.selected.bodyDigest || view.selected.disposition !== 'draft') governanceFail('CORRUPT_STORE', 'Fixed approval does not match its original document bytes', 503)
     const selected = view.selected
     return { documentId, versionId, kind: view.document.kind, spaceId: ctx.space.id, taskCreatedAt: ctx.task.createdAt, title: selected.title, bodyDigest: selected.bodyDigest, byteLength: selected.byteLength }
   }
@@ -138,13 +263,15 @@ export class TeamTaskInputs {
   readDocument(principal: StorePrincipal, raw: Record<string, unknown>): z.infer<typeof taskInputDocumentViewSchema> {
     const ctx = this.context(principal, raw, this.query(raw)), documentId = teamIdSchema.parse(raw.documentId), versionId = teamIdSchema.parse(raw.versionId)
     const reference = this.document(ctx, documentId, versionId), view = this.fixedDocument(ctx, documentId, versionId)
-    return taskInputDocumentViewSchema.parse({ ...this.host.identity(), ...this.scope(ctx), reference, text: view.text, canWithdraw: view.document.approverIds.includes(principal.person.userId) })
+    const canWithdraw = !ctx.space.archived && ctx.space.memberIds.includes(principal.person.userId) && view.document.approverIds.includes(principal.person.userId) && !this.withdrawnDocument(documentId, versionId)
+    return taskInputDocumentViewSchema.parse({ ...this.host.identity(), ...this.scope(ctx), reference, text: view.text, canWithdraw })
   }
   private withdrawnDocument(documentId: string, versionId: string): boolean { return !!this.host.get('SELECT versionId FROM task_input_withdrawals WHERE documentId=? AND versionId=?', documentId, versionId) }
   private applicable(version: GovernanceVersion, task: CruxTask): boolean {
+    if (version.settings.kind === 'workflow-template') return !generalWorkIsFixed(task) || !requiresWorkflowCodeDelivery({ template: version })
     // A future file/module selection must not omit a required rule before its scope is known.
     // Paths and modules remain explicit selection evidence; task-type mismatch is authoritative here.
-    return version.settings.kind !== 'rule' || version.settings.applicability.taskTypeIds.length === 0 || version.settings.applicability.taskTypeIds.includes(task.typeId ?? '')
+    return version.settings.applicability.taskTypeIds.length === 0 || version.settings.applicability.taskTypeIds.includes(task.typeId ?? '')
   }
 
   private ruleRecommendation(rule: GovernanceVersion, resourceId: string | null, actionText: string, knownPaths: string[], stage?: CruxTaskStage): RuleRecommendation {
@@ -225,14 +352,19 @@ export class TeamTaskInputs {
     if (rows.length > 4) governanceFail('CAPACITY_EXCEEDED', 'Task document catalog exceeds its bounded kinds', 413)
     for (const row of rows) {
       const doc = governanceStored(teamTaskMaterialMetadataSchema, row.recordJson)
-      if (doc.approved) {
-        if (this.withdrawnDocument(doc.documentId, doc.approved.versionId)) { if (doc.kind === 'prd') blockers.push('PRD 的批准已正式撤回，请取得新的固定批准版本。'); continue }
-        try { documents.push(this.document(ctx, doc.documentId, doc.approved.versionId)) }
-        catch (error) { if (error && typeof error === 'object' && 'statusCode' in error && (error.statusCode === 403 || error.statusCode === 404)) { if (doc.kind === 'prd') blockers.push('任务有当前无权读取的必需资料，请由负责人核对访问范围。') } else throw error }
-      } else if (doc.kind === 'prd') blockers.push('PRD 尚未批准，不能以任务摘要或空输入替代。')
+      const { approved } = availableMaterialApproval(this.host, doc)
+      if (!approved) {
+        if (doc.kind === 'prd') blockers.push(doc.approved ? 'PRD 的批准已正式撤回，请取得新的固定批准版本。' : 'PRD 尚未批准，不能以任务摘要或空输入替代。')
+        continue
+      }
+      try { documents.push(this.document(ctx, doc.documentId, approved.versionId)) }
+      catch (error) {
+        if (!(error instanceof TeamServiceError) || ![403, 404].includes(error.statusCode)) throw error
+        if (doc.kind === 'prd') blockers.push('任务有当前无权读取的必需资料，请由负责人核对访问范围。')
+      }
     }
     const { rules, templates } = this.publishedCandidates(ctx)
-    const taskText = [ctx.task.title, ctx.task.description ?? '', ...(ctx.task.acceptanceCriteria ?? [])].join('\n')
+    const taskText = [ctx.task.title, effectiveTaskDescription(ctx.task), ...(ctx.task.acceptanceCriteria ?? [])].join('\n')
     const actionText = taskText.normalize('NFKC').toLowerCase(), knownPaths = taskPaths(taskText)
     const resourceId = codeResource?.availability === 'available' ? codeResource.resource?.resourceId ?? null : null
     const ruleRecommendations = rules.map(rule => this.ruleRecommendation(rule, resourceId, actionText, knownPaths, ctx.task.workflow?.stage))
@@ -278,10 +410,7 @@ export class TeamTaskInputs {
   }
 
   private bundle(ctx: Context, bundleId: string): TaskInputBundle {
-    const row = this.host.get('SELECT recordJson FROM task_input_bundles WHERE bundleId=? AND projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=?', bundleId, ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt)
-    if (!row) governanceFail('TASK_INPUT_UNAVAILABLE', 'Original input revision is unavailable', 404)
-    const bundle = governanceStored(taskInputBundleSchema, row.recordJson)
-    if (governanceHash(taskInputBundleDigestText(bundle)) !== bundle.digest) governanceFail('CORRUPT_STORE', 'Input bundle digest failed verification', 503)
+    const bundle = storedBundle(this.host, ctx.projectId, ctx.task, bundleId)
     for (const ref of bundle.documents) {
       if (taskInputCanonical(this.document(ctx, ref.documentId, ref.versionId)) !== taskInputCanonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed document reference changed', 503)
     }
@@ -297,12 +426,47 @@ export class TeamTaskInputs {
     const ctx = this.context(principal, raw, this.query(raw)), head = this.head(ctx)
     const current = head.currentBundleId ? this.bundle(ctx, head.currentBundleId) : null
     const blockers: string[] = []
+    const withdrawnVersions: string[] = []
     let status: TaskInputRead['admission']['status'] = 'ready'
     let legacySummary: TaskInputRead['legacySummary'] = null
     if (current) {
       if (current.epoch !== this.host.identity().epoch || current.instanceId !== this.host.identity().instanceId) blockers.push('原输入属于先前服务代次，请明确核对后重新采纳。')
-      for (const ref of current.documents) if (this.withdrawnDocument(ref.documentId, ref.versionId)) blockers.push(`「${ref.title}」的原批准已正式撤回，需要重新审阅。`)
+      const requirement = current.requirement, state = ctx.task.workflow?.deliveryState
+      if (requirement) {
+        const baseline = state?.baselines.find(item => item.id === state.currentBaselineId)
+        const criteria = requirement.brief.acceptanceCriteria
+        if (state && (!baseline || baseline.id !== requirement.baselineId ||
+          taskInputCanonical(baseline.criteria) !== taskInputCanonical(criteria.map((text, i) => ({ id: requirement.criterionIds[i], text }))))) {
+          blockers.push('当前交付基线与本轮采用记录不一致，请重新核对验收项。')
+        }
+        if (taskInputCanonical(ctx.task.acceptanceCriteria ?? []) !== taskInputCanonical(criteria)) blockers.push('验收项已变化，请重新采用本轮需求。')
+        if ((requirement.kind === 'prd') !== current.documents.some(doc => doc.kind === 'prd')) governanceFail('CORRUPT_STORE', '需求依据与正式文档不一致。', 503)
+      }
+      for (const ref of current.documents) if (this.withdrawnDocument(ref.documentId, ref.versionId)) {
+        withdrawnVersions.push(ref.versionId)
+        blockers.push(`「${ref.title}」的原批准已正式撤回，需要重新审阅。`)
+      }
       for (const ref of [...current.rules, ...(current.template ? [current.template] : [])]) if (this.governance.withdrawn(ref.packageId, ref.versionId)) blockers.push(`「${ref.title}」的固定版本已正式撤回，需要重新审阅。`)
+      const stage = ctx.task.workflow?.stage
+      const template = current.template
+      if (template?.settings.kind === 'workflow-template') {
+        // Let an existing handoff finish or return under its original rules.
+        if (stage && !['testing', 'acceptance', 'done', 'needs_info'].includes(stage) && !this.applicable(template, ctx.task)) {
+          blockers.push(generalWorkflowConflict)
+        }
+        const node = template.settings.nodes.find(entry => entry.stage === stage)
+        // An adoption can change the template or drop a document while already in this stage.
+        for (const kind of new Set(node?.inputs)) {
+          if (!current.documents.some(doc => doc.kind === kind)) blockers.push(`「${node?.label}」需要先采用已批准的${materialNames[kind]}。`)
+        }
+        if (template.settings.collaboration && !['testing', 'acceptance', 'done'].includes(stage ?? '')) {
+          try { this.governance.checkWorkflow(ctx, template) }
+          catch (error) {
+            if (!(error instanceof TeamServiceError) || error.code !== 'GOVERNANCE_WORKFLOW_CONFLICT') throw error
+            blockers.push(error.message)
+          }
+        }
+      }
       if (blockers.length) status = 'review-required'
     } else {
       const candidates = this.candidatesFor(ctx)
@@ -312,11 +476,16 @@ export class TeamTaskInputs {
         status = 'requires-adoption'; blockers.push('任务尚未明确采纳必需资料，请比较并确认固定输入。')
       } else {
         const fixed = fixedPostInput(ctx.task)
-        const summary = { title: fixed?.title ?? ctx.task.title, description: fixed?.description ?? effectiveTaskDescription(ctx.task) }, bytes = Buffer.from(taskInputCanonical(summary), 'utf8')
+        const summary = {
+          title: fixed?.title ?? ctx.task.title, description: fixed?.description ?? effectiveTaskDescription(ctx.task),
+          acceptanceCriteria: fixed?.acceptanceCriteria ?? ctx.task.acceptanceCriteria ?? []
+        }
+        const bytes = Buffer.from(taskInputCanonical(summary), 'utf8')
         legacySummary = { ...summary, bodyDigest: governanceHash(bytes), byteLength: bytes.length, workspaceRevision: ctx.workspaceRevision }
       }
     }
-    return taskInputReadSchema.parse({ ...this.host.identity(), ...this.scope(ctx), revision: head.revision, current, admission: { status, blockers }, legacySummary })
+    return taskInputReadSchema.parse({ ...this.host.identity(), ...this.scope(ctx), revision: head.revision, current,
+      admission: { status, blockers }, legacySummary, adoption: this.preview(ctx), withdrawnVersions })
   }
 
   revision(principal: StorePrincipal, raw: Record<string, unknown>): TaskInputBundle {
@@ -334,15 +503,54 @@ export class TeamTaskInputs {
   validateTaskTransitionInputs(principal: StorePrincipal, projectId: string, beforeTask: CruxTask, afterTask: CruxTask, raw: CruxTransitionTaskInput): void {
     const input = cruxTransitionTaskInputSchema.parse(raw)
     if (input.taskId !== beforeTask.id || afterTask.id !== beforeTask.id || afterTask.spaceId !== beforeTask.spaceId || afterTask.createdAt !== beforeTask.createdAt) governanceFail('TASK_INPUT_SCOPE_CONFLICT', 'A transition cannot change its original task identity')
-    if (['request_info', 'supplement', 'decline', 'reassign', 'return_design', 'return_development', 'return_delivery'].includes(input.action)) return
+    // A request for information can also change workKind before planning. Preserve recovery
+    // without permitting a switch to the general delivery path on the same command.
+    const switchingToGeneral = beforeTask.workKind !== 'general' && afterTask.workKind === 'general' && input.action !== 'decline'
+    if (['request_info', 'supplement', 'decline', 'reassign', 'return_design', 'return_development', 'return_delivery'].includes(input.action)
+      && !input.adoptDeliveryProtocol && !input.acceptanceCriteria) {
+      if (switchingToGeneral && currentlyRequiresCode(this.host, projectId, beforeTask)) {
+        governanceFail('INVALID_INPUT', '本轮流程要求交付代码，请保留「研发工作」。', 400)
+      }
+      return
+    }
     const scope = { spaceId: beforeTask.spaceId, taskCreatedAt: beforeTask.createdAt }
     const ctx = this.context(principal, { projectId, taskId: beforeTask.id }, scope, true)
     if (ctx.task.updatedAt !== beforeTask.updatedAt || ctx.task.workflow?.stage !== beforeTask.workflow?.stage) governanceFail('TASK_INPUT_SCOPE_CONFLICT', 'Transition source no longer matches the persisted task')
     const read = this.read(principal, { projectId, taskId: beforeTask.id, query: scope })
     if (input.expectedInputs && taskInputCanonical(input.expectedInputs) !== taskInputCanonical(taskInputTransitionFence(read))) governanceFail('TASK_INPUT_REVISION_CONFLICT', '任务采用的材料、流程或职责已变化，请核对原任务后重新交接。')
-    if (read.admission.status !== 'ready') governanceFail('TASK_INPUT_TRANSITION_BLOCKED', read.admission.blockers.join(' ') || 'Required fixed inputs have not been adopted')
     const bundle = read.current, settings = bundle?.template?.settings
+    const generalHandoff = afterTask.workKind === 'general' && (input.action === 'arrange' || input.action === 'submit_delivery')
+    if ((switchingToGeneral || generalHandoff) && requiresWorkflowCodeDelivery(bundle)) {
+      governanceFail('INVALID_INPUT', generalWorkIsFixed(beforeTask)
+        ? generalWorkflowConflict
+        : '本轮流程要求交付代码，请将工作内容选为「研发工作」。', 400)
+    }
+    if (read.admission.status !== 'ready') governanceFail('TASK_INPUT_TRANSITION_BLOCKED', read.admission.blockers.join(' ') || 'Required fixed inputs have not been adopted')
+    if (bundle?.requirement) {
+      if (input.adoptDeliveryProtocol) governanceFail('TASK_INPUT_REVISION_CONFLICT', '交付协议必须与本轮依据一起核对。')
+      if (['approve_plan', 'submit_test', 'pass_test', 'accept_delivery', 'submit_delivery'].includes(input.action) && !input.expectedInputs) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '请使用支持本轮依据的客户端，核对采用版本后再交接。')
+      }
+      if (taskInputCanonical(afterTask.acceptanceCriteria) !== taskInputCanonical(bundle.requirement.brief.acceptanceCriteria)) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '请在本轮采用中确认新的验收项。')
+      }
+      if (['begin_development', 'approve_plan'].includes(input.action) && read.adoption?.brief.sourceDigest !== bundle.requirement.brief.sourceDigest) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '任务描述、已确认补充或附件已有变化，请先比较本轮依据。')
+      }
+      const plan = bundle.documents.find(doc => doc.kind === 'implement')
+      if (input.action === 'approve_plan' && plan && this.fixedDocument(ctx, plan.documentId, plan.versionId).text.trim() !== input.body) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '请按本轮采用的实施计划原文确认。')
+      }
+      if (afterTask.workflow?.handlerId && afterTask.workflow.handlerId !== principal.person.userId) {
+        this.bundle(this.recipient(ctx, afterTask.workflow.handlerId), bundle.bundleId)
+      }
+    }
     if (bundle && input.action === 'submit_test') {
+      // Only bindTestDelivery can attach a verified submission to the new domain event.
+      const submission = afterTask.workflow?.history.at(-1)
+      if (requiresWorkflowCodeDelivery(bundle) && (submission?.action !== 'submit_test' || !submission.executionDelivery)) {
+        governanceFail('EXECUTION_FINALIZATION_REQUIRED', '请先按本轮流程完成代码交付，核对交付清单与代码版本后再提测。')
+      }
       if (this.validateDatabaseDelivery) this.validateDatabaseDelivery(principal, { instanceId: this.host.identity().instanceId, projectId,
         spaceId: beforeTask.spaceId, taskId: beforeTask.id, taskCreatedAt: beforeTask.createdAt }, bundle, input, beforeTask, afterTask)
       else for (const rule of bundle.rules) {
@@ -359,14 +567,15 @@ export class TeamTaskInputs {
     const source = settings.nodes.find(node => node.stage === from), target = settings.nodes.find(node => node.stage === to)
     const requireDocument = (kind: TaskMaterialInputReference['kind'], purpose: string): TaskMaterialInputReference => {
       const ref = bundle.documents.find(doc => doc.kind === kind)
-      if (!ref) governanceFail('TASK_INPUT_TEMPLATE_DOCUMENT_REQUIRED', `${purpose}: explicitly adopt the approved fixed ${kind} version before advancing`)
+      if (!ref) governanceFail('TASK_INPUT_TEMPLATE_DOCUMENT_REQUIRED', `${purpose}前，请先采用已批准的${materialNames[kind]}。`)
       // bundle() already verified body integrity, current references, original task ACL and formal withdrawals.
       return ref
     }
-    for (const kind of target?.inputs ?? []) requireDocument(kind, `Entering ${target?.label ?? to}`)
-    const outputs = (source?.outputs ?? []).map(kind => requireDocument(kind, `Completing ${source?.label ?? from}`))
+    for (const kind of target?.inputs ?? []) requireDocument(kind, `进入「${target?.label ?? to}」`)
+    const outputs = (source?.outputs ?? []).map(kind => requireDocument(kind, `完成「${source?.label ?? from}」`))
     if (!source || source.approvalRole === 'none') return
     const role = source.approvalRole
+    const roleName = { product: '产品', design: '设计', development: '开发', testing: '测试', 'space-owner': '空间负责人' }[role]
     const roleDocuments = outputs.length ? outputs : bundle.documents.filter(doc => role === 'design' ? doc.kind === 'design' : role === 'development' ? doc.kind === 'implement' : role === 'product' ? doc.kind === 'prd' : doc.kind === 'delivery-note')
     const allowed = (personId: string): boolean => {
       if (!ctx.space.memberIds.includes(personId)) return false
@@ -387,10 +596,10 @@ export class TeamTaskInputs {
     for (const ref of outputs) {
       const row = this.host.get('SELECT metadataJson FROM task_material_submissions WHERE documentId=? AND versionId=?', ref.documentId, ref.versionId)
       const approval = row ? governanceStored(teamTaskMaterialSubmissionSchema, row.metadataJson) : null
-      if (!approval?.decidedBy || approval.status !== 'approved' || !allowed(approval.decidedBy)) governanceFail('TASK_INPUT_TEMPLATE_APPROVAL_REQUIRED', `${source.label}: the fixed output requires an active ${role} approver`)
+      if (!approval?.decidedBy || approval.status !== 'approved' || !allowed(approval.decidedBy)) governanceFail('TASK_INPUT_TEMPLATE_APPROVAL_REQUIRED', `完成「${source.label}」前，${materialNames[ref.kind]}需要由具有${roleName}权限的成员批准。`)
     }
     if (['approve_design', 'approve_plan', 'pass_test', 'accept_delivery'].includes(input.action) || outputs.length === 0) {
-      if (!allowed(principal.person.userId)) governanceFail('TASK_INPUT_TEMPLATE_ROLE_REQUIRED', `${source.label}: the current person lacks the configured ${role} approval authority`, 403)
+      if (!allowed(principal.person.userId)) governanceFail('TASK_INPUT_TEMPLATE_ROLE_REQUIRED', `「${source.label}」需要具有${roleName}权限的成员确认。`, 403)
     }
   }
 
@@ -418,7 +627,7 @@ export class TeamTaskInputs {
     if (command.action === 'withdrawDocument') {
       const doc = this.fixedDocument(ctx, command.documentId, command.versionId).document
       if (!doc.approverIds.includes(actor)) governanceFail('TASK_INPUT_FORBIDDEN', 'Only a document approver may formally withdraw its approval', 403)
-    } else if (!this.governance.manager(ctx) && ctx.task.creatorId !== actor && (ctx.task.workflow ? ctx.task.workflow.handlerId !== actor : !ctx.task.assigneeIds.includes(actor))) governanceFail('TASK_INPUT_FORBIDDEN', 'Only the original task handler or space manager may adopt inputs', 403)
+    } else if (!this.canAdopt(ctx)) governanceFail('TASK_INPUT_FORBIDDEN', '当前账号无权采用本轮依据。', 403)
   }
 
   command(actor: StoreActor, raw: Record<string, unknown>): TeamCommandReply<TaskInputReceipt> {
@@ -434,12 +643,37 @@ export class TeamTaskInputs {
     governanceCas(head.revision, command.expectedRevision)
     const revision = governanceNext(head.revision)
     let bundleId: string | null = null, digest: string | null = null
+    let approval: TaskInputReceipt['approval']
     if (command.action === 'withdrawDocument') {
       this.document(ctx, command.documentId, command.versionId)
       if (this.withdrawnDocument(command.documentId, command.versionId)) governanceFail('TASK_INPUT_WITHDRAWN', 'This document approval has already been withdrawn')
       this.host.run('INSERT INTO task_input_withdrawals(documentId,versionId,withdrawnBy,withdrawnAt,reason) VALUES(?,?,?,?,?)', command.documentId, command.versionId, ctx.principal.person.userId, Date.now(), command.reason)
       this.setHead(ctx, revision, head.currentBundleId)
+      this.host.run('UPDATE crux_workspaces SET revision=?,updatedAt=? WHERE projectId=?', governanceNext(ctx.workspaceRevision), Date.now(), ctx.projectId)
     } else {
+      const current = head.currentBundleId ? this.bundle(ctx, head.currentBundleId) : null
+      if (!command.adoption && (current?.requirement || ctx.task.workflow?.deliveryState)) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '请更新客户端并重新打开本轮采用，核对需求与验收项。')
+      }
+      const preview = command.adoption && this.preview(ctx)
+      if (preview && taskInputCanonical(preview.fence) !== taskInputCanonical(command.adoption?.fence)) {
+        governanceFail('TASK_INPUT_REVISION_CONFLICT', '任务、评审版本或执行状态已有变化，请重新核对后采用。')
+      }
+      const stage = ctx.task.workflow?.stage
+      if (stage && ['testing', 'acceptance', 'needs_info', 'done'].includes(stage)) {
+        governanceFail('TASK_INPUT_STAGE_CONFLICT', '请先退回处理中或完成补充，再调整本轮依据。')
+      }
+      const decision = command.adoption?.approve
+      if (decision) {
+        const result = new TeamTaskMaterials(this.host).approveForAdoption(ctx.principal, this.scope(ctx), {
+          action: 'approve', commandId: command.commandId, expectedEpoch: command.expectedEpoch,
+          spaceId: command.spaceId, taskCreatedAt: command.taskCreatedAt, ...decision
+        })
+        if (!result.versionId || !command.documents.some(doc => doc.documentId === decision.documentId && doc.versionId === result.versionId)) {
+          governanceFail('TASK_INPUT_APPROVAL_REQUIRED', '请选择刚刚核对的评审版本。')
+        }
+        approval = { documentId: decision.documentId, submissionId: decision.submissionId, versionId: result.versionId, bodyDigest: decision.bodyDigest }
+      }
       const candidates = this.candidatesFor(ctx)
       if (candidates.blockers.length) governanceFail('TASK_INPUT_BLOCKED', candidates.blockers.join(' '))
       if (new Set(command.documents.map(doc => doc.documentId)).size !== command.documents.length || new Set(command.rules.map(rule => rule.packageId)).size !== command.rules.length) governanceFail('INVALID_INPUT', 'Duplicate fixed input selection', 400)
@@ -457,20 +691,42 @@ export class TeamTaskInputs {
       for (const required of candidates.rules) if (required.settings.kind === 'rule' && required.settings.obligation === 'required' && !rules.some(rule => rule.packageId === required.packageId && rule.settings.kind === 'rule' && rule.settings.obligation === 'required')) governanceFail('TASK_INPUT_RULE_REQUIRED', 'All applicable required rules must be explicitly selected')
       const template = command.template ? this.governance.version(ctx, command.template.packageId, command.template.versionId, true) : null
       if (template && template.settings.kind !== 'workflow-template') governanceFail('TASK_INPUT_TEMPLATE_CONFLICT', 'Workflow input must refer to a published workflow template')
+      if (template) this.governance.checkWorkflow(ctx, template)
+      if (template && !this.applicable(template, ctx.task)) governanceFail('TASK_INPUT_STAGE_CONFLICT', generalWorkflowConflict)
+      if (!command.adoption && !stage && requiresWorkflowCodeDelivery({ template })) {
+        const status = this.host.get("SELECT json_extract(s.value,'$.category') AS category FROM crux_workspaces w,json_each(w.snapshotJson,'$.taskStatuses') s WHERE w.projectId=? AND json_extract(s.value,'$.id')=? AND json_extract(s.value,'$.spaceId')=?", ctx.projectId, ctx.task.statusId, ctx.space.id)
+        if (!status || ctx.task.completedAt || status.category === 'done' || status.category === 'cancelled') {
+          governanceFail('TASK_INPUT_STAGE_CONFLICT', '任务已关闭，请在开放的任务中调整依据。')
+        }
+      }
+      const reviewPlan = stage === 'developing' && ctx.task.workKind !== 'general' && requiresPlanReviewOnSwitch(current?.template, template)
+      if (reviewPlan && !command.adoption) governanceFail('TASK_INPUT_REVISION_CONFLICT', '新流程需要重新确认方案，请更新客户端后核对本轮依据。')
       for (const ref of [...rules, ...(template ? [template] : [])]) {
         const pkg = this.governance.package(ctx, ref.packageId)
         if (!pkg.publicationActive || this.governance.withdrawn(ref.packageId, ref.versionId)) governanceFail('TASK_INPUT_WITHDRAWN', 'Disabled or withdrawn packages cannot be newly adopted')
         this.governance.text(ref)
       }
       for (const rule of rules) if (rules.some(other => conflicts(rule, other))) governanceFail('TASK_INPUT_RULE_CONFLICT', 'Selected required rules conflict at the same priority')
-      if (!documents.length && !rules.length && !template) governanceFail('TASK_INPUT_SELECTION_EMPTY', 'Select a fixed input before adopting; a task with no required materials may use its formal task summary')
-      const content = { ...this.host.identity(), ...this.scope(ctx), bundleId: randomUUID(), revision, documents, rules, template, adoptedBy: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, adoptedAt: Date.now() }
+      if (!command.adoption && !documents.length && !rules.length && !template) governanceFail('TASK_INPUT_SELECTION_EMPTY', 'Select a fixed input before adopting; a task with no required materials may use its formal task summary')
+      if (preview && command.adoption) {
+        const recipients = new Set([ctx.task.workflow?.handlerId, ...ctx.task.assigneeIds, ...Object.values(ctx.task.workflow?.deliveryState?.roles ?? {})])
+        for (const id of recipients) {
+          if (!id || id === ctx.principal.person.userId || !documents.length) continue
+          const recipient = this.recipient(ctx, id)
+          for (const doc of documents) this.document(recipient, doc.documentId, doc.versionId)
+        }
+      }
+      const requirement = preview && command.adoption && commitRequirement(this.host, ctx, preview, command.adoption, current, documents, reviewPlan, revision, this.deliveryDependencies(ctx.principal, ctx.projectId))
+      const content = { ...this.host.identity(), ...this.scope(ctx), bundleId: randomUUID(), revision, documents, rules, template, adoptedBy: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, adoptedAt: Date.now(), ...(requirement ? { requirement } : {}) }
       digest = governanceHash(taskInputCanonical(content)); bundleId = content.bundleId
       const bundle = taskInputBundleSchema.parse({ ...content, digest })
+      if (preview && Buffer.byteLength(JSON.stringify({ current: bundle, adoption: { ...preview, brief: requirement?.brief } })) > TEAM_MAX_RESPONSE_BYTES - 64 * 1024) {
+        governanceFail('CAPACITY_EXCEEDED', '本轮材料超过任务页可读取的容量，请缩小共享范围。', 413)
+      }
       this.host.run('INSERT INTO task_input_bundles(bundleId,projectId,taskId,spaceId,taskCreatedAt,revision,recordJson) VALUES(?,?,?,?,?,?,?)', bundleId, ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt, revision, JSON.stringify(bundle))
       this.setHead(ctx, revision, bundleId)
     }
-    return taskInputReceiptSchema.parse({ ...this.host.identity(), ...this.scope(ctx), commandId: command.commandId, action: command.action, revision, bundleId, digest, actorId: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, committedAt: Date.now() })
+    return taskInputReceiptSchema.parse({ ...this.host.identity(), ...this.scope(ctx), commandId: command.commandId, action: command.action, revision, bundleId, digest, actorId: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, committedAt: Date.now(), ...(approval ? { approval } : {}) })
   }
 }
 

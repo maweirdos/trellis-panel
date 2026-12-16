@@ -21,6 +21,8 @@ import { TeamServiceError } from './errors'
 import { createStoredDecoder } from './stored-decoder'
 import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 import { TASK_OUTPUT_KINDS, type TaskOutputOriginBundle, type TaskOutputVersionOrigin } from '../../../src/shared/task-output-origin'
+import { teamExecutionRecordSchema, teamTaskIdentity } from '../../../src/shared/team-task-execution'
+import { taskBrief } from './task-requirements'
 
 export type TaskMaterialsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {
   material(principal: StorePrincipal, materialId: string, version: number): TeamMaterialVersion
@@ -43,8 +45,23 @@ function cas(actual: number, expected: number): void {
   if (actual !== expected) fail('TASK_MATERIAL_REVISION_CONFLICT', 'Task material changed; reload and compare before issuing a new command')
 }
 
+/** A withdrawal applies to one version. Only the read projection can offer an earlier approval. */
+export function availableMaterialApproval(host: Pick<TaskMaterialsHost, 'get'>, doc: TeamTaskMaterialMetadata): TeamTaskMaterialMetadata {
+  if (!doc.approved || !host.get('SELECT 1 FROM task_input_withdrawals WHERE documentId=? AND versionId=?', doc.documentId, doc.approved.versionId)) return doc
+  const row = host.get(`SELECT s.metadataJson, s.versionId FROM task_material_versions v
+    JOIN task_material_submissions s ON s.documentId=v.documentId AND s.versionId=v.versionId
+    LEFT JOIN task_input_withdrawals w ON w.documentId=v.documentId AND w.versionId=v.versionId
+    WHERE v.documentId=? AND w.versionId IS NULL AND json_extract(s.metadataJson,'$.status')='approved'
+    ORDER BY v.number DESC LIMIT 1`, doc.documentId)
+  const approved = row ? stored(teamTaskMaterialSubmissionSchema, row.metadataJson) : null
+  if (approved && (approved.documentId !== doc.documentId || approved.versionId !== row?.versionId || approved.status !== 'approved')) {
+    fail('CORRUPT_STORE', '批准记录与原文档版本不一致。', 503)
+  }
+  return { ...doc, approved }
+}
+
 export class TeamTaskMaterials {
-  constructor(private readonly host: TaskMaterialsHost & { workspaceChanged(projectId: string): void }) {}
+  constructor(private readonly host: TaskMaterialsHost & { workspaceChanged?(projectId: string): void }) {}
 
   sourcePart(principal: StorePrincipal, raw: Record<string, unknown>, writing: boolean) {
     const location = teamTaskMaterialScopeSchema.parse(raw.query)
@@ -117,24 +134,31 @@ export class TeamTaskMaterials {
   private document(ctx: Context, documentId: string): TeamTaskMaterialMetadata {
     const row = this.host.get('SELECT recordJson FROM task_material_documents WHERE documentId=? AND projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=?', documentId, ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt)
     if (!row) unavailable()
-    return stored(teamTaskMaterialMetadataSchema, row.recordJson)
+    const document = stored(teamTaskMaterialMetadataSchema, row.recordJson)
+    if (document.documentId !== documentId || document.projectId !== ctx.projectId || document.taskId !== ctx.task.id ||
+      document.spaceId !== ctx.space.id || document.taskCreatedAt !== ctx.task.createdAt || document.draft.documentId !== documentId) {
+      fail('CORRUPT_STORE', '文档与原任务不一致。', 503)
+    }
+    return document
   }
 
   private version(documentId: string, versionId: string): TeamTaskMaterialVersion {
     const row = this.host.get('SELECT metadataJson FROM task_material_versions WHERE documentId=? AND versionId=?', documentId, versionId)
     if (!row) unavailable()
-    return stored(teamTaskMaterialVersionSchema, row.metadataJson)
+    const version = stored(teamTaskMaterialVersionSchema, row.metadataJson)
+    if (version.documentId !== documentId || version.versionId !== versionId) fail('CORRUPT_STORE', '版本与原文档不一致。', 503)
+    return version
   }
 
   /** Fixed references retain their original ACL, including personal material ownership. No body is selected. */
-  private references(ctx: Context, refs: TeamTaskMaterialReference[]): void {
+  private references(ctx: Context, refs: TeamTaskMaterialReference[], sharing = false): void {
     for (const ref of refs) {
       if (ref.kind === 'material') {
         const source = this.host.material(ctx.principal, ref.materialId, ref.version)
-        if (source.projectId !== ctx.projectId || source.bodyDigest !== ref.bodyDigest) fail('TASK_MATERIAL_REFERENCE_CONFLICT', 'Referenced material scope or digest changed')
+        if (source.projectId !== ctx.projectId || source.bodyDigest !== ref.bodyDigest) fail('TASK_MATERIAL_REFERENCE_CONFLICT', '请使用当前项目的固定材料。')
       } else {
         const row = this.host.get("SELECT c.spaceId,c.published,json_extract(v.value,'$.bodyDigest') AS bodyDigest FROM creations c,json_each(c.recordJson,'$.revisions') v WHERE c.projectId=? AND c.creationId=? AND json_extract(v.value,'$.revisionId')=?", ctx.projectId, ref.creationId, ref.revisionId)
-        if (!row || row.published !== 1) unavailable()
+        if (!row || row.published !== 1 || sharing && row.spaceId !== ctx.space.id) unavailable()
         if (row.spaceId !== null) {
           const spaceRow = this.host.get("SELECT s.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.spaces') s WHERE w.projectId=? AND json_extract(s.value,'$.id')=?", ctx.projectId, row.spaceId)
           if (!spaceRow || !canReadCruxSpace(stored(cruxSnapshotSchema.shape.spaces.element, spaceRow.body), ctx.principal.person.userId)) forbidden()
@@ -168,7 +192,7 @@ export class TeamTaskMaterials {
     const scope = JSON.stringify(['task-materials', ctx.projectId, ctx.task.id, query.spaceId, query.taskCreatedAt, ctx.workspaceRevision, materialRevision])
     const after = this.host.after(principal, scope, query.cursor)
     const rows = this.host.all('SELECT documentId,recordJson FROM task_material_documents WHERE projectId=? AND taskId=? AND spaceId=? AND taskCreatedAt=? AND documentId>? ORDER BY documentId LIMIT 501', ctx.projectId, ctx.task.id, ctx.space.id, ctx.task.createdAt, after)
-    const docs = new Map(rows.map((row) => [row, stored(teamTaskMaterialMetadataSchema, row.recordJson)]))
+    const docs = new Map(rows.map((row) => [row, availableMaterialApproval(this.host, stored(teamTaskMaterialMetadataSchema, row.recordJson))]))
     const page = this.host.page(principal, scope, rows, 'documentId', query.limit,
       (row) => this.allowed(() => this.visible(ctx, stored(teamTaskMaterialMetadataSchema, docs.get(row)))),
       (row) => stored(teamTaskMaterialMetadataSchema, docs.get(row)))
@@ -177,13 +201,19 @@ export class TeamTaskMaterials {
 
   read(principal: StorePrincipal, raw: Record<string, unknown>): TeamTaskMaterialView {
     const query = teamTaskMaterialReadInputSchema.parse(raw.query ?? {}), ctx = this.context(principal, raw, query)
-    const doc = this.document(ctx, teamIdSchema.parse(raw.documentId))
+    const doc = availableMaterialApproval(this.host, this.document(ctx, teamIdSchema.parse(raw.documentId)))
     this.visible(ctx, doc)
     const selected = query.versionId ? this.version(doc.documentId, query.versionId) : doc.draft
     this.versionReferences(ctx, selected)
     const bytes = this.host.body(selected.bodyDigest)
-    if (bytes.length !== selected.byteLength) fail('CORRUPT_STORE', 'Task material body length failed verification', 503)
-    return { ...this.host.identity(), document: doc, selected, text: bytes.toString('utf8') }
+    if (bytes.length !== selected.byteLength || hash(bytes) !== selected.bodyDigest) fail('CORRUPT_STORE', 'Task material body failed verification', 503)
+    const row = this.host.get('SELECT metadataJson FROM task_material_submissions WHERE documentId=? AND versionId=?', doc.documentId, selected.versionId)
+    const submission = row ? stored(teamTaskMaterialSubmissionSchema, row.metadataJson) : null
+    if (submission && (submission.documentId !== doc.documentId || submission.versionId !== selected.versionId || submission.bodyDigest !== selected.bodyDigest)) {
+      fail('CORRUPT_STORE', '提交记录与文档版本不一致。', 503)
+    }
+    const withdrawn = !!this.host.get('SELECT 1 FROM task_input_withdrawals WHERE documentId=? AND versionId=?', doc.documentId, selected.versionId)
+    return { ...this.host.identity(), document: doc, selected, text: bytes.toString('utf8'), submission, withdrawn }
   }
 
   versions(principal: StorePrincipal, raw: Record<string, unknown>): ReturnType<TaskMaterialsHost['identity']> & { page: TeamPage<TeamTaskMaterialVersion> } {
@@ -243,7 +273,7 @@ export class TeamTaskMaterials {
     }
     if (input.action === 'create' || input.action === 'setAccess') this.participants(ctx, [...input.editorIds, ...input.approverIds])
     if (input.action === 'create' || input.action === 'saveDraft') {
-      this.references(ctx, input.references)
+      this.references(ctx, input.references, true)
       if (input.origin) {
         if (ctx.principal.actor.kind !== 'device' || !ctx.principal.deviceId) fail('TASK_MATERIAL_ORIGIN_FORBIDDEN', 'Only an authenticated device may report native task output origin', 403)
         const kind = input.action === 'create' ? input.kind : this.document(ctx, input.documentId).kind
@@ -260,6 +290,25 @@ export class TeamTaskMaterials {
   }
 
   private saveVersion(ctx: Context, documentId: string, number: number, baseDraftRevision: number, disposition: 'draft' | 'conflict', input: Extract<TeamTaskMaterialCommand, { action: 'create' | 'saveDraft' }>): TeamTaskMaterialVersion {
+    const requirementOrigin = input.action === 'create' ? input.requirementOrigin : undefined
+    if (requirementOrigin && (input.action !== 'create' || input.kind !== 'prd' || input.origin || input.executionOrigin ||
+      requirementOrigin.taskUpdatedAt !== ctx.task.updatedAt || requirementOrigin.sourceDigest !== taskBrief(this.host, ctx).sourceDigest)) {
+      fail('TASK_MATERIAL_ORIGIN_CONFLICT', '生成草稿后原任务已有变化，请核对描述和验收项后再保存。')
+    }
+    if (input.executionOrigin) {
+      const source = input.executionOrigin
+      const row = this.host.get('SELECT recordJson FROM team_task_executions WHERE executionId=? AND projectId=? AND taskId=?', source.executionId, ctx.projectId, ctx.task.id)
+      const execution = row && stored(teamExecutionRecordSchema, row.recordJson)
+      const artifact = execution?.artifacts?.find(item => item.versionId === source.artifactVersionId)
+      const taskIdentity = teamTaskIdentity({ instanceId: this.host.identity().instanceId, projectId: ctx.projectId, spaceId: ctx.space.id, taskId: ctx.task.id, taskCreatedAt: ctx.task.createdAt })
+      if (input.origin || !execution || execution.epoch !== input.expectedEpoch || execution.actorId !== ctx.principal.person.userId ||
+        teamTaskIdentity(execution.task) !== taskIdentity || execution.executionId !== source.executionId || execution.generation !== source.generation ||
+        !artifact || artifact.taskIdentity !== taskIdentity || artifact.executionId !== source.executionId || artifact.generation !== source.generation ||
+        artifact.nodeId !== source.nodeId || artifact.attempt !== source.attempt || artifact.bodyDigest !== input.expectedDigest ||
+        artifact.kind !== 'general' || artifact.disposition === 'conflict') {
+        fail('TASK_MATERIAL_ORIGIN_CONFLICT', '请核对原任务的执行节点、尝试和文档候选版本。')
+      }
+    }
     const origin: TaskOutputVersionOrigin | undefined = input.origin && ctx.principal.actor.kind === 'device' && ctx.principal.deviceId
       ? { ...input.origin, verification: 'device-reported', deviceId: ctx.principal.deviceId } : undefined
     const count = this.host.get('SELECT COUNT(*) AS count FROM task_material_versions WHERE documentId=?', documentId)
@@ -277,7 +326,8 @@ export class TeamTaskMaterials {
     this.host.persistBody(bytes, bodyDigest)
     this.host.run('INSERT INTO blobs(bodyDigest,byteLength,createdAt) VALUES(?,?,?) ON CONFLICT(bodyDigest) DO NOTHING', bodyDigest, bytes.length, Date.now())
     const version: TeamTaskMaterialVersion = { versionId: randomUUID(), documentId, number, title: input.title, bodyDigest, byteLength: bytes.length,
-      references: input.references, disposition, baseDraftRevision, authorId: ctx.principal.person.userId, createdAt: Date.now(), ...(origin ? { origin } : {}) }
+      references: input.references, disposition, baseDraftRevision, authorId: ctx.principal.person.userId, createdAt: Date.now(), ...(origin ? { origin } : {}),
+      ...(requirementOrigin ? { requirementOrigin } : {}), ...(input.executionOrigin ? { executionOrigin: input.executionOrigin } : {}) }
     this.host.run('INSERT INTO task_material_versions(versionId,documentId,number,bodyDigest,metadataJson) VALUES(?,?,?,?,?)', version.versionId, documentId, number, bodyDigest, JSON.stringify(version))
     return version
   }
@@ -287,8 +337,21 @@ export class TeamTaskMaterials {
     const projectId = teamIdSchema.parse(raw.projectId), taskId = teamTaskProgressResourceIdSchema.parse(raw.taskId)
     return this.host.mutation(actor, input.commandId, 'taskMaterialCommand', { projectId, taskId, input },
       (principal) => this.authorizeCommand(this.context(principal, raw, input, true), input),
-      (principal) => this.apply(this.context(principal, raw, input, true), input),
+      (principal) => {
+        if (!this.host.workspaceChanged) fail('STORE_UNAVAILABLE', '无法更新任务材料状态。', 503)
+        const receipt = this.apply(this.context(principal, raw, input, true), input)
+        this.host.workspaceChanged(projectId)
+        return receipt
+      },
       (principal, result) => { this.authorizeReceipt(principal, result) })
+  }
+
+  /** The task-input writer owns this transaction, its workspace revision and the combined command receipt. */
+  approveForAdoption(principal: StorePrincipal, scope: { projectId: string; taskId: string },
+    input: Extract<TeamTaskMaterialCommand, { action: 'approve' }>): TeamTaskMaterialReceipt {
+    const ctx = this.context(principal, scope, input, true)
+    this.authorizeCommand(ctx, input)
+    return this.apply(ctx, input)
   }
 
   private apply(ctx: Context, input: TeamTaskMaterialCommand): TeamTaskMaterialReceipt {
@@ -342,7 +405,12 @@ export class TeamTaskMaterials {
         } else {
           const pending = doc.latestSubmission
           if (!pending || pending.submissionId !== input.submissionId || pending.bodyDigest !== input.bodyDigest || pending.status !== 'pending') fail('TASK_MATERIAL_REVIEW_CONFLICT', 'Review must target the current pending fixed submission')
-          this.references(ctx, this.version(doc.documentId, pending.versionId).references)
+          const selected = this.version(doc.documentId, pending.versionId)
+          if (selected.documentId !== doc.documentId || selected.versionId !== pending.versionId || selected.disposition !== 'draft' ||
+            selected.bodyDigest !== pending.bodyDigest || hash(this.host.body(selected.bodyDigest)) !== pending.bodyDigest) {
+            fail('TASK_MATERIAL_VERSION_CONFLICT', '评审版本或正文已变化，请重新打开原提交。')
+          }
+          this.versionReferences(ctx, selected)
           const submission: TeamTaskMaterialSubmission = { ...pending, status: input.action === 'approve' ? 'approved' : 'rejected', decidedBy: ctx.principal.person.userId, decidedAt: Date.now(), reason: input.action === 'reject' ? input.reason : null }
           this.host.run('UPDATE task_material_submissions SET metadataJson=? WHERE submissionId=?', JSON.stringify(submission), submission.submissionId)
           doc.latestSubmission = submission
@@ -353,9 +421,6 @@ export class TeamTaskMaterials {
       doc.revision = next(doc.revision); doc.updatedAt = Date.now()
     }
     this.persist(doc)
-    // The existing workspace subscription also owns material review inbox updates.
-    // This runs inside the material command transaction, including its original receipt.
-    this.host.workspaceChanged(ctx.projectId)
     return teamTaskMaterialReceiptSchema.parse({ ...this.host.identity(), projectId: ctx.projectId, taskId: ctx.task.id, spaceId: ctx.space.id, taskCreatedAt: ctx.task.createdAt,
       commandId: input.commandId, action: input.action, documentId: doc.documentId, revision: doc.revision, draftRevision: doc.draftRevision,
       versionId, submissionId, outcome, actorId: ctx.principal.person.userId, deviceId: ctx.principal.deviceId, committedAt: Date.now() })

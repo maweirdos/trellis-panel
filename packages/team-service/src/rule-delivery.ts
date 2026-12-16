@@ -8,10 +8,10 @@ import {
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import { teamIdSchema } from '../../../src/shared/team-platform'
 import { teamTaskRefSchema, teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '../../../src/shared/team-task-execution'
-import { executionInputSchema } from '../../../src/shared/team-execution-input'
-import { governanceFail, governanceStored, type GovernanceHost, type TeamGovernance } from './governance'
+import { executionInputDigestText, executionInputSchema, type ExecutionInput, type ExecutionInputResource } from '../../../src/shared/team-execution-input'
+import { governanceFail, governanceHash, governanceStored, type GovernanceHost, type TeamGovernance } from './governance'
 import { TeamServiceError } from './errors'
-import { taskInputBundleSchema } from '../../../src/shared/team-task-inputs'
+import { taskInputBundleDigestText, taskInputBundleSchema } from '../../../src/shared/team-task-inputs'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import type { StoreActor, StorePrincipal } from './store-types'
 import type { TeamTaskExecutions } from './task-executions'
@@ -25,7 +25,50 @@ const ruleScope = (item: Attempt & Pick<TeamRuleDeliveryHistory, 'packageId' | '
   [item.executionId, item.generation, item.nodeId, item.attempt, item.packageId, item.versionId]
 const deliveryId = (item: TeamRuleDeliveryHistory): string => historyHash(ruleScope(item))
 const sameTask = (left: TeamTaskRef, right: TeamTaskRef): boolean => teamTaskIdentity(left) === teamTaskIdentity(right)
-const evidenceRank = { selected: 0, prepared: 1, admitted: 2, 'send-entered': 3, unknown: 4, 'not-sent': 5, written: 6 } satisfies Record<TeamRuleDeliveryHistory['packet'], number>
+const evidenceRank = { selected: 0, prepared: 1, admitted: 2, 'not-sent': 3, 'send-entered': 4, unknown: 5, written: 6 } satisfies Record<TeamRuleDeliveryHistory['packet'], number>
+
+function verifySource(host: GovernanceHost, receipt: NonNullable<TeamRuleDeliveryHistory['sourceReceipt']>, resource: ExecutionInputResource): void {
+  const { selection, bodyDigest, byteLength } = resource
+  const full = receipt.status === 'full', partial = receipt.status === 'partial'
+  if (receipt.selectionId !== selection.id || receipt.sourceDigest !== bodyDigest || receipt.sourceBytes !== byteLength
+    || selection.required && !full || receipt.deliveredChars > receipt.deliveredBytes
+    || full && (receipt.deliveredDigest !== bodyDigest || receipt.deliveredBytes !== byteLength || receipt.reason !== 'selected'
+      || selection.delivery === 'omitted' || selection.delivery === 'index-only')
+    || partial && (selection.delivery !== 'partial' || !receipt.deliveredDigest || receipt.deliveredBytes === 0
+      || receipt.deliveredBytes >= byteLength || receipt.reason !== 'context-budget')
+    || !full && !partial && (receipt.deliveredDigest !== null || receipt.deliveredBytes !== 0 || receipt.deliveredChars !== 0)
+    || receipt.status === 'omitted' && (selection.delivery !== 'omitted' || receipt.reason !== 'selected')
+    || receipt.status === 'index-only' && (selection.delivery === 'omitted'
+      || receipt.reason !== (selection.delivery === 'index-only' ? 'selected' : 'context-budget'))
+    || receipt.status === 'unavailable' && !['withdrawn', 'unavailable'].includes(receipt.reason)) {
+    governanceFail('RULE_DELIVERY_INPUT_CONFLICT', '送达的字节数、摘要或省略原因与原始选择不一致。')
+  }
+  if (full || partial) {
+    const original = host.body(bodyDigest)
+    const included = original.subarray(0, receipt.deliveredBytes)
+    const text = included.toString('utf8')
+    if (original.length !== byteLength || governanceHash(included) !== receipt.deliveredDigest
+      || text.length !== receipt.deliveredChars || !Buffer.from(text, 'utf8').equals(included)) {
+      governanceFail('RULE_DELIVERY_INPUT_CONFLICT', '送达正文的摘要或字符数与原始版本不一致。')
+    }
+  }
+}
+
+function verifyRoles(host: GovernanceHost, input: ExecutionInput, record: TeamRuleDeliveryHistory): void {
+  if (!record.roleReceipts) return
+  const node = input.definition.nodes.find(item => item.id === record.nodeId)
+  const roles = input.resources.filter(({ selection }) => selection.nodeId === record.nodeId
+    && (selection.source.kind === 'agent-instructions' || selection.source.kind === 'skill'))
+    .sort((left, right) => left.selection.order - right.selection.order)
+  if (node?.kind !== 'agent' || roles.length !== record.roleReceipts.length) {
+    governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', '原岗位的指令或技能回执不完整。')
+  }
+  for (const [index, receipt] of record.roleReceipts.entries()) {
+    const resource = roles[index], source = resource.selection.source
+    if (!('roleId' in source) || source.roleId !== node.roleId) governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', '技能回执属于其他岗位。')
+    verifySource(host, receipt, resource)
+  }
+}
 
 function packetOf(evidence: TeamRuleDeliveryHistory['evidence']): TeamRuleDeliveryHistory['packet'] {
   return evidence.reduce<TeamRuleDeliveryHistory['packet']>((current, item) =>
@@ -38,7 +81,22 @@ function sameAttempt(execution: TeamExecutionRecord, item: Attempt): boolean {
       || Boolean(execution.nodeAttempts?.some(node => node.nodeId === item.nodeId && item.attempt <= node.maxAttempt)))
 }
 
+function assertSameNativeSend(past: TeamRuleDeliveryHistory['evidence'], incoming: TeamRuleDeliveryHistory['evidence']): void {
+  for (const { native } of incoming) {
+    if (past.some(({ native: original }) => original.sessionId !== native.sessionId
+      || (['connectionGeneration', 'turnId', 'promptDigest'] as const).some(field =>
+        original[field] !== null && native[field] !== null && original[field] !== native[field]))) {
+      governanceFail('RULE_DELIVERY_CONFLICT', '送达证据来自不同的会话、连接或原生回合。', 409)
+    }
+  }
+}
+
 function mergeEvidence(record: TeamRuleDeliveryHistory, incoming: TeamRuleDeliveryHistory): TeamRuleDeliveryHistory {
+  for (const field of ['sourceReceipt', 'roleReceipts'] as const) {
+    if (record[field] && incoming[field] && taskInputCanonical(record[field]) !== taskInputCanonical(incoming[field])) {
+      governanceFail('RULE_DELIVERY_INPUT_CONFLICT', '同一份发送包的原始材料回执已变化。')
+    }
+  }
   const evidence = [...record.evidence]
   const seen = new Set(evidence.map(item => item.evidenceId))
   for (const item of incoming.evidence) {
@@ -49,16 +107,11 @@ function mergeEvidence(record: TeamRuleDeliveryHistory, incoming: TeamRuleDelive
       }
       continue
     }
-    const native = item.native
-    if (evidence.some(({ native: past }) => past.sessionId !== native.sessionId
-      || ['connectionGeneration', 'turnId', 'promptDigest'].some(key => {
-        const field = key as 'connectionGeneration' | 'turnId' | 'promptDigest'
-        return past[field] !== null && native[field] !== null && past[field] !== native[field]
-      }))) governanceFail('RULE_DELIVERY_CONFLICT', 'Delivery evidence refers to another native send', 409)
+    assertSameNativeSend(evidence, [item])
     evidence.push(item); seen.add(item.evidenceId)
   }
   if (evidence.length > 200) governanceFail('CAPACITY_EXCEEDED', 'Original delivery evidence is retained at its capacity', 413)
-  return { ...record, evidence, packet: packetOf(evidence) }
+  return { ...incoming, ...record, evidence, packet: packetOf(evidence) }
 }
 
 export class TeamRuleDelivery {
@@ -79,6 +132,16 @@ export class TeamRuleDelivery {
       task.projectId, task.taskId, task.spaceId, task.taskCreatedAt, executionId,
     ).map(row => stored(teamRuleDeliveryReviewSchema, String(row.recordJson)))
     const context = this.governance.context(principal, task.projectId, task.spaceId)
+    const original = deliveries.some(item => item.roleReceipts?.length)
+      ? this.host.get('SELECT recordJson FROM team_task_execution_inputs WHERE executionId=?', executionId) : null
+    const captured = original ? governanceStored(executionInputSchema, original.recordJson) : null
+    if (captured && (!sameTask(task, captured.task) || captured.executionId !== executionId || captured.generation !== execution.generation
+      || governanceHash(executionInputDigestText(captured)) !== captured.digest)) governanceFail('CORRUPT_STORE', '原始岗位信息与任务不一致。', 503)
+    const roles = captured?.resources.flatMap(({ selection, title }) => {
+      const { source } = selection
+      if (source.kind !== 'agent-instructions' && source.kind !== 'skill') return []
+      return [{ selectionId: selection.id, nodeId: selection.nodeId, roleId: source.roleId, kind: source.kind, title }]
+    })
     const versions = [...new Map(deliveries.slice(0, 200).map(item => [item.versionId, item])).values()].flatMap(item => {
       try {
         const version = this.governance.version(context, item.packageId, item.versionId, true)
@@ -93,6 +156,7 @@ export class TeamRuleDelivery {
       contractVersion: 1, task, executionId,
       deliveries: deliveries.slice(0, 200), reviews: reviews.slice(0, 200), serverTime: Date.now(),
       readableVersionIds: versions.filter(item => !item.withdrawn).map(item => item.versionId),
+      ...(roles?.length ? { roles } : {}),
       versions, canReview: this.reviewAccess(principal, task, execution), ...(deliveries.length > 200 || reviews.length > 200 ? { truncated: true } : {}),
     })
   }
@@ -118,7 +182,11 @@ export class TeamRuleDelivery {
         if (!bundle) governanceFail('CORRUPT_STORE', 'Original fixed input bundle is unavailable', 503)
         const inputBundle = governanceStored(taskInputBundleSchema, bundle.recordJson)
         if (!sameTask(captured.task, task) || captured.generation !== execution.generation || captured.executionId !== execution.executionId
-          || captured.inputBundle.digest !== inputBundle.digest || captured.inputBundle.bundleId !== inputBundle.bundleId
+          || governanceHash(executionInputDigestText(captured)) !== captured.digest || governanceHash(taskInputBundleDigestText(inputBundle)) !== inputBundle.digest
+          || taskInputCanonical(captured.inputBundle) !== taskInputCanonical(execution.inputBundle)
+          || captured.inputBundle.digest !== inputBundle.digest || captured.inputBundle.bundleId !== inputBundle.bundleId || captured.inputBundle.revision !== inputBundle.revision
+          || inputBundle.instanceId !== task.instanceId || inputBundle.projectId !== task.projectId || inputBundle.taskId !== task.taskId
+          || inputBundle.spaceId !== task.spaceId || inputBundle.taskCreatedAt !== task.taskCreatedAt
           || captured.actorId !== execution.actorId || captured.deviceId !== execution.deviceId) {
           governanceFail('CORRUPT_STORE', 'Original captured input scope differs', 503)
         }
@@ -127,10 +195,24 @@ export class TeamRuleDelivery {
           if (!sameAttempt(execution, record) || captured.digest !== record.inputDigest) {
             governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', 'Delivery evidence belongs to another execution attempt or input')
           }
-          if (!inputBundle.rules.some(rule => rule.packageId === record.packageId && rule.versionId === record.versionId)
-            || !captured.resources.some(({ selection }) => selection.nodeId === record.nodeId && selection.source.kind === 'governance'
-              && selection.source.packageId === record.packageId && selection.source.versionId === record.versionId)) {
+          const rule = inputBundle.rules.find(item => item.packageId === record.packageId && item.versionId === record.versionId)
+          const resource = captured.resources.find(({ selection }) => selection.nodeId === record.nodeId && selection.source.kind === 'governance'
+            && selection.source.packageId === record.packageId && selection.source.versionId === record.versionId)
+          if (!rule || !resource || rule.bodyDigest !== resource.bodyDigest || rule.byteLength !== resource.byteLength
+            || resource.selection.required && record.content !== 'full' || record.sourceReceipt && record.sourceReceipt.status !== record.content) {
             governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', 'Delivery evidence names a rule outside its fixed input')
+          }
+          if (record.sourceReceipt) verifySource(this.host, record.sourceReceipt, resource)
+          verifyRoles(this.host, captured, record)
+          const siblings = this.host.all(
+            'SELECT recordJson FROM team_rule_delivery_history WHERE executionId=? AND generation=? AND nodeId=? AND attempt=? AND deliveryId<>? LIMIT 25',
+            execution.executionId, record.generation, record.nodeId, record.attempt, deliveryId(record))
+          for (const sibling of siblings) {
+            const prior = stored(teamRuleDeliveryHistorySchema, String(sibling.recordJson))
+            if (prior.inputDigest !== record.inputDigest || prior.packetDigest !== record.packetDigest) {
+              governanceFail('RULE_DELIVERY_INPUT_CONFLICT', '同一次执行尝试的规则来自不同的发送包。')
+            }
+            assertSameNativeSend(prior.evidence, record.evidence)
           }
           if (packetOf(record.evidence) !== record.packet) governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', 'Delivery state differs from its native evidence')
           const id = deliveryId(record)
@@ -167,6 +249,7 @@ export class TeamRuleDelivery {
     return this.host.mutation(actor, input.commandId, 'ruleDeliveryReviewCommand', input,
       principal => {
         const task = this.task(principal, raw, input.task)
+        if (input.executionId !== raw.executionId) governanceFail('RULE_DELIVERY_SCOPE_CONFLICT', '验收与原执行不一致。')
         this.governance.context(principal, task.projectId, task.spaceId, true)
         if (input.expectedEpoch !== this.host.identity().epoch) governanceFail('WORKSPACE_EPOCH_CHANGED', 'The original service epoch changed')
       },

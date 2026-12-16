@@ -26,6 +26,7 @@ import { TEAM_CREATIONS_SQL } from './creations-schema'
 import { TEAM_LOCAL_AUTH_SQL } from './local-auth-schema'
 import { TEAM_LOCAL_ISSUER, teamLocalUsernameSchema } from '../../../src/shared/team-auth'
 import type { CruxTask } from '../../../src/shared/crux'
+import { cruxChangeQuerySchema, cruxTaskChangeSchema, type CruxChangePage, type CruxTaskChange, type TaskCardSummary } from '../../../src/shared/crux-task-sync'
 import { TeamTaskProgress } from './task-progress'
 import { TEAM_TASK_PROGRESS_IDENTITIES_SQL, TEAM_TASK_PROGRESS_SQL } from './task-progress-schema'
 import { TeamCodeResources } from './code-resources'
@@ -46,7 +47,7 @@ import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } fro
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { TeamTaskExecutions } from './task-executions'
 import { TEAM_TASK_EXECUTIONS_SQL, TEAM_TASK_EXECUTION_BOUNDARY_SQL } from './task-executions-schema'
-import { teamTaskRefSchema } from '../../../src/shared/team-task-execution'
+import { teamTaskRefSchema, type TeamTaskRef } from '../../../src/shared/team-task-execution'
 import { TeamImports } from './imports'
 import { TeamCutovers } from './cutovers'
 import { TEAM_CUTOVERS_SQL } from './cutovers-schema'
@@ -183,6 +184,18 @@ export class TeamStoreCore {
     authenticate: (actor) => this.authenticate(actor), project: (p, projectId) => { this.project(p, projectId) },
     transaction: (fn) => this.transaction(fn),
     assertCutoverBind: (...args) => this.cutovers.assertBind(...args),
+    progressChanged: task => this.taskChanged(task, 'progress'),
+    executionSummary: (actor, { projectId, spaceId, taskId, taskCreatedAt }) => {
+      if (!this.get('SELECT 1 FROM team_task_execution_heads WHERE projectId=? AND taskId=?', projectId, taskId)) return
+      const view = this.executions.read(actor, { instanceId: this.meta('instanceId'), projectId, spaceId, taskId, taskCreatedAt })
+      const record = view.active ?? view.latest
+      if (!record || record.epoch !== view.epoch) return
+      const { generation, attempt, nativeState, progress, updatedAt } = record
+      const authority = !view.active && record.authority === 'active' ? 'revoked' : record.authority
+      const final = record.finalization
+      return { taskCreatedAt, generation, attempt, authority, nativeState, progress, updatedAt, finalized: final?.outcome === 'completed',
+        ...(final?.outcome === 'completed' && final.manifest && final.checkpoint ? { deliveredOutputs: final.outputs.length } : {}) }
+    },
     assertNoExecutionWriter: (...args) => this.executions.assertNoWriter(...args)
   })
   private readonly executions = new TeamTaskExecutions({
@@ -207,12 +220,12 @@ export class TeamStoreCore {
       this.project(principal, projectId)
       return principal
     },
-    fixedInput: (p, execution) => this.executionInputs.assertUsable(p, execution),
+    fixedInput: (p, execution, requireCapture) => this.executionInputs.assertUsable(p, execution, requireCapture),
     transition: (...args) => this.crux.executionTransition(...args),
-    event: (actorId, task, executionId, commandId, kind) => this.event('task.execution-changed', 'personal', actorId, task.projectId, { taskId: task.taskId, spaceId: task.spaceId, executionId, commandId, kind })
+    event: (...args) => this.executionChanged(...args)
   })
   private readonly executionInputs = new TeamExecutionInputs({ ...this.governanceHost,
-    event: (actorId, task, executionId, commandId) => this.event('task.execution-changed', 'personal', actorId, task.projectId, { taskId: task.taskId, spaceId: task.spaceId, executionId, commandId, kind: 'input-captured' })
+    event: (actorId, task, executionId, commandId) => this.executionChanged(actorId, task, executionId, commandId, 'input-captured')
   }, this.taskInputs, this.executions)
   private readonly creations = new TeamCreations({
     identity: () => ({ epoch: this.meta('epoch'), authorizationRevision: Number(this.meta('authorizationRevision')) }),
@@ -225,9 +238,22 @@ export class TeamStoreCore {
     get: (...args) => this.get(...args), all: (...args) => this.all(...args), run: (...args) => this.run(...args),
     authenticate: (actor) => this.authenticate(actor), project: (p, projectId) => { this.project(p, projectId) },
     mutation: (...args) => this.mutation(...args), transaction: (fn) => this.transaction(fn),
-    invalidateProgress: (...args) => { this.taskProgress.reconcileWorkspace(...args); this.executions.reconcileWorkspace(...args) },
+    invalidateProgress: (projectId, before, after) => {
+      this.taskProgress.reconcileWorkspace(projectId, before, after)
+      this.executions.reconcileWorkspace(projectId, before, after)
+      // This callback runs immediately before the business writer increments its CAS.
+      const previous = new Map(before.tasks.map(task => [task.id, task]))
+      const revision = this.workspaceRevision(projectId) + 1
+      for (const task of after.tasks) {
+        const prior = previous.get(task.id)
+        if (prior && prior.createdAt === task.createdAt && prior.updatedAt === task.updatedAt && prior.statusId === task.statusId &&
+          prior.workflow?.history.length === task.workflow?.history.length) continue
+        this.taskChanged({ projectId, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }, 'task', revision)
+      }
+    },
     validateExecutionChanges: (...args) => this.executions.validateWorkspaceChanges(...args),
     bindTestDelivery: (...args) => this.executions.bindTestDelivery(...args),
+    workspaceDeliveryDependencies: (...args) => this.taskInputs.workspaceDeliveryDependencies(...args),
     committedTaskTransition: (...args) => this.jiraBusinessHooks.routing.committed(...args),
     validateTaskTransitionInputs: (...args) => { this.taskInputs.validateTaskTransitionInputs(...args); this.executions.validateTransition(args[0], args[1], args[2], args[4], args[3]) },
     validateOutputReviewReference: (principal, projectId, taskId, output) => this.validateOutputReviewReference(principal, projectId, taskId, output)
@@ -451,7 +477,7 @@ export class TeamStoreCore {
     const requestHash = digest(canonical({ kind, input }))
     return this.transaction(() => {
       const principal = authenticate(); authorize(principal)
-      if (['taskExecutionCommand', 'executionInputCommand', 'cutoverCommand'].includes(kind) && this.get('SELECT commandId FROM crux_task_progress_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a v1 progress operation', 409)
+      if (['taskExecutionCommand', 'taskExecutionCancelClaim', 'executionInputCommand', 'cutoverCommand'].includes(kind) && this.get('SELECT commandId FROM crux_task_progress_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a v1 progress operation', 409)
       if (this.get('SELECT commandId FROM team_content_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a content operation', 409)
       if (kind === 'feishuTaskCommand' && this.get("SELECT commandId FROM commands WHERE commandId=? AND kind='feishuTaskCommand' AND userId<>?", commandId, principal.person.userId)) {
         throw new TeamServiceError('COMMAND_CONFLICT', 'This Feishu command identity already belongs to another original member', 409)
@@ -465,7 +491,15 @@ export class TeamStoreCore {
         authorizeReplay?.(principal, result)
         return { status: 'duplicate', commandId, result }
       }
+      const inputProject = kind === 'taskInputCommand' ? z.object({ projectId: teamIdSchema }).parse(input).projectId : null
+      const beforeRevision = inputProject && this.workspaceRevision(inputProject)
       const result = apply(principal)
+      if (kind === 'taskInputCommand' || kind === 'taskMaterialCommand') {
+        const task = teamTaskRefSchema.strip().parse(result)
+        // Adopting a new formal baseline may already have advanced the same workspace.
+        if (inputProject && beforeRevision === this.workspaceRevision(inputProject)) this.crux.materialsChanged(inputProject)
+        this.taskChanged(task, kind === 'taskInputCommand' ? 'input' : 'material')
+      }
       if (['cruxCommand', 'feishuTaskCommand', 'taskInputCommand', 'governanceCommand', 'lessonCommand', 'taskMaterialCommand'].includes(kind)) this.executions.reconcileAuthorities()
       this.run('INSERT INTO commands(userId,commandId,kind,requestHash,resultJson,createdAt) VALUES(?,?,?,?,?,?)', principal.person.userId, commandId, kind, requestHash, JSON.stringify(result), now())
       return { status: 'committed', commandId, result }
@@ -475,6 +509,24 @@ export class TeamStoreCore {
     const data = JSON.stringify(payload)
     if (Buffer.byteLength(data) > 16 * 1024) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Event summary exceeds its bounded budget', 413)
     this.run('INSERT INTO events(eventId,type,audienceKind,audienceId,projectId,occurredAt,payloadJson) VALUES(?,?,?,?,?,?,?)', randomUUID(), type, kind, audienceId, projectId, now(), data)
+  }
+  private workspaceRevision(projectId: string): number {
+    const row = this.get('SELECT revision FROM crux_workspaces WHERE projectId=?', projectId)
+    return row ? integer(row, 'revision') : 0
+  }
+  private taskChanged(task: Omit<TeamTaskRef, 'instanceId'>, category: CruxTaskChange['category'], revision = this.workspaceRevision(task.projectId)): void {
+    const { projectId, spaceId, taskId, taskCreatedAt } = task
+    // The caller may hold a complete authority or receipt. Copy only the public invalidation fields.
+    const hint = cruxTaskChangeSchema.parse({ instanceId: this.meta('instanceId'), epoch: this.meta('epoch'),
+      projectId, spaceId, taskId, taskCreatedAt, category, revision })
+    this.event('task.changed', 'project', projectId, projectId, hint)
+  }
+  private executionChanged(actorId: string, task: TeamTaskRef, executionId: string, commandId: string | null, kind: string): void {
+    this.event('task.execution-changed', 'personal', actorId, task.projectId, {
+      taskId: task.taskId, spaceId: task.spaceId, taskCreatedAt: task.taskCreatedAt, epoch: this.meta('epoch'), executionId, commandId, kind
+    })
+    const delivery = ['save-artifact', 'seal-delivery', 'checkpoint', 'finalize', 'transition'].includes(kind)
+    this.taskChanged(task, kind === 'report' ? 'progress' : delivery ? 'delivery' : 'execution')
   }
   private canRead(principal: StorePrincipal, version: Row): boolean {
     const projectId = text(version, 'projectId')
@@ -583,6 +635,84 @@ export class TeamStoreCore {
     const hasMore = count < rows.length
     return { items, nextCursor: hasMore ? this.issueCursor(principal, { scope, after: scanned }) : null, hasMore }
   }
+  private taskEventFilter(principal: StorePrincipal): (projectId: string, payload: unknown) => boolean {
+    const projects = new Map<string, ReturnType<TeamCruxWorkspace['readableTaskHeads']>>()
+    const epoch = this.meta('epoch')
+    const scope = z.object({ taskId: teamTaskProgressResourceIdSchema, spaceId: teamTaskProgressResourceIdSchema,
+      taskCreatedAt: z.string(), epoch: teamIdSchema })
+    return (projectId, payload) => {
+      const parsed = scope.safeParse(payload)
+      if (!parsed.success || parsed.data.epoch !== epoch) return false
+      let tasks = projects.get(projectId)
+      if (!tasks) {
+        if (!this.projectMembership(principal.person.userId, projectId)) return false
+        tasks = this.crux.readableTaskHeads(principal, projectId)
+        projects.set(projectId, tasks)
+      }
+      const task = tasks.get(parsed.data.taskId)
+      return task?.spaceId === parsed.data.spaceId && task.createdAt === parsed.data.taskCreatedAt
+    }
+  }
+  private taskCards(principal: StorePrincipal, actor: StoreActor, projectId: string, ids: string[]): TaskCardSummary[] {
+    // Most tasks have no run. Only open the existing authorized progress reader for actual reports.
+    const rows = this.all(`SELECT ids.value AS taskId FROM json_each(?) AS ids WHERE
+      EXISTS (SELECT 1 FROM crux_task_progress p WHERE p.projectId=? AND p.taskId=ids.value AND p.bindingJson IS NOT NULL)
+      OR EXISTS (SELECT 1 FROM team_task_execution_heads h WHERE h.projectId=? AND h.taskId=ids.value)`,
+    JSON.stringify([...new Set(ids)]), projectId, projectId)
+    if (!rows.length) return []
+    const visible = this.crux.readableTaskHeads(principal, projectId)
+    const cards: TaskCardSummary[] = []
+    for (const row of rows) {
+      const taskId = text(row, 'taskId'), task = visible.get(taskId)
+      if (!task) continue
+      try {
+        const value = this.taskProgress.read(actor, { projectId, taskId, includeExecution: true })
+        const execution = value.execution, progress = execution?.progress ?? value.progress
+        if (!execution && !progress) continue
+        cards.push({ taskId, spaceId: task.spaceId, taskCreatedAt: task.createdAt,
+          progress: progress && { state: progress.state, step: progress.step, updatedAt: progress.updatedAt },
+          execution: execution && { authority: execution.authority, nativeState: execution.nativeState,
+            finalized: execution.finalized, deliveredOutputs: execution.deliveredOutputs, updatedAt: execution.updatedAt } })
+      } catch (error) {
+        if (!(error instanceof TeamServiceError && (error.code === 'TASK_PROGRESS_INACTIVE' || error.statusCode === 404))) throw error
+      }
+    }
+    return cards
+  }
+  private cruxChanges(principal: StorePrincipal, actor: StoreActor, raw: Record<string, unknown>): CruxChangePage {
+    const projectId = teamIdSchema.parse(raw.projectId)
+    const { cursor, cards } = cruxChangeQuerySchema.parse(raw.changes)
+    const head = this.crux.head(actor, raw)
+    const scope = `crux-changes:${projectId}`
+    const maximum = integer(requireValue(this.get('SELECT COALESCE(MAX(sequence),0) AS maximum FROM events WHERE projectId=?', projectId),
+      'CORRUPT_STORE', 'Task change cursor is unavailable', 503), 'maximum')
+    // Capture a starting point before the client reads its initial/replacement projection.
+    let after = maximum, resetRequired = !cursor
+    if (cursor) {
+      try {
+        const data = this.readCursor(principal, cursor, listCursorSchema)
+        const sequence = Number(data.after)
+        if (data.scope !== scope || !Number.isSafeInteger(sequence) || sequence < 0 || sequence > maximum) throw Error('Stale task cursor')
+        after = sequence
+      } catch { resetRequired = true }
+    }
+    const items: CruxChangePage['items'] = []
+    let through = maximum
+    if (after < maximum) {
+      const rows = this.all("SELECT sequence,eventId,payloadJson FROM events WHERE projectId=? AND sequence>? AND type='task.changed' ORDER BY sequence LIMIT 101", projectId, after)
+      const visible = this.taskEventFilter(principal)
+      if (rows.length > 100) through = integer(rows[99], 'sequence')
+      for (const row of rows.slice(0, 100)) {
+        const item = cruxTaskChangeSchema.parse(json(row, 'payloadJson'))
+        if (item.projectId !== projectId || item.instanceId !== head.instanceId || !visible(projectId, item)) continue
+        items.push({ ...item, sequence: integer(row, 'sequence'), eventId: text(row, 'eventId') })
+      }
+    }
+    return { ...head, projectId, actorId: principal.person.userId, deviceId: principal.deviceId,
+      ...(cards ? { cards: this.taskCards(principal, actor, projectId, cards.split(',')) } : {}),
+      cursor: this.issueCursor(principal, { scope, after: String(through) }), through,
+      resetRequired, hasMore: through < maximum, items, serverTime: now() }
+  }
   private eventPage(actor: StoreActor, raw: unknown): TeamEventPage {
     const input = teamEventsInputSchema.parse(raw); const principal = this.authenticate(actor)
     if (input.projectId) this.project(principal, input.projectId)
@@ -597,6 +727,7 @@ export class TeamStoreCore {
     }
     const rows = this.all('SELECT * FROM events WHERE sequence>? ORDER BY sequence LIMIT 500', after)
     const items: TeamEvent[] = []; let scanned = after
+    const visible = this.taskEventFilter(principal)
     for (const row of rows) {
       scanned = integer(row, 'sequence')
       const projectId = row.projectId === null ? null : text(row, 'projectId')
@@ -605,6 +736,7 @@ export class TeamStoreCore {
       const kind = text(row, 'audienceKind'); const audience = text(row, 'audienceId')
       const allowed = kind === 'personal' ? audience === principal.person.userId : kind === 'project' ? !!this.projectMembership(principal.person.userId, audience) : kind === 'team' ? !!this.teamMembership(principal.person.userId, audience) : false
       if (!allowed) continue
+      if (['task.changed', 'task.execution-changed'].includes(text(row, 'type')) && (!projectId || !visible(projectId, json(row, 'payloadJson')))) continue
       if (text(row, 'type').startsWith('collaboration.')) {
         const payload = z.object({ entityId: teamIdSchema }).passthrough().parse(json(row, 'payloadJson'))
         if (!this.collaboration.canRead(principal, payload.entityId)) continue
@@ -768,7 +900,17 @@ export class TeamStoreCore {
     if (operation === 'contentAccounting') return this.content.accounting(principal, raw)
     if (operation === 'contentReconcile') return this.content.reconcile(actor, raw)
     if (operation === 'cruxSnapshot') return this.crux.read(principal, raw)
-    if (operation === 'cruxHead') return this.crux.head(actor, raw)
+    if (operation === 'cruxHead' && raw.connection === true) {
+      const projectId = id(raw.projectId)
+      if (actor.kind !== 'device' || principal.projectId !== projectId) forbidden()
+      const project = this.project(principal, projectId)
+      const member = requireValue(this.projectMembership(principal.person.userId, projectId), 'FORBIDDEN', 'Project membership required', 403)
+      return { person: principal.person, deviceId: principal.deviceId, project: {
+        projectId, teamId: text(project, 'teamId'), name: text(project, 'name'), createdAt: integer(project, 'createdAt'),
+        roles: projectMemberInputSchema.shape.roles.parse(json(member, 'rolesJson'))
+      } }
+    }
+    if (operation === 'cruxHead') return raw.changes === undefined ? this.crux.head(actor, raw) : this.cruxChanges(principal, actor, raw)
     if (operation === 'cruxCommand') return this.crux.command(actor, raw)
     if (operation === 'taskProgressRead') return this.taskProgress.read(actor, raw)
     if (operation === 'taskProgressCommand') return this.taskProgress.command(actor, raw)
@@ -777,6 +919,7 @@ export class TeamStoreCore {
     if (operation === 'taskExecutionHistory') return this.executions.history(actor, teamTaskRefSchema.parse(raw.task), teamIdSchema.parse(raw.executionId))
     if (operation === 'taskExecutionArtifact') return this.executions.readArtifact(actor, teamTaskRefSchema.parse(raw.task), teamIdSchema.parse(raw.executionId), teamIdSchema.parse(raw.versionId))
     if (operation === 'taskExecutionCommand') return this.executions.command(actor, raw.body)
+    if (operation === 'taskExecutionCancelClaim') return this.executions.cancelClaim(actor, raw.body)
     if (operation === 'taskExecutionReconcile') return this.executions.reconcile(actor, raw.body)
     if (operation === 'cutoverCommand') return this.cutovers.command(actor, raw.body)
     if (operation === 'cutoverReconcile') return this.cutovers.reconcile(actor, raw.body)
@@ -785,6 +928,7 @@ export class TeamStoreCore {
     if (operation === 'importCommand') return this.imports.command(actor, raw.body)
     if (operation === 'importReconcile') return this.imports.reconcile(actor, raw.body)
     if (operation === 'importNamespaces') return this.imports.namespaces(principal, raw)
+    if (operation === 'importMappings') return this.imports.mappings(principal, raw)
     if (operation === 'importItems') return this.imports.items(principal, raw)
     if (operation === 'importRead') return this.imports.read(principal, raw)
     if (operation === 'importBatch') return this.imports.batchRead(principal, raw)

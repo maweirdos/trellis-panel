@@ -15,7 +15,9 @@ import { teamTaskMaterialMetadataSchema, teamTaskMaterialSubmissionSchema, teamT
 import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError, requireValue } from './errors'
 import type { TeamTaskRef } from '../../../src/shared/team-task-execution'
+import type { TeamTaskStatusView } from '../../../src/shared/team-task-inputs'
 import type { FeishuMemberTaskCommand } from '../../../src/shared/feishu-member'
+import { codeDeliveryTaskIds, validateTaskCompletions } from './task-inputs'
 
 type Row = Record<string, SQLOutputValue>
 type Workspace = { revision: number; snapshot: CruxSnapshot }
@@ -27,6 +29,7 @@ export interface CruxWorkspaceHost {
   invalidateProgress(projectId: string, before: CruxSnapshot, after: CruxSnapshot): void
   validateExecutionChanges(principal: StorePrincipal | null, projectId: string, before: CruxSnapshot, after: CruxSnapshot, explicitTaskId?: string): void
   bindTestDelivery(principal: StorePrincipal, projectId: string, task: CruxTask, transition: CruxTransitionTaskInput): CruxTransitionTaskInput
+  workspaceDeliveryDependencies: import('./task-inputs').TeamTaskInputs['workspaceDeliveryDependencies']
   validateTaskTransitionInputs(principal: StorePrincipal, projectId: string, beforeTask: CruxTask, afterTask: CruxTask, transition: CruxTransitionTaskInput): void
   committedTaskTransition(principal: StorePrincipal, projectId: string, commandId: string, transition: CruxTransitionTaskInput, beforeTask: CruxTask, afterTask: CruxTask, workspaceRevision: number): void
   get(sql: string, ...params: SQLInputValue[]): Row | undefined
@@ -92,7 +95,7 @@ function retainAssigneeGenerations(before: CruxSnapshot, after: CruxSnapshot): v
 export class TeamCruxWorkspace {
   constructor(private readonly host: CruxWorkspaceHost) {}
 
-  /** Called only by the owned material writer inside its existing transaction. */
+  /** Called inside the material or adopted-input command transaction. */
   materialsChanged(projectId: string): void {
     const row = requireValue(this.host.get('SELECT revision FROM crux_workspaces WHERE projectId=?', projectId), 'CORRUPT_STORE', 'Material workspace is unavailable', 503)
     const revision = integer(row, 'revision')
@@ -118,6 +121,7 @@ export class TeamCruxWorkspace {
         retainAssigneeGenerations(workspace.snapshot, ticked)
         if (Buffer.byteLength(JSON.stringify(ticked)) > MAX_SNAPSHOT_BYTES - 4096) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Scheduled workspace update exceeds its response bound', 413)
         if (workspace.revision >= Number.MAX_SAFE_INTEGER) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Workspace revision bound exceeded', 503)
+        validateTaskCompletions(this.host, projectId, workspace.snapshot, ticked)
         this.host.validateExecutionChanges(null, projectId, workspace.snapshot, ticked)
         this.host.invalidateProgress(projectId, workspace.snapshot, ticked)
         this.host.run('UPDATE crux_workspaces SET revision=?,snapshotJson=?,updatedAt=? WHERE projectId=?', workspace.revision + 1, JSON.stringify(ticked), Date.now(), projectId)
@@ -262,7 +266,9 @@ export class TeamCruxWorkspace {
       && visibleIterations.get(delivery.targetIterationId)?.spaceId === delivery.spaceId)
     const present = (values: string[], allowed: Set<string>): string[] => values.filter((id) => allowed.has(id))
     const optional = (value: string | undefined, allowed: Set<string>): string | undefined => value && allowed.has(value) ? value : undefined
-    snapshot.tasks = snapshot.tasks.map((task) => ({ ...task, typeId: optional(task.typeId, typeIds), parentTaskId: optional(task.parentTaskId, taskIds),
+    const codeDelivery = codeDeliveryTaskIds(this.host, projectId, snapshot.tasks)
+    snapshot.tasks = snapshot.tasks.map((task): TeamTaskStatusView => ({ ...task, typeId: optional(task.typeId, typeIds), parentTaskId: optional(task.parentTaskId, taskIds),
+      requiresCodeDelivery: codeDelivery.has(task.id) || undefined,
       lightweightSource: task.workflow ? (hasOnlyIntakeHistory(task) && this.provenConversationTask(projectId, task) ? 'conversation' : undefined) : task.lightweightSource,
       conversations: task.conversations?.filter(link => link.actorId === userId),
       labelIds: present(task.labelIds, labelIds), projectId: optional(task.projectId, projectIds), iterationIds: present(task.iterationIds, iterationIds),
@@ -419,6 +425,19 @@ export class TeamCruxWorkspace {
     return { ...this.host.identity(), revision: row ? integer(row, 'revision') : 0 }
   }
 
+  /** Resolve task hints against the live space roster, including for historical events. */
+  readableTaskHeads(principal: StorePrincipal, projectId: string): Map<string, Pick<CruxTask, 'spaceId' | 'createdAt'>> {
+    this.host.project(principal, projectId)
+    const row = this.host.get('SELECT snapshotJson FROM crux_workspaces WHERE projectId=?', projectId)
+    if (!row) return new Map()
+    const { spaces, tasks } = z.object({
+      spaces: cruxSnapshotSchema.shape.spaces,
+      tasks: z.array(cruxSnapshotSchema.shape.tasks.element.pick({ id: true, spaceId: true, createdAt: true }).strip())
+    }).parse(JSON.parse(string(row, 'snapshotJson')))
+    const readable = new Set(spaces.filter(space => canReadCruxSpace(space, principal.person.userId)).map(space => space.id))
+    return new Map(tasks.filter(task => readable.has(task.spaceId)).map(task => [task.id, task]))
+  }
+
   /** Called only inside execution admission's existing writer transaction. */
   executionTransition(principal: StorePrincipal, projectId: string, expectedRevision: number, transition: CruxTransitionTaskInput, commandId: string): void {
     this.authorize(principal, projectId, 'transitionTask')
@@ -504,7 +523,8 @@ export class TeamCruxWorkspace {
     const commandInput = beforeTask && transition ? this.host.bindTestDelivery(principal, projectId, beforeTask, transition)
       : input.operation === 'setSpaceMembers' ? this.spaceMembersInput(source, input.input) : input.input
     let executed: ReturnType<typeof executeCruxDomain>
-    try { executed = executeCruxDomain(source, input.operation, commandInput, principal.person.userId) }
+    const dependencies = this.host.workspaceDeliveryDependencies(principal, projectId, input.operation, commandInput)
+    try { executed = executeCruxDomain(source, input.operation, commandInput, principal.person.userId, dependencies) }
     catch (error) {
       if (error instanceof z.ZodError || error instanceof TeamServiceError) throw error
       if (error instanceof CruxSpaceAccessError) throw new TeamServiceError('SPACE_ACCESS_DENIED', error.message, 403)
@@ -529,6 +549,8 @@ export class TeamCruxWorkspace {
       }
     } else {
       retainAssigneeGenerations(workspace.snapshot, executed.snapshot)
+      validateTaskCompletions(this.host, projectId, workspace.snapshot, executed.snapshot,
+        committedTransition?.transition.action === 'accept_delivery' ? committedTransition.before.id : undefined)
       this.host.validateExecutionChanges(principal, projectId, workspace.snapshot, executed.snapshot,
         input.operation === 'transitionTask' ? cruxMutationInputSchemas.transitionTask.parse(input.input).taskId : undefined)
       this.host.invalidateProgress(projectId, workspace.snapshot, executed.snapshot)

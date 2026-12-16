@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { isReviewedImportTemplate } from '../../../src/shared/trellis-reviewed-sources'
 import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
 import type { CruxSpace, CruxTask } from '../../../src/shared/crux'
 import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
 import { teamIdSchema, teamRelativePathSchema, type TeamCommandReply, type TeamPage } from '../../../src/shared/team-platform'
-import type { TeamTaskRef } from '../../../src/shared/team-task-execution'
+import { sameTeamTaskRef, teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '../../../src/shared/team-task-execution'
 import {
   assertImportShareableText, canonicalImportJson, importCandidateSchema, importCommandSchema, importListQuerySchema, importManifestSchema,
-  importNamespaceSchema, importReceiptSchema, importTaskMappingSchema, importTaskSummary,
+  importNamespaceSchema, importReceiptSchema, importTaskMappingSchema, importTaskQuerySchema, importTaskSummary, type ImportHistoryEntry,
   type ImportCandidate, type ImportCommand, type ImportManifest, type ImportNamespace, type ImportReceipt, type ImportTaskMapping
 } from '../../../src/shared/team-import'
 import type { CreationsHost } from './creations'
@@ -49,7 +50,7 @@ export class TeamImports {
     this.space(principal, projectId, source.spaceId, source.spaceCreatedAt, writing)
     return source
   }
-  private task(principal: StorePrincipal, source: ImportNamespace, ref: TeamTaskRef): CruxTask {
+  private task(principal: StorePrincipal, source: Pick<ImportNamespace, 'projectId' | 'spaceId' | 'spaceCreatedAt'>, ref: TeamTaskRef): CruxTask {
     if (ref.instanceId !== this.host.identity().instanceId || ref.projectId !== source.projectId || ref.spaceId !== source.spaceId) unavailable()
     this.space(principal, ref.projectId, ref.spaceId, source.spaceCreatedAt)
     const row = this.host.get("SELECT t.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.tasks') t WHERE w.projectId=? AND json_extract(t.value,'$.id')=?", source.projectId, ref.taskId)
@@ -165,9 +166,10 @@ export class TeamImports {
         const { manifest } = this.batch(source, command.importId), asset = manifest.assets.find(a => a.itemKey === command.itemKey)
         if (!asset) fail('IMPORT_SELECTION_CONFLICT', 'Snapshot is not in the original selected manifest')
         this.authors(p, source, manifest)
-        shareable(command.text)
         const bytes = Buffer.from(command.text, 'utf8')
-        if (!bytes.length || bytes.length > 1024 * 1024 || bytes.toString('utf8') !== command.text || hash(bytes) !== asset.bodyDigest || bytes.length !== asset.bodyByteLength) fail('IMPORT_DIGEST_CONFLICT', 'Snapshot does not match the original fixed UTF-8 digest and length')
+        const bodyDigest = hash(bytes)
+        if (!isReviewedImportTemplate(asset.relativePath, bodyDigest)) shareable(command.text)
+        if (!bytes.length || bytes.length > 1024 * 1024 || bytes.toString('utf8') !== command.text || bodyDigest !== asset.bodyDigest || bytes.length !== asset.bodyByteLength) fail('IMPORT_DIGEST_CONFLICT', 'Snapshot does not match the original fixed UTF-8 digest and length')
         if (asset.representation === 'source' && (asset.bodyDigest !== asset.sourceDigest || asset.byteLength !== asset.bodyByteLength)) fail('IMPORT_DIGEST_CONFLICT', 'Original source snapshots must retain the exact source bytes')
         if (asset.kind === 'task' && asset.representation === 'source' && !asset.includeOpaqueTaskFields) fail('IMPORT_PRIVATE_CONTENT', 'Original opaque task metadata requires explicit reviewed selection', 422)
         const mapping = asset.sourceTaskKey ? this.mapping(source, asset.sourceTaskKey) : null
@@ -234,10 +236,43 @@ export class TeamImports {
     const rows = this.host.all('SELECT namespaceId,recordJson FROM import_namespaces WHERE projectId=? AND namespaceId>? ORDER BY namespaceId LIMIT 501', projectId, after)
     return this.host.page(principal, scope, rows, 'namespaceId', query.limit, row => this.readable(() => this.namespace(principal, projectId, String(row.namespaceId))), row => parse(importNamespaceSchema, row.recordJson))
   }
+  mappings(principal: StorePrincipal, raw: Record<string, unknown>): TeamPage<ImportTaskMapping> {
+    const projectId = teamIdSchema.parse(raw.projectId), query = importListQuerySchema.parse(raw.query)
+    const source = this.namespace(principal, projectId, teamIdSchema.parse(query.namespaceId))
+    const scope = `import-mappings:${source.namespaceId}`, after = this.host.after(principal, scope, query.cursor)
+    const rows = this.host.all('SELECT sourceTaskKey,recordJson FROM import_task_mappings WHERE namespaceId=? AND sourceTaskKey>? ORDER BY sourceTaskKey LIMIT 501', source.namespaceId, after)
+    return this.host.page(principal, scope, rows, 'sourceTaskKey', query.limit, row => this.readable(() => {
+      const mapping = parse(importTaskMappingSchema, row.recordJson)
+      if (mapping.namespaceId !== source.namespaceId || mapping.sourceTaskKey !== row.sourceTaskKey) fail('CORRUPT_STORE', 'Stored task mapping no longer matches its source', 503)
+      this.task(principal, source, mapping.task)
+    }), row => parse(importTaskMappingSchema, row.recordJson))
+  }
   private readable(action: () => unknown): boolean {
     try { action(); return true } catch (error) { if (error instanceof TeamServiceError && [403, 404].includes(error.statusCode)) return false; throw error }
   }
-  items(principal: StorePrincipal, raw: Record<string, unknown>): TeamPage<ImportCandidate> {
+  private taskItems(principal: StorePrincipal, raw: Record<string, unknown>): TeamPage<ImportHistoryEntry> {
+    const { cursor, limit, ...identity } = importTaskQuerySchema.parse(raw.query)
+    const task = teamTaskRefSchema.parse({ ...identity, projectId: raw.projectId, taskId: raw.taskId })
+    const space = this.space(principal, task.projectId, task.spaceId)
+    this.task(principal, { projectId: task.projectId, spaceId: space.id, spaceCreatedAt: space.createdAt }, task)
+    const scope = `import-task:${hash(teamTaskIdentity(task))}`, after = this.host.after(principal, scope, cursor)
+    const rows = this.host.all(`SELECT c.candidateId,c.recordJson,n.namespaceId FROM import_namespaces n
+      JOIN import_candidates c ON c.namespaceId=n.namespaceId
+      WHERE n.projectId=? AND n.spaceId=? AND json_extract(n.recordJson,'$.spaceCreatedAt')=?
+      AND json_extract(c.recordJson,'$.task.taskId')=? AND json_extract(c.recordJson,'$.task.taskCreatedAt')=?
+      AND c.candidateId>? ORDER BY c.candidateId LIMIT 501`,
+    task.projectId, space.id, space.createdAt, task.taskId, task.taskCreatedAt, after)
+    return this.host.page(principal, scope, rows, 'candidateId', limit, () => true, row => {
+      const candidate = parse(importCandidateSchema, row.recordJson)
+      if (!candidate.task || !sameTeamTaskRef(task, candidate.task) || candidate.namespaceId !== row.namespaceId ||
+        candidate.candidateId !== row.candidateId) unavailable()
+      const { relativePath, representation, bodyDigest, bodyByteLength } = candidate.asset
+      return { candidateId: candidate.candidateId, createdAt: candidate.createdAt, task,
+        asset: { relativePath, representation, bodyDigest, bodyByteLength } }
+    })
+  }
+  items(principal: StorePrincipal, raw: Record<string, unknown>): TeamPage<ImportCandidate> | TeamPage<ImportHistoryEntry> {
+    if (raw.taskId !== undefined) return this.taskItems(principal, raw)
     const projectId = teamIdSchema.parse(raw.projectId), query = importListQuerySchema.parse(raw.query ?? {})
     const source = this.namespace(principal, projectId, teamIdSchema.parse(query.namespaceId))
     if (query.importId) this.batch(source, query.importId)

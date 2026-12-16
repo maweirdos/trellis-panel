@@ -5,6 +5,7 @@ import {
   type LessonCommand, type LessonReceipt, type LessonRecord, type LessonSourceInput,
 } from '../../../src/shared/team-lessons'
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
+import { containsPrivateLessonData } from '../../../src/shared/team-rule-safety'
 import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
@@ -15,6 +16,12 @@ import type { StoreActor, StorePrincipal } from './store-types'
 
 const MAX_LESSONS_PER_SPACE = 2000
 const lessonHash = (value: unknown): string => governanceHash(taskInputCanonical(value))
+
+function assertShareable(lesson: Pick<LessonRecord, 'title' | 'text' | 'applicability'>): void {
+  if ([lesson.title, lesson.text, ...Object.values(lesson.applicability).flat()].some(containsPrivateLessonData)) {
+    governanceFail('LESSON_PRIVATE_DATA', '便签中含疑似凭据或个人联系方式，请移除后再提交。', 400)
+  }
+}
 
 export class TeamLessons {
   constructor(private readonly host: GovernanceHost, private readonly governance: TeamGovernance,
@@ -77,6 +84,9 @@ export class TeamLessons {
     const row = this.host.get("SELECT t.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.tasks') t WHERE w.projectId=? AND json_extract(t.value,'$.id')=?", ctx.projectId, source.task.taskId)
     if (!row) governanceFail('LESSON_SOURCE_UNAVAILABLE', 'Original lesson task is unavailable', 404)
     const task = governanceStored(cruxSnapshotSchema.shape.tasks.element, row.body)
+    if (task.spaceId !== source.task.spaceId || task.createdAt !== source.task.taskCreatedAt) {
+      governanceFail('LESSON_SCOPE_CONFLICT', '原任务的空间或创建身份已变化，请重新选择来源。')
+    }
     const codeRevision = checkpoint?.source.kind === 'git-commit' ? checkpoint.source.commit : undefined
     return { ...source, taskUpdatedAt: task.updatedAt, ...(codeRevision ? { codeRevision } : {}),
       sourceRevisionDigest: lessonHash([source, execution.generation, task.updatedAt, codeRevision ?? null]) }
@@ -132,6 +142,7 @@ export class TeamLessons {
     let record: LessonRecord
     let packageId: string | null = null, versionId: string | null = null
     if (input.action === 'save') {
+      assertShareable(input)
       if (input.expectedRevision === null) {
         const source = this.captureSource(ctx, input.source)
         const count = governanceStored(z.object({ n: z.number().int().nonnegative().safe() }), this.host.get('SELECT COUNT(*) AS n FROM governance_lessons WHERE projectId=? AND spaceId=?', ctx.projectId, ctx.space.id))
@@ -162,6 +173,7 @@ export class TeamLessons {
       record = this.record(ctx, input.lessonId)
       governanceCas(record.revision, input.expectedRevision)
       this.assertReadable(ctx, record)
+      if (input.action !== 'return' && input.action !== 'ignore') assertShareable(record)
       const revision = governanceNext(record.revision), updatedAt = Date.now()
       if (input.action === 'submit') {
         if (record.createdById !== actorId) governanceFail('LESSON_FORBIDDEN', 'Only the author may submit this lesson', 403)
@@ -174,7 +186,8 @@ export class TeamLessons {
           if (!this.governance.manager(ctx) && !pkg.maintainerIds.includes(actorId)) {
             governanceFail('LESSON_FORBIDDEN', 'Only a rule maintainer may prepare this version', 403)
           }
-          record = { ...record, revision, updatedAt, target: { packageId: pkg.packageId, packageRevision: pkg.revision, preparedById: actorId } }
+          record = { ...record, revision, updatedAt, target: { packageId: pkg.packageId, packageRevision: pkg.revision, preparedById: actorId,
+            base: { versionId: pkg.draft.versionId, digest: pkg.draft.bodyDigest } } }
         } else if (input.action === 'return' || input.action === 'ignore') {
           const approver = record.target && this.governance.package(ctx, record.target.packageId).approverIds.includes(actorId)
           if (!approver && !this.governance.manager(ctx)) governanceFail('LESSON_FORBIDDEN', 'Only an approver may return or ignore a lesson', 403)
@@ -183,6 +196,15 @@ export class TeamLessons {
         } else {
           if (record.target && (record.target.packageId !== input.packageId || record.target.packageRevision !== input.expectedPackageRevision)) {
             governanceFail('LESSON_TARGET_CHANGED', 'Compare the exact prepared package before approval')
+          }
+          if (input.packageId !== null && input.expectedPackageRevision !== null) {
+            const pkg = this.governance.lessonTarget(ctx, input.packageId, input.expectedPackageRevision)
+            const base = { versionId: pkg.draft.versionId, digest: pkg.draft.bodyDigest }
+            if (record.target?.base && taskInputCanonical(base) !== taskInputCanonical(record.target.base)) {
+              governanceFail('LESSON_TARGET_CHANGED', '原规则正文已变化，请维护人重新比较。')
+            }
+            record = { ...record, target: { packageId: pkg.packageId, packageRevision: pkg.revision,
+              preparedById: record.target?.preparedById ?? actorId, base } }
           }
           const published = this.governance.publishLesson(ctx, input, record)
           packageId = published.packageId; versionId = published.versionId

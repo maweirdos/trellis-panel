@@ -116,6 +116,19 @@ export class TeamCutovers {
     }
     const conversions = new Map(manifest.conversions.map(c => [c.itemKey, c]))
     const files = new Map(manifest.files.map(f => [pathKey(f.targetPath), f]))
+    const local = source.localRegistration
+    if (local) {
+      const conversion = conversions.get(local.itemKey), target = files.get(local.relativePath)
+      const scripts = ['session-start', 'inject-subagent-context', 'inject-workflow-state'].map(script => `.claude/hooks/${script}.py`)
+      if (hash(local.relativePath) !== local.itemKey || conversion?.implementation !== 'platform-hook-v1' ||
+        conversion.sourceDigest !== local.sourceDigest || conversion.targetPath !== local.relativePath ||
+        target?.beforeDigest !== local.sourceDigest || !target.afterDigest || target.afterDigest === target.beforeDigest ||
+        files.has('.claude/settings.json') || !files.get('.crux/workflow/v1/provider-hook.py')?.afterDigest ||
+        scripts.some(path => !source.assets.some(asset => asset.relativePath === path && asset.kind === 'hook' &&
+          conversions.get(asset.itemKey)?.implementation === 'platform-hook-v1' && files.get(path)?.afterDigest === null))) {
+        fail('CUTOVER_CONVERSION_CONFLICT', 'Private provider registration requires the exact original digest and complete reviewed conversion')
+      }
+    } else if (files.has('.claude/settings.local.json')) fail('CUTOVER_CONVERSION_CONFLICT', 'Unbound private provider registration')
     for (const file of manifest.files) {
       // Source aliases compare with Windows semantics; installation paths use forward slashes.
       if (file.targetPath.includes('\\')) fail('CUTOVER_CONVERSION_CONFLICT', 'Cutover paths must use portable forward slashes')
@@ -137,7 +150,14 @@ export class TeamCutovers {
       const samePath = pathKey(asset.relativePath) === pathKey(target.targetPath)
       const original = files.get(pathKey(asset.relativePath))
       if (!original || original.beforeDigest !== asset.sourceDigest) fail('CUTOVER_CONVERSION_CONFLICT', 'Original dispatch path requires its exact source before digest')
-      if (conversion.implementation === 'removed-dispatch-v1') {
+      if (conversion.implementation === 'platform-hook-v1' && asset.kind === 'hook' && samePath && target.afterDigest === null) {
+        const provider = /^(\.claude|\.codex)\/hooks\/(?:inject-subagent-context|inject-workflow-state|session-start)\.py$/.exec(asset.relativePath)?.[1]
+        const registration = provider === '.codex' ? '.codex/hooks.json' : local?.relativePath ?? '.claude/settings.json'
+        const settings = files.get(registration)
+        if (!provider || !settings?.afterDigest || !settings.beforeDigest || !files.get('.crux/workflow/v1/provider-hook.py')?.afterDigest) {
+          fail('CUTOVER_CONVERSION_CONFLICT', 'Retiring a provider Hook requires its converted registration and native adapter')
+        }
+      } else if (conversion.implementation === 'removed-dispatch-v1') {
         if (!samePath || target.afterDigest !== null) fail('CUTOVER_CONVERSION_CONFLICT', 'Removal conversion requires explicit absence at its original dispatch path')
       } else if (conversion.implementation === 'retained-nondispatch-v1') {
         // A retained document is inert only inside the native imported-source quarantine.
@@ -146,17 +166,20 @@ export class TeamCutovers {
         if (!implementationKinds[conversion.implementation]?.includes(asset.kind) || target.afterDigest === null || (samePath ? target.afterDigest === asset.sourceDigest : original.afterDigest !== null)) fail('CUTOVER_CONVERSION_CONFLICT', 'Behavior requires the recognized native replacement and removal of obsolete dispatch')
       }
     }
-    if (manifest.conversions.some(c => !source.assets.some(a => a.itemKey === c.itemKey))) fail('CUTOVER_CONVERSION_CONFLICT', 'Conversion references an unselected source asset')
+    if (manifest.conversions.some(c => local?.itemKey !== c.itemKey && !source.assets.some(a => a.itemKey === c.itemKey))) fail('CUTOVER_CONVERSION_CONFLICT', 'Conversion references an unselected source asset')
     this.blockers(source, manifest)
   }
   private blockers(source: ImportManifest, manifest: CutoverManifest): void {
     for (const blocker of source.blockers) {
       // This old T02 limitation is superseded by this protocol's fixed native install receipt.
-      if (blocker.code === 'ACTIVATION_NOT_IMPLEMENTED') continue
+      // These are discovery-time notices. The native coordinator checks the actual
+      // workcopy and owner under a lease, and the service independently checks writers.
+      if (blocker.code === 'ACTIVATION_NOT_IMPLEMENTED' || blocker.code === 'NATIVE_OWNER_UNVERIFIED') continue
       const relativePath = blocker.relativePath
+      if (blocker.code === 'BEHAVIOR_CONVERSION_REQUIRED' && source.localRegistration?.relativePath === relativePath) continue
       const assets = relativePath === null ? [] : source.assets.filter(a => pathKey(a.relativePath) === pathKey(relativePath))
       if (blocker.code === 'BEHAVIOR_CONVERSION_REQUIRED' && assets.length === 1 && manifest.conversions.some(c => c.itemKey === assets[0].itemKey && c.sourceDigest === assets[0].sourceDigest)) continue
-      if (blocker.code === 'DOCUMENT_PURPOSE_REQUIRED' && assets.length === 1 && assets[0].purpose !== 'unresolved') continue
+      if (blocker.code === 'DOCUMENT_PURPOSE_REQUIRED' && assets.length === 1 && ['product-requirement', 'developer-prd'].includes(assets[0].purpose)) continue
       fail('CUTOVER_IMPORT_BLOCKED', 'Original import contains an unresolved source blocker: ' + blocker.code)
     }
   }
@@ -200,7 +223,7 @@ export class TeamCutovers {
       let record: CutoverRecord
       if (command.action === 'stage') {
         if (this.operation(command.operationId)) fail('CUTOVER_OPERATION_CONFLICT', 'Operation UUID already belongs to an immutable cutover intent')
-        if (head && !['suspended', 'rolled-back'].includes(head.state)) fail('CUTOVER_STATE_CONFLICT', 'Current workcopy operation must settle before a fresh intent')
+        if (head && head.state !== 'rolled-back') fail('CUTOVER_STATE_CONFLICT', 'Current workcopy operation must settle before a fresh intent')
         if (hash(canonical(command.manifest)) !== command.manifestDigest) fail('CUTOVER_MANIFEST_CONFLICT', 'Cutover manifest differs from its fixed digest')
         const count = this.host.get('SELECT COUNT(*) AS n FROM team_cutover_operations WHERE namespaceId=?', scope.namespaceId)
         if (typeof count?.n !== 'number' || count.n >= 2000) fail('CAPACITY_EXCEEDED', 'Cutover operation bound reached', 413)
@@ -234,9 +257,11 @@ export class TeamCutovers {
           record.state = 'active'
         } else if (command.action === 'suspend') {
           if (!['staged', 'installed', 'active'].includes(head.state)) fail('CUTOVER_STATE_CONFLICT', 'Terminal operation requires a new operation UUID')
+          const source = this.namespace(p, scope, true)
+          for (const item of head.manifest.tasks) this.noWriter(this.task(p, scope, source, item.task), item.task)
           record.state = 'suspended'
         } else {
-          if (head.state === 'rolled-back') fail('CUTOVER_STATE_CONFLICT', 'Terminal operation requires a new operation UUID')
+          if (head.state !== 'suspended') fail('CUTOVER_STATE_CONFLICT', 'Suspend all affected task writers before rollback')
           record.state = 'rolled-back'
         }
         this.host.run('UPDATE team_cutover_operations SET recordJson=? WHERE operationId=?', JSON.stringify(record), record.operationId)

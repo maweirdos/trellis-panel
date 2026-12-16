@@ -6,6 +6,8 @@ import { executionArtifactDigestText, executionArtifactVersionSchema, executionD
 import type { z } from 'zod'
 import type { executionOutputRefSchema } from '../../../src/shared/team-execution-artifacts'
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
+import { verifiedExecutionCheckpoint } from '../../../src/shared/execution-continuation'
+import { workflowOutputNames } from '../../../src/shared/workflow/portable-definition'
 import type { StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
 import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
@@ -117,7 +119,10 @@ export class TeamExecutionArtifacts {
     if (!node || node.kind === 'gate') fail('Delivery node is not a declared output producer')
     for (const policy of node.outputs) {
       const entry = manifest.entries.find(item => !item.carriedFrom && item.outputId === policy.id)
-      if (!entry) { if (policy.required) fail('A required declared output is missing'); continue }
+      if (!entry) {
+        if (policy.required) fail(`「${node.name}」缺少必需的${workflowOutputNames[policy.kind]}，请补齐后重新确认交付。`)
+        continue
+      }
       const value = this.resolve(principal, record.task, entry.ref)
       if (['prd', 'design', 'implement', 'delivery-note'].includes(policy.kind)) {
         if (entry.ref.kind !== 'confirmed-document') fail('Formal document output requires its actual approved version')
@@ -137,10 +142,16 @@ export class TeamExecutionArtifacts {
     this.manifest(record, command.manifest)
     if (command.source.kind === 'none') { if (command.observation !== null) fail('No-code handoff has no native observation') }
     else {
-      if (principal.actor.kind !== 'device' || !principal.deviceId) fail('Native source observations require the original authenticated device', 'EXECUTION_FORBIDDEN')
+      if (principal.actor.kind !== 'device' || !principal.deviceId || principal.deviceId !== record.deviceId ||
+        principal.person.userId !== record.actorId) fail('Native source observations require the original authenticated device', 'EXECUTION_FORBIDDEN')
       if (!command.observation || command.observation.sourceDigest !== hash(taskInputCanonical(command.source))) fail('Original source observation does not match selected code')
       if (command.source.kind === 'selected-files' || command.source.kind === 'git-patch') {
         const refs = command.source.kind === 'selected-files' ? command.source.files : [command.source.patch]
+        const paths = command.source.kind === 'selected-files' ? command.source.targetPaths : undefined
+        if (new Set(refs.map(ref => ref.versionId)).size !== refs.length ||
+          paths && (Object.keys(paths).length !== refs.length || refs.some(ref => !paths[ref.versionId]))) {
+          fail('交接文件必须与版本和工程相对路径逐项对应。')
+        }
         for (const ref of refs) {
           const value = this.resolve(principal, record.task, ref)
           if (value.artifactKind !== (command.source.kind === 'selected-files' ? 'selected-file' : 'source-patch')) fail('Checkpoint code references have the wrong artifact kind')
@@ -167,8 +178,13 @@ export class TeamExecutionArtifacts {
     this.validateRequired(principal, record, manifest)
     if (final.outcome === 'completed' && !final.checkpoint) fail('Completed managed delivery requires its fixed handoff checkpoint')
     if (final.checkpoint) {
-      const checkpoint = record.checkpoints?.find(item => item.versionId === final.checkpoint?.versionId && item.digest === final.checkpoint.digest)
-      if (!checkpoint || checkpoint.digest !== hash(executionArtifactDigestText(checkpoint)) || !same(checkpoint.manifest, final.manifest)) fail('Finalization checkpoint does not pin the original delivery')
+      if (final.outcome === 'completed') {
+        try { verifiedExecutionCheckpoint(record, hash) }
+        catch (error) { fail(error instanceof Error ? error.message : '原检查点无法核对。') }
+      } else {
+        const checkpoint = record.checkpoints?.find(item => item.versionId === final.checkpoint?.versionId && item.digest === final.checkpoint.digest)
+        if (!checkpoint || checkpoint.digest !== hash(executionArtifactDigestText(checkpoint)) || !same(checkpoint.manifest, final.manifest)) fail('Finalization checkpoint does not pin the original delivery')
+      }
     }
   }
 }
