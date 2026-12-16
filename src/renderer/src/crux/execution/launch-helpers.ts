@@ -276,7 +276,12 @@ export function matchesPanelTask(
   if (isExternalPanelTask(subject)) return isExternalPanelTask(session) &&
     session.externalRef?.connectionId === subject.externalRef?.connectionId &&
     sameTaskExternalRef(session.externalRef, subject.externalRef)
-  return session.taskId === subject.taskId && (!session.taskCreatedAt || session.taskCreatedAt === subject.taskCreatedAt)
+  return !isExternalPanelTask(session) && session.taskId === subject.taskId &&
+    (session.taskCreatedAt === subject.taskCreatedAt || !session.taskCreatedAt && subject.workspaceKey === 'local')
+}
+
+export function usesTeamTaskEntry(subject: TaskLaunchSubject): boolean {
+  return subject.workspaceKey !== 'local' && !isExternalPanelTask(subject)
 }
 
 /** 严格按「同任务/工单已有执行目录 -> Agent 绑定目录 -> 项目/空间记忆目录」三级解析，绝不兜底主面板仓库。 */
@@ -353,7 +358,7 @@ export function buildExecutorPayload(
 }
 
 export function panelScopeError(subject: TaskLaunchSubject): string | undefined {
-  if (subject.workspaceKey !== 'local' && !isExternalPanelTask(subject)) return PANEL_TEAM_UNAVAILABLE
+  if (usesTeamTaskEntry(subject)) return PANEL_TEAM_UNAVAILABLE
   if (!isExternalPanelTask(subject) && !subject.taskCreatedAt) return '原任务信息不完整，请重新打开任务。'
   return undefined
 }
@@ -478,10 +483,21 @@ export async function launchQuickPanel(
 
 export async function launchAssignedTask(
   task: CruxTask, snapshot: CruxSnapshot, workspaceKey: string,
-): Promise<TaskExecutionResult<TaskExecutionSession>> {
+): Promise<TaskExecutionResult<TaskExecutionSession | { kind: 'task'; taskId: string }>> {
+  const subject = cruxTaskToLaunchSubject(task, snapshot, workspaceKey)
+  if (usesTeamTaskEntry(subject)) {
+    const state = useCrux.getState()
+    const current = state.snapshot?.tasks.find(item => item.id === task.id && item.spaceId === task.spaceId && item.createdAt === task.createdAt)
+    if (state.workspaceContext.key !== workspaceKey || state.workspaceContext.state !== 'connected' ||
+      !current || current.updatedAt !== task.updatedAt || current.executor?.id !== task.executor?.id ||
+      current.executor?.kind !== task.executor?.kind) return { ok: false, error: '原任务或执行者已变化，请回到原工作区核对。' }
+    // Assignment opens the task. Only its own reviewed action may dispatch a managed turn.
+    state.openTask(task.id)
+    return { ok: true, data: { kind: 'task', taskId: task.id } }
+  }
   const choice = executorChoice(snapshot, task.executor)
   if (!choice) return { ok: false, error: '原任务没有可用的执行者，请重新指派。' }
-  return launchQuickPanel(cruxTaskToLaunchSubject(task, snapshot, workspaceKey), snapshot, choice)
+  return launchQuickPanel(subject, snapshot, choice)
 }
 
 export async function rerunPanelSession(

@@ -108,8 +108,11 @@ export function TaskExecutionStage({
     }
   }, [fetchSession, session, sessionId])
 
-  const liveTask = taskProp ?? snapshot?.tasks.find(item => item.id === session?.taskId &&
-    item.spaceId === session.spaceId && item.createdAt === session.taskCreatedAt)
+  const matchesTask = (item: CruxTask) => item.id === session?.taskId &&
+    item.spaceId === session.spaceId && item.createdAt === session.taskCreatedAt
+  const liveTask = session?.workspaceKey === workspaceKey
+    ? snapshot?.tasks.find(matchesTask) ?? (taskProp && matchesTask(taskProp) ? taskProp : undefined)
+    : undefined
 
   const fileCount = session?.delivery?.files.length ?? 0
   const settled = session ? !isSessionActive(session) : false
@@ -191,6 +194,16 @@ export function TaskExecutionStage({
 
   const active = isSessionActive(session)
   const statusInfo = statusToneLabel(session)
+  const stopping = session.status === 'stopping'
+  const uncertain = session.status === 'reconciling'
+  const pending = session.turnDelivery
+  const changes = liveTask && session.workspaceKey === 'local' && !isExternalPanelTask(session)
+    ? [
+        { name: '验收条件', before: session.brief.acceptanceCriteria, after: (liveTask.acceptanceCriteria ?? []).filter(item => item.trim()) },
+        { name: '已确认笔记', before: session.brief.confirmedNotes,
+          after: (liveTask.clarifications ?? []).filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim()) },
+      ].filter(item => JSON.stringify(item.before) !== JSON.stringify(item.after))
+    : []
   const intentMeta = TASK_EXECUTION_INTENT_META[session.intent]
   const executionCwd =
     session.workspace.isolation === 'worktree'
@@ -358,7 +371,7 @@ export function TaskExecutionStage({
             </Tooltip>
           )}
 
-          {active && (
+          {active && !stopping && (!uncertain || session.activeRunId) && (
             <Tooltip label={session.status === 'queued' ? '取消排队' : '停止执行'}>
               <button
                 type="button"
@@ -390,8 +403,40 @@ export function TaskExecutionStage({
         </div>
       </div>
 
+      {(uncertain || stopping) && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-warning-text" role="status">
+        <span className="min-w-0 flex-1 break-words">{stopping
+          ? '已请求停止，正在等待原回合和后台工具结束。'
+          : session.error || '正在核对原发送和执行结果，工作区已保留。'}</span>
+        {uncertain && <Button size="sm" variant="ghost" disabled={actionBusy}
+          onClick={() => void fetchSession(session.id)}>核对原执行</Button>}
+      </div>}
+      {!uncertain && !stopping && pending && pending.kind !== 'initial' && pending.state !== 'delivered' &&
+        <p role="status" className="text-my-xs text-my-secondary">{pending.state === 'rejected' ? '上次补充未确认送达，请核对原消息。'
+          : pending.state === 'queued' && pending.kind === 'next' ? '补充已排队，等待下一轮。' : '正在核对补充是否送达。'}</p>}
+      {changes.length > 0 && !historyReason && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary">
+        <span className="min-w-0 flex-1 break-words">{changes.map(change => change.name).join('、')}有变化。{fileCount ? `已保留 ${fileCount} 个文件的改动。` : ''}</span>
+        <Button size="sm" variant="ghost" aria-expanded={contextOpen} onClick={() => setContextOpen(open => !open)}>查看需求变化</Button>
+        {settled && session.threadId && <Button size="sm" variant="soft" disabled={actionBusy} onClick={async () => {
+          setActionBusy(true)
+          setActionError(null)
+          const result = await steer({ sessionId: session.id, text: '按最新要求继续，保留符合要求的修改，补做有变化的部分并复查。',
+            acceptanceCriteria: liveTask?.acceptanceCriteria?.filter(item => item.trim()) ?? [],
+            confirmedNotes: liveTask?.clarifications?.filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim()) ?? [] })
+          setActionBusy(false)
+          if (!result.ok) setActionError(result.error)
+        }}>按新要求继续</Button>}
+      </div>}
       {contextOpen && (
         <div className="te-context-inspector">
+          {changes.map(change => <section key={change.name} className="space-y-1 break-words text-my-xs text-my-secondary">
+            <h4 className="my-item-title">{change.name}</h4>
+            <p>上次发送　{change.before.join('、') || '无'}</p>
+            <p>当前任务　{change.after.join('、') || '无'}</p>
+          </section>)}
+          {pending && <p className="break-all text-my-xs text-my-secondary">
+            {{ pending: '等待送达', queued: '已排队', delivered: '已确认送达', unknown: '送达待核对', rejected: '未确认送达' }[pending.state]}
+            {pending.nativeTurnId && ` · 原生回合 ${pending.nativeTurnId}`}
+          </p>}
           {liveTask && <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />}
           <div className="te-context-inspector-grid">
             <div className="te-context-inspector-item">
@@ -558,7 +603,9 @@ export function TaskExecutionStage({
         )}
         {headerExtra}
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
-          {session.status === 'failed' ? (
+          {uncertain || stopping ? (
+            <EmptyState title={stopping ? '正在等待原执行停止' : '正在核对上次发送'} description={session.brief.userNote ?? session.brief.taskTitle} />
+          ) : session.status === 'failed' ? (
             <EmptyState
               title="未能启动执行"
               description={session.error ?? '请检查 Agent 绑定目录、可用引擎或模型后重试。'}

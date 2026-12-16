@@ -5,10 +5,13 @@ import { taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-
 
 type ApprovalRole = Extract<GovernanceSettings, { kind: 'workflow-template' }>['nodes'][number]['approvalRole']
 const approvalLabels: Record<ApprovalRole, string> = { none: '', product: '产品负责人', design: '设计评审人', development: '开发负责人', testing: '测试负责人', 'space-owner': '空间负责人' }
-const deliveryTargets: Partial<Record<CruxTaskAction, CruxTaskStage>> = { submit_test: 'testing', pass_test: 'acceptance', submit_delivery: 'acceptance', accept_delivery: 'done' }
+const handoffTargets: Partial<Record<CruxTaskAction, CruxTaskStage>> = {
+  submit_design: 'design_review', approve_design: 'dev_ready', approve_plan: 'developing',
+  submit_test: 'testing', pass_test: 'acceptance', submit_delivery: 'acceptance', accept_delivery: 'done'
+}
 
 export function workflowNeedsInputCheck(action: CruxTaskAction): boolean {
-  return action in deliveryTargets || ['approve_plan', 'submit_design', 'approve_design'].includes(action)
+  return action in handoffTargets
 }
 
 export function workflowInputIdentity(read: TaskInputRead): string {
@@ -34,13 +37,12 @@ export function workflowActionBlocker(snapshot: CruxSnapshot, task: CruxTask, ac
   if (!workflowNeedsInputCheck(action)) return null
   if (inputs === null) return '任务流程尚未核对，请先核对任务输入。'
   if (inputs && inputs.admission.status !== 'ready') return inputs.admission.blockers[0] ?? '任务输入需要重新核对。'
-  if (!(action in deliveryTargets)) return null
   const roles = task.workflow?.deliveryState?.roles
   const owner = action === 'pass_test' ? roles?.testOwnerId : action === 'accept_delivery' ? task.workKind === 'general' ? roles?.acceptanceOwnerId : roles?.testOwnerId : undefined
   if (roles && ['pass_test', 'accept_delivery'].includes(action) && (!owner || owner !== actorId)) return '此操作需由任务指定的测试或验收负责人确认。'
   const node = stageNode(inputs, task.workflow?.stage)
-  if (!node || node.stage === deliveryTargets[action] || node.approvalRole === 'none' || node.approvalRole === 'design') return null
-  if (node.outputs.length && !['pass_test', 'accept_delivery'].includes(action)) return null
+  if (!node || node.stage === handoffTargets[action] || node.approvalRole === 'none' || node.approvalRole === 'design') return null
+  if (node.outputs.length && !['approve_plan', 'approve_design', 'pass_test', 'accept_delivery'].includes(action)) return null
   const actor = snapshot.members.find(member => member.id === actorId)
   return actor && matchesApprovalRole(snapshot, task, actor, node.approvalRole) ? null : `当前流程要求${approvalLabels[node.approvalRole]}确认。`
 }
@@ -70,7 +72,8 @@ export function workflowRecipients(snapshot: CruxSnapshot, task: CruxTask, actio
     ? roles.testOwnerId : action === 'submit_delivery' ? roles.acceptanceOwnerId : undefined)
   const requiresFixedRole = Boolean(roles && (['submit_test', 'pass_test'].includes(action) && task.workKind !== 'general' || action === 'submit_delivery'))
   if (requiresFixedRole && !fixedId) return []
-  const receivingRole = !local ? stageNode(inputs, deliveryTargets[action])?.approvalRole : undefined
+  const receivingStage = responsibility === 'development' ? 'planning' : handoffTargets[action]
+  const receivingRole = !local ? stageNode(inputs, receivingStage)?.approvalRole : undefined
   if (!local && inputs === null && ['submit_test', 'pass_test', 'submit_delivery'].includes(action)) return []
   const priorActions: Partial<Record<CruxTaskAction, CruxTaskAction>> = {
     return_design: 'start_design', return_development: 'begin_development', return_delivery: 'begin_development'

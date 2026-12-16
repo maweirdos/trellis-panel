@@ -46,7 +46,7 @@ export function DesktopTaskLocator({ snapshot, task, context, available, ownsSou
     { label: shared ? '账号身份' : '本机身份', value: `${actor?.name ?? '姓名未提供'}${actor?.email ? ` · ${actor.email}` : ''} · ${actorId ?? '身份未取得'}` }
   ]
   const instructions = shared
-    ? `在桌面使用同一账号和工作区，从“收件箱”打开 ${task.id} 的交接提醒，即可继续原任务。首次连接时先核对原团队地址。`
+    ? `在 Crux 桌面使用同一账号打开「${context.projectName ?? '原工作区'}」中的「${space?.name ?? '原空间'}」，在任务列表查找 ${task.id}，或从收件箱打开交接提醒。`
     : '此处没有共享团队来源。请在对应桌面的本机工作区按任务编号核对。'
   const locationText = [...fields.map(({ label, value }) => `${label}：${value}`), '', instructions].join('\n')
   const clearTimer = (): void => { if (timer.current !== null) { clearTimeout(timer.current); timer.current = null } }

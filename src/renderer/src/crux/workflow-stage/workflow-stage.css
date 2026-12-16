@@ -30,3 +30,19 @@
 }
 .collab-task-workflow .workflow-transition-result svg { flex-shrink: 0; color: var(--my-txt-success-primary); }
 .collab-task-workflow .workflow-stage-materials { min-width: 0; }
+
+@container (max-width: 460px) {
+  .collab-task-workflow .collab-stage-rail {
+    gap: var(--my-space-4);
+    align-items: flex-start;
+  }
+  .collab-task-workflow .collab-stage-rail li {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--my-space-4);
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .collab-task-workflow .collab-stage-arrow { display: none; }
+}

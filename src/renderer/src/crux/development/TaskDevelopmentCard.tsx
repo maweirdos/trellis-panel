@@ -11,6 +11,8 @@ import { resolveTaskGitChoices } from '../git/space-git-repos'
 import { useCrux } from '../store'
 import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '../pages/task-detail/use-task-source'
 import { nativeDevelopmentApi } from './bridge'
+import { productTaskApi } from './product-task-api'
+import { ProductTaskEntry } from './ProductTaskEntry'
 import { DesktopTaskLocator } from './DesktopTaskLocator'
 import { taskExecutionApi } from '../execution/api'
 import { useTaskExecutions } from '../execution/useTaskExecutions'
@@ -37,7 +39,19 @@ function InlineDisclosure({ label, defaultOpen = false, className, children }: {
   </div>
 }
 
-export function TaskDevelopmentCard(props: { snapshot: CruxSnapshot; task: CruxTask; resourceRefresh?: number; planningOwnerRevision?: number; openRequest?: number; onOpenInputs?(): void; onExecutionChanged?(): void; onEnter(local: CruxWorkLocal): Promise<void> }): JSX.Element {
+export function TaskDevelopmentCard(props: {
+  snapshot: CruxSnapshot
+  task: CruxTask
+  usesCollaboration?: boolean
+  resourceRefresh?: number
+  planningOwnerRevision?: number
+  openRequest?: number
+  onOpenInputs?(): void
+  onOpenAssignment?(): void
+  onOpenResources?(): void
+  onExecutionChanged?(): void
+  onEnter(local: CruxWorkLocal): Promise<void>
+}): JSX.Element | null {
   const context = useCrux((state) => state.workspaceContext), surface = useTaskSurfaceGeneration()
   const revision = useCrux((state) => state.developmentRevision)
   const lifecycle = useRef(0), [generation, setGeneration] = useState(0)
@@ -48,8 +62,18 @@ export function TaskDevelopmentCard(props: { snapshot: CruxSnapshot; task: CruxT
     }
     return useCrux.subscribe((next, previous) => { if (identity(next) !== identity(previous)) { lifecycle.current++; setGeneration(lifecycle.current) } })
   }, [props.task.id, props.task.createdAt])
-  const key = `${taskSourceKey(props.snapshot, context)}:${props.task.id}:${props.task.createdAt}:${surface}:${revision}:${generation}`
-  const legacy = <DevelopmentCard {...props} ownsSurface={() => lifecycle.current === generation} />
+  const key = JSON.stringify([taskSourceKey(props.snapshot, context), context.connectionId, context.projectId,
+    context.authorizationRevision, props.task.spaceId, props.task.id, props.task.createdAt, props.task.assigneeGeneration,
+    surface, revision, generation])
+  const legacy = <DevelopmentCard key={key} {...props} ownsSurface={() => lifecycle.current === generation} />
+  if (context.state !== 'local') {
+    const client = productTaskApi()
+    if (client) return <ProductTaskEntry key={key} {...props} client={client} legacy={legacy} />
+    if (props.usesCollaboration) return null
+    return hasIpc
+      ? <p role="alert" className="my-item-description">此桌面版本缺少团队开发入口，请更新客户端后打开原任务。</p>
+      : legacy
+  }
   if (!taskExecutionApi()) {
     return legacy
   }

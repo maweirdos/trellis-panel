@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
+import { personalCollaborationId } from '@shared/personal-workflow'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { getRuntimeInventorySnapshot } from '../../acp/useRuntimeInventoryRefresh'
 import {
@@ -116,7 +117,18 @@ function matchesSearch(choice: ExecutorChoice, query: string): boolean {
   return (desc ?? '').toLowerCase().includes(q)
 }
 
-export function TaskLaunchPopover({
+export function TaskLaunchPopover(props: TaskLaunchPopoverProps): JSX.Element {
+  const local = useCrux(state => state.workspaceContext.state === 'local')
+  const target = local && props.task && !props.subject && personalCollaborationId(props.task)
+  if (!target) return <ExecutorPopover {...props} />
+  return <Button size="sm" variant="soft" className={props.className} disabled={props.disabled} onClick={() => {
+    const panel = document.getElementById(target)
+    panel?.scrollIntoView({ block: 'center' })
+    panel?.focus({ preventScroll: true })
+  }}>查看协作流程</Button>
+}
+
+function ExecutorPopover({
   subject: subjectProp,
   snapshot: snapshotProp,
   task: taskProp,

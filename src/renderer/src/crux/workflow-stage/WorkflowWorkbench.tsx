@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, FileText, Palette } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import { currentTaskTestPass } from '@shared/crux-domain/workflow'
 import type { TeamTaskMaterialKind } from '@shared/team-task-materials'
 import { Button, DisclosureGrid } from '../../my/ui'
 import { useCrux } from '../store'
@@ -29,8 +30,11 @@ export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, action
   const handlerId = task.workflow?.handlerId ?? task.assigneeIds[0]
   const handler = snapshot.members.find((member) => member.id === handlerId)
   const event = task.workflow?.history.slice().reverse().find((item) => item.body?.trim())
+  const passed = currentTaskTestPass(task)
+  const testRun = task.workflow?.deliveryState?.testRuns.find(run => run.id === passed?.deliveryLinks?.testRunId)
   const reference = taskDesignReference(task)
-  const defaultHandoffOpen = event?.action === 'request_info' || event?.action === 'return_development' || event?.action === 'return_delivery'
+  const defaultHandoffOpen = event?.action === 'request_info' || event?.action === 'return_development' || event?.action === 'return_delivery' ||
+    event?.assigneeId === actorId && (stage === 'testing' && event?.action === 'submit_test' || stage === 'acceptance' && event?.action === 'pass_test')
   const [handoffOpen, setHandoffOpen] = useState(defaultHandoffOpen)
   const handoffKey = `${task.id}:${event?.action ?? ''}:${event?.body ?? ''}`
   useEffect(() => {
@@ -41,6 +45,10 @@ export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, action
     <div className="workflow-workbench-actions">{actions}
       {canHandle && stage === 'designing' && <Button size="sm" variant="outline" onClick={() => onMaterialWork('design')}><Palette size={14} />继续编写设计</Button>}
     </div>
+    {passed && passed !== event && (testRun?.summary || passed.body) && <div className="space-y-1">
+      <h4 className="my-item-title">本轮测试 · {snapshot.members.find(member => member.id === passed.actorId)?.name ?? '测试负责人'}</h4>
+      <p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{testRun?.summary ?? passed.body}</p>
+    </div>}
     {event?.body && <div className="workflow-handoff-record">
       <button type="button" className="flex w-full cursor-pointer items-center gap-1.5 text-left text-my-xs font-medium text-my-primary transition-colors hover:text-my-primary" aria-expanded={handoffOpen} onClick={() => setHandoffOpen((v) => !v)}>
         <ChevronRight size={12} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={handoffOpen || undefined} />

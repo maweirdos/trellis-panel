@@ -2,8 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode, 
 import { ArrowUpRight, Bell, Check, ChevronRight, Code2, GitBranch, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { currentPostInput, fixedPostInput } from '@shared/crux'
+import { isOrdinaryConversationTask } from '@shared/conversation/task-scope'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
-import { canStartAssignedTaskPlan, getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
+import { canStartAssignedTaskPlan, currentTaskTestPass, currentTaskTestSubmission, getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
 import { taskInputCanonical } from '@shared/team-canonical'
 import type { TaskInputRead } from '@shared/team-task-inputs'
 import { api, hasIpc } from '../../api'
@@ -20,6 +21,7 @@ import type { CompanionHostBridge } from '@workspace/collaboration/companion/typ
 import { memberOf, statusDisplayName, useCrux } from '../store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
 import { TaskExecutionHistoryTab, TaskLaunchAction, useTaskExecutions } from '../execution'
+import { matchesPanelTask } from '../execution/launch-helpers'
 import { TaskWorkflow } from '../TaskWorkflow'
 import { TaskConversationResults } from './task-detail/TaskConversationResults'
 import { formatCollaborationTime } from '../ui'
@@ -36,13 +38,21 @@ import { useTaskDraft } from './task-detail/task-drafts'
 import { TaskProgressPanel } from './task-detail/TaskProgressPanel'
 import { TaskCodeResources } from '../code-resources/TaskCodeResources'
 import { TaskInputPanel } from '../governance/TaskInputPanel'
+import { TaskDocumentEditor } from '../task-materials/TaskMaterials'
+import { TaskDocumentScope, useTaskDocuments } from '../task-materials/task-document-scope'
+import { TaskRequirementSummary } from '../task-materials/TaskRequirementSummary'
+import { TaskConversationSupplement } from '../task-materials/TaskConversationSupplement'
+import { TaskExecutionDocuments } from '../task-materials/TaskExecutionDocuments'
 import { TaskHandoffProvenance } from './task-detail/TaskHandoffProvenance'
+import { PersonalTaskHistory, TeamTaskHistory } from './task-detail/TrellisTaskHistory'
 import { openTaskWorkThread } from '../../conversation-workbench/task-work-navigation'
+import { openOrdinaryTaskConversation } from '../task-conversation'
 import { CommitHistoryModal } from '../../my/git/CommitHistoryModal'
 import { resolveTaskGitChoices, useSpaceGitRepos } from '../git/space-git-repos'
 
 function DetailDisclosure({
   title,
+  keepMounted = false,
   open: controlledOpen,
   onToggle,
   buttonRef,
@@ -50,6 +60,7 @@ function DetailDisclosure({
   className = ''
 }: {
   title: string
+  keepMounted?: boolean
   open?: boolean
   onToggle?: (next: boolean) => void
   buttonRef?: RefObject<HTMLButtonElement>
@@ -74,9 +85,17 @@ function DetailDisclosure({
         <ChevronRight size={13} className="my-disclosure-chevron shrink-0 text-my-icon-tertiary" data-open={open} />
         <span className="min-w-0 flex-1 truncate">{title}</span>
       </button>
-      <DisclosureGrid open={open}>
-        <div className="space-y-3 pt-2.5">{children}</div>
-      </DisclosureGrid>
+      {keepMounted ? (
+        <div className="my-disclosure" data-open={open} data-settled={open} ref={node => { node?.toggleAttribute('inert', !open) }}>
+          <div className="my-disclosure-inner" aria-hidden={!open}>
+            <div className="space-y-3 pt-2.5">{children}</div>
+          </div>
+        </div>
+      ) : (
+        <DisclosureGrid open={open}>
+          <div className="space-y-3 pt-2.5">{children}</div>
+        </DisclosureGrid>
+      )}
     </section>
   )
 }
@@ -87,16 +106,33 @@ function isTrivialPlaceholderCriteria(criteria: readonly string[] | undefined, s
   return false
 }
 
-function TaskAcceptanceChecklist({ task, simple }: { task: CruxTask; simple: boolean }): JSX.Element | null {
-  const criteria = task.acceptanceCriteria
+function currentCriteriaResult(task: CruxTask, criteria: string[]): 'pending' | 'passed' | 'review' | undefined {
+  const workflow = task.workflow
+  if (!workflow || !['testing', 'acceptance', 'done'].includes(workflow.stage)) return
+  const submission = currentTaskTestSubmission(task)
+  if (!submission) return
+  const pass = currentTaskTestPass(task)
+  if (!pass) return workflow.stage === 'testing' ? 'pending' : 'review'
+  if (taskInputCanonical(pass.executionDelivery ?? null) !== taskInputCanonical(submission.executionDelivery ?? null)) return 'review'
+  const state = workflow.deliveryState
+  if (state) {
+    const baseline = state.baselines.find(item => item.id === state.currentBaselineId)
+    if (!baseline || taskInputCanonical(baseline.criteria.map(item => item.text)) !== taskInputCanonical(criteria)) return 'review'
+    return 'passed'
+  }
+  const checked = new Set(pass.checkedCriteria)
+  return checked.size === new Set(criteria).size && criteria.every(text => checked.has(text)) ? 'passed' : 'review'
+}
+
+function TaskAcceptanceChecklist({ task, criteria, simple, onOpenWorkflow }: {
+  task: CruxTask; criteria?: string[]; simple: boolean; onOpenWorkflow?: () => void
+}): JSX.Element | null {
   const [checkedIndices, setCheckedIndices] = useState<number[]>([])
   const [open, setOpen] = useState(true)
 
-  useEffect(() => {
-    setCheckedIndices([])
-  }, [task.id, task.createdAt])
-
   if (isTrivialPlaceholderCriteria(criteria, simple) || !criteria) return null
+  const result = currentCriteriaResult(task, criteria)
+  const title = result === 'passed' ? '本轮测试已通过' : result === 'pending' ? '本轮待测' : result === 'review' ? '本轮结果待核对' : '验收清单 · 本机勾选'
 
   const toggleIndex = (idx: number): void => {
     setCheckedIndices((prev) => (prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]))
@@ -111,12 +147,16 @@ function TaskAcceptanceChecklist({ task, simple }: { task: CruxTask; simple: boo
         className="my-disclosure-trigger flex w-full items-center gap-1.5 text-left text-my-xs font-medium text-my-secondary transition-colors hover:text-my-primary"
       >
         <ChevronRight size={13} className="my-disclosure-chevron shrink-0 text-my-icon-tertiary" data-open={open} />
-        <span className="min-w-0 flex-1">验收清单</span>
-        <span className="my-chip tabular-nums">{checkedIndices.length}/{criteria.length}</span>
+        <span className="min-w-0 flex-1">{title}</span>
+        <span className="my-chip tabular-nums">{result ? `${criteria.length} 项` : `${checkedIndices.length}/${criteria.length}`}</span>
       </button>
       <DisclosureGrid open={open}>
         <div className="mt-2.5 flex flex-col gap-1.5">
           {criteria.map((criterion, index) => {
+            if (result) return <div key={index} className="flex items-start gap-2 px-1.5 py-1 text-my-sm">
+              {result === 'passed' && <Check className="mt-0.5 shrink-0 text-my-success-text" size={14} aria-hidden="true" />}
+              <span className="min-w-0 whitespace-pre-wrap break-words text-my-primary">{criterion}</span>
+            </div>
             const checked = checkedIndices.includes(index)
             return (
               <label
@@ -130,6 +170,9 @@ function TaskAcceptanceChecklist({ task, simple }: { task: CruxTask; simple: boo
               </label>
             )
           })}
+          {result && onOpenWorkflow && <Button size="sm" className="self-start" variant="ghost" onClick={onOpenWorkflow}>
+            {result === 'pending' ? '查看测试交付' : '查看交付与测试记录'}
+          </Button>}
         </div>
       </DisclosureGrid>
     </section>
@@ -261,10 +304,16 @@ function TaskDetails({
   const toggleFavorite = useCollaborationPlatform((state) => state.toggleFavorite)
   const sessions = useTaskExecutions((state) => state.sessions)
   const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
+  const taskSessions = useMemo(
+    () => sessions.filter(session => matchesPanelTask(session, {
+      workspaceKey: context.key, taskId: task.id, taskCreatedAt: task.createdAt, spaceId: task.spaceId,
+    })),
+    [sessions, context.key, task.id, task.spaceId, task.createdAt],
+  )
   const spaceGit = useSpaceGitRepos(task.spaceId)
   const [taskGitOpen, setTaskGitOpen] = useState(false)
   const taskGitChoices = useMemo(() => {
-    const taskSpecific = resolveTaskGitChoices(task, sessions, spaceGit.selectedPath ?? undefined)
+    const taskSpecific = resolveTaskGitChoices(task, taskSessions, spaceGit.selectedPath ?? undefined)
     const seen = new Set(taskSpecific.map((item) => item.path.toLowerCase()))
     const merged = [...taskSpecific]
     for (const item of spaceGit.choices) {
@@ -274,7 +323,7 @@ function TaskDetails({
       }
     }
     return merged
-  }, [task, sessions, spaceGit.selectedPath, spaceGit.choices])
+  }, [task, taskSessions, spaceGit.selectedPath, spaceGit.choices])
   const knownSpaceTaskIds = useMemo(
     () => new Set(snapshot.tasks.filter((t) => t.spaceId === task.spaceId).map((t) => t.id)),
     [snapshot.tasks, task.spaceId]
@@ -283,18 +332,15 @@ function TaskDetails({
   const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
   useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
   useEffect(() => {
-    if (!pendingOpenSession || pendingOpenSession.taskId !== task.id || !companion) return
+    if (!pendingOpenSession || pendingOpenSession.taskId !== task.id || !companion ||
+      !taskSessions.some(session => session.id === pendingOpenSession.sessionId)) return
     companion.openTaskExecution({
       sessionId: pendingOpenSession.sessionId,
       taskId: pendingOpenSession.taskId,
       title: pendingOpenSession.title,
     })
     consumePendingOpenSession(pendingOpenSession.nonce)
-  }, [companion, consumePendingOpenSession, pendingOpenSession, task.id])
-  const taskSessions = useMemo(
-    () => sessions.filter((session) => session.taskId === task.id),
-    [sessions, task.id],
-  )
+  }, [companion, consumePendingOpenSession, pendingOpenSession, task.id, taskSessions])
   const source = useTaskSource({ spaceId: task.spaceId, taskId: task.id, embedded })
   const { mutate, error, pending } = useTaskMutation(source)
   const [propertiesOpen, setPropertiesOpen] = useState<boolean>(() => (
@@ -313,6 +359,7 @@ function TaskDetails({
   const subtasks = snapshot.tasks.filter((candidate) => candidate.parentTaskId === task.id)
   const doneSubtasks = subtasks.filter((candidate) => snapshot.taskStatuses.find((st) => st.id === candidate.statusId)?.category === 'done').length
   const [selectedSection, setSection] = useState<PostTab>('activity')
+  const [commentTarget, setCommentTarget] = useState<{ id: string }>()
   const [discussionFilter, setDiscussionFilter] = useState<'all' | 'comments'>('all')
   useEffect(() => {
     setDiscussionFilter('all')
@@ -330,22 +377,24 @@ function TaskDetails({
   const [resourceRefresh, setResourceRefresh] = useState(0)
   const [materialRefresh, setMaterialRefresh] = useState(0)
   const [workflowInputs, setWorkflowInputs] = useState<TaskInputRead | null>(null)
+  const [resourcesOpen, setResourcesOpen] = useState(false)
+  const resourcesToggle = useRef<HTMLButtonElement>(null)
   const draft = useTaskDraft(snapshot, context, { kind: 'details', spaceId: task.spaceId, task })
   const [subtaskOpen, setSubtaskOpen] = useState(false)
   const [conversationPending, setConversationPending] = useState(false)
   const openingConversation = useRef(false)
   const [conversationError, setConversationError] = useState('')
   const [starPopKey, setStarPopKey] = useState(0)
-  const [inputsOpen, setInputsOpen] = useState(false)
-  const inputsToggleRef = useRef<HTMLButtonElement>(null)
+  const documents = useTaskDocuments(workflowInputs, source.owns, task)
   const workflowRef = useRef<HTMLDivElement>(null)
   const space = snapshot.spaces.find((candidate) => candidate.id === task.spaceId)
 
   useEffect(() => {
-    if (context.state === 'connected' && (task.workflow?.stage === 'planning' || task.workflow?.stage === 'developing')) {
-      setInputsOpen(true)
-    }
-  }, [context.state, task.workflow?.stage])
+    if (!commentTarget || selectedSection !== 'activity' || !source.owns()) return
+    const comment = tabBar.current?.parentElement?.querySelector<HTMLElement>(`#task-comment-${CSS.escape(commentTarget.id)}`)
+    comment?.scrollIntoView({ block: 'center' })
+    comment?.focus({ preventScroll: true })
+  }, [commentTarget])
 
   useEffect(() => {
     if (!focusTarget || !source.available || !space) return
@@ -429,7 +478,8 @@ function TaskDetails({
   const materialsApi = api && Object.hasOwn(api, 'cruxMaterials') ? api.cruxMaterials : undefined
   const sharedInputs = governanceApi && context.state !== 'local' && canReadTaskSpace(snapshot, context, space.id)
   const canAdoptInputs = !disabled && context.state === 'connected' && source.available && Boolean(actorId &&
-    (context.canManage || space.ownerId === actorId || task.creatorId === actorId || (task.workflow ? task.workflow.handlerId === actorId : task.assigneeIds.includes(actorId))))
+    (context.canManage || space.ownerId === actorId || task.creatorId === actorId ||
+      (task.workflow ? task.workflow.handlerId === actorId : task.assigneeIds.includes(actorId))))
   const following = Boolean(actorId && task.followerIds.includes(actorId))
   const confirmed = task.clarifications?.filter((note) => !note.withdrawn) ?? []
   const basis = fixedPostInput(task)
@@ -438,10 +488,16 @@ function TaskDetails({
   const flow = getCruxLightweightTaskCapabilities(snapshot, task, actorId)
   const simple = flow.lightweight || flow.canRestore
   const desktop = hasIpc && Object.hasOwn(api, 'conversationRead') && typeof api.conversationRead === 'function'
-  const availableTabs: PostTab[] = ['activity', 'runs']
-  if (!companion && desktop && workSources.length) availableTabs.push('conversations')
-  if (!simple) availableTabs.push('workflow')
-  const section = availableTabs.includes(selectedSection) ? selectedSection : 'activity'
+  const teamTask = context.state !== 'local'
+  const template = workflowInputs?.current?.template?.settings
+  const usesCollaboration = template?.kind === 'workflow-template' && Boolean(template.collaboration)
+  const workflowAvailable = !simple || teamTask && Boolean(task.workflow || task.triagePending ||
+    template?.kind === 'workflow-template' || selectedSection === 'workflow' && !workflowInputs)
+  const availableTabs: PostTab[] = teamTask ? ['activity'] : ['activity', 'runs']
+  if (desktop && workSources.length) availableTabs.push('conversations')
+  if (workflowAvailable) availableTabs.push('workflow')
+  const requestedSection = teamTask && selectedSection === 'runs' ? 'workflow' : selectedSection
+  const section = availableTabs.includes(requestedSection) ? requestedSection : 'activity'
   const status = snapshot.taskStatuses.find((item) => item.id === task.statusId)
   const closed = status?.category === 'done' || status?.category === 'cancelled'
   const allowedTargets = resolveAllowedTargetStatusIds(snapshot, task, typeWorkflows)
@@ -450,36 +506,49 @@ function TaskDetails({
     .sort((a, b) => a.order - b.order)
     .slice(0, 4)
   const canPlanInProject = context.state === 'connected' && !closed && canStartAssignedTaskPlan(task, actorId)
+  const canOpenTaskChat = desktop && context.state === 'connected' && Boolean(actorId && task.assigneeIds[0] === actorId) &&
+    isOrdinaryConversationTask(task) && typeof api.conversationTaskScope === 'function'
   const project = task.projectId ? snapshot.projects.find((item) => item.id === task.projectId && item.spaceId === task.spaceId) : undefined
   const workLabel = task.workflow?.stage === 'testing' ? '查看测试交付' : task.workflow?.stage === 'acceptance' ? '查看验收' : '查看当前工作'
   const done = flow.statusOptions.find((item) => item.category === 'done')
   const reopenStatus = flow.statusOptions.find((item) => item.category === 'in_progress' || item.category === 'todo')
-  const canQuickToggleDone = Boolean(simple && done && (flow.canEditStatus || flow.canRestore) && (!closed || reopenStatus))
+  const arrangeWorkflow = simple && workflowAvailable && !closed && !task.workflow && template?.kind === 'workflow-template'
+  const canQuickToggleDone = Boolean(simple && (!sharedInputs || workflowInputs) && !arrangeWorkflow && done &&
+    (flow.canEditStatus || flow.canRestore) && (!closed || reopenStatus))
 
   const switchSection = (next: PostTab, focus = false): void => {
     setSection(next)
     if (focus) requestAnimationFrame(() => tabBar.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus())
   }
+  const openWorkflow = !workflowAvailable ? undefined : (): void => {
+    if (!source.owns()) return
+    switchSection('workflow')
+    requestAnimationFrame(() => {
+      if (!source.owns()) return
+      workflowRef.current?.focus({ preventScroll: true })
+      workflowRef.current?.scrollIntoView({ block: 'start' })
+    })
+  }
   const showComment = (id: string): void => {
     setSection('activity')
-    requestAnimationFrame(() => tabBar.current?.parentElement?.querySelector<HTMLElement>(`#${CSS.escape(id)}`)?.focus())
+    setCommentTarget({ id })
   }
   const close = (): void => { if (!embedded && source.owns()) useCrux.getState().openTask(null); if (embedded) onClose() }
-  const openWorkThread = async (conversationId: string): Promise<void> => {
+  const openConversation = async (conversationId?: string): Promise<void> => {
     if (openingConversation.current || !actorId) return
-    const workSource = workSources.find((link) => link.id === conversationId)
-    if (!workSource) return
+    if (conversationId ? !workSources.some(link => link.id === conversationId) : !canOpenTaskChat) return
     const ticket = source.ticket()
     openingConversation.current = true
     setConversationPending(true); setConversationError('')
     const current = (): boolean => source.owns(ticket)
     try {
-      await openTaskWorkThread(task, workSource.id, current)
+      if (conversationId) await openTaskWorkThread(task, conversationId, current)
+      else await openOrdinaryTaskConversation(context.key, task, current)
     } catch (cause) {
       if (source.owns(ticket)) setConversationError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       openingConversation.current = false
-      if (source.owns(ticket)) setConversationPending(false)
+      setConversationPending(false)
     }
   }
   const removeTask = async (): Promise<void> => {
@@ -502,8 +571,8 @@ function TaskDetails({
   const showInlineMetaRow = !propertiesOpen
   const hasSecondaryActionRow = Boolean(
     (!companion && desktop && (onContinue || workSources.length > 0))
-    || canPlanInProject
-    || (!simple && task.workflow && !closed && section !== 'workflow')
+    || canOpenTaskChat || canPlanInProject
+    || (!teamTask && !simple && task.workflow && !closed && section !== 'workflow')
   )
 
   const content = (
@@ -548,7 +617,7 @@ function TaskDetails({
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {headerActions}
-            {hasIpc && (
+            {desktop && (
               <Tooltip label={taskGitChoices[0] ? `原地查看 ${taskGitChoices[0].name} 的 Git 历史与工作区` : '关联本地仓库并查看 Git'}>
                 <Button
                   size="sm"
@@ -561,6 +630,8 @@ function TaskDetails({
                 </Button>
               </Tooltip>
             )}
+            {arrangeWorkflow && section !== 'workflow' && <Button size="sm" variant="soft"
+              onClick={openWorkflow}>查看下一步</Button>}
             {canQuickToggleDone && (
               <Tooltip label={closed ? '点击恢复为进行中' : '标记任务为已完成'}>
                 <Button
@@ -653,6 +724,10 @@ function TaskDetails({
                           disabled={disabled}
                           variant="inline"
                           companion={companion}
+                          onOpenWorkflow={openWorkflow}
+                          workflowVisible={section === 'workflow'}
+                          usesCollaboration={usesCollaboration}
+                          resourceRefresh={resourceRefresh}
                           onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
                         />
                         <span className="collab-inline-meta-divider" aria-hidden="true" />
@@ -698,6 +773,58 @@ function TaskDetails({
                     editorDecoration={editorDecoration}
                   />
 
+                  {sharedInputs && (
+                    <TaskDocumentScope.Provider value={documents}>
+                      <TaskRequirementSummary task={task} api={governanceApi} workspaceKey={context.key} showComment={showComment}
+                        canAdopt={canAdoptInputs && !closed}
+                        renderCriteria={(criteria, requirement) => <TaskAcceptanceChecklist
+                          key={JSON.stringify([task.id, task.createdAt, requirement?.baselineId, requirement?.criterionIds, criteria])}
+                          task={task} criteria={criteria} simple={simple && !requirement} onOpenWorkflow={openWorkflow} />} />
+                      <DetailDisclosure title="需求与文档" keepMounted open={documents.open} onToggle={documents.setOpen} buttonRef={documents.editorButton}>
+                        <TaskDocumentEditor
+                          task={task}
+                          snapshot={snapshot}
+                          entryRequest={documents.entry}
+                          onReviewState={documents.setReview}
+                          onPlanHandled={id => documents.setEntry(entry => entry?.requestId === id ? { ...entry, planText: undefined } : entry)}
+                          onCommitted={() => { if (source.owns()) { setMaterialRefresh(value => value + 1); setResourceRefresh(value => value + 1) } }}
+                          onOpenInputs={documents.showInputs}
+                        />
+                      </DetailDisclosure>
+                      <DetailDisclosure title="本轮采用与规则" keepMounted open={documents.inputsOpen} onToggle={documents.setInputsOpen} buttonRef={documents.inputsButton}>
+                        <TaskInputPanel
+                          key={`${taskSourceKey(snapshot, context)}:${space.id}:${task.id}:${task.createdAt}`}
+                          api={governanceApi}
+                          workspaceKey={context.key}
+                          spaceId={space.id}
+                          taskId={task.id}
+                          taskCreatedAt={task.createdAt}
+                          actorId={actorId}
+                          materialsApi={materialsApi}
+                          refreshRevision={materialRefresh + resourceRefresh}
+                          workspaceRevision={context.revision}
+                          canAdopt={canAdoptInputs && !closed}
+                          onRead={setWorkflowInputs}
+                          onCommitted={async () => {
+                            if (!source.owns()) return
+                            documents.setRequest(null)
+                            setResourceRefresh(value => value + 1)
+                            await useCrux.getState().run('读取本轮采用结果', () => api.crux.snapshot())
+                          }}
+                          onAdopted={bundle => {
+                            if (source.owns() && task.workflow?.stage === 'planning' && bundle.documents.some(document => document.kind === 'implement')) {
+                              requestAnimationFrame(() => {
+                                if (!source.owns()) return
+                                workflowRef.current?.focus({ preventScroll: true })
+                                workflowRef.current?.scrollIntoView({ block: 'start' })
+                              })
+                            }
+                          }}
+                        />
+                      </DetailDisclosure>
+                    </TaskDocumentScope.Provider>
+                  )}
+
                   {task.externalRef && (
                     <TaskExternalSourcePanel
                       task={task}
@@ -724,6 +851,11 @@ function TaskDetails({
 
                   {hasSecondaryActionRow && (
                     <div className="flex flex-wrap items-center gap-2">
+                      {canOpenTaskChat && (
+                        <Button size="sm" variant="outline" disabled={disabled || conversationPending} onClick={() => void openConversation()}>
+                          <MessageSquare size={14} aria-hidden="true" />任务对话
+                        </Button>
+                      )}
                       {!companion && desktop && onContinue && (
                         <Button
                           size="sm"
@@ -741,10 +873,10 @@ function TaskDetails({
                           size="sm"
                           variant="ghost"
                           disabled={conversationPending}
-                          aria-label={`回看原 Work 对话 · ${link.title}`}
-                          onClick={() => void openWorkThread(link.id)}
+                          aria-label={`回看本机私人对话 · ${link.title}`}
+                          onClick={() => void openConversation(link.id)}
                         >
-                          <MessageSquare size={14} aria-hidden="true" />回看原 Work 对话
+                          <MessageSquare size={14} aria-hidden="true" />回看本机私人对话
                         </Button>
                       ))}
                       {canPlanInProject && (
@@ -762,13 +894,15 @@ function TaskDetails({
                           <Code2 size={14} />工程规划
                         </Button>
                       )}
-                      {!simple && task.workflow && !closed && section !== 'workflow' && (
+                      {!teamTask && !simple && task.workflow && !closed && section !== 'workflow' && (
                         <Button size="sm" variant="ghost" onClick={() => switchSection('workflow', true)}>{workLabel}</Button>
                       )}
                     </div>
                   )}
 
-                  <TaskAcceptanceChecklist task={task} simple={simple} />
+                  {(!sharedInputs || !workflowInputs) && <TaskAcceptanceChecklist
+                    key={JSON.stringify([task.id, task.createdAt, task.acceptanceCriteria])}
+                    task={task} criteria={task.acceptanceCriteria} simple={simple} onOpenWorkflow={teamTask ? openWorkflow : undefined} />}
 
                   {confirmed.length > 0 && (
                     <section>
@@ -776,7 +910,7 @@ function TaskDetails({
                       {confirmed.map((note) => (
                         <div key={note.commentId} className="mt-2">
                           <p className="whitespace-pre-wrap break-words">{note.body}</p>
-                          <Button size="sm" variant="ghost" onClick={() => showComment(`task-comment-${note.commentId}`)}>
+                          <Button size="sm" variant="ghost" onClick={() => showComment(note.commentId)}>
                             {memberOf(snapshot, note.confirmedBy)?.name ?? note.confirmedBy} · {formatCollaborationTime(note.confirmedAt)} · 查看原评论
                           </Button>
                         </div>
@@ -812,8 +946,14 @@ function TaskDetails({
                     <TaskPostFiles scope={{ workspaceKey: context.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt }} sourceId={task.handoff.id} files={task.handoff.files} current={source.owns} />
                   ) : null}
 
+                  {context.state === 'local' && <PersonalTaskHistory key={`${task.id}:${task.createdAt}`} snapshot={snapshot} task={task} source={source} />}
+                  {context.state === 'connected' && <TeamTaskHistory
+                    key={JSON.stringify([taskSourceKey(snapshot, context), context.authorizationRevision, task.id, task.spaceId, task.createdAt])}
+                    task={task} source={source} />}
                   {(task.handoff || Boolean(task.sharedMaterials?.length)) && (
-                    <TaskHandoffProvenance key={JSON.stringify([taskSourceKey(snapshot, context), task.id, task.createdAt, task.handoff, task.sharedMaterials])} task={task} source={source} />
+                    <TaskHandoffProvenance key={JSON.stringify([taskSourceKey(snapshot, context), context.authorizationRevision,
+                      task.id, task.createdAt, task.handoff, task.sharedMaterials?.map(({ localBody: _body, ...metadata }) => metadata)])}
+                      task={task} source={source} />
                   )}
 
                   {!simple && basis && (
@@ -884,64 +1024,50 @@ function TaskDetails({
                       )}
                       {section === 'conversations' && (
                         <div className="task-post-conversations">
+                          <p className="my-item-description">原对话仅本机所有者可见。确认分享后，能查看任务的成员可见所选评论。</p>
                           {workSources.map((link) => (
-                            <button key={link.id} type="button" className="task-post-conversation" disabled={conversationPending} onClick={() => void openWorkThread(link.id)}>
-                              <MessageSquare size={16} aria-hidden="true" />
-                              <span className="my-item-title">{link.title}</span>
-                            </button>
+                            <div key={link.id} className="flex min-w-0 flex-wrap items-center gap-2">
+                              <button type="button" className="task-post-conversation min-w-0 flex-1" disabled={conversationPending} onClick={() => void openConversation(link.id)}>
+                                <MessageSquare size={16} aria-hidden="true" />
+                                <span className="my-item-title">{link.title}</span>
+                              </button>
+                              {actorId && !closed && context.state === 'connected' && typeof api.conversationWorkRoot === 'function' &&
+                                <TaskConversationSupplement key={context.authorizationRevision} task={task} snapshot={snapshot}
+                                  actorId={actorId} threadId={link.id} disabled={disabled || conversationPending}
+                                  source={source} draft={draft} mutate={mutate} showComment={showComment} />}
+                            </div>
                           ))}
                         </div>
                       )}
                       {section === 'workflow' && (
                         <div className="flex flex-col gap-4" ref={workflowRef} tabIndex={-1}>
-                          <TaskWorkflow
-                            snapshot={snapshot}
-                            task={task}
-                            source={source}
-                            collaborationDisabled={disabled}
-                            resourceRefresh={resourceRefresh}
-                            workflowInputs={context.state === 'local' ? undefined : workflowInputs}
-                            onMaterialCommitted={() => { if (source.owns()) { setMaterialRefresh((value) => value + 1); setResourceRefresh((value) => value + 1) } }}
-                            onOpenInputs={sharedInputs ? () => {
-                              if (source.owns()) {
-                                setInputsOpen(true)
-                                requestAnimationFrame(() => inputsToggleRef.current?.focus())
-                              }
-                            } : undefined}
-                          />
-                          <DetailDisclosure title="代码资源与进度">
+                          <TaskDocumentScope.Provider value={sharedInputs ? documents : null}>
+                            <TaskWorkflow
+                              snapshot={snapshot}
+                              task={task}
+                              source={source}
+                              collaborationDisabled={disabled}
+                              resourceRefresh={resourceRefresh}
+                              onOpenResources={() => {
+                                if (!source.owns()) return
+                                setResourcesOpen(true)
+                                requestAnimationFrame(() => resourcesToggle.current?.focus())
+                              }}
+                              workflowInputs={context.state === 'local' ? undefined : workflowInputs}
+                              onMaterialCommitted={() => { if (source.owns()) { setMaterialRefresh((value) => value + 1); setResourceRefresh((value) => value + 1) } }}
+                              onOpenInputs={sharedInputs ? () => documents.showInputs() : undefined}
+                            />
+                            {sharedInputs && context.state === 'connected' && Object.hasOwn(api, 'teamDesktop') &&
+                              typeof api.teamDesktop?.executionRead === 'function' && typeof api.teamDesktop.executionHistory === 'function' &&
+                              <DetailDisclosure title="执行时的文档" key={JSON.stringify([context.connectionId, context.projectId, context.authorizationRevision])}>
+                                <TaskExecutionDocuments task={task} context={context} snapshot={snapshot} source={source}
+                                  governance={governanceApi} revision={workflowInputs?.revision} />
+                              </DetailDisclosure>}
+                          </TaskDocumentScope.Provider>
+                          <DetailDisclosure title="代码资源与进度" open={resourcesOpen} onToggle={setResourcesOpen} buttonRef={resourcesToggle}>
                             <TaskCodeResources task={task} onSelected={() => setResourceRefresh((value) => value + 1)} />
                             <TaskProgressPanel snapshot={snapshot} task={task} />
                           </DetailDisclosure>
-                          {sharedInputs && (
-                            <DetailDisclosure title="采用的材料与规则" open={inputsOpen} onToggle={setInputsOpen} buttonRef={inputsToggleRef}>
-                              <TaskInputPanel
-                                key={`${taskSourceKey(snapshot, context)}:${space.id}:${task.id}:${task.createdAt}`}
-                                api={governanceApi}
-                                workspaceKey={context.key}
-                                spaceId={space.id}
-                                taskId={task.id}
-                                taskCreatedAt={task.createdAt}
-                                actorId={actorId}
-                                materialsApi={materialsApi}
-                                refreshRevision={materialRefresh + resourceRefresh}
-                                workspaceRevision={context.revision}
-                                canAdopt={canAdoptInputs}
-                                onRead={setWorkflowInputs}
-                                onAdopted={bundle => {
-                                  if (!source.owns()) return
-                                  setResourceRefresh(value => value + 1)
-                                  if (task.workflow?.stage === 'planning' && bundle.documents.some(document => document.kind === 'implement')) {
-                                    requestAnimationFrame(() => {
-                                      if (!source.owns()) return
-                                      workflowRef.current?.focus({ preventScroll: true })
-                                      workflowRef.current?.scrollIntoView({ block: 'start' })
-                                    })
-                                  }
-                                }}
-                              />
-                            </DetailDisclosure>
-                          )}
                         </div>
                       )}
                     </div>
@@ -959,6 +1085,10 @@ function TaskDetails({
                     disabled={disabled}
                     variant="rail"
                     companion={companion}
+                    onOpenWorkflow={openWorkflow}
+                    workflowVisible={section === 'workflow'}
+                    usesCollaboration={usesCollaboration}
+                    resourceRefresh={resourceRefresh}
                     onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
                   />
                 </div>
@@ -988,7 +1118,7 @@ function TaskDetails({
         </PageContent>
       </PageLayout>
       <NewTaskModal open={subtaskOpen} onClose={() => setSubtaskOpen(false)} spaceId={task.spaceId} parentTaskId={task.id} projectId={task.projectId} iterationId={task.iterationIds[0]} />
-      {hasIpc && (
+      {desktop && (
         <CommitHistoryModal
           open={taskGitOpen}
           root={taskGitChoices[0]?.path ?? null}

@@ -119,7 +119,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat', 'git'].includes(module)
   const separateReader = Boolean(
     openTaskId
-    && !['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module)
+    && !['tasks', 'board', 'my-tasks', 'iterations', 'inbox'].includes(module)
   )
   const separateTask = separateReader ? snapshot.tasks.find((candidate) => candidate.id === openTaskId) : undefined
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
@@ -185,7 +185,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
               {module === 'git' && <SpaceGitPage host={host} />}
             </Suspense>
           </div>
-          {!['tasks', 'board', 'my-tasks', 'triage', 'iterations', 'inbox'].includes(module) && separateTask && (
+          {separateTask && (
             <Suspense fallback={null}>
               <WorkspaceCompanionShell
                 open={Boolean(separateTask)}

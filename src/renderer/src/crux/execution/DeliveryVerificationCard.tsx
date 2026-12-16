@@ -1,4 +1,4 @@
-import { useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import {
   Check,
   ChevronRight,
@@ -21,7 +21,10 @@ import type {
   TaskExecutionSyncOutputsInput,
 } from '@shared/task-execution-session'
 import { Select } from '../../components/Select'
-import { Button } from '../../my/ui'
+import { Button, DisclosureGrid } from '../../my/ui'
+import { fmtBytes } from '../../utils/format'
+import { useInteractionActive } from '../../utils/interaction-scope'
+import { taskExecutionApi } from './api'
 import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
 import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
 
@@ -41,6 +44,38 @@ const FILE_STATUS_LABEL: Record<TaskExecutionDiffFile['status'], string> = {
   modified: '修改',
   deleted: '删除',
   renamed: '重命名',
+}
+
+function ArtifactPreview({ sessionId, runId, path }: { sessionId: string; runId: string; path: string }): JSX.Element {
+  const active = useInteractionActive()
+  const [result, setResult] = useState<TaskExecutionResult<string>>()
+  useEffect(() => {
+    if (!active) return
+    let current = true
+    const client = taskExecutionApi()
+    if (!client?.readArtifact) {
+      setResult({ ok: false, error: '请在桌面端查看原目录中的文件。' })
+      return
+    }
+    void client.readArtifact({ sessionId, runId, path }).then(value => {
+      if (current) setResult(value)
+    }).catch(() => {
+      if (current) setResult({ ok: false, error: '读取文件失败，请重新展开。' })
+    })
+    return () => { current = false }
+  }, [sessionId, runId, path, active])
+  if (!result) return <p className="my-item-description" role="status">正在核对文件…</p>
+  if (!result.ok) return <p className="te-alert-inline" role="alert">{result.error}</p>
+  return <pre className="te-pre-block my-scrollbar" tabIndex={0} aria-label={path}>{result.data || '文件为空'}</pre>
+}
+
+function comparisonSummary(session: TaskExecutionSession): string {
+  const delivery = session.delivery
+  if (delivery?.comparison === 'unavailable') return '暂时无法核对 Git 文件变更。'
+  if (delivery?.comparison === 'no-baseline' || session.workspace.isolation === 'direct' && !delivery?.baseSha) {
+    return '缺少 Git 基线，无法比较执行前后的文件。'
+  }
+  return delivery?.comparison === 'compared' ? '与 Git 基线相比没有文件变更。' : '暂无文件对比结果。'
 }
 
 function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Element {
@@ -197,7 +232,6 @@ export function DeliveryVerificationCard({
     </>
   )
 
-  // 零文件改动时的轻量结果条：绝不展示空洞的差异/自检大框
   if (files.length === 0) {
     const headingText =
       session.status === 'failed'
@@ -218,7 +252,7 @@ export function DeliveryVerificationCard({
               <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
               <span className="text-my-sm font-medium text-my-primary">{headingText}</span>
             </div>
-            {!isPlan && <p className="mt-1 text-my-xs text-my-tertiary">本轮未产生工作区文件改动</p>}
+            {!isPlan && <p className="mt-1 my-item-description">{comparisonSummary(session)}</p>}
           </div>
         </div>
 
@@ -231,18 +265,31 @@ export function DeliveryVerificationCard({
         )}
 
         {verifiedArtifacts.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {verifiedArtifacts.map((artifact) => (
-              <span
-                key={artifact.path}
-                className="te-tone-pill"
-                data-tone="success"
-                title={artifact.path}
-              >
-                <Check size={11} aria-hidden="true" />
-                <span>{artifact.label}</span>
-              </span>
-            ))}
+          <div className="te-delivery-section">
+            <div className="te-section-head">已核实产物 · {verifiedArtifacts.length} 项</div>
+            {verifiedArtifacts.map(({ path, sourceRunId, bytes }) => {
+              const open = expandedFile === path
+              const label = <span className="min-w-0 break-all font-mono text-my-xs">{path}</span>
+              const size = bytes !== undefined && <span className="shrink-0 tabular-nums text-my-tertiary">{fmtBytes(bytes)}</span>
+              if (!sourceRunId) return (
+                <div key={path} title={path} className="flex items-center justify-between gap-2 text-my-xs">{label}{size}</div>
+              )
+              return (
+                <div className="te-diff-row" key={`${sourceRunId}:${path}`}>
+                  <button type="button" className="te-diff-trigger" aria-expanded={open} title={path}
+                    aria-label={`查看产物 ${path}`} onClick={() => setExpandedFile(open ? null : path)}>
+                    <span className="flex items-center min-w-0 gap-2">
+                      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} aria-hidden="true" />
+                      {label}
+                    </span>
+                    {size}
+                  </button>
+                  <DisclosureGrid open={open} innerClassName="px-2.5 pb-2.5">
+                    {open && <ArtifactPreview sessionId={session.id} runId={sourceRunId} path={path} />}
+                  </DisclosureGrid>
+                </div>
+              )
+            })}
           </div>
         )}
 
@@ -264,7 +311,7 @@ export function DeliveryVerificationCard({
               <span>已同步到 {syncTargetLabel}</span>
             </span>
           ) : (
-            hasAssistantOutput && (
+            (hasAssistantOutput || verifiedArtifacts.length > 0) && (
               <Button
                 size="sm"
                 variant="soft"
@@ -272,7 +319,7 @@ export function DeliveryVerificationCard({
                 onClick={() => void runAction('sync', () => onSyncOutputs({ sessionId: session.id }))}
               >
                 <Share2 size={12} aria-hidden="true" />
-                <span>{busyAction === 'sync' ? '同步中…' : `同步结论到 ${syncTargetLabel}`}</span>
+                <span>{busyAction === 'sync' ? '同步中…' : `同步${verifiedArtifacts.length ? '成果' : '结论'}到 ${syncTargetLabel}`}</span>
               </Button>
             )
           )}

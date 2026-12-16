@@ -20,7 +20,10 @@ import {
 } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
-import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
+import { matchesPanelTask, resolveLaunchSubject, usesTeamTaskEntry } from './launch-helpers'
+import { ProductTaskEntry } from '../development/ProductTaskEntry'
+import { productTaskApi } from '../development/product-task-api'
+import { taskSourceKey } from '../pages/task-detail/use-task-source'
 import { useTaskExecutions } from './useTaskExecutions'
 import './task-execution.css'
 
@@ -31,6 +34,10 @@ export interface TaskLaunchActionProps {
   disabled?: boolean
   variant?: 'rail' | 'inline'
   companion?: CompanionHostBridge
+  onOpenWorkflow?: () => void
+  workflowVisible?: boolean
+  usesCollaboration?: boolean
+  resourceRefresh?: number
   onOpenSession?: (session: TaskExecutionSession) => void
   onSessionLaunched?: (session: TaskExecutionSession) => void
 }
@@ -59,7 +66,29 @@ function renderSessionAvatar(session: TaskExecutionSession): JSX.Element {
   )
 }
 
-export function TaskLaunchAction({
+export function TaskLaunchAction(props: TaskLaunchActionProps): JSX.Element | null {
+  const context = useCrux(state => state.workspaceContext)
+  const storeSnapshot = useCrux(state => state.snapshot)
+  const snapshot = props.snapshot ?? storeSnapshot
+  const target = resolveLaunchSubject(props.subject, props.task, snapshot, context.key)
+  if (!usesTeamTaskEntry(target)) return <PanelLaunchAction {...props} />
+  const task = snapshot?.tasks.find(item => item.id === target.taskId && item.spaceId === target.spaceId && item.createdAt === target.taskCreatedAt)
+  if (!snapshot || !task || target.workspaceKey !== context.key || props.workflowVisible || !props.onOpenWorkflow) return null
+  const stage = task.workflow?.stage
+  const label = props.usesCollaboration && stage === 'developing' ? '查看协作分工'
+    : stage === 'planning' || stage === 'dev_ready' ? '查看技术规划'
+    : stage === 'testing' ? '查看测试交付' : stage === 'acceptance' ? '查看验收' : stage === 'done' ? '查看成果' : '查看工作记录'
+  const link = <Button size="sm" variant="soft" onClick={props.onOpenWorkflow} disabled={props.disabled}>{label}</Button>
+  const client = productTaskApi()
+  if (!client || stage !== 'developing' || task.workKind !== 'code' || task.workflow?.handlerId !== context.actorId) return link
+  const key = JSON.stringify([taskSourceKey(snapshot, context), context.connectionId, context.projectId,
+    context.authorizationRevision, task.spaceId, task.id, task.createdAt, task.assigneeGeneration])
+  return <ProductTaskEntry key={key} snapshot={snapshot} task={task} client={client} legacy={link}
+    usesCollaboration={props.usesCollaboration} resourceRefresh={props.resourceRefresh}
+    compact={props.variant ?? 'inline'} disabled={props.disabled} onOpenWorkflow={props.onOpenWorkflow} />
+}
+
+function PanelLaunchAction({
   subject,
   snapshot,
   task,
