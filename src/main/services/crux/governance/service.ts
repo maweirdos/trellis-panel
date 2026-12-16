@@ -14,10 +14,13 @@ import { governanceTransportPinSchema, validateGovernanceCommand, validateGovern
 import { lessonCommandInputSchema, lessonCommandSchema, lessonListDesktopSchema, lessonReadInputSchema, lessonReceiptSchema,
   type LessonReceipt, type LessonRecord } from '../../../../shared/team-lessons'
 import { GovernanceJournal, governanceOwnerKey, type GovernanceJournalRow } from './journal'
+import { PersonalGovernance, personalCommandInputSchema } from '../personal/governance'
+import { personalTransfer } from '../personal/transfer'
 
 export type GovernanceHost = { workspaceStatus(): Promise<CruxWorkspaceContext>; workspaceGeneration(): number; withService<T>(work: (service: DesktopTeamService) => Promise<T>): Promise<T> }
 type Context = { pin: GovernanceTransportPin; current(): Promise<void>; journal: GovernanceJournal; remote<T>(action: (transport: GovernanceTransport) => Promise<T>): Promise<T> }
 const queues = new Map<string, Promise<void>>()
+const workcopyReadSchema = governanceReadInputSchema.omit({ includeHistory: true }).required({ versionId: true })
 export type LessonApprovalPreview = {
   readonly lesson: LessonRecord
   readonly target: { title: string; currentVersion: number; revision: number } | null
@@ -28,14 +31,28 @@ const signature = (ctx: CruxWorkspaceContext): string => JSON.stringify([ctx.key
 
 export class CruxGovernanceService implements DesktopTeamGovernanceApi {
   constructor(private readonly root: string, private readonly host: GovernanceHost) {}
+  transfer(raw: unknown, ownsDocument: () => boolean) {
+    return personalTransfer(this.host, raw, ownsDocument)
+  }
   /** Main-only projection read. It exposes no new renderer channel or mutable draft metadata. */
   readDocument(raw: TaskInputScope & { reference: TaskMaterialInputReference }): Promise<GovernanceReply<z.infer<typeof taskInputDocumentViewSchema>>> {
-    return this.run(taskInputScopeSchema.extend({ reference: taskMaterialInputReferenceSchema }).strict(), raw, (input, ctx) => ctx.remote(t => t.readDocument({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt }, input.reference)))
+    return this.run(taskInputScopeSchema.extend({ reference: taskMaterialInputReferenceSchema }).strict(), raw, (input, ctx) => ctx.remote(t => t.readDocument({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt }, input.reference)), false, undefined, (input, local) => local.readDocument(input))
   }
-  private async run<S extends z.ZodType<{ workspaceKey: string; spaceId: string }>, T>(schema: S, raw: unknown, work: (input: z.output<S>, ctx: Context) => Promise<T>, locked = false, ownsDocument?: () => boolean): Promise<GovernanceReply<T>> {
+  readForWorkcopy(raw: z.input<typeof workcopyReadSchema>) {
+    return this.run(workcopyReadSchema, raw, (input, ctx) => ctx.remote(t => t.read(input.packageId, input.versionId, false, 'workcopy')))
+  }
+  private async run<S extends z.ZodType<{ workspaceKey: string; spaceId: string }>, T>(
+    schema: S, raw: unknown, work: (input: z.output<S>, ctx: Context) => Promise<T>,
+    locked = false, ownsDocument?: () => boolean, personal?: (input: z.output<S>, local: PersonalGovernance) => T
+  ): Promise<GovernanceReply<T>> {
     try {
       const input = schema.parse(raw), generation = this.host.workspaceGeneration(), source = await this.host.workspaceStatus()
-      if (source.state === 'local') throw new DesktopTeamError('GOVERNANCE_UNSUPPORTED', '团队规则与输入采纳需要已连接的共享工作区。')
+      if (source.state === 'local') {
+        if (source.key !== 'local' || input.workspaceKey !== 'local' || !source.actorId || generation !== this.host.workspaceGeneration()) return changed()
+        if (!personal) throw new DesktopTeamError('GOVERNANCE_UNSUPPORTED', '此操作仅适用于团队空间。')
+        const local = new PersonalGovernance(source.actorId, input, generation)
+        return { ok: true, value: personal(input, local) }
+      }
       if (source.state !== 'connected' || source.key !== input.workspaceKey) return changed()
       return await this.host.withService(async service => {
         const connection = (await service.connections()).find(item => item.connectionId === source.connectionId)
@@ -64,21 +81,23 @@ export class CruxGovernanceService implements DesktopTeamGovernanceApi {
       return ipcFail(IpcErrorCode.Unknown, error instanceof DesktopTeamError ? error.message : '规则或任务输入暂不可用，请核对原操作。', { code, outcomeUnknown: error instanceof DesktopTeamError && error.outcomeUnknown })
     }
   }
-  list: TeamGovernanceApi['list'] = raw => this.run(governanceListInputSchema, raw, (input, ctx) => ctx.remote(t => t.list(input)))
-  read: TeamGovernanceApi['read'] = raw => this.run(governanceReadInputSchema, raw, (input, ctx) => ctx.remote(t => t.read(input.packageId, input.versionId)))
-  inputs: TeamGovernanceApi['inputs'] = raw => this.run(taskInputScopeSchema, raw, (input, ctx) => ctx.remote(t => t.inputs(input)))
+  list: TeamGovernanceApi['list'] = raw => this.run(governanceListInputSchema, raw, (input, ctx) => ctx.remote(t => t.list(input)), false, undefined, (input, local) => local.list(input))
+  read: TeamGovernanceApi['read'] = raw => this.run(governanceReadInputSchema, raw,
+    (input, ctx) => ctx.remote(t => t.read(input.packageId, input.versionId, input.includeHistory)), false, undefined,
+    (input, local) => local.read(input.packageId, input.versionId, input.includeHistory))
+  inputs: TeamGovernanceApi['inputs'] = raw => this.run(taskInputScopeSchema, raw, (input, ctx) => ctx.remote(t => t.inputs(input)), false, undefined, (input, local) => local.inputs(input))
   candidates: TeamGovernanceApi['candidates'] = raw => this.run(taskInputScopeSchema, raw, async (input, ctx) => {
     const codeResource = await this.host.withService(service => service.taskCodeResource(ctx.pin.connectionId, input.taskId, { instanceId: ctx.pin.instanceId, epoch: ctx.pin.epoch }))
     return ctx.remote(t => t.candidatesWithCodeResource(input, codeResource))
-  })
-  inputRevision: TeamGovernanceApi['inputRevision'] = raw => this.run(taskInputRevisionInputSchema, raw, (input, ctx) => ctx.remote(t => t.inputRevision(taskInputScopeSchema.parse({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt }), input.revision)))
-  command: TeamGovernanceApi['command'] = raw => this.run(governanceCommandInputSchema, raw, async (input, ctx) => {
+  }, false, undefined, (input, local) => local.candidates(input))
+  inputRevision: TeamGovernanceApi['inputRevision'] = raw => this.run(taskInputRevisionInputSchema, raw, (input, ctx) => ctx.remote(t => t.inputRevision(taskInputScopeSchema.parse({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt }), input.revision)), false, undefined, (input, local) => local.revision(input))
+  command: TeamGovernanceApi['command'] = raw => this.run(raw?.workspaceKey === 'local' ? personalCommandInputSchema : governanceCommandInputSchema, raw, async (input, ctx) => {
     const command = validateGovernanceCommand(ctx.pin, input.command)
     const scope: GovernanceRecoveryScope = { workspaceKey: input.workspaceKey, spaceId: input.spaceId, lane: 'governance' }
     const admitted = ctx.journal.admit(scope, command)
     if (admitted.existing) { const reply = await this.duplicate(ctx, admitted.row); return { ...reply, result: governanceReceiptSchema.parse(reply.result) } }
     return this.dispatchGovernance(ctx, admitted.row)
-  }, true)
+  }, true, undefined, (input, local) => local.command(input.command))
   adopt: TeamGovernanceApi['adopt'] = raw => this.run(taskInputAdoptInputSchema, raw, async (input, ctx) => {
     const scope = taskInputScopeSchema.parse({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt })
     const command = validateGovernanceCommand(ctx.pin, input.command, scope)
@@ -88,7 +107,7 @@ export class CruxGovernanceService implements DesktopTeamGovernanceApi {
       return { ...reply, result: taskInputReceiptSchema.parse(reply.result) }
     }
     return this.dispatchInputs(ctx, admitted.row)
-  }, true)
+  }, true, undefined, (input, local) => local.adopt(input))
   lessons: DesktopTeamGovernanceApi['lessons'] = raw => this.run(lessonListDesktopSchema, raw, (input, ctx) => ctx.remote(t => t.lessons(input)))
   lessonRead: DesktopTeamGovernanceApi['lessonRead'] = raw => this.run(lessonReadInputSchema, raw, (input, ctx) => ctx.remote(t => t.lessonRead(input.lessonId)))
   lessonCommand = (raw: unknown, ownsDocument?: () => boolean, confirm?: ConfirmLessonApproval) => this.run(lessonCommandInputSchema, raw, async (input, ctx) => {
@@ -125,15 +144,15 @@ export class CruxGovernanceService implements DesktopTeamGovernanceApi {
     if (admitted.existing) { const reply = await this.duplicate(ctx, admitted.row); return { ...reply, result: lessonReceiptSchema.parse(reply.result) } }
     return this.dispatchLessons(ctx, admitted.row)
   }, true, ownsDocument)
-  pending: TeamGovernanceApi['pending'] = raw => this.run(governanceRecoveryScopeSchema, raw, async (input, ctx) => ctx.journal.read().rows.filter(row => row.state !== 'committed' && JSON.stringify(row.scope) === JSON.stringify(input)).map(row => ({ commandId: row.commandId, action: ctx.journal.command(row).action, state: row.state === 'committed' ? 'unknown' : row.state, createdAt: row.createdAt, error: row.error, canRetry: true, outcomeUnknown: row.state === 'unknown' })), true)
-  reconcile: TeamGovernanceApi['reconcile'] = raw => this.run(governanceRecoveryInputSchema, raw, (input, ctx) => this.receipt(ctx, ctx.journal.find(governanceRecoveryScopeSchema.parse(input.lane === 'inputs' ? { workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt, lane: input.lane } : { workspaceKey: input.workspaceKey, spaceId: input.spaceId, lane: input.lane }), input.commandId)), true)
+  pending: TeamGovernanceApi['pending'] = raw => this.run(governanceRecoveryScopeSchema, raw, async (input, ctx) => ctx.journal.read().rows.filter(row => row.state !== 'committed' && JSON.stringify(row.scope) === JSON.stringify(input)).map(row => ({ commandId: row.commandId, action: ctx.journal.command(row).action, state: row.state === 'committed' ? 'unknown' : row.state, createdAt: row.createdAt, error: row.error, canRetry: true, outcomeUnknown: row.state === 'unknown' })), true, undefined, () => [])
+  reconcile: TeamGovernanceApi['reconcile'] = raw => this.run(governanceRecoveryInputSchema, raw, (input, ctx) => this.receipt(ctx, ctx.journal.find(governanceRecoveryScopeSchema.parse(input.lane === 'inputs' ? { workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt, lane: input.lane } : { workspaceKey: input.workspaceKey, spaceId: input.spaceId, lane: input.lane }), input.commandId)), true, undefined, (input, local) => local.receipt(input, input.commandId))
   retry = (raw: unknown, ownsDocument?: () => boolean): ReturnType<TeamGovernanceApi['retry']> => this.run(governanceRecoveryInputSchema, raw, async (input, ctx) => {
     if (input.lane === 'lessons' && !ownsDocument) throw new DesktopTeamError('LESSON_DESKTOP_REQUIRED', '请从原桌面主窗口重试便签。')
     const scope: GovernanceRecoveryScope = input.lane === 'inputs' ? { workspaceKey: input.workspaceKey, spaceId: input.spaceId, taskId: input.taskId, taskCreatedAt: input.taskCreatedAt, lane: input.lane } : { workspaceKey: input.workspaceKey, spaceId: input.spaceId, lane: input.lane }
     const row = ctx.journal.find(scope, input.commandId), receipt = await this.receipt(ctx, row)
     if (receipt) return { status: 'duplicate', commandId: row.commandId, result: receipt }
     return row.scope.lane === 'inputs' ? this.dispatchInputs(ctx, row) : row.scope.lane === 'lessons' ? this.dispatchLessons(ctx, row) : this.dispatchGovernance(ctx, row)
-  }, true, ownsDocument)
+  }, true, ownsDocument, (input, local) => local.retry(input, input.commandId))
   private async receipt(ctx: Context, row: GovernanceJournalRow): Promise<GovernanceReceipt | TaskInputReceipt | LessonReceipt | null> {
     try {
     const command = ctx.journal.command(row), scope = row.scope

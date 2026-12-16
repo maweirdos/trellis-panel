@@ -20,7 +20,14 @@ export function registerCruxGovernanceIpc(channels: CruxGovernanceChannels, getM
   handle(channels.list, (_event, input) => service.list(input))
   handle(channels.read, (_event, input) => service.read(input))
   handle(channels.readDocument, (_event, input) => service.readDocument(input))
-  handle(channels.command, (_event, input) => service.command(input))
+  handle(channels.command, (event, input) => {
+    if (input && typeof input === 'object' && Object.hasOwn(input, 'personalTransfer')) {
+      const origin = trustedDocument(event)
+      if (!origin) return ipcFail(IpcErrorCode.Denied, '请从原桌面主窗口迁入任务。')
+      return service.transfer(input, origin.current)
+    }
+    return service.command(input)
+  })
   handle(channels.inputs, (_event, input) => service.inputs(input))
   handle(channels.candidates, (_event, input) => service.candidates(input))
   handle(channels.adopt, (_event, input) => service.adopt(input))
