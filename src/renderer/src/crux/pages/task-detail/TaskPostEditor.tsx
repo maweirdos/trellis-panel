@@ -30,6 +30,7 @@ import {
 import './TaskPostEditor.css'
 import { TaskPostDocumentLinks } from './TaskPostDocumentLinks'
 import { TaskPostSelectionToolbar } from './TaskPostSelectionToolbar'
+import { PersonalTaskWorkflows } from '../../personal/PersonalTaskWorkflows'
 
 interface TaskPostEditorProps {
   task: CruxTask
@@ -109,16 +110,10 @@ export function TaskPostTitle(props: TaskPostEditorProps): JSX.Element {
 }
 
 export function TaskPostBody(props: TaskPostBodyProps): JSX.Element {
-  return <TaskPostBodySession
-    key={taskPostSessionKey(props.task, props.draft)}
-    task={props.task}
-    draft={props.draft}
-    disabled={props.disabled}
-    mutate={props.mutate}
-    onQuote={props.onQuote}
-    onPolish={props.onPolish}
-    editorDecoration={props.editorDecoration}
-  />
+  return <>
+    <TaskPostBodySession key={taskPostSessionKey(props.task, props.draft)} {...props} />
+    <PersonalTaskWorkflows task={props.task} disabled={props.disabled} />
+  </>
 }
 
 function TaskPostTitleSession({ task, draft, disabled, mutate }: TaskPostEditorProps): JSX.Element {

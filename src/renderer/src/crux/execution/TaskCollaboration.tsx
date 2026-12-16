@@ -10,25 +10,28 @@ import type { TeamGovernanceApi } from '@shared/team-governance'
 import type { TaskInputRead } from '@shared/team-task-inputs'
 import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
 import { api, hasIpc } from '../../api'
-import { CollaborationWorkbench } from '../../model-collaboration/Workbench'
+import { CollaborationWorkbench, useWorkflowStartGuard, workflowStartIntent, type WorkflowStartIntent } from '../../model-collaboration/Workbench'
 import { createCollaborationPlan } from '../../model-collaboration/presets'
 import { useWorkbenchScope } from '../../model-collaboration/workbench-scope'
 import { projectChoices, projectRootKey } from '../../my/navigation'
-import { Button, DropdownItem, Modal, Tooltip } from '../../my/ui'
+import { Button, DropdownItem, LabeledDisclosure, Modal, Tooltip } from '../../my/ui'
 import { useApp } from '../../store'
 import { useInteractionActive, useInteractionGuard } from '../../utils/interaction-scope'
 import { nativeDevelopmentApi } from '../development/bridge'
 import { useCrux } from '../store'
 import { CollaborationPlanPicker } from './CollaborationPlanPicker'
+import { reviewCollaborationHead } from './collaboration-handoff'
 
 type Purpose = 'configure' | 'runs' | 'review' | 'implement' | 'select'
-type Request = { owner: string; purpose: Purpose; selected?: TaskExecutionMessage }
+type Request = { owner: string; purpose: Purpose; selected?: TaskExecutionMessage; startIntent?: WorkflowStartIntent; originalRoot?: string }
 type ReviewedInputs = {
   policy?: CollaborationPolicy
   version?: string
   expectation?: CollaborationExpectation
   materialVersions?: string[]
+  materialBundle?: TaskInputRead['current']
   startIssue?: string
+  resourceIssue?: string
 }
 
 function restriction(snapshot: CruxSnapshot | null, context: CruxWorkspaceContext, task: CruxTask | undefined, session?: TaskExecutionSession): string {
@@ -37,15 +40,16 @@ function restriction(snapshot: CruxSnapshot | null, context: CruxWorkspaceContex
     !context.epoch || !context.actorId || context.authorizationRevision === undefined ||
     !context.key || context.key === 'local') return '请先连接原团队。'
   if (!task || !snapshot || !canReadTaskSpace(snapshot, context, task.spaceId) ||
-    !snapshot.tasks.some(item => item.id === task.id && item.spaceId === task.spaceId && item.createdAt === task.createdAt && item.updatedAt === task.updatedAt) ||
+    !snapshot.tasks.some(item => item.id === task.id && item.spaceId === task.spaceId && item.createdAt === task.createdAt) ||
     session && (session.workspaceKey !== context.key || session.spaceId !== task.spaceId ||
       session.taskId !== task.id || session.taskCreatedAt !== task.createdAt)) return '请返回有权限的原任务。'
-  if (!task.workflow) return '请先为任务安排技术规划或开发阶段。'
-  if (task.workflow.handlerId !== context.actorId || !task.assigneeGeneration) return '仅当前任务处理人可执行协作。'
   return ''
 }
 
-function startRestriction(snapshot: CruxSnapshot, task: CruxTask): string {
+function startRestriction(snapshot: CruxSnapshot, task: CruxTask, actorId: CruxWorkspaceContext['actorId']): string {
+  if (!task.workflow) return '请先为任务安排技术规划或开发阶段。'
+  if (task.workflow.handlerId !== actorId || !task.assigneeGeneration) return '仅当前任务处理人可执行协作。'
+  if (!snapshot.tasks.some(item => item.id === task.id && item.updatedAt === task.updatedAt)) return '请重新打开原任务核对最新要求。'
   const status = snapshot.taskStatuses.find(item => item.spaceId === task.spaceId && item.id === task.statusId)
   if (!status || task.completedAt || task.triagePending || ['done', 'cancelled'].includes(status.category) ||
     snapshot.spaces.find(item => item.id === task.spaceId)?.archived) return '当前任务或空间不可执行。'
@@ -70,7 +74,11 @@ function authorizedRoot(path: string | undefined): string {
   return roots.find(root => projectRootKey(root) === projectRootKey(path)) ?? ''
 }
 
-async function preparedRoot(team: CollaborationTeamRef): Promise<string> {
+async function preparedRoot(team: CollaborationTeamRef, task: CruxTask): Promise<string> {
+  if (task.workKind === 'general') {
+    const work = await api.conversationWorkRoot().catch(() => null)
+    return work?.ok ? work.root : ''
+  }
   const bridge = nativeDevelopmentApi()
   if (!bridge) return ''
   const result = await bridge.status({ workspaceKey: team.workspaceKey, taskId: team.taskId }).catch(() => null)
@@ -93,6 +101,9 @@ function materialVersions(read: TaskInputRead): string[] {
 
 async function reviewInputs(team: CollaborationTeamRef, context: CruxWorkspaceContext, task: CruxTask,
   snapshot: CruxSnapshot, request: Request): Promise<ReviewedInputs> {
+  if (request.purpose === 'runs' && task.workflow?.handlerId !== context.actorId) {
+    return { startIssue: '处理人已变化。你可以查看记录、停止原协作或核对回执。' }
+  }
   const governance = Object.hasOwn(api, 'cruxGovernance') && api.cruxGovernance
   if (!governance) throw new Error('当前客户端无法核对团队流程。')
   const reply = await governance.inputs(team).catch(() => null)
@@ -108,7 +119,7 @@ async function reviewInputs(team: CollaborationTeamRef, context: CruxWorkspaceCo
   let policy: CollaborationPolicy | undefined
   try {
     policy = collaborationPolicyForStage(adopted, stage)
-    const problem = startRestriction(snapshot, task)
+    const problem = startRestriction(snapshot, task, context.actorId)
     if (problem) throw new Error(problem)
     if (!task.assigneeGeneration || stage !== 'planning' && stage !== 'developing') throw new Error('请重新打开原任务核对阶段和处理人。')
     const expectation: CollaborationExpectation = {
@@ -117,7 +128,7 @@ async function reviewInputs(team: CollaborationTeamRef, context: CruxWorkspaceCo
       bundleDigest: read.current?.digest ?? null, authorizationRevision: read.authorizationRevision,
     }
     const version = await reviewVersion(governance, team, read, task, request, policy)
-    return { policy, version, expectation, materialVersions: materialVersions(read) }
+    return { policy, version, expectation, materialBundle: read.current, materialVersions: materialVersions(read) }
   } catch (cause) {
     if (request.purpose !== 'runs') throw cause
     return { policy: policy ?? adopted, startIssue: cause instanceof Error ? cause.message : '无法核对任务材料，请重新打开协作。' }
@@ -165,38 +176,72 @@ async function reviewVersion(governance: TeamGovernanceApi, team: CollaborationT
   if (!approved || stage === 'planning' || template?.nodes.some(item => item.stage === 'planning' && item.outputs.includes('implement'))) {
     throw new Error('请先将所选方案保存为团队材料，批准并采用该版本。')
   }
-  return `${approved.at} 批准的方案`
+  return '已批准的技术方案'
 }
 
-function TaskCollaborationDialog({ task, context, snapshot, request, onClose, onSelectPlan }: {
+async function prepareCollaboration(team: CollaborationTeamRef, context: CruxWorkspaceContext, task: CruxTask,
+  snapshot: CruxSnapshot, request: Request) {
+  try {
+    const inputs = await reviewInputs(team, context, task, snapshot, request)
+    const head = inputs.expectation ? await reviewCollaborationHead(team, context, inputs.expectation.stage === 'planning') : undefined
+    if (head?.executionHead && inputs.expectation) inputs.expectation.executionHead = head.executionHead
+    if (request.startIntent && !head?.occupied && task.workKind === 'code' && Object.hasOwn(api, 'cruxResources') && api.cruxResources) {
+      const result = await api.cruxResources.task({ workspaceKey: team.workspaceKey, taskId: task.id })
+      if (!result.ok) throw new Error(result.error)
+      const resource = result.value
+      if (resource.projectId !== context.projectId || resource.instanceId !== context.instanceId || resource.epoch !== context.epoch ||
+        resource.authorizationRevision !== context.authorizationRevision || resource.spaceId !== task.spaceId ||
+        resource.taskId !== task.id || resource.taskCreatedAt !== task.createdAt || resource.taskUpdatedAt !== task.updatedAt) {
+        throw new Error('任务或团队授权发生变化，请回到原任务核对。')
+      }
+      if (resource.availability !== 'available' || !resource.resource || resource.resource.disabled ||
+        resource.selection?.resourceId !== resource.resource.resourceId) {
+        inputs.resourceIssue = resource.canSelect ? '请先为这条任务选择可用的团队仓库。' : '请联系任务负责人选择可用的团队仓库。'
+      }
+    }
+    return { inputs, head }
+  } catch (cause) {
+    if (request.purpose !== 'runs') throw cause
+    const inputs: ReviewedInputs = { startIssue: '当前无法核对启动条件。你可以查看记录、停止原协作或核对回执。' }
+    return { inputs, head: undefined }
+  }
+}
+
+function TaskCollaborationDialog({ task, context, snapshot, request, onClose, onSelectPlan, onOpenResources }: {
   task: CruxTask
   context: CruxWorkspaceContext
   snapshot: CruxSnapshot
   request: Request
   onClose(): void
   onSelectPlan?(text: string): void
+  onOpenResources?(): void
 }): JSX.Element {
   const [team] = useState<CollaborationTeamRef>(() => ({
     workspaceKey: context.key, spaceId: task.spaceId, taskId: task.id, taskCreatedAt: task.createdAt,
   }))
-  const [prepared, setPrepared] = useState<ReviewedInputs & { cwd: string }>()
+  const [prepared, setPrepared] = useState<ReviewedInputs & { cwd: string; head?: Awaited<ReturnType<typeof reviewCollaborationHead>> }>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const { current, valid } = useWorkbenchScope(true, team)
   const [origin] = useState({ task, context, snapshot })
   const { purpose } = request
+  useWorkflowStartGuard(request.startIntent)
   useEffect(() => {
     if (!current()) return
     let cancelled = false
     setError('')
-    void Promise.all([preparedRoot(team), reviewInputs(team, origin.context, origin.task, origin.snapshot, request)])
-      .then(([cwd, inputs]) => {
-        if (!cancelled && current()) setPrepared({ cwd, ...inputs })
+    const formerHandler = purpose === 'runs' && origin.task.workflow?.handlerId !== origin.context.actorId
+    const root = formerHandler && origin.task.workKind === 'code'
+      ? authorizedRoot(request.originalRoot ?? useApp.getState().snapshot?.meta.root)
+      : preparedRoot(team, origin.task)
+    void Promise.all([root, prepareCollaboration(team, origin.context, origin.task, origin.snapshot, request)])
+      .then(([cwd, { inputs, head }]) => {
+        if (!cancelled && current()) setPrepared({ cwd: cwd || authorizedRoot(request.originalRoot), ...inputs, head })
       }).catch((cause: unknown) => {
         if (!cancelled && current()) setError(cause instanceof Error ? cause.message : '暂时无法核对任务流程。')
       })
     return () => { cancelled = true }
-  }, [current, origin, request, retry, team])
+  }, [current, origin, purpose, request, retry, team])
 
   const executor = task.executor
   const crew = executor?.kind === 'crew' ? snapshot.crews.find(item =>
@@ -208,8 +253,8 @@ function TaskCollaborationDialog({ task, context, snapshot, request, onClose, on
     .map(({ id, name }) => ({ id, name }))
   const executorIssue = executor && (!agents.length || executor.kind === 'crew' && !crew) ? '任务指派的 Agent 或小队不可用，请先核对任务分配。' : ''
   const missingExecutor = purpose !== 'runs' && purpose !== 'select' && executorIssue
-  if (!valid || !prepared || missingExecutor) {
-    const problem = !valid ? '任务阶段、分配或团队授权已变化，请重新打开协作并核对。' : missingExecutor || error
+  if (!valid || !prepared || missingExecutor || prepared.resourceIssue) {
+    const problem = !valid ? '任务阶段、分配或团队授权已变化，请重新打开协作并核对。' : missingExecutor || error || prepared?.resourceIssue
     return (
       <Modal open placement="center" width={420} ariaLabel="核对团队协作" onClose={onClose}>
         <div className="space-y-3 px-6 py-5">
@@ -217,7 +262,13 @@ function TaskCollaborationDialog({ task, context, snapshot, request, onClose, on
           <p role={problem ? 'alert' : 'status'} className="my-item-description">{problem || '正在核对任务流程和本机目录…'}</p>
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={onClose}>关闭</Button>
-            {valid && problem && !missingExecutor && <Button size="sm" variant="soft" onClick={() => setRetry(value => value + 1)}><RefreshCw size={13} />重试</Button>}
+            {valid && !missingExecutor && prepared?.resourceIssue && onOpenResources &&
+              <Button size="sm" variant="soft" onClick={() => {
+                if (!current()) return
+                onClose()
+                onOpenResources()
+              }}>查看代码资源</Button>}
+            {valid && error && !missingExecutor && <Button size="sm" variant="soft" onClick={() => setRetry(value => value + 1)}><RefreshCw size={13} />重试</Button>}
           </div>
         </div>
       </Modal>
@@ -231,8 +282,9 @@ function TaskCollaborationDialog({ task, context, snapshot, request, onClose, on
     }} />
   }
   const planning = task.workflow?.stage === 'planning'
-  const goal = purpose === 'review' ? `独立审查${prepared.version ?? '任务改动'}，核对验收标准和风险。${task.title}`
-    : prepared.version ? `按${prepared.version}实施并核对验收标准。${task.title}` : task.title
+  const title = prepared.materialBundle?.requirement?.brief.title ?? origin.task.title
+  const goal = purpose === 'review' ? `独立审查${prepared.version ?? '任务改动'}，核对验收标准和风险。${title}`
+    : prepared.version ? `按${prepared.version}实施并核对验收标准。${title}` : title
   const initialPlan = prepared.policy ? undefined
     : purpose === 'review' || task.workKind !== 'code' ? createCollaborationPlan('compare')
       : createCollaborationPlan(planning ? 'relay' : 'review')
@@ -241,20 +293,24 @@ function TaskCollaborationDialog({ task, context, snapshot, request, onClose, on
     initialPlan.steps = initialPlan.steps.slice(0, 1)
   }
   return (
-    <CollaborationWorkbench open onClose={onClose} cwd={prepared.cwd} team={team} goal={goal} initialPlan={initialPlan}
-      expectation={prepared.expectation} materialVersions={prepared.materialVersions} startIssue={prepared.startIssue || executorIssue}
-      agents={agents} crewId={crew?.id} policy={prepared.policy} initialView={purpose === 'runs' ? 'runs' : 'configure'} />
+    <CollaborationWorkbench open onClose={onClose} cwd={prepared.cwd} team={team} goal={goal} initialPlan={initialPlan} startIntent={request.startIntent}
+      managedRoot={task.workKind === 'general' ? prepared.cwd : undefined}
+      handoff={prepared.head?.preview} occupied={prepared.head?.occupied} localExecutionId={prepared.head?.localExecutionId}
+      expectation={prepared.expectation} materialVersions={prepared.materialVersions} materialBundle={prepared.materialBundle}
+      startIssue={prepared.startIssue || executorIssue}
+      agents={agents} crewId={crew?.id} assignedAgentId={executor?.kind === 'agent' ? executor.id : undefined}
+      policy={prepared.policy} initialView={purpose === 'runs' ? 'runs' : 'configure'} />
   )
 }
 
-export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSession, disabled = false, onSelectPlan?: (text: string) => void) {
+export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSession, disabled = false, onSelectPlan?: (text: string) => void, onOpenResources?: () => void) {
   const context = useCrux(state => state.workspaceContext)
   const snapshot = useCrux(state => state.snapshot)
   const active = useInteractionActive()
   const [request, setRequest] = useState<Request>()
   const current = useInteractionGuard()
   const blocked = restriction(snapshot, context, task, session)
-  const startBlocked = blocked || (task && snapshot ? startRestriction(snapshot, task) : '')
+  const startBlocked = blocked || (task && snapshot ? startRestriction(snapshot, task, context.actorId) : '')
   const owner = JSON.stringify([context.key, context.projectId, context.connectionId, context.instanceId, context.epoch,
     context.actorId, task?.spaceId, task?.id, task?.createdAt, session?.id])
   const visible = Boolean(task && (session ? session.workspaceKey !== 'local' : context.state !== 'local'))
@@ -268,10 +324,11 @@ export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSes
   }
   const valid = Boolean(request && active && request.owner === owner && !blocked)
   useEffect(() => { if (request && !valid) setRequest(undefined) }, [request, valid])
-  const open = (purpose: Purpose, selected?: TaskExecutionMessage): void => {
+  const open = (purpose: Purpose, selected?: TaskExecutionMessage, digest?: string): void => {
     if (!visible || !current() || request || disabled || reason(purpose)) return
     if (!selected && (purpose === 'implement' || purpose === 'review' && session?.intent === 'plan')) return
-    setRequest({ owner, purpose, selected })
+    setRequest({ owner, purpose, selected, startIntent: digest && task ? workflowStartIntent(digest, task.updatedAt) : undefined,
+      originalRoot: purpose === 'runs' ? session?.workspace.repoRoot : undefined })
   }
   const menuItems = (close: () => void): JSX.Element | null => visible ? (
     <>
@@ -281,18 +338,19 @@ export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSes
         onClick={() => { close(); open('runs') }}>协作记录</DropdownItem>
     </>
   ) : null
-  const button = (purpose: Purpose, selected?: TaskExecutionMessage, title?: string): JSX.Element | null => {
+  const button = (purpose: Purpose, selected?: TaskExecutionMessage, title?: string, digest?: string): JSX.Element | null => {
     if (!visible) return null
     const problem = reason(purpose) || (!selected && (purpose === 'implement' || purpose === 'review' && session?.intent === 'plan') ? '请先选择一版方案。' : '')
     const label = title ?? { configure: '多模型协作', runs: '协作记录', implement: '按此版协作开发', review: '协作审查', select: '从协作选方案' }[purpose]
-    const control = <Button size="sm" variant={purpose === 'runs' ? 'ghost' : 'outline'} disabled={disabled || Boolean(problem)}
-      aria-label={problem ? `${label}，${problem}` : label} onClick={() => open(purpose, selected)}>
+    const control = <Button size="sm" variant={digest ? 'soft' : purpose === 'runs' ? 'ghost' : 'outline'} disabled={disabled || Boolean(problem)}
+      aria-label={problem ? `${label}，${problem}` : label} onClick={() => open(purpose, selected, digest)}>
       {purpose === 'runs' ? <History size={13} /> : purpose === 'select' ? <FileText size={13} /> : <Network size={13} />}{label}
     </Button>
     return problem ? <Tooltip label={problem}><span className="inline-flex">{control}</span></Tooltip> : control
   }
   const dialog = valid && request && task && snapshot
-    ? <TaskCollaborationDialog task={task} context={context} snapshot={snapshot} request={request} onClose={() => setRequest(undefined)} onSelectPlan={onSelectPlan} />
+    ? <TaskCollaborationDialog task={task} context={context} snapshot={snapshot} request={request} onClose={() => setRequest(undefined)}
+      onSelectPlan={onSelectPlan} onOpenResources={onOpenResources} />
     : null
   return { visible, menuItems, button, dialog }
 }
@@ -311,38 +369,62 @@ export function TaskCollaborationActions({ task, session, disabled, historyOnly 
   )
 }
 
-export function TaskWorkflowCollaboration({ task, inputs, disabled, onSelectPlan, onOpenMaterial, onOpenInputs }: {
+export function TaskWorkflowCollaboration({ task, inputs, disabled, onSelectPlan, onOpenMaterial, onOpenInputs, onOpenResources }: {
   task: CruxTask
   inputs?: TaskInputRead | null
   disabled: boolean
   onSelectPlan(text: string): void
   onOpenMaterial(): void
   onOpenInputs?(): void
+  onOpenResources?(): void
 }): JSX.Element | null {
-  const collaboration = useTaskCollaboration(task, undefined, disabled, onSelectPlan)
+  const collaboration = useTaskCollaboration(task, undefined, disabled, onSelectPlan, onOpenResources)
   if (!collaboration.visible) return null
   const planning = task.workflow?.stage === 'planning'
   const developing = task.workflow?.stage === 'developing' && task.workKind === 'code'
   const template = inputs?.current?.template
-  const policy = template?.settings.kind === 'workflow-template' ? template.settings.collaboration : undefined
+  const settings = template?.settings.kind === 'workflow-template' ? template.settings : undefined
+  const policy = settings?.collaboration
+  const desktop = hasIpc && Object.hasOwn(api, 'modelCollaboration') && !!api.modelCollaboration
+  const implementationOnly = policy && !policy.steps.some(step => step.kind === 'plan') &&
+    policy.steps.some(step => step.kind === 'implement' || step.kind === 'check')
+  const singleExecution = settings?.execution && !policy
+  const canStart = desktop && inputs !== null && (planning && !implementationOnly ||
+    task.workflow?.stage === 'developing' && !singleExecution)
+  const needsPlan = settings?.nodes.some(node =>
+    node.stage === 'planning' && node.outputs.includes('implement') || node.stage === 'developing' && node.inputs.includes('implement'))
+  if (!desktop && !template) return null
   const fixed = inputs?.current?.documents.find(document => document.kind === 'implement')
-  const heading = planning ? '协作规划' : developing ? '按批准方案协作开发' : '多模型协作'
+  const reviewOnly = developing && policy && !policy.steps.some(step => step.kind === 'implement')
+  const heading = planning ? '协作规划' : reviewOnly ? '按流程检查' : developing ? '按批准方案协作开发' : '多模型协作'
   return <section className="min-w-0 space-y-2" aria-label="团队任务协作">
     {template && <p className="my-item-title break-words">{template.title} · v{template.number}
       {policy && (policy.mode === 'locked' ? ' · 锁定分工' : ' · 允许本次调整')}</p>}
-    {inputs && (inputs.current || inputs.legacySummary) && <p className="my-item-description tabular-nums">
-      固定输入 r{inputs.revision} · {inputs.current?.digest.slice(0, 10) ?? '原任务摘要'}
-    </p>}
+    {inputs?.current && <LabeledDisclosure label={`本轮依据 · 第 ${inputs.current.revision} 版`}>
+      <div className="my-item-description mt-1 space-y-1 break-words">
+        {materialVersions(inputs).map((label, index) => <p key={index}>{label}</p>)}
+        <p className="break-all">输入修订 {inputs.revision} · {inputs.current.digest}</p>
+      </div>
+    </LabeledDisclosure>}
+    {inputs?.legacySummary && !inputs.current && <p className="my-item-description">沿用原任务摘要</p>}
     {planning && <p className="my-item-description break-words">{fixed
       ? `已采用《${fixed.title}》 · ${fixed.bodyDigest.slice(0, 10)}。确认技术方案后可进入开发。`
-      : '规划阶段只读。选用规划结果后，提交材料评审，再采纳批准版本并确认技术方案。'}</p>}
-    {developing && approvedPlan(task) && <p className="my-item-description break-words">开发前会核对当前批准的方案{fixed ? `与《${fixed.title}》 · ${fixed.bodyDigest.slice(0, 10)}` : ''}。</p>}
+      : needsPlan ? '请先提交实施计划评审，采用批准版本后确认技术方案。'
+        : '可直接填写并确认技术方案，也可以采用已批准的实施计划。'}</p>}
+    {reviewOnly ? <p className="my-item-description">当前流程只做检查。需要交付代码时，请选择包含编码实现岗位的流程。</p>
+      : developing && approvedPlan(task) && <p className="my-item-description break-words">开发前会核对当前批准的方案{fixed ? `与《${fixed.title}》 · ${fixed.bodyDigest.slice(0, 10)}` : ''}。</p>}
     <div className="flex flex-wrap items-center gap-2">
-      {collaboration.button('configure', undefined, heading)}
-      {planning && collaboration.button('select')}
+      {canStart && (policy && inputs?.current
+        ? <>
+          {collaboration.button('configure', undefined, planning ? '开始协作规划' : reviewOnly ? '开始检查' :
+            developing ? '开始协作开发' : '按流程开始', inputs.current.digest)}
+          {collaboration.button('configure', undefined, '调整分工')}
+        </>
+        : collaboration.button('configure', undefined, heading))}
+      {desktop && planning && collaboration.button('select')}
       {planning && <Button size="sm" variant="outline" disabled={disabled} onClick={onOpenMaterial}>技术方案与评审</Button>}
       {onOpenInputs && <Button size="sm" variant="outline" onClick={onOpenInputs}>选择流程与材料</Button>}
-      {collaboration.button('runs')}
+      {desktop && collaboration.button('runs')}
     </div>
     {collaboration.dialog}
   </section>

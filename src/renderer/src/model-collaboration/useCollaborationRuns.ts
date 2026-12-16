@@ -124,7 +124,7 @@ export function useCollaborationRuns(scope: CollaborationList, selected: string 
           const result = await bridge.list(scope)
           if (!active() || version !== readVersion.current) return
           if (!result.ok) throw new Error(result.error)
-          runs = result.value.filter(run => matchesRun(run, scope.cwd, scope.team))
+          runs = result.value.filter(run => matchesRun(run, scope.cwd, scope.team, scope.personal))
           lastList = Date.now()
           pinned ??= runs[0]?.id
         }
@@ -133,7 +133,7 @@ export function useCollaborationRuns(scope: CollaborationList, selected: string 
           const result = await bridge.list({ ...scope, runId: pinned })
           if (!active() || version !== readVersion.current) return
           if (!result.ok) throw new Error(result.error)
-          detail = result.value.find(run => run.id === pinned && matchesRun(run, scope.cwd, scope.team))
+          detail = result.value.find(run => run.id === pinned && matchesRun(run, scope.cwd, scope.team, scope.personal))
           if (detail && !['stopped', 'completed', 'failed'].includes(detail.status)) interval = 2_500
         }
         setHistory(previous => {

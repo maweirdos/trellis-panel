@@ -21,7 +21,10 @@ type PolicyStep = CollaborationPolicy['steps'][number]
 function scopeProblem(instance: ConversationInstanceCatalog, kind?: CollaborationStep['kind']): string | undefined {
   if (isCollaborationApi(instance.instanceId) !== (instance.driverKind === 'api')) return '模型来源与实例类型不一致，请重新选择。'
   if (instance.taskAccess?.discussion === false) return '此实例不支持受限协作。'
-  if (kind === 'implement' && (instance.driverKind === 'acp' || !instance.taskAccess?.execution)) {
+  if (kind === 'implement' && instance.driverKind === 'acp') {
+    return '此 ACP 实例无法在协作副本中写入。请选用支持隔离写入的内置 Codex。'
+  }
+  if (kind === 'implement' && !instance.taskAccess?.execution) {
     return '此实例不支持在工作副本中开发。'
   }
 }

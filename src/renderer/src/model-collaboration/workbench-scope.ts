@@ -1,12 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import type { CollaborationRun, CollaborationTeamRef } from '@shared/model-collaboration'
+import type { CollaborationRun, CollaborationTeamRef, PersonalWorkflowRef } from '@shared/model-collaboration'
 import { canReadTaskSpace, taskActorId } from '@workspace/collaboration/task-detail/task-access'
 import { useCrux } from '../crux/store'
 import { projectRootKey } from '../my/navigation'
 import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 
-export function matchesRun(run: CollaborationRun, cwd: string, team?: CollaborationTeamRef): boolean {
-  return projectRootKey(run.cwd) === projectRootKey(cwd) && run.team?.workspaceKey === team?.workspaceKey &&
+export function matchesRun(run: CollaborationRun, cwd: string, team?: CollaborationTeamRef, personal?: PersonalWorkflowRef): boolean {
+  return run.personal?.actorId === personal?.actorId && run.personal?.instanceId === personal?.instanceId &&
+    run.personal?.projectId === personal?.projectId && run.personal?.spaceId === personal?.spaceId &&
+    run.personal?.taskId === personal?.taskId && run.personal?.taskCreatedAt === personal?.taskCreatedAt &&
+    projectRootKey(run.cwd) === projectRootKey(cwd) && run.team?.workspaceKey === team?.workspaceKey &&
     run.team?.spaceId === team?.spaceId && run.team?.taskId === team?.taskId && run.team?.taskCreatedAt === team?.taskCreatedAt
 }
 
@@ -24,8 +27,8 @@ function currentScope(team?: CollaborationTeamRef, crewId?: string, agentId?: st
     (!spaceId || (snapshot && canReadTaskSpace(snapshot, context, spaceId))))
   const owner = JSON.stringify([context.key, context.instanceId, context.projectId, context.epoch,
     context.connectionId, actor, spaceId ?? null, space?.createdAt, crewId ?? null, crew?.createdAt])
-  const key = JSON.stringify([owner, currentSpaceId, context.authorizationRevision, context.state, accessible,
-    task?.updatedAt, task?.workflow?.history.at(-1)?.id, task?.workflow?.handlerId, task?.workflow?.stage,
+  const key = JSON.stringify([owner, currentSpaceId, team ? task?.createdAt : context.authorizationRevision, context.state, accessible,
+    task?.workflow?.history.at(-1)?.id, task?.workflow?.handlerId, task?.workflow?.stage,
     task?.assigneeGeneration, task?.executor, space?.archived, crew?.archived])
   const restriction = space?.archived || crew?.archived ? '空间或小队已归档。'
     : team && context.state === 'offline' ? '团队已离线，请连接后继续。'

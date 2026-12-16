@@ -3,6 +3,11 @@
 .crux-host-body { min-height: 0; min-width: 0; flex: 1; overflow: hidden; }
 .crux-host :where(label, form, fieldset) { flex-direction: row; gap: 0; align-items: normal; }
 .crux-host :where(label) { display: block; font-size: inherit; font-weight: inherit; }
+.crux-host .crux-governance-editor,
+.crux-host .crux-governance-editor fieldset { display: block; min-width: 0; width: 100%; }
+.crux-host .crux-governance-editor label.flex { display: flex; align-items: center; gap: var(--my-space-6); }
+.crux-host .crux-governance-editor :where(button[role=checkbox], button[aria-checked]) { min-height: 0; }
+.crux-host .crux-governance-editor :where(input, textarea, button) { max-width: 100%; }
 .crux-host .crux-host-status { flex: 0 0 auto; max-height: 30vh; overflow: auto; padding: var(--my-space-12); border-bottom: 1px solid var(--my-border-subtle); font-size: var(--my-text-xs); }
 .crux-host .crux-host-status button { border: 1px solid var(--my-border-subtle); border-radius: var(--my-control-radius); padding: var(--my-space-6) var(--my-space-10); margin: var(--my-space-4); }
 html, body, #root { margin: 0; min-height: 100%; }

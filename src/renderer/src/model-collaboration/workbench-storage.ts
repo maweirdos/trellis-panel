@@ -1,5 +1,6 @@
 import { BoundedMap } from '@shared/collections/bounded-map'
 import type { CollaborationPlan, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
+import { flowIssue, stepFlowSchema } from '@shared/workflow/dynamic'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 
 export interface WorkbenchDraft {
@@ -66,6 +67,7 @@ function storedStep(step: CollaborationStep): CollaborationStep {
     dependsOn: step.dependsOn.map(parent => checkedText(parent, 100)),
     agentId: step.agentId === undefined ? undefined : checkedText(step.agentId, 256),
     confirmAfter: step.confirmAfter,
+    ...(step.flow !== undefined && { flow: stepFlowSchema.parse(step.flow) }),
     target: step.target === undefined ? undefined : storedTarget(step.target)
   }
 }
@@ -74,12 +76,15 @@ function storedPlan(plan: CollaborationPlan, crewId?: string): CollaborationPlan
   if (!plan || plan.crewId !== crewId || !Array.isArray(plan.steps) || !plan.steps.length || plan.steps.length > 16 ||
       !Number.isInteger(plan.maxConcurrency) || plan.maxConcurrency < 1 || plan.maxConcurrency > 8 ||
       !Number.isInteger(plan.maxRetries) || plan.maxRetries < 0 || plan.maxRetries > 8) throw new Error(invalid)
+  const steps = plan.steps.map(storedStep)
+  const issue = flowIssue(steps)
+  if (issue) throw Error(issue.message)
   return {
     name: checkedText(plan.name, 100).trim(),
     maxConcurrency: plan.maxConcurrency,
     maxRetries: plan.maxRetries,
     crewId: crewId === undefined ? undefined : checkedText(crewId, 256),
-    steps: plan.steps.map(storedStep)
+    steps
   }
 }
 

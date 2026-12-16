@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
 import { CheckCircle2, Circle, CircleAlert, Clock3, History, RefreshCw } from 'lucide-react'
 import { isCollaborationApi } from '@shared/collaboration-api-models'
+import { dynamicProgress, matchingQuestions, pendingInvestigations, reviewVerdict } from '@shared/workflow/dynamic-evidence'
 import type {
   CollaborationAttempt, CollaborationItem, CollaborationList, CollaborationPolicy, CollaborationRun, CollaborationTarget
 } from '@shared/model-collaboration'
@@ -17,7 +18,7 @@ type Status = CollaborationRun['status'] | CollaborationAttempt['status']
 const statusNames: Record<Status, string> = {
   preparing: '准备中', pending: '待执行', running: '运行中', waiting: '等待处理', confirm: '待确认结果',
   paused: '已暂停', stopping: '正在停止', stopped: '已停止', completed: '已完成', failed: '执行失败',
-  unknown: '待核对', blocked: '受阻'
+  unknown: '待核对', blocked: '受阻', input: '待补资料'
 }
 const stepNames = { plan: '制定方案', implement: '隔离开发', review: '评审', check: '本机检查' }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -26,7 +27,7 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
 
 function StatusLabel({ status }: { status: Status }): JSX.Element {
   const completed = status === 'completed'
-  const warning = ['blocked', 'waiting', 'unknown', 'confirm'].includes(status)
+  const warning = ['blocked', 'waiting', 'input', 'unknown', 'confirm'].includes(status)
   const failed = status === 'failed'
   const Icon = completed ? CheckCircle2 : warning || failed ? CircleAlert : status === 'pending' ? Circle : Clock3
   const tone = completed ? 'text-my-success-text' : failed ? 'text-my-danger-text' : warning ? 'text-my-warning-text' : 'text-my-secondary'
@@ -51,20 +52,12 @@ function Changes({ files, diff }: Pick<CollaborationAttempt, 'files' | 'diff'>):
   </LabeledDisclosure>
 }
 
-function Attempt({ attempt, check, apiFiles }: {
-  attempt: CollaborationAttempt; check: boolean; apiFiles?: string[]
+function Attempt({ attempt, check, apiFiles, summary }: {
+  attempt: CollaborationAttempt; check: boolean; apiFiles?: string[]; summary?: boolean
 }): JSX.Element {
   const confirmed = [attempt.confirmedModel ?? '模型未确认', optionText(attempt.confirmedOptions) ||
     (attempt.dispatched?.options?.length ? '参数未确认' : '')].filter(Boolean).join(' · ')
   return <div className="min-w-0 space-y-2">
-    {!check && <dl className="model-workbench-evidence">
-      <dt>指定</dt><dd>{targetText(attempt.target)}</dd>
-      <dt>已发送</dt><dd>{targetText(attempt.dispatched)}</dd>
-      {attempt.threadSelection && <><dt>线程配置</dt><dd>{[
-        attempt.threadSelection.modelId, attempt.threadSelection.providerId, attempt.threadSelection.effort
-      ].filter(Boolean).join(' · ')}</dd></>}
-      <dt>回合确认</dt><dd>{confirmed}</dd>
-    </dl>}
     {apiFiles?.length && isCollaborationApi((attempt.dispatched ?? attempt.target)?.instanceId) ? <>
       <p className="my-item-description">API 开发授权 · 限以下 {apiFiles.length} 个文件，工作副本中的改动需人工确认</p>
       <div className="model-workbench-text my-scrollbar font-mono">{apiFiles.join('\n')}</div>
@@ -74,13 +67,33 @@ function Attempt({ attempt, check, apiFiles }: {
     {attempt.feedback && <LabeledDisclosure label="返工要求">
       <div className="model-workbench-text my-scrollbar mt-2">{attempt.feedback}</div>
     </LabeledDisclosure>}
-    {attempt.output && <LabeledDisclosure label={attempt.outputExcerpt ? '步骤结果 · 前 4,000 字' : '步骤结果'} defaultOpen={attempt.status === 'confirm'}>
+    {attempt.output && <LabeledDisclosure label={summary ? '完整汇总' : attempt.outputExcerpt ? '步骤结果 · 前 4,000 字' : '步骤结果'}
+      defaultOpen={attempt.status === 'confirm' && !summary}>
       <div className="model-workbench-text my-scrollbar mt-2">{attempt.output}</div>
     </LabeledDisclosure>}
     <Changes files={attempt.files} diff={attempt.diff} />
     <LabeledDisclosure label="回执详情">
       <dl className="model-workbench-evidence mt-2">
         <dt>命令</dt><dd>{attempt.commandId}</dd>
+        {!check && !summary && attempt.target && <><dt>指定</dt><dd>{targetText(attempt.target)}</dd></>}
+        {attempt.dispatched && <><dt>已发送</dt><dd>{targetText(attempt.dispatched)}</dd></>}
+        {attempt.threadSelection && <><dt>线程配置</dt><dd>{[
+          attempt.threadSelection.modelId, attempt.threadSelection.providerId, attempt.threadSelection.effort
+        ].filter(Boolean).join(' · ')}</dd></>}
+        {(attempt.dispatched || attempt.confirmedModel) && <><dt>回合确认</dt><dd>{confirmed}</dd></>}
+        {attempt.preparedInput && <>
+          <dt>派发内容</dt><dd>{attempt.preparedInput.byteLength} 字节 · {attempt.acceptedAt ? '已收到受理回执' : '受理待核对'}</dd>
+          <dt>提示摘要</dt><dd>{attempt.preparedInput.promptDigest}</dd>
+          {attempt.preparedInput.contextDigest && <><dt>岗位材料摘要</dt><dd>{attempt.preparedInput.contextDigest}</dd></>}
+          {attempt.preparedInput.role && <>
+            <dt>实际岗位</dt><dd>{attempt.preparedInput.role.name ?? attempt.preparedInput.role.agentId}</dd>
+            <dt>随附技能</dt><dd>{attempt.preparedInput.role.skills.join('、') || '无'}</dd>
+          </>}
+        </>}
+        {attempt.decision && <><dt>依据</dt><dd>{attempt.decision.sourceCommand}</dd></>}
+        {attempt.confirmedByCommand && <><dt>确认记录</dt><dd>{attempt.confirmedByCommand}</dd></>}
+        {attempt.scopeApproval && <><dt>范围确认</dt><dd>{attempt.scopeApproval}</dd></>}
+        {attempt.scopeKeys && <><dt>本轮选中</dt><dd>{attempt.scopeKeys.join('、')}</dd></>}
         {attempt.threadId && <><dt>会话</dt><dd>{attempt.threadId}</dd></>}
         {attempt.worktree && <><dt>工作副本</dt><dd>{attempt.worktree}</dd></>}
         {attempt.runId && <><dt>回合</dt><dd>{attempt.runId}</dd></>}
@@ -96,35 +109,74 @@ function Attempt({ attempt, check, apiFiles }: {
   </div>
 }
 
+function ReviewResults({ state }: { state: ActionState }): JSX.Element | null {
+  const { run } = state
+  const results = run.items.filter(item => item.instance && item.status === 'completed' && item.output)
+  if (!results.length) return null
+  const findings = results.filter(item => {
+    const verdict = reviewVerdict(item)
+    return verdict === 'issue' || verdict === 'uncertain'
+  })
+  const other = results.filter(result => !findings.includes(result))
+  const report = (item: CollaborationItem) => <div key={item.id} className="min-w-0 space-y-1 break-words">
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="my-item-title">{item.name}</p>
+      <p className="my-item-description mr-auto break-all">{item.instance?.object.key} · 第 {item.attempt} 次</p>
+      {findings.includes(item) && <StepActions item={item} state={state} />}
+    </div>
+    <div className="model-workbench-text my-scrollbar">{item.output}</div>
+  </div>
+  return <section aria-label="逐项检查结果" className="min-w-0 space-y-2">
+    {findings.length > 0 && <LabeledDisclosure label={`优先复核 · ${findings.length} 项`} defaultOpen>
+      <div className="mt-2 space-y-3">{findings.map(report)}</div>
+    </LabeledDisclosure>}
+    {other.length > 0 && <LabeledDisclosure label={`${findings.length ? '其他' : '已完成的'}检查结果 · ${other.length} 项`}>
+      <div className="mt-2 space-y-3">{other.map(report)}</div>
+    </LabeledDisclosure>}
+  </section>
+}
+
 function Step({ item, state }: { item: CollaborationItem; state: ActionState }): JSX.Element {
   const { run } = state
   const dependencies = item.dependsOn.map(parent => run.items.find(other => other.id === parent)?.name ?? parent)
+  const others = matchingQuestions(run, item).filter(other => other.id !== item.id)
   return <section className="min-w-0 space-y-2 border-t border-my-line py-3.5">
     <header className="flex flex-wrap items-center gap-2">
       <h4 className="my-item-title min-w-0 break-words">{item.name}</h4>
-      <span className="my-item-description">{stepNames[item.kind]} · 第 {item.attempt} 次</span>
-      <StatusLabel status={item.status} />
+      <span className="my-item-description">{item.expanded ? '汇总' : stepNames[item.kind]} · 第 {item.attempt} 次</span>
+      {item.decision?.skipped && item.status === 'completed'
+        ? <span className="my-item-description">已跳过</span> : <StatusLabel status={item.status} />}
+      {item.expanded && <StepActions item={item} state={state} />}
     </header>
-    <LabeledDisclosure label={dependencies.length ? `依赖 ${dependencies.join('、')} · 步骤输入` : '步骤输入'}>
+    {item.decision && !item.expanded && <p className="my-item-description break-words">{item.decision.reason}</p>}
+    {item.instance && <p className="my-item-description break-words">{item.instance.object.detail}</p>}
+    <LabeledDisclosure label={item.expanded ? `汇总依据 · ${dependencies.length} 项` : dependencies.length ? `依赖 ${dependencies.join('、')} · 步骤输入` : '步骤输入'}>
       <div className="model-workbench-text my-scrollbar mt-2">
+        {item.expanded && item.decision && <p>调查时的范围 · {item.decision.reason}</p>}
+        {item.expanded && <p>{dependencies.join('、')}</p>}
         {item.agentId && <p>角色 {item.agentId}</p>}
+        {item.instance && <p>{item.instance.object.key} · 来源 {item.instance.sourceCommand}</p>}
         {item.instruction && <p>{item.instruction}</p>}
         {item.messages.map((message, index) => <p key={`${message.at}-${index}`}>
           第 {message.attempt} 次 · {dateFormat.format(message.at)} · {message.text}
         </p>)}
       </div>
     </LabeledDisclosure>
-    <Attempt key={item.attempt} attempt={item} check={item.kind === 'check'} apiFiles={item.apiFiles} />
-    {item.status === 'waiting' && <FeedbackNotice variant="compact" tone="warning"
+    {(!item.awaitingScope || state.restriction) && <Attempt key={item.attempt} attempt={item} check={item.kind === 'check'}
+      apiFiles={item.apiFiles} summary={item.expanded} />}
+    {(item.status === 'waiting' || item.status === 'input') && <FeedbackNotice variant="compact" tone="warning"
       title={item.question ? '需要你回答' : '等待引擎处理'}
       description={item.question?.text ?? '没有可直接回答的单个文本问题。补充指令不能代替审批或多项选择。'} />}
+    {others.length > 0 && <p className="my-item-description break-words">
+      {others.map(other => other.name).join('、')}也需要这份资料，可以一起回答。
+    </p>}
     {item.history.length > 0 && <LabeledDisclosure label={`历史尝试 · ${item.history.length} 次`}>
       {item.history.map(entry => <SummaryDisclosure key={entry.commandId} className="mt-2 text-my-xs"
         summary={<><span>第 {entry.attempt} 次</span><StatusLabel status={entry.status} /></>}>
         <Attempt attempt={entry} check={item.kind === 'check'} apiFiles={run.plan.steps.find(step => step.id === item.id)?.apiFiles} />
       </SummaryDisclosure>)}
     </LabeledDisclosure>}
-    <StepActions item={item} state={state} />
+    {!item.expanded && <StepActions item={item} state={state} />}
   </section>
 }
 
@@ -134,19 +186,32 @@ interface PanelProps {
   owner: string
   restriction: string
   policy?: CollaborationPolicy
+  expectation?: CollaborationRun['expectation']
   selected?: string
   onSelect: (runId: string) => void
   onConfigure: () => void
+  onReuse?: (run: CollaborationRun) => void | boolean
 }
 
-function RunDetail({ scope, current, owner, restriction, policy, run, accept, refresh }: PanelProps & {
+function RunDetail({ scope, current, owner, restriction: blocked, expectation, policy, run, accept, refresh, onReuse }: PanelProps & {
   run: CollaborationRun
   accept: (run: CollaborationRun) => void
   refresh: () => void
 }): JSX.Element {
   const command = useCollaborationCommand(JSON.stringify([owner, run.id]), current)
+  const original = run.expectation
+  const superseded = run.generation !== undefined && expectation?.executionHead && run.generation < expectation.executionHead.generation
+  const changed = original && expectation && (original.bundleDigest !== expectation.bundleDigest ||
+    original.assignmentGeneration !== expectation.assignmentGeneration || original.stage !== expectation.stage ||
+    original.approvalId !== expectation.approvalId)
+  const restriction = blocked || (changed || superseded ? '原执行权已变化，可查看、停止原协作或核对回执。' : '')
   const [decision, setDecision] = useState<RunDecisionState>()
-  const completed = run.items.filter(item => item.status === 'completed').length
+  const investigations = pendingInvestigations(run)
+  const attention = run.items.filter(item => item.status === 'input'
+    ? (matchingQuestions(run, item)[0] ?? item) === item
+    : investigations.has(item.id) || ['failed', 'waiting', 'confirm', 'unknown'].includes(item.status))
+  const rest = run.items.filter(item => !attention.includes(item))
+  const grouped = run.items.some(item => item.instance)
   async function submit(request: RunRequest): Promise<boolean> {
     const bridge = api?.modelCollaboration
     if (!bridge || !current() || document.hidden || (restriction && !['stop', 'reconcile'].includes(request.action))) return false
@@ -162,30 +227,58 @@ function RunDetail({ scope, current, owner, restriction, policy, run, accept, re
       if (!result) throw new Error('未收到操作回执。')
       return result
     },
-      result => matchesRun(result, scope.cwd, scope.team) && result.id === run.id && result.revision >= run.revision)
+      result => matchesRun(result, scope.cwd, scope.team, scope.personal) && result.id === run.id && result.revision >= run.revision)
     if (current()) {
       if (updated) accept(updated)
       refresh()
     }
     return Boolean(updated)
   }
+  const [copied, setCopied] = useState<boolean>()
   const state: ActionState = { run, restriction, busy: command.busy, submit,
     decide: (action, item) => setDecision({ action, item, revision: run.revision }) }
   return <article className="my-scrollbar min-h-0 min-w-0 overflow-y-auto px-6 pb-3" aria-label="运行详情">
     <header className="flex flex-wrap items-center gap-2 pt-3">
       <h3 className="min-w-0 break-words text-my-sm font-medium">{run.plan.name}</h3>
       <StatusLabel status={run.status} />
-      <span className="my-item-description mr-auto tabular-nums">已完成 {completed} / {run.items.length} 步</span>
+      <span className="my-item-description mr-auto tabular-nums">{dynamicProgress(run)}</span>
+      {onReuse && run.status === 'completed' && !restriction && <Button size="sm" variant="ghost" disabled={Boolean(command.busy)}
+        onClick={() => {
+          if (!current()) return
+          const result = onReuse(run)
+          if (typeof result === 'boolean') setCopied(result)
+        }}>复用这次做法</Button>}
       <RunActions {...state} />
     </header>
     <div className="space-y-2 py-3">
+      {copied !== undefined && <p role="status" className="my-item-description">{copied
+        ? `分工已保存在此窗口。进入${run.personal ? '本机规则与流程' : '当前空间设置'}，新建流程时可预览并采用。`
+        : '任务所属空间或当前账号已变化，请重新打开原任务。'}</p>}
       <p className="my-item-title whitespace-pre-wrap break-words">{run.goal}</p>
+      {grouped && <ReviewResults state={state} />}
+      {[...investigations].map(([id, reason]) => {
+        const source = run.items.find(item => item.id === id)
+        if (!source) return null
+        const exhausted = source.attempt > run.plan.maxRetries
+        return <div key={id} className="space-y-1">
+          <p className="my-item-description break-words">{source.name} · {reason}</p>
+          {exhausted ? <p className="my-item-description">已到重试上限，请补齐依据后发起新协作。</p>
+            : <Button size="sm" variant="soft" disabled={Boolean(restriction || command.busy || run.released || run.pendingAction)}
+              onClick={() => state.decide('retry', source)}>补充依据并重新调查</Button>}
+        </div>
+      })}
       {run.source && <LabeledDisclosure label="本次采用的方案原文">
         <div className="model-workbench-text my-scrollbar mt-2">{run.source.text}</div>
       </LabeledDisclosure>}
       <LabeledDisclosure label="运行依据">
         <dl className="model-workbench-evidence mt-2">
           <dt>原工程</dt><dd>{run.cwd}</dd>
+          {run.executionId && <><dt>团队执行</dt><dd>第 {run.generation} 代 · {run.executionId}</dd></>}
+          {run.predecessorExecutionId && <><dt>上次执行</dt><dd>{run.predecessorExecutionId}</dd></>}
+          {run.expectation?.executionHead?.deliveryId && <>
+            <dt>接续交付</dt><dd>{run.expectation.executionHead.deliveryId}</dd>
+            {run.expectation.executionHead.checkpointDigest && <><dt>检查点摘要</dt><dd>{run.expectation.executionHead.checkpointDigest}</dd></>}
+          </>}
           {run.expectation && <>
             <dt>任务阶段</dt><dd>{run.expectation.stage === 'planning' ? '技术规划' : '开发'}</dd>
             <dt>固定输入</dt><dd>r{run.expectation.inputRevision} · {run.expectation.bundleDigest ?? '原任务摘要'}</dd>
@@ -194,6 +287,7 @@ function RunDetail({ scope, current, owner, restriction, policy, run, accept, re
           {run.worktree && <><dt>工作副本</dt><dd>{run.worktree}</dd></>}
           {run.base && <><dt>基线</dt><dd>{run.base}</dd></>}
           <dt>运行</dt><dd>{run.id} · 版本 {run.revision}</dd>
+          {run.planDigest && <><dt>计划摘要</dt><dd>{run.planDigest}</dd></>}
           <dt>开始</dt><dd>{dateFormat.format(run.createdAt)}</dd>
           <dt>限制</dt><dd>并发 {run.plan.maxConcurrency} · 重试 {run.plan.maxRetries} 次</dd>
           {run.source && <><dt>来源</dt><dd>{run.source.threadId} · {run.source.messageId}</dd></>}
@@ -216,7 +310,17 @@ function RunDetail({ scope, current, owner, restriction, policy, run, accept, re
       {command.busy && <p role="status" className="my-item-description">{command.busy}</p>}
       {command.error && <FeedbackNotice variant="compact" title="操作未确认" description={command.error} />}
     </div>
-    {run.items.map(item => <Step item={item} state={state} key={item.id} />)}
+    {grouped ? <>
+      {attention.map(item => <Step item={item} state={state} key={item.id} />)}
+      <LabeledDisclosure label={`其他步骤 · ${rest.length} 项`}>
+        {rest.map(item => <Step item={item} state={state} key={item.id} />)}
+      </LabeledDisclosure>
+    </> : run.items.map(item => <Step item={item} state={state} key={item.id} />)}
+    {run.retired?.length ? <LabeledDisclosure label="上次调查的检查记录">
+      {run.retired.map(entry => <SummaryDisclosure key={`${entry.sourceCommand}-${entry.stepId}-${entry.key}`} summary={entry.key}>
+        {entry.attempts.map(attempt => <Attempt key={attempt.commandId} attempt={attempt} check={false} />)}
+      </SummaryDisclosure>)}
+    </LabeledDisclosure> : null}
     <ModalPresence value={decision}>{pending => <RunDecision state={state} owner={owner} policy={policy}
       decision={pending} onClose={() => setDecision(undefined)} />}</ModalPresence>
   </article>

@@ -7,6 +7,8 @@ import { isCollaborationApi, isCollaborationFile, validCollaborationFiles } from
 import type { CollaborationPlan, CollaborationPolicy, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
 import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 import { useCrux } from '../crux/store'
+import { FlowFields, WorkflowComposer, WorkflowPreview } from '../crux/governance/WorkflowComposer'
+import { flowIssue } from '@shared/workflow/dynamic'
 import { Field, Select, inputClass, textareaClass } from '../crux/ui'
 import { Button, Dropdown, DropdownItem, Switch } from '../my/ui'
 import { useInteractionActive } from '../utils/interaction-scope'
@@ -30,6 +32,7 @@ interface PlanEditorProps {
   cwd: string
   catalog?: ConversationModelCatalog
   agents?: readonly { id: string; name: string }[]
+  assignedAgentId?: string
   disabled?: boolean
   policy?: CollaborationPolicy
   initialModel?: CollaborationTarget
@@ -112,7 +115,7 @@ function StandalonePlanEditor(props: PlanEditorProps): JSX.Element {
   return <PlanFields {...props} catalog={catalog} />
 }
 
-function PlanFields({ value, onChange, cwd, agents, disabled = false, policy, initialModel, catalog }:
+function PlanFields({ value, onChange, cwd, agents, assignedAgentId, disabled = false, policy, initialModel, catalog }:
   PlanEditorProps & { catalog: ConversationModelCatalog }): JSX.Element {
   const active = useInteractionActive()
   const noticeId = useId()
@@ -190,6 +193,18 @@ function PlanFields({ value, onChange, cwd, agents, disabled = false, policy, in
   }
 
   return <section className="collaboration-plan-editor min-w-0 space-y-3" aria-label="协作流程">
+    {!policy && <WorkflowComposer value={value} disabled={!canEditGraph}
+      validate={next => flowIssue(next.steps)?.message ?? ''}
+      change={next => {
+        if (!next) return
+        const updated = next.steps.map(item => {
+          if (value.steps.some(previous => previous.id === item.id) || item.kind === 'check') return item
+          return { ...item, target: initialModel ?? step?.target }
+        })
+        const added = updated.find(item => !value.steps.some(original => original.id === item.id))
+        replace({ ...value, ...next, steps: updated }, added?.id ?? step.id, '流程调整')
+      }} />}
+    {!flow.invalid && <WorkflowPreview plan={value} />}
     <div className="collaboration-plan-settings">
       <Field label="流程名称">
         <input className={inputClass} value={value.name} disabled={!editable} maxLength={100} required
@@ -218,7 +233,7 @@ function PlanFields({ value, onChange, cwd, agents, disabled = false, policy, in
       </Field>
     </div>
     {policy && <p className="my-item-description flex items-center gap-1">
-      <LockKeyhole size={13} aria-hidden="true" />{locked ? '团队已锁定流程' : '团队已固定步骤和确认点'}
+      <LockKeyhole size={13} aria-hidden="true" />{locked ? '本轮流程已锁定' : '本轮步骤和确认点已固定'}
     </p>}
     <div className="collaboration-plan-body rounded-my-base border border-my-line bg-my-panel">
       <div className="collaboration-flow-pane min-w-0">
@@ -262,18 +277,22 @@ function PlanFields({ value, onChange, cwd, agents, disabled = false, policy, in
                 if (kind === step.kind) return
                 if (kind === 'check') {
                   const steps = value.steps.map(item => item.id === step.id
-                    ? { ...item, kind, agentId: undefined, target: undefined, apiFiles: undefined } : item)
+                    ? { ...item, kind, agentId: undefined, target: undefined, apiFiles: undefined, optionalMaterialVersionIds: undefined } : item)
                   replace({ ...value, steps }, step.id, '切换到本机检查')
                 } else update({ kind, apiFiles: undefined })
               }} />
           </Field>
           {step.kind !== 'check' && (roles?.length || step.agentId || value.crewId) ? <Field label="岗位角色">
-            <Select className="w-full" value={step.agentId ?? ''} disabled={!editable || Boolean(fixed?.agentId)}
+            <Select className="w-full" value={step.agentId ?? assignedAgentId ?? ''} disabled={!editable || Boolean(fixed?.agentId || assignedAgentId)}
               options={[
                 { value: '', label: value.crewId ? '选择小队成员' : '不指定角色', disabled: Boolean(value.crewId) },
                 ...(unavailableRole ? [{ value: step.agentId ?? '', label: '原角色不可用', disabled: true }] : []),
                 ...(roles ?? []).map(role => ({ value: role.id, label: role.name }))
-              ]} onChange={agentId => update({ agentId: agentId || undefined })} />
+              ]} onChange={agentId => {
+                if (agentId !== (step.agentId ?? '')) update({
+                  agentId: agentId || undefined, target: undefined, apiFiles: undefined, optionalMaterialVersionIds: [],
+                })
+              }} />
           </Field> : null}
         </div>
         {step.kind !== 'check' ? <>
@@ -292,6 +311,7 @@ function PlanFields({ value, onChange, cwd, agents, disabled = false, policy, in
             onChange={event => update({ instruction: event.target.value })} />
         </Field>
         <Dependencies step={step} steps={value.steps} editable={canEditGraph} onChange={dependsOn => update({ dependsOn })} />
+        <FlowFields step={step} steps={value.steps} disabled={!canEditGraph} update={flow => update({ flow })} />
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Switch checked={apiDevelopment || Boolean(step.confirmAfter)} label="完成后需人工确认" disabled={!canEditGraph || apiDevelopment}
             onChange={confirmAfter => update({ confirmAfter })} />
