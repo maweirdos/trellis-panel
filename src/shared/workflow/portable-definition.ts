@@ -4,6 +4,11 @@ import { workflowIdSchema } from './identity'
 const ids = z.array(workflowIdSchema).max(32).refine(items => new Set(items).size === items.length, 'Duplicate identity')
 export const executionStageSchema = z.enum(['plan', 'implement', 'check', 'finish', 'custom'])
 export const portableOutputSchema = z.object({ id: workflowIdSchema, kind: z.enum(['prd', 'design', 'implement', 'delivery-note', 'implementation-report', 'check-report', 'general', 'source-patch', 'selected-file', 'creation-html']), required: z.boolean() }).strict()
+export const workflowOutputNames: Record<string, string> = {
+  prd: 'PRD', design: '设计', implement: '实施计划', 'delivery-note': '交付说明', 'creation-html': '网页作品',
+  'implementation-report': '实施记录', 'check-report': '检查记录', general: '处理结果',
+  'source-patch': '代码补丁', 'selected-file': '工程文件',
+}
 const common = { id: workflowIdSchema, phaseId: workflowIdSchema, stage: executionStageSchema, name: z.string().min(1).max(300) }
 export const portableWorkflowNodeSchema = z.discriminatedUnion('kind', [
   z.object({ ...common, kind: z.literal('agent'), roleId: workflowIdSchema, instruction: z.string().max(128 * 1024), requiredCapabilities: ids, outputs: z.array(portableOutputSchema).max(16) }).strict(),

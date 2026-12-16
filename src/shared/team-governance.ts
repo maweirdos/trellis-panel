@@ -28,7 +28,9 @@ export const governanceNodeSchema = z.object({
   approvalRole: z.enum(['none', 'product', 'design', 'development', 'testing', 'space-owner'])
 }).strict()
 export const governanceSettingsSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('rule'), applicability: governanceApplicabilitySchema, obligation: z.enum(['required', 'recommended']), priority: z.number().int().min(0).max(1000), conflictKey: z.string().trim().max(100) }).strict(),
+  z.object({ kind: z.literal('rule'), applicability: governanceApplicabilitySchema, obligation: z.enum(['required', 'recommended']),
+    priority: z.number().int().min(0).max(1000), conflictKey: z.string().trim().max(100),
+    storage: z.literal('private/v1').optional() }).strict(),
   z.object({ kind: z.literal('workflow-template'), preset: z.enum(['small-change', 'standard', 'custom']), execution: portableWorkflowDefinitionSchema.optional(), collaboration: collaborationPolicySchema.optional(), nodes: z.array(governanceNodeSchema).min(1).max(11).refine(nodes => new Set(nodes.map(node => node.stage)).size === nodes.length, 'Duplicate formal stage').refine(nodes => nodes.every((node, index) => index === 0 || cruxTaskStageSchema.options.indexOf(nodes[index - 1].stage) < cruxTaskStageSchema.options.indexOf(node.stage)), 'Nodes must retain the existing formal stage order') }).strict()
 ])
 export const GOVERNANCE_PRESETS = {
@@ -47,6 +49,16 @@ export const GOVERNANCE_PRESETS = {
     { stage: 'acceptance', label: '验收', inputs: ['prd', 'delivery-note'], outputs: [], approvalRole: 'testing' }
   ]
 } as const
+
+export function createTaskBriefPreset(): Extract<GovernanceSettings, { kind: 'workflow-template' }> {
+  return {
+    kind: 'workflow-template', preset: 'custom',
+    nodes: GOVERNANCE_PRESETS['small-change'].map(({ stage, label }) => ({
+      stage, label, inputs: [], outputs: [], approvalRole: 'none',
+    })),
+  }
+}
+
 /** Explicit engineering authoring preset; published settings keep the existing custom contract. */
 export function createEngineeringImplementationPreset(): Extract<GovernanceSettings, { kind: 'workflow-template' }> {
   return governanceSettingsSchema.options[1].parse({
@@ -101,7 +113,12 @@ export const governanceCommandSchema = z.discriminatedUnion('action', [
 ])
 export const governanceListQuerySchema = teamPageInputSchema.extend({ spaceId: governanceSpaceIdSchema }).strict()
 export const governanceListSchema = z.object({ ...governanceIdentityShape, projectId: teamIdSchema, spaceId: governanceSpaceIdSchema, page: teamPageSchema(governancePackageSchema) }).strict()
-export const governanceViewSchema = z.object({ ...governanceIdentityShape, package: governancePackageSchema, selected: governanceVersionSchema, text: z.string().min(1).max(1024 * 1024) }).strict()
+export const governanceViewSchema = z.object({
+  ...governanceIdentityShape, package: governancePackageSchema, selected: governanceVersionSchema,
+  text: z.string().min(1).max(1024 * 1024),
+  versions: z.array(z.strictObject({ versionId: teamIdSchema, number: serial })).max(1000).optional(),
+  workcopyRestricted: z.boolean().optional(),
+}).strict()
 export const governanceReceiptSchema = z.object({
   ...governanceIdentityShape, projectId: teamIdSchema, spaceId: governanceSpaceIdSchema,
   commandId: teamCommandIdSchema, action: z.enum(['create', 'saveDraft', 'submit', 'publish', 'disable', 'withdrawVersion', 'setAccess']),
@@ -109,7 +126,9 @@ export const governanceReceiptSchema = z.object({
 }).strict()
 export const governanceCommandReplySchema = teamCommandReplySchema(governanceReceiptSchema)
 export const governanceListInputSchema = governanceScopeSchema.extend({ cursor: teamPageInputSchema.shape.cursor, limit: teamPageInputSchema.shape.limit }).strict()
-export const governanceReadInputSchema = governanceScopeSchema.extend({ packageId: teamIdSchema, versionId: teamIdSchema.optional() }).strict()
+export const governanceReadInputSchema = governanceScopeSchema.extend({
+  packageId: teamIdSchema, versionId: teamIdSchema.optional(), includeHistory: z.boolean().optional(),
+}).strict()
 export const governanceCommandInputSchema = governanceScopeSchema.extend({ command: governanceCommandSchema }).strict()
 const taskIdentity = { taskId: teamTaskProgressResourceIdSchema, taskCreatedAt: z.string().min(1).max(100) }
 export const governanceRecoveryScopeSchema = z.discriminatedUnion('lane', [
