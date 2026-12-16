@@ -1,19 +1,40 @@
-import type { JSX } from 'react'
-import { Database, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
+import { useMemo, type JSX } from 'react'
+import { Database, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import type {
+  CustomModelPricingEntry,
   CustomUsageSourceProjection,
   LocalUsageProviderId,
   LocalUsageSourceSummary,
   ModelUsageConfigProjection,
+  PricingCatalogSourceId,
 } from '../../../../../shared/model-usage'
 import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
 import { Button, Switch, Tooltip } from '../../../my/ui'
-import { CUSTOM_SOURCE_KIND_META, formatCompactTokens, formatRelativeTime } from './format'
+import {
+  CUSTOM_SOURCE_KIND_META,
+  formatCompactTokens,
+  formatRelativeTime,
+  shortenHomePath,
+} from './format'
+
+const PRICING_SOURCE_LABELS: Record<PricingCatalogSourceId, string> = {
+  'models.dev': 'models.dev',
+  litellm: 'LiteLLM',
+  openrouter: 'OpenRouter',
+  builtin: '内置离线快照',
+}
+
+function formatPricePerMillion(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '$0'
+  if (value >= 10) return `$${Number(value.toFixed(2))}`
+  return `$${Number(value.toFixed(4))}`
+}
 
 export interface UsageSourcesViewProps {
   readonly sources: readonly LocalUsageSourceSummary[]
   readonly config: ModelUsageConfigProjection | null
+  readonly unpricedModels: readonly string[]
   readonly busyKey: string | null
   readonly onToggleLocalSource: (providerId: LocalUsageProviderId, enabled: boolean) => void
   readonly onToggleOfficialProbe: (
@@ -24,12 +45,17 @@ export interface UsageSourcesViewProps {
   readonly onEditCustomSource: (source: CustomUsageSourceProjection) => void
   readonly onToggleCustomSource: (source: CustomUsageSourceProjection, enabled: boolean) => void
   readonly onDeleteCustomSource: (source: CustomUsageSourceProjection) => void
+  readonly onSyncPricing: () => void
+  readonly onAddCustomPrice: (initialModel?: string) => void
+  readonly onEditCustomPrice: (entry: CustomModelPricingEntry) => void
+  readonly onDeleteCustomPrice: (model: string) => void
   readonly onRebuildCache: () => void
 }
 
 export function UsageSourcesView({
   sources,
   config,
+  unpricedModels,
   busyKey,
   onToggleLocalSource,
   onToggleOfficialProbe,
@@ -37,75 +63,103 @@ export function UsageSourcesView({
   onEditCustomSource,
   onToggleCustomSource,
   onDeleteCustomSource,
+  onSyncPricing,
+  onAddCustomPrice,
+  onEditCustomPrice,
+  onDeleteCustomPrice,
   onRebuildCache,
 }: UsageSourcesViewProps): JSX.Element {
+  const { maxTokens, totalTokens, enabledCount } = useMemo(() => {
+    let maxVal = 0
+    let sumVal = 0
+    let enabled = 0
+    for (const src of sources) {
+      if (src.totalTokens > maxVal) maxVal = src.totalTokens
+      sumVal += src.totalTokens
+      if (src.enabled) enabled += 1
+    }
+    return { maxTokens: maxVal, totalTokens: sumVal, enabledCount: enabled }
+  }, [sources])
+
   return (
     <div className="flex flex-col gap-4">
-      <section className="flex flex-col gap-3" aria-label="本地 Token 日志扫描">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-my-sm font-medium text-my-primary">本地代理日志扫描（近 90 天）</h2>
-            <p className="my-item-description">
-              仅只读解析本机各 AI 工具官方写入的会话日志与数据库，自动按文件修改时间增量缓存。
-            </p>
-          </div>
+      <section className="usage-card" aria-label="本地日志扫描">
+        <div className="usage-card-header">
+          <h2 className="usage-card-title">本地日志扫描（近 1 年）</h2>
           <span className="text-my-xs text-my-tertiary tabular-nums">
-            已启用 {sources.filter((s) => s.enabled).length}/{sources.length} · 检测到 {sources.filter((s) => s.detected).length} 项
+            已启用 {enabledCount}/{sources.length} · 累计 {formatCompactTokens(totalTokens)} tok
           </span>
         </div>
 
-        <div className="usage-sources-grid">
-          {sources.map((src) => (
-            <article key={src.providerId} className="usage-source-card">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="usage-icon-tile">
-                    <ToolBrandIcon brand={src.brand} size={17} />
+        <div className="usage-sources-ledger" role="list">
+          {sources.map((src) => {
+            const hasActivity = src.totalTokens > 0
+            const barPct = maxTokens > 0 && hasActivity
+              ? Math.max(4, Math.round((src.totalTokens / maxTokens) * 100))
+              : 0
+            return (
+              <div
+                key={src.providerId}
+                role="listitem"
+                className="usage-source-row"
+                data-muted={!src.enabled ? 'true' : undefined}
+              >
+                <div className="usage-source-main">
+                  <span className="usage-icon-tile usage-icon-tile-sm">
+                    <ToolBrandIcon brand={src.brand} size={15} />
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="my-item-title">{src.label}</span>
-                      <span className="usage-pill" data-tone={src.detected ? 'success' : undefined}>
-                        {src.detected ? '已检测' : '未发现'}
-                      </span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Tooltip label={`${src.channelLabel} · ${src.complianceNote}`} wrap>
+                        <span className="my-item-title truncate">{src.label}</span>
+                      </Tooltip>
+                      <span
+                        className="usage-detect-dot"
+                        data-detected={src.detected ? 'true' : undefined}
+                        title={src.detected ? '已检测到本地目录' : '本机未发现日志目录'}
+                        aria-label={src.detected ? '已检测' : '未发现'}
+                      />
                     </div>
-                    <Tooltip label={src.complianceNote} wrap>
-                      <span className="inline-flex items-center gap-1 text-my-2xs text-my-tertiary">
-                        <ShieldCheck size={11} aria-hidden="true" />
-                        <span>{src.channelLabel}</span>
-                      </span>
+                    <Tooltip label={src.dataPathHint} wrap>
+                      <span className="usage-source-path-inline truncate">{shortenHomePath(src.dataPathHint)}</span>
                     </Tooltip>
                   </div>
                 </div>
-                <Switch
-                  label={`启用 ${src.label} 本地日志扫描`}
-                  checked={src.enabled}
-                  disabled={busyKey === `local:${src.providerId}`}
-                  onChange={(enabled) => onToggleLocalSource(src.providerId, enabled)}
-                />
-              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-my-xs text-my-secondary tabular-nums">
-                <span>
-                  {formatCompactTokens(src.totalTokens)} tok · {src.totalSessions} 会话 · {src.totalModels} 模型
-                </span>
-                <span className="text-my-2xs text-my-tertiary">{formatRelativeTime(src.lastActivityAt)}</span>
-              </div>
+                <div className="usage-source-metrics">
+                  {hasActivity ? (
+                    <div className="usage-source-volume">
+                      <div className="flex items-center justify-between gap-2 text-my-xs tabular-nums">
+                        <span className="font-medium text-my-primary">{formatCompactTokens(src.totalTokens)} tok</span>
+                        <span className="text-my-2xs text-my-tertiary">{formatRelativeTime(src.lastActivityAt)}</span>
+                      </div>
+                      <div className="usage-source-bar-track" aria-hidden="true">
+                        <div
+                          className="usage-source-bar-fill"
+                          style={{ width: `${barPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="usage-source-empty-num">—</span>
+                  )}
 
-              <p className="usage-source-path" title={src.dataPathHint}>
-                {src.dataPathHint}
-              </p>
-            </article>
-          ))}
+                  <Switch
+                    label={`启用 ${src.label} 本地日志扫描`}
+                    checked={src.enabled}
+                    disabled={busyKey === `local:${src.providerId}`}
+                    onChange={(enabled) => onToggleLocalSource(src.providerId, enabled)}
+                  />
+                </div>
+              </div>
+            )
+          })}
         </div>
       </section>
 
       {config && (
-        <PreferenceSection id="usage-official-probes" title="官方实时配额通道（合规控制）">
-          <PreferenceRow
-            label="Codex 官方配额（codex app-server）"
-            hint="通过本机未修改 codex app-server JSON-RPC 读取账号套餐、周限、Credits 与重置额度；2 分钟缓存。"
-          >
+        <PreferenceSection id="usage-official-probes" title="官方配额通道">
+          <PreferenceRow label="Codex" hint="codex app-server · 2 分钟缓存">
             <Switch
               label="启用 Codex 官方配额查询"
               checked={config.enableOfficialQuotaProbes.codex}
@@ -113,10 +167,7 @@ export function UsageSourcesView({
               onChange={(checked) => onToggleOfficialProbe('codex', checked)}
             />
           </PreferenceRow>
-          <PreferenceRow
-            label="Claude Code 官方配额（Claude Agent SDK）"
-            hint="通过官方 SDK 控制通道查询订阅限额；使用 API Key 或第三方端点时仅显示认证状态，绝不直连私有接口。"
-          >
+          <PreferenceRow label="Claude Code" hint="Claude Agent SDK · 2 分钟缓存">
             <Switch
               label="启用 Claude Code 官方配额查询"
               checked={config.enableOfficialQuotaProbes.claude}
@@ -124,10 +175,7 @@ export function UsageSourcesView({
               onChange={(checked) => onToggleOfficialProbe('claude', checked)}
             />
           </PreferenceRow>
-          <PreferenceRow
-            label="Antigravity 官方配额（agy usage --json）"
-            hint="严格调用未修改官方 agy CLI 并强制 5 分钟缓存与 60 秒手动冷却，绝不读取私有 OAuth 凭据或高频轮询。"
-          >
+          <PreferenceRow label="Antigravity" hint="agy usage · 5 分钟缓存 / 60 秒冷却">
             <Switch
               label="启用 Antigravity 官方配额查询"
               checked={config.enableOfficialQuotaProbes.antigravity}
@@ -135,10 +183,7 @@ export function UsageSourcesView({
               onChange={(checked) => onToggleOfficialProbe('antigravity', checked)}
             />
           </PreferenceRow>
-          <PreferenceRow
-            label="已配置官方 API 供应商余额"
-            hint="自动为「模型供应商」中已启用的 DeepSeek、Moonshot/Kimi、OpenRouter 查询公开余额接口。"
-          >
+          <PreferenceRow label="官方 API 余额" hint="DeepSeek · Kimi · OpenRouter">
             <Switch
               label="启用已配置官方 API 余额查询"
               checked={config.enableOfficialQuotaProbes.configuredApiProviders}
@@ -151,7 +196,7 @@ export function UsageSourcesView({
 
       <PreferenceSection
         id="usage-custom-sources"
-        title="用量数据提供方（中转站 / 官方 Admin API）"
+        title="自定义数据源（中转站 / Admin API）"
         action={(
           <Button size="sm" variant="outline" onClick={onAddCustomSource}>
             <Plus size={13} aria-hidden="true" />添加数据源
@@ -159,15 +204,15 @@ export function UsageSourcesView({
         )}
       >
         {!config || config.customSources.length === 0 ? (
-          <p className="my-item-description py-4">
-            暂未添加自定义中转站或组织 Admin API。点击右上角「添加数据源」配置 New-API、One-API 或官方组织账单接口。
+          <p className="my-item-description py-3">
+            暂未添加，支持 New-API、One-API 及 OpenAI / Anthropic 官方组织 Admin API。
           </p>
         ) : (
           config.customSources.map((item) => (
             <PreferenceRow
               key={item.id}
               label={item.name}
-              hint={`${CUSTOM_SOURCE_KIND_META[item.kind].label} · ${item.baseUrl}${item.secretPreview ? ` · 密钥 ${item.secretPreview}` : ''}`}
+              hint={`${CUSTOM_SOURCE_KIND_META[item.kind].label} · ${item.baseUrl}`}
             >
               <Switch
                 label={`启用 ${item.name}`}
@@ -197,10 +242,86 @@ export function UsageSourcesView({
         )}
       </PreferenceSection>
 
-      <PreferenceSection id="usage-cache-maintenance" title="本地账本缓存">
+      <PreferenceSection
+        id="usage-pricing-catalog"
+        title="模型定价表"
+        action={(
+          <Button size="sm" variant="outline" onClick={() => onAddCustomPrice()}>
+            <Plus size={13} aria-hidden="true" />自定义单价
+          </Button>
+        )}
+      >
         <PreferenceRow
-          label="重建 Token 账本索引"
-          hint="清空本地 SQLite 增量缓存并重新扫描所有已启用的本地日志（不删除任何原始会话文件）。"
+          label="自动定价目录"
+          hint={(() => {
+            const cat = config?.pricingCatalog
+            if (!cat) return '优先复用 models.dev 一方定价，并自动合并 LiteLLM 与 OpenRouter，每 24 小时同步。'
+            const sourceNames = cat.activeSources.map((id) => PRICING_SOURCE_LABELS[id]).join(' · ')
+            const modelCount = Math.max(cat.remoteModelCount, cat.bundledModelCount)
+            const timeHint = cat.syncedAt
+              ? `${formatRelativeTime(cat.syncedAt)}同步`
+              : `离线快照 ${cat.bundledAsOf}`
+            const errSuffix = cat.lastError ? ` · 上次同步异常，已回退离线快照` : ''
+            return `${sourceNames} · 共 ${modelCount.toLocaleString('zh-CN')} 个模型 · ${timeHint}（每 24 小时自动刷新）${errSuffix}`
+          })()}
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busyKey === 'pricingSync'}
+            onClick={onSyncPricing}
+          >
+            <RefreshCw
+              size={13}
+              className={busyKey === 'pricingSync' ? 'animate-spin motion-reduce:animate-none' : undefined}
+              aria-hidden="true"
+            />
+            {busyKey === 'pricingSync' ? '同步中…' : '立即同步'}
+          </Button>
+        </PreferenceRow>
+
+        {unpricedModels.length > 0 && (
+          <PreferenceRow
+            label={`未定价模型（${unpricedModels.length} 个）`}
+            hint={`${unpricedModels.slice(0, 3).join('、')}${unpricedModels.length > 3 ? ` 等 ${unpricedModels.length} 个模型` : ''}，可为其补充自定义估算单价`}
+          >
+            <Button size="sm" variant="ghost" onClick={() => onAddCustomPrice(unpricedModels[0])}>
+              设置单价
+            </Button>
+          </PreferenceRow>
+        )}
+
+        {(config?.customModelPrices ?? []).map((entry) => (
+          <PreferenceRow
+            key={entry.model}
+            label={entry.model}
+            hint={`输入 ${formatPricePerMillion(entry.inputPerMillion)} · 缓存读 ${formatPricePerMillion(entry.cachedInputPerMillion)} · 输出 ${formatPricePerMillion(entry.outputPerMillion)} / 1M tok`}
+          >
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`编辑 ${entry.model} 单价`}
+              onClick={() => onEditCustomPrice(entry)}
+            >
+              <Pencil size={13} aria-hidden="true" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={`删除 ${entry.model} 单价`}
+              disabled={busyKey === `price:${entry.model}`}
+              onClick={() => onDeleteCustomPrice(entry.model)}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          </PreferenceRow>
+        ))}
+      </PreferenceSection>
+
+      <PreferenceSection id="usage-cache-maintenance" title="本地缓存">
+        <PreferenceRow
+          label="重建 Token 索引"
+          hint="重新扫描已启用的本地日志，不删除任何原始会话文件。"
         >
           <Button
             size="sm"

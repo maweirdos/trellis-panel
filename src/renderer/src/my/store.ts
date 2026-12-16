@@ -55,6 +55,28 @@ const prefs = loadPrefs()
 const initialProjectRoot = projectRootKey(useApp.getState().snapshot?.meta.root)
 const projectPrefs = loadProjectPreferences(initialProjectRoot)
 
+export type UsageTabTarget = 'overview' | 'context' | 'quotas' | 'sources'
+
+const USAGE_TAB_STORAGE_KEY = 'crux-usage-active-tab'
+
+function loadUsageTab(): UsageTabTarget {
+  try {
+    const raw = sessionStorage.getItem(USAGE_TAB_STORAGE_KEY)
+    if (raw === 'overview' || raw === 'context' || raw === 'quotas' || raw === 'sources') return raw
+  } catch {
+    // 隐私模式静默回退
+  }
+  return 'overview'
+}
+
+function saveUsageTab(tab: UsageTabTarget): void {
+  try {
+    sessionStorage.setItem(USAGE_TAB_STORAGE_KEY, tab)
+  } catch {
+    // 忽略存储异常
+  }
+}
+
 export interface MyStore {
   taskConversationTarget: TaskConversationTarget | null
   setTaskConversationTarget: (target: TaskConversationTarget | null) => void
@@ -90,6 +112,10 @@ export interface MyStore {
   setKnowledgeView: (view: KnowledgeView) => void
   settingsView: SettingsView
   setSettingsView: (view: SettingsView) => void
+  usageTab: UsageTabTarget
+  setUsageTab: (tab: UsageTabTarget) => void
+  usageTabTarget: UsageTabTarget | null
+  requestUsageTab: (tab: UsageTabTarget | null) => void
   modulePages: Partial<Record<NavigationDomain, Page>>
   rememberModulePage: (page: Page) => void
   workItemsView: WorkItemsView
@@ -246,6 +272,20 @@ const createMyStore = (): UseMyStore => create<MyStore>()((set, get) => ({
   setKnowledgeView: (knowledgeView) => set({ knowledgeView }),
   settingsView: 'preferences',
   setSettingsView: (settingsView) => set({ settingsView }),
+  usageTab: loadUsageTab(),
+  setUsageTab: (usageTab) => {
+    saveUsageTab(usageTab)
+    set({ usageTab })
+  },
+  usageTabTarget: null,
+  requestUsageTab: (usageTabTarget) => {
+    if (usageTabTarget) {
+      saveUsageTab(usageTabTarget)
+      set({ usageTab: usageTabTarget, usageTabTarget: null })
+      return
+    }
+    set({ usageTabTarget: null })
+  },
   modulePages: {},
   rememberModulePage: (page) => {
     const domain = getPageNavigation(page).domain
