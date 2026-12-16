@@ -18,7 +18,7 @@ import { DaemonError } from '../platform/errors'
 import { getProjectGeneration, getProjectRoot } from '../state'
 import { getSettings } from '../services/store'
 import {
-  applyConversationCommand, createConversationThread, describeConversationDriver, listConversationDrivers, listConversationModels,
+  createConversationThread, describeConversationDriver, listConversationDrivers, listConversationModels,
   listConversationThreads, readConversationCommand, readConversationEventDelta, readConversationEvents, readConversationHistory,
   readConversationThread, readConversationThreadCommand, listConversationAttachments, readConversationAttachment,
   readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchConversationThreads, stageConversationAttachment,
@@ -642,7 +642,7 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           } catch { /* keep ordinary dialogue working */ }
         }
       }
-      const result = await applyConversationCommand(scope.root, withTask(scope, {
+      const result = await getTaskExecutionOrchestrator().applyPanelCommand(scope.root, withTask(scope, {
         ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}), ...(personalPreferences && { personalPreferences }),
       }), scope.isCurrent)
       if (

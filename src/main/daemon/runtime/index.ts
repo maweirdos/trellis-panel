@@ -369,6 +369,7 @@ export function createDaemonRuntime(ports: DaemonRuntimePorts): DaemonRuntime {
       plan.assertCurrent()
       if (!plan.options.modelId) throw new DaemonError('E_UNAVAILABLE', 'Select an explicit model in the existing engine configuration before preparing')
       return { digest: plan.digest, adapterVersion: engine.agentId === 'pi' ? PI_VERSION : BUILTINS[engine.agentId].version,
+        ...(engine.agentId === 'codex' && { codexAcpModel: plan.options.modelId }),
         capabilities: [engine.agentId === 'pi' ? 'sdkContext' : 'embeddedContext'] }
     }
     if (method === 'runtime.taskPreparation') {

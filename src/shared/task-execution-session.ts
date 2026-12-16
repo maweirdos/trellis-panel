@@ -42,6 +42,8 @@ export const taskExecutionStatusSchema = z.enum([
   'queued',
   'preparing',
   'running',
+  'stopping',
+  'reconciling',
   'awaiting_approval',
   'awaiting_review',
   'completed',
@@ -124,7 +126,7 @@ export const taskExecutionContextSnapshotSchema = z.object({
     childRepoCount: z.number().int().nonnegative(),
     hasReviewContext: z.boolean(),
   }),
-  /** WireNoteMemory：已确认送达模型的契约指纹集合，防多轮重复下发破坏提示词缓存。 */
+  /** 历史摘要仅供查看。只有原回合的送达证据能说明当前上下文。 */
   deliveredDeltaDigests: z.array(z.string().min(1)).optional(),
   lastDeltaAt: z.string().min(1).optional(),
 })
@@ -224,11 +226,14 @@ export const taskExecutionArtifactSchema = z.object({
   kind: z.enum(['doc', 'image', 'code', 'other']),
   verifiedExists: z.boolean(),
   bytes: z.number().int().nonnegative().optional(),
+  /** A completed file tool in the bound conversation run supplied this path. */
+  sourceRunId: z.string().min(1).optional(),
 })
 export type TaskExecutionArtifact = z.infer<typeof taskExecutionArtifactSchema>
 
 export const taskExecutionDeliverySchema = z.object({
   baseSha: z.string().min(1).optional(),
+  comparison: z.enum(['compared', 'no-baseline', 'unavailable']).optional(),
   lastTurnCheckpointSha: z.string().min(1).optional(),
   childTurnCheckpointShas: z.record(z.string().min(1), z.string().min(1)).optional(),
   files: z.array(taskExecutionDiffFileSchema),
@@ -308,6 +313,7 @@ export const taskExecutionEngineOptionSchema = z.object({
 export type TaskExecutionEngineOption = z.infer<typeof taskExecutionEngineOptionSchema>
 
 export const taskExecutionEngineSchema = z.object({
+  supportsSteer: z.boolean().optional(),
   driverKind: z.string().min(1),
   instanceId: z.string().min(1),
   configurationKey: z.string().min(1).optional(),
@@ -325,6 +331,7 @@ export const taskExecutionEngineModelSchema = z.object({
 })
 
 export const taskExecutionEngineChoiceSchema = z.object({
+  supportsSteer: z.boolean().optional(),
   instanceId: z.string().min(1),
   driverKind: z.string().min(1),
   displayName: z.string().min(1),
@@ -338,9 +345,31 @@ export const taskExecutionEngineChoiceSchema = z.object({
 })
 export type TaskExecutionEngineChoice = z.infer<typeof taskExecutionEngineChoiceSchema>
 
+const taskTurnDeliverySchema = z.object({
+  commandId: z.string().uuid(),
+  commandDigest: z.string().min(1).optional(),
+  messageId: z.string().min(1),
+  digest: z.string().min(1),
+  kind: z.enum(['initial', 'next', 'steer']),
+  state: z.enum(['pending', 'queued', 'delivered', 'unknown', 'rejected']),
+  runId: z.string().min(1).optional(),
+  targetRunId: z.string().min(1).optional(),
+  nativeTurnId: z.string().min(1).optional(),
+  storageId: z.string().min(1).optional(),
+  nativeThreadId: z.string().min(1).optional(),
+  sourceDigest: z.string().min(1).optional(),
+  delta: z.boolean().optional(),
+  pendingBrief: taskExecutionBriefSchema.pick({ acceptanceCriteria: true, confirmedNotes: true }).optional(),
+  continuityLost: z.literal(true).optional(),
+})
+export type TaskTurnDelivery = z.infer<typeof taskTurnDeliverySchema>
+
 export const taskExecutionSessionSchema = z.object({
   id: z.string().min(1),
   sourceDigest: z.string().min(1).optional(),
+  continuationDigest: z.string().min(1).optional(),
+  turnDelivery: taskTurnDeliverySchema.optional(),
+  stopIntent: z.object({ commandId: z.string().uuid(), runId: z.string().min(1).optional() }).optional(),
   manualStartReady: z.literal(true).optional(),
   workspaceKey: z.string().min(1),
   spaceId: z.string().min(1),
@@ -552,6 +581,7 @@ export type TaskExecutionListEnginesInput = z.infer<typeof taskExecutionListEngi
 export const taskExecutionSteerInputSchema = z.object({
   sessionId: z.string().min(1),
   text: z.string().trim().min(1),
+  targetRunId: z.string().min(1).optional(),
   acceptanceCriteria: z.array(z.string()).optional(),
   confirmedNotes: z.array(z.string()).optional(),
 })
@@ -604,6 +634,7 @@ export interface TaskExecutionApi {
   runChecks(input: TaskExecutionRunChecksInput): Promise<TaskExecutionResult<TaskExecutionSession>>
   revertTurn(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
   adoptChanges(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  readArtifact(input: { sessionId: string; runId: string; path: string }): Promise<TaskExecutionResult<string>>
   syncOutputs(
     input: TaskExecutionSyncOutputsInput,
   ): Promise<TaskExecutionResult<TaskExecutionSession>>
@@ -624,6 +655,8 @@ export const TASK_EXECUTION_STATUS_META: Record<
   queued: { label: '排队中', tone: 'neutral' },
   preparing: { label: '准备中', tone: 'info' },
   running: { label: '执行中', tone: 'info' },
+  stopping: { label: '正在停止', tone: 'warning' },
+  reconciling: { label: '待核对', tone: 'warning' },
   awaiting_approval: { label: '待审批', tone: 'warning' },
   awaiting_review: { label: '待验收', tone: 'warning' },
   completed: { label: '已完成', tone: 'success' },
@@ -764,6 +797,8 @@ export function isActiveTaskExecutionStatus(status: TaskExecutionStatus): boolea
     status === 'queued' ||
     status === 'preparing' ||
     status === 'running' ||
+    status === 'stopping' ||
+    status === 'reconciling' ||
     status === 'awaiting_approval'
   )
 }

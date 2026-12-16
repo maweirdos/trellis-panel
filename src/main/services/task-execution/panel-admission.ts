@@ -19,7 +19,13 @@ export function assertPanelPurpose(source: Source): void {
   if (source.intent !== 'implement' || isolation === 'readonly') throw new Error(PANEL_READONLY_UNAVAILABLE)
 }
 
-function localSourceDigest(source: Source): string {
+interface PanelSource {
+  digest: string
+  continuationDigest?: string
+  brief?: { acceptanceCriteria: string[]; confirmedNotes: string[] }
+}
+
+function localSource(source: Source): PanelSource {
   const snapshot = peekSnapshot()
   const executor = source.executor
   const crew = executor.kind === 'crew' ? snapshot.crews.find(item => item.id === executor.crewId) : undefined
@@ -41,15 +47,15 @@ function localSourceDigest(source: Source): string {
     }
   }
   const owner = snapshot.members.find(member => member.role === 'owner')?.id
-  if (isExternalPanelTask(source)) return hash(JSON.stringify([owner, source.externalRef, agent, crew, skills]))
+  if (isExternalPanelTask(source)) return { digest: hash(JSON.stringify([owner, source.externalRef, agent, crew, skills])) }
   const task = snapshot.tasks.find(item => item.id === source.taskId && item.spaceId === source.spaceId)
   if (!task || !source.taskCreatedAt || task.createdAt !== source.taskCreatedAt ||
     !snapshot.spaces.some(space => space.id === source.spaceId && !space.archived)) {
     throw new Error('原任务或空间已不可用，请重新打开任务。')
   }
+  const criteria = (task.acceptanceCriteria ?? []).filter(item => item.trim())
+  const notes = (task.clarifications ?? []).filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim())
   if (!('workspace' in source)) {
-    const criteria = (task.acceptanceCriteria ?? []).filter(item => item.trim())
-    const notes = (task.clarifications ?? []).filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim())
     const materials = (task.sharedMaterials ?? []).map(material => ({
       id: `${material.documentId}:${material.versionId}`, title: material.title, version: material.versionLabel,
       ...(material.localBody && { excerpt: material.localBody }),
@@ -62,15 +68,22 @@ function localSourceDigest(source: Source): string {
       throw new Error('任务内容或固定材料已变化，请重新确认。')
     }
   }
-  return hash(JSON.stringify([owner, task.id, task.createdAt, task.assigneeIds, task.assigneeGeneration,
+  const fixed = [owner, task.id, task.createdAt, task.assigneeIds, task.assigneeGeneration,
     task.executor, task.workflow?.handlerId, task.workflow?.stage, task.sharedMaterials, task.externalRef,
-    task.title, effectiveTaskDescription(task), task.acceptanceCriteria, task.clarifications, agent, crew, skills]))
+    task.title]
+  return {
+    digest: hash(JSON.stringify([...fixed, effectiveTaskDescription(task), task.acceptanceCriteria, task.clarifications, agent, crew, skills])),
+    continuationDigest: hash(JSON.stringify([...fixed, task.description, task.workflow?.deliveryState?.currentBaselineId,
+      task.workflow?.history.at(-1)?.id, task.statusId, task.completedAt, agent, crew, skills])),
+    brief: { acceptanceCriteria: criteria, confirmedNotes: notes },
+  }
 }
 
 export async function capturePanelSource(
   source: Source,
   current: () => boolean,
-): Promise<{ digest: string; isCurrent: () => boolean }> {
+  purpose: 'original' | 'follow-up' = 'original',
+): Promise<PanelSource & { isCurrent: () => boolean }> {
   assertPanelPurpose(source)
   const generation = cruxStableWorkspaceGeneration()
   const context = await cruxWorkspaceStatus()
@@ -78,18 +91,23 @@ export async function capturePanelSource(
     (context.state !== 'local' && !(context.state === 'connected' && isExternalPanelTask(source)))) {
     throw new Error('工作区或账号已切换，请返回原工作区。')
   }
-  const digestForSource = (): string => context.state === 'local'
-    ? localSourceDigest(source)
-    : hash(JSON.stringify([context.key, context.actorId, context.epoch, source.externalRef, source.executor]))
-  const digest = digestForSource()
-  if ('sourceDigest' in source && source.sourceDigest && source.sourceDigest !== digest) {
+  const readSource = (): PanelSource => context.state === 'local'
+    ? localSource(source)
+    : { digest: hash(JSON.stringify([context.key, context.actorId, context.epoch, source.externalRef, source.executor])) }
+  const captured = readSource()
+  const sameAuthority = 'continuationDigest' in source && source.continuationDigest &&
+    source.continuationDigest === captured.continuationDigest
+  if ('workspace' in source && (source.continuationDigest && !sameAuthority ||
+    source.sourceDigest && source.sourceDigest !== captured.digest && !(purpose === 'follow-up' && sameAuthority))) {
     throw new Error('任务处理人、材料或执行者已变化，请重新确认。')
   }
   return {
-    digest,
+    ...captured,
     isCurrent: () => {
       try {
-        return current() && generation === cruxStableWorkspaceGeneration() && digestForSource() === digest
+        if (!current() || generation !== cruxStableWorkspaceGeneration()) return false
+        const latest = readSource()
+        return latest.digest === captured.digest && latest.continuationDigest === captured.continuationDigest
       } catch {
         return false
       }

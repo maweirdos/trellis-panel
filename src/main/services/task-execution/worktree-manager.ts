@@ -20,7 +20,8 @@ import { temporaryRoot } from '../../platform/temporary.mts'
 import { hostPaths } from '../../platform/host-env'
 import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
 import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
-import { checkedDirectory, directoryIdentity } from '../private-conversations/files'
+import { checkedDirectory, components, directoryIdentity, pathKey } from '../private-conversations/files'
+import { workbenchPath } from '../project-workbench/files'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import type {
   TaskExecutionArtifact,
@@ -1613,54 +1614,31 @@ export function verifyArtifactPaths(
   rootDir: string,
   relPaths: readonly string[],
 ): TaskExecutionArtifact[] {
-  if (!existsSync(rootDir)) {
-    return relPaths.map((relPath) => ({
-      path: relPath,
-      label: basename(relPath) || relPath,
-      kind: classifyArtifactKind(relPath),
-      verifiedExists: false,
-    }))
-  }
-
-  const realRoot = realpathSync.native(rootDir)
   const artifacts: TaskExecutionArtifact[] = []
   const seen = new Set<string>()
 
   for (const rawPath of relPaths) {
-    const relPath = rawPath.replace(/\\/g, '/').trim()
-    if (!relPath || seen.has(relPath)) {
-      continue
+    const relPath = process.platform === 'win32' ? rawPath.replaceAll('\\', '/') : rawPath
+    const key = pathKey(relPath)
+    if (!relPath || relPath !== relPath.trim() || seen.has(key)) continue
+    try { workbenchPath(relPath) } catch { continue }
+    seen.add(key)
+    const artifact: TaskExecutionArtifact = {
+      path: relPath,
+      label: basename(relPath),
+      kind: classifyArtifactKind(relPath),
+      verifiedExists: false,
     }
-    seen.add(relPath)
     try {
-      const targetPath = isAbsolute(rawPath)
-        ? rawPath
-        : resolveFileTargetInsideRoot(realRoot, relPath)
-      const st = statSync(targetPath)
-      if (st.isFile()) {
-        artifacts.push({
-          path: relPath,
-          label: basename(relPath) || relPath,
-          kind: classifyArtifactKind(relPath),
-          verifiedExists: true,
-          bytes: st.size,
-        })
-      } else {
-        artifacts.push({
-          path: relPath,
-          label: basename(relPath) || relPath,
-          kind: classifyArtifactKind(relPath),
-          verifiedExists: false,
-        })
+      const target = components(rootDir, relPath)
+      const stat = lstatSync(target)
+      if (stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 &&
+        pathKey(realpathSync.native(target)) === pathKey(target)) {
+        artifact.verifiedExists = true
+        artifact.bytes = stat.size
       }
-    } catch {
-      artifacts.push({
-        path: relPath,
-        label: basename(relPath) || relPath,
-        kind: classifyArtifactKind(relPath),
-        verifiedExists: false,
-      })
-    }
+    } catch { /* Missing or redirected paths cannot supply a verified artifact. */ }
+    artifacts.push(artifact)
   }
 
   return artifacts
@@ -1685,16 +1663,13 @@ async function collectSingleRepoDiff(
   excludeRelPaths: readonly string[] | undefined,
   pathPrefix: string,
   budget: { filesRemaining: number; patchBytesRemaining: number },
-): Promise<{
-  baseSha?: string
-  files: TaskExecutionDiffFile[]
-  artifacts: TaskExecutionArtifact[]
-}> {
+): Promise<Pick<TaskExecutionDelivery, 'baseSha' | 'comparison' | 'files' | 'artifacts'>> {
+  const unavailable = { baseSha, comparison: 'unavailable' as const, files: [], artifacts: [] }
   if (!existsSync(repoPath) || budget.filesRemaining <= 0) {
-    return { baseSha, files: [], artifacts: [] }
+    return unavailable
   }
   if (isBaselineTree && !baseSha?.trim()) {
-    return { baseSha: undefined, files: [], artifacts: [] }
+    return { baseSha: undefined, comparison: 'no-baseline', files: [], artifacts: [] }
   }
 
   let topLevel: string
@@ -1703,20 +1678,21 @@ async function collectSingleRepoDiff(
     const topRes = await execGitText(['rev-parse', '--show-toplevel'], { cwd: resolved })
     topLevel = realpathSync.native(topRes.stdout.trim())
   } catch {
-    return { baseSha, files: [], artifacts: [] }
+    return unavailable
   }
 
   const diffRef = baseSha?.trim() || 'HEAD'
   try {
     await execGitText(['rev-parse', '--verify', `${diffRef}^{tree}`], { cwd: topLevel })
   } catch {
-    return { baseSha, files: [], artifacts: [] }
+    return unavailable
   }
 
   const currentSnapshot = await captureWorkspaceBaselineTree(topLevel, excludeRelPaths)
   const currentTreeSha = currentSnapshot.treeSha
-  if (!currentTreeSha || currentTreeSha === diffRef) {
-    return { baseSha: diffRef, files: [], artifacts: [] }
+  if (!currentTreeSha) return unavailable
+  if (currentTreeSha === diffRef) {
+    return { baseSha: diffRef, comparison: 'compared', files: [], artifacts: [] }
   }
 
   const excludeSpecs = buildExcludePathspecs(excludeRelPaths)
@@ -1807,6 +1783,7 @@ async function collectSingleRepoDiff(
 
   return {
     baseSha: diffRef,
+    comparison: 'compared',
     files,
     artifacts: verified,
   }
@@ -1817,9 +1794,22 @@ export async function collectDelivery(
   baseSha?: string,
   isBaselineTree = false,
   childWorktrees?: readonly TaskExecutionChildWorktree[],
+  directArtifacts: readonly Pick<TaskExecutionArtifact, 'path' | 'sourceRunId'>[] = [],
 ): Promise<TaskExecutionDelivery> {
   if (!existsSync(worktreePath)) {
-    return { baseSha, files: [], checks: [], artifacts: [] }
+    return { baseSha, comparison: 'unavailable', files: [], checks: [], artifacts: [] }
+  }
+  if (isBaselineTree && !baseSha && !childWorktrees?.length) {
+    const paths = new Map<string, string | undefined>()
+    for (const { path, sourceRunId } of directArtifacts) {
+      if (!paths.has(path)) paths.set(path, sourceRunId)
+      if (paths.size >= MAX_DIFF_FILES) break
+    }
+    const artifacts = verifyArtifactPaths(worktreePath, [...paths.keys()]).map(artifact => {
+      const sourceRunId = paths.get(artifact.path)
+      return artifact.verifiedExists && sourceRunId ? { ...artifact, sourceRunId } : artifact
+    })
+    return { comparison: 'no-baseline', files: [], checks: [], artifacts }
   }
 
   const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
@@ -1839,6 +1829,7 @@ export async function collectDelivery(
 
   const files: TaskExecutionDiffFile[] = [...parentDiff.files]
   const artifacts: TaskExecutionArtifact[] = [...parentDiff.artifacts]
+  let comparison = parentDiff.comparison
 
   for (const child of childWorktrees ?? []) {
     if (budget.filesRemaining <= 0) break
@@ -1852,10 +1843,12 @@ export async function collectDelivery(
     )
     files.push(...childDiff.files)
     artifacts.push(...childDiff.artifacts)
+    if (childDiff.comparison !== 'compared') comparison = 'unavailable'
   }
 
   return {
     baseSha: parentDiff.baseSha ?? baseSha,
+    comparison,
     files,
     checks: [],
     artifacts,

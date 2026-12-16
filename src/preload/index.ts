@@ -161,6 +161,7 @@ const api = {
     runChecks: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.runChecks, input),
     revertTurn: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.revertTurn, sessionId),
     adoptChanges: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.adoptChanges, sessionId),
+    readArtifact: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.readArtifact, input),
     syncOutputs: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.syncOutputs, input),
     startReview: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.startReview, sessionId),
     preflightRemove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.preflightRemove, input),

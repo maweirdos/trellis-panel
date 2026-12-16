@@ -645,6 +645,7 @@ export const ipcInvoke = {
     runChecks: 'taskExecution:runChecks',
     revertTurn: 'taskExecution:revertTurn',
     adoptChanges: 'taskExecution:adoptChanges',
+    readArtifact: 'taskExecution:readArtifact',
     syncOutputs: 'taskExecution:syncOutputs',
     startReview: 'taskExecution:startReview',
     preflightRemove: 'taskExecution:preflightRemove',

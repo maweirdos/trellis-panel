@@ -1,7 +1,7 @@
 import { readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { taskExecutionSessionSchema, type TaskExecutionSession } from '../../../shared/task-execution-session'
+import { isActiveTaskExecutionStatus, taskExecutionSessionSchema, type TaskExecutionSession } from '../../../shared/task-execution-session'
 import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
 import { profileData, profileDirectory } from '../../platform/storage-paths'
 
@@ -21,7 +21,19 @@ function revision(file: string): string {
 }
 
 function recover(session: TaskExecutionSession, now: string): TaskExecutionSession {
-  if (!['running', 'preparing', 'queued'].includes(session.status)) return session
+  if (!isActiveTaskExecutionStatus(session.status)) return session
+  const preparingWorkspace = session.status === 'preparing' && !session.brief.contextSnapshot && !session.messages.length
+  if (session.threadId || session.turnDelivery || session.stopIntent ||
+    (session.status !== 'queued' && !preparingWorkspace && !session.manualStartReady)) {
+    return {
+      ...session,
+      status: session.stopIntent ? 'stopping' : 'reconciling',
+      ...(session.turnDelivery && { turnDelivery: { ...session.turnDelivery, continuityLost: true as const } }),
+      updatedAt: now,
+      finishedAt: undefined,
+      error: '正在核对原发送记录、回合和工具状态。',
+    }
+  }
   return {
     ...session,
     status: 'stopped',
@@ -29,10 +41,7 @@ function recover(session: TaskExecutionSession, now: string): TaskExecutionSessi
     queueReason: undefined,
     updatedAt: now,
     finishedAt: session.finishedAt ?? now,
-    steps: session.steps.map(step => step.status === 'running'
-      ? { ...step, status: 'error', finishedAt: now }
-      : step),
-    error: session.error ?? '应用重启前任务仍在执行或排队，已安全收敛为已停止。',
+    error: preparingWorkspace ? '上次准备工作区时退出，尚未发送。' : '上次只在本机排队，尚未发送。',
   }
 }
 
@@ -73,8 +82,22 @@ export class TaskSessionStore {
         continue
       }
       const recovered = recover(session, now)
-      if (recovered === session) this.sessions.set(session.id, session)
-      else this.save(recovered)
+      if (recovered === session) {
+        this.sessions.set(session.id, session)
+        continue
+      }
+      try {
+        this.save(recovered)
+      } catch (error) {
+        const { code, syscall } = error as NodeJS.ErrnoException
+        if (process.platform !== 'win32' || syscall !== 'rename' ||
+          (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw error
+        // Recovery only derives a view of the original intent. The next command
+        // still has to persist its own intent against that same file revision.
+        this.checkedFile(session.id)
+        this.sessions.set(session.id, recovered)
+        process.emitWarning('任务会话文件暂时被占用，已按原记录恢复，等待下次保存。', { code: 'CRUX_SESSION_RECOVERY_BUSY' })
+      }
     }
     if (skipped) process.emitWarning(`保留了 ${skipped} 项无法核实的任务会话记录，已跳过工作树回收`, { code: 'CRUX_SESSION_PRESERVED' })
     return { skipped }

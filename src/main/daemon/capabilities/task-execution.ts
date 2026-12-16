@@ -299,6 +299,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskE
         return {
           digest: plan.digest,
           adapterVersion,
+          ...(engine.agentId === 'codex' && { codexAcpModel: plan.options.modelId }),
           capabilities: [engine.agentId === 'pi' ? 'sdkContext' : 'embeddedContext']
         }
       }

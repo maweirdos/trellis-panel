@@ -16,6 +16,7 @@ import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } f
 import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../services/crux/work-project'
 import { resolveWorkcopy } from '../services/workcopy-use/identity'
 import { withDesktopTeamService } from '../services/team-desktop'
+import { getSettings } from '../services/store'
 import { runtimeCall, readRuntimeCommandReceipt } from '../services/daemon-client/runtime'
 import { hasTaskPlanningOwner, readTaskPlanningDirectoryChoice } from '../services/task-planning/service'
 import { ownedDirectory } from '../services/private-conversations/files'
@@ -100,7 +101,7 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       return Boolean(progress.binding)
     },
     team: withDesktopTeamService,
-    choose: async (s, retainedRoot) => {
+    choose: async (s, retainedRoot, engine) => {
       const window = getMain()
       if (!window || window.isDestroyed() || !invocations.getStore()?.()) return null
       if (retainedRoot !== undefined && (typeof retainedRoot !== 'string' || !retainedRoot.trim())) return null
@@ -128,10 +129,14 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       if (!root || !invocations.getStore()?.()) return null
       inspected ??= await inspectCruxWorkExecutionProject(root, resource ?? undefined)
       if (!inspected.resourceMatched) throw Error('所选目录与任务代码资源不匹配，请选择对应仓库。')
-      const answer = await dialog.showMessageBox(window, { type: 'question', title: '确认本机开发环境', message: s.context.snapshot.snapshot.tasks.find(t => t.id === s.context.inputs.taskId)?.title ?? '本机开发环境',
-        detail: [resource?.name, root, inspected.git?.branch ?? '分支未核实', '准备固定资料与本机绑定；会在工程内安装应用管理的本地规则包，启动由你另行确认。'].filter(Boolean).join('\n'), buttons: ['取消', '准备'], defaultId: 0, cancelId: 0, noLink: true })
+      const identity = cruxWorkProjectIdentity(root)
+      const answer = await dialog.showMessageBox(window, { type: 'question', title: '确认开发目录', message: s.context.snapshot.snapshot.tasks.find(t => t.id === s.context.inputs.taskId)?.title ?? '本机开发环境',
+        detail: [resource?.name, root, inspected.git?.branch ?? '分支未核实',
+          'Crux 会在此目录安装本次采用的规则包。开发时，引擎将在此目录修改文件并运行检查。',
+          engine && !engine.conversation ? '执行完成后，所选文件和报告将同步到原团队任务。' : undefined,
+        ].filter(Boolean).join('\n'), buttons: ['取消', '允许使用此目录'], defaultId: 0, cancelId: 0, noLink: true })
       if (answer.response !== 1 || !invocations.getStore()?.()) return null
-      if (rememberedIdentity && cruxWorkProjectIdentity(root) !== rememberedIdentity) throw Error('确认期间原规划工程目录已变化，请重新选择。')
+      if (cruxWorkProjectIdentity(root) !== (rememberedIdentity ?? identity)) throw Error('确认期间工程目录已变化，请重新选择。')
       return root
     },
     inspect: async (selected, context) => {
@@ -149,15 +154,23 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
           ownedDirectory(profileRoot(app), 'conversation-v2-workspace'), 'runtime.taskPlanningCatalog',
           { purpose: 'execution', instanceId: selection.instanceId }, undefined, current)
         const descriptor = catalog.descriptor
-        if (catalog.purpose !== 'execution' || !descriptor || descriptor.actions.chat.state === 'unsupported'
-          || !catalog.drivers.some(driver => driver.instanceId === selection.instanceId && driver.driverKind === engine.agentId)
+        if (catalog.purpose !== 'execution' || !descriptor || descriptor.provisional || descriptor.actions.chat.state === 'unsupported'
+          || !catalog.drivers.some(driver => driver.instanceId === selection.instanceId && driver.driverKind === engine.agentId && driver.taskAccess?.execution)
           || !descriptor.models.some(model => model.id === selection.model)
           || selection.options?.some(option => !descriptor.options.some(declared => declared.id === option.id && declared.turnSelectable
             && (!declared.modelId || declared.modelId === selection.model) && declared.choices.some(choice => choice.value === option.value)))) {
           throw Error('所选正式执行实例、模型或参数已不可用，请重新选择。')
         }
       }
-      return runtimeCall(root, 'runtime.taskExecutionPlan', { engine }, undefined, current)
+      const acp = !selection && engine.agentId === 'codex' && !engine.profileId
+      const codexAcpModel = acp ? getSettings().acp?.runtimeDefaults?.codex?.modelId : undefined
+      const plan = await runtimeCall<Awaited<ReturnType<ProductTaskEntryPorts['runtime']>>, 'runtime.taskExecutionPlan'>(
+        root, 'runtime.taskExecutionPlan', { engine }, undefined, current)
+      if (!acp) return plan
+      if (!codexAcpModel || plan.codexAcpModel !== codexAcpModel || getSettings().acp?.runtimeDefaults?.codex?.modelId !== codexAcpModel) {
+        throw Error('运行服务未确认当前 Codex ACP 默认模型，请核对模型设置和运行服务版本。')
+      }
+      return plan
     },
     preparation: (root, request, commandId, current) => runtimeCall(root, 'runtime.taskPreparation', request, commandId, current),
     execution: (root, request, commandId, current) => runtimeCall(root, 'runtime.taskExecution', request, commandId, current),
@@ -201,7 +214,7 @@ export function registerProductTaskEntryIpc(workspace: CruxTaskWorkspaceService,
       event.sender.on('did-start-navigation', onNavigate)
       try {
         const value = await invocations.run(() => current() && generation === cruxWorkspaceGeneration(), () => service[operation](input))
-        return logStart(current() ? { ok: true, value } : ipcFail(IpcErrorCode.Conflict, '原窗口已变化，请核对原操作。'))
+        return logStart(current() && generation === cruxWorkspaceGeneration() ? { ok: true, value } : ipcFail(IpcErrorCode.Conflict, '原窗口或工作区已变化，请核对原操作。'))
       } catch (error) {
         const nativeCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined
         const code = error instanceof z.ZodError ? IpcErrorCode.InvalidArg

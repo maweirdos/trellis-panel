@@ -10,7 +10,7 @@ import { teamTaskIdentity, teamExecutionCommandSchema, type TeamExecutionRecord 
 import type { TeamTaskRef } from '../../../shared/team-task-execution'
 import { teamTaskCodeResourceDtoSchema, type TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
 import { taskInputCanonical } from '../../../shared/team-canonical'
-import { executionArtifactDigestText } from '../../../shared/team-execution-artifacts'
+import { checkContinuationSource, verifiedExecutionCheckpoint } from '../../../shared/execution-continuation'
 import type { TeamContentRequest } from '../../../shared/team-content-transport'
 import { DaemonError } from '../../platform/errors'
 import { readBounded, writeExclusiveAtomic } from '../../platform/files'
@@ -360,20 +360,29 @@ export class NativeTaskPreparation {
         let workflowPackage = stored?.workflowPackage
         if (input.workflowPackagePolicy && !stored) {
           phase = 'workflow-installation'
+          // One installer admission is a read-only observation. prepare() brackets
+          // it with full Git guards before every effect. Keep each awaited read
+          // bound to the original owner, directory and exact lease in between.
+          const installationRead = async <T>(read: () => Promise<T>): Promise<T> => {
+            guardAuthority()
+            const value = await read()
+            guardAuthority()
+            return value
+          }
           const assertInstallationCurrent = async (): Promise<void> => {
-            const current = await checked(() => taskTransport.read())
+            const current = await installationRead(() => taskTransport.read())
             const activeExecution = this.execution(input, current.active, current.epoch)
             if (current.authorizationRevision !== latest.authorizationRevision || !equal(activeExecution.executor, execution.executor)) conflict('Original task authority changed during local workflow installation.')
-            const view = await checked(() => source.read())
+            const view = await installationRead(() => source.read())
             this.fixedInput(input, activeExecution, view)
             if (!equal(view, firstInput)) conflict('Original workflow inputs changed during installation.')
-            const resource = await checked(() => requestTransport(`/api/projects/${input.task.projectId}/crux/tasks/${encodeURIComponent(input.task.taskId)}/code-resource`, teamTaskCodeResourceDtoSchema))
+            const resource = await installationRead(() => requestTransport(`/api/projects/${input.task.projectId}/crux/tasks/${encodeURIComponent(input.task.taskId)}/code-resource`, teamTaskCodeResourceDtoSchema))
             this.resource(input, resource)
             if (!equal({ ...resource, serverTime: 0 }, { ...secondResource, serverTime: 0 })) conflict('Original code resource changed during installation.')
-            const currentProject = await checked(() => inspectCruxWorkExecutionProject(root, resource.resource ?? undefined))
+            const currentProject = await installationRead(() => inspectCruxWorkExecutionProject(root, resource.resource ?? undefined))
             if (!equal(currentProject, finalProject)) conflict('Actual repository changed during installation.')
-            await checked(() => this.ports.assertLegacyAvailable(root))
-            await checked(() => verifiedCutoverAdmission(this.ports.teamDataDirectory, input.task, input.pin.actorId, input.pin.deviceId, taskTransport.cutover(), { root }))
+            await installationRead(() => this.ports.assertLegacyAvailable(root))
+            await installationRead(() => verifiedCutoverAdmission(this.ports.teamDataDirectory, input.task, input.pin.actorId, input.pin.deviceId, taskTransport.cutover(), { root }))
           }
           workflowPackage = await checked(() => this.workflowPackages.prepare({
             root, directoryIdentity, request: input, nativeOwner, grant, workcopy
@@ -663,15 +672,35 @@ export class NativeTaskPreparation {
     guard()
     const previous = await transport.history(execution.predecessorExecutionId)
     guard()
-    const finalization = previous.finalization, ref = finalization?.checkpoint
-    if (finalization?.outcome !== 'completed' || !ref || !finalization.manifest) conflict('Predecessor has no fixed completed checkpoint.')
-    const checkpoint = previous.checkpoints?.find(item => item.versionId === ref.versionId && item.digest === ref.digest)
-    if (!checkpoint || hash(executionArtifactDigestText(checkpoint)) !== checkpoint.digest || !equal(checkpoint.manifest, finalization.manifest)) conflict('Predecessor checkpoint differs from its exact completed delivery.')
-    if ((checkpoint.source.kind === 'git-commit' || checkpoint.source.kind === 'git-patch') && checkpoint.source.repositoryId !== resource.resource?.source.repositoryId) conflict('Checkpoint repository differs from the selected current resource.')
-    const source = await verifyHandoffSource({ root, source: checkpoint.source, role: 'receiver', requiredCode, expectedWorkcopy: { id: workcopy.id, revision: workcopy.revision },
-      targetPaths: input.targetPaths, assertOwned: guard, readArtifact: async ref => { guard(); const value = await transport.artifact(ref); guard(); return { text: value.text, bodyDigest: value.artifact.bodyDigest } } })
+    if (previous.authority === 'active' || previous.epoch !== execution.epoch || previous.generation >= execution.generation ||
+      teamTaskIdentity(previous.task) !== teamTaskIdentity(execution.task)) conflict('原设备仍有执行权，或交付不属于本次任务。')
+    const selection = execution.continuation
+    if (selection && (selection.headGeneration + 1 !== execution.generation || !equal(selection.inputBundle, execution.inputBundle))) {
+      conflict('接续的原任务、材料或代次已变化。')
+    }
+    let checkpoint = selection ? checkContinuationSource(previous, selection, input.pin.deviceId, hash)
+      : verifiedExecutionCheckpoint(previous, hash)
+    if (selection?.mode === 'revision' && !previous.collaboration && input.targetPaths) {
+      checkpoint = verifiedExecutionCheckpoint(previous, hash)
+      if (checkpoint.source.kind !== 'selected-files' || checkpoint.source.files.length !== Object.keys(input.targetPaths).length ||
+        checkpoint.source.files.some(file => !input.targetPaths?.[file.versionId] || file.executionId !== previous.executionId)) {
+        conflict('原交付文件与本次复查的版本不匹配。')
+      }
+    }
+    if (!checkpoint) return null
+    const repository = checkpoint.source.kind === 'selected-files' ? checkpoint.source.repository
+      : checkpoint.source.kind === 'none' ? undefined : checkpoint.source
+    if ((selection?.mode === 'device' || previous.collaboration) && resource.resource && !repository ||
+      repository && repository.repositoryId !== resource.resource?.source.repositoryId) {
+      conflict('当前工程与交接使用的仓库不同，请选择原仓库的本机副本。')
+    }
+    const fixedPaths = checkpoint.source.kind === 'selected-files' ? checkpoint.source.targetPaths : undefined
+    if (fixedPaths && input.targetPaths && !equal(fixedPaths, input.targetPaths)) conflict('接续文件路径与所选代码版本不符。')
+    const source = await verifyHandoffSource({ root, source: checkpoint.source, role: 'receiver', requiredCode: requiredCode || selection?.mode === 'device', expectedWorkcopy: { id: workcopy.id, revision: workcopy.revision },
+      daemonDirectory: this.ports.directory,
+      targetPaths: fixedPaths ?? input.targetPaths, assertOwned: guard, readArtifact: async ref => { guard(); const value = await transport.artifact(ref); guard(); return { text: value.text, bodyDigest: value.artifact.bodyDigest } } })
     guard()
-    if (!source.ready) conflict('Fixed predecessor code is available but has not been applied to this directory.')
+    if (!source.ready) conflict('已取得代码版本，请先在本机副本应用该版本再继续。')
     return { executionId: previous.executionId, checkpointVersionId: checkpoint.versionId, checkpointDigest: checkpoint.digest, source }
   }
   private publish(binding: NativeTaskBinding, texts: Map<string, string>, guard: () => void): void {

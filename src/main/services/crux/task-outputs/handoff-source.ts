@@ -6,9 +6,11 @@ import { z } from 'zod'
 import { executionCodeSourceSchema, type ExecutionArtifactRef, type ExecutionCodeSource } from '../../../../shared/team-execution-artifacts'
 import { taskInputCanonical } from '../../../../shared/team-canonical'
 import { assertGitReadSafety } from '../../devtools-git'
-import { checkedGit, readGit, readGitWorkingTreeContent } from '../../git-readonly-reader'
+import { checkedGit, GIT_DIFF_CAP, readGit, readGitWorkingTreeContent } from '../../git-readonly-reader'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../../workcopy-use/identity'
 import { workcopyObservationSchema, type WorkcopyObservation } from '../../../../shared/workcopy-use'
+import { ProjectWorkflowInstallation } from '../../project-workflow-installation'
+import { cruxWorkProjectIdentity } from '../work-project'
 
 const hash = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
@@ -112,14 +114,30 @@ async function gitControl(root: string, expected?: WorkcopyObservation): Promise
   return { directory, common, revision: hash(taskInputCanonical({ identity: original, references })) }
 }
 
-function statusFacts(raw: string): { staged: boolean; blocked: boolean } {
+type HandoffFiles = { daemonDirectory?: string; selected?: ReadonlySet<string> }
+
+function statusFacts(raw: string, root: string, files?: HandoffFiles): { staged: boolean; blocked: boolean } {
   const records = raw.split('\0')
+  const installed = new Map<string, Set<string>>()
   let staged = false, blocked = false
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index]
     if (!record) continue
     if (!/^[ MADRCUT?!]{2} /.test(record)) reject('Unsupported Git status cannot establish code availability')
     const pair = record.slice(0, 2)
+    const path = record.slice(3)
+    const release = pair === '??' && files?.daemonDirectory && /^\.crux\/workflow\/releases\/([a-f0-9]{64})\//.exec(path)
+    if (release && files?.daemonDirectory) {
+      if (!installed.has(release[1])) {
+        const packages = new ProjectWorkflowInstallation(files.daemonDirectory)
+        installed.set(release[1], new Set(packages.verifiedReleaseFiles(root, cruxWorkProjectIdentity(root), release[1])))
+      }
+      if (installed.get(release[1])?.has(path)) continue
+    }
+    if (files?.selected) {
+      if (files.selected.has(path) && (pair === '??' || pair === ' M')) continue
+      reject('Unpublished working changes exist outside the selected files')
+    }
     blocked ||= pair === '??' || pair.includes('U') || pair === 'AA' || pair === 'DD'
     staged ||= pair[0] !== ' ' && pair[0] !== '?' && pair[0] !== '!'
     if (pair.includes('R') || pair.includes('C')) index += 1
@@ -127,7 +145,7 @@ function statusFacts(raw: string): { staged: boolean; blocked: boolean } {
   return { staged, blocked }
 }
 
-async function gitSnapshot(root: string, assertOwned: Owned['assertOwned'], expected?: WorkcopyObservation): Promise<{ revision: string; head: string; clean: boolean; diff: string }> {
+async function gitSnapshot(root: string, assertOwned: Owned['assertOwned'], expected?: WorkcopyObservation, handoff?: HandoffFiles): Promise<{ revision: string; head: string; clean: boolean; diff: string }> {
   await assertOwned()
   if (Object.keys(process.env).some(key => /^GIT_(?:GRAFT_FILE|SHALLOW_FILE)$/i.test(key) && process.env[key])) reject('External Git history overrides cannot establish a handoff')
   const control = await gitControl(root, expected)
@@ -143,7 +161,7 @@ async function gitSnapshot(root: string, assertOwned: Owned['assertOwned'], expe
   const entries = (await checkedGit(root, ['ls-files', '--stage', '-z'])).out
   if (entries.split('\0').some(entry => /^(120000|160000) /.test(entry))) reject('Linked files and submodules require a separately supported source')
   const status = (await checkedGit(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'])).out
-  const originalStatus = statusFacts(status)
+  const originalStatus = statusFacts(status, root, handoff)
   if (originalStatus.blocked) reject('Untracked or conflicted files must be explicitly delivered before code handoff')
   const head = oid.parse((await checkedGit(root, ['rev-parse', '--verify', 'HEAD'])).out.trim())
   // Physical hashes bound stability; the separate zero-stat index below proves content differences.
@@ -164,7 +182,7 @@ async function gitSnapshot(root: string, assertOwned: Owned['assertOwned'], expe
   await assertOwned()
   await assertGitReadSafety(root)
   const content = await readGitWorkingTreeContent(root, entries, head), diff = content.diff
-  const actualStatus = statusFacts(content.status)
+  const actualStatus = statusFacts(content.status, root, handoff)
   if (actualStatus.blocked) reject('Untracked or conflicted files changed during actual content verification')
   if ((await gitControl(root, expected)).revision !== control.revision) reject('Git workcopy control roots changed during observation')
   // Unstaged status can report a stat/size change that built-in normalization proves equivalent.
@@ -185,9 +203,16 @@ export async function captureGitPatch(input: Owned & { root: string; repositoryI
   return { text: before.diff, bodyDigest: hash(before.diff), byteLength: Buffer.byteLength(before.diff) }
 }
 
+async function verifyCommitRange(root: string, base: string, commit: string): Promise<void> {
+  await checkedGit(root, ['cat-file', '-e', `${commit}^{commit}`])
+  await checkedGit(root, ['merge-base', '--is-ancestor', base, commit])
+  const objects = (await checkedGit(root, ['rev-list', '--objects', '--missing=print', commit, base, '--'])).out
+  if (objects.split('\n').some(line => line.startsWith('?'))) reject('Required code objects are missing locally')
+}
+
 export async function verifyHandoffSource(input: Owned & { root?: string; source: ExecutionCodeSource; role?: 'source' | 'receiver'; requiredCode?: boolean; expectedWorkcopy?: WorkcopyObservation;
   readArtifact(ref: ExecutionArtifactRef): Promise<{ text: string; bodyDigest: string }>;
-  targetPaths?: Record<string, string> }): Promise<{ verification: 'native-read'; availability: 'available'; application: 'not-required' | 'available-not-applied' | 'applied'; ready: boolean; sourceDigest: string; observedAt: number }> {
+  daemonDirectory?: string; targetPaths?: Record<string, string> }): Promise<{ verification: 'native-read'; availability: 'available'; application: 'not-required' | 'available-not-applied' | 'applied'; ready: boolean; sourceDigest: string; observedAt: number }> {
   input = { ...input, source: executionCodeSourceSchema.parse(input.source), targetPaths: input.targetPaths ? { ...input.targetPaths } : undefined,
     expectedWorkcopy: input.expectedWorkcopy ? workcopyObservationSchema.parse(input.expectedWorkcopy) : undefined,
     assertOwned: input.assertOwned.bind(input), readArtifact: input.readArtifact.bind(input) }
@@ -215,38 +240,64 @@ export async function verifyHandoffSource(input: Owned & { root?: string; source
       selected.push({ path, digest: ref.bodyDigest })
     }
     await input.assertOwned()
+    if (input.root && source.repository) {
+      const paths = new Set(selected.map(file => file.path))
+      const observed = await gitSnapshot(input.root, input.assertOwned, input.expectedWorkcopy, {
+        daemonDirectory: input.daemonDirectory, selected: paths,
+      })
+      const { base } = source.repository
+      if (observed.head !== base) {
+        if (input.role !== 'receiver' || !applied || !observed.clean) reject('Selected files require the original Git base')
+        await verifyCommitRange(input.root, base, observed.head)
+        const changed = await checkedGit(input.root, ['diff', '--no-renames', '--no-ext-diff', '--no-textconv',
+          '--ignore-submodules=none', '--name-only', '-z', base, observed.head, '--'])
+        if (changed.out.split('\0').some(path => path && !paths.has(path))) reject('The receiver commit includes changes outside the selected files')
+        const tracked = await checkedGit(input.root, ['ls-tree', '-r', '-z', '--name-only', observed.head, '--'])
+        const committed = new Set(tracked.out.split('\0'))
+        if (selected.some(file => !committed.has(file.path))) reject('Selected files are missing from the receiver commit')
+        const after = await gitSnapshot(input.root, input.assertOwned, input.expectedWorkcopy, input)
+        if (after.revision !== observed.revision) reject('Receiver changed during selected file verification')
+      }
+    }
     for (const file of selected) if (input.root) await captureSelectedFile({ root: input.root, relativePath: file.path, expectedDigest: file.digest, assertOwned: input.assertOwned })
     return result(applied ? 'applied' : 'available-not-applied')
   }
   if (!input.root) reject('Select an owned repository to verify Git code')
-  const root = await safeRoot(input.root), before = await gitSnapshot(root.root, input.assertOwned, input.expectedWorkcopy)
+  const root = await safeRoot(input.root), before = await gitSnapshot(root.root, input.assertOwned, input.expectedWorkcopy, input)
   await checkedGit(root.root, ['cat-file', '-e', `${source.base}^{commit}`])
   let application: 'available-not-applied' | 'applied'
   if (source.kind === 'git-commit') {
-    await checkedGit(root.root, ['cat-file', '-e', `${source.commit}^{commit}`])
-    await checkedGit(root.root, ['merge-base', '--is-ancestor', source.base, source.commit])
-    const objects = (await checkedGit(root.root, ['rev-list', '--objects', '--missing=print', source.commit, source.base, '--'])).out
-    if (objects.split('\n').some(line => line.startsWith('?'))) reject('Required code objects are missing locally')
+    await verifyCommitRange(root.root, source.base, source.commit)
     if (!before.clean) reject('Unpublished working changes are outside the fixed commit')
     application = before.head === source.commit ? 'applied' : 'available-not-applied'
     if (input.role === 'source' && application !== 'applied') reject('The selected source commit is not the actual clean source tree')
   } else {
     const patch = await read(source.patch)
     if ((await safeRoot(input.root)).identity !== root.identity) reject('Selected directory changed while reading the patch')
-    if (Buffer.byteLength(patch) > 128 * 1024 || !patch.startsWith('diff --git ')) reject('Only a bounded Git patch is supported')
+    if (Buffer.byteLength(patch) > GIT_DIFF_CAP || !patch.startsWith('diff --git ')) reject('Only a bounded Git patch is supported')
     if (input.role === 'source') {
       if (before.head !== source.base || before.diff !== patch) reject('Actual source changes differ from the selected patch')
       application = 'applied'
     } else {
-      if (before.head !== source.base || !before.clean && before.diff !== patch) reject('Receiver must expose the exact clean base or the exact already applied patch')
-      const applied = !before.clean && before.diff === patch
+      const committed = before.head !== source.base
+      if (committed) {
+        if (input.role !== 'receiver' || !before.clean) reject('Receiver commit must have no unpublished working changes')
+        await verifyCommitRange(root.root, source.base, before.head)
+        // Collaboration starts from a clean HEAD. Match the complete tree delta, including new files.
+        const delta = await checkedGit(root.root, [
+          'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color', '--ignore-submodules=none',
+          '--binary', '--full-index', '--src-prefix=a/', '--dst-prefix=b/', source.base, before.head, '--',
+        ], { maxBytes: GIT_DIFF_CAP })
+        if (delta.out !== patch) reject('Receiver commit differs from the original delivery patch')
+      } else if (!before.clean && before.diff !== patch) reject('Receiver must expose the exact clean base or the exact already applied patch')
+      const applied = committed || !before.clean
       const checked = await readGit(root.root, ['apply', '--check', ...(applied ? ['--reverse'] : []), '--whitespace=nowarn', '-'], { stdin: patch, maxBytes: 32768 })
       if (checked.code !== 0) reject('Selected patch cannot be applied to the actual receiver tree')
       application = applied ? 'applied' : 'available-not-applied'
     }
   }
   await input.assertOwned()
-  const after = await gitSnapshot(root.root, input.assertOwned, input.expectedWorkcopy)
+  const after = await gitSnapshot(root.root, input.assertOwned, input.expectedWorkcopy, input)
   if (before.revision !== after.revision || (await safeRoot(input.root)).identity !== root.identity) reject('Code source changed during verification')
   return result(application)
 }

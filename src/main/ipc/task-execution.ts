@@ -18,6 +18,7 @@ import {
   taskExecutionSyncOutputsInputSchema,
 } from '../../shared/task-execution-session'
 import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
+import { personalLaunchGuard } from '../services/crux/personal/launch'
 import { captureAppWindowDocument } from '../services/window-navigation'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
@@ -136,14 +137,18 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     ipcInvoke.taskExecution.launch,
     deps,
     taskExecutionLaunchRequestSchema,
-    (req, _window, current) => orchestrator.launch(req, current),
+    async (req, _window, current) => orchestrator.launch(req, await personalLaunchGuard(req, current)),
   )
 
   registerValidated(
     ipcInvoke.taskExecution.steer,
     deps,
     taskExecutionSteerInputSchema,
-    (input, _window, current) => orchestrator.steer(input, current),
+    async (input, _window, current) => {
+      const session = await orchestrator.get(input.sessionId)
+      if (!session.ok) return session
+      return orchestrator.steer(input, await personalLaunchGuard(session.data, current))
+    },
   )
 
   registerValidated(
@@ -164,7 +169,11 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     ipcInvoke.taskExecution.handToBot,
     deps,
     taskExecutionHandToBotInputSchema,
-    (input, _window, current) => orchestrator.handToBot(input, current),
+    async (input, _window, current) => {
+      const session = await orchestrator.get(input.sessionId)
+      if (!session.ok) return session
+      return orchestrator.handToBot(input, await personalLaunchGuard(session.data, current))
+    },
   )
 
   registerValidated(
@@ -193,6 +202,17 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     deps,
     taskExecutionSessionIdSchema,
     (sessionId) => orchestrator.adoptChanges(sessionId),
+  )
+
+  registerValidated(
+    ipcInvoke.taskExecution.readArtifact,
+    deps,
+    z.strictObject({
+      sessionId: taskExecutionSessionIdSchema,
+      runId: z.string().min(1).max(512),
+      path: z.string().min(1).max(256),
+    }),
+    (input, _window, current) => orchestrator.readArtifact(input, current),
   )
 
   registerValidated(

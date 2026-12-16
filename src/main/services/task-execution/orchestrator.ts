@@ -2,6 +2,7 @@ import { profileRoot } from '../../platform/storage-paths'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { TaskSessionStore } from './session-store'
+import { continuousDigest, directFileWrites, isDirectPersonalDelivery, observeTurnDelivery, settledTaskStatus, taskRun } from './turn-continuity'
 import { OrphanReconciler } from './orphan-reconciler'
 import { basename, join } from 'node:path'
 import { app, dialog, type BrowserWindow } from 'electron'
@@ -22,6 +23,7 @@ import type { ConversationDriverSummary } from '../../../shared/conversation/dri
 import { BOT_DAEMON } from '../../../shared/bot-domain'
 import { providerIdSchema } from '../../../shared/integrations'
 import { ipcEvent } from '../../../shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
 import {
   type TaskExecutionApproval,
   type TaskExecutionBotDelegation,
@@ -46,6 +48,7 @@ import {
   type TaskExecutionStep,
   type TaskExecutionSyncOutputsInput,
   type TaskExecutionWorkspace,
+  type TaskTurnDelivery,
   formatUserFacingExecutionError,
   isActiveTaskExecutionStatus,
   panelSelectionError,
@@ -73,12 +76,15 @@ import {
   describeConversationDriver,
   listConversationDrivers,
   readConversationEventDelta,
+  readConversationCommand,
   readConversationThread,
+  readConversationThreadCommand,
 } from '../daemon-client/conversation'
 import { daemonManager } from '../daemon-client/manager'
 import { observeConversationWorkspace } from '../daemon-client/runtime'
 import { createExternalWorkClient } from '../daemon-client/provider-workspaces'
-import { checkedDirectory, directoryIdentity, pathKey } from '../private-conversations/files'
+import { checkedDirectory, directoryIdentity, hash, pathKey } from '../private-conversations/files'
+import { workbenchFile } from '../project-workbench/files'
 import {
   assertPanelDirectories,
   assertPanelPurpose,
@@ -118,6 +124,9 @@ const MAX_CONSECUTIVE_POLL_FAILURES = 4
 
 const FATAL_POLL_CODES = new Set(['E_NOT_FOUND', 'E_DENIED', 'E_VERSION'])
 
+type ConversationInput = Parameters<typeof applyConversationCommand>[1]
+type MessageCommand = Extract<ConversationThreadCommand, { type: 'message.dispatch' }>
+
 interface SessionPoller {
   stopped: boolean
   cursor?: ConversationThreadEventCursor
@@ -129,6 +138,23 @@ interface SessionPoller {
 
 function isNonGitParent(workspace: TaskExecutionWorkspace): boolean {
   return workspace.baseBranch === 'multi-repo' && !existsSync(join(workspace.repoRoot, '.git'))
+}
+
+async function refreshDelivery(session: TaskExecutionSession, writes?: ReturnType<typeof directFileWrites>): Promise<TaskExecutionDelivery> {
+  const cwd = assertPanelDirectories(session.workspace)
+  const previous = session.delivery
+  // A new turn replaces the previous tool evidence. A check or sync only revalidates known paths.
+  const candidates = isDirectPersonalDelivery(session)
+    ? writes ?? previous?.artifacts.filter(artifact => artifact.verifiedExists)
+    : undefined
+  const collected = await collectDelivery(cwd, previous?.baseSha, session.workspace.isolation !== 'worktree',
+    session.workspace.childWorktrees, candidates)
+  return {
+    ...previous,
+    ...collected,
+    baseSha: previous?.baseSha ?? collected.baseSha,
+    checks: previous?.checks ?? collected.checks,
+  }
 }
 
 function fail<T>(error: string, code?: string): TaskExecutionResult<T> {
@@ -247,6 +273,7 @@ export class TaskExecutionOrchestrator {
     const activeDirNames = new Set<string>()
     for (const session of this.sessions.values()) {
       activeDirNames.add(session.id)
+      if (session.status === 'reconciling' || session.status === 'stopping') void this.resumeObservation(session)
       if (session.workspace.worktreePath) {
         activeDirNames.add(basename(session.workspace.worktreePath))
       }
@@ -322,6 +349,7 @@ export class TaskExecutionOrchestrator {
     const selectedModel = getSettings().acp?.runtimeDefaults?.[driver.instanceId]?.modelId || descriptor.selectedModel
     return {
       ...summary,
+      supportsSteer: descriptor.actions.steer?.state === 'verified',
       configurationKey: descriptor.configurationKey,
       models: descriptor.models.map(model => ({ ...model, displayName: model.displayName || model.id })),
       options: descriptor.options.filter(option => option.turnSelectable).map(option => ({
@@ -374,6 +402,7 @@ export class TaskExecutionOrchestrator {
     }
     return {
       driverKind: chosen.driverKind,
+      supportsSteer: chosen.supportsSteer,
       instanceId: chosen.instanceId,
       configurationKey: chosen.configurationKey,
       model: req.model,
@@ -405,7 +434,7 @@ export class TaskExecutionOrchestrator {
     const runningStates = Array.from(this.sessions.values()).filter(
       (s) =>
         s.id !== excludeSessionId &&
-        (s.status === 'preparing' || s.status === 'running' || s.status === 'awaiting_approval'),
+        s.status !== 'queued' && isActiveTaskExecutionStatus(s.status),
     )
 
     const execKey = this.executorConcurrencyKey(req.executor)
@@ -577,23 +606,26 @@ export class TaskExecutionOrchestrator {
     snapshot: ConversationThreadSnapshot,
   ): TaskExecutionSession {
     const now = new Date().toISOString()
-    let next = session
-
-    const latestRun = snapshot.runs[snapshot.runs.length - 1]
+    if (snapshot.thread.id !== session.threadId || snapshot.cursor.threadId !== session.threadId ||
+      session.turnDelivery?.storageId && session.turnDelivery.storageId !== snapshot.cursor.storageId) {
+      throw new Error('原会话存储已变化，须核对原执行记录。')
+    }
+    let next = observeTurnDelivery(session, snapshot)
+    const latestRun = taskRun(snapshot, next)
     if (latestRun) {
       const runStatus = latestRun.status
-      if (runStatus === 'running' || runStatus === 'starting' || runStatus === 'queued') {
+      if (latestRun.outcomeUnknown || next.turnDelivery?.state === 'unknown') {
+        next = { ...next, status: 'reconciling', error: '原发送或工具结果待核对，已保留现场。' }
+      } else if (!settledTaskStatus(latestRun)) {
         next = {
           ...next,
           activeRunId: latestRun.id,
-          status: next.status === 'awaiting_approval' ? 'awaiting_approval' : 'running',
+          status: next.stopIntent || latestRun.lifecycle?.stopRequested ? 'stopping' : 'running',
           finishedAt: undefined,
           error: undefined,
         }
       } else {
-        if (next.activeRunId === latestRun.id) {
-          next = { ...next, activeRunId: undefined }
-        }
+        next = { ...next, activeRunId: undefined, error: undefined }
         if (runStatus === 'failed') {
           const cached = this.runFailureCache.get(next.id)?.get(latestRun.id)
           const extracted = extractRunFailureMessage(latestRun, cached)
@@ -645,7 +677,7 @@ export class TaskExecutionOrchestrator {
 
     for (const req of snapshot.runtimeRequests) {
       const existing = approvalsById.get(req.requestId)
-      if (req.status === 'pending') {
+      if (req.status === 'pending' && req.runId === next.activeRunId) {
         if (!existing) {
           approvalsById.set(req.requestId, mapRuntimeRequestToApproval(req))
           approvalsChanged = true
@@ -665,6 +697,7 @@ export class TaskExecutionOrchestrator {
 
     let nextStatus: TaskExecutionStatus = next.status
     const allowAwaitingApproval =
+      next.status !== 'stopping' && next.status !== 'reconciling' &&
       next.status !== 'failed' &&
       (next.status !== 'stopped' || next.botDelegation?.state === 'driving')
     if (hasPendingApproval && allowAwaitingApproval) {
@@ -688,26 +721,11 @@ export class TaskExecutionOrchestrator {
     page: ConversationThreadEventPage,
   ): {
     session: TaskExecutionSession
-    terminalRunStatus?: 'completed' | 'failed' | 'stopped'
-    error?: string
     needSnapshotSync?: boolean
   } {
     if (page.kind === 'reset') {
       const merged = this.mergeSnapshotIntoSession(session, page.snapshot)
-      const lastRun = page.snapshot.runs[page.snapshot.runs.length - 1]
-      let terminalRunStatus: 'completed' | 'failed' | 'stopped' | undefined
-      let runError: string | undefined
-      if (lastRun) {
-        if (lastRun.status === 'completed') terminalRunStatus = 'completed'
-        else if (lastRun.status === 'failed') {
-          terminalRunStatus = 'failed'
-          const cached = this.runFailureCache.get(session.id)?.get(lastRun.id)
-          runError = extractRunFailureMessage(lastRun, cached)
-        } else if (lastRun.status === 'cancelled' || lastRun.status === 'interrupted') {
-          terminalRunStatus = 'stopped'
-        }
-      }
-      return { session: merged, terminalRunStatus, error: runError }
+      return { session: merged, needSnapshotSync: true }
     }
 
     let next = session
@@ -719,8 +737,6 @@ export class TaskExecutionOrchestrator {
       this.runFailureCache.get(next.id) ?? new Map<string, string>()
 
     let changed = false
-    let terminalRunStatus: 'completed' | 'failed' | 'stopped' | undefined
-    let runError: string | undefined
     let needSnapshotSync = false
 
     const turnIndex = Math.max(0, messages.filter((m) => m.role === 'user').length - 1)
@@ -728,6 +744,7 @@ export class TaskExecutionOrchestrator {
     for (const entry of page.events) {
       const ev = entry.event
       if (ev.type === 'crux.run-evidence') {
+        if (next.turnDelivery && next.turnDelivery.state !== 'delivered') needSnapshotSync = true
         if (typeof ev.payload.failure === 'string' && ev.payload.failure.trim()) {
           failureMap.set(ev.runId, ev.payload.failure.trim())
         }
@@ -805,12 +822,8 @@ export class TaskExecutionOrchestrator {
             })
             changed = true
           }
-        } else if (lc.kind === 'run') {
-          if (lc.phase === 'settled' && !terminalRunStatus) {
-            needSnapshotSync = true
-          } else if (lc.phase === 'stop-unconfirmed') {
-            needSnapshotSync = true
-          }
+        } else if (lc.kind === 'run' || lc.kind === 'queue' || lc.kind === 'thread-reset') {
+          needSnapshotSync = true
         }
         continue
       }
@@ -865,33 +878,8 @@ export class TaskExecutionOrchestrator {
       }
 
       if (ev.type === 'run.created' || ev.type === 'run.updated') {
-        const run = ev.payload
-        const runStatus = run.status
-        if (runStatus === 'running' || runStatus === 'starting' || runStatus === 'queued') {
-          if (next.activeRunId !== run.id || next.status !== 'running') {
-            next = {
-              ...next,
-              activeRunId: run.id,
-              status: 'running',
-              finishedAt: undefined,
-              error: undefined,
-            }
-            changed = true
-          }
-        } else {
-          if (next.activeRunId === run.id) {
-            next = { ...next, activeRunId: undefined }
-            changed = true
-          }
-          if (runStatus === 'completed') {
-            terminalRunStatus = 'completed'
-          } else if (runStatus === 'failed') {
-            terminalRunStatus = 'failed'
-            runError = extractRunFailureMessage(run, failureMap.get(run.id))
-          } else if (runStatus === 'cancelled' || runStatus === 'interrupted') {
-            terminalRunStatus = 'stopped'
-          }
-        }
+        // A late event, queued turn or steer receipt cannot settle the writer.
+        needSnapshotSync = true
       }
     }
 
@@ -900,7 +888,8 @@ export class TaskExecutionOrchestrator {
     const hasPendingApproval = approvals.some((a) => !a.resolvedAt)
     let status = next.status
     const allowAwaitingApproval =
-      status !== 'failed' && (status !== 'stopped' || next.botDelegation?.state === 'driving')
+      status !== 'failed' && status !== 'stopping' && status !== 'reconciling' &&
+      (status !== 'stopped' || next.botDelegation?.state === 'driving')
     if (hasPendingApproval && allowAwaitingApproval) {
       if (status !== 'awaiting_approval') {
         status = 'awaiting_approval'
@@ -922,36 +911,23 @@ export class TaskExecutionOrchestrator {
       }
     }
 
-    return { session: next, terminalRunStatus, error: runError, needSnapshotSync }
+    return { session: next, needSnapshotSync }
   }
 
   private async finalizeRunSettlement(
     sessionId: string,
     terminalStatus: 'completed' | 'failed' | 'stopped',
+    snapshot: ConversationThreadSnapshot | undefined,
     runError?: string,
   ): Promise<void> {
     const current = this.sessions.get(sessionId)
     if (!current) return
 
-    const executionCwd = this.executionCwdFor(current)
-    let nextDelivery: TaskExecutionDelivery | undefined = current.delivery
-
+    let nextDelivery: TaskExecutionDelivery
     try {
-      const collected = await collectDelivery(
-        executionCwd,
-        current.delivery?.baseSha,
-        current.workspace.isolation !== 'worktree',
-        current.workspace.childWorktrees,
-      )
-      nextDelivery = {
-        ...current.delivery,
-        baseSha: current.delivery?.baseSha ?? collected.baseSha,
-        files: collected.files,
-        checks: current.delivery?.checks ?? collected.checks,
-        artifacts: collected.artifacts,
-      }
+      nextDelivery = await refreshDelivery(current, snapshot ? directFileWrites(current, snapshot) : [])
     } catch {
-      // 保留现有交付摘要
+      nextDelivery = { ...current.delivery, comparison: 'unavailable', files: [], artifacts: [], checks: current.delivery?.checks ?? [] }
     }
 
     let finalStatus: TaskExecutionStatus = terminalStatus
@@ -965,6 +941,7 @@ export class TaskExecutionOrchestrator {
       ...current,
       status: finalStatus,
       activeRunId: undefined,
+      stopIntent: undefined,
       delivery: nextDelivery,
       error: terminalStatus === 'failed' ? runError ?? current.error : current.error,
       updatedAt: now,
@@ -972,6 +949,31 @@ export class TaskExecutionOrchestrator {
     }
     this.saveAndEmit(finalized)
     void this.drainQueuedSessions()
+  }
+
+  private async resumeObservation(session: TaskExecutionSession): Promise<void> {
+    if (this.pollers.has(session.id) || this.disposed) return
+    try {
+      const root = assertPanelDirectories(session.workspace)
+      const current = () => !this.disposed && this.sessions.get(session.id) === session &&
+        assertPanelDirectories(session.workspace) === root
+      const original = session.turnDelivery
+      if (!session.threadId && original?.kind === 'initial') {
+        const read = await readConversationCommand(root, original.commandId, current)
+        const receipt = read.ok ? read.receipt : null
+        if (!receipt || !current() || receipt.commandId !== original.commandId || receipt.messageId !== original.messageId ||
+          !receipt.threadId || !receipt.runId) return
+        this.saveAndEmit({ ...session, threadId: receipt.threadId, activeRunId: receipt.runId,
+          turnDelivery: { ...original, runId: receipt.runId }, updatedAt: new Date().toISOString() })
+      } else if (!session.threadId || !current()) return
+      if (session.stopIntent && !session.stopIntent.runId) {
+        void this.stop(session.id)
+        return
+      }
+      this.startPoller(session.id)
+    } catch {
+      // Keep the persisted intent and owner for a later read, including missing directories.
+    }
   }
 
   private stopPoller(sessionId: string): void {
@@ -1014,14 +1016,13 @@ export class TaskExecutionOrchestrator {
         const now = new Date().toISOString()
         this.saveAndEmit({
           ...latestSession,
-          status: 'failed',
-          activeRunId: undefined,
+          status: 'reconciling',
           error: formatUserFacingExecutionError(
             err ?? (code ? { code } : undefined),
             '同步执行状态失败，后台连接已中断。',
           ),
           updatedAt: now,
-          finishedAt: now,
+          finishedAt: undefined,
         })
       }
       this.stopPoller(sessionId)
@@ -1057,7 +1058,7 @@ export class TaskExecutionOrchestrator {
           const latest = this.sessions.get(sessionId)
           if (!latest || !latest.threadId || poller.stopped) return
 
-          const executionCwd = this.executionCwdFor(latest)
+          const executionCwd = assertPanelDirectories(latest.workspace)
 
           if (!poller.cursor) {
             const snapRes = await readConversationThread(
@@ -1075,26 +1076,19 @@ export class TaskExecutionOrchestrator {
             if (synced !== latest) {
               this.saveAndEmit(synced)
             }
-            const lastRun = snapRes.runs[snapRes.runs.length - 1]
-            if (
-              lastRun &&
-              (lastRun.status === 'completed' ||
-                lastRun.status === 'failed' ||
-                lastRun.status === 'cancelled' ||
-                lastRun.status === 'interrupted') &&
-              latest.botDelegation?.state !== 'driving'
-            ) {
-              const settledStatus =
-                lastRun.status === 'completed'
-                  ? 'completed'
-                  : lastRun.status === 'failed'
-                    ? 'failed'
-                    : 'stopped'
+            const lastRun = taskRun(snapRes, synced)
+            const settledStatus = settledTaskStatus(lastRun)
+            if (lastRun && settledStatus && synced.turnDelivery?.state !== 'unknown' &&
+              !(synced.turnDelivery?.kind === 'steer' && ['pending', 'queued'].includes(synced.turnDelivery.state))) {
+              if (latest.botDelegation?.state === 'driving') {
+                await this.refreshBotDelegationState(sessionId, settledStatus, snapRes)
+                return
+              }
               const initialRunError =
                 settledStatus === 'failed'
                   ? extractRunFailureMessage(lastRun, this.runFailureCache.get(sessionId)?.get(lastRun.id))
                   : undefined
-              await this.finalizeRunSettlement(sessionId, settledStatus, initialRunError)
+              await this.finalizeRunSettlement(sessionId, settledStatus, snapRes, initialRunError)
               this.stopPoller(sessionId)
               return
             }
@@ -1131,19 +1125,6 @@ export class TaskExecutionOrchestrator {
             if (applied.needSnapshotSync) {
               needSnapshotSync = true
             }
-            if (applied.terminalRunStatus) {
-              if (applied.session.botDelegation?.state === 'driving') {
-                await this.refreshBotDelegationState(sessionId, applied.terminalRunStatus)
-              } else {
-                await this.finalizeRunSettlement(
-                  sessionId,
-                  applied.terminalRunStatus,
-                  applied.error,
-                )
-                this.stopPoller(sessionId)
-              }
-              return
-            }
             if (deltaRes.page.kind !== 'events' || !deltaRes.page.hasMore) {
               break
             }
@@ -1155,6 +1136,8 @@ export class TaskExecutionOrchestrator {
           if (needSnapshotSync && !poller.stopped) {
             poller.cursor = undefined
             hasMoreWork = true
+          } else if (this.sessions.get(sessionId)?.status === 'reconciling') {
+            poller.cursor = undefined
           }
         })
       } catch (error) {
@@ -1196,6 +1179,7 @@ export class TaskExecutionOrchestrator {
   private async refreshBotDelegationState(
     sessionId: string,
     lastRunStatus: 'completed' | 'failed' | 'stopped',
+    snapshot: ConversationThreadSnapshot,
   ): Promise<void> {
     const session = this.sessions.get(sessionId)
     if (!session || !session.threadId || !session.botDelegation) return
@@ -1209,7 +1193,7 @@ export class TaskExecutionOrchestrator {
           botDelegation: { ...session.botDelegation, state: 'released' },
         }
         this.sessions.save(releasedSession)
-        await this.finalizeRunSettlement(sessionId, lastRunStatus)
+        await this.finalizeRunSettlement(sessionId, lastRunStatus, snapshot)
         this.stopPoller(sessionId)
         return
       }
@@ -1255,7 +1239,8 @@ export class TaskExecutionOrchestrator {
       if (!session) {
         return fail('未找到对应的任务执行会话', 'NOT_FOUND')
       }
-      return succeed(session)
+      if (session.status === 'reconciling' || session.status === 'stopping') await this.resumeObservation(session)
+      return succeed(this.sessions.get(sessionId) ?? session)
     } catch (error) {
       return fail(formatUserFacingExecutionError(error, '读取任务执行会话失败'))
     }
@@ -1345,6 +1330,7 @@ export class TaskExecutionOrchestrator {
     const preparingSession: TaskExecutionSession = {
       id: sessionId,
       sourceDigest: source.digest,
+      continuationDigest: source.continuationDigest,
       workspaceKey: req.workspaceKey,
       spaceId: req.spaceId,
       taskId: req.taskId,
@@ -1408,7 +1394,7 @@ export class TaskExecutionOrchestrator {
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
     const original = this.sessions.get(sessionId)
     if (!original) return fail('已取消任务启动。')
-    const { createdAt, sourceDigest } = original
+    const { createdAt, sourceDigest, continuationDigest } = original
 
     let prepared: TaskExecutionWorkspace | undefined
     let submitted = false
@@ -1500,6 +1486,7 @@ export class TaskExecutionOrchestrator {
             ? { baseSha, files: [], checks: [], artifacts: [] }
             : undefined,
           sourceDigest,
+          continuationDigest,
           queueReason: undefined,
           maxConcurrency: req.maxConcurrency,
           createdAt,
@@ -1513,6 +1500,7 @@ export class TaskExecutionOrchestrator {
 
       const initialMessages: TaskExecutionMessage[] = []
       const initialMessageId = randomUUID()
+      const commandId = randomUUID()
       if (wire.userPrompt) {
         initialMessages.push({
           id: initialMessageId,
@@ -1581,6 +1569,8 @@ export class TaskExecutionOrchestrator {
           ? { baseSha, files: [], checks: [], artifacts: [] }
           : undefined,
         sourceDigest,
+        continuationDigest,
+        turnDelivery: { commandId, messageId: initialMessageId, kind: 'initial', state: 'pending', digest: wire.contextDigest, sourceDigest },
         queueReason: undefined,
         maxConcurrency: req.maxConcurrency,
         createdAt,
@@ -1605,7 +1595,7 @@ export class TaskExecutionOrchestrator {
           model: engine.model,
           ...(engine.modelOptions?.length ? { options: engine.modelOptions } : {}),
           instanceId: engine.instanceId,
-          commandId: randomUUID(),
+          commandId,
           messageId: initialMessageId,
           runtimeMode: req.runtimeMode,
           interactionMode: 'default',
@@ -1634,12 +1624,14 @@ export class TaskExecutionOrchestrator {
         const translatedError = formatUserFacingExecutionError(threadRes, '创建执行线程失败')
         this.saveAndEmit({
           ...initialSession,
-          status: stopped ? 'stopped' : 'failed',
+          status: stopped ? 'stopped' : notAdmitted ? 'failed' : 'reconciling',
+          stopIntent: notAdmitted ? undefined : this.sessions.get(sessionId)?.stopIntent,
+          turnDelivery: notAdmitted ? undefined : initialSession.turnDelivery,
           ...(stopped && { manualStartReady: true as const }),
           messages: notAdmitted ? [] : initialSession.messages,
           error: stopped ? undefined : translatedError,
           updatedAt: failedAt,
-          finishedAt: failedAt,
+          finishedAt: notAdmitted ? failedAt : undefined,
         })
         void this.drainQueuedSessions()
         return fail(translatedError, threadRes.code)
@@ -1660,70 +1652,26 @@ export class TaskExecutionOrchestrator {
           },
           () => !this.disposed,
         )
-        submitted = !removed.ok
+        submitted = !removed.ok || removed.receipt.dispatch !== 'completed'
         await discardPreparedWorktree()
         return fail('已取消任务启动', 'CANCELLED')
       }
 
-      // 若用户在建线程期间点了「停止/打断首轮」，温和打断刚建好的首轮回合，但保留线程与工作区供随时发下一条指令
-      if (this.stopRequestedDuringPreparation.has(sessionId)) {
-        this.stopRequestedDuringPreparation.delete(sessionId)
-        const interruptRes = threadRes.runId
-          ? await applyConversationCommand(
-              executionCwd,
-              {
-                command: {
-                  type: 'run.interrupt',
-                  commandId: randomUUID(),
-                  threadId: threadRes.threadId,
-                  runId: threadRes.runId,
-                },
-              },
-              () => !this.disposed,
-            ).catch(() => ({ ok: false as const }))
-          : { ok: false as const }
-        if (!interruptRes.ok) {
-          await applyConversationCommand(
-            executionCwd,
-            {
-              command: {
-                type: 'thread.stop',
-                commandId: randomUUID(),
-                threadId: threadRes.threadId,
-                ...(threadRes.runId ? { runId: threadRes.runId } : {}),
-              },
-            },
-            () => !this.disposed,
-          ).catch(() => undefined)
-        }
-        const stoppedAt = new Date().toISOString()
-        const stoppedSession = this.saveAndEmit({
-          ...initialSession,
-          status: 'stopped',
-          threadId: threadRes.threadId,
-          activeRunId: undefined,
-          steps: initialSession.steps.map((step) =>
-            step.status === 'running' ? { ...step, status: 'done', finishedAt: stoppedAt } : step,
-          ),
-          updatedAt: stoppedAt,
-          finishedAt: stoppedAt,
-        })
-        void this.drainQueuedSessions()
-        return succeed(stoppedSession)
-      }
-
+      const stopAfterCreation = this.stopRequestedDuringPreparation.delete(sessionId)
       const runningAt = new Date().toISOString()
       const runningSession = this.saveAndEmit({
         ...initialSession,
         status: 'running',
         threadId: threadRes.threadId,
         activeRunId: threadRes.runId ?? undefined,
+        stopIntent: this.sessions.get(sessionId)?.stopIntent,
         steps: initialSession.steps.map((step) =>
           step.status === 'running' ? { ...step, status: 'done', finishedAt: runningAt } : step,
         ),
         updatedAt: runningAt,
       })
 
+      if (stopAfterCreation) return this.stop(sessionId)
       this.startPoller(sessionId)
       return succeed(runningSession)
     } catch (error) {
@@ -1733,16 +1681,16 @@ export class TaskExecutionOrchestrator {
       const existing = this.sessions.get(sessionId)
       const translated = formatUserFacingExecutionError(error, '启动任务执行会话失败') +
         (cleaned ? '' : ' 原工作树未能安全回收，请核对目录。')
-      if (existing && (existing.status === 'preparing' || existing.status === 'queued')) {
+      if (existing && (existing.status === 'preparing' || existing.status === 'queued' || existing.status === 'stopping')) {
         const failedAt = new Date().toISOString()
         this.saveAndEmit({
           ...existing,
           ...(prepared && { workspace: prepared }),
-          status: 'failed',
+          status: submitted ? 'reconciling' : 'failed',
           queueReason: undefined,
           error: translated,
           updatedAt: failedAt,
-          finishedAt: failedAt,
+          finishedAt: submitted ? undefined : failedAt,
         })
       }
       void this.drainQueuedSessions()
@@ -1750,7 +1698,10 @@ export class TaskExecutionOrchestrator {
     }
   }
 
-  private async authorizeInput(session: TaskExecutionSession, current: () => boolean) {
+  private async authorizeInput(session: TaskExecutionSession, current: () => boolean, followUp = false) {
+    if (session.stopIntent || session.status === 'stopping' || session.status === 'reconciling') {
+      throw new Error('请先核对原回合和工具的执行结果。')
+    }
     assertPanelPurpose(session)
     if (!session.threadId && (session.status !== 'stopped' || !session.manualStartReady || !session.brief.contextSnapshot ||
       !session.engine.configurationKey || !session.workspace.repoIdentity || !session.sourceDigest ||
@@ -1762,7 +1713,7 @@ export class TaskExecutionOrchestrator {
       this.sessions.assertCurrent(session.id)
       return !this.disposed && current() && !this.stopping.has(session.id) &&
         !this.stopRequestedDuringPreparation.has(session.id) && assertPanelDirectories(session.workspace) === executionCwd
-    })
+    }, followUp ? 'follow-up' : 'original')
     const isCurrent = (expected = session): boolean => this.sessions.get(session.id) === expected && source.isCurrent()
     if (!isCurrent()) throw new Error('原任务或会话已变化，已取消发送。')
     let snapshot: ConversationThreadSnapshot | undefined
@@ -1778,9 +1729,143 @@ export class TaskExecutionOrchestrator {
       }
       snapshot = read
     }
-    await this.resolveEngine(executionCwd, session.engine, isCurrent)
+    const engine = await this.resolveEngine(executionCwd, session.engine, isCurrent)
     if (!isCurrent()) throw new Error('原任务或会话已变化，已取消发送。')
-    return { executionCwd, snapshot, isCurrent }
+    return { executionCwd, snapshot, isCurrent, source, engine }
+  }
+
+  async applyPanelCommand(root: string, body: ConversationInput, current: () => boolean) {
+    const { command } = body
+    if (body.task || command.type !== 'message.dispatch' && command.type !== 'queued-message.promote-to-steer') {
+      return applyConversationCommand(root, body, current)
+    }
+    const panel = this.findSessionByThreadId(command.threadId)
+    if (!panel) return applyConversationCommand(root, body, current)
+    return this.withSessionLock(panel.id, async () => {
+      const session = this.sessions.get(panel.id)
+      if (!session || session.threadId !== command.threadId || pathKey(this.executionCwdFor(session)) !== pathKey(root)) {
+        return ipcFail(IpcErrorCode.Conflict, '原会话或目录已变化。', { commandId: command.commandId, outcome: 'not-admitted' })
+      }
+      if (command.type === 'queued-message.promote-to-steer') {
+        try {
+          const { executionCwd, snapshot, isCurrent, source } = await this.authorizeInput(session, current, true)
+          const queued = session.turnDelivery
+          const target = snapshot?.runs.find(run => run.id === command.targetRunId)
+          if (!snapshot || !target?.nativeTurnId || target.status !== 'running' || !queued ||
+            queued.runId !== command.queuedRunId || queued.sourceDigest !== source.digest ||
+            queued.storageId !== snapshot.cursor.storageId || session.botDelegation?.state === 'driving') {
+            throw new Error('排队时的任务要求或目标回合已变化，请核对后再补充。')
+          }
+          const result = await applyConversationCommand(executionCwd, body, isCurrent)
+          if (result.ok || !('outcome' in result) || result.outcome !== 'not-admitted') {
+            this.saveAndEmit({ ...session, turnDelivery: {
+              ...queued, kind: 'steer', commandId: command.commandId, targetRunId: target.id,
+              nativeTurnId: target.nativeTurnId, nativeThreadId: target.providerThreadId ?? undefined,
+              state: result.ok ? 'pending' : 'unknown',
+            } })
+            this.startPoller(session.id)
+          }
+          return result
+        } catch (error) {
+          return ipcFail(IpcErrorCode.Conflict, formatUserFacingExecutionError(error, '核对排队消息失败。'),
+            { commandId: command.commandId, outcome: 'not-admitted' })
+        }
+      }
+      return this.sendFollowUp(session, command, current, undefined, body)
+    })
+  }
+
+  private async sendFollowUp(session: TaskExecutionSession, command: MessageCommand, current: () => boolean,
+    input?: TaskExecutionSteerInput, body?: ConversationInput): ReturnType<typeof applyConversationCommand> {
+    const { commandId, messageId } = command
+    let submitted = false
+    try {
+      if (session.turnDelivery?.commandId === commandId) {
+        if (session.turnDelivery.messageId !== messageId || session.turnDelivery.commandDigest !== hash(JSON.stringify(command))) {
+          throw new Error('原命令对应另一条补充，请核对原发送。')
+        }
+        const prior = await readConversationThreadCommand(assertPanelDirectories(session.workspace),
+          { threadId: command.threadId, commandId }, current)
+        if (prior.ok && prior.receipt?.messageId === messageId) return { ok: true, receipt: prior.receipt }
+        return ipcFail(IpcErrorCode.Unknown, '原补充仍待核对，已保留发送记录。', { commandId, outcome: 'unknown' })
+      }
+      if (session.botDelegation?.state === 'driving') throw new Error('请先从值守机器人接回控制权。')
+      const { executionCwd, snapshot, isCurrent, source, engine } = await this.authorizeInput(session, current, true)
+      if (!snapshot || command.instanceId !== engine.instanceId || command.model !== engine.model ||
+        command.options && JSON.stringify(command.options) !== JSON.stringify(engine.modelOptions ?? [])) {
+        throw new Error('请在原执行会话中核对模型和参数。')
+      }
+      const observed = observeTurnDelivery(session, snapshot)
+      const active = taskRun(snapshot, observed)
+      if (observed.turnDelivery?.state === 'unknown' || active?.lifecycle?.stopRequested && !settledTaskStatus(active) || active?.outcomeUnknown ||
+        active?.lifecycle?.backgroundRunning || active?.status === 'waiting') {
+        throw new Error('请先核对原回合和工具状态，再发送补充。')
+      }
+      const directed = command.deliveryIntent === 'steer'
+      if (directed && (!command.targetRunId || command.targetRunId !== active?.id || active.status !== 'running' ||
+        command.targetNativeTurnId && command.targetNativeTurnId !== active.nativeTurnId)) {
+        throw new Error('要补充的回合已经结束或切换。请核对后再发送。')
+      }
+      const steer = engine.supportsSteer && active?.status === 'running' && active.nativeTurnId &&
+        (directed || input && session.activeRunId === active.id) ? active : undefined
+      const latest = source.brief ?? {
+        acceptanceCriteria: input?.acceptanceCriteria ?? session.brief.acceptanceCriteria,
+        confirmedNotes: input?.confirmedNotes ?? session.brief.confirmedNotes,
+      }
+      if (source.brief && (input?.acceptanceCriteria && JSON.stringify(input.acceptanceCriteria) !== JSON.stringify(latest.acceptanceCriteria)
+        || input?.confirmedNotes && JSON.stringify(input.confirmedNotes) !== JSON.stringify(latest.confirmedNotes))) {
+        throw new Error('验收条件或已确认笔记已变化，请查看任务里的最新要求。')
+      }
+      const previous = observed.turnDelivery?.sourceDigest === source.digest ? continuousDigest(observed, snapshot) : undefined
+      const delta = buildRideAlongDelta(previous, latest, command.text)
+      const checkpoint = await checkpointCompositeTurn(executionCwd, session.workspace.childWorktrees).catch(() => undefined)
+      if (!isCurrent()) throw new Error('原任务或执行目录已变化，请核对后再发送。')
+      const now = new Date().toISOString()
+      const turnDelivery: TaskTurnDelivery = {
+        commandId, messageId, commandDigest: hash(JSON.stringify(command)), kind: steer ? 'steer' : 'next', state: 'pending',
+        digest: delta.nextDigest, delta: delta.hasDelta, sourceDigest: source.digest, storageId: snapshot.cursor.storageId,
+        pendingBrief: latest,
+        ...(steer && { targetRunId: steer.id, nativeTurnId: steer.nativeTurnId, nativeThreadId: steer.providerThreadId ?? undefined }),
+      }
+      const sending = this.saveAndEmit({
+        ...observed, status: 'running', turnDelivery, continuationDigest: source.continuationDigest,
+        messages: command.manualContinuationOfRunId ? session.messages : [...session.messages, {
+          id: messageId, role: 'user', text: delta.userText, createdAt: now,
+          turnIndex: session.messages.filter(item => item.role === 'user').length }],
+        delivery: {
+          ...session.delivery, files: session.delivery?.files ?? [], artifacts: session.delivery?.artifacts ?? [], checks: [],
+          lastTurnCheckpointSha: checkpoint?.parentSha ?? session.delivery?.lastTurnCheckpointSha,
+          childTurnCheckpointShas: checkpoint?.childShas ?? session.delivery?.childTurnCheckpointShas,
+          adoptedAt: undefined, adoptTargetBranch: undefined, syncedToTaskAt: undefined,
+        },
+        updatedAt: now, finishedAt: undefined, error: undefined,
+      })
+      submitted = true
+      const result = await applyConversationCommand(executionCwd, { ...body, command: {
+        ...command, hiddenContext: delta.hiddenContext, deliveryIntent: steer ? 'steer' : 'auto',
+        targetRunId: steer?.id, targetNativeTurnId: steer?.nativeTurnId,
+        options: steer ? undefined : engine.modelOptions,
+      } }, () => isCurrent(sending))
+      if (!result.ok && 'outcome' in result && result.outcome === 'not-admitted') {
+        this.saveAndEmit(session)
+        return result
+      }
+      const receipt = result.ok ? result.receipt : undefined
+      const matched = receipt?.commandId === commandId && receipt.threadId === session.threadId && receipt.messageId === messageId
+      const unknown = !matched || receipt?.dispatch === 'pending-reconciliation'
+      this.saveAndEmit({
+        ...sending, status: unknown ? 'reconciling' : 'running',
+        turnDelivery: { ...turnDelivery, runId: matched ? receipt.runId : undefined,
+          state: unknown ? 'unknown' : receipt?.dispatch === 'queued' ? 'queued' : 'pending' },
+        activeRunId: active && !settledTaskStatus(active) ? active.id : matched ? receipt.runId : undefined,
+      })
+      this.startPoller(session.id)
+      return result
+    } catch (error) {
+      if (submitted) this.startPoller(session.id)
+      return ipcFail(submitted ? IpcErrorCode.Unknown : IpcErrorCode.Conflict,
+        formatUserFacingExecutionError(error, '发送补充失败。'), { commandId, outcome: submitted ? 'unknown' : 'not-admitted' })
+    }
   }
 
   async steer(input: TaskExecutionSteerInput, current: () => boolean = () => true): Promise<TaskExecutionResult<TaskExecutionSession>> {
@@ -1790,6 +1875,14 @@ export class TaskExecutionOrchestrator {
         const session = this.sessions.get(input.sessionId)
         if (!session) {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
+        }
+        if (session.threadId) {
+          const result = await this.sendFollowUp(session, {
+            type: 'message.dispatch', threadId: session.threadId, commandId: randomUUID(), messageId: randomUUID(),
+            text: input.text, instanceId: session.engine.instanceId, model: session.engine.model,
+            deliveryIntent: input.targetRunId ? 'steer' : undefined, targetRunId: input.targetRunId,
+          }, current, input)
+          return result.ok ? succeed(this.sessions.get(session.id) ?? session) : fail(result.error, result.code)
         }
         const { executionCwd, isCurrent } = await this.authorizeInput(session, current)
 
@@ -1827,7 +1920,11 @@ export class TaskExecutionOrchestrator {
                   scope: session.spaceId,
                 },
           )
-          const starting = this.saveAndEmit({ ...session, status: 'preparing', manualStartReady: undefined, updatedAt: now })
+          const commandId = randomUUID()
+          const starting = this.saveAndEmit({ ...session, status: 'preparing', manualStartReady: undefined, updatedAt: now,
+            turnDelivery: { commandId, messageId, kind: 'initial', state: 'pending', digest: session.brief.contextDigest, sourceDigest: session.sourceDigest },
+            messages: [...session.messages, { id: messageId, role: 'user', text: input.text, createdAt: now, turnIndex: 0 }],
+          })
           const threadRes = await createConversationThread(
             executionCwd,
             {
@@ -1838,7 +1935,7 @@ export class TaskExecutionOrchestrator {
               model: session.engine.model,
               ...(session.engine.modelOptions?.length ? { options: session.engine.modelOptions } : {}),
               instanceId: session.engine.instanceId,
-              commandId: randomUUID(),
+              commandId,
               messageId,
               runtimeMode: session.engine.runtimeMode,
               interactionMode: 'default',
@@ -1850,7 +1947,8 @@ export class TaskExecutionOrchestrator {
             const notAdmitted = 'outcome' in threadRes && threadRes.outcome === 'not-admitted'
             this.saveAndEmit({
               ...starting,
-              status: notAdmitted ? 'stopped' : 'failed',
+              status: notAdmitted ? 'stopped' : 'reconciling',
+              ...(notAdmitted && { turnDelivery: undefined, messages: session.messages }),
               ...(notAdmitted && { manualStartReady: true as const }),
               error: formatUserFacingExecutionError(threadRes, '启动执行线程失败'),
               updatedAt: new Date().toISOString(),
@@ -1880,127 +1978,7 @@ export class TaskExecutionOrchestrator {
           return succeed(nextSession)
         }
 
-        if (session.botDelegation?.state === 'driving') {
-          return fail('当前会话正由值守机器人接管推进，请先接回控制权后再手动发送指令', 'BOT_DRIVING')
-        }
-
-        let checkpointSha = session.delivery?.lastTurnCheckpointSha
-        let childCheckpointShas = session.delivery?.childTurnCheckpointShas
-        try {
-          const nextCheckpoint = await checkpointCompositeTurn(
-            executionCwd,
-            session.workspace.childWorktrees,
-          )
-          if (nextCheckpoint.parentSha) {
-            checkpointSha = nextCheckpoint.parentSha
-          }
-          if (nextCheckpoint.childShas) {
-            childCheckpointShas = nextCheckpoint.childShas
-          }
-        } catch {
-          // 非 Git 或无变更时跳过检查点记录
-        }
-
-        const latestCriteria = input.acceptanceCriteria ?? session.brief.acceptanceCriteria
-        const latestNotes = input.confirmedNotes ?? session.brief.confirmedNotes
-        const prevDeliveredDigests = session.brief.contextSnapshot?.deliveredDeltaDigests ?? [
-          session.brief.contextDigest,
-        ]
-        const delta = buildRideAlongDelta(
-          session.brief.contextDigest,
-          { acceptanceCriteria: latestCriteria, confirmedNotes: latestNotes },
-          input.text,
-          prevDeliveredDigests,
-        )
-
-        const now = new Date().toISOString()
-        const nextTurnIndex = session.messages.filter((m) => m.role === 'user').length
-        const messageId = randomUUID()
-        const isCurrentlyActive =
-          Boolean(session.activeRunId) &&
-          (session.status === 'running' || session.status === 'preparing')
-
-        const dispatchRes = await applyConversationCommand(
-          executionCwd,
-          {
-            command: {
-              type: 'message.dispatch',
-              commandId: randomUUID(),
-              threadId: session.threadId,
-              messageId,
-              text: delta.userText,
-              ...(delta.hiddenContext ? { hiddenContext: delta.hiddenContext } : {}),
-              model: session.engine.model,
-              instanceId: session.engine.instanceId,
-              ...(!isCurrentlyActive && session.engine.modelOptions?.length
-                ? { options: session.engine.modelOptions }
-                : {}),
-              deliveryIntent: isCurrentlyActive ? 'steer' : 'auto',
-            },
-          },
-          isCurrent,
-        )
-
-        if (!dispatchRes.ok) {
-          return fail(formatUserFacingExecutionError(dispatchRes, '发送追问指令失败'), dispatchRes.code)
-        }
-
-        const nextDelivery: TaskExecutionDelivery | undefined =
-          session.delivery || checkpointSha || childCheckpointShas
-            ? {
-                ...(session.delivery ?? { files: [], checks: [], artifacts: [] }),
-                ...(checkpointSha ? { lastTurnCheckpointSha: checkpointSha } : {}),
-                ...(childCheckpointShas ? { childTurnCheckpointShas: childCheckpointShas } : {}),
-                adoptedAt: undefined,
-                adoptTargetBranch: undefined,
-                syncedToTaskAt: undefined,
-              }
-            : undefined
-
-        const nextContextSnapshot = session.brief.contextSnapshot
-          ? {
-              ...session.brief.contextSnapshot,
-              ...(delta.hasDelta
-                ? {
-                    deliveredDeltaDigests: [
-                      ...prevDeliveredDigests.filter((item) => item !== delta.nextDigest).slice(-31),
-                      delta.nextDigest,
-                    ],
-                    lastDeltaAt: now,
-                  }
-                : {}),
-            }
-          : undefined
-
-        const nextSession = this.saveAndEmit({
-          ...session,
-          status: 'running',
-          activeRunId: dispatchRes.receipt.runId ?? session.activeRunId,
-          brief: {
-            ...session.brief,
-            acceptanceCriteria: latestCriteria,
-            confirmedNotes: latestNotes,
-            contextDigest: delta.nextDigest,
-            ...(nextContextSnapshot ? { contextSnapshot: nextContextSnapshot } : {}),
-          },
-          messages: [
-            ...session.messages,
-            {
-              id: messageId,
-              role: 'user',
-              text: input.text,
-              createdAt: now,
-              turnIndex: nextTurnIndex,
-            },
-          ],
-          delivery: nextDelivery,
-          error: undefined,
-          finishedAt: undefined,
-          updatedAt: now,
-        })
-
-        this.startPoller(session.id)
-        return succeed(nextSession)
+        return fail('未找到原执行线程。')
       } catch (error) {
         return fail(formatUserFacingExecutionError(error, '发送追问指令失败'))
       }
@@ -2108,97 +2086,43 @@ export class TaskExecutionOrchestrator {
         this.pendingQueuedRequests.delete(sessionId)
         this.stopPoller(sessionId)
         if (!session.threadId) {
-          if (session.status !== 'queued' && session.status !== 'preparing') return succeed(session)
+          if (session.status !== 'queued' && session.status !== 'preparing') {
+            if (session.status === 'reconciling' || session.status === 'stopping') await this.resumeObservation(session)
+            return succeed(this.sessions.get(sessionId) ?? session)
+          }
           // 标记「停止首轮」而非删除会话：后台准备完成后将保留就绪工作区并停在 stopped，方便用户直接发自己的指令
           if (session.status === 'preparing') this.stopRequestedDuringPreparation.add(sessionId)
           const now = new Date().toISOString()
           const stoppedQueued = this.saveAndEmit({
             ...session,
-            status: 'stopped',
+            status: session.turnDelivery ? 'stopping' : 'stopped',
+            ...(session.turnDelivery && { stopIntent: session.stopIntent ?? { commandId: randomUUID() } }),
             queueReason: undefined,
             activeRunId: undefined,
             updatedAt: now,
-            finishedAt: now,
+            finishedAt: session.turnDelivery ? undefined : now,
           })
           return succeed(stoppedQueued)
         }
 
-        const executionCwd = this.executionCwdFor(session)
-        if (session.threadId) {
-          // 优先发温和的 run.interrupt（保留 Codex app-server 热进程与已加载线程，次轮追问毫秒级响应），
-          // 仅在无 activeRunId 或温和打断未受理时再升级为 thread.stop 强制止损。
-          let interrupted = false
-          if (session.activeRunId) {
-            const interruptRes = await applyConversationCommand(
-              executionCwd,
-              {
-                command: {
-                  type: 'run.interrupt',
-                  commandId: randomUUID(),
-                  threadId: session.threadId,
-                  runId: session.activeRunId,
-                },
-              },
-              () => !this.disposed,
-            )
-            interrupted = interruptRes.ok
-          }
-          if (!interrupted) {
-            const stopped = await applyConversationCommand(
-              executionCwd,
-              {
-                command: {
-                  type: 'thread.stop',
-                  commandId: randomUUID(),
-                  threadId: session.threadId,
-                  ...(session.activeRunId ? { runId: session.activeRunId } : {}),
-                },
-              },
-              () => !this.disposed,
-            )
-            if (!stopped.ok) {
-              this.startPoller(sessionId)
-              return fail(formatUserFacingExecutionError(stopped, '原会话尚未确认停止，请重试。'), stopped.code)
-            }
-          }
+        const executionCwd = assertPanelDirectories(session.workspace)
+        const runId = session.stopIntent?.runId ?? session.activeRunId
+        if (!runId) {
+          this.startPoller(sessionId)
+          return fail('正在核对原回合，请确认后再停止。')
         }
-
-        // 先立即落盘并通知 UI 进入 stopped（<50ms 瞬时响应），再后台异步收集实际代码差异，不卡死停止按钮
-        const now = new Date().toISOString()
-        const stoppedSession = this.saveAndEmit({
-          ...session,
-          status: 'stopped',
-          activeRunId: undefined,
-          updatedAt: now,
-          finishedAt: now,
-        })
-        void this.drainQueuedSessions()
-
-        const baseSha = session.delivery?.baseSha
-        const isBaselineTree = session.workspace.isolation !== 'worktree'
-        const childWorktrees = session.workspace.childWorktrees
-        void collectDelivery(executionCwd, baseSha, isBaselineTree, childWorktrees)
-          .then((collected) => {
-            if (this.disposed) return
-            const latest = this.sessions.get(sessionId)
-            if (!latest || latest.status !== 'stopped' || latest.updatedAt !== now) return
-            if (collected.files.length === 0 && collected.artifacts.length === 0) return
-            this.saveAndEmit({
-              ...latest,
-              delivery: {
-                ...latest.delivery,
-                baseSha: latest.delivery?.baseSha ?? collected.baseSha,
-                files: collected.files,
-                checks: latest.delivery?.checks ?? [],
-                artifacts: collected.artifacts,
-              },
-            })
-          })
-          .catch(() => {
-            // 忽略目录暂不可读取情况
-          })
-
-        return succeed(stoppedSession)
+        const stopIntent = { commandId: session.stopIntent?.commandId ?? randomUUID(), runId }
+        const stopping = this.saveAndEmit({ ...session, status: 'stopping', stopIntent,
+          finishedAt: undefined, updatedAt: new Date().toISOString() })
+        const result = await applyConversationCommand(executionCwd, { command: {
+          type: 'run.interrupt', threadId: session.threadId, ...stopIntent,
+        } }, () => !this.disposed && this.sessions.get(sessionId) === stopping)
+        this.startPoller(sessionId)
+        if (!result.ok || result.receipt.dispatch === 'pending-reconciliation') {
+          const error = result.ok ? result.receipt.detail : result.error
+          return succeed(this.saveAndEmit({ ...stopping, status: 'reconciling', error: error || '尚未确认原回合停止。' }))
+        }
+        return succeed(stopping)
       } catch (error) {
         return fail(formatUserFacingExecutionError(error, '停止任务执行会话失败'))
       } finally {
@@ -2348,7 +2272,7 @@ export class TaskExecutionOrchestrator {
             settledStatus === 'failed'
               ? extractRunFailureMessage(lastRun, this.runFailureCache.get(session.id)?.get(lastRun?.id ?? ''))
               : undefined
-          await this.finalizeRunSettlement(saved.id, settledStatus, runErr)
+          await this.finalizeRunSettlement(saved.id, settledStatus, snapRes.ok ? snapRes : undefined, runErr)
           this.stopPoller(saved.id)
           return succeed(this.sessions.get(saved.id) ?? saved)
         }
@@ -2373,6 +2297,7 @@ export class TaskExecutionOrchestrator {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
         }
 
+        if (isActiveTaskExecutionStatus(session.status)) return fail('请等原回合和工具结束后再运行检查。')
         await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
         const executionCwd = assertPanelDirectories(session.workspace)
         const checkResults = await runHostVerificationChecks(
@@ -2380,12 +2305,7 @@ export class TaskExecutionOrchestrator {
           input.commands,
           session.workspace.childWorktrees,
         )
-        const collected = await collectDelivery(
-          executionCwd,
-          session.delivery?.baseSha,
-          session.workspace.isolation !== 'worktree',
-          session.workspace.childWorktrees,
-        )
+        const collected = await refreshDelivery(session)
 
         const mergedChecks = [...(session.delivery?.checks ?? [])]
         for (const result of checkResults) {
@@ -2400,13 +2320,7 @@ export class TaskExecutionOrchestrator {
         const now = new Date().toISOString()
         const updated = this.saveAndEmit({
           ...session,
-          delivery: {
-            ...session.delivery,
-            baseSha: session.delivery?.baseSha ?? collected.baseSha,
-            files: collected.files,
-            checks: mergedChecks,
-            artifacts: collected.artifacts,
-          },
+          delivery: { ...collected, checks: mergedChecks },
           updatedAt: now,
         })
         return succeed(updated)
@@ -2451,12 +2365,7 @@ export class TaskExecutionOrchestrator {
           session.workspace.childWorktrees,
           childCheckpointShas,
         )
-        const collected = await collectDelivery(
-          executionCwd,
-          session.delivery?.baseSha,
-          session.workspace.isolation !== 'worktree',
-          session.workspace.childWorktrees,
-        )
+        const collected = await refreshDelivery(session)
 
         const now = new Date().toISOString()
         const turnIndex = Math.max(0, session.messages.filter((m) => m.role === 'user').length - 1)
@@ -2473,13 +2382,9 @@ export class TaskExecutionOrchestrator {
             },
           ],
           delivery: {
-            ...session.delivery,
-            baseSha: session.delivery?.baseSha ?? collected.baseSha,
+            ...collected,
             lastTurnCheckpointSha: undefined,
             childTurnCheckpointShas: undefined,
-            files: collected.files,
-            checks: session.delivery?.checks ?? [],
-            artifacts: collected.artifacts,
           },
           updatedAt: now,
         })
@@ -2524,22 +2429,13 @@ export class TaskExecutionOrchestrator {
           session.workspace.childWorktrees,
         )
 
-        const collected = await collectDelivery(
-          session.workspace.worktreePath,
-          session.delivery?.baseSha,
-          false,
-          session.workspace.childWorktrees,
-        )
+        const collected = await refreshDelivery(session)
         const now = new Date().toISOString()
         const updated = this.saveAndEmit({
           ...session,
           status: 'completed',
           delivery: {
-            ...session.delivery,
-            baseSha: session.delivery?.baseSha ?? collected.baseSha,
-            files: collected.files,
-            checks: session.delivery?.checks ?? [],
-            artifacts: collected.artifacts,
+            ...collected,
             adoptedAt: result.adoptedAt,
             adoptTargetBranch: result.targetBranch,
           },
@@ -2553,6 +2449,31 @@ export class TaskExecutionOrchestrator {
     })
   }
 
+  async readArtifact(
+    input: { sessionId: string; runId: string; path: string },
+    current: () => boolean,
+  ): Promise<TaskExecutionResult<string>> {
+    this.ensureInitialized()
+    try {
+      const session = this.sessions.get(input.sessionId)
+      if (!session?.threadId || isActiveTaskExecutionStatus(session.status) || session.botDelegation?.state === 'driving' ||
+        !session.delivery?.artifacts.some(item => item.verifiedExists && item.path === input.path && item.sourceRunId === input.runId)) {
+        return fail('请从原任务的已核实产物中选择文件。')
+      }
+      const cwd = assertPanelDirectories(session.workspace)
+      const source = await capturePanelSource(session, () => current() && !this.disposed &&
+        this.sessions.get(session.id) === session && assertPanelDirectories(session.workspace) === cwd)
+      const snapshot = await readConversationThread(cwd, session.threadId, source.isCurrent)
+      if (!snapshot.ok || !source.isCurrent() || !directFileWrites(session, snapshot)
+        .some(item => item.path === input.path && item.sourceRunId === input.runId)) {
+        return fail('无法核对原回合的文件写入记录，请重新打开执行记录。')
+      }
+      return succeed(workbenchFile(cwd, input.path).text)
+    } catch {
+      return fail('无法预览该文件。请核对原目录和文件，预览支持 512 KB 以内的 UTF-8 文本。')
+    }
+  }
+
   async syncOutputs(
     input: TaskExecutionSyncOutputsInput,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
@@ -2564,30 +2485,25 @@ export class TaskExecutionOrchestrator {
           return fail('未找到对应的任务执行会话', 'NOT_FOUND')
         }
 
-        const executionCwd = assertPanelDirectories(session.workspace)
-        const collected = await collectDelivery(
-          executionCwd,
-          session.delivery?.baseSha,
-          session.workspace.isolation !== 'worktree',
-          session.workspace.childWorktrees,
-        )
+        if (isActiveTaskExecutionStatus(session.status) || session.botDelegation?.state === 'driving') return fail('请先核对原回合和工具状态，再同步成果。')
+        const source = await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
+        const collected = await refreshDelivery(session)
         const customArtifacts =
           input.artifactPaths && input.artifactPaths.length > 0
-            ? verifyArtifactPaths(executionCwd, input.artifactPaths)
+            ? verifyArtifactPaths(assertPanelDirectories(session.workspace), input.artifactPaths)
             : []
-        const mergedArtifacts = [...collected.artifacts]
         for (const art of customArtifacts) {
-          if (!mergedArtifacts.some((existing) => existing.path === art.path)) {
-            mergedArtifacts.push(art)
+          if (!collected.artifacts.some((existing) => pathKey(existing.path) === pathKey(art.path))) {
+            collected.artifacts.push(art)
           }
         }
 
-        const checks = session.delivery?.checks ?? []
         const body = (
           input.commentBody?.trim() ||
-          this.buildDefaultSyncComment(session, collected.files.length, checks, mergedArtifacts)
+          this.buildDefaultSyncComment(session, collected)
         ).slice(0, 16_000)
 
+        if (!source.isCurrent()) return fail('任务依据已变化，请核对新要求后再同步。')
         if (session.externalRef) {
           const parsedProvider = providerIdSchema.safeParse(session.externalRef.providerId)
           if (!parsedProvider.success) {
@@ -2648,11 +2564,7 @@ export class TaskExecutionOrchestrator {
         const updated = this.saveAndEmit({
           ...session,
           delivery: {
-            ...session.delivery,
-            baseSha: session.delivery?.baseSha ?? collected.baseSha,
-            files: collected.files,
-            checks,
-            artifacts: mergedArtifacts,
+            ...collected,
             syncedToTaskAt: now,
           },
           updatedAt: now,
@@ -2666,9 +2578,7 @@ export class TaskExecutionOrchestrator {
 
   private buildDefaultSyncComment(
     session: TaskExecutionSession,
-    fileCount: number,
-    checks: NonNullable<TaskExecutionSession['delivery']>['checks'],
-    artifacts: NonNullable<TaskExecutionSession['delivery']>['artifacts'],
+    { comparison, files, checks, artifacts }: TaskExecutionDelivery,
   ): string {
     const executorLabel =
       session.executor.kind === 'defined_agent'
@@ -2678,7 +2588,8 @@ export class TaskExecutionOrchestrator {
     const verifiedArtifacts = artifacts.filter((a) => a.verifiedExists).slice(0, 8)
     const lines = [
       `[任务执行同步] 执行器「${executorLabel}」已完成 ${session.intent} 会话（状态: ${session.status}）。`,
-      `- 代码变更文件数: ${fileCount}`,
+      comparison === 'no-baseline' ? '- 缺少 Git 基线，无法统计文件变更。'
+        : comparison === 'unavailable' ? '- 无法核对 Git 文件变更。' : `- 代码变更文件数: ${files.length}`,
       `- 验证检查: ${checks.length > 0 ? `${passedCount}/${checks.length} 项通过` : '未运行本地验证脚本'}`,
     ]
     if (session.delivery?.adoptedAt) {
@@ -2880,6 +2791,7 @@ export class TaskExecutionOrchestrator {
 
         const wasActive =
           isActiveTaskExecutionStatus(session.status) || session.botDelegation?.state === 'driving'
+        if (wasActive && !session.threadId && session.turnDelivery) return fail('原发送仍待核对，已保留工作区。')
         this.stopPoller(sessionId)
 
         // 先停运行并删除 Daemon 线程，释放 Windows 工作树目录句柄锁，再删 Worktree 目录！
@@ -2904,7 +2816,7 @@ export class TaskExecutionOrchestrator {
             }
           }
           try {
-            await applyConversationCommand(
+            const removed = await applyConversationCommand(
               executionCwd,
               {
                 command: {
@@ -2916,8 +2828,13 @@ export class TaskExecutionOrchestrator {
               },
               () => !this.disposed,
             )
+            if (!removed.ok || removed.receipt.dispatch !== 'completed') {
+              if (wasActive) this.startPoller(sessionId)
+              return fail('未能确认原线程清理完成，已保留工作区。')
+            }
           } catch {
-            // 若目录或守护线程已先被清理，继续收口任务会话与工作树
+            if (wasActive) this.startPoller(sessionId)
+            return fail('原会话清理结果待核对，已保留工作区。')
           }
         }
 

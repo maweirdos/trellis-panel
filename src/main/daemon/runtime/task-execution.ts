@@ -63,6 +63,8 @@ const recordSchema = z.object({ version: z.literal(1), request: nativeTaskStartS
   }).strict().optional(),
   registration: z.object({ outputIds: z.array(z.string()).min(1).max(16), remainingWork: z.string().max(8192) }).strict().optional(),
   outputSync: nativeTaskOutputSyncSchema.optional(), finishRequested: z.boolean().optional(),
+  handoffCommandId: z.string().uuid().optional(),
+  handoffRepository: executionCodeSourceSchema.options[1].shape.repository,
   codeObservation: z.object({ verification: z.literal('device-reported'), observedAt: z.number().int().nonnegative(),
     availability: z.literal('available'), sourceDigest: z.string().length(64) }).strict().nullable().optional(),
   failure: nativeTaskFailureSchema.optional(),
@@ -75,7 +77,7 @@ type Candidate = z.infer<typeof candidateSchema>
 type Correction = NonNullable<NativeTaskExecutionResult['corrections']>[number]
 const awaitingCorrection = (entry: Correction): boolean => !['completed', 'failed', 'cancelled'].includes(entry.state)
 type Live = { admission?: WorkspaceAdmission; launch?: acp.PlatformAcpLaunch; start?: Promise<void>; capture?: Promise<void>; stop?: Promise<void>; unobserve?: () => void;
-  managedCheck?: Promise<void>; startBoundary?: 'native-session' | 'prompt'; phase?: string }
+  managedCheck?: Promise<void>; nextAuthorityCheck?: number; startBoundary?: 'native-session' | 'prompt'; phase?: string }
 export interface NativeTaskExecutionPorts {
   directory: string
   workcopies: WorkcopyUseRegistry
@@ -257,13 +259,24 @@ export class NativeTaskExecutions {
         const result = acp.respondAcpPermission(record.root, request.requestId, request.optionId, record.request.dispatchId)
         if (!result.ok) throw new DaemonError('E_CONFLICT', 'Original native permission was not accepted')
       } else if (request.operation === 'finish') {
-        record.finishRequested = true; this.save(record)
+        const handoff = request.remainingWork !== undefined
+        if (request.remainingWork !== undefined) {
+          if (!commandId || request.code || !record.result.cleanupConfirmed || !record.result.manifest ||
+            record.handoffCommandId && record.handoffCommandId !== commandId ||
+            record.report && (request.remainingWork !== record.report.remainingWork || !record.handoffCommandId)) {
+            throw new DaemonError('E_CONFLICT', '请先确认原执行已结束并核对已选成果及原交接命令。')
+          }
+        }
         if (!record.report) {
           const files = record.candidates.filter(item => item.artifactKind === 'selected-file' && record.request.outputs.some(output => output.outputId === item.outputId && output.source.kind === 'file')).map(item => item.outputId)
-          const code = request.code ?? (files.length ? { kind: 'selected-files' as const, outputIds: files } : undefined)
+          const code = request.code ?? (files.length ? { kind: 'selected-files' as const, outputIds: files }
+            : handoff ? await this.handoffCommit(record) : undefined)
           if (code) await this.report(record, { operation: 'report', dispatchId: record.request.dispatchId,
-            outputIds: record.registration?.outputIds ?? record.candidates.map(item => item.outputId), remainingWork: record.registration?.remainingWork ?? '', code, finalize: false })
+            outputIds: record.registration?.outputIds ?? record.candidates.map(item => item.outputId),
+            remainingWork: request.remainingWork ?? record.registration?.remainingWork ?? '', code, finalize: true },
+          handoff ? commandId : undefined)
         } else if (request.code && taskInputCanonical(request.code) !== taskInputCanonical(record.report.code)) throw new DaemonError('E_CONFLICT', 'Original fixed code selection cannot change')
+        record.finishRequested = true; this.save(record)
         await this.synchronize(record)
         if (!record.mutations.some(item => item.key === 'finalize' && item.receipt)) throw new DaemonError('E_CONFLICT', record.outputSync?.error ?? 'Confirmed outputs and actual code are required before handoff')
       } else await this.report(record, request)
@@ -367,7 +380,7 @@ export class NativeTaskExecutions {
   }
   private result(record: Record): NativeTaskExecutionResult {
     const native = record.request.engine.conversation ? undefined : acp.platformAcpSession(record.root, record.result.native.sessionId, record.request.dispatchId)
-    if (native) {
+    if (native && !record.stopRequested && !record.result.cleanupConfirmed) {
       if (native.connectionGeneration !== record.result.native.connectionGeneration) throw new DaemonError('E_CONFLICT', 'Original native connection generation changed')
       record.result.native.backendSessionId = native.backendSessionId ?? null
       record.result.native.agentSessionId = native.agentSessionId ?? null
@@ -711,7 +724,12 @@ export class NativeTaskExecutions {
           this.assertOwned(record); plan.assertCurrent()
           if (sendingPrompt && !record.result.native.promptWritten) this.ports.preparation.assertTaskStartHook(binding, () => this.assertOwned(record), hookIdentity(), 'prompt')
         },
-        onAdmitted: identity => { record.result.native.turnId = identity.turnId; record.result.state = 'running'; this.save(record) },
+        onAdmitted: identity => {
+          record.result.native.turnId = identity.turnId
+          if (!record.stopRequested) record.result.state = 'running'
+          this.save(record)
+          this.wake()
+        },
         onPromptWritten: identity => { if (identity.turnId !== record.result.native.turnId || identity.connectionGeneration !== record.result.native.connectionGeneration) throw new Error('Original prompt write identity changed'); record.result.native.promptWritten = true; this.save(record) } })
       .finally(() => { sendingPrompt = false })
     if (!prompt.ok) {
@@ -794,6 +812,7 @@ export class NativeTaskExecutions {
   }
   private event(record: Record, event: TimelineEvent, live: Live): void {
     if (event.turnId !== record.result.native.turnId || event.connectionGeneration !== record.result.native.connectionGeneration || event.kind !== 'turn-done') return
+    if (record.result.cleanupConfirmed || record.result.native.outcome || live.capture) return
     const result = z.object({ status: z.enum(['completed', 'failed', 'cancelled']), stopReason: z.string().optional() }).passthrough().safeParse(event.payload?.result)
     if (!result.success) { record.result.state = 'unknown'; this.save(record); return }
     record.result.native.outcome = result.data.status
@@ -970,7 +989,11 @@ export class NativeTaskExecutions {
       this.save({ ...record, stopCommandId }); record.stopCommandId = stopCommandId
     }
     if (record.result.cleanupConfirmed) return
-    record.stopRequested = true; record.result.state = 'stop-requested'; this.save(record)
+    record.stopRequested = true
+    record.result.state = 'stop-requested'
+    record.result.permissions = []
+    record.result.awaitingOutputReview = undefined
+    this.save(record)
     const live = this.live.get(record.request.dispatchId)
     if (live?.stop) return live.stop
     const cleanup = (async () => {
@@ -1039,6 +1062,7 @@ export class NativeTaskExecutions {
       }
     }
     if (this.managedOwned(record)) await this.pollManaged(record)
+    else if (this.acpOwned(record)) await this.pollAcpAuthority(record)
     else if (record.request.engine.conversation && record.nativeEntered && record.managedAssigneeGeneration) {
       this.observeManagedStart(record)
       this.reconcileCorrections(record)
@@ -1073,27 +1097,51 @@ export class NativeTaskExecutions {
     mutation.receipt = result.result; this.save(record)
     return result.result
   }
-  private async report(record: Record, request: Report): Promise<void> {
+  private async report(record: Record, request: Report, handoffCommandId?: string): Promise<void> {
     const live = this.live.get(record.request.dispatchId)
     await live?.capture
     if (record.result.native.outcome !== 'completed' || !record.result.native.promptWritten || !record.candidates.length) throw new DaemonError('E_CONFLICT', 'Only retained fresh outputs of the original completed native turn may be selected')
     if (new Set(request.outputIds).size !== request.outputIds.length || request.outputIds.some(id => !record.candidates.some(item => item.outputId === id))) throw new DaemonError('E_INVALID_ARG', 'Selected output does not belong to the original native turn')
     const registration = { outputIds: request.outputIds, remainingWork: request.remainingWork }
-    if (record.registration && taskInputCanonical(record.registration) !== taskInputCanonical(registration)) throw new DaemonError('E_CONFLICT', 'Original output registration intent cannot change')
+    if (record.registration && taskInputCanonical(record.registration) !== taskInputCanonical(registration)) {
+      const handoff = record.nativeIntents.find(item => item.commandId === handoffCommandId)?.request
+      if (handoff?.operation !== 'finish' || handoff.remainingWork !== request.remainingWork || record.report ||
+        record.registration.remainingWork || record.mutations.some(item => item.key === 'checkpoint') ||
+        taskInputCanonical(record.registration.outputIds) !== taskInputCanonical(registration.outputIds)) {
+        throw new DaemonError('E_CONFLICT', 'Original output registration intent cannot change')
+      }
+    }
     const withoutFinish = (value: Report): unknown => ({ ...value, finalize: false })
     if (record.report && taskInputCanonical(withoutFinish(record.report)) !== taskInputCanonical(withoutFinish(request))) throw new DaemonError('E_CONFLICT', 'Original delivery intent cannot change')
     if (!record.registration) { record.registration = registration; this.save(record) }
-    await this.synchronize(record)
+    if (!handoffCommandId) await this.synchronize(record)
     const databaseArtifactsConfirmed = record.request.databaseDelivery && request.outputIds.every(id => record.mutations.some(item =>
       item.key === `artifact:${id}` && item.command.kind === 'save-artifact' && item.receipt?.version && item.receipt.disposition === 'confirmed'))
     if (!record.result.manifest && !databaseArtifactsConfirmed) throw new DaemonError('E_UNKNOWN', 'Original outputs are not yet confirmed; code selection has not been fixed', 'unknown')
     if (!record.report) {
-      const source = this.codeSource(record, request), binding = this.binding(record)
+      const source = this.codeSource(record, request, handoffCommandId), binding = this.binding(record)
       if (source.kind === 'none' && this.requiredCode(record)) throw new DaemonError('E_CONFLICT', 'Actual code is required; no-code cannot satisfy this task')
       if (source.kind === 'selected-files') {
         if (new Set(request.code.kind === 'selected-files' ? request.code.outputIds : []).size !== source.files.length
           || request.code.kind !== 'selected-files' || request.code.outputIds.some(id => !record.candidates.some(candidate => candidate.outputId === id
             && candidate.artifactKind === 'selected-file' && record.request.outputs.some(output => output.outputId === id && output.source.kind === 'file')))) throw new DaemonError('E_CONFLICT', 'Code must identify the original captured engineering files')
+        if (handoffCommandId) {
+          const guard = (): void => { this.ports.assertOwner(); this.ports.assertCurrent(record.grant) }
+          await this.ports.preparation.withExecution(binding, guard, async (transport, _input, resource) => {
+            if (resource.resource) {
+              if (!binding.workcopy.head) throw new DaemonError('E_CONFLICT', '交接的仓库缺少可核对的基线。')
+              source.repository = { repositoryId: resource.resource.source.repositoryId, base: binding.workcopy.head }
+            }
+            const observed = await verifyHandoffSource({ root: record.root, source, role: 'source', requiredCode: true,
+              daemonDirectory: this.ports.directory,
+              targetPaths: source.targetPaths, expectedWorkcopy: binding.request.expected.workcopy, assertOwned: guard, readArtifact: async ref => {
+                const value = await transport.artifact(ref)
+                return { text: value.text, bodyDigest: value.artifact.bodyDigest }
+              } })
+            if (!observed.ready) throw new DaemonError('E_CONFLICT', '原文件与交接的代码版本不一致，请核对改动。')
+          })
+          record.handoffRepository = source.repository
+        }
         // captureSelectedFile already verified these exact source bytes under the
         // native writer. This is historical source evidence, not receiver application.
         record.codeObservation = { verification: 'device-reported', observedAt: Math.max(...record.candidates.map(item => item.capturedAt)), availability: 'available', sourceDigest: hash(taskInputCanonical(source)) }
@@ -1102,7 +1150,8 @@ export class NativeTaskExecutions {
         const observed = await this.ports.preparation.withExecution(binding, guard, async (transport, _input, resource) => {
           if (source.repositoryId !== resource.resource?.source.repositoryId) throw new DaemonError('E_CONFLICT', 'Selected code belongs to another repository')
           return verifyHandoffSource({ root: record.root, source, role: 'source', requiredCode: this.requiredCode(record),
-            expectedWorkcopy: binding.workcopy, assertOwned: guard, readArtifact: async ref => {
+            daemonDirectory: this.ports.directory,
+            expectedWorkcopy: binding.request.expected.workcopy, assertOwned: guard, readArtifact: async ref => {
               const value = await transport.artifact(ref); return { text: value.text, bodyDigest: value.artifact.bodyDigest }
             } })
         })
@@ -1110,6 +1159,10 @@ export class NativeTaskExecutions {
         record.codeObservation = { verification: 'device-reported', observedAt: observed.observedAt, availability: 'available', sourceDigest: observed.sourceDigest }
       } else record.codeObservation = null
       // Validate code before freezing it; an invalid guess must not poison recovery.
+      if (handoffCommandId) {
+        record.handoffCommandId = handoffCommandId
+        record.registration = registration
+      }
       record.report = { ...structuredClone(request), finalize: false }
       this.save(record)
     }
@@ -1117,19 +1170,38 @@ export class NativeTaskExecutions {
     await this.synchronize(record)
     if (record.outputSync?.state !== 'confirmed') throw new DaemonError('E_UNKNOWN', record.outputSync?.error ?? 'Original registration remains pending', 'unknown')
   }
+  private async handoffCommit(record: Record): Promise<Extract<ExecutionCodeSource, { kind: 'git-commit' }>> {
+    const binding = this.binding(record)
+    const guard = (): void => { this.ports.assertOwner(); this.ports.assertCurrent(record.grant) }
+    return this.ports.preparation.withExecution(binding, guard, async (_transport, _input, resource) => {
+      const { head } = resolveWorkcopy(record.root)
+      if (!head || !resource.resource) throw new DaemonError('E_CONFLICT', '请先选择要交接的工程文件，或在已登记的仓库保存可核对的提交。')
+      return { kind: 'git-commit' as const, repositoryId: resource.resource.source.repositoryId, base: head, commit: head }
+    })
+  }
   private requiredCode(record: Record): boolean {
     const binding = this.binding(record)
     return Boolean(binding.resourceRevision) || binding.outputs.some(item => item.nodeId === binding.execution.nodeId && item.output.required && ['source-patch', 'selected-file'].includes(item.output.kind))
   }
-  private codeSource(record: Record, request: Report): ExecutionCodeSource {
+  private codeSource(record: Record, request: Report, handoffCommandId = record.handoffCommandId): ExecutionCodeSource {
     const ref = (id: string): ExecutionArtifactRef => {
       const mutation = record.mutations.find(item => item.key === `artifact:${id}`)
       if (mutation?.command.kind !== 'save-artifact' || !mutation.receipt?.version || mutation.receipt.disposition !== 'confirmed') throw new DaemonError('E_CONFLICT', 'Code must use a selected confirmed artifact')
       return { kind: 'confirmed-artifact', executionId: this.binding(record).execution.executionId, artifactId: mutation.command.artifactId, versionId: mutation.receipt.version.versionId, bodyDigest: mutation.command.expectedDigest }
     }
     const code = request.code
-    return code.kind === 'selected-files' ? { kind: 'selected-files', files: code.outputIds.map(ref) }
-      : code.kind === 'git-patch' ? { kind: 'git-patch', repositoryId: code.repositoryId, base: code.base, patch: ref(code.outputId) } : executionCodeSourceSchema.parse(code)
+    if (code.kind === 'selected-files') {
+      const files = code.outputIds.map(ref)
+      if (!handoffCommandId) return { kind: 'selected-files', files }
+      const targetPaths = Object.fromEntries(code.outputIds.map((id, index) => {
+        const selection = record.request.outputs.find(output => output.outputId === id)
+        if (selection?.source.kind !== 'file') throw new DaemonError('E_CONFLICT', '原文件版本缺少工程相对路径。')
+        return [files[index].versionId, selection.source.relativePath]
+      }))
+      return executionCodeSourceSchema.parse({ kind: 'selected-files', files, targetPaths,
+        ...(record.handoffRepository && { repository: record.handoffRepository }) })
+    }
+    return code.kind === 'git-patch' ? { kind: 'git-patch', repositoryId: code.repositoryId, base: code.base, patch: ref(code.outputId) } : executionCodeSourceSchema.parse(code)
   }
   private async register(record: Record): Promise<void> {
     const request = record.report
@@ -1202,7 +1274,8 @@ export class NativeTaskExecutions {
         const targets: { [versionId: string]: string } = Object.create(null)
         for (const entry of entries) { const output = record.request.outputs.find(item => item.outputId === entry.outputId); if (entry.ref.kind === 'confirmed-artifact' && output?.source.kind === 'file') targets[entry.ref.versionId] = output.source.relativePath }
         const guard = (): void => { this.ports.assertOwner(); this.ports.assertCurrent(record.grant) }
-        const observed = await this.ports.preparation.withExecution(binding, guard, async () => verifyHandoffSource({ root: record.root, source, role: 'source', requiredCode: this.requiredCode(record), expectedWorkcopy: binding.workcopy, targetPaths: targets,
+        const observed = await this.ports.preparation.withExecution(binding, guard, async () => verifyHandoffSource({ root: record.root, source, role: 'source', requiredCode: this.requiredCode(record), expectedWorkcopy: binding.request.expected.workcopy, targetPaths: targets,
+          daemonDirectory: this.ports.directory,
           assertOwned: guard, readArtifact: async ref => { const value = await transport.artifact(ref); return { text: value.text, bodyDigest: value.artifact.bodyDigest } } }))
         if (!observed.ready) throw new DaemonError('E_CONFLICT', 'Original actual code is not ready')
         record.codeObservation = source.kind === 'none' ? null : { verification: 'device-reported', observedAt: observed.observedAt, availability: 'available', sourceDigest: observed.sourceDigest }
@@ -1310,7 +1383,7 @@ export class NativeTaskExecutions {
     this.timer = setTimeout(() => {
       this.timer = undefined
       void this.pump().catch(() => { /* Retained intents survive storage/owner failure. */ }).finally(() => {
-        if ([...this.records.values()].some(record => record.outputSync?.nextAttemptAt != null || this.managedOwned(record) ||
+        if ([...this.records.values()].some(record => record.outputSync?.nextAttemptAt != null || this.managedOwned(record) || this.acpOwned(record) ||
           !this.syncingRules.has(record.request.dispatchId) && this.ruleDeliveryDue(record) !== undefined)) this.wake()
       })
     }, 1000)
@@ -1321,6 +1394,8 @@ export class NativeTaskExecutions {
     if (this.closed) return
     this.ports.assertOwner()
     const records = [...this.records.values()]
+    await Promise.allSettled(records.filter(record => this.acpOwned(record) &&
+      (this.live.get(record.request.dispatchId)?.nextAuthorityCheck ?? 0) <= Date.now()).map(record => this.pollAcpAuthority(record)))
     await Promise.allSettled(records.filter(record => this.managedOwned(record)).map(record => this.pollManaged(record)))
     for (const record of records) {
       if (this.syncingRules.size >= 4) break
@@ -1331,6 +1406,30 @@ export class NativeTaskExecutions {
     const pending = records.filter(record => (record.registration || record.report)
       && (!record.outputSync || record.outputSync.nextAttemptAt !== null && record.outputSync.nextAttemptAt <= Date.now()))
     await Promise.allSettled(pending.slice(0, 4).map(record => this.synchronize(record)))
+  }
+  private acpOwned(record: Record): boolean {
+    return Boolean(!record.request.engine.conversation && record.nativeEntered && record.result.native.turnId &&
+      this.live.has(record.request.dispatchId) && !record.result.cleanupConfirmed && !record.stopRequested &&
+      !record.result.native.outcome)
+  }
+  private async pollAcpAuthority(record: Record): Promise<void> {
+    const live = this.live.get(record.request.dispatchId)
+    if (!live?.admission || live.managedCheck) return
+    const check = this.assertUse(record)
+    live.managedCheck = check
+    try {
+      await check
+    } catch (error) {
+      if (!this.acpOwned(record)) return
+      record.failure = nativeTaskFailure(error, 'prompt')
+      record.result.state = 'unknown'
+      this.save(record)
+      // Cleanup uses the original lease even if the team credential was revoked.
+      await this.stop(record)
+    } finally {
+      live.managedCheck = undefined
+      live.nextAuthorityCheck = Date.now() + 4000
+    }
   }
   private managedOwned(record: Record): boolean {
     return Boolean(record.request.engine.conversation && record.nativeEntered && record.managedAssigneeGeneration

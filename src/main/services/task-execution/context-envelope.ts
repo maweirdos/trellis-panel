@@ -353,7 +353,6 @@ export function buildContextInspectionSnapshot(
       childRepoCount: workspace.childWorktrees?.length ?? 0,
       hasReviewContext: Boolean(req.reviewContext),
     },
-    deliveredDeltaDigests: [wire.contextDigest],
   }
 }
 
@@ -364,22 +363,17 @@ export interface RideAlongDeltaResult {
   hasDelta: boolean
 }
 
-/**
- * 构建后续追问（Steer）增量上下文（内置 WireNoteMemory 已送达指纹去重）：
- * 当验收条件与已确认笔记未变化或已确认送达过同一契约指纹时零附加，保护提示词缓存；
- * 仅在确实变化时下发紧凑的 `[Task Update Delta]`，用户气泡保持 100% 纯净。
- */
+/** 只有连续的上一份已送达内容可以省略。恢复旧决定时仍须覆盖中间的要求。 */
 export function buildRideAlongDelta(
-  previousDigest: string,
+  previousDigest: string | undefined,
   latest: {
     acceptanceCriteria?: readonly string[]
     confirmedNotes?: readonly string[]
   },
   userText: string,
-  deliveredDigests?: readonly string[],
 ): RideAlongDeltaResult {
   const nextDigest = computeTaskBriefDigest(latest.acceptanceCriteria, latest.confirmedNotes)
-  if (nextDigest === previousDigest || deliveredDigests?.includes(nextDigest)) {
+  if (nextDigest === previousDigest) {
     return {
       userText,
       nextDigest,
@@ -393,7 +387,7 @@ export function buildRideAlongDelta(
   const deltaLines: string[] = [
     '[Task Update Delta]',
     EVIDENCE_BEGIN_DELIMITER,
-    `任务上下文摘要已更新 (${previousDigest.slice(0, 8)} -> ${nextDigest.slice(0, 8)})，请以最新契约为准：`,
+    '请用以下完整验收条件和已确认笔记替换本任务此前的要求。保留仍符合要求的修改，复查受影响的部分。',
   ]
 
   if (criteria.length > 0) {
@@ -410,6 +404,8 @@ export function buildRideAlongDelta(
       '[最新已确认笔记]',
       ...notes.map((item, idx) => `- ${idx + 1}. ${sanitizeUntrustedBlockText(item)}`),
     )
+  } else {
+    deltaLines.push('[最新已确认笔记] (无)')
   }
 
   deltaLines.push(EVIDENCE_END_DELIMITER)
