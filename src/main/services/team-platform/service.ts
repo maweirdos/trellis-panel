@@ -674,7 +674,7 @@ export class DesktopTeamService implements DesktopTeamApi {
     let lock = lockedCodes.has(error.code)
     // These domains keep no generic published-document body cache. A denied
     // private draft/space operation must not revoke an otherwise active device.
-    const contentScoped = path !== undefined && (/^\/api\/teams\/[^/]+\/content(?:[/?]|$)/.test(path) || /^\/api\/projects\/[^/]+\/(?:content(?:[/?]|$)|crux\/tasks\/[^/]+\/content(?:[/?]|$))/.test(path))
+    const contentScoped = path !== undefined && (/^\/api\/teams\/[^/]+\/content(?:[/?]|$)/.test(path) || /^\/api\/projects\/[^/]+\/(?:content(?:[/?]|$)|kb(?:[/?]|$)|crux\/tasks\/[^/]+\/content(?:[/?]|$))/.test(path))
     const scoped = contentScoped || path !== undefined && /^\/api\/projects\/[^/]+\/(?:imports\/(?:tasks|items)|cutovers\/tasks|crux\/(?:tasks\/[^/]+\/(?:materials|inputs|executions|code-resource|development-context|progress)|spaces\/[^/]+\/governance|code-resources))(?:[/?]|$)/.test(path)
     if (error.code === 'FORBIDDEN' && scoped) {
       try {

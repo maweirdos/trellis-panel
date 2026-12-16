@@ -472,6 +472,19 @@ export function registerIpc(deps: WindowDeps): void {
     (mod) => mod.registerKnowledgeIpc()
   )
 
+  registerLazyIpc(
+    'kb-v2',
+    collectChannels(ipcInvoke.kbV2),
+    async () => {
+      const pending = import('./kb-v2')
+      trackLazyCleanupLoad('kb-v2', pending)
+      const mod = await pending
+      registerLazySyncCleanup('kb-v2', mod.closeKbV2Ipc)
+      return mod
+    },
+    (mod) => mod.registerKbV2Ipc()
+  )
+
   const knowledgeAccessLazy = registerLazyIpc(
     'knowledge-access',
     collectChannels(ipcInvoke.knowledgeAccess),

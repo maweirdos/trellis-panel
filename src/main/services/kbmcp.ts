@@ -19,6 +19,10 @@ export function kbMcpScriptPath(): string {
   return join(profileRoot(app), 'crux-kb-mcp.cjs')
 }
 
+export function kbMcpDbPath(): string {
+  return join(profileRoot(app), 'kb-engine', 'kb.sqlite')
+}
+
 /* ---------------- 安装与注册 ---------------- */
 
 export interface KbMcpInstallResult {
@@ -36,18 +40,18 @@ export interface KbMcpInstallResult {
 
 const SERVER_KEY = 'crux-kb'
 
-function tomlSnippet(scriptPath: string, root: string): string {
+function tomlSnippet(scriptPath: string, root: string, dbPath: string): string {
   // TOML 字面量字符串（单引号）不处理转义——Windows 反斜杠路径安全
-  return ['[mcp_servers.' + SERVER_KEY + ']', "command = 'node'", "args = ['" + scriptPath + "', '--root', '" + root + "']"].join('\n')
+  return ['[mcp_servers.' + SERVER_KEY + ']', "command = 'node'", "args = ['" + scriptPath + "', '--root', '" + root + "', '--db', '" + dbPath + "']"].join('\n')
 }
 
-function ensureCodexConfig(scriptPath: string, root: string): boolean {
+function ensureCodexConfig(scriptPath: string, root: string, dbPath: string): boolean {
   try {
     const home = process.env.USERPROFILE ?? process.env.HOME ?? ''
     if (!home) return false
     const cfgPath = join(home, '.codex', 'config.toml')
     const header = '[mcp_servers.' + SERVER_KEY + ']'
-    const block = tomlSnippet(scriptPath, root)
+    const block = tomlSnippet(scriptPath, root, dbPath)
     let raw = existsSync(cfgPath) ? readFileSync(cfgPath, 'utf-8') : ''
     if (raw.includes(header)) {
       // 替换已存在的整节（到下一个 [ 节头或文件尾）
@@ -65,6 +69,7 @@ function ensureCodexConfig(scriptPath: string, root: string): boolean {
 
 export function kbMcpInstall(root: string): KbMcpInstallResult {
   const scriptPath = kbMcpScriptPath()
+  const dbPath = kbMcpDbPath()
   try {
     writeFileSync(scriptPath, kbMcpScript(), 'utf-8')
   } catch (e) {
@@ -74,9 +79,9 @@ export function kbMcpInstall(root: string): KbMcpInstallResult {
       scriptPath,
       claudeMcpJson: null,
       codexWritten: false,
-      codexSnippet: tomlSnippet(scriptPath, root),
-      zcodeCommand: 'zcode mcp add ' + SERVER_KEY + ' -- node "' + scriptPath + '" --root "' + root + '"',
-      genericSnippet: genericSnippet(scriptPath, root)
+      codexSnippet: tomlSnippet(scriptPath, root, dbPath),
+      zcodeCommand: 'zcode mcp add ' + SERVER_KEY + ' -- node "' + scriptPath + '" --root "' + root + '" --db "' + dbPath + '"',
+      genericSnippet: genericSnippet(scriptPath, root, dbPath)
     }
   }
 
@@ -90,27 +95,27 @@ export function kbMcpInstall(root: string): KbMcpInstallResult {
     } catch {
       doc = {}
     }
-    doc.mcpServers = { ...(doc.mcpServers ?? {}), [SERVER_KEY]: { command: 'node', args: [scriptPath, '--root', root] } }
+    doc.mcpServers = { ...(doc.mcpServers ?? {}), [SERVER_KEY]: { command: 'node', args: [scriptPath, '--root', root, '--db', dbPath] } }
     writeFileSync(mcpJsonPath, JSON.stringify(doc, null, 2) + '\n', 'utf-8')
     claudeWritten = mcpJsonPath
   } catch {
     // 只读目录等情况——降级为复制片段
   }
 
-  const codexWritten = ensureCodexConfig(scriptPath, root)
+  const codexWritten = ensureCodexConfig(scriptPath, root, dbPath)
   return {
     ok: true,
     scriptPath,
     claudeMcpJson: claudeWritten,
     codexWritten,
-    codexSnippet: tomlSnippet(scriptPath, root),
-    zcodeCommand: 'zcode mcp add ' + SERVER_KEY + ' -- node "' + scriptPath + '" --root "' + root + '"',
-    genericSnippet: genericSnippet(scriptPath, root)
+    codexSnippet: tomlSnippet(scriptPath, root, dbPath),
+    zcodeCommand: 'zcode mcp add ' + SERVER_KEY + ' -- node "' + scriptPath + '" --root "' + root + '" --db "' + dbPath + '"',
+    genericSnippet: genericSnippet(scriptPath, root, dbPath)
   }
 }
 
-function genericSnippet(scriptPath: string, root: string): string {
-  return JSON.stringify({ mcpServers: { [SERVER_KEY]: { command: 'node', args: [scriptPath, '--root', root] } } }, null, 2)
+function genericSnippet(scriptPath: string, root: string, dbPath: string): string {
+  return JSON.stringify({ mcpServers: { [SERVER_KEY]: { command: 'node', args: [scriptPath, '--root', root, '--db', dbPath] } } }, null, 2)
 }
 
 export interface KbMcpStatus {
@@ -153,10 +158,148 @@ const path = require('path')
 /* ---------- 参数 ---------- */
 const argv = process.argv.slice(2)
 let ROOT = process.cwd()
+let DB_PATH = path.join(__dirname, 'kb-engine', 'kb.sqlite')
 let MAX_CHARS = 8000
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--root' && argv[i + 1]) ROOT = path.resolve(argv[i + 1])
+  if (argv[i] === '--db' && argv[i + 1]) DB_PATH = path.resolve(argv[i + 1])
   if (argv[i] === '--max-chars' && argv[i + 1]) MAX_CHARS = Math.max(1000, Number(argv[i + 1]) || 8000)
+}
+
+/* ---------- KB v2 SQLite FTS5 只读查询（Node >= 22.5 node:sqlite，缺失时自动降级文件系统扫描） ---------- */
+var DatabaseSync = null
+try { DatabaseSync = require('node:sqlite').DatabaseSync } catch (e) { DatabaseSync = null }
+
+function withKbDb(fn) {
+  if (!DatabaseSync || !DB_PATH || !fs.existsSync(DB_PATH)) return null
+  var db = null
+  try {
+    db = new DatabaseSync(DB_PATH, { readOnly: true })
+    try { db.exec('PRAGMA busy_timeout = 1000') } catch (e) {}
+    return fn(db)
+  } catch (e) {
+    return null
+  } finally {
+    if (db) { try { db.close() } catch (e) {} }
+  }
+}
+
+function ftsTokensForQuery(query) {
+  var raw = String(query || '')
+  var out = []
+  var seen = {}
+  function pushTok(tok) {
+    if (!tok || tok.length < 1 || seen[tok]) return
+    seen[tok] = 1
+    out.push(tok)
+  }
+  var splitCamel = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_\\-./:]+/g, ' ').toLowerCase()
+  var m
+  var reWord = /[a-z0-9]{2,}/g
+  while ((m = reWord.exec(splitCamel)) !== null) {
+    if (!STOP[m[0]]) pushTok(m[0])
+  }
+  var reCjk = /[\\u4e00-\\u9fff]+/g
+  while ((m = reCjk.exec(raw)) !== null) {
+    var s = m[0]
+    if (s.length === 1) { pushTok(s); continue }
+    for (var i = 0; i < s.length - 1; i++) pushTok(s.slice(i, i + 2))
+  }
+  return out
+}
+
+function buildFtsMatch(tokens, op) {
+  if (!tokens || tokens.length === 0) return ''
+  var quoted = []
+  for (var i = 0; i < Math.min(tokens.length, 24); i++) {
+    quoted.push('"' + String(tokens[i]).replace(/"/g, '""') + '"')
+  }
+  return quoted.join(op === 'or' ? ' OR ' : ' ')
+}
+
+function sqliteSearch(query, lib, limit) {
+  var t0 = Date.now()
+  var tokens = ftsTokensForQuery(query)
+  if (tokens.length === 0) return null
+  return withKbDb(function (db) {
+    var whereExtra = ''
+    var extraParams = []
+    if (lib === 'spec') { whereExtra = ' AND d.source_kind = ?'; extraParams.push('trellis-spec') }
+    else if (lib === 'wiki') { whereExtra = ' AND d.source_kind = ?'; extraParams.push('project-folder') }
+    else if (lib === 'notes') { whereExtra = ' AND d.source_kind = ?'; extraParams.push('note') }
+
+    var sql = "SELECT c.chunk_id, d.doc_uid, d.title, d.source_kind, d.scope, d.relative_path, d.source_uri, col.name AS collection_name, c.heading_path_json, c.start_line, c.end_line, c.text, bm25(chunks_fts, 4.0, 2.5, 1.0) AS bm25_score FROM chunks_fts JOIN document_chunks c ON c.rowid = chunks_fts.rowid JOIN documents d ON d.id = c.document_id JOIN kb_collections col ON col.id = d.collection_id WHERE chunks_fts MATCH ? AND d.enabled = 1 AND d.status = 'ready'" + whereExtra + " ORDER BY bm25_score ASC LIMIT ?"
+
+    var stmt = db.prepare(sql)
+    var rows = []
+    var strictExpr = buildFtsMatch(tokens, 'and')
+    if (strictExpr) {
+      try { rows = stmt.all.apply(stmt, [strictExpr].concat(extraParams).concat([limit])) } catch (e) { rows = [] }
+    }
+    if (rows.length < Math.min(limit, 3) && tokens.length > 1) {
+      var relaxedExpr = buildFtsMatch(tokens, 'or')
+      if (relaxedExpr) {
+        try {
+          var more = stmt.all.apply(stmt, [relaxedExpr].concat(extraParams).concat([limit]))
+          var seenChunk = {}
+          for (var i = 0; i < rows.length; i++) seenChunk[rows[i].chunk_id] = 1
+          for (var j = 0; j < more.length && rows.length < limit; j++) {
+            if (!seenChunk[more[j].chunk_id]) { seenChunk[more[j].chunk_id] = 1; rows.push(more[j]) }
+          }
+        } catch (e) {}
+      }
+    }
+
+    var totalRow = db.prepare("SELECT COUNT(*) AS cnt FROM documents WHERE enabled = 1 AND status = 'ready'").get()
+    var hits = []
+    for (var k = 0; k < rows.length; k++) {
+      var r = rows[k]
+      var headingPath = []
+      try { headingPath = JSON.parse(r.heading_path_json || '[]') } catch (e) { headingPath = [] }
+      var mag = Math.abs(Number(r.bm25_score || 0))
+      var score = +(mag / (mag + 2.0)).toFixed(3)
+      hits.push({
+        docUid: r.doc_uid,
+        title: r.title,
+        library: r.collection_name || r.source_kind || 'kb',
+        scope: r.scope || 'personal',
+        relativePath: r.relative_path || '',
+        sourceUri: r.source_uri || '',
+        headingPath: Array.isArray(headingPath) ? headingPath : [],
+        startLine: Number(r.start_line || 1),
+        endLine: Number(r.end_line || 1),
+        score: score,
+        text: String(r.text || ''),
+        snippet: String(r.text || '').replace(/\\s+/g, ' ').trim().slice(0, 220)
+      })
+    }
+    return { hits: hits, totalDocs: Number((totalRow && totalRow.cnt) || 0), elapsedMs: Date.now() - t0 }
+  })
+}
+
+function sqliteReadDoc(docUid, maxChars) {
+  return withKbDb(function (db) {
+    var row = db.prepare('SELECT d.doc_uid, d.title, d.relative_path, d.scope, col.name AS collection_name, ct.doc FROM documents d JOIN content ct ON ct.hash = d.hash JOIN kb_collections col ON col.id = d.collection_id WHERE d.doc_uid = ?').get(docUid)
+    if (!row) return { error: 'kb document not found: ' + docUid }
+    var text = String(row.doc || '')
+    var cut = text.slice(0, maxChars || MAX_CHARS)
+    return {
+      path: row.relative_path || ('kb:' + row.doc_uid),
+      title: row.title,
+      collection: row.collection_name,
+      scope: row.scope,
+      totalChars: text.length,
+      truncated: text.length > cut.length,
+      content: cut
+    }
+  })
+}
+
+function sqliteOverview() {
+  return withKbDb(function (db) {
+    var cols = db.prepare('SELECT c.name, c.scope, c.source_kind, (SELECT COUNT(*) FROM documents d WHERE d.collection_id = c.id AND d.enabled = 1) AS doc_cnt, (SELECT COALESCE(SUM(d.chunk_count), 0) FROM documents d WHERE d.collection_id = c.id AND d.enabled = 1) AS chunk_cnt FROM kb_collections c ORDER BY c.scope ASC, c.name ASC').all()
+    return cols
+  })
 }
 
 /* ---------- 分词（与面板内一致：拉丁词 + CJK 二元 bigram） ---------- */
@@ -499,29 +642,61 @@ var TOOLS = [
 
 function toolKbSearch(args) {
   var lib = args.library || 'all'
+  var limit = Math.min(Math.max(Number(args.limit) || 10, 1), 30)
+  var query = String(args.query || '')
+  var sqlRes = sqliteSearch(query, lib, limit)
+  if (sqlRes && sqlRes.hits.length > 0) {
+    var lines = ['KB v2 FTS5 search: "' + query + '" — ' + sqlRes.hits.length + ' hits (' + sqlRes.totalDocs + ' indexed docs, ' + sqlRes.elapsedMs + 'ms)']
+    for (var s = 0; s < sqlRes.hits.length; s++) {
+      var sh = sqlRes.hits[s]
+      var heading = sh.headingPath.length ? ' § ' + sh.headingPath.join(' / ') : ''
+      var loc = sh.startLine > 0 ? ' (L' + sh.startLine + '-L' + sh.endLine + ')' : ''
+      lines.push((s + 1) + '. [' + sh.scope + '/' + sh.library + '] ' + sh.title + heading + loc + '  (score ' + sh.score + ')')
+      lines.push('   ref: kb:' + sh.docUid + (sh.relativePath ? ' · ' + sh.relativePath : ''))
+      lines.push('   ' + sh.snippet.slice(0, 200))
+    }
+    return { text: lines.join('\\n') }
+  }
   var libs = lib === 'all' ? ['requirements', 'spec', 'wiki', 'archive', 'notes'] : [lib]
-  var r = doSearch(libs, String(args.query || ''), Math.min(Math.max(Number(args.limit) || 10, 1), 30))
+  var r = doSearch(libs, query, limit)
   if (r.hits.length === 0) return { text: 'No hits for "' + args.query + '" (indexed ' + r.totalDocs + ' docs in ' + r.elapsedMs + 'ms). Try shorter keywords.' }
-  var lines = ['KB search: "' + args.query + '" — ' + r.hits.length + ' hits (' + r.totalDocs + ' docs indexed, ' + r.elapsedMs + 'ms)']
+  var fallbackLines = ['KB search: "' + args.query + '" — ' + r.hits.length + ' hits (' + r.totalDocs + ' docs indexed, ' + r.elapsedMs + 'ms)']
   for (var i = 0; i < r.hits.length; i++) {
     var h = r.hits[i]
-    lines.push((i + 1) + '. [' + h.library + '] ' + h.title + '  (score ' + h.score + ')')
-    lines.push('   path: ' + h.path.split(path.sep).join('/'))
-    lines.push('   ' + cleanMark(h.snippet).slice(0, 200))
+    fallbackLines.push((i + 1) + '. [' + h.library + '] ' + h.title + '  (score ' + h.score + ')')
+    fallbackLines.push('   path: ' + h.path.split(path.sep).join('/'))
+    fallbackLines.push('   ' + cleanMark(h.snippet).slice(0, 200))
   }
-  return { text: lines.join('\\n') }
+  return { text: fallbackLines.join('\\n') }
 }
 
 function toolKbRead(args) {
-  var r = safeReadFile(String(args.path || ''), Number(args.maxChars) || MAX_CHARS)
+  var target = String(args.path || '')
+  var maxChars = Number(args.maxChars) || MAX_CHARS
+  if (target.slice(0, 3) === 'kb:') {
+    var kbRes = sqliteReadDoc(target.slice(3), maxChars)
+    if (!kbRes) return { text: 'kb_read error: kb.sqlite unavailable' }
+    if (kbRes.error) return { text: 'kb_read error: ' + kbRes.error }
+    var kbHead = '# ' + kbRes.title + ' [' + kbRes.scope + '/' + kbRes.collection + ']' + (kbRes.truncated ? ' (truncated at ' + kbRes.content.length + '/' + kbRes.totalChars + ' chars)' : '')
+    return { text: kbHead + '\\n\\n' + kbRes.content }
+  }
+  var r = safeReadFile(target, maxChars)
   if (r.error) return { text: 'kb_read error: ' + r.error }
   var head = '# ' + r.path + (r.truncated ? ' (truncated at ' + (r.content ? r.content.length : 0) + '/' + r.totalChars + ' chars)' : '')
   return { text: head + '\\n\\n' + (r.content || '') }
 }
 
 function toolKbOverview() {
-  var libs = ['requirements', 'spec', 'wiki', 'archive', 'notes']
   var lines = ['crux knowledge base overview (' + ROOT + ')']
+  var sqlCols = sqliteOverview()
+  if (sqlCols && sqlCols.length > 0) {
+    lines.push('KB v2 SQLite index (' + DB_PATH + '):')
+    for (var c = 0; c < sqlCols.length; c++) {
+      var col = sqlCols[c]
+      lines.push('  - [' + col.scope + '] ' + col.name + ': ' + col.doc_cnt + ' docs, ' + col.chunk_cnt + ' chunks')
+    }
+  }
+  var libs = ['requirements', 'spec', 'wiki', 'archive', 'notes']
   var specTree = {}
   for (var i = 0; i < libs.length; i++) {
     var docs = indexLib(libs[i])
@@ -543,20 +718,35 @@ function toolKbOverview() {
 
 function toolKbContext(args) {
   var topic = String(args.topic || '')
-  var libs = ['spec', 'wiki', 'requirements', 'archive', 'notes']
-  var r = doSearch(libs, topic, 8)
   var out = ['# Context pack: ' + topic, '']
-  var perLib = {}
-  for (var i = 0; i < r.hits.length; i++) {
-    var h = r.hits[i]
-    if (perLib[h.library]) continue
-    perLib[h.library] = 1
-    var read = safeReadFile(h.path, 4000)
-    if (read.error) continue
-    out.push('## [' + h.library + '] ' + h.title)
-    out.push('source: ' + read.path)
-    out.push(read.content)
-    out.push('')
+  var sqlRes = sqliteSearch(topic, 'all', 8)
+  if (sqlRes && sqlRes.hits.length > 0) {
+    var budget = MAX_CHARS
+    var used = 0
+    for (var s = 0; s < sqlRes.hits.length; s++) {
+      var sh = sqlRes.hits[s]
+      var heading = sh.headingPath.length ? ' § ' + sh.headingPath.join(' / ') : ''
+      var loc = sh.startLine > 0 ? ' (L' + sh.startLine + '-L' + sh.endLine + ')' : ''
+      var block = '## [' + sh.scope + '/' + sh.library + '] ' + sh.title + heading + loc + '\\nsource: kb:' + sh.docUid + (sh.relativePath ? ' · ' + sh.relativePath : '') + '\\n' + sh.text.slice(0, 2400) + '\\n'
+      if (used + block.length > budget && used > 0) break
+      out.push(block)
+      used += block.length
+    }
+  } else {
+    var libs = ['spec', 'wiki', 'requirements', 'archive', 'notes']
+    var r = doSearch(libs, topic, 8)
+    var perLib = {}
+    for (var i = 0; i < r.hits.length; i++) {
+      var h = r.hits[i]
+      if (perLib[h.library]) continue
+      perLib[h.library] = 1
+      var read = safeReadFile(h.path, 4000)
+      if (read.error) continue
+      out.push('## [' + h.library + '] ' + h.title)
+      out.push('source: ' + read.path)
+      out.push(read.content)
+      out.push('')
+    }
   }
   if (out.length === 2) out.push('(no KB hits for this topic)')
   if (args.task_dir) {

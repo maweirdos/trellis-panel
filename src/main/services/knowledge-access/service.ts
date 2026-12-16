@@ -177,9 +177,52 @@ export class KnowledgeAccessService {
     if (!input.query.trim()) return { operationId: input.requestId, status: 'empty', detail: '请输入检索内容', scope, sources: [], elapsedMs: 0, persistence: 'durable' }
     if (input.query.length > 2000) throw new IntegrationError('检索内容超过 2000 字符')
     const started = Date.now(); const sources: KnowledgeSource[] = []
+    const seenPaths = new Set<string>()
+    let kbV2EvidenceLevel: string | null = null
+    try {
+      const { searchKbV2Local } = await import('../kb/kb-v2-core')
+      const kbV2 = await searchKbV2Local(
+        { query: input.query.trim(), mode: 'hybrid', scope: 'all', topK: limitOf(input.limit) },
+        signal
+      )
+      if (kbV2.hits.length > 0) {
+        kbV2EvidenceLevel = kbV2.evidenceLevel
+        for (const hit of kbV2.hits) {
+          const heading = hit.headingPath.length > 0 ? ` § ${hit.headingPath.join(' / ')}` : ''
+          const lines = hit.startLine > 0 && hit.endLine >= hit.startLine ? ` (L${hit.startLine}-L${hit.endLine})` : ''
+          const title = `${hit.documentTitle}${heading}${lines}`
+          const text = hit.chunkText.slice(0, 6000)
+          if (hit.relativePath) seenPaths.add(hit.relativePath.replace(/\\/g, '/').toLowerCase())
+          sources.push({
+            id: randomUUID(),
+            sourceHandle: randomUUID(),
+            title,
+            text,
+            contentHash: knowledgeHash(text),
+            kind: 'local',
+            documentId: `kb-v2:${hit.documentId}`,
+            collectionId: hit.collectionId,
+            relativePath: hit.relativePath ?? null,
+            instanceId: null,
+            fetchedAt: Date.now(),
+            mode: 'excerpt',
+            truncated: hit.chunkText.length > text.length,
+            sessionId: owner.sessionId,
+            turnId: owner.turnId,
+            scopeRevision: scope.revision,
+            suppliedToAgent: false,
+            historical: false,
+            documentRevision: hit.contentHash
+          })
+        }
+      }
+    } catch {
+      // KB v2 引擎未初始化或不可用时平滑回退到传统项目扫描检索
+    }
     const local = kbSearch(owner.root, 'all', input.query)
     for (const hit of local.hits.slice(0, limitOf(input.limit))) {
       const relativePath = relative(owner.root, hit.doc.path).replace(/\\/g, '/')
+      if (seenPaths.has(relativePath.toLowerCase())) continue
       try {
         const path = materialPath(owner.root, relativePath)
         if (statSync(path).size > 512 * 1024) continue
@@ -188,8 +231,8 @@ export class KnowledgeAccessService {
       } catch { /* Do not expose out-of-root or unreadable index entries. */ }
     }
     let status: KnowledgeSearchResult['status'] = sources.length ? 'ok' : 'empty'
-    let detail = '本地项目检索完成'
-    if (!scope.collectionIds.length) { status = sources.length ? 'partial' : 'not_configured'; detail = `${scope.detail}；本地项目知识仍可检索` }
+    let detail = kbV2EvidenceLevel ? `本地与知识库混合检索完成（证据等级：${kbV2EvidenceLevel}）` : '本地项目检索完成'
+    if (!scope.collectionIds.length) { status = sources.length ? 'partial' : 'not_configured'; detail = kbV2EvidenceLevel ? `${scope.detail}；已通过知识库 v2 混合检索命中（证据等级：${kbV2EvidenceLevel}）` : `${scope.detail}；本地项目知识仍可检索` }
     else {
       try {
         const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
@@ -226,12 +269,22 @@ export class KnowledgeAccessService {
       let value: Awaited<ReturnType<KnowledgePort['read']>>
       let documentRevision: string | undefined
       if (stored.source.kind === 'local') {
-        if (!stored.source.relativePath) throw new IntegrationError('本地来源身份不完整', 'denied')
-        const path = materialPath(owner.root, stored.source.relativePath)
-        if (statSync(path).size > 512 * 1024) throw new IntegrationError('本地来源超过读取限额', 'io')
-        const bytes = readFileSync(path); const body = bytes.toString('utf8')
-        documentRevision = computeRevision(bytes)
-        value = { title: stored.source.title, text: ranged ? body : body.slice(0, 100_000), mode: 'full', truncated: !ranged && body.length > 100_000 }
+        if (stored.source.documentId.startsWith('kb-v2:')) {
+          const kbDocId = stored.source.documentId.slice('kb-v2:'.length)
+          const { getKbV2DocumentLocal } = await import('../kb/kb-v2-core')
+          const kbDoc = await getKbV2DocumentLocal(kbDocId)
+          if (!kbDoc) throw new IntegrationError('知识库文档不存在或已被移除', 'io')
+          const body = kbDoc.content ?? ''
+          documentRevision = kbDoc.contentHash
+          value = { title: kbDoc.title, text: ranged ? body : body.slice(0, 100_000), mode: 'full', truncated: !ranged && body.length > 100_000 }
+        } else {
+          if (!stored.source.relativePath) throw new IntegrationError('本地来源身份不完整', 'denied')
+          const path = materialPath(owner.root, stored.source.relativePath)
+          if (statSync(path).size > 512 * 1024) throw new IntegrationError('本地来源超过读取限额', 'io')
+          const bytes = readFileSync(path); const body = bytes.toString('utf8')
+          documentRevision = computeRevision(bytes)
+          value = { title: stored.source.title, text: ranged ? body : body.slice(0, 100_000), mode: 'full', truncated: !ranged && body.length > 100_000 }
+        }
       } else {
         if (!stored.source.collectionId || !scope.collectionIds.includes(stored.source.collectionId)) throw new IntegrationError('来源不在当前知识范围', 'denied')
         const resolved = resolveScope(owner, scope.overridden ? scope.collectionIds : undefined)
