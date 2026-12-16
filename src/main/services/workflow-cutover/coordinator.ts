@@ -17,6 +17,7 @@ import { claimWorkspaceAdmission } from '../workflow-admission'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
 import type { WorkcopyUseRegistry } from '../workcopy-use/registry'
 import { ProjectImportDiscovery } from '../trellis-import'
+import { isInventoryMetadata } from '../trellis-import/procedures/discovery'
 import { WorkflowCutoverInstaller } from './installer'
 import { buildNativeWorkflowConnector, MANAGED_START, MANAGED_END, NATIVE_WORKFLOW_CONNECTOR_PATHS, getNativeBaselineConversion, type CutoverDispatchSurface } from './connectors'
 import { assertDirectories, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, boundedEntries, publishPrivate, readPrivate, readRegular, targetPath } from './files'
@@ -44,6 +45,8 @@ const dispatchKinds = new Set(['root-instruction', 'command', 'skill', 'agent', 
 // Frozen default managed instructions. Markers alone cannot attest custom behavior.
 const BASELINE_MANAGED_ROOT_DIGEST = 'c1f511b1cfc1902f2147da159f09cc51f380b0c9e341cdb3ac5dea5233f3e307'
 const PLATFORM_GATES = ['native-prepare-verify', 'current-handler-single-writer-adopted-input', 'fixed-artifact-delivery', 'configured-database-jira-transition'] as const
+const taskInventoryDigest = (tasks: ImportPreview['tasks']): string =>
+  cutoverDigest([...tasks].sort((a, b) => a.location < b.location ? -1 : a.location > b.location ? 1 : 0))
 
 /** The original plan is immutable. Only observed receipts and local file milestones advance. */
 export class WorkflowCutoverCoordinator {
@@ -201,20 +204,31 @@ export class WorkflowCutoverCoordinator {
     if (inventory.truncated || imported.manifest.truncated) block('CUTOVER_SOURCE_INVENTORY_INCOMPLETE')
     if (inventory.owners.some(owner => owner.state !== 'idle')) block('CUTOVER_RETAINED_OWNER_UNVERIFIED')
     // Never substitute capture().tasks: that list contains selected assets only.
-    if (cutoverDigest(inventory.tasks) !== cutoverDigest(imported.manifest.tasks)) block('CUTOVER_ALL_SOURCE_TASKS_REQUIRED')
+    if (taskInventoryDigest(inventory.tasks) !== taskInventoryDigest(imported.manifest.tasks)) block('CUTOVER_ALL_SOURCE_TASKS_REQUIRED')
     if (inventory.tasks.length !== manifest.tasks.length || inventory.tasks.some(task => !manifest.tasks.some(item => item.sourceTaskKey === task.sourceTaskKey))) block('CUTOVER_ALL_TASK_MAPPINGS_REQUIRED')
     for (const task of manifest.tasks) {
       const source = inventory.tasks.find(item => item.sourceTaskKey === task.sourceTaskKey)
       if (!source || !imported.receipts.some(receipt => receipt.mapping && receipt.mapping.sourceTaskKey === source.sourceTaskKey && receipt.mapping.locations.includes(source.location) && teamTaskIdentity(receipt.mapping.task) === teamTaskIdentity(task.task))) block('CUTOVER_SOURCE_MAPPING_MISSING:' + task.sourceTaskKey)
     }
     const selected = new Map(imported.manifest.assets.map(asset => [asset.itemKey, asset]))
-    for (const asset of inventory.assets) {
+    const portable = inventory.assets.filter(asset => !isInventoryMetadata(asset.relativePath))
+    const registration = imported.manifest.localRegistration
+    for (const asset of portable) {
+      if (registration && asset.relativePath === registration.relativePath && asset.kind === 'hook' &&
+        asset.itemKey === registration.itemKey && asset.sourceDigest === registration.sourceDigest && asset.sharing === 'metadata-only') continue
       const bound = selected.get(asset.itemKey)
       if (!bound || bound.sourceDigest !== asset.sourceDigest || bound.relativePath !== asset.relativePath || bound.kind !== asset.kind || bound.sourceTaskKey !== asset.sourceTaskKey) block('CUTOVER_SOURCE_ASSET_UNBOUND:' + asset.relativePath)
     }
-    if (selected.size !== inventory.assets.length) block('CUTOVER_SOURCE_ASSET_SET_CHANGED')
+    if (selected.size + (registration ? 1 : 0) !== portable.length) block('CUTOVER_SOURCE_ASSET_SET_CHANGED')
+    const receipts = new Map(imported.receipts.map(receipt => [receipt.itemKey, receipt]))
+    for (const asset of selected.values()) {
+      const receipt = receipts.get(asset.itemKey)
+      if (!receipt?.candidate || receipt.candidate.asset.bodyDigest !== asset.bodyDigest || receipt.conflicts.length) {
+        block('CUTOVER_IMPORT_RECEIPT_REQUIRED:' + asset.relativePath)
+      }
+    }
     const conversions = new Map(manifest.conversions.map(item => [item.itemKey, item]))
-    const sources: CutoverDispatchSurface[] = inventory.assets.filter(asset => dispatchKinds.has(asset.kind)).map(asset => ({ sourceId: asset.itemKey, relativePath: asset.relativePath, digest: asset.sourceDigest,
+    const sources: CutoverDispatchSurface[] = portable.filter(asset => dispatchKinds.has(asset.kind)).map(asset => ({ sourceId: asset.itemKey, relativePath: asset.relativePath, digest: asset.sourceDigest,
       kind: asset.kind === 'workflow' || asset.kind === 'root-instruction' || asset.kind === 'command' || asset.kind === 'skill' || asset.kind === 'agent' || asset.kind === 'hook' || asset.kind === 'script' ? asset.kind : 'embedded-prompt' }))
     const originals = new Map<string, Buffer | null>()
     for (const target of new Set([...Object.values(NATIVE_WORKFLOW_CONNECTOR_PATHS), ...sources.map(item => item.relativePath), ...(request.operation === 'preview' ? request.command.manifest.files.map(file => file.targetPath) : [])])) {
@@ -274,6 +288,8 @@ export class WorkflowCutoverCoordinator {
     }
     for (const blocker of [...inventory.blockers, ...imported.manifest.blockers]) {
       if (blocker.code === 'ACTIVATION_NOT_IMPLEMENTED' || blocker.code === 'NATIVE_OWNER_UNVERIFIED') continue
+      if (blocker.code === 'DOCUMENT_PURPOSE_REQUIRED' && imported.manifest.assets.some(asset => asset.relativePath === blocker.relativePath &&
+        (asset.purpose === 'product-requirement' || asset.purpose === 'developer-prd'))) continue
       if (blocker.code === 'BEHAVIOR_CONVERSION_REQUIRED' && blocker.relativePath && sources.some(source => source.relativePath === blocker.relativePath && plan.coveredSourceIds.includes(source.sourceId))) continue
       block(blocker.code + ':' + (blocker.relativePath ?? 'unresolved whole-workcopy source'))
     }
@@ -281,7 +297,10 @@ export class WorkflowCutoverCoordinator {
   }
   private async verifyInventory(record: CutoverJournal, guard: () => void): Promise<void> {
     const current = await this.inventory(record.root, guard), original = record.inventory
-    if (current.truncated || current.owners.some(owner => owner.state !== 'idle') || cutoverDigest(current.tasks) !== cutoverDigest(original.tasks)) cutoverFailure('CUTOVER_SOURCE_CHANGED', 'Whole source task inventory or retained ownership changed')
+    if (current.truncated || current.owners.some(owner => owner.state !== 'idle') || taskInventoryDigest(current.tasks) !== taskInventoryDigest(original.tasks) ||
+      current.blockers.some(item => ['LINK_EXCLUDED', 'NATIVE_METADATA_UNAVAILABLE', 'DIRECTORY_UNAVAILABLE', 'TASK_METADATA_MISSING', 'SOURCE_UNREADABLE', 'IMPORT_SOURCE_CHANGED'].includes(item.code))) {
+      cutoverFailure('CUTOVER_SOURCE_CHANGED', 'Whole source task inventory or retained ownership changed')
+    }
     const files = new Map(record.request.command.manifest.files.map(file => [file.targetPath, file]))
     const actual = new Map(current.assets.map(asset => [asset.itemKey, asset]))
     for (const asset of original.assets) {
@@ -314,7 +333,10 @@ export class WorkflowCutoverCoordinator {
         if (retained) {
           if (cutoverDigest(retained.request) !== cutoverDigest(request)) cutoverFailure('COMMAND_PAYLOAD_CONFLICT', 'Cutover operation already has a different preview')
           this.ports.assertCurrent(originalAuthority)
-          return { operationId, previewDigest: retained.previewDigest, manifest: stage.manifest, blockers: retained.blockers, ready: !retained.blockers.length, enforcement: { scope: 'platform-task-boundaries', gates: PLATFORM_GATES, editorHookRegistration: 'unverified' } }
+          if (retained.blockers.length || fileStat(join(this.ports.dataDir, 'cutovers', operationId, 'plan.json'))) {
+            return { operationId, previewDigest: retained.previewDigest, manifest: stage.manifest, blockers: retained.blockers, ready: !retained.blockers.length, enforcement: { scope: 'platform-task-boundaries', gates: PLATFORM_GATES, editorHookRegistration: 'unverified' } }
+          }
+          if (retained.sequence !== 0) cutoverFailure('CUTOVER_ORIGINAL_MISSING', 'An in-progress installation must retain its original private plan')
         }
       }
       const identity = resolveWorkcopy(root), directories = captureDirectoryTree(root)
@@ -347,8 +369,9 @@ export class WorkflowCutoverCoordinator {
           const previewDigest = cutoverDigest({ root, directories, request, assets: reviewed.inventory.assets, tasks: reviewed.inventory.tasks, blockers: reviewed.blockers })
           const record: CutoverJournal = { version: 1, sequence: 0, previousDigest: null, request, root, directories, owner: originalAuthority.actor, grant: originalAuthority.grant,
             inventory: { assets: reviewed.inventory.assets, tasks: reviewed.inventory.tasks }, previewDigest, blockers: reviewed.blockers, target: 'activate', local: 'uninstalled', steps: [{ command: stage, state: 'prepared', receipt: null }], server: null }
-          persist(record)
+          if (retained && retained.previewDigest !== previewDigest) cutoverFailure('STALE_PREVIEW', 'Source changed before completing preview storage')
           if (!record.blockers.length) await guarded(() => installer.stage({ operationId, rootDirectory: root, files: reviewed.plan.files }))
+          if (!retained) persist(record)
           return { operationId, previewDigest, manifest: stage.manifest, blockers: record.blockers, ready: !record.blockers.length, enforcement: { scope: 'platform-task-boundaries', gates: PLATFORM_GATES, editorHookRegistration: 'unverified' } }
         }
         if (!retained) cutoverFailure('CUTOVER_ORIGINAL_MISSING', 'Original private cutover plan disappeared')
@@ -356,11 +379,14 @@ export class WorkflowCutoverCoordinator {
         const result = () => ({ operationId, previewDigest: record.previewDigest, target: record.target, local: record.local, server: record.server, steps: record.steps, blockers: record.blockers })
         if (request.operation === 'inspect') {
           const current = await guarded(() => transport.read(scopeOf(stage), operationId))
-          return { ...result(), observedServer: current }
+          const installation = record.blockers.length ? undefined : await guarded(() => installer.inspect(operationId))
+          return { ...result(), observedServer: current, installation }
         }
         if (request.operation === 'apply' && request.previewDigest !== record.previewDigest) cutoverFailure('STALE_PREVIEW', 'Apply requires the original reviewed whole-workcopy preview')
         if (record.blockers.length) cutoverFailure('CUTOVER_BLOCKED', record.blockers.join('; ').slice(0, 1000))
-        if (request.operation === 'suspend' || request.operation === 'rollback') { record.target = request.operation; persist(record) }
+        if (request.operation === 'rollback' || request.operation === 'recover' && request.target === 'rollback') {
+          if (record.target !== 'rollback') { record.target = 'rollback'; persist(record) }
+        } else if (request.operation === 'suspend' && record.target === 'activate') { record.target = 'suspend'; persist(record) }
         if (request.operation === 'apply' && record.target !== 'activate') cutoverFailure('CUTOVER_STATE_CONFLICT', 'Terminal control requires inspection or original recovery')
         const commit = async (command: CutoverCommand): Promise<boolean> => {
           const retainedStep = record.steps.find(item => item.command.commandId === command.commandId)
@@ -368,33 +394,45 @@ export class WorkflowCutoverCoordinator {
           if (!retainedStep) { record.steps.push(step); persist(record) }
           if (cutoverDigest(step.command) !== cutoverDigest(command)) cutoverFailure('COMMAND_PAYLOAD_CONFLICT', 'Retained command UUID has another original body')
           if (step.state === 'committed') return true
-          if (step.state !== 'prepared') {
-            const receipt = await guarded(() => transport.reconcile(step.command))
-            if (receipt) { step.receipt = receipt; step.state = 'committed'; persist(record); return true }
-            if (request.operation !== 'recover') { step.state = 'unknown'; persist(record); return false }
-          }
+          if (step.state !== 'prepared' && request.operation !== 'recover') return false
+          const wasUnknown = step.state === 'unknown' || step.state === 'dispatched'
           step.state = 'dispatched'; persist(record)
           try { const receipt = await guarded(() => transport.command(step.command)); step.receipt = receipt; step.state = 'committed'; persist(record); return true }
-          catch (error) { step.state = error && typeof error === 'object' && 'outcomeUnknown' in error && error.outcomeUnknown === false ? 'rejected' : 'unknown'; persist(record); throw error }
+          catch (error) { step.state = !wasUnknown && error && typeof error === 'object' && 'outcomeUnknown' in error && error.outcomeUnknown === false ? 'rejected' : 'unknown'; persist(record); throw error }
         }
         const observe = async (): Promise<CutoverRecord> => {
           const current = await guarded(() => transport.read(scopeOf(stage), operationId))
           const receipt = record.steps.filter(step => step.receipt).at(-1)?.receipt
-          if (!current || !receipt || current.manifestDigest !== stage.manifestDigest || current.revision !== receipt.revision || current.lastCommandId !== receipt.commandId) cutoverFailure('CUTOVER_RECEIPT_MISMATCH', 'Current operation does not match its original committed receipt')
-          record.server = current; persist(record); return current
+          if (!current || !receipt || current.manifestDigest !== stage.manifestDigest || current.revision !== receipt.revision || current.lastCommandId !== receipt.commandId ||
+            current.actorId !== stage.expectedActorId || current.deviceId !== stage.expectedDeviceId || current.epoch !== stage.expectedEpoch ||
+            current.state !== receipt.state || cutoverDigest(current.manifest) !== stage.manifestDigest) cutoverFailure('CUTOVER_RECEIPT_MISMATCH', 'Current operation does not match its original committed receipt')
+          if (record.server?.revision !== current.revision) { record.server = current; persist(record) }
+          return current
         }
         const next = (action: Exclude<CutoverCommand['action'], 'stage'>, server: CutoverRecord): CutoverCommand => {
-          const retainedStep = record.steps.find(step => step.command.action === action)
+          const retainedStep = record.steps.find(step => step.command.action === action && step.command.expectedRevision === server.revision)
           if (retainedStep) return retainedStep.command
           const { manifest: _manifest, manifestDigest: _digest, ...envelope } = stage
           return cutoverCommandSchema.parse({ ...envelope, commandId: randomUUID(), expectedRevision: server.revision, action,
             ...(action === 'installed' ? { installation: { manifestDigest: stage.manifestDigest, connectorDigest: stage.manifest.nativeConnector.digest, files: stage.manifest.files.map(file => ({ targetPath: file.targetPath, afterDigest: file.afterDigest })) } } : {}) })
         }
-        // Only explicit recover may re-dispatch the exact original unknown body; never advance past it.
-        for (const step of record.steps) if (step.state !== 'committed' && step.state !== 'prepared' && !await commit(step.command)) return result()
+        // Reconcile uncertain receipts before dispatch. Retry only at the matching transition
+        // after checking the local files. A rollback must never retry an activation.
+        for (const step of record.steps) {
+          if (step.state === 'committed' || step.state === 'prepared') continue
+          if (record.server && step.command.expectedRevision < record.server.revision) continue
+          const receipt = await guarded(() => transport.reconcile(step.command))
+          if (receipt) { step.receipt = receipt; step.state = 'committed'; persist(record) }
+        }
         const firstStep = record.steps[0]
         if (!firstStep || firstStep.command.action !== 'stage' || firstStep.command.commandId !== stage.commandId) cutoverFailure('CUTOVER_JOURNAL_INVALID', 'Original stage milestone is missing')
         if (!firstStep.receipt) {
+          if (record.target === 'rollback' && (firstStep.state === 'prepared' || firstStep.state === 'rejected')) {
+            const current = await guarded(() => transport.read(scopeOf(stage), operationId))
+            if (current || record.local === 'installed') cutoverFailure('CUTOVER_RECEIPT_MISMATCH', 'Unconfirmed stage has a server or installation record')
+            if (record.local !== 'rolled-back') { record.local = 'rolled-back'; persist(record) }
+            return result()
+          }
           await guarded(() => this.verifyInventory(record, guard))
           if (!await commit(stage)) return result()
         }
@@ -402,6 +440,7 @@ export class WorkflowCutoverCoordinator {
         if (record.target === 'suspend' || record.target === 'rollback') {
           if (server.state !== 'suspended' && server.state !== 'rolled-back') { if (!await commit(next('suspend', server))) return result(); server = await observe() }
           if (record.target === 'rollback' && server.state !== 'rolled-back') {
+            if (request.operation === 'recover') await guarded(() => installer.recover(operationId))
             const status = await guarded(() => installer.rollback(operationId))
             if (status.phase !== 'rolled-back') return { ...result(), installation: status }
             record.local = 'rolled-back'; persist(record)
@@ -411,9 +450,13 @@ export class WorkflowCutoverCoordinator {
         }
         if (server.state === 'active') { await verifyCutoverInstallation(this.ports.dataDir, record, guard); return result() }
         if (server.state !== 'staged' && server.state !== 'installed') cutoverFailure('CUTOVER_STATE_CONFLICT', 'Original activation cannot resume from a terminal server state')
+        // A crash between displacement and publication can leave a verified original
+        // in the installer's scratch directory. Reconcile only that retained intent
+        // before asking discovery to enumerate the whole workcopy again.
+        const recovered = request.operation === 'recover' ? await guarded(() => installer.recover(operationId)) : undefined
+        if (recovered?.phase === 'blocked') return { ...result(), installation: recovered }
         await guarded(() => this.verifyInventory(record, guard))
-        let installed = await guarded(() => request.operation === 'recover' ? installer.recover(operationId) : installer.install(operationId))
-        if (request.operation === 'recover' && (installed.phase === 'staged' || installed.phase === 'installing')) installed = await guarded(() => installer.install(operationId))
+        const installed = recovered?.phase === 'installed' ? recovered : await guarded(() => installer.install(operationId))
         if (!installed.localVerified || installed.phase !== 'installed') return { ...result(), installation: installed }
         record.local = 'installed'; persist(record); await verifyCutoverInstallation(this.ports.dataDir, record, guard)
         if (server.state === 'staged') { if (!await commit(next('installed', server))) return result(); server = await observe() }

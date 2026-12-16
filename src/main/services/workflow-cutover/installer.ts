@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { linkSync, mkdirSync, renameSync, rmdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { assertBytes, assertDirectories, assertDirectory, assertParents, boundedEntries, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, pathFailure, publishPrivate, readPrivate, readRegular, removeOwned, sameIdentity, syncDirectory, targetPath, validateRelativePath, within, writeExclusive } from './files'
+import { assertBytes, assertDirectories, assertDirectory, boundedEntries, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, pathFailure, publishPrivate, readPrivate, readRegular, removeOwned, sameIdentity, syncDirectory, targetPath, validateRelativePath, within, writeExclusive } from './files'
 import { CUTOVER_FILE_LIMITS, CUTOVER_INSTALLER_VERSION, CutoverInstallerError, type CutoverAdmissionRequest, type CutoverFileChange, type CutoverFileIntent, type CutoverFileObservation, type CutoverFilePhase, type CutoverInstallationAction, type CutoverInstallationStatus, type CutoverInstallerOptions, type CutoverJournalState, type CutoverPhysicalIdentity, type CutoverStageRequest, type CutoverStoredFile, type CutoverStoredPlan, type CutoverStoredProgress } from './types'
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/)
@@ -135,6 +135,34 @@ export class WorkflowCutoverInstaller {
     this.assertScope(loaded.plan, loaded.state)
     return status
   }
+  /** Keep only immutable installation identities for repeated reads of the same journal.
+   * The caller must recheck both private journal chains before reusing this projection. */
+  installedFiles(operationId: string, root: string) {
+    const { plan, state } = this.load(operationId)
+    if (plan.rootDirectory !== root || state.files.some(item => item.phase !== 'installed' || item.intent)) {
+      throw new CutoverInstallerError('CUTOVER_FILE_CONFLICT', 'Original installation is incomplete')
+    }
+    this.assertScope(plan, state)
+    const directories = [...plan.directories, ...state.directories]
+    const files = plan.files.map(({ relativePath, expectedBeforeDigest, afterDigest }, index) => ({
+      targetPath: relativePath, beforeDigest: expectedBeforeDigest, afterDigest, identity: state.files[index].ownedIdentity
+    }))
+    return {
+      files: files.map(({ targetPath, beforeDigest, afterDigest }) => ({ targetPath, beforeDigest, afterDigest })),
+      verify: (): void => {
+        if (activeOperations.has(this.operationPath(operationId)) || activeOperations.has('whole-workcopy:' + root.toLowerCase())) {
+          throw new CutoverInstallerError('CUTOVER_BUSY', 'Installation is being changed')
+        }
+        assertDirectories(directories)
+        for (const file of files) {
+          const observation = readRegular(targetPath(root, file.targetPath))
+          assertBytes(observation, file.afterDigest)
+          this.assertFileIdentity(observation, file.identity)
+        }
+        assertDirectories(directories)
+      }
+    }
+  }
   inspect(operationId: string): Promise<CutoverInstallationStatus> { return this.run(operationId, 'inspect') }
   recover(operationId: string): Promise<CutoverInstallationStatus> { return this.run(operationId, 'recover') }
   install(operationId: string): Promise<CutoverInstallationStatus> { return this.run(operationId, 'install') }
@@ -201,12 +229,21 @@ export class WorkflowCutoverInstaller {
     assertDirectories(this.privateIdentities); this.assertScope(plan, state)
   }
   private assertScope(plan: CutoverStoredPlan, state: CutoverJournalState): void {
-    assertDirectories([...plan.directories, ...state.directories])
-    for (const file of plan.files) assertParents(plan.rootDirectory, file.relativePath, [...plan.directories, ...state.directories])
+    const directories = [...plan.directories, ...state.directories]
+    assertDirectories(directories)
+    const verified = new Set(directories.map(item => item.path))
+    for (const file of plan.files) {
+      let parent = plan.rootDirectory
+      for (const part of file.relativePath.split('/').slice(0, -1)) {
+        parent = join(parent, part)
+        if (!verified.has(parent) && fileStat(parent)) pathFailure('An unrecorded directory appeared after staging')
+      }
+    }
   }
   private observe(plan: CutoverStoredPlan, state: CutoverJournalState, index: number): CutoverFileObservation {
+    const relativePath = plan.files[index].relativePath
     this.assertScope(plan, state)
-    const observation = readRegular(targetPath(plan.rootDirectory, plan.files[index].relativePath), CUTOVER_FILE_LIMITS.fileBytes, state.files[index].intent ? 2n : 1n)
+    const observation = readRegular(targetPath(plan.rootDirectory, relativePath), CUTOVER_FILE_LIMITS.fileBytes, state.files[index].intent ? 2n : 1n)
     this.assertScope(plan, state)
     const intent = state.files[index].intent
     if (observation.bytes !== null && intent) {
@@ -254,7 +291,11 @@ export class WorkflowCutoverInstaller {
       let state = loaded.state
       await this.validateAdmission(Object.freeze({ operationId, rootDirectory: plan.rootDirectory, manifestDigest: plan.manifestDigest, action, relativePath: null }))
       assertDirectories(this.privateIdentities)
-      if (action === 'inspect') return this.status(plan, state)
+      // With no interrupted step, recovery is the same synchronous observation as inspect.
+      // Keep the per-file admission immediately before any repair or workcopy mutation.
+      if (action === 'inspect' || action === 'recover' && state.files.every(file =>
+        !file.intent && (file.phase === 'staged' || file.phase === 'installed' || file.phase === 'rolled-back')
+      )) return this.status(plan, state)
       if (action === 'install' && state.files.some(file => file.phase === 'rollback-intent' || file.phase === 'rolled-back')) throw new CutoverInstallerError('CUTOVER_OPERATION_CONFLICT', 'Rollback has begun; the original command cannot become another installation')
       const indices = plan.files.map((_, index) => index)
       if (action === 'rollback') indices.reverse()

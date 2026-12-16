@@ -4,15 +4,18 @@ import { basename } from 'node:path'
 import { z } from 'zod'
 import { setImmediate as yieldIO } from 'node:timers/promises'
 import { teamOpaqueIdSchema, teamRelativePathSchema } from '../../../../shared/team-platform'
+import { isReviewedImportTemplate } from '../../../../shared/trellis-reviewed-sources'
 import {
   IMPORT_LIMITS, assertImportShareableText, canonicalImportJson, importCaptureSchema, importManifestSchema, importOwnerEvidenceSchema, importPreviewSchema, importSelectionSchema, importTaskSummary,
   type ImportAsset, type ImportCapture, type ImportManifest, type ImportPreview, type ImportSelection, type ImportTaskSource
 } from '../../../../shared/team-import'
 import { taskRefFor } from '../../task-identity'
+import { nativeProviderSettings, requiredProviderSources } from '../../workflow-cutover/provider-hooks'
 import { assertComponents, assertRoot, captureRoot, checkedPath, readSource } from '../lib/files'
 import { ProjectImportError, type ImportDiscoveryOptions, type NativeImportIdentity } from '../types'
 
 const hash = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex')
+export const isInventoryMetadata = (path: string): boolean => path === '.trellis/.version' || path === '.trellis/.template-hashes.json'
 const privateRoot = /^(?:\.trellis\/(?:workspace|\.runtime|\.panel)|\.(?:codex|claude)\/(?:sessions|archived_sessions|projects|transcripts|history(?:\.jsonl)?|logs?|auth\.json|credentials(?:\.json)?))(?:\/|$)/i
 function privatePath(path: string): boolean {
   return privateRoot.test(path) || path.split('/').some(part => ['node_modules', '__pycache__'].includes(part))
@@ -50,14 +53,17 @@ export class ProjectImportDiscovery {
       await yieldIO()
       try {
         const stat = checkedPath(this.identity, path).components.at(-1)?.stat
-        if (stat && result.scanned.bytes + stat.size > IMPORT_LIMITS.totalBytes) { limit(path, 'Total byte limit reached; source was not read'); return }
+        if (stat && result.scanned.bytes + Number(stat.size) > IMPORT_LIMITS.totalBytes) { limit(path, 'Total byte limit reached; source was not read'); return }
         const bytes = readSource(this.identity, path)
         if (result.scanned.bytes + bytes.length > IMPORT_LIMITS.totalBytes) { limit(path, 'Total byte limit reached; source was not included'); return }
         result.scanned.files++; result.scanned.bytes += bytes.length
         const local = taskKey ? result.tasks.find(t => t.sourceTaskKey === taskKey && path.startsWith(t.location + '/')) : null
         const asset: ImportAsset = { itemKey: local ? hash(canonicalImportJson([taskKey, path.slice(local.location.length + 1)])) : hash(path), relativePath: path, ...classification, sourceTaskKey: taskKey, sourceDigest: hash(bytes), byteLength: bytes.length, representation: classification.kind === 'task' ? 'task-summary' : 'source', unknownFieldCount: 0, templateDigest: null }
         result.assets.push(asset); bodies.set(path, bytes)
-        if (['hook', 'script', 'root-instruction', 'agent', 'skill', 'command', 'workflow', 'configuration'].includes(classification.kind)) blocker('BEHAVIOR_CONVERSION_REQUIRED', path, 'Retained source is not an executable platform conversion or current instruction grant', classification.scope)
+        if (!bytes.length && ['material', 'spec', 'context'].includes(asset.kind)) {
+          blocker('SOURCE_BODY_MISSING', path, '缺少正文，请核对原文件。', asset.scope)
+        }
+        if (!isInventoryMetadata(path) && ['hook', 'script', 'root-instruction', 'agent', 'skill', 'command', 'workflow', 'configuration'].includes(classification.kind)) blocker('BEHAVIOR_CONVERSION_REQUIRED', path, 'Retained source is not an executable platform conversion or current instruction grant', classification.scope)
       } catch (error) {
         const absent = error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
         if (!absent) { if (error instanceof ProjectImportError && error.code === 'IMPORT_FILE_LIMIT') result.truncated = true; blocker(error instanceof ProjectImportError ? error.code : 'SOURCE_UNREADABLE', path, 'Source unavailable, linked, changed, or beyond a visible limit') }
@@ -91,7 +97,7 @@ export class ProjectImportDiscovery {
       const path = `${location}/task.json`
       await add(path, kinds('task', 'task-metadata', 'task'))
       const bytes = bodies.get(path), asset = result.assets.find(a => a.relativePath === path)
-      if (!bytes || !asset) return
+      if (!bytes || !asset) { blocker('TASK_METADATA_MISSING', path, '缺少可读取的任务元数据，请核对原目录。', 'task'); return }
       let raw: Record<string, unknown>
       try { raw = z.record(z.string(), z.unknown()).parse(JSON.parse(utf8(bytes).replace(/^\uFEFF/, ''))) }
       catch { blocker('TASK_METADATA_INVALID', path, 'Task metadata cannot identify a source task', 'task'); return }
@@ -159,7 +165,8 @@ export class ProjectImportDiscovery {
           const raw = z.object({ file: z.string(), reason: z.string().max(2000).optional() }).passthrough().parse(JSON.parse(lines[order]))
           const external = /^(?:[A-Za-z]:|\/|\\|[a-z]+:\/\/)/i.test(raw.file)
           const path = raw.file.replace(/\\/g, '/')
-          const valid = !external && !path.split('/').some(part => !part || part === '.' || part === '..') && !privatePath(path)
+          const valid = !external && teamRelativePathSchema.safeParse(path).success &&
+            !path.split('/').some(part => !part || part === '.' || part === '..') && !privatePath(path)
           const available = valid && result.assets.some(a => a.relativePath === path)
           result.context.push({ assetKey: asset.itemKey, stage: basename(asset.relativePath, '.jsonl'), order, relativePath: valid ? path : null, reason: raw.reason ?? '', availability: external ? 'external' : !valid ? 'invalid' : available ? 'available' : 'missing' })
           if (!available) blocker('CONTEXT_RESOLUTION_REQUIRED', asset.relativePath, 'Context has a missing, private, invalid or external reference; select a fixed authorized source explicitly', 'task')
@@ -173,7 +180,7 @@ export class ProjectImportDiscovery {
     } else {
       const evidenceBytes = (path: string): Buffer => {
         const stat = checkedPath(this.identity, path).components.at(-1)?.stat
-        if (result.scanned.files >= IMPORT_LIMITS.files || (stat && result.scanned.bytes + stat.size > IMPORT_LIMITS.totalBytes)) {
+        if (result.scanned.files >= IMPORT_LIMITS.files || (stat && result.scanned.bytes + Number(stat.size) > IMPORT_LIMITS.totalBytes)) {
           limit(path, 'Retained owner metadata exceeds the remaining inventory budget')
           throw new ProjectImportError('IMPORT_INVENTORY_LIMIT', 'Owner metadata was not read beyond the inventory budget')
         }
@@ -211,8 +218,26 @@ export class ProjectImportDiscovery {
     blocker('ACTIVATION_NOT_IMPLEMENTED', null, 'Read-only import cannot install connectors, convert behavior, transfer live sessions or grant execution authority', 'root')
     assertRoot(this.identity)
     result.assets.sort((a, b) => a.relativePath.localeCompare(b.relativePath))
+    result.tasks.sort((a, b) => a.location < b.location ? -1 : a.location > b.location ? 1 : 0)
     this.current = importPreviewSchema.parse(result)
     return structuredClone(this.current)
+  }
+
+  previewText(previewId: string, itemKey: string): { relativePath: string; text: string } {
+    const preview = this.current
+    const asset = preview?.assets.find(item => item.itemKey === itemKey)
+    if (!preview || preview.previewId !== previewId || !asset || asset.sharing !== 'review-required') {
+      throw new ProjectImportError('IMPORT_PREVIEW_EXPIRED', '请回到原工程重新核对文件。')
+    }
+    const bytes = readSource(this.identity, asset.relativePath)
+    if (hash(bytes) !== asset.sourceDigest) throw new ProjectImportError('IMPORT_SOURCE_CHANGED', '文件已变化，请重新预览。')
+    let text = utf8(bytes)
+    if (asset.kind === 'task') {
+      const source = preview.tasks.find(task => task.sourceTaskKey === asset.sourceTaskKey && `${task.location}/task.json` === asset.relativePath)
+      if (!source) throw new ProjectImportError('IMPORT_TASK_IDENTITY_CONFLICT', '原任务信息不完整。')
+      text = importTaskSummary(source)
+    }
+    return { relativePath: asset.relativePath, text }
   }
 
   async capture(previewId: string, rawSelections: ImportSelection[], authors: ImportManifest['authors']): Promise<ImportCapture> {
@@ -235,11 +260,12 @@ export class ProjectImportDiscovery {
         if (!source) throw new ProjectImportError('IMPORT_TASK_IDENTITY_CONFLICT', 'Original task metadata cannot be selected')
         text = importTaskSummary(source); representation = 'task-summary'
       } else representation = 'source'
-      assertImportShareableText(text)
+      const bodyDigest = hash(text)
+      if (!isReviewedImportTemplate(asset.relativePath, bodyDigest)) assertImportShareableText(text)
       const bodyBytes = Buffer.byteLength(text)
       if ((total += bodyBytes) > IMPORT_LIMITS.totalBytes) throw new ProjectImportError('IMPORT_CAPTURE_LIMIT', 'Selected snapshot total exceeds its byte budget')
       const { sharing: _sharing, templateDigest: _template, ...selected } = asset
-      assets.push({ ...selected, representation, purpose: selection.purpose, reviewedForSharing: true, includeOpaqueTaskFields: selection.includeOpaqueTaskFields, bodyDigest: hash(text), bodyByteLength: bodyBytes })
+      assets.push({ ...selected, representation, purpose: selection.purpose, reviewedForSharing: true, includeOpaqueTaskFields: selection.includeOpaqueTaskFields, bodyDigest, bodyByteLength: bodyBytes })
       bodies.push({ itemKey: asset.itemKey, text })
       if (asset.sourceTaskKey) selectedTasks.add(asset.sourceTaskKey)
     }
@@ -252,14 +278,27 @@ export class ProjectImportDiscovery {
     }
     assertRoot(this.identity)
     const paths = new Set(assets.map(asset => asset.relativePath))
+    let localRegistration: ImportManifest['localRegistration']
+    const local = preview.assets.find(asset => asset.relativePath === '.claude/settings.local.json')
+    if (local && requiredProviderSources('claude').every(path => paths.has(path))) {
+      const bytes = readSource(this.identity, local.relativePath)
+      if (hash(bytes) !== local.sourceDigest) throw new ProjectImportError('IMPORT_SOURCE_CHANGED', '本机 Hook 注册已变化，请重新预览。')
+      if (nativeProviderSettings(local.relativePath, bytes)) {
+        localRegistration = { itemKey: local.itemKey, sourceDigest: local.sourceDigest, relativePath: '.claude/settings.local.json' }
+        paths.add(local.relativePath)
+      }
+    }
     const blockerIdentities = new Set<string>()
     const blockers = preview.blockers.flatMap(blocker => {
+      if (blocker.code === 'DOCUMENT_PURPOSE_REQUIRED' && assets.some(asset => asset.relativePath === blocker.relativePath &&
+        (asset.purpose === 'product-requirement' || asset.purpose === 'developer-prd'))) return []
       const selected = blocker.relativePath !== null && (paths.has(blocker.relativePath) || tasks.some(task => blocker.relativePath === task.location || blocker.relativePath?.startsWith(task.location + '/')))
       if (['root', 'workcopy'].includes(blocker.scope)) return [{ ...blocker, relativePath: selected ? blocker.relativePath : null }]
       return selected ? [blocker] : []
     }).filter(blocker => { const id = canonicalImportJson(blocker); if (blockerIdentities.has(id)) return false; blockerIdentities.add(id); return true })
     const selectedAuthors = authors.filter(author => tasks.some(task => task.authors.includes(author.sourceAuthor)))
-    const manifest = importManifestSchema.parse({ contractVersion: 1, assets, tasks, authors: selectedAuthors, blockers, truncated: preview.truncated })
+    const manifest = importManifestSchema.parse({ contractVersion: 1, assets, tasks, authors: selectedAuthors, blockers, truncated: preview.truncated,
+      ...(localRegistration ? { localRegistration } : {}) })
     assertImportShareableText(canonicalImportJson(manifest))
     return importCaptureSchema.parse({ manifest, manifestDigest: hash(canonicalImportJson(manifest)), bodies })
   }

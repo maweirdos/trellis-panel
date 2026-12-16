@@ -326,6 +326,13 @@ export function registerIpc(deps: WindowDeps): void {
   )
 
   registerLazyIpc(
+    'trellis-migration',
+    collectChannels(ipcInvoke.trellisMigration),
+    () => import('./trellis-migration'),
+    (mod) => mod.registerTrellisMigrationIpc(deps.getMain)
+  )
+
+  registerLazyIpc(
     'product-task-entry',
     collectChannels(ipcInvoke.productTask),
     async () => {

@@ -1,3 +1,4 @@
+import { reviewedScriptDigests } from '../../../shared/trellis-reviewed-sources'
 import { z } from 'zod'
 import { NATIVE_PROVIDER_HOOK_PATH, NATIVE_PROVIDER_HOOK_PYTHON, nativeProviderSettings, isNativeProviderHookSource, requiredProviderSources, convertNativeProviderSettings, validNativeAccessDescriptor } from './provider-hooks'
 import { teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '../../../shared/team-task-execution'
@@ -46,11 +47,9 @@ export interface NativeWorkflowConnectorPlan {
  * Recognition authorizes a reviewed retirement, not provider behavior equivalence. */
 const BASELINE_DIGESTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   ".trellis/scripts/__init__.py": Object.freeze(["1242be5b972094c2e141aecbe81a4efd478f6534e3d5e28306374e6a18fcf46c","4371cb0cdd6d3efac5822d54a230f5d4fe7b6d45785aa3d73a9d0d4664f15c46"]),
-  ".trellis/scripts/add_session.py": Object.freeze(["281b651b4c00369f603acb36ddf499512084e8b8952ad064e22d2ea1b9eb4652","bf426a5325227513050184a81dbb23f5f49528339ec3c356e53d932f0b57d2d6","e2f46af58a6c8f651d45347467182bf622f0fd8c6cac9e0f36744393055ebb96","f61a452ec5f7eece8d7e0f0dd56ce5851166cbc83ca4822e30acbb36eeb5896f"]),
+  ...reviewedScriptDigests,
   ".trellis/scripts/common/__init__.py": Object.freeze(["04cfb43cb26744328766340c6edbe8fc5746e47b71dd9245f0f771399b1fcd96","f258cd873681dc5a4d71db0dd71d10fd78656de55bec96418d6702503c16e87d"]),
   ".trellis/scripts/common/active_task.py": Object.freeze(["63d5bc308ac4939fde8923775ced2a76125a4dbbd868b23b6c2857bfbace3bbf","fe42584224a7f1281832338e4164aa6330c191eb55fd152948acf8f0e731aae1"]),
-  ".trellis/scripts/common/cli_adapter.py": Object.freeze(["5d6bd9d6f5c631e7e792db7dd343351317f9643bc87b73a9a98abd51cefb4307","c0aad912322f5f11a87c09fa1e84ab4b76e62f3904f860477e521a7f71ea691c"]),
-  ".trellis/scripts/common/config.py": Object.freeze(["9308097c4f236f88ebb205efa248417bbc06696a1182c4f5b22978fef322cf2d","9a042d6f0e25a33a567510760e87c1e389af14a41faf1daeb1190a00f3df7f5e"]),
   ".trellis/scripts/common/developer.py": Object.freeze(["2b7b700076a856d633d268217a1a85de218db85c205c4be264c48c93a12f359a","a0f61bb58063e2f4cb357bcb2c22fd5a6f1241286398beaa7130b2a8994a4afa","be6c0a37e80684441607f39bab0e8acbbd1e18da5f0849cf7e49beca309adc57","f0e217f24fbc602eb4f93b5ff42c11d4a0c3986dc8c6d20dfbdbe5404f7ef49f"]),
   ".trellis/scripts/common/git.py": Object.freeze(["5605b71662e524b47632030d9db9245121a5cba85b5521eeb524ed464d840ff5","b89c74c3a6e4ea816298f1c7c8dbe4a97db6e020d0e0523a8ed8b79503fd2390"]),
   ".trellis/scripts/common/git_context.py": Object.freeze(["2d38cf945bc3b929b34c854e869945057a32054055ccc00e4f538e679070868d","fa30ced454f1a91ffc9f8b2abeb32225e3447cbdc90bad783797374eba07265d"]),
@@ -59,7 +58,6 @@ const BASELINE_DIGESTS: Readonly<Record<string, readonly string[]>> = Object.fre
   ".trellis/scripts/common/packages_context.py": Object.freeze(["4eb92e4f5ba229b1162ea83326b3968f719f318166e30d120ebc1cf32f39ea2f","efe158d7c99c2268851d0216fbb08de22836e418a8dbeb73575b8cc249eed7b7"]),
   ".trellis/scripts/common/paths.py": Object.freeze(["b122956b9babb6142fb35cec9374e6c8f89a9a8ad35c4f4e6978ce85e22d2785","d8586d4d3f9bb2dd46b7f11b0f038b5340d283f41b6fa2c76bb8235c13bbb0b7"]),
   ".trellis/scripts/common/safe_commit.py": Object.freeze(["262ad740552279fe6ec6a2a9865b2965ce2448577cf973a4d702dfe2f5f91f04","a2ba3eb3ee0d6a0ee2311ad584377c14642de6b4812c814937d9bc0803e7ecf4"]),
-  ".trellis/scripts/common/session_context.py": Object.freeze(["3379ef1766e4e5ca77cbb7c040dbba3883fcca2548580299e3b38dbf22f4f7d5","5b9ca62172eaa8cef21c6c45eda75c061a619ce7581886b7f9e55d6e02c6adb7","905dd44c6b393f1a3dfb76495817b37cbc1ffca7f5b5f0c527070557f2ab6ce8","a6550aa11cb543f7195f66a1ab1f09572d1cf94be5505cfb23edd928ff2ba836"]),
   ".trellis/scripts/common/task_authority.py": Object.freeze(["628f0592c34a7a6a9516a509098a725b924a8be781b5c4bfa25b5e664e7ae8c8","9bb9ad9d00f6c4ee3fe1bc276c92aeefbc900d1ba48af1c6a0bf9a5b9be79ba0"]),
   ".trellis/scripts/common/task_context.py": Object.freeze(["245e654713e6030f9e7b5cee474efc06343ecc0d7f66f6455098874239355ce3","405d67a1426dfa91b2a2fd58ec48735e8729f5e5bfeb05e3ceea0094f4c90735","9a21e75ea952b62496b474de2881cd8e0d3b133695a61ccdfb0cad12b131c348","9a2c9f81a2c57b0bb6bb15065a44970a33a18f55411a32dc6a7634b83ad46e56"]),
   ".trellis/scripts/common/task_queue.py": Object.freeze(["0be61f713462b1fe4574927c82fc4704e678afe72dcb9813543aedf2f9e9e0c5","68a047c88a281c6933b2c039abaebba141f3a97245567f0b79fddaaffca9730e"]),
@@ -68,7 +66,6 @@ const BASELINE_DIGESTS: Readonly<Record<string, readonly string[]>> = Object.fre
   ".trellis/scripts/common/tasks.py": Object.freeze(["87aca6b73ec4524450cfff8e2ae561b1f2e53bd62a185f036a7a2d484d90c8a2","cf25af8c0118fa9d98ef4ba378f72a572926095dcb1286719297c5242e3ca7f4"]),
   ".trellis/scripts/common/trellis_config.py": Object.freeze(["0951732b07716a3b89efde5a8f97037969daf1de36e323c49796df357512cedf","f1fc705ec463b0b9c163672dc9e50f10d29da967775a1900429205f7c4fcb51c"]),
   ".trellis/scripts/common/types.py": Object.freeze(["9962081cc2608fb9d1deb32c6880e336f62cdca6b338e7ae813304701e155ee9","ba596ac3ee9f56a4411d6be507a9bf6ab4063828b7678efa910e243e23fcd182"]),
-  ".trellis/scripts/common/workflow_phase.py": Object.freeze(["146b69c1ec0e628aeb720d3e34d8333f16050225037fe4233da9bbc4d4ac99c1","5a6e11281fd8b97e8a6b4f4268d881f3b7ec0c2dfecd29cbe6b7ac7d159c636c"]),
   ".trellis/scripts/get_context.py": Object.freeze(["9d2cc3fa1ff5b42eb03758a560af657567b026452c72803858719a7dbef35838","a41e97de2a456be978f39032870fa20ddaf029e4f8a9e2506708ecdfc2cb6e4a","af3ea7cd563a453227cf2cb4ab04d667390046b7febfac2217348d0892781f4b","ca5bf9e90bdb1d75d3de182b95f820f9d108ab28793d29097b24fd71315adcf5"]),
   ".trellis/scripts/get_developer.py": Object.freeze(["748b6102c30647fe2c93caeef632239c1414f066a3cd38f1aa5d7ba7ff16c5eb","84c27076323c3e0f2c9c8ed16e8aa865e225d902a187c37e20ee1a46e7142d8f"]),
   ".trellis/scripts/hooks/linear_sync.py": Object.freeze(["2e0d9909665777d352454ec27904de8accc1378c786969f01c351fc4cbd805c6","a93a8d26de0d6e41f3319c40decb8f2c896d25dcbcc774fbd137e7033b38f877","e09cc4ce4699aada908808718698f33f705a3edf55c4dcf8f777ad892f80ca79","f3dd02412bc95b9ef6a81eb5fec37bd880245d1d19a736ffeea482405eace063"]),
@@ -228,6 +225,29 @@ if __name__ == "__main__":
         sys.exit(2)
 `
 
+/** Specialize only the shipped v1 adapter. Never edit Python from the selected project.
+ * A change in the shared adapter must be reviewed before generating another installation. */
+function workcopyProviderHook(): Buffer {
+  const specialize = (script: string, anchor: string, replacement: string): string => {
+    if (script.split(anchor).length !== 2) throw new CutoverInstallerError('CUTOVER_INVALID_PLAN', 'Unsupported native provider adapter')
+    return script.replace(anchor, replacement)
+  }
+  // The CLI includes SessionStart output in the first prompt. Validate the event and
+  // configuration there. Only UserPromptSubmit requests a fresh bound root packet.
+  const invoke = '    try:\n        context = invoke(config, arguments)'
+  let script = specialize(NATIVE_PROVIDER_HOOK_PYTHON, invoke, `    if event == "SessionStart":
+        return 0
+${invoke}`)
+  // The workcopy validates installed files around fixed reads. Bound the local call
+  // below the provider's 15 s deadline, including interpreter startup.
+  script = specialize(script, 'opener.open(request, timeout=3)', 'opener.open(request, timeout=12 if method == "tools/call" else 3)')
+  // Claude passes role input through the tool prompt. Codex admits it at SubagentStart.
+  script = specialize(script, '    emit(event, context, updated)', `    if provider == "codex" and event == "PreToolUse":
+        return 0
+    emit(event, "" if updated is not None else context, updated)`)
+  return Buffer.from(script)
+}
+
 export function buildNativeWorkflowConnector(request: NativeWorkflowConnectorRequest): NativeWorkflowConnectorPlan {
   z.string().uuid().parse(request.operationId)
   if (new Set(request.instructionFiles).size !== request.instructionFiles.length) throw new CutoverInstallerError('CUTOVER_INVALID_PLAN', 'Root instruction entrypoints must be unique')
@@ -280,7 +300,7 @@ export function buildNativeWorkflowConnector(request: NativeWorkflowConnectorReq
       add(target, null); providerCovered.add(script.sourceId)
     }
   }
-  if (registrations.size) add(NATIVE_WORKFLOW_CONNECTOR_PATHS.providerHook, Buffer.from(NATIVE_PROVIDER_HOOK_PYTHON))
+  if (registrations.size) add(NATIVE_WORKFLOW_CONNECTOR_PATHS.providerHook, workcopyProviderHook())
   const config = Buffer.from(JSON.stringify({ version: 1, operationId: request.operationId, tasks, ...(registrations.size ? { accessDescriptorPath: request.accessDescriptorPath } : {}) }, null, 2) + '\n')
   add(NATIVE_WORKFLOW_CONNECTOR_PATHS.config, config)
   add(NATIVE_WORKFLOW_CONNECTOR_PATHS.guard, Buffer.from(NATIVE_WORKFLOW_GUARD_PYTHON))

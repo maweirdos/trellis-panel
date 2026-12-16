@@ -16,6 +16,7 @@ export function TaskHandoffProvenance({ task, source: parentSource }: {
   const owner = parentSource ?? ownSource
   const [body, setBody] = useState<string | null>(null)
   const [openedMaterial, setOpenedMaterial] = useState('')
+  const [original, setOriginal] = useState(false)
   const [materialOpen, setMaterialOpen] = useState(true)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -30,6 +31,7 @@ export function TaskHandoffProvenance({ task, source: parentSource }: {
       const text = await readTaskPostMaterial(task, context, selected)
       if (!owner.owns(ticket)) return
       setOpenedMaterial(sharedMaterial ? `${sharedMaterial.title} · ${sharedMaterial.versionLabel}` : `交接需求 · ${task.handoff?.versionLabel}`)
+      setOriginal(context.state === 'local' && sharedMaterial?.localBody !== undefined && sharedMaterial.versionLabel.startsWith('Trellis 原文 · '))
       setBody(text)
       setMaterialOpen(true)
     } catch (cause) { if (owner.owns(ticket)) setError(cause instanceof Error ? cause.message : String(cause)) }
@@ -44,9 +46,12 @@ export function TaskHandoffProvenance({ task, source: parentSource }: {
     {body !== null && <div>
       <button type="button" aria-expanded={materialOpen} onClick={() => setMaterialOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left text-my-xs text-my-secondary transition-colors hover:text-my-primary">
         <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${materialOpen ? 'rotate-90' : ''}`} />
-        <span>{openedMaterial} · 固定需求版本</span>
+        <span>{openedMaterial}{!original && ' · 固定需求版本'}</span>
       </button>
-      <DisclosureGrid open={materialOpen}><div className="mt-2 my-chat-prose"><MarkdownView content={body} /></div></DisclosureGrid>
+      <DisclosureGrid open={materialOpen}>
+        {original ? <pre className="my-scrollbar mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-my-sm text-my-secondary">{body}</pre>
+          : <div className="mt-2 my-chat-prose"><MarkdownView content={body} /></div>}
+      </DisclosureGrid>
     </div>}
     {error && <p role="alert" className="collab-inline-error">{error}</p>}
   </section>

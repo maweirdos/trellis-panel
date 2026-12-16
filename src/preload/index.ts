@@ -485,6 +485,10 @@ const api = {
     retry: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.retry, input),
     detach: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.detach, input)
   } satisfies import('../shared/crux-task-progress').CruxProgressApi,
+  trellisMigration: {
+    run: input => ipcRenderer.invoke(ipcInvoke.trellisMigration.run, input)
+  } satisfies import('../shared/trellis-migration').TrellisMigrationApi,
+  trellisTaskHistory: ((input) => ipcRenderer.invoke(ipcInvoke.trellisMigration.history, input)) satisfies import('../shared/trellis-task-history').TaskHistoryReader,
   creations: {
     list: (input) => ipcRenderer.invoke(ipcInvoke.creations.list, input),
     get: (input) => ipcRenderer.invoke(ipcInvoke.creations.get, input),

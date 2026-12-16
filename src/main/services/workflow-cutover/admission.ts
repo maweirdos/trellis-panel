@@ -93,11 +93,53 @@ export async function verifyCutoverInstallation(dataDir: string, record: Cutover
   if (!status.localVerified || status.phase !== 'installed' || status.manifestDigest !== expectedDigest
     || cutoverDigest(status.files.map(file => ({ relativePath: file.relativePath, expectedBeforeDigest: file.expectedBeforeDigest, afterDigest: file.afterDigest }))) !== cutoverDigest(files.map(({ afterBytes: _bytes, ...file }) => file).sort((a, b) => a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0))) cutoverFailure('CUTOVER_DRIFT', 'Original installed file or directory identities no longer match')
 }
+// A Hook checks admission before and after each fixed resource. Parse the immutable
+// journal chains once for that burst, never cache a server grant or workcopy bytes.
+function journalStamp(dataDir: string, operationId: string): string | undefined {
+  const root = join(dataDir, 'cutovers')
+  const entries: string[] = []
+  const directories = [join(root, 'coordinator', operationId), join(root, operationId)]
+  for (const directory of directories) {
+    if (!fileStat(directory)) return
+    entries.push(JSON.stringify(captureDirectoryTree(directory)))
+    const names = boundedEntries(directory).sort()
+    if (names.length > 513) return
+    for (const name of names) {
+      const stat = fileStat(join(directory, name))
+      // A retained publication alias requires the full private reader.
+      if (!stat?.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) return
+      entries.push(JSON.stringify([directory, name, String(stat.dev), String(stat.ino), String(stat.birthtimeNs),
+        String(stat.ctimeNs), String(stat.mtimeNs), String(stat.size)]))
+    }
+  }
+  return fileDigest(entries.join('\n'))
+}
+
+type InstalledProjection = { stamp: string; expires: number; record: CutoverJournal; verify: () => void }
+let lastInstallation: InstalledProjection | undefined
+
+function installedProjection(dataDir: string, operationId: string): InstalledProjection | undefined {
+  const stamp = journalStamp(dataDir, operationId)
+  if (!stamp) return
+  if (lastInstallation?.stamp === stamp && performance.now() < lastInstallation.expires) return lastInstallation
+  const record = new CutoverJournalStore(dataDir).read(operationId)
+  if (!record || record.target !== 'activate' || record.local !== 'installed') return
+  const installer = new WorkflowCutoverInstaller({ privateDirectory: join(dataDir, 'cutovers'),
+    validateAdmission: async () => cutoverFailure('CUTOVER_BLOCKED', 'Read-only admission') })
+  const installed = installer.installedFiles(operationId, record.root)
+  const order = (a: { targetPath: string }, b: { targetPath: string }): number => a.targetPath.localeCompare(b.targetPath)
+  if (cutoverDigest(installed.files.sort(order)) !== cutoverDigest([...record.request.command.manifest.files].sort(order)) ||
+    journalStamp(dataDir, operationId) !== stamp) cutoverFailure('CUTOVER_DRIFT', 'Installation records changed during verification')
+  lastInstallation = { stamp, record, expires: performance.now() + 15_000, verify: installed.verify }
+  return lastInstallation
+}
+
 export async function verifiedCutoverAdmission(dataDir: string, task: TeamTaskRef, actorId: string, deviceId: string, transport: CutoverTransport, options: { root?: string; productClaim?: boolean } = {}): Promise<CutoverAdmission | null> {
   const active = await transport.task(task)
   if (!active) return null
   if (active.state !== 'active') cutoverFailure('CUTOVER_NOT_ACTIVE', 'Imported task writers are fenced until the original workcopy activation is active')
-  const record = new CutoverJournalStore(dataDir).read(active.operationId)
+  const projection = !options.root && !options.productClaim ? installedProjection(dataDir, active.operationId) : undefined
+  const record = projection?.record ?? new CutoverJournalStore(dataDir).read(active.operationId)
   if (!record || options.root && options.root !== record.root) {
     if (!options.productClaim && !options.root) cutoverFailure('CUTOVER_LOCAL_PROOF_MISSING', 'Independent editors require the original verified local installation')
     if (options.root && await hasRetainedDispatch(options.root)) cutoverFailure('CUTOVER_LOCAL_PROOF_MISSING', 'A directory with retained dispatch surfaces requires its original installation journal')
@@ -106,14 +148,18 @@ export async function verifiedCutoverAdmission(dataDir: string, task: TeamTaskRe
     return { operationId: active.operationId, manifestDigest: active.manifestDigest }
   }
   if (record.request.pin.deviceId !== deviceId) cutoverFailure('CUTOVER_DEVICE_MISMATCH', 'Converted workcopy installation belongs to its original local device')
-  if (record.local !== 'installed' || !record.server || record.server.state !== 'active'
+  if (record.target !== 'activate' || record.local !== 'installed' || !record.server || record.server.state !== 'active'
     || record.server.revision !== active.revision || cutoverDigest(record.server) !== cutoverDigest(active)
     || cutoverDigest(record.request.command.manifest) !== active.manifestDigest || record.request.pin.deviceId !== deviceId
     || !actorId || record.request.pin.epoch !== active.epoch
     || !record.request.command.manifest.tasks.some(t => teamTaskIdentity(t.task) === teamTaskIdentity(task))) cutoverFailure('CUTOVER_LOCAL_PROOF_MISSING', 'Original private installation and activation receipts must be reconciled on this device')
-  await verifyCutoverInstallation(dataDir, record)
+  if (projection) projection.verify()
+  else await verifyCutoverInstallation(dataDir, record)
   const current = await transport.task(task)
-  await verifyCutoverInstallation(dataDir, record)
+  if (projection) {
+    if (journalStamp(dataDir, active.operationId) !== projection.stamp) cutoverFailure('CUTOVER_DRIFT', 'Installation journal changed during admission')
+    projection.verify()
+  } else await verifyCutoverInstallation(dataDir, record)
   if (!current || cutoverDigest(current) !== cutoverDigest(active)) cutoverFailure('CUTOVER_CHANGED', 'Original activation changed during local verification')
   return { operationId: active.operationId, manifestDigest: active.manifestDigest }
 }

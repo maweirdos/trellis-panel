@@ -1006,6 +1006,8 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   taskPlanning?: import('./task-planning').TaskPlanningApi
   cruxWork?: import('./crux-work').CruxWorkApi
   cruxProgress?: import('./crux-task-progress').CruxProgressApi
+  trellisMigration?: import('./trellis-migration').TrellisMigrationApi
+  trellisTaskHistory?: import('./trellis-task-history').TaskHistoryReader
   creations?: import('./creation-api').CreationApi
   whiteboardV2?: import('./whiteboard-v2-api').WhiteboardV2Api
   openArtifact?: import('./open-artifact').OpenArtifactApi

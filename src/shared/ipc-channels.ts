@@ -273,6 +273,7 @@ export const ipcInvoke = {
     status: 'crux-progress:status', report: 'crux-progress:report',
     retry: 'crux-progress:retry', detach: 'crux-progress:detach'
   },
+  trellisMigration: { run: 'trellis-migration:run', history: 'trellis-migration:history' },
   fs: {
     readText: 'fs:readText',
     writeSpec: 'fs:writeSpec'

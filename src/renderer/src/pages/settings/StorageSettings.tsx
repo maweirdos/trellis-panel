@@ -6,6 +6,7 @@ import { Button, Checkbox } from '../../my/ui'
 import { ConversationArchiveManager } from '../../conversation-workbench/ConversationArchiveManager'
 import { useInteractionSignal } from '../../utils/interaction-scope'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { TrellisMigrationSettings } from './TrellisMigrationSettings'
 import type { StorageCacheId, StorageCleanItem, StorageScanResult } from '../../../../shared/storage'
 
 const CACHE_CONTENT: Record<StorageCacheId, { label: string; hint: string }> = {
@@ -94,6 +95,7 @@ export function StorageSettings(): JSX.Element {
 
   const archiveManagement = <>
     <PreferenceSection id="storage-data" title="数据管理">
+      <TrellisMigrationSettings />
       <PreferenceRow label="归档会话" hint="读取或恢复已归档的会话。">
         <Button size="sm" variant="outline" onClick={() => setArchiveOpen(true)}>管理归档</Button>
       </PreferenceRow>
