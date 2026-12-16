@@ -6,7 +6,37 @@ import { Check, ChevronDown, ChevronRight, Copy, Eye, EyeOff, Search, X } from '
 import type { Label, Member } from './types'
 import { useEscLayer } from './use-esc-layer'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from './interaction-scope'
-import { MOTION_EXIT_MS, MOTION_POP_EXIT_MS, MOTION_TOOLTIP_EXIT_MS, prefersReducedMotion, usePresence } from './presence'
+import {
+  MOTION_CLAMP_MS,
+  MOTION_DISCLOSURE_MS,
+  MOTION_EXIT_MS,
+  MOTION_HOLD_CONFIRM_MS,
+  MOTION_POP_EXIT_MS,
+  MOTION_TOOLTIP_EXIT_MS,
+  prefersReducedMotion,
+  usePresence
+} from './presence'
+
+import { useCopyFeedback } from './use-copy-feedback'
+import { BrandErrorMark, sanitizeErrorDiagnostic, type ErrorStateAction, type ErrorStateTone } from './ErrorState'
+import { CopyMorphIcon } from './motion-primitives'
+
+export { BrandLoader, LazyStage, LoadingState, PageLoading } from './PageLoading'
+export type { BrandLoaderProps, LazyStageProps, LoadingStateProps, PageLoadingProps } from './PageLoading'
+export { BrandErrorMark, ErrorState, sanitizeErrorDiagnostic } from './ErrorState'
+export type { BrandErrorMarkProps, ErrorStateAction, ErrorStateLayout, ErrorStateProps, ErrorStateTone } from './ErrorState'
+export {
+  ContextMapBar,
+  CopyMorphIcon,
+  NumberTicker,
+  ShimmerText,
+  SkeletonBlock,
+  SkeletonGroup,
+  useFlipList,
+  useGlideHighlight,
+  useSmoothValue
+} from './motion-primitives'
+export type { ContextMapSegment, GlideHighlightState } from './motion-primitives'
 
 /* ---------------- Avatar ---------------- */
 
@@ -534,7 +564,7 @@ export function DropdownItem({
   trailing,
   className,
   holdToConfirm = false,
-  holdDurationMs = 420,
+  holdDurationMs = MOTION_HOLD_CONFIRM_MS,
   onPointerEnter,
   onPointerLeave,
   onFocus
@@ -991,6 +1021,113 @@ export function Modal({
   )
 }
 
+/* ---------------- ErrorDialog（全局品牌 Logo 错误弹窗） ---------------- */
+
+export interface ErrorDialogProps {
+  readonly open: boolean
+  readonly onClose: () => void
+  readonly title?: ReactNode
+  readonly description?: ReactNode
+  readonly badge?: string
+  readonly diagnostic?: string
+  readonly tone?: ErrorStateTone
+  readonly primaryAction?: ErrorStateAction
+  readonly closeLabel?: string
+  readonly width?: number | string
+}
+
+/** 全局统一的品牌 Logo 错误提示弹窗：居中品牌微标 + 柔光涟漪 + 可折叠脱敏诊断日志 + 一键复制。 */
+export function ErrorDialog({
+  open,
+  onClose,
+  title = '操作未能完成',
+  description,
+  badge,
+  diagnostic,
+  tone = 'error',
+  primaryAction,
+  closeLabel = '知道了',
+  width = 430,
+}: ErrorDialogProps): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const cleanDiagnostic = diagnostic?.trim() ? sanitizeErrorDiagnostic(diagnostic.trim()) : undefined
+  const copy = useCopyFeedback(cleanDiagnostic ?? '')
+  const ariaTitle = typeof title === 'string' && title.trim() ? title.trim() : '错误提示'
+
+  return (
+    <Modal open={open} onClose={onClose} width={width} placement="center" ariaLabel={ariaTitle}>
+      <div className="my-error-dialog my-scrollbar max-h-[var(--my-modal-max-height)] overflow-y-auto" data-tone={tone}>
+        <div className="my-error-dialog-hero">
+          <div className="my-error-state-aura" aria-hidden="true">
+            <span className="my-error-state-ripple" />
+            <div className="my-error-state-pedestal is-dialog">
+              <BrandErrorMark size={42} tone={tone} variant="logo" />
+            </div>
+          </div>
+          <div className="my-error-state-head is-centered">
+            <h2 className="my-error-dialog-title">{title}</h2>
+            {badge && <span className="my-error-state-badge">{badge}</span>}
+          </div>
+          {description && <p className="my-error-dialog-desc">{description}</p>}
+        </div>
+
+        {cleanDiagnostic && (
+          <div className="my-error-dialog-diag">
+            <button
+              type="button"
+              className="my-error-dialog-diag-toggle"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              <ChevronRight
+                size={12}
+                className={clsx('my-error-state-chevron', expanded && 'is-open')}
+                aria-hidden="true"
+              />
+              <span>{expanded ? '收起技术详情' : '查看技术详情'}</span>
+            </button>
+            <DisclosureGrid open={expanded}>
+              <div className="my-error-diagnostic-box mt-2">
+                <div className="my-error-diagnostic-head">
+                  <span className="my-error-diagnostic-label">诊断详情</span>
+                  <button
+                    type="button"
+                    className="my-error-copy-btn"
+                    disabled={copy.status === 'copying'}
+                    onClick={() => void copy.copy(cleanDiagnostic)}
+                  >
+                    {copy.status === 'copied' ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    <span>{copy.status === 'copied' ? '已复制' : '复制'}</span>
+                  </button>
+                </div>
+                <pre className="my-error-diagnostic-pre my-scrollbar" tabIndex={expanded ? 0 : -1}>
+                  {cleanDiagnostic}
+                </pre>
+              </div>
+            </DisclosureGrid>
+          </div>
+        )}
+
+        <div className="my-error-dialog-footer">
+          <Button variant={primaryAction ? 'outline' : 'soft'} onClick={onClose}>
+            {closeLabel}
+          </Button>
+          {primaryAction && (
+            <Button
+              autoFocus
+              variant="primary"
+              disabled={primaryAction.disabled || primaryAction.loading}
+              onClick={primaryAction.onClick}
+            >
+              {primaryAction.label}
+            </Button>
+          )}
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
 /* ---------------- Switch / Checkbox ---------------- */
 
 export function Switch({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }): JSX.Element {
@@ -1208,14 +1345,16 @@ export function EmptyState({
 }): JSX.Element {
   return (
     <div className={clsx('my-empty-state', size === 'compact' && 'my-empty-state--compact', className)}>
-      <div className="my-empty-state-icon">
-        {icon ?? (
-          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.2" />
-            <path d="M2.5 6h11M6 6v7.5" stroke="currentColor" strokeWidth="1.2" />
-          </svg>
-        )}
-      </div>
+      {icon ? (
+        <div className="my-empty-state-icon">{icon}</div>
+      ) : (
+        <div className="my-empty-folder" aria-hidden="true">
+          <span className="my-empty-folder-back" />
+          <span className="my-empty-folder-sheet my-empty-folder-sheet-a" />
+          <span className="my-empty-folder-sheet my-empty-folder-sheet-b" />
+          <span className="my-empty-folder-front" />
+        </div>
+      )}
       <div className="my-item-title">{title}</div>
       {description && <div className="my-item-description my-empty-state-description">{description}</div>}
       {action && <div className="my-empty-state-actions">{action}</div>}
@@ -1247,7 +1386,7 @@ export function useNow(): number {
 export function HoldToConfirmButton({
   children,
   onConfirm,
-  holdDurationMs = 420,
+  holdDurationMs = MOTION_HOLD_CONFIRM_MS,
   variant = 'danger',
   size = 'md',
   className,
@@ -1315,6 +1454,7 @@ export function HoldToConfirmButton({
         committed && 'is-committed',
         className
       )}
+      style={{ '--my-hold-duration': `${holdDurationMs}ms` } as CSSProperties}
       onPointerDown={start}
       onPointerUp={cancel}
       onPointerLeave={cancel}
@@ -1330,6 +1470,7 @@ export function HoldToConfirmButton({
         }
       }}
     >
+      <span className="my-hold-confirm-fill" aria-hidden="true" />
       <svg className="my-hold-confirm-ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
         <rect
           x="2"
@@ -1341,7 +1482,7 @@ export function HoldToConfirmButton({
           strokeDasharray="260"
           style={{
             strokeDashoffset,
-            transition: pressing ? `stroke-dashoffset ${holdDurationMs}ms linear` : 'stroke-dashoffset 150ms ease-out'
+            transition: pressing ? `stroke-dashoffset ${holdDurationMs}ms linear` : 'stroke-dashoffset var(--my-motion-fast) var(--my-ease-snappy)'
           }}
         />
       </svg>
@@ -1417,7 +1558,7 @@ export function SecretPeek({
         aria-label="复制到剪贴板"
         onClick={() => void copy()}
       >
-        {copied ? <Check size={13} className="text-my-success-text" /> : <Copy size={13} />}
+        <CopyMorphIcon copied={copied} size={13} />
       </button>
     </div>
   )
@@ -1428,16 +1569,37 @@ export function SecretPeek({
 export function KnockIndicator({
   children,
   active = true,
+  tone = 'warning',
+  mode,
   className
 }: {
   children?: ReactNode
   active?: boolean
+  tone?: 'warning' | 'success' | 'danger' | 'info'
+  mode?: 'online' | 'reconnecting' | 'offline'
   className?: string
 }): JSX.Element {
+  const effectiveMode = mode ?? (active ? (tone === 'success' ? 'online' : 'reconnecting') : 'offline')
+  const toneClass =
+    tone === 'success'
+      ? 'text-my-success-text'
+      : tone === 'danger'
+        ? 'text-my-danger-text'
+        : tone === 'info'
+          ? 'text-my-info-text'
+          : 'text-my-warning-text'
   return (
-    <span className={clsx('my-knock-wrap', className)}>
-      {active && <span className="my-knock-wave" aria-hidden="true" />}
-      {children ?? <span className="my-knock-dot" aria-hidden="true" />}
+    <span
+      className={clsx('my-knock-wrap my-signal-pulse', toneClass, className)}
+      data-pulse={active && effectiveMode !== 'offline' ? effectiveMode : 'offline'}
+    >
+      {children ?? (
+        <span
+          className="my-knock-dot"
+          style={{ background: 'currentColor' }}
+          aria-hidden="true"
+        />
+      )}
     </span>
   )
 }
@@ -1484,26 +1646,37 @@ export function SignalMeter({
   )
 }
 
-/* ---------------- 纵向折叠展开（CSS Grid 0fr ↔ 1fr，支持中途打断与大列表直切降级） ---------------- */
+/* ---------------- 纵向折叠展开（flow 文档流 0fr↔1fr / reveal 虚拟列表防抖入场） ---------------- */
 
-const DISCLOSURE_EXIT_MS = 185
+export type DisclosureMode = 'flow' | 'reveal'
 
 export function DisclosureGrid({
   open,
+  mode = 'flow',
   animated = true,
+  durationMs = MOTION_DISCLOSURE_MS,
   className,
   innerClassName,
   children
 }: {
   open: boolean
-  /** 列表分组超过 40 行时传 false，自动降级为无高度动画直切以保 60/120Hz 满帧。 */
+  /**
+   * - `flow`（默认）：普通文档流内使用 CSS Grid `0fr ↔ 1fr` 平滑展高（200ms standard 减速曲线）。
+   * - `reveal`：虚拟列表（如 `LegendList`）顶层行专用，单帧定稿布局高度 + 纯合成层轻滑淡入，
+   *   避免绝对定位行 1~2 帧重叠与收起抽动，且立即保留内部 `position: sticky`。
+   */
+  mode?: DisclosureMode
+  /** 列表分组超过 40 行或查找自动定位时传 false，降级为无动效直切以保 60/120Hz 满帧。 */
   animated?: boolean
+  /** 自定义 `flow` 模式展开/收起过渡时长（毫秒），与卸载和 `overflow: visible` 同步。 */
+  durationMs?: number
   className?: string
   innerClassName?: string
   children: ReactNode
 }): JSX.Element | null {
-  const shouldAnimate = animated && !prefersReducedMotion()
-  const presence = usePresence(open, shouldAnimate ? DISCLOSURE_EXIT_MS : 0)
+  const isReveal = mode === 'reveal'
+  const shouldAnimateFlow = !isReveal && animated && !prefersReducedMotion()
+  const presence = usePresence(open, shouldAnimateFlow ? durationMs : 0)
   const [expanded, setExpanded] = useState(open)
   const [settled, setSettled] = useState(open)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -1515,23 +1688,33 @@ export function DisclosureGrid({
   }, [open, presence.mounted])
 
   useLayoutEffect(() => {
-    if (!shouldAnimate) {
+    if (!shouldAnimateFlow) {
       setExpanded(open)
       setSettled(open)
       wasMountedRef.current = presence.mounted
       return
     }
-    let raf: number | null = null
+    let raf1: number | null = null
+    let raf2: number | null = null
     let settleTimer: number | null = null
     if (open) {
-      if (!wasMountedRef.current && presence.mounted) {
+      if (!presence.mounted) {
         setExpanded(false)
         setSettled(false)
-        // Flush initial 0fr layout before flipping to 1fr on next frame so height transitions cleanly.
+        wasMountedRef.current = false
+        return
+      }
+      if (!wasMountedRef.current) {
+        setExpanded(false)
+        setSettled(false)
+        // Flush real 0fr DOM box and wait for next paint frame before flipping to 1fr so CSS transition always fires.
         void rootRef.current?.getBoundingClientRect()
-        raf = requestAnimationFrame(() => {
-          raf = null
-          setExpanded(true)
+        raf1 = requestAnimationFrame(() => {
+          raf1 = null
+          raf2 = requestAnimationFrame(() => {
+            raf2 = null
+            setExpanded(true)
+          })
         })
       } else {
         setExpanded(true)
@@ -1539,20 +1722,29 @@ export function DisclosureGrid({
       settleTimer = window.setTimeout(() => {
         settleTimer = null
         setSettled(true)
-      }, DISCLOSURE_EXIT_MS)
+      }, durationMs + 40)
     } else {
       setSettled(false)
       setExpanded(false)
     }
     wasMountedRef.current = presence.mounted
     return () => {
-      if (raf !== null) cancelAnimationFrame(raf)
+      if (raf1 !== null) cancelAnimationFrame(raf1)
+      if (raf2 !== null) cancelAnimationFrame(raf2)
       if (settleTimer !== null) window.clearTimeout(settleTimer)
     }
-  }, [open, presence.mounted, shouldAnimate])
+  }, [open, presence.mounted, shouldAnimateFlow, durationMs])
 
   if (!presence.mounted) return null
-  if (!shouldAnimate) {
+  if (isReveal) {
+    const animateReveal = animated && !prefersReducedMotion()
+    return (
+      <div className={clsx('my-disclosure-reveal', className)} data-animated={animateReveal ? 'true' : undefined}>
+        <div className={clsx('my-disclosure-reveal-inner', innerClassName)}>{children}</div>
+      </div>
+    )
+  }
+  if (!shouldAnimateFlow) {
     return (
       <div className={className}>
         <div className={innerClassName}>{children}</div>
@@ -1560,9 +1752,14 @@ export function DisclosureGrid({
     )
   }
 
+  const rootStyle = durationMs !== MOTION_DISCLOSURE_MS
+    ? ({ '--my-disclosure-duration': `${durationMs}ms` } as CSSProperties)
+    : undefined
+
   return (
     <div
       ref={rootRef}
+      style={rootStyle}
       className={clsx('my-disclosure', className)}
       data-open={expanded ? 'true' : 'false'}
       data-animated="true"
@@ -1570,6 +1767,126 @@ export function DisclosureGrid({
     >
       <div ref={innerRef} className={clsx('my-disclosure-inner', innerClassName)} aria-hidden={!open || undefined}>
         {children}
+      </div>
+    </div>
+  )
+}
+
+/* ---------------- 长内容柔光截断与平滑展开（ContentClamp） ---------------- */
+
+export interface ContentClampProps {
+  readonly children: ReactNode
+  /** 默认折叠预览高度（px），默认 216（13.5rem）以确保一屏内完整可见底部按钮与容器边界。 */
+  readonly collapsedHeight?: number
+  /** 超出容差（px），仅内容明显超出预览高时才截断。 */
+  readonly overflowTolerance?: number
+  /** 强制完全展开（如页内搜索命中、定位锚点）。 */
+  readonly forceExpanded?: boolean
+  /** 底部柔光渐隐底色表面，默认 `panel`。 */
+  readonly surface?: 'panel' | 'canvas' | 'layer-1'
+  readonly expandLabel?: string
+  readonly className?: string
+  readonly barClassName?: string
+}
+
+export function ContentClamp({
+  children,
+  collapsedHeight = 216,
+  overflowTolerance = 24,
+  forceExpanded = false,
+  surface = 'panel',
+  expandLabel = '显示全部',
+  className,
+  barClassName,
+}: ContentClampProps): JSX.Element {
+  const innerRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const [overflows, setOverflows] = useState(false)
+  const [expandedAll, setExpandedAll] = useState(false)
+  const [animatingHeight, setAnimatingHeight] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const el = contentRef.current
+    if (!el || expandedAll || forceExpanded) return
+    const measure = (): void => {
+      const height = Math.max(el.offsetHeight, el.scrollHeight)
+      setOverflows(height > collapsedHeight + overflowTolerance)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [expandedAll, forceExpanded, collapsedHeight, overflowTolerance, children])
+
+  const handleShowAll = (): void => {
+    const content = contentRef.current
+    if (!content || prefersReducedMotion()) {
+      setExpandedAll(true)
+      return
+    }
+    const targetHeight = Math.max(content.offsetHeight, content.scrollHeight)
+    if (targetHeight <= collapsedHeight) {
+      setExpandedAll(true)
+      return
+    }
+    setAnimatingHeight(collapsedHeight)
+    setExpandedAll(true)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setAnimatingHeight(targetHeight)
+      })
+    })
+  }
+
+  useEffect(() => {
+    if (animatingHeight === null || animatingHeight === collapsedHeight) return
+    const timer = window.setTimeout(() => setAnimatingHeight(null), MOTION_CLAMP_MS + 30)
+    return () => window.clearTimeout(timer)
+  }, [animatingHeight, collapsedHeight])
+
+  const clamped = overflows && !expandedAll && !forceExpanded
+  const rootStyle = collapsedHeight !== 216
+    ? ({ '--my-clamp-height': `${collapsedHeight}px` } as CSSProperties)
+    : undefined
+  const innerStyle: CSSProperties | undefined = animatingHeight !== null
+    ? { maxHeight: `${animatingHeight}px`, overflow: 'hidden' }
+    : undefined
+
+  return (
+    <div
+      style={rootStyle}
+      className={clsx('my-clamp', className)}
+      data-clamped={clamped ? 'true' : undefined}
+      data-animating={animatingHeight !== null ? 'true' : undefined}
+      data-surface={surface}
+    >
+      <div
+        ref={innerRef}
+        className="my-clamp-inner"
+        style={innerStyle}
+        onTransitionEnd={(event) => {
+          if (event.target === innerRef.current && event.propertyName === 'max-height' && animatingHeight !== collapsedHeight) {
+            setAnimatingHeight(null)
+          }
+        }}
+      >
+        <div ref={contentRef} className="my-clamp-content">
+          {children}
+        </div>
+        <div className="my-clamp-fade" data-visible={clamped ? 'true' : undefined} aria-hidden="true" />
+      </div>
+      <div className="my-clamp-bar-wrap" data-visible={clamped ? 'true' : undefined} aria-hidden={!clamped || undefined}>
+        <div className={clsx('my-clamp-bar', barClassName)}>
+          <button
+            type="button"
+            className="my-clamp-show-all"
+            tabIndex={clamped ? undefined : -1}
+            onClick={handleShowAll}
+          >
+            {expandLabel}
+          </button>
+        </div>
       </div>
     </div>
   )

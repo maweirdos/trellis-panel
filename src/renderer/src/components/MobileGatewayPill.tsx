@@ -351,8 +351,12 @@ export function MobileGatewayPill(): JSX.Element | null {
       >
         <Smartphone size={14} aria-hidden="true" />
         <span
-          className={clsx('my-mobile-pill-dot', hasPendingApproval && 'is-pulsing')}
+          className={clsx(
+            'my-mobile-pill-dot my-signal-pulse',
+            hasPendingApproval ? 'text-my-warning-text' : connectedCount > 0 && status.running ? 'text-my-success-text' : undefined
+          )}
           data-tone={dotTone}
+          data-pulse={hasPendingApproval ? 'reconnecting' : connectedCount > 0 && status.running ? 'online' : 'offline'}
           aria-hidden="true"
         />
         {hasPendingApproval ? (

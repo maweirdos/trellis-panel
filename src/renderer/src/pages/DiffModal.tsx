@@ -1,7 +1,7 @@
+import type { CSSProperties, JSX } from 'react'
 import { GitCompare, Save, X } from 'lucide-react'
 import { statusLabel } from '../utils/labels'
 import { Button } from '../my/ui'
-import type { JSX } from 'react'
 import type { TaskInfo, TaskPatch } from '../../../shared/types'
 
 const FIELD_LABEL: Record<string, string> = {
@@ -33,9 +33,11 @@ export function DiffModal({
   if (!r) return <></>
 
   return (
-    <div className="absolute inset-0 z-30 grid animate-fade-in place-items-center bg-my-backdrop p-4" onClick={onCancel}>
+    <div className="my-modal-backdrop absolute inset-0 z-30 grid place-items-center bg-my-backdrop p-4" data-state="open" onClick={onCancel}>
       <div
-        className="flex max-h-[80%] w-full max-w-sm flex-col overflow-hidden rounded-my-base border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-raised-200)]"
+        className="my-modal-panel flex max-h-[80%] w-full max-w-sm flex-col overflow-hidden rounded-my-base border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-raised-200)]"
+        data-placement="center"
+        data-state="open"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-my-line px-4 py-2.5">
@@ -46,7 +48,7 @@ export function DiffModal({
           </button>
         </div>
         <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto p-3">
-          {entries.map(([field, newVal]) => {
+          {entries.map(([field, newVal], index) => {
             const oldVal = (r as unknown as Record<string, unknown>)[field]
             const fmt = (v: unknown): string => {
               if (v === null || v === undefined || v === '') return '（空）'
@@ -54,7 +56,11 @@ export function DiffModal({
               return String(v)
             }
             return (
-              <div key={String(field)} className="mb-2.5 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2">
+              <div
+                key={String(field)}
+                className="my-stagger-item mb-2.5 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2"
+                style={{ '--my-stagger-delay': `${Math.min(index, 6) * 45}ms` } as CSSProperties}
+              >
                 <div className="mb-1 text-my-2xs font-medium text-my-secondary">
                   {FIELD_LABEL[String(field)] ?? String(field)}
                   {String(field) === 'status' && (

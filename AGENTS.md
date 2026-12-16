@@ -37,9 +37,9 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 ## 按需查阅与冲突裁决
 
 - **文案与局部逻辑微调**：直接阅读受影响模块对应的 `.trellis/spec/` 文档。
-- **样式、控件与布局调整**：阅读 [DESIGN.md](DESIGN.md) 相关章节与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
-- **新页面或重设计**：先通读 [PRODUCT.md](PRODUCT.md) 与 [前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md)，再对照 [DESIGN.md](DESIGN.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
-- **冲突裁决**：`impeccable`、`ui-interaction-craft` 等通用前端技能的默认建议若与 `DESIGN.md` 或 `css-design.md` 冲突（例如 `10px` 圆角、浅色卡片 `1px` 发丝边配合微阴影），一律以 `DESIGN.md` 与 `css-design.md` 为准。
+- **样式、控件与布局调整**：阅读 [DESIGN.md](DESIGN.md) 相关章节、[MOTION.md](MOTION.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
+- **新页面或重设计**：先通读 [PRODUCT.md](PRODUCT.md) 与 [前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md)，再对照 [DESIGN.md](DESIGN.md)、[MOTION.md](MOTION.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
+- **冲突裁决**：`impeccable`、`ui-interaction-craft` 等通用前端技能的默认建议若与 `DESIGN.md`、`MOTION.md` 或 `css-design.md` 冲突（例如 `10px` 圆角、浅色卡片 `1px` 发丝边配合微阴影、按钮零位移沉降按压），一律以 `DESIGN.md`、`MOTION.md` 与 `css-design.md` 为准。
 
 ## 核心视觉红线
 
@@ -54,7 +54,7 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 - 系统能可靠判断的直接给结果，能安全代办的直接执行并反馈；仅缺少必要业务信息或需授权/决策时就地提问。
 - 权限、数据丢失风险与不可逆影响在用户决定前明确呈现；破坏性操作远离常用入口，需授权的操作获准后执行。
 - 同一项操作保持一致名称、入口与反馈，删去口号与冗余说明；操作立即回应并保持焦点或按组件规则恢复焦点，可逆操作提供撤销。
-- 动效克制、短轻且可中断，复用共享时长与曲线，不阻断操作；减弱动态效果模式下保持功能与状态反馈完整可用。
+- 动效克制、清晰可感知且可中断，严格遵守 [MOTION.md](MOTION.md) 共享令牌与零抖动按键红线（普通按钮 `:active` 严禁位移或缩放，改用瞬时底色沉降与阴影收平）；减弱动态效果模式下保持功能与状态反馈完整可用。
 
 ## 前端验收（按改动风险分级）
 

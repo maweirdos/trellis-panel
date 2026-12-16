@@ -4,7 +4,7 @@ import { clsx } from 'clsx'
 import { Command, CornerDownLeft, Search, X } from 'lucide-react'
 import { useEscLayer } from '../utils/use-esc-layer'
 import { prefersReducedMotion } from './motion'
-import { Modal, Tabs } from './ui'
+import { Modal, Tabs, useGlideHighlight } from './ui'
 
 export interface CommandPalettePreview {
   /** 顶部类型微标，如「团队任务」「AI Agent」「空间」「页面导航」「快捷操作」 */
@@ -188,6 +188,10 @@ export function CommandPaletteSurface({
 
   const activeIndex = filtered.length > 0 ? Math.min(selected, filtered.length - 1) : -1
   const activeItem = activeIndex >= 0 ? filtered[activeIndex] : null
+  const glide = useGlideHighlight(resultsInnerRef, selectedItemRef, activeItem?.id ?? activeIndex, {
+    enabled: open && filtered.length > 0,
+    insetX: 6
+  })
 
   useEffect(() => {
     if (activeIndex >= 0 && activeIndex !== selected) setSelected(activeIndex)
@@ -368,7 +372,18 @@ export function CommandPaletteSurface({
             style={resultsHeight !== null ? { height: resultsHeight } : undefined}
           >
             <div id={listboxId} role="listbox" aria-label="搜索结果" className="my-scrollbar my-fade-scroll my-command-results">
-              <div ref={resultsInnerRef} className="my-command-results-inner">
+              <div
+                ref={resultsInnerRef}
+                className="my-command-results-inner"
+                data-glide={glide.visible ? 'true' : undefined}
+              >
+                <div
+                  className="my-glide-pill"
+                  data-visible={glide.visible ? 'true' : undefined}
+                  data-instant={glide.instant ? 'true' : undefined}
+                  style={glide.style}
+                  aria-hidden="true"
+                />
                 {filtered.length === 0 ? (
                   <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
                     <Command size={16} className="text-my-icon-tertiary" aria-hidden="true" />

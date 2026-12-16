@@ -155,7 +155,7 @@ function ScopedRuntimeRequests({
 
   return (
     <section
-      className="conversation-request"
+      className="conversation-request my-decision-enter"
       data-request-kind={isApproval ? 'approval' : 'user-input'}
       data-risk={approvalRisk?.level === 'high' ? 'high' : undefined}
       data-response-mode={active?.payload.kind === 'user-input' ? (active.payload.responseMode ?? 'live') : undefined}

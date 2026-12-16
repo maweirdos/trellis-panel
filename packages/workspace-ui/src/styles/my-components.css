@@ -101,46 +101,44 @@
   font-size: var(--my-text-sm);
   font-weight: var(--my-weight-normal);
   white-space: nowrap;
-  transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .my-root :is(
-    .my-control,
-    .my-icon-control,
-    .my-composer-control,
-    .my-segment,
-    .my-module-button,
-    .my-tab,
-    .my-tab-item,
-    .acp-agent-card,
-    .acp-header-task,
-    .acp-add-action,
-    .task-pill,
-    button.my-card,
-    a.my-card[href],
-    .my-card[role='button']
-  ) {
-    transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
-  }
-  .my-root :is(
-    .my-control,
-    .my-icon-control,
-    .my-composer-control,
-    .my-segment,
-    .my-module-button,
-    .my-tab,
-    .my-tab-item,
-    .acp-agent-card,
-    .acp-header-task,
-    .acp-add-action,
-    .task-pill,
-    button.my-card,
-    a.my-card[href],
-    .my-card[role='button']
-  ):active:not(:disabled):not([aria-disabled='true']):not([aria-haspopup='true']) {
-    transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
-    transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
-  }
+/* Zero-jitter desktop press: never translateY or scale controls on :active; use instant 45ms surface & shadow compression. */
+.my-root :is(
+  .my-control,
+  .my-icon-control,
+  .my-composer-control,
+  .my-segment,
+  .my-module-button,
+  .my-tab,
+  .my-tab-item,
+  .acp-agent-card,
+  .acp-header-task,
+  .acp-add-action,
+  .task-pill,
+  button.my-card,
+  a.my-card[href],
+  .my-card[role='button']
+) {
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+.my-root :is(
+  .my-control,
+  .my-icon-control,
+  .my-composer-control,
+  .my-segment,
+  .my-module-button,
+  .my-tab,
+  .my-tab-item,
+  .acp-agent-card,
+  .acp-header-task,
+  .acp-add-action,
+  .task-pill,
+  button.my-card,
+  a.my-card[href],
+  .my-card[role='button']
+):active:not(:disabled):not([aria-disabled='true']) {
+  transition-duration: var(--my-motion-press);
 }
 .my-root .my-control-sm { height: var(--my-control-height-sm); padding-inline: var(--my-space-8); gap: var(--my-space-4); }
 .my-root .my-control-lg { height: var(--my-control-height-lg); }
@@ -152,7 +150,7 @@
   font-weight: var(--my-weight-medium);
 }
 .my-root :where(.my-button-primary):hover:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-primary-hover); }
-.my-root :where(.my-button-primary):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-primary-active); }
+.my-root :where(.my-button-primary):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-primary-active); box-shadow: var(--my-shadow-pressed); }
 .my-root :where(.my-button-soft) {
   background: var(--my-button-soft-bg);
   color: var(--my-button-soft-text);
@@ -164,7 +162,7 @@
   background: var(--my-button-soft-hover);
   border-color: var(--my-button-soft-border-hover);
 }
-.my-root :where(.my-button-soft):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-soft-active); }
+.my-root :where(.my-button-soft):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-soft-active); box-shadow: var(--my-shadow-pressed); }
 .my-root :where(.my-button-surface, .my-button-neutral) {
   background: var(--my-button-surface-bg);
   color: var(--my-txt-primary);
@@ -175,7 +173,7 @@
   background: var(--my-button-surface-hover);
   box-shadow: inset 0 0 0 1px var(--my-border-strong-1), var(--my-shadow-raised-100);
 }
-.my-root :where(.my-button-surface, .my-button-neutral):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-surface-active); }
+.my-root :where(.my-button-surface, .my-button-neutral):active:not(:disabled):not([aria-disabled='true']) { background: var(--my-button-surface-active); box-shadow: inset 0 0 0 1px var(--my-border-strong-1), var(--my-shadow-pressed); }
 .my-root :where(.my-button-ghost) { background: var(--my-bg-layer-transparent); color: var(--my-txt-secondary); font-weight: var(--my-weight-normal); }
 .my-root :where(.my-button-ghost):hover:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
 .my-root :where(.my-button-ghost)[aria-expanded='true']:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-active); color: var(--my-txt-primary); }
@@ -199,7 +197,7 @@
   display: inline-flex; align-items: center; justify-content: center;
   flex: 0 0 var(--my-icon-control-size); width: var(--my-icon-control-size); height: var(--my-icon-control-size);
   border-radius: var(--my-control-radius);
-  transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 .my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger)) { color: var(--my-txt-secondary); }
 .my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger)):hover:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
@@ -208,7 +206,7 @@
 .my-root .my-composer-control {
   border-radius: var(--my-control-radius);
   background: var(--my-bg-layer-transparent);
-  transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
 }
 /* Keep text-trigger layout footprints while giving feedback room around the label. */
 .my-root .my-composer-control-label {
@@ -220,7 +218,7 @@
 .my-root .my-composer-control:active:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-active); }
 .my-root .my-composer-control:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
 .my-root .my-segmented { display: inline-flex; align-items: center; gap: var(--my-space-2); padding: var(--my-space-2); border-radius: var(--my-radius-lg); background: var(--my-bg-navigation-hover); box-shadow: inset 0 0 0 1px var(--my-border-subtle); }
-.my-root .my-segment { display: inline-flex; align-items: center; justify-content: center; width: var(--my-icon-control-size); height: var(--my-icon-control-size); border-radius: var(--my-control-radius); transition: transform var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
+.my-root .my-segment { display: inline-flex; align-items: center; justify-content: center; width: var(--my-icon-control-size); height: var(--my-icon-control-size); border-radius: var(--my-control-radius); transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
 .my-root .my-segmented-sm .my-segment { width: calc(var(--my-control-height-sm) - var(--my-space-4)); height: calc(var(--my-control-height-sm) - var(--my-space-4)); }
 .my-root .my-segmented .my-segment.my-segment-label { width: auto; padding-inline: var(--my-space-8); gap: var(--my-space-4); font-size: var(--my-text-xs); }
 .my-root .my-segment:hover:not(:disabled):not([aria-disabled='true']):not([aria-pressed='true']):not([aria-selected='true']) { background: var(--my-bg-layer-transparent-active); color: var(--my-txt-primary); }
@@ -467,12 +465,18 @@
   scrollbar-gutter: auto;
 }
 .my-root .my-command-results-inner {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--my-space-2);
   padding: var(--my-space-6);
 }
+.my-root .my-command-results-inner > .my-glide-pill {
+  background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
+}
 .my-root .my-command-row {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-shrink: 0;
   width: 100%;
@@ -492,6 +496,9 @@
 .my-root .my-command-row[aria-selected='true'] {
   background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
   color: var(--my-txt-primary);
+}
+.my-root .my-command-results-inner[data-glide='true'] .my-command-row[aria-selected='true'] {
+  background: transparent;
 }
 .my-root .my-command-row:active {
   background: color-mix(in oklab, var(--my-txt-primary) 13%, transparent);
@@ -652,34 +659,9 @@
 .my-root .my-gridline-r { border-right: 1px solid var(--my-border-subtle); }
 .my-root .my-gridline-b { border-bottom: 1px solid var(--my-border-subtle); }
 
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item) > svg:first-child:not(.animate-spin),
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item) > span:first-child > svg:only-child:not(.animate-spin) {
-    transform-origin: center;
-    backface-visibility: hidden;
-    transition: scale var(--my-motion-fast) var(--my-ease-out), transform var(--my-motion-fast) var(--my-ease-out);
-  }
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):not(.my-composer-control):not([aria-haspopup='true']):not([aria-haspopup='menu']):not([aria-haspopup='dialog']):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > svg:first-child:not(.animate-spin),
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):not(.my-composer-control):not([aria-haspopup='true']):not([aria-haspopup='menu']):not([aria-haspopup='dialog']):hover:not(:active):not(:disabled):not([aria-disabled='true']):not([aria-busy='true']):not(:where(.is-selected, [aria-current]:not([aria-current='false']), [aria-pressed='true'], [aria-selected='true'], [aria-checked='true'], [data-selected='true'], [aria-expanded='true'])) > span:first-child > svg:only-child:not(.animate-spin) {
-    scale: var(--my-icon-hover-scale);
-  }
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):active:not(:disabled):not([aria-disabled='true']) > svg:first-child:not(.animate-spin),
-  .my-root :where(.my-nav-item, .collab-nav-item, .my-menu-item, .my-control, .my-icon-control, .my-composer-control, .my-segment):not(.my-settings-navigation-item):active:not(:disabled):not([aria-disabled='true']) > span:first-child > svg:only-child:not(.animate-spin) {
-    scale: 1;
-    transition: scale var(--my-dur-micro) var(--my-ease-snappy), transform var(--my-dur-micro) var(--my-ease-snappy);
-  }
-}
-
-@keyframes my-pop-in { from { opacity: 0; transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0); } to { opacity: 1; transform: none; } }
 @keyframes my-fade-in { from { opacity: 0; } to { opacity: 1; } }
-@keyframes my-peek-in { from { opacity: 0; transform: translate3d(0, var(--my-space-10), 0) scale(.975); } to { opacity: 1; transform: none; } }
+@keyframes my-peek-in { from { opacity: 0; transform: translate3d(0, var(--my-motion-shift-md), 0) scale(var(--my-motion-pop-scale)); } to { opacity: 1; transform: none; } }
 @keyframes my-shimmer-sweep { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-.my-root .my-pop { --my-pop-offset-x: 0px; --my-pop-offset-y: calc(var(--my-space-2) * -1); animation: my-pop-in var(--my-motion-fast) var(--my-ease-out) backwards; transform-origin: top left; }
-.my-root .my-pop[data-placement='top'] { --my-pop-offset-x: 0px; --my-pop-offset-y: var(--my-space-2); transform-origin: bottom left; }
-.my-root .my-pop[data-placement='top'][data-align='right'] { transform-origin: bottom right; }
-.my-root .my-pop[data-align='right'] { transform-origin: top right; }
-.my-root .my-pop[data-placement='left'] { --my-pop-offset-x: var(--my-space-2); --my-pop-offset-y: 0px; transform-origin: right bottom; }
-.my-root .my-pop[data-placement='right'] { --my-pop-offset-x: calc(var(--my-space-2) * -1); --my-pop-offset-y: 0px; transform-origin: left bottom; }
 .my-root .my-fade { animation: my-fade-in var(--my-motion-fast) var(--my-ease-out) backwards; }
 .my-root .my-peek-in { animation: my-peek-in var(--my-motion-normal) var(--my-ease-spring) backwards; }
 .my-root .my-shimmer-text {
@@ -743,7 +725,7 @@
   touch-action: none;
 }
 .my-root .my-hold-confirm-btn.is-pressing {
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
+  box-shadow: var(--my-shadow-pressed);
 }
 .my-root .my-hold-confirm-ring {
   position: absolute;
@@ -758,7 +740,7 @@
   stroke: var(--my-txt-accent-primary);
   stroke-width: 2px;
   stroke-linecap: round;
-  transition: stroke-dashoffset 420ms linear;
+  transition: stroke-dashoffset var(--my-motion-hold-confirm) linear;
 }
 .my-root .my-hold-confirm-btn.my-button-danger .my-hold-confirm-ring rect {
   stroke: var(--my-txt-danger-primary);
@@ -828,11 +810,12 @@
   100% { transform: scale(1.6); opacity: 0; }
 }
 .my-root .my-shake {
-  animation: my-shake-anim 260ms ease both;
+  animation: my-shake-anim 260ms var(--my-ease-standard);
 }
 @keyframes my-shake-anim {
   20%, 60% { transform: translateX(-2px); }
   40%, 80% { transform: translateX(2px); }
+  100% { transform: none; }
 }
 
 
@@ -856,7 +839,7 @@ body[data-alt-held='true'] .my-secret-val {
 }
 
 .my-root :is(.my-input, .my-select-trigger)[aria-invalid='true'] {
-  animation: my-shake-anim 260ms ease both;
+  animation: my-shake-anim 260ms var(--my-ease-standard);
 }
 
 
@@ -867,7 +850,6 @@ body[data-alt-held='true'] .my-secret-val {
 }
 .my-root .my-menu-item-hold.is-pressing {
   background: color-mix(in oklab, var(--my-txt-danger-primary) 18%, transparent) !important;
-  transform: translateY(var(--my-tactile-press-y)) scale(var(--my-tactile-press-scale));
 }
 
 /* Word-level inline diff highlight layered over semantic row tint */

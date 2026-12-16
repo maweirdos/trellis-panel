@@ -20,9 +20,7 @@ before the desktop-only styles. The first four sheets live under
   `NotificationCard`; imported by the global `my.css` entry. Choose the
   surface with the [feedback mapping](./components.md#feedback-and-recovery).
 - `my-shell.css`: shell composition and responsive geometry using those tokens.
-- `my-motion.css`: unified motion choreography for True Crossfade route staging,
-  overlay/drawer presence exit transitions, window chrome states, and tactile
-  Switch/Checkbox/Tabs microinteractions, backed by `my/motion.ts`.
+- `packages/workspace-ui/src/styles/my-motion.css` & `src/renderer/src/my/my-motion.css`: unified motion system (shared Modal/Popover/Tooltip/DisclosureGrid/ContentClamp/Switch/Checkbox/Segmented/Tabs motion imported via `@workspace/workspace.css`, plus desktop-only True Crossfade routes, window chrome, task drawer and command palette), backed by `packages/workspace-ui/src/controls/presence.ts` and `my/motion.ts`. Full contracts live in [motion-system.md](./motion-system.md).
 
 `styles.css` owns Tailwind directives, reset/native-window rules and Markdown/
 architecture presentation. It consumes the same tokens; it is not another palette.

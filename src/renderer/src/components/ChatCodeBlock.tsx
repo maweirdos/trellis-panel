@@ -1,7 +1,8 @@
 import { memo, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import { Check, Copy, TriangleAlert, WrapText } from 'lucide-react'
+import { WrapText } from 'lucide-react'
 import type * as HighlightModule from '../conversation-workbench/highlightChatCode'
 import type { ChatCodeBlockProps } from './MarkdownView'
+import { CopyMorphIcon } from '../my/ui'
 import { useMy } from '../my/store'
 import { themeColorScheme } from '@shared/theme'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
@@ -51,9 +52,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({ code, language, strea
           <button type="button" className="my-icon-control" aria-label={copyLabel} title={copyLabel}
             aria-disabled={copy.status === 'copying'}
             onClick={() => { if (copy.status !== 'copying') void copy.copy(code) }}>
-            {copy.status === 'copied' ? <Check size={12} aria-hidden="true" />
-              : copy.status === 'error' ? <TriangleAlert size={12} aria-hidden="true" />
-                : <Copy size={12} aria-hidden="true" />}
+            <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={12} />
           </button>
         </span>
       </div>

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
-import { prefersReducedMotion } from '@workspace/controls/presence'
+import { MOTION_EXIT_MS, MOTION_PAGE_MS, prefersReducedMotion } from '@workspace/controls/presence'
 import type { Page } from '../store'
 import { activeModule, type ModuleId } from './navigation'
 
 export * from '@workspace/controls/presence'
 
-export const MOTION_PAGE_CROSSFADE_MS = 135
-export const MOTION_TOAST_EXIT_MS = 180
-export const MOTION_WINDOW_LEAVE_MS = 110
-export const MOTION_WINDOW_SETTLE_MS = 175
+export const MOTION_PAGE_CROSSFADE_MS = MOTION_PAGE_MS
+export const MOTION_TOAST_EXIT_MS = MOTION_PAGE_MS
+export const MOTION_WINDOW_LEAVE_MS = MOTION_EXIT_MS
+export const MOTION_WINDOW_SETTLE_MS = MOTION_PAGE_MS
 
 /** 左侧模块栏从上到下的视觉顺序，用于为一级切换提供空间方向感知。 */
 const RAIL_ORDER: ReadonlyArray<ModuleId> = [

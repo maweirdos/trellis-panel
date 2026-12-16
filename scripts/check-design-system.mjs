@@ -17,7 +17,7 @@ const tokens = read(tokenFile)
 const sources = uiFiles('**/*.{ts,tsx,css}').map(read).join('\n') + read('tailwind.config.js')
 const allowedRoots = new Set([
   root + 'App.tsx', root + 'daemon/BootstrapGate.tsx', root + 'daemon/QuitDialog.tsx', root + 'daemon/LifecycleDialog.tsx',
-  webRoot + 'CruxWorkspace.tsx', webRoot + 'People.tsx',
+  webRoot + 'CruxWorkspace.tsx', webRoot + 'People.tsx', webRoot + 'Documents.tsx',
   mobileRoot + 'App.tsx'
 ])
 for (const file of uiFiles('**/*.tsx')) {
@@ -41,7 +41,15 @@ for (const file of uiFiles('**/*.tsx')) {
 assert.doesNotMatch(sources, /border-(?:left|inline-start)(?:-color)?\s*:[^;}]*--my-(?:txt|border|bg)-(?:danger|warning|success|info|blue)/, 'severity never uses a colored leading border')
 assert.doesNotMatch(sources, /--leaf-|(?:bg|text|border)-leaf\b|@fontsource-variable\/inter/)
 assert.doesNotMatch(sources, /(?:text-\[\d+(?:\.\d+)?px\]|rounded-\[\d+(?:\.\d+)?px\])/)
-for (const sheet of [root + 'acp/workspace.css', workspaceRoot + 'styles/my-components.css', workspaceRoot + 'styles/my-feedback.css', root + 'my/my-applications.css', root + 'git-workspace/git-workspace.css']) {
+for (const sheet of [
+  root + 'acp/workspace.css',
+  workspaceRoot + 'styles/my-components.css',
+  workspaceRoot + 'styles/my-feedback.css',
+  workspaceRoot + 'styles/my-motion.css',
+  root + 'my/my-motion.css',
+  root + 'my/my-applications.css',
+  root + 'git-workspace/git-workspace.css'
+]) {
   assert.doesNotMatch(read(sheet), /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `palette values must come from my-tokens.css: ${sheet}`)
 }
 const declared = new Set([...sources.matchAll(/(--my-[\w-]+)['"]?\s*:/g)].map(match => match[1]))
@@ -88,8 +96,112 @@ for (const [theme, values] of Object.entries(themes)) {
   }
 }
 const canonicalRadius = value => /^0(?:px|rem|em|%)?$/.test(value) || value === 'inherit' || radiusNames.has(value.match(/^var\((--my-[\w-]+)\)$/)?.[1])
+const requiredMotionTokens = [
+  '--my-motion-press', '--my-dur-micro', '--my-motion-fast', '--my-motion-exit', '--my-motion-page',
+  '--my-motion-disclosure', '--my-motion-reveal', '--my-motion-clamp',
+  '--my-motion-normal', '--my-motion-slow',
+  '--my-motion-loading-delay', '--my-motion-hold-confirm',
+  '--my-motion-shift-xs', '--my-motion-shift-sm', '--my-motion-shift-md', '--my-motion-shift-drawer',
+  '--my-motion-pop-scale', '--my-motion-modal-scale', '--my-motion-tooltip-scale',
+  '--my-tactile-press-y', '--my-tactile-press-scale', '--my-control-press-scale', '--my-icon-hover-scale',
+  '--my-ease-standard', '--my-ease-out', '--my-ease-spring', '--my-ease-spring-subtle', '--my-ease-snappy', '--my-ease-exit'
+]
+for (const token of requiredMotionTokens) {
+  assert.ok(base[token], `missing canonical motion token ${token} in my-tokens.css`)
+}
+assert.equal(base['--my-tactile-press-y'], '0px', 'zero-jitter press contract: --my-tactile-press-y must be 0px')
+assert.equal(base['--my-tactile-press-scale'], '1', 'zero-jitter press contract: --my-tactile-press-scale must be 1')
+assert.equal(base['--my-control-press-scale'], '1', 'zero-jitter press contract: --my-control-press-scale must be 1')
+assert.equal(base['--my-icon-hover-scale'], '1', 'zero-jitter press contract: --my-icon-hover-scale must be 1')
+
+const motionDoc = read('MOTION.md')
+const motionFrontmatterMatch = motionDoc.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+assert.ok(motionFrontmatterMatch, 'MOTION.md must have YAML frontmatter')
+const motionSections = new Set(['durations', 'easings', 'shifts', 'scales', 'thresholds', 'tactile'])
+const motionFrontmatterTokens = {}
+let activeMotionSection = null
+for (const line of motionFrontmatterMatch[1].split(/\r?\n/)) {
+  const secMatch = line.match(/^([a-zA-Z][\w-]*):\s*$/)
+  if (secMatch) {
+    activeMotionSection = motionSections.has(secMatch[1]) ? secMatch[1] : null
+    continue
+  }
+  if (!activeMotionSection) continue
+  const kvMatch = line.match(/^  ([\w-]+):\s*"([^"]+)"\s*$/)
+  if (!kvMatch) continue
+  const cssVar = `--my-${kvMatch[1]}`
+  motionFrontmatterTokens[cssVar] = kvMatch[2]
+  assert.equal(base[cssVar], kvMatch[2], `MOTION.md ${activeMotionSection}.${kvMatch[1]} must match my-tokens.css ${cssVar}`)
+}
+assert.ok(Object.keys(motionFrontmatterTokens).length >= 26, `MOTION.md frontmatter motion tokens checked (${Object.keys(motionFrontmatterTokens).length})`)
+
+const presenceSrc = read(workspaceRoot + 'controls/presence.ts')
+const presenceExports = Object.fromEntries(
+  [...presenceSrc.matchAll(/export const (MOTION_[A-Z_]+_MS)\s*=\s*(\d+)/g)].map(m => [m[1], `${m[2]}ms`])
+)
+const presenceToCssToken = {
+  MOTION_PRESS_MS: '--my-motion-press',
+  MOTION_MICRO_MS: '--my-dur-micro',
+  MOTION_EXIT_MS: '--my-motion-exit',
+  MOTION_FAST_MS: '--my-motion-fast',
+  MOTION_PAGE_MS: '--my-motion-page',
+  MOTION_REVEAL_MS: '--my-motion-reveal',
+  MOTION_NORMAL_MS: '--my-motion-normal',
+  MOTION_DISCLOSURE_MS: '--my-motion-disclosure',
+  MOTION_CLAMP_MS: '--my-motion-clamp',
+  MOTION_SLOW_MS: '--my-motion-slow',
+  MOTION_LOADING_DELAY_MS: '--my-motion-loading-delay',
+  MOTION_HOLD_CONFIRM_MS: '--my-motion-hold-confirm'
+}
+for (const [tsConst, cssVar] of Object.entries(presenceToCssToken)) {
+  assert.equal(presenceExports[tsConst], base[cssVar], `presence.ts ${tsConst} must match my-tokens.css ${cssVar}`)
+}
+const declaredKeyframes = new Set(['spin', 'ping', 'pulse', 'bounce'])
+const referencedAnimations = []
+const animationKeywords = new Set([
+  'none', 'initial', 'inherit', 'unset', 'revert', 'revert-layer',
+  'linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end',
+  'infinite', 'normal', 'reverse', 'alternate', 'alternate-reverse',
+  'forwards', 'backwards', 'both', 'running', 'paused'
+])
+const extractAnimationNames = value => {
+  const names = []
+  for (const part of postcss.list.comma(value)) {
+    const cleaned = part.replace(/\b(?:cubic-bezier|steps|var)\([^)]*\)/gi, ' ')
+    for (const token of postcss.list.space(cleaned)) {
+      const lower = token.toLowerCase()
+      if (animationKeywords.has(lower)) continue
+      if (/^-?(?:\d+\.?\d*|\.\d+)(?:ms|s)?$/i.test(token)) continue
+      if (/^[a-zA-Z_-][\w-]*$/.test(token)) names.push(token)
+    }
+  }
+  return names
+}
+const motionSheets = new Set([
+  (workspaceRoot + 'styles/my-motion.css').replace(/\\/g, '/'),
+  (workspaceRoot + 'styles/my-feedback.css').replace(/\\/g, '/'),
+  (root + 'my/my-motion.css').replace(/\\/g, '/')
+])
+const componentsSheet = (workspaceRoot + 'styles/my-components.css').replace(/\\/g, '/')
 for (const file of uiFiles('**/*.css')) {
+  const normalizedFile = file.replace(/\\/g, '/')
   const tree = postcss.parse(read(file))
+  tree.walkAtRules('keyframes', atRule => {
+    const name = atRule.params.trim()
+    if (name) declaredKeyframes.add(name)
+    if (motionSheets.has(normalizedFile) && /(?:^|-)in$|(?:^|-)reveal$|pop$|focus$/i.test(name)) {
+      atRule.walkRules(kfRule => {
+        if (!/(?:^|,)\s*(?:to|100%)\s*(?:$|,)/i.test(kfRule.selector)) return
+        kfRule.walkDecls('transform', decl => {
+          assert.equal(
+            decl.value.trim().toLowerCase(),
+            'none',
+            `enter keyframe "${name}" must settle at "transform: none" (ClearType & sticky guard): ${file}:${decl.source.start.line}`
+          )
+        })
+      })
+    }
+  })
   tree.walkAtRules('font-face', atRule => {
     assert.doesNotMatch(
       atRule.toString(),
@@ -106,6 +218,11 @@ for (const file of uiFiles('**/*.css')) {
       if (decl.prop === 'position' && /\bsticky\b/i.test(decl.value)) hasSticky = true
       if (/^(?:-webkit-)?backdrop-filter$/i.test(decl.prop) && !/^none$/i.test(decl.value.trim())) {
         backdropDecl = decl
+      }
+      if (/^animation(?:-name)?$/i.test(decl.prop)) {
+        for (const name of extractAnimationNames(decl.value)) {
+          referencedAnimations.push({ file, line: decl.source.start.line, name })
+        }
       }
     })
     if (/::(?:before|after)\b/.test(rule.selector)) {
@@ -124,6 +241,15 @@ for (const file of uiFiles('**/*.css')) {
       assert.fail(`sticky headers and full-viewport backdrops must not use ${backdropDecl.prop}: ${file}:${backdropDecl.source.start.line} ${rule.selector}`)
     }
     if (!/:(?:hover|focus|focus-within|focus-visible|active)\b/.test(rule.selector)) return
+    if (normalizedFile === componentsSheet && /:active\b/.test(rule.selector) && /\.(?:my-control|my-icon-control|my-composer-control|my-module-button|my-segment|my-tab)\b/.test(rule.selector)) {
+      rule.walkDecls(decl => {
+        assert.doesNotMatch(
+          decl.prop,
+          /^(?:transform|scale)$/,
+          `zero-jitter press guard: standard button :active must not mutate ${decl.prop} (${file}:${decl.source.start.line} ${rule.selector})`
+        )
+      })
+    }
     rule.walkDecls(decl => {
       assert.doesNotMatch(
         decl.prop,
@@ -133,12 +259,18 @@ for (const file of uiFiles('**/*.css')) {
     })
   })
   tree.walkDecls(declaration => {
+    if (/^--my-(?:motion|ease)-/.test(declaration.prop)) {
+      assert.equal(normalizedFile, tokenFile, `motion tokens belong only in my-tokens.css: ${file}:${declaration.source.start.line} ${declaration.prop}`)
+    }
     if (/^--my-.*radius(?:-|$)/.test(declaration.prop)) {
-      assert.equal(file.replace(/\\/g, '/'), tokenFile, `radius tokens belong only in my-tokens.css: ${file}:${declaration.source.start.line} ${declaration.prop}`)
+      assert.equal(normalizedFile, tokenFile, `radius tokens belong only in my-tokens.css: ${file}:${declaration.source.start.line} ${declaration.prop}`)
     }
     if (!/^border(?:-[a-z]+)*-radius$/.test(declaration.prop)) return
     assert.ok(postcss.list.space(declaration.value).every(canonicalRadius), `radius must use a canonical token, zero or inherit: ${file}:${declaration.source.start.line} ${declaration.value}`)
   })
+}
+for (const ref of referencedAnimations) {
+  assert.ok(declaredKeyframes.has(ref.name), `dangling animation keyframe "${ref.name}" (no matching @keyframes): ${ref.file}:${ref.line}`)
 }
 
 const designDoc = read('DESIGN.md')
@@ -226,4 +358,4 @@ for (const size of BRAND_ICON_SIZES) {
   assert.equal(png.readUInt32BE(16), size)
   assert.equal(png.readUInt32BE(20), size)
 }
-console.log('PASS canonical tokens, dependency graph, native CJK font contract, GPU backdrop guard, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web + mobile-app)')
+console.log('PASS canonical tokens, dependency graph, native CJK font contract, GPU backdrop guard, MOTION.md parity & zero-jitter tactile contract, keyframes, no legacy brand, same-source brand assets, unified 10px radius (desktop + team-web + mobile-app)')

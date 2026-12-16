@@ -17,6 +17,7 @@
 | File                                                                           | Description                                     | Priority      |
 | ------------------------------------------------------------------------------ | ----------------------------------------------- | ------------- |
 | [前端视觉与交互设计规范](./design-principles.md) | 视觉优先、必要文案、完整设计、动效职责、连续性、真实状态、异常恢复与实际流程验收（中文） | **Must Read** |
+| [前端动效与防抖系统规范](./motion-system.md) | 五档动效矩阵、六条防抖红线、`DisclosureGrid(flow/reveal)` 与 `ContentClamp` 契约、ClearType/Sticky 安全与 `check:ui` 守卫 | **Must Read** |
 | [ipc-electron.md](./ipc-electron.md)                                           | IPC patterns, context isolation, title bar      | **Must Read** |
 | [daemon-bootstrap.md](./daemon-bootstrap.md)                                 | Restricted first-window shell, readiness, recovery, lazy App and authenticated attachment | Desktop startup / daemon changes |
 | [Integration contracts](../backend/integrations.md)                           | Shared directory, owner-scoped requests, redacted fields and explicit notification preview | Integration UI |
@@ -74,6 +75,7 @@
 | 审查视觉表达与交互连续性 | [前端视觉与交互设计规范](./design-principles.md) |
 | Check code quality      | [quality.md](./quality.md)       |
 | Verify CSS organization | [css-design.md](./css-design.md) |
+| Check motion & zero-jitter rules | [motion-system.md](./motion-system.md) |
 
 ---
 

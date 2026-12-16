@@ -1,5 +1,5 @@
-/* Unified motion language: page transitions, rail indicator, window chrome, overlays and tactile microinteractions. */
-/* All color/radius/timing values consume my-tokens.css; zero raw palette literals. */
+/* Desktop-only motion layer: page True Crossfade, window chrome, task surface drawer, navigation groups and command palette. */
+/* Shared component motion (Modal, Pop, Tooltip, DisclosureGrid, ContentClamp, Switch, Checkbox, Segmented, Tabs) lives in packages/workspace-ui/src/styles/my-motion.css. */
 
 /* ---------------- 1. 纯净双页光学叠化（True Crossfade：零位移、零缩放、零亮度凹陷） ---------------- */
 
@@ -23,10 +23,12 @@
 
 @keyframes my-subview-fade {
   from {
-    opacity: 0.42;
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
   }
   to {
     opacity: 1;
+    transform: none;
   }
 }
 
@@ -52,17 +54,17 @@
 /* 顶层新页面（有旧页垫底时）：0 → 1 严格光学线性插值，总不透明度恒为 100%，零闪白 */
 .my-root .my-route-stage[data-route-state='entering'] {
   z-index: 2;
-  animation: my-page-crossfade-over var(--my-motion-fast) var(--my-ease-out) both;
+  animation: my-page-crossfade-over var(--my-motion-page) var(--my-ease-out) both;
 }
 
 /* 无旧页垫底时（例如跨外壳侧栏布局切换）：柔和淡入，不闪空、不位移 */
 .my-root .my-route-stage[data-route-state='entering-solo'] {
   z-index: 2;
-  animation: my-page-crossfade-solo var(--my-motion-fast) var(--my-ease-out) both;
+  animation: my-page-crossfade-solo var(--my-motion-page) var(--my-ease-out) both;
 }
 
 .my-root .my-subview-stage {
-  animation: my-subview-fade 125ms var(--my-ease-out);
+  animation: my-subview-fade var(--my-motion-page) var(--my-ease-out) backwards;
 }
 
 /* 路由懒加载未完成时的顶部极细无干扰流光条（保留旧页面，杜绝白屏） */
@@ -103,30 +105,8 @@
   }
 }
 
-/* 延迟柔显的 PageLoading：140ms 内就绪则完全不露转圈，消除短加载闪烁 */
-@keyframes my-loading-reveal {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: none; }
-}
-
-.my-root .my-page-loading {
-  display: flex;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  background: var(--my-bg-surface-1);
-  color: var(--my-txt-tertiary);
-}
-
-.my-root .my-page-loading-indicator {
-  opacity: 0;
-  animation: my-loading-reveal var(--my-motion-normal) var(--my-ease-out) 140ms forwards;
-}
-
 /* ---------------- 2. 顶栏上下文栏与主画布圆角平滑过渡 ---------------- */
 
-/* 顶栏上下文栏开关防跳动平滑收起 */
 .my-root .my-header-collapse {
   overflow: hidden;
   max-width: var(--my-space-36);
@@ -181,7 +161,6 @@
   transition: opacity var(--my-motion-exit) var(--my-ease-exit);
 }
 
-/* 窗口失焦时外壳控件柔和退让，聚焦时唤醒 */
 .my-root.my-app-window .my-window-header,
 .my-root.my-app-window .my-module-rail {
   transition: opacity var(--my-motion-fast) var(--my-ease-out);
@@ -199,170 +178,14 @@
   transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
-/* 标题栏原生窗口按钮微反馈 */
-.my-root .my-window-button > svg {
-  transition: transform var(--my-motion-fast) var(--my-ease-out);
+.my-root .my-window-button {
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
 }
-.my-root .my-window-button[data-win-action='minimize']:hover > svg {
-  transform: translateY(1px);
-}
-.my-root .my-window-button[data-win-action='maximize']:hover > svg {
-  transform: scale(1.08);
-}
-.my-root .my-window-button[data-win-action='close']:hover > svg {
-  transform: scale(1.06);
-}
-.my-root .my-window-button:active > svg {
-  transform: scale(0.92);
-  transition-duration: var(--my-dur-micro);
+.my-root .my-window-button:active {
+  transition-duration: var(--my-motion-press);
 }
 
-/* ---------------- 4. 弹窗 / 命令面板 / 快速预览 双态进退场 ---------------- */
-
-@keyframes my-backdrop-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes my-backdrop-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-
-@keyframes my-modal-center-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-md), 0) scale(0.968);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-modal-center-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.978);
-  }
-}
-
-@keyframes my-modal-top-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, calc(var(--my-motion-shift-md) * -0.8), 0) scale(0.982);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-modal-top-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, calc(var(--my-motion-shift-sm) * -1), 0) scale(0.986);
-  }
-}
-
-.my-root .my-modal-backdrop[data-state='open'] {
-  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
-}
-
-.my-root .my-modal-backdrop[data-state='closing'] {
-  pointer-events: none;
-  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
-.my-root .my-modal-panel[data-placement='center'][data-state='open'] {
-  animation: my-modal-center-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-modal-panel[data-placement='center'][data-state='closing'] {
-  animation: my-modal-center-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
-.my-root .my-modal-panel[data-placement='top'][data-state='open'] {
-  animation: my-modal-top-in var(--my-motion-page) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-modal-panel[data-placement='top'][data-state='closing'] {
-  animation: my-modal-top-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
-.my-root .my-modal-fullscreen-panel[data-state='open'] {
-  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
-}
-
-.my-root .my-modal-fullscreen-panel[data-state='closing'] {
-  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
-/* ---------------- 5. 下拉菜单与工具提示 双态方向动效 ---------------- */
-
-@keyframes my-pop-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0);
-  }
-}
-
-@keyframes my-tooltip-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-tooltip-offset-y, 3px), 0) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-tooltip-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-tooltip-offset-y, 3px), 0) scale(0.97);
-  }
-}
-
-.my-root .my-pop[data-state='closing'] {
-  pointer-events: none;
-  animation: my-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
-.my-root .my-tooltip[data-side='top'] {
-  --my-tooltip-offset-y: var(--my-motion-shift-xs);
-}
-
-.my-root .my-tooltip[data-side='bottom'] {
-  --my-tooltip-offset-y: calc(var(--my-motion-shift-xs) * -1);
-}
-
-.my-root .my-tooltip[data-state='open'] {
-  animation: my-tooltip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-tooltip[data-state='closing'] {
-  animation: my-tooltip-out var(--my-dur-micro) var(--my-ease-exit) both;
-}
-
-/* ---------------- 6. 任务右侧详情抽屉与全屏工作区 ---------------- */
+/* ---------------- 4. 任务右侧详情抽屉、侧栏显隐与命令面板 ---------------- */
 
 @keyframes my-drawer-right-in {
   from {
@@ -396,7 +219,7 @@
 }
 
 .my-root .my-task-surface[data-task-presentation='workspace'][data-state='open'] {
-  animation: my-page-enter-crossfade var(--my-motion-page) var(--my-ease-spring) both;
+  animation: my-page-crossfade-over var(--my-motion-page) var(--my-ease-standard) backwards;
 }
 
 .my-root .my-task-surface[data-task-presentation='workspace'][data-state='closing'] {
@@ -404,7 +227,6 @@
   animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
-/* 侧栏内容随收起/展开平滑显隐，避免硬裁切感 */
 .my-root .my-context-region > * {
   transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
@@ -412,189 +234,10 @@
   opacity: 0;
 }
 
-/* 折叠分组子内容轻柔展开 */
 .my-root .my-navigation-group[open] > .my-navigation-children {
-  animation: my-subview-enter var(--my-motion-fast) var(--my-ease-spring) both;
+  animation: my-subview-fade var(--my-motion-fast) var(--my-ease-standard) backwards;
 }
 
-/* ---------------- 7. 高频基础控件微交互（Switch / Checkbox / Tabs） ---------------- */
-
-/* Switch 液态按压微伸展 + 轻弹落位 */
-.my-root .my-switch > span {
-  transition:
-    transform var(--my-motion-fast) var(--my-ease-spring),
-    width var(--my-dur-micro) var(--my-ease-snappy),
-    background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-switch:active:not(:disabled):not([aria-disabled='true']) > span {
-  width: calc(var(--my-switch-thumb-size) + 3px);
-}
-
-.my-root .my-switch[aria-checked='true']:active:not(:disabled):not([aria-disabled='true']) > span {
-  transform: translateX(calc(var(--my-switch-width) - var(--my-switch-inset) * 2 - var(--my-switch-thumb-size) - 3px));
-}
-
-/* Checkbox 对勾描边绘制 + 微弹 */
-@keyframes my-check-draw {
-  from {
-    stroke-dashoffset: 14;
-    opacity: 0.4;
-  }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 1;
-  }
-}
-
-@keyframes my-check-pop {
-  0% { transform: scale(0.75); }
-  65% { transform: scale(1.08); }
-  100% { transform: none; }
-}
-
-.my-root .my-star-pop {
-  animation: my-check-pop 220ms var(--my-ease-spring-subtle) both;
-}
-
-/* 纵向折叠展开（CSS Grid 0fr ↔ 1fr，支持中途打断，>40 行通过 data-animated='false' 降级） */
-.my-root .my-disclosure {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 0fr;
-  min-width: 0;
-  opacity: 0;
-  transition:
-    grid-template-rows 180ms var(--my-ease-out),
-    opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-disclosure[data-open='true'] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.my-root .my-disclosure[data-animated='false'] {
-  transition: none;
-}
-
-.my-root .my-disclosure-inner {
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.my-root .my-disclosure[data-open='true'][data-settled='true'] > .my-disclosure-inner {
-  overflow: visible;
-}
-
-.my-root .my-disclosure-chevron {
-  flex-shrink: 0;
-  transition: transform var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-disclosure-chevron[data-open='true'] {
-  transform: rotate(90deg);
-}
-
-/* Segmented 分段器弹簧滑动选中底托 */
-.my-root .my-segmented[data-sliding='true'] {
-  position: relative;
-}
-
-.my-root .my-segmented[data-sliding='true'] > .my-segment,
-.my-root .my-segmented[data-sliding='true'] > .my-tooltip-anchor {
-  position: relative;
-  z-index: 1;
-}
-
-.my-root .my-segmented-indicator {
-  position: absolute;
-  top: var(--my-seg-y, var(--my-space-2));
-  left: 0;
-  height: var(--my-seg-h, calc(100% - var(--my-space-4)));
-  width: var(--my-seg-w, 0px);
-  border-radius: var(--my-control-radius);
-  background: var(--my-segment-active-bg);
-  box-shadow: var(--my-segment-active-shadow);
-  pointer-events: none;
-  opacity: 0;
-  transform: translate3d(var(--my-seg-x, 0px), 0, 0);
-  transition:
-    transform var(--my-motion-normal) var(--my-ease-spring),
-    width var(--my-motion-normal) var(--my-ease-spring),
-    opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-segmented-indicator[data-ready='true'] {
-  opacity: 1;
-}
-
-.my-root .my-segmented-indicator[data-instant='true'] {
-  transition: opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-segmented[data-sliding='true'][data-indicator-ready='true'] .my-segment:is([aria-pressed='true'], [aria-selected='true']) {
-  background: transparent;
-  box-shadow: none;
-}
-
-.my-root .my-checkbox {
-  transition:
-    background-color var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out),
-    transform var(--my-dur-micro) var(--my-ease-snappy);
-}
-
-.my-root .my-checkbox:active:not(:disabled) {
-  transform: scale(0.92);
-}
-
-.my-root .my-checkbox-mark path {
-  stroke-dasharray: 14;
-  stroke-dashoffset: 0;
-  animation: my-check-draw var(--my-motion-fast) var(--my-ease-spring) both;
-}
-
-/* Tabs 滑动选中底托 */
-.my-root .my-tabs-track {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-4);
-}
-
-.my-root .my-tabs-indicator {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: var(--my-control-radius);
-  background: var(--my-bg-layer-transparent-active);
-  pointer-events: none;
-  opacity: 0;
-  transform: translate3d(var(--my-tab-x, 0px), 0, 0);
-  width: var(--my-tab-w, 0px);
-  transition:
-    transform var(--my-motion-normal) var(--my-ease-spring),
-    width var(--my-motion-normal) var(--my-ease-spring),
-    opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-tabs-indicator[data-ready='true'] {
-  opacity: 1;
-}
-
-.my-root .my-tabs-indicator[data-instant='true'] {
-  transition: opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-tabs-track > [role='tab'] {
-  position: relative;
-  z-index: 1;
-}
-
-/* 命令面板结果区平滑高度过渡、钻取胶囊进场与悬浮预览卡定焦淡入 */
 @keyframes my-command-chip-in {
   from {
     opacity: 0;
@@ -609,7 +252,7 @@
 @keyframes my-command-preview-focus {
   from {
     opacity: 0.28;
-    transform: translate3d(0, 2px, 0);
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
   }
   to {
     opacity: 1;
@@ -618,31 +261,26 @@
 }
 
 .my-root .my-command-scope-chip {
-  animation: my-command-chip-in 140ms var(--my-ease-spring) backwards;
+  animation: my-command-chip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
 }
 
 .my-root .my-command-results-wrap[data-ready='true'] {
-  transition: height 170ms var(--my-ease-out);
+  transition: height var(--my-motion-page) var(--my-ease-standard);
 }
 
 .my-root .my-command-preview-body {
-  animation: my-command-preview-focus 130ms var(--my-ease-out) backwards;
+  animation: my-command-preview-focus var(--my-motion-exit) var(--my-ease-out) backwards;
 }
 
-/* ---------------- 8. 减少动态效果全局守卫 ---------------- */
+/* ---------------- 5. 减少动态效果桌面端守卫 ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
   .my-root .my-route-stage,
   .my-root .my-subview-stage,
   .my-root .my-page-loading-indicator,
-  .my-root .my-modal-backdrop,
-  .my-root .my-modal-panel,
-  .my-root .my-pop,
-  .my-root .my-tooltip,
   .my-root .my-task-surface,
+  .my-root .my-navigation-group[open] > .my-navigation-children,
   .my-root.my-app-window,
-  .my-root .my-checkbox-mark path,
-  .my-root .my-star-pop,
   .my-root .my-command-scope-chip,
   .my-root .my-command-preview-body {
     animation: none !important;
@@ -652,15 +290,10 @@
     opacity: 1;
   }
 
-  .my-root .my-tabs-indicator,
-  .my-root .my-segmented-indicator,
-  .my-root .my-disclosure,
-  .my-root .my-disclosure-chevron,
   .my-root .my-command-results-wrap,
   .my-root .my-header-collapse,
   .my-root .my-workspace-center,
-  .my-root .my-switch > span,
-  .my-root .my-window-button > svg {
+  .my-root .my-window-button {
     transition: none !important;
   }
 }

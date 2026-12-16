@@ -114,8 +114,8 @@ module.exports = {
           to: { opacity: '1' }
         },
         slideIn: {
-          from: { opacity: '0', transform: 'translateX(24px)' },
-          to: { opacity: '1', transform: 'translateX(0)' }
+          from: { opacity: '0', transform: 'translateX(var(--my-motion-shift-drawer))' },
+          to: { opacity: '1', transform: 'none' }
         }
       },
       boxShadow: {
@@ -123,8 +123,31 @@ module.exports = {
         DEFAULT: 'var(--my-shadow-raised-100)', md: 'var(--my-shadow-raised-200)',
         lg: 'var(--my-shadow-raised-300)', xl: 'var(--my-shadow-overlay-100)', '2xl': 'var(--my-shadow-overlay-200)'
       },
-      transitionDuration: { DEFAULT: 'var(--my-motion-fast)', 150: 'var(--my-motion-fast)', 200: 'var(--my-motion-normal)', 300: 'var(--my-motion-slow)' },
-      transitionTimingFunction: { DEFAULT: 'var(--my-ease-out)', out: 'var(--my-ease-out)', 'in-out': 'var(--my-ease-standard)' },
+      transitionDuration: {
+        DEFAULT: 'var(--my-motion-fast)',
+        press: 'var(--my-motion-press)',
+        micro: 'var(--my-dur-micro)',
+        exit: 'var(--my-motion-exit)',
+        fast: 'var(--my-motion-fast)',
+        page: 'var(--my-motion-page)',
+        reveal: 'var(--my-motion-reveal)',
+        normal: 'var(--my-motion-normal)',
+        disclosure: 'var(--my-motion-disclosure)',
+        clamp: 'var(--my-motion-clamp)',
+        slow: 'var(--my-motion-slow)',
+        150: 'var(--my-motion-fast)',
+        200: 'var(--my-motion-normal)',
+        300: 'var(--my-motion-slow)'
+      },
+      transitionTimingFunction: {
+        DEFAULT: 'var(--my-ease-out)',
+        out: 'var(--my-ease-out)',
+        'in-out': 'var(--my-ease-standard)',
+        standard: 'var(--my-ease-standard)',
+        spring: 'var(--my-ease-spring)',
+        snappy: 'var(--my-ease-snappy)',
+        exit: 'var(--my-ease-exit)'
+      },
       // The same variables drive existing utilities and every future UI consumer.
       spacing: {
         '0.5': 'var(--my-space-2)', 1: 'var(--my-space-4)', '1.5': 'var(--my-space-6)',

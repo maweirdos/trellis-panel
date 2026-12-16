@@ -1,4 +1,4 @@
-import { useId, useState, type JSX } from 'react'
+import { useId, useState, type CSSProperties, type JSX } from 'react'
 import { ArrowUpRight, Bot, Check, ChevronRight, CircleAlert, CircleHelp, GitBranch, LoaderCircle, MessageSquare, Minus, Square, X } from 'lucide-react'
 import type { ConversationThreadRelation, ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
 import { getToolBrand } from '../../../shared/tool-brands'
@@ -271,14 +271,18 @@ export function ConversationSubagentBar({ relations, onOpenRelatedThread, onStop
             onClick={() => setExpanded(current => !current)}
           >
             <span>{expanded ? '收起' : `查看全部 (${agents.length})`}</span>
-            <ChevronRight size={13} className={expanded ? 'rotate-90' : undefined} aria-hidden="true" />
+            <ChevronRight size={13} className="my-disclosure-chevron" data-open={expanded ? 'true' : undefined} aria-hidden="true" />
           </Button>
         </div>
       </div>
-      {expanded && (
+      <DisclosureGrid open={expanded} animated={agents.length <= 40}>
         <ul id={panelId} className="conversation-related-list conversation-subagent-bar-list">
-          {agents.map(item => (
-            <li key={item.id}>
+          {agents.map((item, index) => (
+            <li
+              key={item.id}
+              className="my-stagger-item"
+              style={{ '--my-stagger-delay': `${Math.min(index, 6) * 45}ms` } as CSSProperties}
+            >
               <ConversationLifecycleCard
                 compact
                 item={item}
@@ -289,7 +293,7 @@ export function ConversationSubagentBar({ relations, onOpenRelatedThread, onStop
             </li>
           ))}
         </ul>
-      )}
+      </DisclosureGrid>
     </section>
   )
 }

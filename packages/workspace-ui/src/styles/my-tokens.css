@@ -205,26 +205,35 @@
   --my-modal-width: 560px;
   --my-modal-top-inset: 12vh;
   --my-modal-max-height: 76vh;
-  --my-motion-fast: 140ms;
-  --my-motion-exit: 115ms;
-  --my-motion-page: 175ms;
-  --my-dur-micro: 95ms;
-  --my-control-press-scale: .985;
-  --my-tactile-press-y: 1px;
-  --my-tactile-press-scale: 0.988;
-  --my-ease-snappy: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --my-motion-press: 45ms;
+  --my-dur-micro: 105ms;
+  --my-motion-exit: 130ms;
+  --my-motion-fast: 160ms;
+  --my-motion-page: 185ms;
+  --my-motion-reveal: 210ms;
+  --my-motion-normal: 220ms;
+  --my-motion-disclosure: 230ms;
+  --my-motion-clamp: 280ms;
+  --my-motion-slow: 320ms;
+  --my-motion-loading-delay: 140ms;
+  --my-motion-hold-confirm: 420ms;
+  --my-control-press-scale: 1;
+  --my-tactile-press-y: 0px;
+  --my-tactile-press-scale: 1;
+  --my-icon-hover-scale: 1;
+  --my-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --my-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --my-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --my-ease-spring-subtle: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --my-ease-snappy: cubic-bezier(0.2, 0.85, 0.25, 1);
   --my-ease-exit: cubic-bezier(0.4, 0, 1, 1);
-  --my-icon-hover-scale: 1.06;
-  --my-motion-normal: 200ms;
-  --my-motion-slow: 280ms;
-  --my-motion-shift-xs: 3px;
-  --my-motion-shift-sm: 6px;
-  --my-motion-shift-md: 10px;
-  --my-motion-shift-drawer: 20px;
-  --my-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --my-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --my-motion-shift-xs: 4px;
+  --my-motion-shift-sm: 7px;
+  --my-motion-shift-md: 12px;
+  --my-motion-shift-drawer: 24px;
+  --my-motion-pop-scale: 0.965;
+  --my-motion-modal-scale: 0.968;
+  --my-motion-tooltip-scale: 0.97;
   --my-focus-width: 1.5px;
   --my-z-resize: 20;
   --my-z-inspector-scrim: 21;
@@ -242,6 +251,7 @@
   --my-notification-detail-height: var(--my-space-192);
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 0 0 0.5px color-mix(in oklab, var(--my-txt-primary) 10%, transparent);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  --my-shadow-pressed: inset 0 1px 1.5px rgba(0, 0, 0, 0.08);
 }
 
 .my-root[data-my-font-size='small'] {
@@ -640,6 +650,7 @@
   --my-shadow-composer: 0 3px 7.5px #0000000a, 0 0 20px #0000000d;
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.32);
+  --my-shadow-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.32);
   --my-git-lane-0: #5593f7;
   --my-git-lane-0-halo: color-mix(in oklab, #5593f7 22%, transparent);
   --my-git-lane-1: #f29a4b;
@@ -668,6 +679,65 @@
   --my-activity-pill-success-border: color-mix(in oklab, #4ac479 26%, transparent);
   --my-activity-cmd-bg: color-mix(in oklab, #000000 32%, var(--my-bg-elevated));
   --my-activity-row-hover-solid: #323232;
+  /* 系统级扩展语义色（Violet 智能体/AI 强调 · Teal 实时遥测强调） */
+  --my-bg-violet-primary: #817aff;
+  --my-bg-violet-subtle: color-mix(in oklab, #817aff 14%, transparent);
+  --my-border-violet-strong: #817aff;
+  --my-border-violet-subtle: color-mix(in oklab, #817aff 26%, transparent);
+  --my-txt-violet-primary: #a5a0ff;
+  --my-bg-teal-primary: #2dd4bf;
+  --my-bg-teal-subtle: color-mix(in oklab, #2dd4bf 14%, transparent);
+  --my-border-teal-strong: #2dd4bf;
+  --my-border-teal-subtle: color-mix(in oklab, #2dd4bf 26%, transparent);
+  --my-txt-teal-primary: #5eead4;
+  /* 系统级四档容量与健康仪表语义色（配额灯条 / 健康评分 / 资源水位通用） */
+  --my-meter-healthy: #34d399;
+  --my-txt-meter-healthy: #6ee7b7;
+  --my-meter-steady: #38bdf8;
+  --my-txt-meter-steady: #7dd3fc;
+  --my-meter-caution: #f59e0b;
+  --my-txt-meter-caution: #fbbf24;
+  --my-meter-critical: #f87171;
+  --my-txt-meter-critical: #fca5a5;
+  /* 系统级数据可视化分类色阶与热力色阶（与四档仪表色同源：钴蓝 / 青绿 / 翡翠 / 琥珀 / 岩灰） */
+  --my-chart-1: #60a5fa;
+  --my-chart-2: #2dd4bf;
+  --my-chart-3: #34d399;
+  --my-chart-4: #f59e0b;
+  --my-chart-5: #64748b;
+  --my-chart-6: #818cf8;
+  --my-heat-1: #123624;
+  --my-heat-2: #166534;
+  --my-heat-3: #22c55e;
+  --my-heat-4: #4ade80;
+  --my-heat-band: color-mix(in oklab, #34d399 5%, transparent);
+  /* 用量模块兼容别名（统一指向系统级规范令牌） */
+  --my-usage-series-1: var(--my-chart-1);
+  --my-usage-series-2: var(--my-chart-2);
+  --my-usage-series-3: var(--my-chart-3);
+  --my-usage-series-4: var(--my-chart-4);
+  --my-usage-series-5: var(--my-chart-5);
+  --my-usage-good: var(--my-txt-meter-healthy);
+  --my-usage-good-bar: var(--my-meter-healthy);
+  --my-usage-good-bg: var(--my-bg-success-subtle);
+  --my-usage-info: var(--my-txt-meter-steady);
+  --my-usage-info-bar: var(--my-meter-steady);
+  --my-usage-info-bg: var(--my-bg-info-subtle);
+  --my-usage-warn: var(--my-txt-meter-caution);
+  --my-usage-warn-bar: var(--my-meter-caution);
+  --my-usage-warn-bg: var(--my-bg-warning-subtle);
+  --my-usage-danger: var(--my-txt-meter-critical);
+  --my-usage-danger-bar: var(--my-meter-critical);
+  --my-usage-danger-bg: var(--my-bg-danger-subtle);
+  --my-usage-heat-1: var(--my-heat-1);
+  --my-usage-heat-2: var(--my-heat-2);
+  --my-usage-heat-3: var(--my-heat-3);
+  --my-usage-heat-4: var(--my-heat-4);
+  --my-usage-heat-band: var(--my-heat-band);
+  --my-usage-part-cache-read: var(--my-meter-healthy);
+  --my-usage-part-input: var(--my-meter-steady);
+  --my-usage-part-cache-write: var(--my-bg-teal-primary);
+  --my-usage-part-output: var(--my-meter-caution);
 }
 
 :root[data-my-theme='midnight'],
@@ -979,6 +1049,7 @@
   --my-shadow-composer: 0 0 0 0.5px rgba(0, 0, 0, 0.46), 0 8px 24px -8px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.11);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.38);
+  --my-shadow-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.36);
   --my-git-lane-0: #579eff;
   --my-git-lane-0-halo: color-mix(in oklab, #579eff 22%, transparent);
   --my-git-lane-1: #f59f45;
@@ -1007,6 +1078,65 @@
   --my-activity-pill-success-border: color-mix(in oklab, #30d158 28%, transparent);
   --my-activity-cmd-bg: color-mix(in oklab, #0a0b0d 34%, var(--my-bg-elevated));
   --my-activity-row-hover-solid: #373b47;
+  /* 系统级扩展语义色（Violet 智能体/AI 强调 · Teal 实时遥测强调） */
+  --my-bg-violet-primary: #8b85ff;
+  --my-bg-violet-subtle: color-mix(in oklab, #8b85ff 15%, transparent);
+  --my-border-violet-strong: #8b85ff;
+  --my-border-violet-subtle: color-mix(in oklab, #8b85ff 28%, transparent);
+  --my-txt-violet-primary: #b0abff;
+  --my-bg-teal-primary: #34d8c5;
+  --my-bg-teal-subtle: color-mix(in oklab, #34d8c5 15%, transparent);
+  --my-border-teal-strong: #34d8c5;
+  --my-border-teal-subtle: color-mix(in oklab, #34d8c5 28%, transparent);
+  --my-txt-teal-primary: #6ce8d9;
+  /* 系统级四档容量与健康仪表语义色（配额灯条 / 健康评分 / 资源水位通用） */
+  --my-meter-healthy: #30d158;
+  --my-txt-meter-healthy: #5ce07e;
+  --my-meter-steady: #4da3ff;
+  --my-txt-meter-steady: #7abaff;
+  --my-meter-caution: #ff9f0a;
+  --my-txt-meter-caution: #ffb84d;
+  --my-meter-critical: #ff453a;
+  --my-txt-meter-critical: #ff746b;
+  /* 系统级数据可视化分类色阶与热力色阶（与四档仪表色同源：钴蓝 / 青绿 / 翡翠 / 琥珀 / 岩灰） */
+  --my-chart-1: #4da3ff;
+  --my-chart-2: #34d8c5;
+  --my-chart-3: #30d158;
+  --my-chart-4: #ff9f0a;
+  --my-chart-5: #6e778c;
+  --my-chart-6: #8b85ff;
+  --my-heat-1: #133622;
+  --my-heat-2: #1a6b39;
+  --my-heat-3: #30d158;
+  --my-heat-4: #5ce07e;
+  --my-heat-band: color-mix(in oklab, #30d158 5.5%, transparent);
+  /* 用量模块兼容别名（统一指向系统级规范令牌） */
+  --my-usage-series-1: var(--my-chart-1);
+  --my-usage-series-2: var(--my-chart-2);
+  --my-usage-series-3: var(--my-chart-3);
+  --my-usage-series-4: var(--my-chart-4);
+  --my-usage-series-5: var(--my-chart-5);
+  --my-usage-good: var(--my-txt-meter-healthy);
+  --my-usage-good-bar: var(--my-meter-healthy);
+  --my-usage-good-bg: var(--my-bg-success-subtle);
+  --my-usage-info: var(--my-txt-meter-steady);
+  --my-usage-info-bar: var(--my-meter-steady);
+  --my-usage-info-bg: var(--my-bg-info-subtle);
+  --my-usage-warn: var(--my-txt-meter-caution);
+  --my-usage-warn-bar: var(--my-meter-caution);
+  --my-usage-warn-bg: var(--my-bg-warning-subtle);
+  --my-usage-danger: var(--my-txt-meter-critical);
+  --my-usage-danger-bar: var(--my-meter-critical);
+  --my-usage-danger-bg: var(--my-bg-danger-subtle);
+  --my-usage-heat-1: var(--my-heat-1);
+  --my-usage-heat-2: var(--my-heat-2);
+  --my-usage-heat-3: var(--my-heat-3);
+  --my-usage-heat-4: var(--my-heat-4);
+  --my-usage-heat-band: var(--my-heat-band);
+  --my-usage-part-cache-read: var(--my-meter-healthy);
+  --my-usage-part-input: var(--my-meter-steady);
+  --my-usage-part-cache-write: var(--my-bg-teal-primary);
+  --my-usage-part-output: var(--my-meter-caution);
 }
 
 :root:not(.dark),
@@ -1317,6 +1447,7 @@
   --my-shadow-composer: 0 3px 7.5px #0000000a, 0 0 20px #0000000d;
   --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 0 0 0.5px color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
   --my-shadow-inset-field: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  --my-shadow-pressed: inset 0 1px 1.5px rgba(0, 0, 0, 0.08);
   --my-git-lane-0: #2563eb;
   --my-git-lane-0-halo: color-mix(in oklab, #2563eb 16%, transparent);
   --my-git-lane-1: #d97706;
@@ -1345,4 +1476,63 @@
   --my-activity-pill-success-border: color-mix(in oklab, #16a34a 24%, transparent);
   --my-activity-cmd-bg: #f4f4f5;
   --my-activity-row-hover-solid: #f4f4f5;
+  /* 系统级扩展语义色（Violet 智能体/AI 强调 · Teal 实时遥测强调） */
+  --my-bg-violet-primary: #635bff;
+  --my-bg-violet-subtle: color-mix(in oklab, #635bff 10%, transparent);
+  --my-border-violet-strong: #635bff;
+  --my-border-violet-subtle: color-mix(in oklab, #635bff 24%, transparent);
+  --my-txt-violet-primary: #4f46e5;
+  --my-bg-teal-primary: #0d9488;
+  --my-bg-teal-subtle: color-mix(in oklab, #0d9488 10%, transparent);
+  --my-border-teal-strong: #0d9488;
+  --my-border-teal-subtle: color-mix(in oklab, #0d9488 24%, transparent);
+  --my-txt-teal-primary: #0f766e;
+  /* 系统级四档容量与健康仪表语义色（配额灯条 / 健康评分 / 资源水位通用） */
+  --my-meter-healthy: #16a34a;
+  --my-txt-meter-healthy: #15803d;
+  --my-meter-steady: #0284c7;
+  --my-txt-meter-steady: #0369a1;
+  --my-meter-caution: #d97706;
+  --my-txt-meter-caution: #b45309;
+  --my-meter-critical: #dc2626;
+  --my-txt-meter-critical: #b91c1c;
+  /* 系统级数据可视化分类色阶与热力色阶（与四档仪表色同源：钴蓝 / 青绿 / 翡翠 / 琥珀 / 岩灰） */
+  --my-chart-1: #2563eb;
+  --my-chart-2: #0d9488;
+  --my-chart-3: #16a34a;
+  --my-chart-4: #d97706;
+  --my-chart-5: #94a3b8;
+  --my-chart-6: #6366f1;
+  --my-heat-1: #dcfce7;
+  --my-heat-2: #86efac;
+  --my-heat-3: #22c55e;
+  --my-heat-4: #15803d;
+  --my-heat-band: color-mix(in oklab, #16a34a 6%, transparent);
+  /* 用量模块兼容别名（统一指向系统级规范令牌） */
+  --my-usage-series-1: var(--my-chart-1);
+  --my-usage-series-2: var(--my-chart-2);
+  --my-usage-series-3: var(--my-chart-3);
+  --my-usage-series-4: var(--my-chart-4);
+  --my-usage-series-5: var(--my-chart-5);
+  --my-usage-good: var(--my-txt-meter-healthy);
+  --my-usage-good-bar: var(--my-meter-healthy);
+  --my-usage-good-bg: var(--my-bg-success-subtle);
+  --my-usage-info: var(--my-txt-meter-steady);
+  --my-usage-info-bar: var(--my-meter-steady);
+  --my-usage-info-bg: var(--my-bg-info-subtle);
+  --my-usage-warn: var(--my-txt-meter-caution);
+  --my-usage-warn-bar: var(--my-meter-caution);
+  --my-usage-warn-bg: var(--my-bg-warning-subtle);
+  --my-usage-danger: var(--my-txt-meter-critical);
+  --my-usage-danger-bar: var(--my-meter-critical);
+  --my-usage-danger-bg: var(--my-bg-danger-subtle);
+  --my-usage-heat-1: var(--my-heat-1);
+  --my-usage-heat-2: var(--my-heat-2);
+  --my-usage-heat-3: var(--my-heat-3);
+  --my-usage-heat-4: var(--my-heat-4);
+  --my-usage-heat-band: var(--my-heat-band);
+  --my-usage-part-cache-read: var(--my-meter-healthy);
+  --my-usage-part-input: var(--my-meter-steady);
+  --my-usage-part-cache-write: var(--my-bg-teal-primary);
+  --my-usage-part-output: var(--my-meter-caution);
 }
