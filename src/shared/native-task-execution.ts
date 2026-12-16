@@ -63,7 +63,8 @@ export const nativeTaskExecutionRequestSchema = z.discriminatedUnion('operation'
   z.object({ operation: z.literal('share-outputs'), dispatchId: uuid }).strict(),
   z.object({ operation: z.literal('stop'), dispatchId: uuid }).strict(),
   z.object({ operation: z.literal('reconcile'), dispatchId: uuid, retryOutputs: z.boolean().optional() }).strict(),
-  z.object({ operation: z.literal('finish'), dispatchId: uuid, code: nativeTaskSelectedCodeSchema.optional() }).strict()
+  z.object({ operation: z.literal('finish'), dispatchId: uuid, code: nativeTaskSelectedCodeSchema.optional(),
+    remainingWork: z.string().max(8192).optional() }).strict()
 ])
 export const nativeTaskOutputSyncSchema = z.object({
   state: z.enum(['captured', 'pending', 'unknown', 'denied', 'failed', 'needs-code', 'confirmed']),

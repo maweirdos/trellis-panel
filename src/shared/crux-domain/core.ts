@@ -524,7 +524,13 @@ function validatePriority(priority: CruxTask['priority']): void {
 }
 
 export function createTask(input: CruxTaskInput): { snapshot: CruxSnapshot; taskId: CruxID } {
-  const { snapshot, result } = mutate((draft) => {
+  const { snapshot, result } = mutate(createTaskMutation(input))
+  return { snapshot, taskId: result }
+}
+
+/** Apply to an already authorized, copy-on-write draft, including batch imports. */
+export function createTaskMutation(input: CruxTaskInput): (draft: CruxSnapshot) => CruxID {
+  return (draft) => {
     const space = spaceOf(draft, input.spaceId)
     if (!input.title.trim()) fail('任务标题不能为空')
     if (input.lightweightSource && (!input.bindConversation || input.handoff || input.workKind !== undefined || input.acceptanceCriteria !== undefined)) fail('只有从对话直接创建的普通任务可以使用此来源')
@@ -636,8 +642,7 @@ export function createTask(input: CruxTaskInput): { snapshot: CruxSnapshot; task
     refreshDispatch(draft, task, '指派执行槽')
     evaluateAutomationsForTaskCreated(draft, task)
     return taskId
-  })
-  return { snapshot, taskId: result }
+  }
 }
 
 export function updateTask(input: { id: CruxID; patch: CruxTaskPatchInput }, actorId?: string): CruxSnapshot {

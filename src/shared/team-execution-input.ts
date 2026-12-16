@@ -43,7 +43,11 @@ export const executionInputAgentContentSchema = z.object({ agentId: workflowIdSc
 export function executionInputAgentDigestText(raw: z.infer<typeof executionInputAgentContentSchema>): string { return taskInputCanonical(executionInputAgentContentSchema.parse(raw)) }
 const capturedAgent = z.object({ roleId: workflowIdSchema, agentId: workflowIdSchema, digest: teamDigestSchema,
   instructions: z.object(body).strict(), skills: z.array(z.object({ skillId: workflowIdSchema, name: z.string().min(1).max(300), description: z.string().max(2000).nullable(), ...body }).strict()).max(32) }).strict()
-export const executionInputResourceSchema = z.object({ selection: executionInputSelectionSchema, title: z.string().min(1).max(300), ...body }).strict()
+export const executionInputResourceSchema = z.object({
+  selection: executionInputSelectionSchema, title: z.string().min(1).max(300), ...body,
+  /** Fixed by the service from the adopted version. Absent on the original public file plan. */
+  storage: z.literal('private/v1').optional()
+}).strict()
 export const executionInputSchema = z.object({
   contractVersion: z.literal(2), executionId: teamIdSchema, task: teamTaskRefSchema, epoch: teamIdSchema,
   generation: count.min(1), actorId: teamIdSchema, deviceId: teamIdSchema.nullable(), inputBundle: teamExecutionBundleRefSchema,

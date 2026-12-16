@@ -16,7 +16,7 @@ export const nativeWorkflowCutoverRequestSchema = z.discriminatedUnion('operatio
   nativeWorkflowCutoverPreviewRequestSchema,
   nativeWorkflowCutoverProposeRequestSchema,
   z.object({ operation: z.literal('apply'), operationId: teamIdSchema, previewDigest: teamDigestSchema }).strict(),
-  z.object({ operation: z.literal('recover'), operationId: teamIdSchema }).strict(),
+  z.object({ operation: z.literal('recover'), operationId: teamIdSchema, target: z.literal('rollback').optional() }).strict(),
   z.object({ operation: z.literal('suspend'), operationId: teamIdSchema }).strict(),
   z.object({ operation: z.literal('rollback'), operationId: teamIdSchema }).strict(),
   z.object({ operation: z.literal('inspect'), operationId: teamIdSchema }).strict()

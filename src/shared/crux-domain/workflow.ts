@@ -6,6 +6,17 @@ export function currentTaskTestSubmission(task: CruxTask) {
   return last?.action === 'submit_test' ? last : undefined
 }
 
+/** A return or a newer submission supersedes the previous test result. */
+export function currentTaskTestPass(task: CruxTask) {
+  const last = task.workflow?.history.slice().reverse().find(event =>
+    ['submit_test', 'pass_test', 'return_development', 'return_delivery'].includes(event.action))
+  if (last?.action !== 'pass_test') return
+  const state = task.workflow?.deliveryState
+  if (state && (!state.passedTestRunId || last.deliveryLinks?.testRunId !== state.passedTestRunId ||
+    last.deliveryLinks.baselineId !== state.currentBaselineId || last.deliveryLinks.deliveryId !== state.currentDeliveryId)) return
+  return last
+}
+
 export interface CruxTaskStageMetadata {
   stage: CruxTaskStage
   label: string

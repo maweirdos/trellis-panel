@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { teamDigestSchema, teamIdSchema } from './team-platform'
 import { teamExecutionNodeIdSchema, teamTaskRefSchema } from './team-task-execution'
 import { executionVersionRefSchema } from './team-execution-artifacts'
+import { executionContextReceiptSchema, executionInputSelectionIdSchema } from './team-execution-input'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)
@@ -26,12 +27,19 @@ export const teamRuleDeliveryEvidenceSchema = z.object({
 })
 export type TeamRuleDeliveryEvidence = z.infer<typeof teamRuleDeliveryEvidenceSchema>
 
+/** No body, prompt, free-form selection reason or local material path crosses the history boundary. */
+const sourceReceiptSchema = executionContextReceiptSchema.omit({ selection: true }).extend({
+  selectionId: executionInputSelectionIdSchema
+}).strict()
+
 /** Exact evidence persisted by the original device; packet and source delivery remain separate facts. */
 export const teamRuleDeliveryHistorySchema = z.object({
   executionId: teamIdSchema, generation: serial, nodeId: teamExecutionNodeIdSchema, attempt: serial,
   inputDigest: teamDigestSchema, packetDigest: teamDigestSchema, packageId: teamIdSchema, versionId: teamIdSchema,
   content: z.enum(['full', 'partial', 'index-only', 'omitted', 'unavailable']),
   packet: z.enum(['selected', 'prepared', 'admitted', 'send-entered', 'not-sent', 'unknown', 'written']), evidence: z.array(teamRuleDeliveryEvidenceSchema).max(200),
+  sourceReceipt: sourceReceiptSchema.optional(),
+  roleReceipts: z.array(sourceReceiptSchema).max(24).optional(),
   syncedAt: counter,
 }).strict()
 export type TeamRuleDeliveryHistory = z.infer<typeof teamRuleDeliveryHistorySchema>
@@ -53,6 +61,8 @@ export const teamRuleDeliveryHistoryReadSchema = z.object({
   deliveries: z.array(teamRuleDeliveryHistorySchema).max(200),
   reviews: z.array(teamRuleDeliveryReviewSchema).max(200),
   readableVersionIds: z.array(teamIdSchema).max(200),
+  roles: z.array(z.object({ selectionId: executionInputSelectionIdSchema, nodeId: teamExecutionNodeIdSchema,
+    roleId: z.string().min(1).max(512), title: z.string().min(1).max(300), kind: z.enum(['agent-instructions', 'skill']) }).strict()).max(128).optional(),
   versions: z.array(z.object({ packageId: teamIdSchema, versionId: teamIdSchema, version: serial,
     title: z.string().min(1).max(300), withdrawn: z.boolean() }).strict()).max(200).optional(),
   canReview: z.object({ acceptance: z.boolean(), effect: z.boolean() }).strict().optional(),

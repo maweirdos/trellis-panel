@@ -33,11 +33,23 @@ export function sameTeamTaskRef(left: TeamTaskRef, right: TeamTaskRef): boolean 
 /** Portable provenance only; importing/installing is owned by the source adapter. */
 export const teamExecutionSourceRefSchema = z.object({ sourceProjectId: name, sourceTaskId: name, revision: name, digest: teamDigestSchema }).strict()
 export const teamExecutionBundleRefSchema = z.object({ bundleId: teamIdSchema, revision: serial, digest: teamDigestSchema }).strict()
+export const executionContinuationSchema = z.strictObject({
+  mode: z.enum(['device', 'revision']),
+  executionId: teamIdSchema,
+  deviceId: teamIdSchema,
+  generation: serial,
+  headGeneration: serial,
+  manifest: executionVersionRefSchema.nullable(),
+  checkpoint: executionVersionRefSchema.nullable(),
+  inputBundle: teamExecutionBundleRefSchema,
+})
+export type ExecutionContinuation = z.infer<typeof executionContinuationSchema>
 export const teamExecutionWorkflowRefSchema = z.object({ definitionId: name, revision: serial, digest: teamDigestSchema }).strict()
 export const teamExecutionExecutorSchema = z.object({ engine: name, adapterVersion: name }).strict()
 export const teamExecutionCollaborationSchema = z.strictObject({
   assignmentGeneration: serial, authorizationRevision: counter, taskUpdatedAt: z.string().min(1).max(100),
   policyDigest: teamDigestSchema, inputDigest: teamDigestSchema,
+  planDigest: teamDigestSchema.optional(),
 })
 export const teamExecutionDependencySchema = executionOutputRefSchema
 export const teamExecutionFinalizationSchema = z.object({
@@ -57,6 +69,7 @@ export const teamExecutionCommandSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('claim'), ownership: z.enum(['product-managed', 'editor-owned']),
     workflow: teamExecutionWorkflowRefSchema, executor: teamExecutionExecutorSchema,
     inputBundle: teamExecutionBundleRefSchema.nullable(), predecessorExecutionId: teamIdSchema.nullable(),
+    continuation: executionContinuationSchema.optional(),
     source: teamExecutionSourceRefSchema.nullable(), nodeId: teamExecutionNodeIdSchema, attempt: serial,
     collaboration: teamExecutionCollaborationSchema.optional(),
     cutoverAdmission: z.object({ operationId: teamIdSchema, manifestDigest: teamDigestSchema }).strict().optional() }).strict(),
@@ -75,12 +88,18 @@ export const teamExecutionCommandSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('transition'), expectedRevision: counter, transition: cruxTransitionTaskInputSchema }).strict()
 ])
 export type TeamExecutionCommand = z.infer<typeof teamExecutionCommandSchema>
+export const cancelledClaimSchema = z.strictObject({
+  contractVersion: z.literal(2), cancelled: z.literal(true), commandId: teamCommandIdSchema,
+  task: teamTaskRefSchema, epoch: teamIdSchema, actorId: teamIdSchema, deviceId: teamIdSchema,
+  requestDigest: teamDigestSchema,
+})
 export const teamExecutionRecordSchema = z.object({
   contractVersion: z.literal(2), executionId: teamIdSchema, task: teamTaskRefSchema, epoch: teamIdSchema, generation: serial,
   actorId: teamIdSchema, deviceId: teamIdSchema.nullable(), ownership: z.enum(['product-managed', 'editor-owned']),
   workflow: teamExecutionWorkflowRefSchema, executor: teamExecutionExecutorSchema, inputBundle: teamExecutionBundleRefSchema.nullable(),
   collaboration: teamExecutionCollaborationSchema.optional(),
   predecessorExecutionId: teamIdSchema.nullable(), source: teamExecutionSourceRefSchema.nullable(), nodeId: teamExecutionNodeIdSchema, attempt: serial,
+  continuation: executionContinuationSchema.optional(),
   authority: z.enum(['active', 'released', 'revoked']), revocationReason: z.string().max(200).nullable(),
   nativeState: teamExecutionNativeStateSchema, nativeVerification: z.literal('owner-reported'),
   progress: teamTaskProgressRecordSchema.nullable(), finalization: teamExecutionFinalizationSchema.nullable(),
@@ -94,6 +113,8 @@ export const teamExecutionRecordSchema = z.object({
 export type TeamExecutionRecord = z.infer<typeof teamExecutionRecordSchema>
 export const teamExecutionViewSchema = z.object({ contractVersion: z.literal(2), task: teamTaskRefSchema,
   epoch: teamIdSchema, authorizationRevision: counter, generation: counter,
+  sourceDeviceName: z.string().min(1).max(150).optional(),
+  currentDeviceName: z.string().min(1).max(150).optional(),
   active: teamExecutionRecordSchema.nullable(), latest: teamExecutionRecordSchema.nullable().optional(), serverTime: counter }).strict()
 export type TeamExecutionView = z.infer<typeof teamExecutionViewSchema>
 export const teamExecutionReceiptSchema = z.object({ contractVersion: z.literal(2), commandId: teamCommandIdSchema,

@@ -39,6 +39,9 @@ export const importSelectedAssetSchema = importAssetSchema.omit({ sharing: true,
 export const importAuthorMappingSchema = z.object({ sourceAuthor: teamOpaqueIdSchema, accountId: teamIdSchema.nullable() }).strict()
 export const importManifestSchema = z.object({
   contractVersion: z.literal(1), assets: z.array(importSelectedAssetSchema).max(IMPORT_LIMITS.selections),
+  localRegistration: z.object({
+    itemKey: teamDigestSchema, sourceDigest: teamDigestSchema, relativePath: z.literal('.claude/settings.local.json')
+  }).strict().optional(),
   tasks: z.array(importTaskSourceSchema).max(IMPORT_LIMITS.tasks), authors: z.array(importAuthorMappingSchema).max(500),
   blockers: z.array(importBlockerSchema).max(IMPORT_LIMITS.entries), truncated: z.boolean()
 }).strict().superRefine((value, ctx) => {
@@ -49,6 +52,9 @@ export const importManifestSchema = z.object({
   if (value.assets.some(a => a.sourceTaskKey !== null && !tasks.has(a.sourceTaskKey))) ctx.addIssue({ code: 'custom', message: 'Selected task asset requires its original task identity' })
   if (value.tasks.some(t => t.authors.some(a => !authors.has(a)))) ctx.addIssue({ code: 'custom', message: 'Every source author requires an explicit account mapping or unresolved null' })
   if (value.assets.some(a => a.representation === 'task-summary' && a.kind !== 'task')) ctx.addIssue({ code: 'custom', message: 'Only task metadata can use the safe task-summary representation' })
+  if (value.assets.some(a => a.relativePath.replace(/\\/g, '/').toLowerCase() === '.claude/settings.local.json' || a.itemKey === value.localRegistration?.itemKey)) {
+    ctx.addIssue({ code: 'custom', message: 'Private provider settings must remain local' })
+  }
 })
 export const importCaptureSchema = z.object({ manifest: importManifestSchema, manifestDigest: teamDigestSchema, bodies: z.array(z.object({ itemKey: teamDigestSchema, text: z.string().max(IMPORT_LIMITS.fileBytes) }).strict()).max(IMPORT_LIMITS.selections) }).strict()
 
@@ -73,6 +79,14 @@ export const importReceiptSchema = z.object({ contractVersion: z.literal(1), com
   namespaceId: teamIdSchema, importId: teamIdSchema.nullable(), itemKey: z.string().max(512).nullable(), namespace: importNamespaceSchema.nullable(), mapping: importTaskMappingSchema.nullable(), candidate: importCandidateSchema.nullable(),
   comparison: importCandidateSchema.shape.comparison.nullable(), conflicts: z.array(z.string().max(100)).max(20), reused: z.boolean(), authority: z.literal('unactivated') }).strict()
 export const importListQuerySchema = teamPageInputSchema.extend({ namespaceId: teamIdSchema.optional(), importId: teamIdSchema.optional() }).strict()
+export const importTaskQuerySchema = teamPageInputSchema.extend({
+  instanceId: teamIdSchema, spaceId: teamTaskProgressResourceIdSchema, taskCreatedAt: teamTaskRefSchema.shape.taskCreatedAt
+}).strict()
+export const importHistoryEntrySchema = importCandidateSchema.pick({ candidateId: true, createdAt: true }).extend({
+  task: teamTaskRefSchema,
+  asset: importSelectedAssetSchema.pick({ relativePath: true, representation: true, bodyDigest: true, bodyByteLength: true })
+}).strict()
+export type ImportHistoryEntry = z.infer<typeof importHistoryEntrySchema>
 export type ImportPurpose = z.infer<typeof importPurposeSchema>
 export type ImportAsset = z.infer<typeof importAssetSchema>
 export type ImportPreview = z.infer<typeof importPreviewSchema>

@@ -25,12 +25,22 @@ const title = z.string().trim().min(1).max(300)
 const content = { title, text: publicationInputSchema.shape.text, expectedDigest: teamDigestSchema, references, origin: taskOutputOriginSchema.optional() }
 const envelope = { ...teamTaskMaterialScopeSchema.shape, commandId: teamCommandIdSchema, expectedEpoch: teamIdSchema }
 const existing = { ...envelope, documentId: teamIdSchema }
+export const teamTaskMaterialApprovalSchema = z.object({
+  documentId: teamIdSchema, expectedRevision: serial, submissionId: teamIdSchema, bodyDigest: teamDigestSchema
+}).strict()
+const requirementOrigin = z.object({
+  taskUpdatedAt: z.string().min(1).max(100), sourceDigest: teamDigestSchema
+}).strict()
+const executionOrigin = z.object({
+  executionId: teamIdSchema, generation: serial, nodeId: z.string().min(1).max(512), attempt: serial,
+  artifactVersionId: teamIdSchema
+}).strict()
 export const teamTaskMaterialCommandSchema = z.discriminatedUnion('action', [
-  z.object({ ...envelope, action: z.literal('create'), kind: teamTaskMaterialKindSchema, editorIds: people, approverIds: people, ...content }).strict(),
-  z.object({ ...existing, action: z.literal('saveDraft'), expectedDraftRevision: serial, ...content }).strict(),
+  z.object({ ...envelope, action: z.literal('create'), kind: teamTaskMaterialKindSchema, editorIds: people, approverIds: people, ...content, requirementOrigin: requirementOrigin.optional(), executionOrigin: executionOrigin.optional() }).strict(),
+  z.object({ ...existing, action: z.literal('saveDraft'), expectedDraftRevision: serial, ...content, executionOrigin: executionOrigin.optional() }).strict(),
   z.object({ ...existing, action: z.literal('setAccess'), expectedRevision: serial, editorIds: people, approverIds: people }).strict(),
   z.object({ ...existing, action: z.literal('submit'), expectedRevision: serial, expectedDraftRevision: serial, versionId: teamIdSchema, bodyDigest: teamDigestSchema }).strict(),
-  z.object({ ...existing, action: z.literal('approve'), expectedRevision: serial, submissionId: teamIdSchema, bodyDigest: teamDigestSchema }).strict(),
+  z.object({ ...envelope, action: z.literal('approve'), ...teamTaskMaterialApprovalSchema.shape }).strict(),
   z.object({ ...existing, action: z.literal('reject'), expectedRevision: serial, submissionId: teamIdSchema, bodyDigest: teamDigestSchema, reason: z.string().trim().min(1).max(2000) }).strict()
 ])
 const scope = { projectId: teamIdSchema, taskId: teamTaskProgressResourceIdSchema, ...teamTaskMaterialScopeSchema.shape }
@@ -38,7 +48,8 @@ export const teamTaskMaterialVersionSchema = z.object({
   versionId: teamIdSchema, documentId: teamIdSchema, number: serial, title,
   bodyDigest: teamDigestSchema, byteLength: serial.max(1024 * 1024), references,
   disposition: z.enum(['draft', 'conflict']), baseDraftRevision: counter,
-  authorId: teamIdSchema, createdAt: counter, origin: taskOutputVersionOriginSchema.optional()
+  authorId: teamIdSchema, createdAt: counter, origin: taskOutputVersionOriginSchema.optional(),
+  requirementOrigin: requirementOrigin.optional(), executionOrigin: executionOrigin.optional()
 }).strict()
 export const teamTaskMaterialSubmissionSchema = z.object({
   submissionId: teamIdSchema, documentId: teamIdSchema, versionId: teamIdSchema, bodyDigest: teamDigestSchema,
@@ -55,7 +66,12 @@ const identity = { instanceId: teamIdSchema, epoch: teamIdSchema, authorizationR
 export const teamTaskMaterialListInputSchema = teamPageInputSchema.extend(teamTaskMaterialScopeSchema.shape).strict()
 export const teamTaskMaterialListSchema = z.object({ ...identity, ...scope, page: teamPageSchema(teamTaskMaterialMetadataSchema) }).strict()
 export const teamTaskMaterialReadInputSchema = teamTaskMaterialScopeSchema.extend({ versionId: teamIdSchema.optional() }).strict()
-export const teamTaskMaterialViewSchema = z.object({ ...identity, document: teamTaskMaterialMetadataSchema, selected: teamTaskMaterialVersionSchema, text: publicationInputSchema.shape.text }).strict()
+export const teamTaskMaterialViewSchema = z.object({
+  ...identity, document: teamTaskMaterialMetadataSchema, selected: teamTaskMaterialVersionSchema, text: publicationInputSchema.shape.text,
+  submission: teamTaskMaterialSubmissionSchema.nullable().optional(), withdrawn: z.boolean().optional()
+}).strict().refine(view => !view.submission || (view.submission.documentId === view.selected.documentId &&
+  view.submission.versionId === view.selected.versionId && view.submission.bodyDigest === view.selected.bodyDigest),
+'提交记录必须匹配所读版本')
 export const teamTaskMaterialHistorySchema = z.object({ ...identity, page: teamPageSchema(teamTaskMaterialVersionSchema) }).strict()
 export const teamTaskMaterialSubmissionsSchema = z.object({ ...identity, page: teamPageSchema(teamTaskMaterialSubmissionSchema) }).strict()
 /** Historical acknowledgement only. It cannot authorize reading a body or advance a task. */

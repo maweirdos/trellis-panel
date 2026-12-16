@@ -19,10 +19,18 @@ export const teamTaskProgressBindingSchema = z.object({
 export const teamTaskProgressRecordSchema = z.object({
   seq: counter, state: teamTaskProgressStateSchema, step: text.nullable(), blockingReason: text.nullable(), updatedAt: counter
 }).strict()
+export const teamTaskExecutionSummarySchema = z.object({
+  taskCreatedAt: z.string().min(1).max(100), generation: counter, attempt: counter,
+  authority: z.enum(['active', 'released', 'revoked']),
+  nativeState: z.enum(['unknown', 'running', 'idle', 'stop-requested', 'stopped', 'completed', 'interrupted']),
+  progress: teamTaskProgressRecordSchema.nullable(), finalized: z.boolean(), updatedAt: counter,
+  deliveredOutputs: counter.max(16).optional()
+}).strict()
 export const teamTaskProgressDtoSchema = z.object({
   instanceId: z.string().uuid(), epoch: z.string().uuid(), authorizationRevision: counter,
   projectId: teamIdSchema, taskId: teamTaskProgressResourceIdSchema, spaceId: teamTaskProgressResourceIdSchema, generation: counter,
-  binding: teamTaskProgressBindingSchema.nullable(), progress: teamTaskProgressRecordSchema.nullable(), serverTime: counter
+  binding: teamTaskProgressBindingSchema.nullable(), progress: teamTaskProgressRecordSchema.nullable(), serverTime: counter,
+  execution: teamTaskExecutionSummarySchema.optional()
 }).strict()
 const envelope = { commandId: teamCommandIdSchema, expectedEpoch: z.string().uuid() }
 export const teamTaskProgressCommandSchema = z.discriminatedUnion('kind', [

@@ -27,7 +27,8 @@ const lessonSourceSchema = lessonSourceRefSchema.extend({
   codeRevision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   sourceRevisionDigest: z.string().regex(/^[a-f0-9]{64}$/),
 }).strict()
-const lessonTargetSchema = z.object({ packageId: teamIdSchema, packageRevision: serial, preparedById: teamIdSchema }).strict()
+const lessonTargetSchema = z.object({ packageId: teamIdSchema, packageRevision: serial, preparedById: teamIdSchema,
+  base: executionVersionRefSchema.optional() }).strict()
 export const lessonRecordSchema = z.object({
   ...governanceIdentityShape,
   projectId: teamIdSchema, lessonId: teamIdSchema, spaceId: teamTaskProgressResourceIdSchema, revision: serial, status: lessonStatusSchema,

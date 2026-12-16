@@ -35,9 +35,15 @@ export const executionDeliveryManifestSchema = z.object({ contractVersion: z.lit
   if (new Set(value.entries.map(item => item.outputId)).size !== value.entries.length) ctx.addIssue({ code: 'custom', message: 'Duplicate delivery output identity' })
 })
 const oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+export const executionFilePathsSchema = z.record(z.string().uuid(), z.string().min(1).max(4096)
+  .refine(path => !/[\\:\p{Cc}]/u.test(path) && path.split('/').every(part => part.length > 0 && !part.startsWith('.'))))
+  .refine(paths => Object.keys(paths).length <= 16 &&
+    new Set(Object.values(paths).map(path => path.toLowerCase())).size === Object.keys(paths).length)
 export const executionCodeSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }).strict(),
-  z.object({ kind: z.literal('selected-files'), files: z.array(executionArtifactRefSchema).min(1).max(16) }).strict(),
+  z.object({ kind: z.literal('selected-files'), files: z.array(executionArtifactRefSchema).min(1).max(16),
+    repository: z.object({ repositoryId: z.string().min(1).max(300), base: oid }).strict().optional(),
+    targetPaths: executionFilePathsSchema.optional() }).strict(),
   z.object({ kind: z.literal('git-commit'), repositoryId: z.string().min(1).max(300), base: oid, commit: oid }).strict(),
   z.object({ kind: z.literal('git-patch'), repositoryId: z.string().min(1).max(300), base: oid, patch: executionArtifactRefSchema }).strict()
 ])

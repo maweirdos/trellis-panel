@@ -629,7 +629,8 @@ export interface CruxApi {
   workspaceStatus: () => Promise<{ ok: true; context: CruxWorkspaceContext } | CruxFailure>
   selectWorkspace: (input: { connectionId: string | null }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   retryWorkspaceCommand: (input: { commandId: string }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
-  onWorkspaceChanged: (callback: (context: CruxWorkspaceContext) => void) => () => void
+  /** The browser can hand its freshly authorized snapshot to the renderer in memory. Desktop IPC sends context only. */
+  onWorkspaceChanged: (callback: (context: CruxWorkspaceContext, snapshot?: CruxSnapshot) => void) => () => void
 
   snapshot: () => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
 
