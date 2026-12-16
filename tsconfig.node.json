@@ -10,7 +10,12 @@
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
-    "noEmit": true
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@kb-engine": ["packages/kb-engine/src/index.ts"],
+      "@kb-engine/*": ["packages/kb-engine/src/*"]
+    }
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "adapters/zcode-acp/src/**/*.ts", "electron.vite.config.ts", "scripts/*.mts"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "packages/kb-engine/src/**/*", "adapters/zcode-acp/src/**/*.ts", "electron.vite.config.ts", "scripts/*.mts"]
 }

@@ -66,10 +66,17 @@ async function bundleDaemon(isDevServe: boolean, mainDir: string): Promise<strin
     [['src/main/daemon/host.ts', 'daemon-host.js'], ...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]
       .map(([entry, filename]) => [filename.slice(0, -3), resolve(__dirname, entry)])
   )
+  const kbEngineEntry = resolve(__dirname, 'packages/kb-engine/src/index.ts')
+  const kbEngineDir = resolve(__dirname, 'packages/kb-engine/src')
   const build = await rolldown({
     input,
     platform: 'node',
-    external: id => !id.startsWith('.') && !isAbsolute(id),
+    resolve: {
+      alias: {
+        '@kb-engine': kbEngineEntry
+      }
+    },
+    external: id => id !== '@kb-engine' && !id.startsWith('@kb-engine/') && !id.startsWith('.') && !isAbsolute(id) && !id.startsWith(kbEngineDir),
     preserveEntrySignatures: 'strict'
   })
   try {
@@ -362,6 +369,7 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
       const manifestEntries: string[] = []
       scanSourceFiles(resolve(__dirname, 'src/main'), files, manifestEntries)
       scanSourceFiles(resolve(__dirname, 'src/shared'), files, manifestEntries)
+      scanSourceFiles(resolve(__dirname, 'packages/kb-engine/src'), files, manifestEntries)
       for (const extra of ['package.json', 'src/package.json', 'electron.vite.config.ts', 'scripts/desktop-output.mts', 'resources/brand/identity.json']) {
         try {
           const input = resolve(__dirname, extra)
@@ -541,6 +549,11 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
 
 const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig => ({
   main: {
+    resolve: {
+      alias: {
+        '@kb-engine': resolve(__dirname, 'packages/kb-engine/src/index.ts')
+      }
+    },
     plugins: [
       ensureOneByteAsciiChunkPlugin(command === 'build'),
       bundleMainCompanions(command === 'serve', output)

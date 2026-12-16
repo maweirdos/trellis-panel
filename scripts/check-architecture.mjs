@@ -18,6 +18,7 @@ const renderer = 'src/renderer'
 const web = 'packages/team-web/src'
 const mobileApp = 'packages/mobile-app/src'
 const workspaceUi = 'packages/workspace-ui/src'
+const kbEngine = 'packages/kb-engine/src'
 const browserHost = renderer + '/src/hosts/web'
 const daemonLifecycle = new Set(['src/main/services/gui-lifecycle.ts', 'src/main/services/daemon-lifecycle-dialog.ts'])
 // These implementations are provided by the desktop host. Shared UI may use their types.
@@ -32,8 +33,9 @@ const hosts = new Map([
   [renderer, { imports: [shared, workspaceUi] }],
   [workspaceUi, { imports: [shared] }],
   ['src/preload', { node: true, electron: true, imports: [shared] }],
-  ['src/main', { node: true, electron: true, imports: [shared] }],
-  ['packages/team-service/src', { node: true, imports: [shared] }],
+  ['src/main', { node: true, electron: true, imports: [shared, kbEngine] }],
+  ['packages/team-service/src', { node: true, imports: [shared, kbEngine] }],
+  [kbEngine, { node: true, imports: [shared] }],
   [web, { imports: [browserHost, workspaceUi, shared] }],
   [mobileApp, { imports: [workspaceUi, shared, 'resources/brand'] }],
   ...globSync('adapters/*', { withFileTypes: true }).filter(entry => entry.isDirectory())
@@ -58,7 +60,9 @@ if (errors.length) throw new Error(ts.flattenDiagnosticMessageText(errors[0].mes
 options.paths = {
   ...(options.paths ?? {}),
   '@mobile/*': ['packages/mobile-app/src/*'],
-  '@brand/*': ['resources/brand/*']
+  '@brand/*': ['resources/brand/*'],
+  '@kb-engine': ['packages/kb-engine/src/index.ts'],
+  '@kb-engine/*': ['packages/kb-engine/src/*']
 }
 const canonical = name => ts.sys.useCaseSensitiveFileNames ? name : name.toLowerCase()
 const paths = new Map(files.map(file => [canonical(resolve(file)), file]))

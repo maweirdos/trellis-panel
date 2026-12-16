@@ -9,7 +9,12 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@kb-engine": ["../kb-engine/src/index.ts"],
+      "@kb-engine/*": ["../kb-engine/src/*"]
+    }
   },
-  "include": ["src/**/*.ts", "../../src/shared/team-platform.ts", "../../src/shared/team-rule-delivery.ts"]
+  "include": ["src/**/*.ts", "../kb-engine/src/**/*.ts", "../../src/shared/team-platform.ts", "../../src/shared/team-rule-delivery.ts"]
 }
