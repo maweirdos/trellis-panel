@@ -23,6 +23,13 @@ import type {
 import { loadSnapshot, mutate, nextId, nowIso, peekSnapshot } from './store'
 import { pushActivity, pushInbox } from './activity-inbox'
 import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
+import {
+  automationOccurrencesBetween,
+  describeScheduleProblem,
+  formatScheduleLabel,
+  normalizeAutomationSchedule,
+  validateAutomationSchedule
+} from '../crux-automation-schedule'
 
 import { fail } from './errors'
 
@@ -571,11 +578,40 @@ function normalizeTarget(draft: CruxSnapshot, input: CruxAutomationInput, spaceI
   return { kind: 'none' }
 }
 
-function validateTrigger(draft: CruxSnapshot, input: CruxAutomationInput): void {
+function normalizeExecutionConfig(
+  execution: CruxAutomationInput['execution']
+): CruxAutomation['execution'] {
+  if (!execution) return undefined
+  const normalized: NonNullable<CruxAutomation['execution']> = {}
+  if (execution.workspaceMode) normalized.workspaceMode = execution.workspaceMode
+  if (execution.workingDirectory?.trim()) normalized.workingDirectory = execution.workingDirectory.trim()
+  if (execution.engineInstanceId?.trim()) normalized.engineInstanceId = execution.engineInstanceId.trim()
+  if (execution.modelId?.trim()) normalized.modelId = execution.modelId.trim()
+  if (execution.runtimeMode) normalized.runtimeMode = execution.runtimeMode
+  if (execution.interactionMode) normalized.interactionMode = execution.interactionMode
+  if (execution.threadMode) normalized.threadMode = execution.threadMode
+  if (execution.timeLimitMinutes !== undefined) normalized.timeLimitMinutes = execution.timeLimitMinutes
+  if (execution.precheckCommand?.trim()) normalized.precheckCommand = execution.precheckCommand.trim()
+  if (execution.precheckTimeoutSeconds !== undefined) normalized.precheckTimeoutSeconds = execution.precheckTimeoutSeconds
+  if (execution.writeBackTaskComment !== undefined) normalized.writeBackTaskComment = execution.writeBackTaskComment
+  if (execution.notifyInbox !== undefined) normalized.notifyInbox = execution.notifyInbox
+  return Object.keys(normalized).length > 0 ? normalized : undefined
+}
+
+function validateTrigger(draft: CruxSnapshot, input: CruxAutomationInput, existing?: CruxAutomation): void {
   const trigger = input.trigger
   if (trigger.kind === 'schedule') {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(trigger.value ?? '')) fail('定时时间应为 HH:mm')
-    if (trigger.days?.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) fail('定时星期应为 1~7')
+    const normalized = normalizeAutomationSchedule(trigger)
+    if (!normalized) fail('定时计划配置无效')
+    const scheduleUnchanged = Boolean(
+      existing &&
+      existing.trigger.kind === 'schedule' &&
+      JSON.stringify(normalizeAutomationSchedule(existing.trigger)) === JSON.stringify(normalized)
+    )
+    const problem = validateAutomationSchedule(normalized, Date.now(), undefined, {
+      allowPastOnce: scheduleUnchanged || input.enabled === false
+    })
+    if (problem) fail(describeScheduleProblem(problem))
   } else if (trigger.kind === 'task_status') {
     if (!draft.taskStatuses.some((s) => s.id === trigger.value && s.spaceId === input.spaceId)) fail('触发状态不属于该空间')
   } else if (trigger.kind === 'comment') {
@@ -588,26 +624,69 @@ export function saveAutomation(input: CruxAutomationInput & { id?: CruxID }): Cr
   return mutate((draft) => {
     if (!draft.spaces.some((s) => s.id === input.spaceId)) fail('空间不存在')
     if (!input.name.trim()) fail('自动化名称不能为空')
-    validateTrigger(draft, input)
+    const existing = input.id ? draft.automations.find((a) => a.id === input.id) ?? fail('自动化不存在') : undefined
+    validateTrigger(draft, input, existing)
     const target = normalizeTarget(draft, input, input.spaceId)
     const trigger = structuredClone(input.trigger)
-    if (trigger.days) trigger.days = [...new Set(trigger.days)]
+    if (trigger.days) trigger.days = [...new Set(trigger.days)].sort((a, b) => a - b)
     if (trigger.value) trigger.value = trigger.value.trim()
-    if (input.id) {
-      const automation = draft.automations.find((a) => a.id === input.id) ?? fail('自动化不存在')
-      if (automation.spaceId !== input.spaceId) fail('自动化不能跨空间移动')
-      automation.name = input.name.trim()
-      automation.trigger = trigger
-      automation.target = target
-      automation.instruction = input.instruction?.trim() || undefined
-      automation.projectId = input.projectId || undefined
-      if (input.enabled !== undefined) automation.enabled = input.enabled
-      return automation.id
+    if (trigger.kind === 'schedule') {
+      const normalizedSchedule = normalizeAutomationSchedule(trigger)
+      if (normalizedSchedule) {
+        trigger.schedule = normalizedSchedule
+        if (normalizedSchedule.kind === 'weekly') {
+          trigger.value = normalizedSchedule.time
+          trigger.days = normalizedSchedule.days.length === 7 ? [] : [...normalizedSchedule.days]
+        } else if (normalizedSchedule.kind === 'once') {
+          trigger.value = normalizedSchedule.at.slice(11, 16)
+          trigger.days = undefined
+        } else if (normalizedSchedule.kind === 'cron') {
+          trigger.value = normalizedSchedule.expression.trim()
+          trigger.days = undefined
+        } else {
+          trigger.value = `every:${normalizedSchedule.minutes}`
+          trigger.days = undefined
+        }
+      }
+    } else {
+      delete trigger.schedule
+      delete trigger.days
+    }
+    const execution = normalizeExecutionConfig(input.execution)
+    const nowMs = Date.now()
+    if (existing) {
+      if (existing.spaceId !== input.spaceId) fail('自动化不能跨空间移动')
+      const triggerChanged = JSON.stringify(existing.trigger) !== JSON.stringify(trigger)
+      const turningOn = input.enabled === true && !existing.enabled
+      const workspaceChanged =
+        existing.execution?.workspaceMode !== execution?.workspaceMode ||
+        existing.execution?.workingDirectory !== execution?.workingDirectory
+      existing.name = input.name.trim()
+      existing.trigger = trigger
+      existing.target = target
+      existing.instruction = input.instruction?.trim() || undefined
+      existing.projectId = input.projectId || undefined
+      existing.execution = execution
+      if (input.enabled !== undefined) existing.enabled = input.enabled
+      if (triggerChanged || turningOn) existing.checkedThrough = nowMs
+      if (input.clearBoundThread || execution?.threadMode === 'new_thread' || workspaceChanged) {
+        delete existing.boundThreadId
+        delete existing.boundThreadCwd
+      }
+      return existing.id
     }
     const automation: CruxAutomation = {
-      id: nextId('au'), spaceId: input.spaceId, name: input.name.trim(), enabled: input.enabled ?? true,
-      trigger, target, instruction: input.instruction?.trim() || undefined,
-      projectId: input.projectId || undefined, runs: []
+      id: nextId('au'),
+      spaceId: input.spaceId,
+      name: input.name.trim(),
+      enabled: input.enabled ?? true,
+      checkedThrough: nowMs,
+      trigger,
+      target,
+      instruction: input.instruction?.trim() || undefined,
+      projectId: input.projectId || undefined,
+      ...(execution ? { execution } : {}),
+      runs: []
     }
     draft.automations.push(automation)
     return automation.id
@@ -617,7 +696,10 @@ export function saveAutomation(input: CruxAutomationInput & { id?: CruxID }): Cr
 export function toggleAutomation(input: { id: CruxID; enabled: boolean }): CruxSnapshot {
   return mutate((draft) => {
     const automation = draft.automations.find((a) => a.id === input.id) ?? fail('自动化不存在')
+    const turningOn = input.enabled && !automation.enabled
     automation.enabled = input.enabled
+    // 重新启用时推进水位到当前时刻，避免补跑停用期间错过的历史计划。
+    if (turningOn) automation.checkedThrough = Date.now()
     return undefined
   }).snapshot
 }
@@ -630,7 +712,27 @@ export function removeAutomation(input: { id: CruxID }): CruxSnapshot {
   }).snapshot
 }
 
-function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: string, at: string = nowIso(), taskId?: CruxID): void {
+export function markAutomationSeen(input: { id?: CruxID; spaceId?: CruxID }): CruxSnapshot {
+  return mutate((draft) => {
+    for (const automation of draft.automations) {
+      if (input.id && automation.id !== input.id) continue
+      if (input.spaceId && automation.spaceId !== input.spaceId) continue
+      for (const run of automation.runs) {
+        if (run.seen === false) run.seen = true
+      }
+    }
+    return undefined
+  }).snapshot
+}
+
+function recordRun(
+  draft: CruxSnapshot,
+  automation: CruxAutomation,
+  trigger: string,
+  at: string = nowIso(),
+  taskId?: CruxID,
+  triggerSource: CruxAutomationRun['triggerSource'] = 'event'
+): void {
   let outcome: CruxAutomationRun['outcome'] = 'skipped'
   let detail = '未配置执行目标，本次未执行'
   if (!automation.enabled) detail = '自动化已暂停，本次未执行'
@@ -638,7 +740,7 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
   else if (automation.target.kind === 'agent' || automation.target.kind === 'crew') {
     if (executionTargetAvailable(draft, automation.spaceId, automation.target)) {
       outcome = 'waiting_runtime'
-      detail = `目标为 ${automation.target.name ?? automation.target.id}，已登记等待 Runtime 接入；尚未执行指令`
+      detail = `目标为 ${automation.target.name ?? automation.target.id}，已进入本机运行队列等待调度`
     } else if (automation.target.kind === 'crew' && automation.target.id && crewCaptainAvailable(draft, automation.target.id)) {
       const crew = draft.crews.find((item) => item.id === automation.target.id)
       const members = crew?.members.filter((member) => member.kind === 'member' && draft.spaces.find((space) => space.id === automation.spaceId)?.memberIds.includes(member.id)) ?? []
@@ -651,15 +753,24 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
     const member = draft.members.find((m) => m.id === automation.target.id)
     if (member && draft.spaces.find((s) => s.id === automation.spaceId)?.memberIds.includes(member.id)) {
       outcome = 'done'
-      detail = `已在本地收件箱登记 ${member.name} 的提醒`
+      detail = `已在收件箱登记 ${member.name} 的提醒`
     } else detail = '提醒成员不在该空间，本次未执行'
   }
-  const run: CruxAutomationRun = { id: nextId('run'), at, trigger, outcome, detail }
+  const run: CruxAutomationRun = {
+    id: nextId('run'),
+    at,
+    trigger,
+    triggerSource,
+    outcome,
+    detail,
+    ...(taskId ? { taskId } : {}),
+    seen: false
+  }
   automation.runs.unshift(run)
   automation.lastRunAt = at
-  if (automation.runs.length > 20) automation.runs.length = 20
+  if (automation.runs.length > 50) automation.runs.length = 50
   // Waiting for runtime is not a completed run and sends no completion notification.
-  if (outcome !== 'waiting_runtime') {
+  if (outcome !== 'waiting_runtime' && automation.execution?.notifyInbox !== false) {
     pushInbox(draft, {
       section: outcome === 'skipped' ? 'important' : 'other',
       kind: 'automation',
@@ -677,7 +788,7 @@ function recordRun(draft: CruxSnapshot, automation: CruxAutomation, trigger: str
 export function runAutomation(input: { id: CruxID }): CruxSnapshot {
   return mutate((draft) => {
     const automation = draft.automations.find((a) => a.id === input.id) ?? fail('自动化不存在')
-    recordRun(draft, automation, '手动触发')
+    recordRun(draft, automation, '手动触发', nowIso(), undefined, 'manual')
     return undefined
   }).snapshot
 }
@@ -690,14 +801,14 @@ export function evaluateAutomationsForStatus(draft: CruxSnapshot, task: CruxTask
   for (const automation of draft.automations) {
     if (!matchesTaskScope(automation, task) || automation.trigger.kind !== 'task_status') continue
     if (automation.trigger.value !== task.statusId) continue
-    recordRun(draft, automation, `${task.id} → ${statusName}`, nowIso(), task.id)
+    recordRun(draft, automation, `${task.id} → ${statusName}`, nowIso(), task.id, 'event')
   }
 }
 
 export function evaluateAutomationsForTaskCreated(draft: CruxSnapshot, task: CruxTask): void {
   for (const automation of draft.automations) {
     if (!matchesTaskScope(automation, task) || automation.trigger.kind !== 'task_created') continue
-    recordRun(draft, automation, `${task.id} 创建`, nowIso(), task.id)
+    recordRun(draft, automation, `${task.id} 创建`, nowIso(), task.id, 'event')
   }
 }
 
@@ -705,7 +816,7 @@ export function evaluateAutomationsForComment(draft: CruxSnapshot, task: CruxTas
   for (const automation of draft.automations) {
     if (!matchesTaskScope(automation, task) || automation.trigger.kind !== 'comment') continue
     const keyword = automation.trigger.value?.trim()
-    if (keyword && body.includes(keyword)) recordRun(draft, automation, `${task.id} 评论命中「${keyword}」`, nowIso(), task.id)
+    if (keyword && body.includes(keyword)) recordRun(draft, automation, `${task.id} 评论命中「${keyword}」`, nowIso(), task.id, 'event')
   }
 }
 
@@ -713,31 +824,51 @@ function localDate(now: Date): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
-function scheduleDue(automation: CruxAutomation, now: Date): boolean {
-  if (!automation.enabled || automation.trigger.kind !== 'schedule') return false
-  const value = automation.trigger.value ?? ''
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return false
-  const day = now.getDay() || 7
-  if (automation.trigger.days?.length && !automation.trigger.days.includes(day)) return false
-  if (automation.lastScheduledDate && automation.lastScheduledDate >= localDate(now)) return false
-  const [hours, minutes] = value.split(':').map(Number)
-  return now.getHours() * 60 + now.getMinutes() >= hours * 60 + minutes
+function resolveWatermarkMs(automation: CruxAutomation, now: Date): number {
+  if (typeof automation.checkedThrough === 'number' && Number.isFinite(automation.checkedThrough)) {
+    return automation.checkedThrough
+  }
+  if (automation.lastScheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(automation.lastScheduledDate)) {
+    const [y, m, d] = automation.lastScheduledDate.split('-').map(Number)
+    if (y && m && d) {
+      return new Date(y, m - 1, d, 23, 59, 59, 999).getTime()
+    }
+  }
+  // 首次无水位记录时以今天 00:00 为基线，保留当日补跑行为且不重放更早日期。
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime() - 1
+}
+
+function dueScheduleSpan(automation: CruxAutomation, now: Date): { count: number; lastAt: number; label: string } | null {
+  if (!automation.enabled || automation.trigger.kind !== 'schedule') return null
+  const schedule = normalizeAutomationSchedule(automation.trigger)
+  if (!schedule) return null
+  const after = resolveWatermarkMs(automation, now)
+  const until = now.getTime()
+  const span = automationOccurrencesBetween(schedule, after, until)
+  if (!span) return null
+  return { count: span.count, lastAt: span.last.at, label: formatScheduleLabel(schedule) }
 }
 
 /**
- * Local calendar scheduling, one receipt per rule per day, persisted across restarts.
- * A late tick catches up today's occurrence only; older dates are never replayed.
- * Paused rules do not tick. Runtime-bound work stays waiting_runtime.
+ * Local/shared calendar scheduling persisted across restarts via checkedThrough watermark.
+ * Paused rules do not tick. One-time schedules disable themselves once accounted for.
  */
 export function tickScheduledAutomations(now: Date = new Date()): CruxSnapshot {
   if (!Number.isFinite(now.getTime())) fail('定时检查时间无效')
   const current = peekSnapshot()
-  if (!current.automations.some((automation) => scheduleDue(automation, now))) return current as CruxSnapshot
+  if (!current.automations.some((automation) => dueScheduleSpan(automation, now) !== null)) return current as CruxSnapshot
   return mutate((draft) => {
     for (const automation of draft.automations) {
-      if (!scheduleDue(automation, now)) continue
-      recordRun(draft, automation, `schedule ${localDate(now)} ${automation.trigger.value}`, now.toISOString())
+      const due = dueScheduleSpan(automation, now)
+      if (!due) continue
+      const schedule = normalizeAutomationSchedule(automation.trigger)
+      const triggerText = due.count > 1 ? `补运行（${due.count} 次）· ${due.label}` : `按计划 · ${due.label}`
+      recordRun(draft, automation, triggerText, now.toISOString(), undefined, due.count > 1 ? 'catch_up' : 'schedule')
+      automation.checkedThrough = Math.max(due.lastAt, now.getTime())
       automation.lastScheduledDate = localDate(now)
+      if (schedule?.kind === 'once') {
+        automation.enabled = false
+      }
     }
   }).snapshot
 }

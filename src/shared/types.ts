@@ -1001,6 +1001,8 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   kbV2?: import('./kb-v2').KbV2Api
   /** crux 协作域：空间/成员/任务/专项/迭代/视图/分拣台/自动化/收件箱/Agent/技能/小队 */
   crux: import('./crux').CruxApi
+  /** 桌面端自动化实时调度与真实 Agent 执行运行时 */
+  cruxAutomation?: import('./crux-automation-runtime').CruxAutomationDesktopApi
   conversations: import('./private-conversations').ConversationApi
   designWorkspace: import('./design-workspace').DesignWorkspaceApi
   productTask?: import('./product-task-entry').ProductTaskApi

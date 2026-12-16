@@ -12,7 +12,7 @@ import { isCruxTriageManager } from './workflow'
 import { transitionTask } from './transition-task'
 import { recordTaskDelivery } from './task-delivery'
 import { recordTaskDeliveryInputSchema, type TaskDeliveryDependencies } from '../task-delivery'
-import { cruxTaskHandoffSchema, cruxCrewInputSchema, cruxTaskWorkKindSchema, cruxTransitionTaskInputSchema, cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema, cruxInitialTaskTypesSchema, cruxSpaceTemplateSchema, cruxSpaceModulesPatchSchema } from '../crux-schema'
+import { cruxAutomationExecutionSchema, cruxAutomationScheduleSchema, cruxTaskHandoffSchema, cruxCrewInputSchema, cruxTaskWorkKindSchema, cruxTransitionTaskInputSchema, cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema, cruxInitialTaskTypesSchema, cruxSpaceTemplateSchema, cruxSpaceModulesPatchSchema } from '../crux-schema'
 
 const id = z.string().min(1).max(256)
 const ids = z.array(id).max(2000)
@@ -68,10 +68,27 @@ export const cruxMutationInputSchemas = {
   saveView: z.object({ id: id.optional(), spaceId: id, name, filter, groupBy: z.enum(['status', 'assignee', 'type', 'priority']) }).strict(),
   removeView: z.object({ id }).strict(),
   triage: z.object({ taskId: id, disposition: z.enum(['assign', 'iterate', 'park', 'close']), assigneeIds: ids.optional(), iterationId: id.optional(), actorId: id.optional(), note: text.optional(), expectedUpdatedAt: z.string().min(1).optional() }).strict(),
-  saveAutomation: z.object({ id: id.optional(), spaceId: id, name, enabled: z.boolean().optional(), trigger: z.object({ kind: z.enum(['schedule', 'task_status', 'task_created', 'comment']), value: z.string().max(2000).optional(), days: z.array(z.number().int().min(1).max(7)).max(7).optional() }).strict(), target: z.object({ kind: z.enum(['agent', 'crew', 'member', 'none']), id: id.optional(), name: name.optional() }).strict(), instruction: text.optional(), projectId: id.optional() }).strict(),
+  saveAutomation: z.object({
+    id: id.optional(),
+    spaceId: id,
+    name,
+    enabled: z.boolean().optional(),
+    trigger: z.object({
+      kind: z.enum(['schedule', 'task_status', 'task_created', 'comment']),
+      value: z.string().max(2000).optional(),
+      days: z.array(z.number().int().min(1).max(7)).max(7).optional(),
+      schedule: cruxAutomationScheduleSchema.optional()
+    }).strict(),
+    target: z.object({ kind: z.enum(['agent', 'crew', 'member', 'none']), id: id.optional(), name: name.optional() }).strict(),
+    instruction: text.optional(),
+    projectId: id.optional(),
+    execution: cruxAutomationExecutionSchema.optional(),
+    clearBoundThread: z.boolean().optional()
+  }).strict(),
   toggleAutomation: z.object({ id, enabled: z.boolean() }).strict(),
   removeAutomation: z.object({ id }).strict(),
   runAutomation: z.object({ id }).strict(),
+  markAutomationSeen: z.object({ id: id.optional(), spaceId: id.optional() }).strict(),
   markInboxRead: z.object({ ...inboxSelection, read: z.boolean().optional() }).strict(),
   snoozeInbox: z.object({ id: id.optional(), ids: ids.optional(), option: z.enum(['20m', '2h', 'tomorrow', 'nextweek']) }).strict(),
   clearInbox: z.object({ ...inboxSelection, onlyRead: z.boolean().optional() }).strict(),
@@ -99,7 +116,7 @@ const mutations = {
   createIteration: planning.createIteration, updateIteration: planning.updateIteration, completeIteration: planning.completeIteration, recordVersionDelivery: planning.recordVersionDelivery,
   saveMilestone: planning.saveMilestone, completeMilestone: planning.completeMilestone, removeMilestone: planning.removeMilestone,
   saveView: planning.saveView, removeView: planning.removeView, triage: planning.triage,
-  saveAutomation: planning.saveAutomation, toggleAutomation: planning.toggleAutomation, removeAutomation: planning.removeAutomation, runAutomation: planning.runAutomation,
+  saveAutomation: planning.saveAutomation, toggleAutomation: planning.toggleAutomation, removeAutomation: planning.removeAutomation, runAutomation: planning.runAutomation, markAutomationSeen: planning.markAutomationSeen,
   markInboxRead: core.markInboxRead, snoozeInbox: core.snoozeInbox, clearInbox: core.clearInbox, restoreInbox: core.restoreInbox,
   saveAgent: agents.saveAgent, removeAgent: agents.removeAgent, saveSkill: agents.saveSkill, removeSkill: agents.removeSkill, saveCrew: agents.saveCrew, removeCrew: agents.removeCrew
 } satisfies Record<CruxMutationName, unknown>
@@ -116,7 +133,7 @@ const targetCollections: Partial<Record<CruxMutationName, ScopedCollection | 'sp
   updateSpace: 'spaces', updateTaskType: 'taskTypes', removeTaskType: 'taskTypes', removeTaskStatus: 'taskStatuses', archiveLabel: 'taskLabels',
   updateTask: 'tasks', restoreLightweightTask: 'tasks', removeTask: 'tasks', resolveComment: 'comments', updateProject: 'projects', updateIteration: 'iterations', completeIteration: 'iterations', removeView: 'views',
   saveMilestone: 'milestones', completeMilestone: 'milestones', removeMilestone: 'milestones',
-  saveAutomation: 'automations', toggleAutomation: 'automations', removeAutomation: 'automations', runAutomation: 'automations',
+  saveAutomation: 'automations', toggleAutomation: 'automations', removeAutomation: 'automations', runAutomation: 'automations', markAutomationSeen: 'automations',
   saveAgent: 'agents', removeAgent: 'agents', saveSkill: 'skills', removeSkill: 'skills', saveCrew: 'crews', removeCrew: 'crews'
 }
 const referenceCollections: Record<string, ScopedCollection | 'comments'> = {

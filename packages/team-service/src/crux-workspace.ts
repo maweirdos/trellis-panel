@@ -45,7 +45,7 @@ const privateInbox = new Set<CruxMutationName>(['markInboxRead', 'clearInbox', '
 const ordinaryMutations = new Set<CruxMutationName>([
   'joinSpace', 'setSpaceMembers',
   'createTask', 'updateTask', 'restoreLightweightTask', 'transitionTask', 'recordVersionDelivery', 'removeTask', 'addRelation', 'removeRelation', 'addComment', 'resolveComment',
-  'createProject', 'updateProject', 'createIteration', 'updateIteration', 'completeIteration', 'saveView', 'removeView', 'triage', ...privateInbox
+  'createProject', 'updateProject', 'createIteration', 'updateIteration', 'completeIteration', 'saveView', 'removeView', 'triage', 'markAutomationSeen', ...privateInbox
 ])
 const membershipMutations = new Set<CruxMutationName>(['inviteMember', 'removeMember', 'updateMember'])
 const MAX_MEMBERS = 500

@@ -403,6 +403,7 @@ const api = {
     toggleAutomation: (input) => invokeCrux('toggleAutomation', input),
     removeAutomation: (input) => invokeCrux('removeAutomation', input),
     runAutomation: (input) => invokeCrux('runAutomation', input),
+    markAutomationSeen: (input) => invokeCrux('markAutomationSeen', input),
     markInboxRead: (input) => invokeCrux('markInboxRead', input),
     snoozeInbox: (input) => invokeCrux('snoozeInbox', input),
     clearInbox: (input) => invokeCrux('clearInbox', input),
@@ -414,6 +415,15 @@ const api = {
     saveCrew: (input) => invokeCrux('saveCrew', input),
     removeCrew: (input) => invokeCrux('removeCrew', input)
   } satisfies CruxApi,
+  cruxAutomation: {
+    getRuntimeState: () => ipcRenderer.invoke(ipcInvoke.cruxAutomation.getRuntimeState),
+    listEngines: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.listEngines, input),
+    pickDirectory: () => ipcRenderer.invoke(ipcInvoke.cruxAutomation.pickDirectory),
+    runNow: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.runNow, input),
+    stopRun: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.stopRun, input),
+    markSeen: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.markSeen, input),
+    onEvent: (listener) => subscribe(ipcEvent.cruxAutomationChanged, listener)
+  } satisfies import('../shared/crux-automation-runtime').CruxAutomationDesktopApi,
   taskPlanning: {
     catalog: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.catalog, input),
     read: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.read, input),

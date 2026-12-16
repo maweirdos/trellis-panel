@@ -37,6 +37,50 @@ export const cruxAgentAvatarPatchSchema = z.object({
   id: id.max(256), avatarId: cruxAgentAvatarIdSchema.nullable()
 }).strict()
 const priority = z.enum(['urgent', 'high', 'medium', 'low', 'none'])
+export const cruxAutomationScheduleSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('once'), at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/) }).strict(),
+  z.object({ kind: z.literal('every'), minutes: z.number().int().min(5).max(720), from: z.number().finite().nonnegative() }).strict(),
+  z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(1).max(7)).min(1).max(7), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).strict(),
+  z.object({ kind: z.literal('cron'), expression: z.string().trim().min(1).max(200) }).strict()
+])
+
+export const cruxAutomationExecutionSchema = z.object({
+  workspaceMode: z.enum(['managed', 'repo']).optional(),
+  workingDirectory: z.string().max(4096).optional(),
+  engineInstanceId: z.string().max(128).optional(),
+  modelId: z.string().max(512).optional(),
+  runtimeMode: z.enum(['approval-required', 'auto-accept-edits', 'auto', 'full-access']).optional(),
+  interactionMode: z.enum(['default', 'plan']).optional(),
+  threadMode: z.enum(['new_thread', 'continue']).optional(),
+  timeLimitMinutes: z.number().int().min(5).max(240).optional(),
+  precheckCommand: z.string().max(4000).optional(),
+  precheckTimeoutSeconds: z.number().int().min(5).max(120).optional(),
+  writeBackTaskComment: z.boolean().optional(),
+  notifyInbox: z.boolean().optional()
+}).strict()
+
+export const cruxAutomationRunOutcomeSchema = z.enum([
+  'queued',
+  'running',
+  'waiting_approval',
+  'done',
+  'failed',
+  'timed_out',
+  'cancelled',
+  'interrupted',
+  'skipped',
+  'skipped_precheck',
+  'waiting_runtime'
+])
+
+export const cruxAutomationPrecheckReceiptSchema = z.object({
+  command: z.string().max(4000),
+  exitCode: z.number().int().nullable(),
+  timedOut: z.boolean().optional(),
+  durationMs: z.number().nonnegative(),
+  output: z.string().max(8192).optional()
+})
+
 export const cruxTaskWorkKindSchema = z.enum(['code', 'general'])
 const cruxWorkConversationLinkId = z.string().startsWith('thr_').refine(value => z.uuid().safeParse(value.slice(4)).success)
 export const cruxConversationLinkSchema = z.object({
@@ -243,10 +287,33 @@ export const cruxSnapshotSchema = z.object({
   triageDecisions: z.array(z.object({ taskId: id, disposition: z.enum(['assign', 'iterate', 'park', 'close']), at: z.string(), actorId: id.optional(), note: z.string().optional() }).passthrough()),
   automations: z.array(record.extend({
     spaceId: id, name: z.string(), creatorId: id.optional(), enabled: z.boolean(), instruction: z.string().optional(), projectId: id.optional(),
-    lastScheduledDate: z.string().optional(), lastRunAt: z.string().optional(),
-    trigger: z.object({ kind: z.enum(['schedule', 'task_status', 'task_created', 'comment']), value: z.string().optional(), days: z.array(z.number().int().min(1).max(7)).optional() }),
+    lastScheduledDate: z.string().optional(), checkedThrough: z.number().finite().nonnegative().optional(), lastRunAt: z.string().optional(),
+    boundThreadId: z.string().optional(), boundThreadCwd: z.string().optional(),
+    execution: cruxAutomationExecutionSchema.optional(),
+    trigger: z.object({
+      kind: z.enum(['schedule', 'task_status', 'task_created', 'comment']),
+      value: z.string().optional(),
+      days: z.array(z.number().int().min(1).max(7)).optional(),
+      schedule: cruxAutomationScheduleSchema.optional()
+    }),
     target: z.object({ kind: z.enum(['agent', 'crew', 'member', 'none']), id: id.optional(), name: z.string().optional() }),
-    runs: z.array(record.extend({ at: z.string(), trigger: z.string(), outcome: z.enum(['done', 'waiting_runtime', 'skipped']), detail: z.string().optional() }))
+    runs: z.array(record.extend({
+      at: z.string(),
+      endedAt: z.string().optional(),
+      durationMs: z.number().nonnegative().optional(),
+      trigger: z.string(),
+      triggerSource: z.enum(['schedule', 'catch_up', 'event', 'manual']).optional(),
+      outcome: cruxAutomationRunOutcomeSchema,
+      detail: z.string().optional(),
+      outputSummary: z.string().optional(),
+      error: z.string().optional(),
+      threadId: z.string().optional(),
+      threadCwd: z.string().optional(),
+      threadSource: z.enum(['work', 'code']).optional(),
+      taskId: id.optional(),
+      precheck: cruxAutomationPrecheckReceiptSchema.optional(),
+      seen: z.boolean().optional()
+    }))
   })),
   inbox: z.array(record.extend({
     section: z.enum(['important', 'other']),

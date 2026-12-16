@@ -233,6 +233,7 @@ export const ipcInvoke = {
     toggleAutomation: 'crux:toggleAutomation',
     removeAutomation: 'crux:removeAutomation',
     runAutomation: 'crux:runAutomation',
+    markAutomationSeen: 'crux:markAutomationSeen',
     markInboxRead: 'crux:markInboxRead',
     snoozeInbox: 'crux:snoozeInbox',
     clearInbox: 'crux:clearInbox',
@@ -654,6 +655,14 @@ export const ipcInvoke = {
     preflightRemove: 'taskExecution:preflightRemove',
     remove: 'taskExecution:remove'
   },
+  cruxAutomation: {
+    getRuntimeState: 'cruxAutomation:getRuntimeState',
+    listEngines: 'cruxAutomation:listEngines',
+    pickDirectory: 'cruxAutomation:pickDirectory',
+    runNow: 'cruxAutomation:runNow',
+    stopRun: 'cruxAutomation:stopRun',
+    markSeen: 'cruxAutomation:markSeen'
+  },
   modelUsage: {
     overview: 'modelUsage:overview',
     quotas: 'modelUsage:quotas',
@@ -711,6 +720,7 @@ export const ipcEvent = {
   workflowOutput: 'workflow:output',
   teamDesktopChanged: 'teamDesktop:changed',
   cruxWorkspaceChanged: 'crux:workspaceChanged',
+  cruxAutomationChanged: 'cruxAutomation:changed',
   creationsChanged: 'creations:changed',
   designWorkspaceEvent: 'designWorkspace:event',
   openArtifactEvent: 'openArtifact:event',

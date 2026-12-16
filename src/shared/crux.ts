@@ -310,20 +310,24 @@ export interface CruxTriageDecision {
   note?: string
 }
 
-/* ---------------- 自动化（PRD 3.8；Agent 动作到「等待 Runtime」为止） ---------------- */
+/* ---------------- 自动化（定时计划 + 任务事件 + 真实 Agent 执行） ---------------- */
 
 export type CruxAutomationTriggerKind =
-  | 'schedule'      // 定时：cron 简化表达 {timeOfDay, days[]}
+  | 'schedule'      // 定时：单次 / 间隔 / 每日 / 每周 / Cron
   | 'task_status'   // 任务进入某状态
   | 'task_created'  // 新任务创建
   | 'comment'       // 评论包含关键词
 
+export type CruxAutomationSchedule = import('./crux-automation-schedule').CruxAutomationSchedule
+
 export interface CruxAutomationTrigger {
   kind: CruxAutomationTriggerKind
-  /** schedule: "09:00"；task_status: 状态 id；comment: 关键词 */
+  /** 兼容字段：schedule 可填 "09:00"；task_status 填状态 id；comment 填关键词 */
   value?: string
-  /** schedule 限定星期（1-7），空为每天 */
+  /** 兼容字段：schedule 限定星期（1-7），空为每天 */
   days?: number[]
+  /** 增强计划配置（schedule 触发器优先消费；缺省时按 value/days 兼容解析） */
+  schedule?: CruxAutomationSchedule
 }
 
 export interface CruxAutomationTarget {
@@ -332,12 +336,79 @@ export interface CruxAutomationTarget {
   name?: string
 }
 
+export type CruxAutomationWorkspaceMode = 'managed' | 'repo'
+export type CruxAutomationThreadMode = 'new_thread' | 'continue'
+export type CruxAutomationPermissionMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access'
+
+export interface CruxAutomationExecutionConfig {
+  /** 工作目录模式：managed（应用托管工作区）或 repo（本机项目目录） */
+  workspaceMode?: CruxAutomationWorkspaceMode
+  /** 当 workspaceMode 为 repo 时的项目目录绝对路径 */
+  workingDirectory?: string
+  /** 覆盖引擎实例 ID（留空时按目标 Agent 或本机默认引擎自动匹配） */
+  engineInstanceId?: string
+  /** 覆盖模型 ID（留空时使用该引擎默认模型） */
+  modelId?: string
+  /** 权限档位（默认按需审批，严控无人值守权限边界） */
+  runtimeMode?: CruxAutomationPermissionMode
+  /** 交互模式：default 执行或 plan 只读分析 */
+  interactionMode?: 'default' | 'plan'
+  /** 会话策略：每次新建独立会话，或复用同一会话持续跟进 */
+  threadMode?: CruxAutomationThreadMode
+  /** 单次运行超时时间（分钟，默认 30） */
+  timeLimitMinutes?: number
+  /** 0-Token 前置检查脚本（自动触发前执行，退出码 0 才唤醒模型；手动运行跳过） */
+  precheckCommand?: string
+  /** 前置检查超时秒数（默认 30） */
+  precheckTimeoutSeconds?: number
+  /** 任务事件触发执行完成后，是否将结果摘要自动写回触发任务评论（默认 true） */
+  writeBackTaskComment?: boolean
+  /** 执行完成后是否推送收件箱摘要（默认 true） */
+  notifyInbox?: boolean
+}
+
+export type CruxAutomationRunOutcome =
+  | 'queued'
+  | 'running'
+  | 'waiting_approval'
+  | 'done'
+  | 'failed'
+  | 'timed_out'
+  | 'cancelled'
+  | 'interrupted'
+  | 'skipped'
+  | 'skipped_precheck'
+  | 'waiting_runtime'
+
+export interface CruxAutomationPrecheckReceipt {
+  command: string
+  exitCode: number | null
+  timedOut?: boolean
+  durationMs: number
+  output?: string
+}
+
 export interface CruxAutomationRun {
   id: CruxID
   at: string
+  endedAt?: string
+  durationMs?: number
   trigger: string
-  outcome: 'done' | 'waiting_runtime' | 'skipped'
+  triggerSource?: 'schedule' | 'catch_up' | 'event' | 'manual'
+  outcome: CruxAutomationRunOutcome
   detail?: string
+  /** Agent 回复正文摘要，完整过程可在关联会话中查看 */
+  outputSummary?: string
+  error?: string
+  /** 关联的真实对话线程信息，用于点击直达会话 */
+  threadId?: string
+  threadCwd?: string
+  threadSource?: 'work' | 'code'
+  /** 事件触发关联的任务 ID */
+  taskId?: CruxID
+  precheck?: CruxAutomationPrecheckReceipt
+  /** 是否已被用户查看，false 时在列表中显示未读提示 */
+  seen?: boolean
 }
 
 export interface CruxAutomation {
@@ -347,10 +418,16 @@ export interface CruxAutomation {
   creatorId?: CruxID
   enabled: boolean
   lastScheduledDate?: string
+  /** 已结算到的计划水位（ms），用于精确计算下次触发与唤醒补跑 */
+  checkedThrough?: number
   trigger: CruxAutomationTrigger
   target: CruxAutomationTarget
   instruction?: string
   projectId?: CruxID
+  execution?: CruxAutomationExecutionConfig
+  /** 复用会话模式（threadMode='continue'）绑定的最近线程 */
+  boundThreadId?: string
+  boundThreadCwd?: string
   lastRunAt?: string
   runs: CruxAutomationRun[]
 }
@@ -616,6 +693,8 @@ export interface CruxAutomationInput {
   target: CruxAutomationTarget
   instruction?: string
   projectId?: CruxID
+  execution?: CruxAutomationExecutionConfig
+  clearBoundThread?: boolean
 }
 
 /* ---------------- 渲染层 API 契约（preload satisfies） ---------------- */
@@ -686,8 +765,9 @@ export interface CruxApi {
   saveAutomation: (input: CruxAutomationInput & { id?: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   toggleAutomation: (input: { id: CruxID; enabled: boolean }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   removeAutomation: (input: { id: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
-  /** 手动触发一次（用于验证规则；Agent 目标只登记等待 Runtime） */
+  /** 手动触发一次（用于验证规则或本机真实调度执行） */
   runAutomation: (input: { id: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
+  markAutomationSeen: (input: { id?: CruxID; spaceId?: CruxID }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
 
   markInboxRead: (input: { ids?: CruxID[]; all?: boolean; section?: CruxInboxSection; spaceId?: CruxID; read?: boolean }) => Promise<{ ok: true; data: CruxSnapshot; context?: CruxWorkspaceContext } | CruxFailure>
   /** 稍后处理（REA 实测选项：20 分钟 / 2 小时 / 明天 / 下周） */
