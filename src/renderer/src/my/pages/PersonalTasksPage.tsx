@@ -5,7 +5,7 @@ import { api, hasIpc } from '../../api'
 import { useMy } from '../store'
 import { projectRootKey } from '../navigation'
 import { PageToolbar } from '../layout/PageLayout'
-import { Button, EmptyState, Tabs } from '../ui'
+import { Button, EmptyState, LazyStage, Tabs } from '../ui'
 import { WorkItemsPage } from './WorkItemsPage'
 import { TaskWorkspace } from '../../crux/TaskWorkspace'
 import { useCrux } from '../../crux/store'
@@ -66,11 +66,16 @@ function PersonalTeamTasks(): JSX.Element {
     return <EmptyState title="还没有本机任务" description="任务和流程保存在这台电脑上。"
       action={<Button variant="soft" disabled={busy} onClick={() => void create()}>新建本机任务</Button>} />
   }
-  if (!snapshot) return <div role="status" className="grid h-full place-items-center text-my-sm text-my-tertiary">{local ? '正在加载本机任务…' : '正在加载团队任务…'}</div>
-  return <>
-    <TaskWorkspace scope="mine" />
-    <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
-  </>
+  return (
+    <LazyStage variant="subview" loading={!snapshot} label={local ? '正在加载本机任务' : '正在加载团队任务'}>
+      {snapshot && (
+        <>
+          <TaskWorkspace scope="mine" />
+          <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
+        </>
+      )}
+    </LazyStage>
+  )
 }
 
 /** A source switch composes the existing task pages without sharing their mutations. */

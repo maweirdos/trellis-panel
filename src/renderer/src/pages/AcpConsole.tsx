@@ -1,8 +1,8 @@
-import { lazy, Suspense, useState, type JSX } from 'react'
+import { lazy, useState, type JSX } from 'react'
 import type { ConversationProjectRole } from '../../../shared/conversation/project-role'
 import { TaskConversationWorkspace } from '../crux/TaskConversationWorkspace'
 import { projectRootKey } from '../my/navigation'
-import { PageLoading } from '@workspace/controls/PageLoading'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import { useMy } from '../my/store'
 import { EmptyState } from '../my/ui'
 import { useApp } from '../store'
@@ -25,20 +25,20 @@ export function AcpConsolePage({ compact = false }: { compact?: boolean }): JSX.
   return <>
     {root && <div className="h-full min-h-0" hidden={!showProject}>
       <InteractionScope active={showProject}>
-        <Suspense fallback={<PageLoading />}>
+        <LazyStage variant="subview" animateOnlyAfterLoad>
           <NativeConversationWorkbench key={activeRootKey} root={root} source="code" projectIntake compact={compact}
             projectRoleRequest={pendingRole} onProjectRoleOpened={() => setRoleRequest(current => current === roleRequest ? undefined : current)} />
-        </Suspense>
+        </LazyStage>
       </InteractionScope>
     </div>}
     {task && <TaskConversationWorkspace key={task.scope.scopeKey} target={task} />}
-    {showRoles && root && activeRootKey && <Suspense fallback={<PageLoading />}>
+    {showRoles && root && activeRootKey && <LazyStage variant="subview">
       <ConversationRoles key={activeRootKey} root={root} onStart={role => {
         setRoleRequest({ rootKey: activeRootKey, role })
         useMy.getState().setTaskConversationTarget(null)
         useMy.getState().requestAgentView('conversation')
       }} />
-    </Suspense>}
+    </LazyStage>}
     {!root && !task && <EmptyState title="请先打开本机工程" />}
   </>
 }

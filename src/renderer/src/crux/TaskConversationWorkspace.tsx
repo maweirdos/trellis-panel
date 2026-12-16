@@ -1,8 +1,8 @@
-import { lazy, Suspense } from 'react'
+import { lazy } from 'react'
 import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { Button } from '../my/ui'
-import { PageLoading } from '@workspace/controls/PageLoading'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import { ownsTaskConversation, returnToConversationTask, type TaskConversationTarget } from './task-conversation'
 import { useCrux } from './store'
 
@@ -21,8 +21,8 @@ export function TaskConversationWorkspace({ target }: { target: TaskConversation
     </div>
   }
   const { scope } = target
-  return <Suspense fallback={<PageLoading />}>
+  return <LazyStage variant="subview">
     <ConversationWorkbench key={scope.scopeKey} root={scope.cwd} source="task" taskScope={scope}
       onBackToTask={() => returnToConversationTask(target)} />
-  </Suspense>
+  </LazyStage>
 }

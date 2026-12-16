@@ -1,8 +1,8 @@
-import { Suspense, useEffect, useState, type JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { api, hasIpc } from '../api'
 import { StartupContentCommit } from '../daemon/StartupContext'
-import { PageLoading } from '@workspace/controls/PageLoading'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import { useMy } from '../my/store'
 import { FeedbackNotice } from '../my/FeedbackNotice'
 import { Button, EmptyState } from '../my/ui'
@@ -58,15 +58,23 @@ function WorkConversation({ active, embeddedCrux }: { active: boolean; embeddedC
     return () => { current = false }
   }, [active, retry])
 
-  if (root) return <><ThreadRouteView root={root} source="work" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
-  if (!hasIpc) return <><EmptyState title="请在 crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
-  if (issue) return <><section className="flex h-full min-h-0 flex-col items-center justify-center p-6">
-    <div className="w-full max-w-2xl">
-      <FeedbackNotice variant="bar" title="无法打开 Work 对话" description={issue}
-        actions={<Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>重新打开</Button>} />
-    </div>
-  </section><StartupContentCommit active={active} /></>
-  return <PageLoading />
+  const waitingRoot = !root && hasIpc && !issue
+  return (
+    <LazyStage variant="page" loading={waitingRoot} showFallback={active} animateOnlyAfterLoad>
+      {root ? (
+        <><ThreadRouteView root={root} source="work" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
+      ) : !hasIpc ? (
+        <><EmptyState title="请在 crux 桌面端打开对话" /><StartupContentCommit active={active} /></>
+      ) : issue ? (
+        <><section className="flex h-full min-h-0 flex-col items-center justify-center p-6">
+          <div className="w-full max-w-2xl">
+            <FeedbackNotice variant="bar" title="无法打开 Work 对话" description={issue}
+              actions={<Button size="sm" variant="outline" onClick={() => setRetry(value => value + 1)}>重新打开</Button>} />
+          </div>
+        </section><StartupContentCommit active={active} /></>
+      ) : null}
+    </LazyStage>
+  )
 }
 
 function CodeProjectPrompt(): JSX.Element {
@@ -112,7 +120,7 @@ export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCr
   const activeCodeTarget = useConversationNavigation((state) => state.activeCodeTarget)
   if (embeddedCrux?.lockedThread) {
     const locked = embeddedCrux.lockedThread
-    return <Suspense fallback={active ? <PageLoading /> : null}>
+    return <LazyStage variant="page" showFallback={active} animateOnlyAfterLoad>
       <ThreadRouteView
         root={locked.root}
         source="code"
@@ -120,7 +128,7 @@ export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCr
         embeddedCrux={embeddedCrux}
       />
       <StartupContentCommit active={active} />
-    </Suspense>
+    </LazyStage>
   }
   let content: JSX.Element
   if (activeCodeTarget && !embeddedCrux) {
@@ -135,7 +143,7 @@ export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCr
   } else if (!directoryMode) content = <WorkConversation active={active} embeddedCrux={embeddedCrux} />
   else if (!root) content = <><CodeProjectPrompt /><StartupContentCommit active={active} /></>
   else content = <><ThreadRouteView root={root} source="code" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
-  return <Suspense fallback={active ? <PageLoading /> : null}>
+  return <LazyStage variant="page" showFallback={active} animateOnlyAfterLoad>
     {content}
-  </Suspense>
+  </LazyStage>
 }
