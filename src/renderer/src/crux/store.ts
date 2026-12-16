@@ -58,7 +58,7 @@ interface CruxState {
   /** 当前生效的保存视图 id（null = 临时筛选） */
   activeViewId: CruxID | null
   bootstrap: () => Promise<void>
-  workspaceChanged: (context: CruxWorkspaceContext, refreshUnchanged?: boolean) => void
+  workspaceChanged: (context: CruxWorkspaceContext, refreshUnchanged?: boolean, snapshot?: CruxSnapshot) => void
   selectWorkspace: (connectionId: string | null) => Promise<boolean>
   setModule: (module: CruxModule) => void
   setCurrentSpace: (id: CruxID) => void
@@ -74,9 +74,11 @@ interface CruxState {
 }
 
 let snapshotTicket = 0
+let snapshotRead: { ticket: number; requiredRevision: number } | undefined
 let workspaceTicket = 0
 let pendingWrites = 0
 let switchingWorkspace = false
+let pendingRefresh = false
 let writeQueue: Promise<unknown> = Promise.resolve()
 let sessionGeneration = 0
 
@@ -107,16 +109,33 @@ export const useCrux = create<CruxState>()((set, get) => ({
   taskFilter: {},
   activeViewId: null,
 
-  workspaceChanged: (context, refreshUnchanged = true) => {
-    const changed = !sameAuthority(get().workspaceContext, context)
+  workspaceChanged: (context, refreshUnchanged = true, snapshot) => {
+    const current = get().workspaceContext
+    const changed = !sameAuthority(current, context)
+    if (!changed && context.state !== 'local' && context.revision < current.revision) return
     if (changed) {
       snapshotTicket++
       workspaceTicket++
       set({ workspaceContext: context, snapshot: null,
         loadError: context.state === 'access-revoked' ? '共享空间的访问权限已失效，请重新登录核对。' : null,
         openTaskId: null, createTaskOpen: false, createTaskContext: null, taskFilter: {}, activeViewId: null })
+    } else if (context.state !== 'local' && context.revision === current.revision && get().snapshot) {
+      // Progress hints and pending-command changes update their own readers. A full
+      // refresh here would turn every read acknowledgement into another read.
+      set({ workspaceContext: context })
+      return
     }
-    if (changed || refreshUnchanged) void get().bootstrap()
+    if (context.state === 'access-revoked') return
+    if (changed || refreshUnchanged) {
+      if (pendingWrites || switchingWorkspace) pendingRefresh = true
+      else if (snapshot && context.state === 'connected') {
+        snapshotTicket++
+        set({ ...acceptSnapshot(snapshot, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null })
+      } else if (!changed && context.state === 'connected' && snapshotRead?.ticket === snapshotTicket) {
+        // Desktop may announce the revision of our own read before its IPC response arrives.
+        snapshotRead.requiredRevision = Math.max(snapshotRead.requiredRevision, context.revision)
+      } else void get().bootstrap()
+    }
   },
 
   bootstrap: async () => {
@@ -125,20 +144,30 @@ export const useCrux = create<CruxState>()((set, get) => ({
       return
     }
     if (pendingWrites || switchingWorkspace) return
+    pendingRefresh = false
     const ticket = ++snapshotTicket
+    const read = { ticket, requiredRevision: 0 }
+    snapshotRead = read
     try {
       const result = await api.crux.snapshot()
       if (ticket !== snapshotTicket) return
       if (result.ok) {
         const context = result.context ?? get().workspaceContext
+        if (context.state === 'connected' && context.revision < read.requiredRevision && sameAuthority(context, get().workspaceContext)) {
+          return get().bootstrap()
+        }
         const changed = context.key !== get().workspaceContext.key
         if (changed) workspaceTicket++
         set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null,
           ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null } : {}) })
       }
-      else set({ loadError: result.error, ...(result.context ? { workspaceContext: result.context, ...(result.context.state === 'access-revoked' ? { snapshot: null, openTaskId: null, createTaskOpen: false } : {}) } : {}) })
+      else if (result.context?.state === 'offline' && sameAuthority(result.context, get().workspaceContext) && get().snapshot) {
+        set({ workspaceContext: result.context })
+      } else set({ loadError: result.error, ...(result.context ? { workspaceContext: result.context, ...(result.context.state === 'access-revoked' ? { snapshot: null, openTaskId: null, createTaskOpen: false } : {}) } : {}) })
     } catch (error) {
       if (ticket === snapshotTicket) set({ loadError: error instanceof Error ? error.message : String(error) })
+    } finally {
+      if (snapshotRead === read) snapshotRead = undefined
     }
   },
 
@@ -164,7 +193,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
       if (generation === sessionGeneration) {
         switchingWorkspace = false
         set({ busy: false })
-        if (!get().snapshot && !pendingWrites && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
+        if ((pendingRefresh || !get().snapshot) && !pendingWrites && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
       }
     }
   },
@@ -234,7 +263,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
         pendingWrites--
         snapshotTicket++
         set({ busy: pendingWrites > 0 })
-        if (!pendingWrites && !switchingWorkspace && !get().snapshot && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
+        if (!pendingWrites && !switchingWorkspace && (pendingRefresh || !get().snapshot) && get().workspaceContext.state !== 'access-revoked') void get().bootstrap()
       }
     }
   }
@@ -247,6 +276,7 @@ export function attachWorkspaceSession(context: CruxWorkspaceContext, current: (
     snapshotTicket++
     workspaceTicket++
     pendingWrites = 0
+    pendingRefresh = false
     switchingWorkspace = false
     writeQueue = Promise.resolve()
     useApp.setState({ toasts: [] })
@@ -276,7 +306,7 @@ let stopWorkspaceObserver: (() => void) | undefined
 export function observeCollaborationWorkspace(refreshUnchanged = true): () => void {
   workspaceObservers++
   if (refreshUnchanged) workspaceRefreshObservers++
-  if (workspaceObservers === 1) stopWorkspaceObserver = api?.crux?.onWorkspaceChanged?.((context) => useCrux.getState().workspaceChanged(context, workspaceRefreshObservers > 0))
+  if (workspaceObservers === 1) stopWorkspaceObserver = api?.crux?.onWorkspaceChanged?.((context, snapshot) => useCrux.getState().workspaceChanged(context, workspaceRefreshObservers > 0, snapshot))
   let active = true
   return () => {
     if (!active) return

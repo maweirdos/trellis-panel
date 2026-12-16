@@ -56,6 +56,9 @@ export async function request<T>(path: string, schema: z.ZodType<T>, options: Re
     const parsed = teamApiReplySchema(schema).safeParse(raw)
     if (!parsed.success) throw new ApiError('INVALID_RESPONSE', '团队响应与当前接口版本不符', response.status, encoded !== undefined)
     if (!parsed.data.ok) {
+      if (response.status === 404 && path.startsWith('/api/commands/') && !sessionVerified(response.headers)) {
+        throw new ApiError('SESSION_PROOF_UNAVAILABLE', '无法确认原账号的操作查询结果，请保留原操作。', 0, true)
+      }
       if (path === '/api/organizations' && response.status === 404 && parsed.data.code === 'NOT_FOUND') {
         throw new ApiError('ORGANIZATION_SETUP_UNAVAILABLE', '当前团队服务版本较旧。请重启更新后的团队服务，再创建组织。', 404)
       }
@@ -109,8 +112,29 @@ const remembered = new Map<string, { path: string; body: Record<string, unknown>
 const active = new Set<string>()
 const uncertainCommands = new Set<string>()
 export type PreparedCommand<T> = { entry: PendingCommand; body: Record<string, unknown>; schema: z.ZodType<T> }
+/** Rejoin a validated workspace outbox entry to this tab's metadata-only journal. */
+export async function restoreWorkspaceCommand<T>(prepared: PreparedCommand<T>, current: () => boolean): Promise<void> {
+  const { entry, body, schema } = prepared
+  const restored = journalEntrySchema.parse(entry)
+  if (!restored.workspace || restored.workspace.origin !== location.origin || restored.path !== `/api/projects/${restored.projectId}/crux/commands` ||
+    restored.commandId !== body.commandId || restored.digest !== await digest(JSON.stringify(body))) {
+    throw new ApiError('JOURNAL_INVALID', '本机原操作与保留的摘要不一致，请核对工作区')
+  }
+  if (!current() || currentSession?.person.userId !== restored.accountId) throw new ApiError('OWNER_CHANGED', '原操作的登录账号已改变')
+  const records = readJournal()
+  const existing = records.find(item => item.commandId === restored.commandId)
+  if (existing && (existing.accountId !== restored.accountId || existing.path !== restored.path || existing.digest !== restored.digest)) {
+    throw new ApiError('COMMAND_CONFLICT', '此操作编号已关联其他内容')
+  }
+  if (!existing) {
+    if (records.length >= 50) throw new ApiError('CAPACITY_EXCEEDED', '请先核对其他待确认操作')
+    writeJournal([...records, restored])
+  }
+  remembered.set(restored.commandId, { path: restored.path, body, schema, accountId: restored.accountId })
+}
 const resourceSessions = new WeakMap<object, { session: TeamSession; generation: number }>()
 function isResourceCommand(entry: PendingCommand): boolean { return entry.path.endsWith('/code-resources/commands') }
+function isWorkspaceCommand(entry: PendingCommand): boolean { return entry.path.endsWith('/crux/commands') }
 function isMaterialCommand(entry: PendingCommand): boolean { return /^\/api\/projects\/[^/]+\/crux\/tasks\/[^/]+\/materials\/commands$/.test(entry.path) }
 function isContentCommand(entry: PendingCommand): boolean { return /^\/api\/teams\/[^/]+\/content\/(?:config|probe)$/.test(entry.path) || /^\/api\/projects\/[^/]+\/crux\/tasks\/[^/]+\/content\/jobs(?:\/[^/]+\/cancel)?$/.test(entry.path) }
 function isDomainCommand(entry: PendingCommand): boolean {
@@ -127,7 +151,7 @@ export async function prepareCommand<T>(path: string, body: Record<string, unkno
   // Only references/digests persist in browser session storage; never bodies or credentials.
   const commandId = originalCommandId === undefined ? crypto.randomUUID() : z.string().uuid().parse(originalCommandId), pinned = structuredClone({ ...body, commandId })
   const entry: PendingCommand = { commandId, accountId, projectId, path, digest: await digest(JSON.stringify(pinned)), createdAt: Date.now(), state: 'pending', ...(workspace ? { workspace: workspaceReferenceSchema.parse(workspace) } : {}) }
-  if (isDomainCommand(entry) && (!isClientSession(session) || generation !== sessionGeneration)) throw new ApiError('OWNER_CHANGED', '原操作的登录会话已改变，未发送')
+  if ((workspace || isDomainCommand(entry)) && (!isClientSession(session) || generation !== sessionGeneration)) throw new ApiError('OWNER_CHANGED', '原操作的登录会话已改变，未发送')
   const entries = readJournal()
   if (entries.some((item) => item.commandId === commandId)) throw new ApiError('PENDING_COMMAND', '原操作已保留，请核对或重试原操作')
   if (entries.length >= 50) throw new ApiError('CAPACITY_EXCEEDED', '待核对操作已达上限，请先核对保留的结果')
@@ -143,7 +167,7 @@ export async function sendCommand<T>(prepared: PreparedCommand<T>, options: Comm
   const resourceSession = resourceSessions.get(prepared)
   const ownsResourceSession = (): boolean => !isDomainCommand(entry) || Boolean(resourceSession && isClientSession(resourceSession.session) && resourceSession.generation === sessionGeneration)
   if (!ownsResourceSession()) throw new ApiError('PAYLOAD_UNAVAILABLE', '原操作正文属于先前登录会话，不能重试；请核对原操作回执')
-  if (isDomainCommand(entry) && !options.validateResult) throw new ApiError('RESOURCE_RECOVERY_REQUIRED', '请在原工作区的对应功能中核对或重试此操作')
+  if ((isDomainCommand(entry) || isWorkspaceCommand(entry)) && !options.validateResult) throw new ApiError('RESOURCE_RECOVERY_REQUIRED', '请在原工作区的对应功能中核对或重试此操作')
   if (active.has(entry.commandId)) throw new ApiError('IN_FLIGHT', '此操作正在核对')
   if (options.isCurrent?.() === false || currentSession?.person.userId !== entry.accountId || await digest(JSON.stringify(body)) !== entry.digest) throw new ApiError('OWNER_CHANGED', '操作的账号或内容已改变')
   // The digest awaited above; recheck the actual account immediately before fetch.
@@ -155,6 +179,8 @@ export async function sendCommand<T>(prepared: PreparedCommand<T>, options: Comm
     const reply = await request(entry.path, teamCommandReplySchema(schema), { body, notifyDenied: options.notifyDenied, signal: options.signal, isCurrent: () => currentSession?.person.userId === entry.accountId && options.isCurrent?.() !== false && ownsResourceSession() })
     if (reply.commandId !== entry.commandId) throw new ApiError('INVALID_RESPONSE', '操作回执身份不匹配', 0, true)
     options.validateResult?.(reply.result)
+    // The workspace settles its journal only once a fresh authorized snapshot covers the receipt.
+    if (isWorkspaceCommand(entry)) return reply
     try { writeJournal(readJournal().filter((item) => item.commandId !== entry.commandId)) }
     catch { throw new ApiError('LOCAL_RECEIPT_UNAVAILABLE', '服务端已有回执，但浏览器未能保存核对结果；请保留原操作并再次核对', 0, true) }
     remembered.delete(entry.commandId); uncertainCommands.delete(entry.commandId)
@@ -179,16 +205,17 @@ export async function reconcileCommand(entry: PendingCommand, options: Omit<Comm
   // Material receipts require the task-scoped route's current document/source
   // ACL. A generic result validator cannot replace that server-side check.
   if (isMaterialCommand(entry) || isContentCommand(entry)) throw new ApiError('RESOURCE_RECOVERY_REQUIRED', '请在原功能中核对此操作')
-  if (isDomainCommand(entry) && !options.validateResult) throw new ApiError('RESOURCE_RECOVERY_REQUIRED', '请在原工作区的对应功能中核对此操作')
+  if ((isDomainCommand(entry) || isWorkspaceCommand(entry)) && !options.validateResult) throw new ApiError('RESOURCE_RECOVERY_REQUIRED', '请在原工作区的对应功能中核对此操作')
   if (options.isCurrent?.() === false || currentSession?.person.userId !== entry.accountId) throw new ApiError('OWNER_CHANGED', '请使用原操作账号核对')
   const schema = z.object({ commandId: teamIdSchema, kind: z.string(), status: z.literal('committed'), recordedAt: z.number().int(), result: z.unknown() }).strict()
   try {
     const reply = await request(`/api/commands/${entry.commandId}`, schema, { notifyDenied: options.notifyDenied, signal: options.signal, isCurrent: () => currentSession?.person.userId === entry.accountId && options.isCurrent?.() !== false })
-    if (reply.commandId !== entry.commandId) throw new ApiError('INVALID_RESPONSE', '核对回执身份不匹配')
+    if (reply.commandId !== entry.commandId || isWorkspaceCommand(entry) && reply.kind !== 'cruxCommand') throw new ApiError('INVALID_RESPONSE', '核对回执身份不匹配')
     options.validateResult?.(reply.result)
+    if (isWorkspaceCommand(entry)) return 'committed'
     writeJournal(readJournal().filter((item) => item.commandId !== entry.commandId)); remembered.delete(entry.commandId); uncertainCommands.delete(entry.commandId)
     return 'committed'
-  } catch (error) { if (error instanceof ApiError && error.status === 404) return 'absent'; throw error }
+  } catch (error) { if (error instanceof ApiError && error.status === 404 && (!isWorkspaceCommand(entry) || error.code === 'NOT_FOUND')) return 'absent'; throw error }
 }
 /** Explicitly archive references, preserving uncertainty and a bounded metadata-only history. */
 export function archiveCommand(entry: PendingCommand, outcomeUnknown: boolean): void {
@@ -217,6 +244,18 @@ export function settleCommandReference(entry: PendingCommand): void {
   if (records.some((item) => item.commandId === entry.commandId && item.digest !== entry.digest)) throw new ApiError('COMMAND_CONFLICT', '原操作摘要不匹配')
   writeJournal(records.filter((item) => item.commandId !== entry.commandId))
   remembered.delete(entry.commandId); uncertainCommands.delete(entry.commandId)
+}
+
+/** The current authorized workspace has passed the original revision and the
+ * original receipt was absent after that observation. The old CAS is terminal. */
+export function retainWorkspaceConflict(entry: PendingCommand): void {
+  if (!isWorkspaceCommand(entry) || currentSession?.person.userId !== entry.accountId) throw new ApiError('OWNER_CHANGED', '请回到原工作区处理冲突')
+  const records = readJournal()
+  const record = records.find(item => item.commandId === entry.commandId)
+  if (!record || record.digest !== entry.digest || record.accountId !== entry.accountId) throw new ApiError('COMMAND_CONFLICT', '原命令已变化，请核对')
+  record.state = 'pending'
+  writeJournal(records)
+  uncertainCommands.delete(entry.commandId)
 }
 
 /** Content replies use domain wrappers; preserve their unknown outcome in the existing metadata journal. */

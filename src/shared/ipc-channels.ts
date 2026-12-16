@@ -269,6 +269,7 @@ export const ipcInvoke = {
   },
   taskOutputs: { read: 'task-outputs:read', preview: 'task-outputs:preview', confirm: 'task-outputs:confirm', compare: 'task-outputs:compare', recover: 'task-outputs:recover' },
   cruxProgress: {
+    cards: 'crux-progress:cards',
     status: 'crux-progress:status', report: 'crux-progress:report',
     retry: 'crux-progress:retry', detach: 'crux-progress:detach'
   },

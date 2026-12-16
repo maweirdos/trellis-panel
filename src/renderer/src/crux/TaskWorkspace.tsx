@@ -4,6 +4,8 @@ import { clsx } from 'clsx'
 import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Plus, RotateCcw, Tag } from 'lucide-react'
 import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
+import { getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
+import { canSetTaskStatusDirectly, codeDeliveryRequiredMessage } from '@shared/team-task-inputs'
 import { api, hasIpc } from '../api'
 import { useApp } from '../store'
 import { WorkItemsPage } from '../my/pages/WorkItemsPage'
@@ -15,6 +17,8 @@ import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './colla
 import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
 import { TaskExecutionStatusPill } from './execution/TaskExecutionStatusPill'
+import { TaskCardProgress } from './TaskCardProgress'
+import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { useTaskExecutions } from './execution/useTaskExecutions'
 import { StateGroupIcon } from '../my/icons'
 import { LabelChip } from './ui'
@@ -351,6 +355,11 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           (!taskIds || taskIds.includes(task.id))
       )
 
+  const separateTriage = resolveSpaceModules(snapshot.spaces.find(space => space.id === spaceId)).triage
+  const visibleInLayout = (task: CruxTask): boolean => scope === 'triage'
+    ? task.triagePending === true || isUnversioned(task)
+    : !separateTriage || task.triagePending !== true
+
   const unfilteredTasks = scope === 'mine'
     ? snapshot.tasks.filter(
         (task) =>
@@ -360,15 +369,11 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           matchesPersonalStatusScope(snapshot, task, personalStatusScope) &&
           matchesPersonalTaskRelation(snapshot, task, actorId, relation)
       )
-    : scoped.filter((task) => scope === 'triage'
-        ? task.triagePending === true || isUnversioned(task)
-        : task.triagePending !== true)
+    : scoped.filter(visibleInLayout)
 
   const tasks = scope === 'mine'
     ? scoped
-    : applyTaskFilter(scoped, snapshot, filter).filter((task) => scope === 'triage'
-        ? task.triagePending === true || isUnversioned(task)
-        : task.triagePending !== true)
+    : applyTaskFilter(scoped, snapshot, filter).filter(visibleInLayout)
 
   const data = deriveTaskWorkspaceDataset(snapshot, tasks, {
     spaceId, actorId, workspaceKey: workspaceContext.key, workspaceName: workspaceContext.projectName
@@ -415,7 +420,14 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     const task = currentTask(id)
     if (!task || !canEdit(id)) return
     const flow = getCruxLightweightTaskCapabilities(snapshot, task, actorId ?? undefined)
-    if (patch.statusId && (!flow.canEditStatus || !flow.statusOptions.some(item => item.id === patch.statusId))) return
+    if (patch.statusId) {
+      const status = flow.statusOptions.find(item => item.id === patch.statusId)
+      if (!flow.canEditStatus || !status) return
+      if (!canSetTaskStatusDirectly(task, status)) {
+        useApp.getState().pushToast({ kind: 'info', title: '请先交付代码', body: codeDeliveryRequiredMessage })
+        return
+      }
+    }
     if (patch.statusId && !task.workflow) {
       const allowed = resolveAllowedTargetStatusIds(snapshot, task, typeWorkflows)
       if (!allowed.has(patch.statusId)) {
@@ -505,6 +517,18 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     filters.stateGroup.length > 0 ||
     filters.assigneeIds.length > 0 ||
     filters.labelIds.length > 0
+
+  const renderProgress = (task: CruxTask | undefined, board = false): ReactNode => {
+    if (task?.triagePending && !separateTriage) return <span className="text-my-2xs text-my-secondary">待分拣</span>
+    if (!task || !['connected', 'offline'].includes(workspaceContext.state) || task.triagePending || taskIsDone(snapshot, task)) return null
+    const handlerId = task.workflow?.handlerId ?? task.assigneeIds[0]
+    if (!handlerId) return null
+    const handler = snapshot.members.find(member => member.id === handlerId)?.name
+    const stage = task.workflow ? getCruxTaskStageMetadata(task.workflow.stage).label
+      : statusDisplayName(snapshot.taskStatuses.find(status => status.id === task.statusId))
+    return <TaskCardProgress key={`${sourceIdentity}:${workspaceContext.authorizationRevision}:${task.id}:${task.createdAt}:${handlerId}`}
+      task={task} stage={stage} handler={handler ? `处理人 ${handler}` : '处理人待核对'} board={board} />
+  }
 
   const renderInsightBadge = (issueId: string, compact: boolean): ReactNode => {
     const insight = insightMap.get(issueId)
@@ -877,12 +901,13 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       renderRowMeta: (issue) => {
         const insightBadge = renderInsightBadge(issue.id, detailOpen)
         const hasSession = sessions.some((session) => session.taskId === issue.id)
-        if (!insightBadge && !hasSession) return null
+        const progress = renderProgress(taskById.get(issue.id))
+        if (!insightBadge && !hasSession) return progress
         return (
-          <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+          <>{progress}<span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
             {insightBadge}
             {hasSession && <TaskExecutionStatusPill taskId={issue.id} compact />}
-          </span>
+          </span></>
         )
       },
       renderBoardReview: (issue) => {
@@ -891,9 +916,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
         const insightBadge = renderInsightBadge(issue.id, true)
         const hasSession = sessions.some((session) => session.taskId === task.id)
         const showExecutorChip = Boolean(!hasSession && task.executor)
-        if (!insightBadge && !task.outputReview && !hasSession && !showExecutorChip) return null
+        const progress = renderProgress(task, true)
+        if (!insightBadge && !task.outputReview && !hasSession && !showExecutorChip) return progress
         return (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <>{progress}<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {insightBadge}
             {task.outputReview && <TaskOutputReviewBoardBadge task={task} />}
             {hasSession ? (
@@ -903,13 +929,14 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
                 <Bot size={11} />{task.executor.name}
               </span>
             ) : null}
-          </div>
+          </div></>
         )
       },
       stateIds: id => {
         const task = taskById.get(id)
         if (!task) return []
-        const baseOptions = getCruxLightweightTaskCapabilities(snapshot, task, actorId ?? undefined).statusOptions.map(status => status.id)
+        const baseOptions = getCruxLightweightTaskCapabilities(snapshot, task, actorId ?? undefined).statusOptions
+          .filter(status => canSetTaskStatusDirectly(task, status)).map(status => status.id)
         if (task.workflow) return baseOptions
         const allowed = resolveAllowedTargetStatusIds(snapshot, task, typeWorkflows)
         return baseOptions.filter((statusId) => allowed.has(statusId))

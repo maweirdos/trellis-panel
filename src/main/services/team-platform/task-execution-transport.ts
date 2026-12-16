@@ -2,7 +2,7 @@ import { CutoverTransport } from '../workflow-cutover/transport'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { taskInputCanonical } from '../../../shared/team-canonical'
-import { teamExecutionCommandSchema, teamExecutionCommandReplySchema, teamExecutionRecordSchema, teamExecutionReceiptSchema,
+import { cancelledClaimSchema, teamExecutionCommandSchema, teamExecutionCommandReplySchema, teamExecutionRecordSchema, teamExecutionReceiptSchema,
   teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionReceipt } from '../../../shared/team-task-execution'
 import { ExecutionInputTransport } from './execution-input-transport'
 import type { ExecutionInputCommand } from '../../../shared/team-execution-input'
@@ -87,6 +87,15 @@ export class TaskExecutionTransport {
     const command = this.commandInput(raw), value = await this.request(`${this.base}/reconcile`, teamExecutionReceiptSchema.nullable(), command)
     if (value) this.receipt(command, value)
     return value
+  }
+  async cancelClaim(raw: Extract<TeamExecutionCommand, { kind: 'claim' }>): Promise<void> {
+    const command = this.commandInput(raw)
+    const receipt = await this.request(`${this.base}/cancel-claim`, cancelledClaimSchema, command)
+    this.scope(receipt.task, true)
+    if (receipt.commandId !== command.commandId || receipt.actorId !== this.actorId || receipt.deviceId !== this.deviceId ||
+      receipt.epoch !== command.expectedEpoch || receipt.requestDigest !== createHash('sha256').update(taskInputCanonical(command)).digest('hex')) {
+      throw new DesktopTeamError('RECEIPT_MISMATCH', '取消回执与原领取请求不一致。', true)
+    }
   }
   private ruleDeliveryBase(executionId: string): string {
     return `${this.base}/${executionId}/rule-delivery`

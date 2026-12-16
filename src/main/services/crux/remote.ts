@@ -3,16 +3,18 @@ import { z } from 'zod'
 import type { CruxSnapshot } from '../../../shared/crux'
 import { cruxMutationInputSchemas, cruxMutationNameSchema } from '../../../shared/crux-domain/commands'
 import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot, type CruxWorkspaceContext } from '../../../shared/crux-remote'
+import { CruxChangeCursor, type CruxChangePage } from '../../../shared/crux-task-sync'
 import type { DesktopTeamService } from '../team-platform/service'
 import { DesktopTeamError } from '../team-platform/types'
 import { isTerminalCruxRevisionConflict, isVerifiedCruxCommandDenial } from '../team-platform/http'
 import { CruxRemotePersistence, remoteBindingSchema, remoteScopeKey, type CruxRemoteBinding, type CruxRemotePending, type CruxRemotePersisted } from './remote-persistence'
 
-export type CruxRemoteTransport = Pick<DesktopTeamService, 'connections' | 'connectionContext' | 'cruxSnapshot' | 'cruxCommand' | 'cruxReceipt' | 'cruxRevalidate'>
+export type CruxRemoteTransport = Pick<DesktopTeamService, 'connections' | 'connectionContext' | 'cruxSnapshot' | 'cruxCommand' | 'cruxReceipt' | 'cruxRevalidate'> &
+  Partial<Pick<DesktopTeamService, 'cruxChanges'>>
 export type CruxRemoteOptions = {
   dataDir: string
   service?: CruxRemoteTransport
-  withService?: <T>(action: (service: CruxRemoteTransport) => Promise<T>) => Promise<T>
+  withService?: <T>(action: (service: CruxRemoteTransport) => Promise<T>, activity?: 'passive') => Promise<T>
   autoPoll?: boolean
   pollWaitMs?: number
   pollIntervalMs?: number
@@ -23,7 +25,11 @@ export type CruxRemoteExecution = { snapshot: CruxSnapshot; context: CruxWorkspa
 export type CruxRemoteResult =
   | { ok: true; data: CruxSnapshot; snapshot: CruxSnapshot; context: CruxWorkspaceContext; taskId?: string }
   | { ok: false; error: string; code: string; outcomeUnknown: boolean; pending: boolean; context: CruxWorkspaceContext }
-type Selection = { binding: CruxRemoteBinding; key: string; persistence: CruxRemotePersistence; saved: CruxRemotePersisted; context: CruxWorkspaceContext; epoch: number; viewGeneration: number; viewFingerprint?: string }
+type Selection = {
+  binding: CruxRemoteBinding; key: string; persistence: CruxRemotePersistence; saved: CruxRemotePersisted
+  context: CruxWorkspaceContext; epoch: number; viewGeneration: number; viewFingerprint?: string
+  changes: CruxChangeCursor; legacy?: boolean; confirmedAt?: number; nextReceiptCheck?: number
+}
 const lockedCodes = new Set(['ACCESS_LOCKED', 'UNAUTHENTICATED', 'UNAUTHORIZED', 'FORBIDDEN', 'DEVICE_REVOKED', 'ACCOUNT_DISABLED', 'AUTHENTICATION_REQUIRED', 'CREDENTIAL_UNAVAILABLE', 'BINDING_CHANGED', 'LOCAL_DISCONNECTED'])
 const offlineCodes = new Set(['NETWORK_UNAVAILABLE', 'ACKNOWLEDGEMENT_UNKNOWN'])
 const epochCodes = new Set(['EPOCH_CONFLICT', 'WORKSPACE_EPOCH_CHANGED'])
@@ -56,6 +62,7 @@ export class CruxRemoteClient {
   private timer: ReturnType<typeof setTimeout> | null = null
   private readonly listeners = new Set<(context: CruxWorkspaceContext, viewFingerprint?: string) => void>()
   private readonly inFlight = new Set<Promise<unknown>>()
+  private readonly creating = new WeakMap<Selection, { payload: string; work: Promise<CruxRemoteResult> }>()
   private mutation: Promise<unknown> = Promise.resolve()
   private refreshing: { selection: Selection; work: Promise<CruxWorkspaceContext> } | null = null
   constructor(private readonly options: CruxRemoteOptions) {
@@ -64,8 +71,8 @@ export class CruxRemoteClient {
     if (options.onChanged) this.listeners.add(options.onChanged)
   }
   static async open(options: CruxRemoteOptions): Promise<CruxRemoteClient> { return new CruxRemoteClient(options) }
-  private service<T>(action: (service: CruxRemoteTransport) => Promise<T>): Promise<T> {
-    if (this.options.withService) return this.options.withService(action)
+  private service<T>(action: (service: CruxRemoteTransport) => Promise<T>, activity?: 'passive'): Promise<T> {
+    if (this.options.withService) return this.options.withService(action, activity)
     if (!this.options.service) throw new RemoteError('SERVICE_CLOSED', '远程协作服务不可用')
     return action(this.options.service)
   }
@@ -117,7 +124,7 @@ export class CruxRemoteClient {
       if (!connection?.ownerId || !connection.projectId) throw new RemoteError('ACCESS_LOCKED', '请选择已经批准的明确项目设备连接')
       const binding = remoteBindingSchema.parse({ connectionId, origin: connection.origin, pairingId: connection.pairingId, ownerId: connection.ownerId, deviceId: connection.deviceId, projectId: connection.projectId })
       const persistence = new CruxRemotePersistence(this.options.dataDir, binding)
-      const selected: Selection = { binding, key: remoteScopeKey(binding), persistence, saved: persistence.read(), epoch, viewGeneration: 0, context: { key: remoteScopeKey(binding), connectionId, origin: binding.origin, projectId: binding.projectId, projectName: null, actorId: binding.ownerId, canManage: false, revision: 0, state: 'offline', pendingCount: 0 } }
+      const selected: Selection = { binding, key: remoteScopeKey(binding), persistence, saved: persistence.read(), epoch, viewGeneration: 0, changes: new CruxChangeCursor(), context: { key: remoteScopeKey(binding), connectionId, origin: binding.origin, projectId: binding.projectId, projectName: null, actorId: binding.ownerId, canManage: false, revision: 0, state: 'offline', pendingCount: 0 } }
       selected.context.revision = selected.saved.cache?.revision ?? 0
       if (selected.saved.authority) Object.assign(selected.context, selected.saved.authority)
       selected.viewFingerprint = viewFingerprint(selected.saved.cache)
@@ -131,7 +138,7 @@ export class CruxRemoteClient {
         this.assertCurrent(selected)
         if (context.person.userId !== binding.ownerId || context.project.projectId !== binding.projectId) throw new RemoteError('BINDING_CHANGED', '当前账号或项目不属于原设备连接')
         selected.context.projectName = context.project.name
-        await this.refreshSelected(selected, false)
+        await this.syncSelected(selected, true)
       } catch (error) { if (this.current(selected)) this.noteFailure(selected, error); else throw error }
       this.publish(selected); this.schedule(selected)
       return this.snapshot()
@@ -151,6 +158,9 @@ export class CruxRemoteClient {
     selected.context.error = code
     selected.context.canManage = false
     if (lockedCodes.has(reported)) {
+      selected.viewGeneration++
+      delete selected.context.taskSignals
+      delete selected.context.lastConfirmedAt
       selected.context.state = 'access-revoked'
       const pending = selected.saved.pending
       // Clear in memory first even if the disk becomes unwritable during revocation.
@@ -159,6 +169,7 @@ export class CruxRemoteClient {
       try { this.save(selected, {}) } catch { selected.context.error = code + ':CACHE_CLEAR_FAILED' }
     } else {
       selected.context.state = 'offline'
+      selected.context.lastConfirmedAt = selected.confirmedAt ?? selected.saved.observedAt ?? undefined
       if (['REVISION_REGRESSED', 'AUTHORIZATION_REGRESSED', 'STALE_SNAPSHOT'].includes(code)) {
         selected.saved = { ...selected.saved, cache: null, observedAt: null }
         selected.viewFingerprint = undefined
@@ -173,13 +184,16 @@ export class CruxRemoteClient {
     if (selected.saved.authority && value.instanceId !== selected.saved.authority.instanceId) throw new RemoteError('BINDING_CHANGED', '原设备绑定的团队服务实例已改变，不能转用其他实例')
     return value
   }
-  private accept(selected: Selection, raw: CruxRemoteSnapshot, recoveredPending?: CruxRemotePending): void {
+  private accept(selected: Selection, raw: CruxRemoteSnapshot, recoveredPending?: CruxRemotePending, page?: CruxChangePage): void {
     const value = this.validate(selected, raw), authority = selected.saved.authority
     if (selected.saved.retiredEpochs.includes(value.epoch)) throw new RemoteError('STALE_SNAPSHOT', '旧世代快照已失效，不能重新成为当前共享内容')
     const changedEpoch = !!authority && authority.epoch !== value.epoch
     if (!changedEpoch && authority && value.authorizationRevision < authority.authorizationRevision) throw new RemoteError('AUTHORIZATION_REGRESSED', '服务端授权版本倒退，旧缓存不能作为当前授权')
     if (!changedEpoch && authority && value.revision < authority.revision) throw new RemoteError('REVISION_REGRESSED', '服务端协作版本倒退，旧缓存不能作为当前授权')
     const head = { instanceId: value.instanceId, epoch: value.epoch, authorizationRevision: value.authorizationRevision, revision: value.revision }
+    if (changedEpoch || value.revision !== authority?.revision || value.authorizationRevision !== authority?.authorizationRevision) {
+      selected.context.taskSignals = selected.changes.visibleSignals(value)
+    }
     if (changedEpoch) {
       // Clear before persistence so a failed replacement cannot leave old private bodies readable.
       selected.saved = { ...selected.saved, cache: null, observedAt: null, authority: head, retiredEpochs: [...new Set([...selected.saved.retiredEpochs, authority.epoch])], pending: fencedPending(selected.saved.pending) }
@@ -188,30 +202,87 @@ export class CruxRemoteClient {
     }
     if (!authority || changedEpoch || authority.authorizationRevision !== value.authorizationRevision) selected.viewGeneration++
     Object.assign(selected.context, head)
-    this.save(selected, { authority: head, cache: value, observedAt: Date.now(), ...(recoveredPending ? { accessLocked: false, pending: recoveredPending } : {}) })
+    selected.confirmedAt = Date.now()
+    delete selected.context.lastConfirmedAt
+    this.save(selected, { authority: head, cache: value, observedAt: selected.confirmedAt, ...(recoveredPending ? { accessLocked: false, pending: recoveredPending } : {}) })
     selected.viewFingerprint = viewFingerprint(value)
     selected.context.revision = value.revision
     selected.context.state = 'connected'; selected.context.canManage = value.canManage
     delete selected.context.error
+    if (page) selected.context.taskSignals = selected.changes.apply(page, value)
     this.publish(selected)
   }
-  private async refreshSelected(selected: Selection, wait: boolean): Promise<CruxWorkspaceContext> {
+  private async refreshSelected(selected: Selection, wait: boolean, page?: CruxChangePage): Promise<CruxWorkspaceContext> {
     this.assertCurrent(selected)
     if (selected.saved.accessLocked) { this.noteFailure(selected, new RemoteError('ACCESS_LOCKED', '原连接的共享内容已锁定')); return this.status() }
     const generation = selected.viewGeneration
+    const original = selected.saved.authority
     let received = false
     try {
       const value = await this.service((service) => service.cruxSnapshot(selected.binding.connectionId, { ...(selected.saved.cache ? { afterRevision: selected.saved.cache.revision } : {}), ...(selected.saved.authority ? { expectedInstanceId: selected.saved.authority.instanceId } : {}), waitMs: wait ? this.options.pollWaitMs ?? 8000 : 0 }))
       this.assertCurrent(selected)
       if (generation !== selected.viewGeneration) return this.status()
+      if (original !== selected.saved.authority && selected.saved.authority?.epoch === value.epoch &&
+        selected.saved.authority.revision > value.revision) return this.status()
       received = true
-      this.accept(selected, value)
+      this.accept(selected, value, undefined, page)
     } catch (error) {
       if (!this.current(selected)) throw error
       if (!received && generation !== selected.viewGeneration) return this.status()
       this.noteFailure(selected, error)
     }
     return this.status()
+  }
+  private async syncSelected(selected: Selection, initial = false): Promise<void> {
+    this.assertCurrent(selected)
+    if (selected.saved.accessLocked) return
+    const generation = selected.viewGeneration
+    let page: CruxChangePage | undefined
+    try {
+      if (!selected.legacy) {
+        try {
+          page = await this.service(async service => service.cruxChanges?.(selected.binding.connectionId, selected.changes.cursor), 'passive')
+          selected.legacy = !page
+        } catch (error) {
+          if (codeOf(error) !== 'NOT_FOUND') throw error
+          selected.legacy = true
+        }
+      }
+      this.assertCurrent(selected)
+      if (generation !== selected.viewGeneration || selected.saved.accessLocked) return
+      if (page && (page.actorId !== selected.binding.ownerId || page.deviceId !== selected.binding.deviceId ||
+        page.projectId !== selected.binding.projectId || selected.saved.authority && page.instanceId !== selected.saved.authority.instanceId)) {
+        throw new RemoteError('BINDING_CHANGED', '同步进度不属于原账号、设备或服务')
+      }
+      if (!page || initial || selected.context.state !== 'connected' || selected.changes.needsSnapshot(page, selected.saved.cache)) {
+        await this.refreshSelected(selected, !initial && !page, page)
+      } else if (selected.saved.cache) {
+        const signals = selected.changes.apply(page, selected.saved.cache)
+        selected.confirmedAt = Date.now()
+        if (signals && signals !== selected.context.taskSignals) {
+          selected.context.taskSignals = signals
+          this.publish(selected)
+        }
+      }
+      this.assertCurrent(selected)
+      if (selected.context.state !== 'connected' || !selected.saved.cache || selected.saved.accessLocked) return
+      const pending = selected.saved.pending
+      if (!pending?.outcomeUnknown || pending.state !== 'acknowledgement-unknown' ||
+        pending.command.expectedEpoch !== selected.saved.authority?.epoch || Date.now() < (selected.nextReceiptCheck ?? 0)) return
+      selected.nextReceiptCheck = Date.now() + 10_000
+      // Serialize with explicit retry/discard. Observation can only GET an existing receipt.
+      await this.serialized(async () => {
+        this.assertCurrent(selected)
+        if (selected.saved.pending?.command.commandId !== pending.command.commandId || selected.saved.accessLocked ||
+          selected.saved.authority?.epoch !== pending.command.expectedEpoch) return
+        const receipt = await this.service(service => service.cruxReceipt(selected.binding.connectionId, pending.command.commandId, selected.saved.authority?.instanceId))
+        this.assertCurrent(selected)
+        if (receipt) await this.settleReceipt(selected, pending, receipt)
+      })
+    } catch (error) {
+      if (!this.current(selected)) throw error
+      if (!selected.saved.accessLocked) this.noteFailure(selected, error)
+    }
   }
   async refresh(): Promise<CruxRemoteView> {
     const selected = this.selection
@@ -226,8 +297,8 @@ export class CruxRemoteClient {
     if (this.timer) clearTimeout(this.timer)
     this.timer = setTimeout(() => {
       this.timer = null
-      void this.track(() => this.refreshSelected(selected, true)).catch(() => {}).finally(() => this.schedule(selected))
-    }, this.options.pollIntervalMs ?? (selected.context.state === 'offline' ? 5000 : 500))
+      void this.track(() => this.syncSelected(selected)).catch(() => {}).finally(() => this.schedule(selected))
+    }, this.options.pollIntervalMs ?? (selected.context.state === 'offline' ? 4000 : selected.changes.hasMore ? 100 : 2000))
     this.timer.unref()
   }
   private failure(error: unknown, selected?: Selection): CruxRemoteResult {
@@ -252,7 +323,7 @@ export class CruxRemoteClient {
     }
     return this.failure(error, selected)
   }
-  private async serialized(action: () => Promise<CruxRemoteResult>): Promise<CruxRemoteResult> {
+  private async serialized<T>(action: () => Promise<T>): Promise<T> {
     return this.track(async () => {
       const previous = this.mutation
       const work = previous.catch(() => {}).then(action)
@@ -269,7 +340,15 @@ export class CruxRemoteClient {
     return { snapshot: result.snapshot, context: result.context, ...(result.taskId ? { taskId: result.taskId } : {}) }
   }
   async execute(operation: CruxRemoteCommand['operation'], input: unknown, expectedScopeKey: string): Promise<CruxRemoteExecution> {
-    return this.unwrap(await this.executeResult(operation, input, expectedScopeKey))
+    if (operation !== 'createTask') return this.unwrap(await this.executeResult(operation, input, expectedScopeKey))
+    const selected = this.requireScope(expectedScopeKey)
+    const payload = canonical(input)
+    const active = this.creating.get(selected)
+    if (active?.payload === payload) return this.unwrap(await active.work)
+    const work = this.executeResult(operation, structuredClone(input), expectedScopeKey)
+    this.creating.set(selected, { payload, work })
+    try { return this.unwrap(await work) }
+    finally { if (this.creating.get(selected)?.work === work) this.creating.delete(selected) }
   }
   private async executeResult(operation: CruxRemoteCommand['operation'], input: unknown, expectedScopeKey: string): Promise<CruxRemoteResult> {
     const admitted = this.requireScope(expectedScopeKey)
@@ -290,7 +369,7 @@ export class CruxRemoteClient {
         }
         if (selected.context.state === 'access-revoked') throw new RemoteError('ACCESS_LOCKED', '当前设备访问权限已撤销')
         if (!selected.saved.cache) throw new RemoteError('SNAPSHOT_REQUIRED', '请先取得所选项目的服务端快照')
-        const command = cruxRemoteCommandSchema.parse({ commandId: randomUUID(), expectedEpoch: selected.saved.cache.epoch, expectedRevision: selected.saved.cache.revision, operation: name, input: payload })
+        const command = cruxRemoteCommandSchema.parse({ commandId: randomUUID(), expectedEpoch: selected.saved.cache.epoch, expectedRevision: selected.saved.cache.revision, expectedAuthorizationRevision: selected.saved.cache.authorizationRevision, operation: name, input: payload })
         this.save(selected, { pending: { command, state: 'queued', createdAt: Date.now(), attempts: 0, outcomeUnknown: false, errorCode: null } })
         this.publish(selected)
         return await this.dispatch(selected, false)
@@ -320,7 +399,12 @@ export class CruxRemoteClient {
       this.assertCurrent(admitted)
       const selected = admitted, pending = selected.saved.pending
       if (pending?.command.commandId !== original) throw new RemoteError('COMMAND_SCOPE_MISMATCH', '待处理操作已改变，请重新核对原命令')
-      if (pending && (pending.outcomeUnknown || !['queued', 'conflict'].includes(pending.state))) throw new RemoteError('RECONCILE_REQUIRED', '已发送结果尚未确认，必须保留原命令核对')
+      if (pending && selected.context.state === 'connected' && selected.saved.authority?.epoch !== pending.command.expectedEpoch &&
+        selected.saved.retiredEpochs.includes(pending.command.expectedEpoch)) {
+        selected.persistence.archiveRetired(pending)
+      } else if (pending && (pending.outcomeUnknown || !['queued', 'conflict'].includes(pending.state))) {
+        throw new RemoteError('RECONCILE_REQUIRED', '已发送结果尚未确认，必须保留原命令核对')
+      }
       this.save(selected, { pending: null }); this.publish(selected)
       return this.status()
     })
@@ -330,17 +414,26 @@ export class CruxRemoteClient {
     if (receipt.epoch !== pending.command.expectedEpoch || receipt.revision !== pending.command.expectedRevision + 1) throw new RemoteError('RECEIPT_MISMATCH', '原命令回执世代或版本不一致', true)
     // A historical receipt proves only the original command. Current bodies and
     // permission always come from a separate authorized snapshot read.
-    if (this.current(selected)) await this.refreshSelected(selected, false)
+    this.assertCurrent(selected)
+    await this.refreshSelected(selected, false)
+    this.assertCurrent(selected)
+    if (selected.saved.accessLocked || selected.context.state !== 'connected' || !selected.saved.cache) {
+      throw new RemoteError(selected.saved.accessLocked ? 'ACCESS_LOCKED' : 'ACKNOWLEDGEMENT_UNKNOWN', '原命令已有回执，正在核对当前工作区', true, true)
+    }
     if (selected.saved.authority?.epoch !== pending.command.expectedEpoch || selected.saved.retiredEpochs.includes(receipt.epoch)) {
       this.save(selected, { pending: fencedPending(pending, 'EPOCH_CONFLICT', true) }); this.publish(selected)
       throw new RemoteError('EPOCH_CONFLICT', '原命令已在旧世代记录，当前恢复空间不能重放；请核对后明确处理原命令')
     }
+    if (selected.saved.cache.revision < receipt.revision) throw new RemoteError('ACKNOWLEDGEMENT_UNKNOWN', '当前工作区尚未包含已确认的操作', true, true)
     this.save(selected, { pending: null }); this.publish(selected)
   }
   private async dispatch(selected: Selection, explicitRetry: boolean): Promise<CruxRemoteResult> {
     this.assertCurrent(selected)
     let pending = selected.saved.pending
     if (!pending) throw new RemoteError('NO_PENDING_COMMAND', '没有可核对的远程协作命令')
+    if (selected.saved.retiredEpochs.includes(pending.command.expectedEpoch)) {
+      throw new RemoteError('EPOCH_CONFLICT', '原操作属于已恢复前的工作区，请核对后归档原操作。', pending.outcomeUnknown, true)
+    }
     if (selected.saved.accessLocked || selected.context.state === 'access-revoked' || pending.state === 'access-revoked') {
       if (!explicitRetry) throw new RemoteError('ACCESS_LOCKED', '原命令的设备权限已锁定')
       const authority = selected.saved.authority, saved = selected.saved, generation = selected.viewGeneration, command = pending.command
@@ -395,6 +488,7 @@ export class CruxRemoteClient {
       await this.settleReceipt(selected, pending, reply.result)
       taskId = reply.result.taskId
     } catch (error) {
+      if (!this.current(selected)) return this.failure(new RemoteError('SCOPE_CHANGED', '请在原空间核对已发送的操作', true, true), selected)
       const code = codeOf(error), businessDenied = isVerifiedCruxCommandDenial(error)
       // A freshly verified business denial rejects this dispatch, despite the
       // transport's conservative POST flag. It cannot retire uncertainty from

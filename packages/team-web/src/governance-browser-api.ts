@@ -8,7 +8,7 @@ import {
 import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import {
   taskInputAdoptInputSchema, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema,
-  taskInputReadSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema,
+  taskInputReadSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, matchesTaskApproval,
   type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
 } from '../../../src/shared/team-task-inputs'
 import { taskMaterialInputReferenceSchema } from '../../../src/shared/task-material-inputs'
@@ -65,7 +65,10 @@ export class BrowserGovernance {
       }),
       read: raw => this.run(async () => {
         const input = governanceReadInputSchema.parse(raw), owner = this.owner({ workspaceKey: input.workspaceKey, spaceId: input.spaceId, lane: 'governance' })
-        const value = await this.get(owner, `${this.base(owner.scope)}/${input.packageId}${input.versionId ? '?versionId=' + input.versionId : ''}`, governanceViewSchema)
+        const query = new URLSearchParams()
+        if (input.versionId) query.set('versionId', input.versionId)
+        if (input.includeHistory) query.set('history', '1')
+        const value = await this.get(owner, `${this.base(owner.scope)}/${input.packageId}${query.size ? '?' + query : ''}`, governanceViewSchema)
         this.identity(owner, value)
         if (value.package.projectId !== options.projectId || value.package.spaceId !== input.spaceId || value.package.packageId !== input.packageId || value.selected.packageId !== input.packageId || value.selected.versionId !== (input.versionId ?? value.package.draft.versionId) || value.selected.settings.kind !== value.package.kind) this.invalid()
         await verifyDocument(value.text, value.selected.bodyDigest, value.selected.byteLength); this.current(owner)
@@ -164,6 +167,7 @@ export class BrowserGovernance {
     if (value.projectId !== this.options.projectId || value.spaceId !== owner.scope.spaceId || value.commandId !== ref.commandId || value.action !== ref.action || value.actorId !== owner.accountId || value.deviceId !== null) this.invalid(true)
     if ('taskId' in value) this.taskIdentity(owner, value)
     const retained = this.retained.get(ref.commandId)?.command
+    if (retained && 'taskId' in value && (!('taskCreatedAt' in retained) || !matchesTaskApproval(retained, value))) this.invalid(true)
     if (retained && ('expectedRevision' in retained && value.revision !== retained.expectedRevision + 1 || retained.action === 'create' && value.revision !== 1 || 'packageId' in retained && 'packageId' in value && value.packageId !== retained.packageId || 'versionId' in retained && 'versionId' in value && value.versionId !== retained.versionId)) this.invalid(true)
     return value
   }

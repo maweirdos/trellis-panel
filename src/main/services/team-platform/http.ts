@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema } from '../../../shared/team-platform'
 import { TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES } from '../../../shared/team-auth'
 import { sessionProofHeaders, sessionVerified } from '../../../shared/contracts/team-session'
+import { taskReadDevice, taskReadDeviceHeader, taskReadScopeHeader, taskReadVerifiedHeader, taskScopeVerifiedHeader } from '../../../shared/crux-task-sync'
 import { DesktopTeamError, type TeamTransportFailure } from './types'
 
 const commandDenials = new WeakSet<DesktopTeamError>()
@@ -54,6 +55,7 @@ export function verificationUrl(origin: string, raw: string, pairingId: string):
   return url.href
 }
 export type TeamFetch = (url: string, init: RequestInit) => Promise<Response>
+export type TeamTaskReader = { actorId: string; deviceId: string; scope?: string; verifyLegacy(): Promise<void> }
 export type TeamBrowserCredentials = { cookie: string; csrfToken: string }
 export type TeamHttpReply<T> = { value: T; setCookies: string[] }
 export class TeamHttp {
@@ -150,10 +152,18 @@ export class TeamHttp {
     const combined = response.headers.get('set-cookie')
     return combined ? combined.split(/,\s*(?=[!#$%&'*+.^_`|~0-9A-Za-z-]+=)/) : []
   }
-  async request<T extends z.ZodType>(origin: string, path: string, schema: T, token?: string, body?: unknown, deadline?: number): Promise<z.output<T>> {
+  async request<T extends z.ZodType>(origin: string, path: string, schema: T, token?: string, body?: unknown, deadline?: number,
+    reader?: TeamTaskReader): Promise<z.output<T>> {
     const write = body !== undefined
-    const exchange = await this.exchange(origin, path, 'api', token ? { Authorization: `Bearer ${token}` } : {}, body, write, true, deadline)
-    try { return this.value(schema, exchange, write, path) }
+    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+    if (reader) {
+      if (!token || write || !path.startsWith('/api/projects/')) throw new DesktopTeamError('INVALID_ROUTE', '设备读取凭据仅用于团队项目只读请求。')
+      headers[taskReadDeviceHeader] = taskReadDevice(reader.actorId, reader.deviceId)
+      if (reader.scope) headers[taskReadScopeHeader] = reader.scope
+    }
+    const exchange = await this.exchange(origin, path, 'api', headers, body, write, true, deadline)
+    let value: z.output<T>
+    try { value = this.value(schema, exchange, write, path) }
     catch (error) {
       if (error instanceof DesktopTeamError) {
         error.transport = { ...exchange.transport, reason: error.code === 'INVALID_RESPONSE' ? 'contract' : 'http' }
@@ -162,6 +172,10 @@ export class TeamHttp {
       if (write && exchange.response.status === 409 && /^\/api\/projects\/[^/]+\/crux\/commands$/.test(path) && error instanceof DesktopTeamError && error.code === 'REVISION_CONFLICT') revisionConflicts.add(error)
       throw error
     }
+    // A legacy probe owns its own HTTP status, retry budget and diagnostics.
+    if (reader && (exchange.response.headers.get(taskReadVerifiedHeader) !== '1' ||
+      reader.scope && exchange.response.headers.get(taskScopeVerifiedHeader) !== '1')) await reader.verifyLegacy()
+    return value
   }
   async authOptions<T extends z.ZodType>(origin: string, schema: T): Promise<TeamHttpReply<z.output<T>>> {
     const exchange = await this.exchange(origin, '/api/auth/options', 'api', { [TEAM_AUTH_OPTIONS_CAPABILITY_HEADER]: TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES, [LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER]: TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES }, undefined, false, false)

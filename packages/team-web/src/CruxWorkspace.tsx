@@ -86,12 +86,18 @@ function WorkspaceCommands({ workspace }: { workspace: BrowserCruxWorkspace }): 
   const [context, setContext] = useState<CruxWorkspaceContext>(() => workspace.context())
   const [pending, setPending] = useState<CruxPendingCommand[]>([])
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false)
+  const [journalError, setJournalError] = useState('')
   useLayoutEffect(() => {
-    let live = true
+    let live = true, ticket = 0
     const sync = (value: CruxWorkspaceContext): void => {
       if (!live) return
+      const request = ++ticket
       setContext(value)
-      void workspace.crux.workspacePending().then((reply) => { if (live) setPending(reply.ok ? reply.data : []) })
+      void workspace.crux.workspacePending().then((reply) => {
+        if (!live || request !== ticket) return
+        setPending(reply.ok ? reply.data : [])
+        setJournalError(reply.ok || value.state === 'access-revoked' ? '' : reply.error)
+      })
     }
     const off = workspace.crux.onWorkspaceChanged(sync); sync(workspace.context())
     return () => { live = false; off() }
@@ -103,11 +109,12 @@ function WorkspaceCommands({ workspace }: { workspace: BrowserCruxWorkspace }): 
     if (reply.ok) await useCrux.getState().bootstrap()
     setBusy(false)
   }
-  if (context.state === 'connected' && !pending.length && !message) return null
+  if (context.state === 'connected' && !pending.length && !message && !journalError) return null
   return <div className="crux-host-status" aria-label="工作区同步状态" aria-live="polite">
-    {context.state !== 'connected' && <p>{context.error ?? '正在连接团队服务…'}</p>}
+    {context.state !== 'connected' && <p>{context.error ?? '正在连接团队服务…'}{context.lastConfirmedAt && ` · 上次同步 ${new Date(context.lastConfirmedAt).toLocaleString('zh-CN')}`}</p>}
+    {journalError && <p>{journalError}</p>}
     {pending.map((command) => <div key={command.commandId}>
-      <p>{command.state === 'retired' ? `服务实例或工作区代次已改变，原操作不会重放。${command.outcomeUnknown ? '原代次的执行结果仍未确认。' : ''}归档只移除原操作引用，草稿不会被改写。` : command.errorCode === 'REVISION_CONFLICT' ? '工作区已有更新，原操作未覆盖新内容。编辑草稿仍保留。' : command.outcomeUnknown ? '写入结果尚未确认，请使用原内容核对。' : '操作正在提交…'}</p>
+      <p>{command.state === 'retired' ? '服务实例或工作区代次已改变，请核对原操作后归档。' : command.errorCode === 'REVISION_CONFLICT' && !command.outcomeUnknown ? '工作区已有更新，请比较后再提交。' : command.outcomeUnknown ? command.operation === 'createTask' ? '创建结果待核对，连接后将自动查询原操作。' : '提交结果待核对，连接后将自动查询原操作。' : command.state === 'sending' ? '正在提交…' : command.operation === 'createTask' ? '任务待创建' : '操作待提交'}</p>
       <details><summary>原操作标识与摘要</summary><code>{command.commandId}</code>{'digest' in command && typeof command.digest === 'string' && <p><code>{command.digest}</code></p>}</details>
       {command.state !== 'retired' && <button type="button" disabled={busy || command.state === 'sending'} onClick={() => void act(command, false)}>{command.state === 'reference-only' ? '核对原操作回执' : '以原内容核对重试'}</button>}
       {(!command.outcomeUnknown || command.state === 'retired') && command.state !== 'sending' && <button type="button" disabled={busy} onClick={() => void act(command, true)}>{command.state === 'retired' ? '归档原操作引用，保留草稿' : '放弃原操作，保留编辑草稿'}</button>}

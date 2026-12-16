@@ -2362,16 +2362,16 @@ export function AccountFlow({
                         <span>{snapshot.pendingCommands.length} 条历史待核对操作</span>
                       </button>
                       <DisclosureGrid open={pendingOpen} innerClassName="pb-1 pt-1">
-                        <p className="mb-2 text-my-2xs text-my-tertiary">这些操作尚未确认完成，可重试核对或直接清理。</p>
+                        <p className="mb-2 text-my-2xs text-my-tertiary">先核对原操作的结果。工作区恢复后，旧操作可归档到本机。</p>
                         {snapshot.pendingCommands.map((command) => (
                           <div key={command.commandId} className="flex flex-wrap items-center gap-1.5 border-t border-my-line py-1.5">
                             <span className="min-w-0 flex-1 text-my-xs text-my-secondary">
-                              {command.operation}
-                              <small className="block text-my-tertiary">{command.outcomeUnknown ? '结果待确认' : '尚未同步'}</small>
+                              {command.operation === 'createTask' ? '创建任务' : command.operation}
+                              <small className="block text-my-tertiary">{command.state === 'retired' ? '工作区已恢复，旧操作结果单独保留' : command.outcomeUnknown ? '结果待确认' : command.state === 'conflict' ? '版本冲突，请先核对当前内容' : '尚未同步'}</small>
                             </span>
-                            <Button size="sm" variant="ghost" disabled={working} onClick={() => void handlePendingCommand(command.commandId, false)}>重试核对</Button>
-                            {!command.outcomeUnknown && (
-                              <Button size="sm" variant="ghost" disabled={working} onClick={() => void handlePendingCommand(command.commandId, true)}>放弃</Button>
+                            {command.state !== 'retired' && <Button size="sm" variant="ghost" disabled={working} onClick={() => void handlePendingCommand(command.commandId, false)}>重试核对</Button>}
+                            {(!command.outcomeUnknown || command.state === 'retired') && (
+                              <Button size="sm" variant="ghost" disabled={working} onClick={() => void handlePendingCommand(command.commandId, true)}>{command.state === 'retired' ? '归档旧操作' : '放弃'}</Button>
                             )}
                           </div>
                         ))}

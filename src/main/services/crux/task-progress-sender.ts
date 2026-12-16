@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import { readBounded, writeAtomic } from '../../platform/files'
 import { protectSecret, revealSecret } from '../integrations/credentials'
-import { TeamHttp, isReceivedTeamRateLimit, type TeamFetch } from '../team-platform/http'
+import { TeamHttp, isReceivedTeamRateLimit, type TeamFetch, type TeamTaskReader } from '../team-platform/http'
 import { DesktopTeamError, type ConnectionRecord } from '../team-platform/types'
 import { teamCommandIdSchema, teamSessionSchema } from '../../../shared/team-platform'
 import { taskInputReadSchema, taskInputBundleDigestText } from '../../../shared/team-task-inputs'
@@ -17,6 +17,7 @@ import {
   type FeishuMemberSnapshot
 } from '../../../shared/feishu-member'
 import { remoteScopeKey } from './remote-persistence'
+import { taskReadScope } from '../../../shared/crux-task-sync'
 import { taskProgressPinSchema, type TaskProgressPin } from '../../../shared/crux-task-progress-native'
 import { teamTaskProgressDtoSchema, teamTaskProgressCommandSchema, teamTaskProgressCommandReplySchema, type TeamTaskProgressCommand } from '../../../shared/team-task-progress'
 import { proxiedFetch } from '../proxy'
@@ -105,7 +106,7 @@ export function writeBusinessHookCredential(dataDir: string, c: ConnectionRecord
 }
 
 /** Fixed-purpose protected HTTP sender. It never opens or writes the team SQLite store. */
-type TaskRead = <S extends z.ZodType>(path: string, schema: S, token: string) => Promise<z.output<S>>
+type TaskRead = <S extends z.ZodType>(path: string, schema: S, token: string, reader?: TeamTaskReader) => Promise<z.output<S>>
 export type TaskReadRecovery = { retries: number; deadline?: number }
 export class NativeTaskProgressSender {
   private readonly http: TeamHttp
@@ -161,11 +162,17 @@ export class NativeTaskProgressSender {
     guard()
     this.current(credential.fingerprint)
     const query = new URLSearchParams({ contractVersion: '2', instanceId: task.instanceId, spaceId: task.spaceId, taskCreatedAt: task.taskCreatedAt })
-    const [source, view] = await Promise.all([
+    const readPair = () => Promise.all([
       this.readTaskContext(credential),
       this.http.request(this.pin.origin, `/api/projects/${task.projectId}/crux/tasks/${encodeURIComponent(task.taskId)}/executions?${query}`,
         teamExecutionViewSchema, credential.value.token),
     ])
+    const initial = await readPair()
+    guard()
+    initial[0].assertCredential()
+    // Pairing another device may advance the revision between the two reads.
+    const [source, view] = initial[0].context.snapshot.authorizationRevision === initial[1].authorizationRevision
+      ? initial : await readPair()
     guard()
     source.assertCredential()
     if (source.context.inputs.taskCreatedAt !== task.taskCreatedAt || teamTaskIdentity(view.task) !== teamTaskIdentity(task)
@@ -206,11 +213,12 @@ export class NativeTaskProgressSender {
     const c = await this.authorized(read)
     return this.readCodeResource(c, read)
   }
-  private async readCodeResource(c: ReturnType<NativeTaskProgressSender['credential']>, read?: TaskRead): Promise<z.infer<typeof teamTaskCodeResourceDtoSchema>> {
+  private async readCodeResource(c: ReturnType<NativeTaskProgressSender['credential']>, read?: TaskRead, createdAt?: string): Promise<z.infer<typeof teamTaskCodeResourceDtoSchema>> {
     this.current(c.fingerprint)
     const result = await (read ?? ((path, schema, token) => this.http.request(this.pin.origin, path, schema, token)))(`/api/projects/${this.pin.projectId}/crux/tasks/${encodeURIComponent(this.pin.taskId)}/code-resource`, teamTaskCodeResourceDtoSchema, c.value.token)
     this.current(c.fingerprint)
-    if (result.instanceId !== this.pin.instanceId || result.epoch !== this.pin.epoch || result.projectId !== this.pin.projectId || result.taskId !== this.pin.taskId || result.spaceId !== this.pin.spaceId) {
+    if (result.instanceId !== this.pin.instanceId || result.epoch !== this.pin.epoch || result.projectId !== this.pin.projectId || result.taskId !== this.pin.taskId || result.spaceId !== this.pin.spaceId ||
+      createdAt !== undefined && result.taskCreatedAt !== createdAt) {
       throw new DesktopTeamError('BINDING_CHANGED', '代码资源不属于原任务的服务与空间')
     }
     return result
@@ -262,36 +270,66 @@ export class NativeTaskProgressSender {
       if (url.origin !== 'http://native.invalid' || url.hash || url.username || url.password) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Only fixed native task routes are allowed')
       const suffix = url.pathname.slice(base.length)
       const cutover = body === undefined && url.pathname === `/api/projects/${task.projectId}/cutovers/tasks/${encodeURIComponent(task.taskId)}`
+      const assignment = body === undefined && path === `${base}/development-context`
       if (cutover && (url.searchParams.get('instanceId') !== task.instanceId || url.searchParams.get('spaceId') !== task.spaceId || url.searchParams.get('taskCreatedAt') !== task.taskCreatedAt || [...url.searchParams.keys()].length !== 3 || [...url.searchParams.keys()].some(key => !['instanceId', 'spaceId', 'taskCreatedAt'].includes(key)))) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Cutover read changed its fixed task incarnation')
-      const read = cutover || body === undefined && url.pathname.startsWith(base) && (suffix === '/code-resource'
+      const read = cutover || assignment || body === undefined && url.pathname.startsWith(base) && (suffix === '/code-resource'
         || /^\/executions(?:\/[\w-]+)?$/.test(suffix)
         || /^\/executions\/[\w-]+\/inputs(?:\/resources\/[^/]+)?$/.test(suffix)
         || /^\/executions\/[\w-]+\/artifacts\/[\w-]+$/.test(suffix))
-      const write = body !== undefined && url.pathname.startsWith(base) && ['/executions/commands', '/executions/reconcile'].includes(suffix) && url.search === ''
+      const cancel = suffix === '/executions/cancel-claim' && ownership !== undefined
+      const write = body !== undefined && url.pathname.startsWith(base) && (cancel || ['/executions/commands', '/executions/reconcile'].includes(suffix)) && url.search === ''
       if (!read && !write) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Native sender route is outside its fixed v2 task')
-      if (read && !cutover && suffix !== '/code-resource') {
+      if (read && !cutover && !assignment && suffix !== '/code-resource') {
         if (url.searchParams.get('contractVersion') !== '2' || url.searchParams.get('instanceId') !== task.instanceId
           || url.searchParams.get('spaceId') !== task.spaceId || url.searchParams.get('taskCreatedAt') !== task.taskCreatedAt
           || [...url.searchParams.keys()].some(key => !['contractVersion', 'instanceId', 'spaceId', 'taskCreatedAt', 'purpose'].includes(key))) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Native read changed its original task incarnation')
       }
       if (write) {
         const command = teamExecutionCommandSchema.parse(body)
-        if (teamTaskIdentity(command.task) !== teamTaskIdentity(task) || command.expectedEpoch !== this.pin.epoch || command.expectedActorId !== this.pin.ownerId
+        if (cancel && command.kind !== 'claim' || teamTaskIdentity(command.task) !== teamTaskIdentity(task) || command.expectedEpoch !== this.pin.epoch || command.expectedActorId !== this.pin.ownerId
           || command.expectedDeviceId !== this.pin.deviceId || (ownership ? taskInputCanonical(command) !== ownership
             : ['claim', 'transition', 'release'].includes(command.kind))) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', 'Native sender cannot change task ownership or business state')
         body = command
       }
       await assertCurrent()
-      const get: TaskRead | undefined = recovery && read ? (path, schema, token) => this.recoverTaskRead(path, schema, token, recovery, assertCurrent) : undefined
-      const c = await this.authorized(get)
-      // This fixed task read fences actual service instance/epoch/incarnation even
-      // for artifact response shapes which carry no epoch field themselves.
-      const resource = await this.readCodeResource(c, get)
-      if (resource.taskCreatedAt !== task.taskCreatedAt) throw new DesktopTeamError('BINDING_CHANGED', 'Original task incarnation changed')
-      await assertCurrent(); this.current(c.fingerprint)
-      const result = read && suffix === '/code-resource' ? schema.parse(resource)
-        : get ? await get(path, schema, c.value.token) : await this.http.request(this.pin.origin, path, schema, c.value.token, body)
-      this.current(c.fingerprint, body !== undefined); await assertCurrent(); validate?.(result)
+      if (write) {
+        const c = await this.authorized()
+        await this.readCodeResource(c, undefined, task.taskCreatedAt)
+        await assertCurrent()
+        this.current(c.fingerprint)
+        const result = await this.http.request(this.pin.origin, path, schema, c.value.token, body)
+        this.current(c.fingerprint, true)
+        await assertCurrent()
+        validate?.(result)
+        return result
+      }
+      const get: TaskRead = recovery
+        ? (path, schema, token, reader) => this.recoverTaskRead(path, schema, token, recovery, assertCurrent, reader)
+        : (path, schema, token, reader) => this.http.request(this.pin.origin, path, schema, token, undefined, undefined, reader)
+      const c = this.credential()
+      const resourceRead = suffix === '/code-resource'
+      const reader: TeamTaskReader = {
+        actorId: this.pin.ownerId, deviceId: this.pin.deviceId,
+        scope: resourceRead ? undefined : taskReadScope(task, this.pin.epoch),
+        verifyLegacy: async () => {
+          await assertCurrent()
+          this.current(c.fingerprint)
+          await this.authorized(get)
+          if (!resourceRead) await this.readCodeResource(c, get, task.taskCreatedAt)
+        }
+      }
+      const result = resourceRead
+        ? schema.parse(await this.readCodeResource(c, (path, schema, token) => get(path, schema, token, reader), task.taskCreatedAt))
+        : await get(path, schema, c.value.token, reader)
+      if (assignment) {
+        const { snapshot, inputs } = teamTaskDevelopmentContextSchema.parse(result)
+        if (snapshot.actor.id !== this.pin.ownerId || snapshot.epoch !== this.pin.epoch || snapshot.instanceId !== task.instanceId ||
+          snapshot.projectId !== task.projectId || inputs.spaceId !== task.spaceId || inputs.taskId !== task.taskId ||
+          inputs.taskCreatedAt !== task.taskCreatedAt) throw new DesktopTeamError('BINDING_CHANGED', '任务分配信息与原执行身份不一致。')
+      }
+      this.current(c.fingerprint)
+      await assertCurrent()
+      validate?.(result)
       return result
     }
   }
@@ -299,14 +337,14 @@ export class NativeTaskProgressSender {
    * the same two-extra-GET/90-second recovery budget. The HTTP fetch timer has
    * already ended before waiting, so each network attempt remains <=15 seconds. */
   private async recoverTaskRead<S extends z.ZodType>(path: string, schema: S, token: string,
-    recovery: TaskReadRecovery, assertCurrent: () => Promise<void>): Promise<z.output<S>> {
+    recovery: TaskReadRecovery, assertCurrent: () => Promise<void>, reader?: TeamTaskReader): Promise<z.output<S>> {
     const captured = this.credential()
     if (captured.value.token !== token) throw new DesktopTeamError('BINDING_CHANGED', '原任务设备凭据已变化')
     const guard = async (): Promise<void> => { await assertCurrent(); this.current(captured.fingerprint) }
     let retrying = false
     for (;;) {
       await guard()
-      try { return await this.http.request(this.pin.origin, path, schema, token, undefined, retrying ? recovery.deadline : undefined) }
+      try { return await this.http.request(this.pin.origin, path, schema, token, undefined, retrying ? recovery.deadline : undefined, reader) }
       catch (error) {
         if (!isReceivedTeamRateLimit(error)) throw error
         recovery.deadline ??= Date.now() + 90_000

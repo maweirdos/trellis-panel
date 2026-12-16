@@ -7,7 +7,7 @@ import {
 import { taskInputCanonical } from '../../../shared/team-canonical'
 import {
   taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema, taskInputReadSchema,
-  taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
+  taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, matchesTaskApproval, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
 } from '../../../shared/team-task-inputs'
 import { teamTaskCodeResourceDtoSchema } from '../../../shared/team-code-resources'
 import { TEAM_MAX_REQUEST_BYTES, teamCommandIdSchema, teamIdSchema } from '../../../shared/team-platform'
@@ -31,6 +31,7 @@ export function validateGovernanceReceipt(pin: GovernanceTransportPin, command: 
   if (receipt.instanceId !== pin.instanceId || receipt.epoch !== pin.epoch || receipt.projectId !== pin.projectId || receipt.spaceId !== pin.spaceId || receipt.commandId !== command.commandId || receipt.action !== command.action || receipt.actorId !== pin.actorId || receipt.deviceId !== pin.deviceId) mismatch(true)
   if (task) {
     const value = taskInputReceiptSchema.parse(receipt)
+    if (!('taskCreatedAt' in command) || !matchesTaskApproval(command, value)) mismatch(true)
     if (value.taskId !== task.taskId || value.taskCreatedAt !== task.taskCreatedAt || !('expectedRevision' in command) || value.revision !== command.expectedRevision + 1) mismatch(true)
     if (command.action === 'adopt' && (!value.bundleId || !value.digest) || command.action === 'withdrawDocument' && (value.bundleId !== null || value.digest !== null)) mismatch(true)
   } else {
@@ -82,9 +83,13 @@ export class GovernanceTransport {
     if (value.projectId !== this.pin.projectId || value.spaceId !== this.pin.spaceId || value.page.items.some(pkg => pkg.projectId !== this.pin.projectId || pkg.spaceId !== this.pin.spaceId)) mismatch()
     return value
   }
-  async read(packageId: string, versionId?: string): Promise<z.infer<typeof governanceViewSchema>> {
+  async read(packageId: string, versionId?: string, includeHistory?: boolean, purpose?: 'workcopy'): Promise<z.infer<typeof governanceViewSchema>> {
     const id = teamIdSchema.parse(packageId), version = versionId === undefined ? undefined : teamIdSchema.parse(versionId)
-    const value = await this.request(`${this.base}/${id}${version ? '?versionId=' + version : ''}`, governanceViewSchema)
+    const query = new URLSearchParams()
+    if (version) query.set('versionId', version)
+    if (includeHistory) query.set('history', '1')
+    if (purpose === 'workcopy') query.set('workcopy', '1')
+    const value = await this.request(`${this.base}/${id}${query.size ? '?' + query : ''}`, governanceViewSchema)
     this.identity(value)
     if (value.package.projectId !== this.pin.projectId || value.package.spaceId !== this.pin.spaceId || value.package.packageId !== id || value.selected.packageId !== id || value.selected.versionId !== (version ?? value.package.draft.versionId) || value.selected.settings.kind !== value.package.kind || governanceTextDigest(value.text) !== value.selected.bodyDigest || Buffer.byteLength(value.text, 'utf8') !== value.selected.byteLength) mismatch()
     return value

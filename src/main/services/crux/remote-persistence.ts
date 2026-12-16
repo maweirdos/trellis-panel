@@ -3,6 +3,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, st
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema } from '../../../shared/crux-remote'
+import { writeAtomic } from '../../platform/files'
 
 export const remoteBindingSchema = z.object({
   connectionId: z.string().uuid(), origin: z.string().url(), pairingId: z.string().uuid(),
@@ -35,6 +36,11 @@ export class CruxRemotePersistence {
   readonly file: string
   constructor(dataDir: string, private readonly binding: CruxRemoteBinding) {
     this.file = join(resolve(dataDir), 'crux-remote', remoteScopeKey(binding), 'state.json')
+  }
+  archiveRetired(pending: CruxRemotePending): void {
+    const entry = remotePendingSchema.parse(pending)
+    const archived = { binding: this.binding, pending: entry, archivedAt: Date.now() }
+    writeAtomic(join(this.file, '..', 'retired', `${entry.command.commandId}.json`), JSON.stringify(archived), { retryWindowsRename: true })
   }
   read(): CruxRemotePersisted {
     let bytes: Buffer

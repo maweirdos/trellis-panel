@@ -14,6 +14,7 @@ export function registerCruxProgressIpc(getMain: () => BrowserWindow | null): Cr
       return action(input)
     })
   }
+  register(ipcInvoke.cruxProgress.cards, input => service.cards(input))
   register(ipcInvoke.cruxProgress.status, input => service.status(input))
   register(ipcInvoke.cruxProgress.report, input => service.report(input))
   register(ipcInvoke.cruxProgress.retry, input => service.retry(input))

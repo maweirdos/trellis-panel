@@ -33,7 +33,7 @@ export function ConnectionPanel({ trigger = 'compact', open: controlledOpen, onO
     : workspaceContext.state === 'connected'
       ? workspaceContext.projectName ?? '团队组织'
       : workspaceContext.state === 'offline'
-        ? `${workspaceContext.projectName ?? '团队组织'} · 离线`
+        ? `${workspaceContext.projectName ?? '团队组织'} · 离线${workspaceContext.lastConfirmedAt ? ` · 上次同步 ${new Date(workspaceContext.lastConfirmedAt).toLocaleString('zh-CN')}` : ''}`
         : '登录已过期 · 点击恢复'
 
   return <>

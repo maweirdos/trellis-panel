@@ -478,6 +478,7 @@ const api = {
     recover: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.recover, input)
   } satisfies import('../shared/crux-task-outputs').TaskOutputsApi,
   cruxProgress: {
+    cards: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.cards, input),
     status: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.status, input),
     report: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.report, input),
     retry: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.retry, input),

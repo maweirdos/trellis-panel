@@ -1,4 +1,5 @@
 import { sessionKeys } from './session-keys'
+import { isTaskSyncEvent } from '../../../src/shared/crux-task-sync'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import { BookOpen, Users, Monitor, LogOut, Sun, Moon, Sparkles, RefreshCw, LayoutDashboard, Plus, Link as LinkIcon } from 'lucide-react'
@@ -118,8 +119,13 @@ function SignedIn({ session, theme, epoch, invitation, onInvitation, onCloseInvi
     if (cursor.current.key !== eventKey) cursor.current = { key: eventKey, value: null }
     const previous = cursor.current.value
     const page = await request('/api/events?limit=50' + (project ? '&projectId=' + project.projectId : '') + (previous ? '&cursor=' + encodeURIComponent(previous) : ''), teamEventPageSchema, { signal, notifyDenied: false })
-    if (cursor.current.key === eventKey && !signal.aborted) { cursor.current.value = page.cursor; if (page.resetRequired) { setGap(true); cursor.current.value = null } else if (previous && page.items.length) setChange(true) }
-    return page
+    const documentsChanged = page.items.some(item => !isTaskSyncEvent(item))
+    if (cursor.current.key === eventKey && !signal.aborted) {
+      cursor.current.value = page.cursor
+      if (page.resetRequired) { setGap(true); cursor.current.value = null }
+      else if (previous && documentsChanged) setChange(true)
+    }
+    return { ...page, hasMore: page.hasMore && documentsChanged }
   }, Boolean(project), 12_000)
   const closePairing = (): void => { setPairing(null); const url = new URL(location.href); url.searchParams.delete('pairing'); history.replaceState(null, '', url.pathname + url.search + url.hash) }
   let content: ReactNode
@@ -161,7 +167,7 @@ function Pending({ accountId, refresh }: { accountId: string; refresh: () => voi
   const [version, setVersion] = useState(0), [message, setMessage] = useState(''), [busy, setBusy] = useState('')
   useEffect(() => { const update = (): void => setVersion((old) => old + 1); commandEvents.addEventListener('change', update); return () => commandEvents.removeEventListener('change', update) }, [])
   let records: PendingCommand[] = [], failure = ''
-  try { records = pendingCommands(accountId).filter((entry) => !entry.path.endsWith('/progress/commands')) } catch (error) { failure = error instanceof Error ? error.message : '操作引用读取失败' }
+  try { records = pendingCommands(accountId).filter((entry) => !entry.path.endsWith('/progress/commands') && !entry.path.endsWith('/crux/commands')) } catch (error) { failure = error instanceof Error ? error.message : '操作引用读取失败' }
   void version
   return records.length || failure ? <section className="pending-commands" aria-label="待核对操作"><h2>有 {records.length} 项操作需要核对</h2><p>仅保留操作引用与摘要，不保存正文或登录凭据。已提交的结果与当前状态分别核对。</p>{records.map((entry) => <div className="pending-row" key={entry.commandId}><details><summary>{entry.path.split('/')[2] === 'materials' ? '资料发布' : entry.path.split('/')[2] === 'feedback' ? '记录反馈' : '团队设置'} · {entry.state === 'unknown' ? '结果未确认' : '已保留操作引用'}</summary><code>{entry.commandId}</code><p>{time(entry.createdAt)}</p><p>原工作区 {entry.projectId ?? '账号范围'}</p></details><button type="button" disabled={Boolean(busy)} onClick={() => { setBusy(entry.commandId); void reconcileCommand(entry).then((state) => { setMessage(state === 'committed' ? '原操作已提交；请刷新目标内容核对当前状态。' : '此刻尚无已提交回执，不能据此认定原请求不会继续提交。'); if (state === 'committed') refresh() }).catch((error) => setMessage(error instanceof Error ? error.message : '核对失败')).finally(() => setBusy('')) }}><RefreshCw size={13} />核对原操作</button>{canRetry(entry) && <button type="button" disabled={Boolean(busy)} onClick={() => { setBusy(entry.commandId); void retryCommand(entry).then(() => { setMessage('原操作已取得回执，请核对目标内容。'); refresh() }).catch((error) => setMessage(error instanceof Error ? error.message : '重试失败')).finally(() => setBusy('')) }}>以原内容重试</button>}</div>)}<ErrorLine>{failure}</ErrorLine>{message && <Notice>{message}</Notice>}</section> : message ? <Notice>{message}</Notice> : null
 }

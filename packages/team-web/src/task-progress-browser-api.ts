@@ -1,10 +1,13 @@
-import type { CruxProgressApi, CruxProgressQuery, CruxProgressResult, CruxProgressValue } from '../../../src/shared/crux-task-progress'
+import type { CruxProgressApi, CruxProgressQuery, CruxProgressResult, CruxProgressValue, TestDeliveryQuery } from '../../../src/shared/crux-task-progress'
 import { cruxProgressQuerySchema, cruxProgressReportSchema } from '../../../src/shared/crux-task-progress'
-import { IpcErrorCode } from '../../../src/shared/ipc-errors'
+import { ipcFail, IpcErrorCode } from '../../../src/shared/ipc-errors'
 import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, teamTaskProgressReceiptSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '../../../src/shared/team-task-progress'
+import { sameTeamTaskRef, teamExecutionViewSchema, teamTaskIdentity, teamTaskRefSchema } from '../../../src/shared/team-task-execution'
+import { executionArtifactDigestText, executionArtifactRefSchema, executionArtifactViewSchema } from '../../../src/shared/team-execution-artifacts'
+import { taskInputCanonical } from '../../../src/shared/team-canonical'
 import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
 import type { TeamSession } from './contracts'
-import { ApiError, isClientSession, pendingCommands, prepareCommand, request, sendCommand, settleCommandReference, type PendingCommand, type PreparedCommand } from './client'
+import { ApiError, digest, isClientSession, pendingCommands, prepareCommand, request, sendCommand, settleCommandReference, verifyDocument, type PendingCommand, type PreparedCommand } from './client'
 
 const retained = new Map<string, PreparedCommand<TeamTaskProgressDto>>()
 type Options = { projectId: string; session: TeamSession; context(): CruxWorkspaceContext; isCurrent(): boolean }
@@ -18,6 +21,8 @@ export class BrowserTaskProgress {
   constructor(private readonly options: Options) {
     this.api = {
       status: (input) => this.status(input),
+      testDelivery: input => this.testDelivery(input),
+      testArtifact: input => this.testArtifact(input),
       report: async (input) => this.mutate(input, async (server) => {
         const parsed = cruxProgressReportSchema.parse(input)
         if (parsed.takeover) {
@@ -66,7 +71,7 @@ export class BrowserTaskProgress {
     if (!this.current() || server.projectId !== this.options.projectId || server.taskId !== taskId || context.epoch !== server.epoch || context.instanceId !== server.instanceId || server.authorizationRevision < (context.authorizationRevision ?? 0)) throw new ApiError('WORKSPACE_EPOCH_CHANGED', '原任务来源或权限已变化，请重新核对。', 409)
   }
   private async read(taskId: string): Promise<TeamTaskProgressDto> {
-    const server = await request(this.path(taskId), teamTaskProgressDtoSchema, this.readOptions())
+    const server = await request(this.path(taskId) + '?execution=1', teamTaskProgressDtoSchema, this.readOptions())
     this.validate(server, taskId)
     this.cache.delete(taskId); this.cache.set(taskId, server)
     while (this.cache.size > 32) { const key = this.cache.keys().next(); if (key.done) break; this.cache.delete(key.value) }
@@ -87,6 +92,92 @@ export class BrowserTaskProgress {
   private async status(input: CruxProgressQuery): Promise<CruxProgressResult> {
     try { this.validateQuery(input); return { ok: true, value: this.value(input, await this.read(input.taskId)) } }
     catch (error) { return this.failure(input, error) }
+  }
+  private executionScope(input: TestDeliveryQuery) {
+    this.validateQuery(input)
+    const { taskId, spaceId, taskCreatedAt } = input
+    const { epoch, instanceId, authorizationRevision } = this.options.context()
+    const task = teamTaskRefSchema.parse({ projectId: this.options.projectId, instanceId, taskId, spaceId, taskCreatedAt })
+    const query = new URLSearchParams({ contractVersion: '2', instanceId: task.instanceId, spaceId, taskCreatedAt })
+    const path = `/api/projects/${task.projectId}/crux/tasks/${encodeURIComponent(taskId)}/executions`
+    const assertCurrent = () => {
+      this.validateQuery(input)
+      const context = this.options.context()
+      if (context.epoch !== epoch || context.instanceId !== instanceId || context.authorizationRevision !== authorizationRevision) {
+        throw new ApiError('OWNER_CHANGED', '任务或权限已变化，请重新打开原任务。')
+      }
+    }
+    return { task, path, query, assertCurrent }
+  }
+  private readonly testDelivery: NonNullable<CruxProgressApi['testDelivery']> = async input => {
+    try {
+      const { task, path, query, assertCurrent } = this.executionScope(input)
+      const view = await request(`${path}?${query}`, teamExecutionViewSchema, this.readOptions())
+      assertCurrent()
+      const context = this.options.context()
+      if (view.epoch !== context.epoch || view.authorizationRevision !== context.authorizationRevision || !sameTeamTaskRef(view.task, task)) {
+        throw new ApiError('OWNER_CHANGED', '任务或权限已变化，请重新打开原任务。')
+      }
+      const execution = view.active ?? view.latest
+      if (!execution || execution.ownership === 'editor-owned' && 'requiresCode' in input && !input.requiresCode) return { ok: true, value: null }
+      if (!sameTeamTaskRef(execution.task, task)) throw new ApiError('OWNER_CHANGED', '当前交付与原任务不一致。')
+      if ('requiresCode' in input) {
+        const active = execution.authority === 'active' && view.active?.executionId === execution.executionId && execution.generation === view.generation
+        const released = execution.authority === 'released' && !view.active && execution.generation + 1 === view.generation
+        if (execution.epoch !== view.epoch || execution.actorId !== context.actorId || !active && !released || execution.collaboration && !released) {
+          throw new ApiError('EXECUTION_DELIVERY_CONFLICT', '请由原执行人核对当前任务，并在执行设备上完成交付。')
+        }
+      }
+      const final = execution.finalization
+      const checkpoint = execution.checkpoints?.find(item => item.versionId === final?.checkpoint?.versionId && item.digest === final.checkpoint.digest)
+      if (final?.outcome !== 'completed' || !final.manifest || !final.checkpoint || !final.outputs.length ||
+        !checkpoint?.observation || checkpoint.source.kind === 'none' || checkpoint.manifest.versionId !== final.manifest.versionId ||
+        checkpoint.manifest.digest !== final.manifest.digest) {
+        throw new ApiError('EXECUTION_FINALIZATION_REQUIRED', '本轮代码还没有交付，请在执行设备上核对交付清单与代码版本。')
+      }
+      const reference = { executionId: execution.executionId, manifest: final.manifest, checkpoint: final.checkpoint }
+      const manifest = execution.deliveries?.find(item => item.versionId === reference.manifest.versionId)
+      if ('submission' in input && taskInputCanonical(input.submission) !== taskInputCanonical(reference) ||
+        !manifest || manifest.digest !== reference.manifest.digest || manifest.taskIdentity !== teamTaskIdentity(task) ||
+        checkpoint.taskIdentity !== manifest.taskIdentity || manifest.executionId !== reference.executionId || checkpoint.executionId !== reference.executionId ||
+        taskInputCanonical(manifest.entries.map(entry => entry.ref)) !== taskInputCanonical(final.outputs) ||
+        await digest(executionArtifactDigestText(manifest)) !== manifest.digest || await digest(executionArtifactDigestText(checkpoint)) !== checkpoint.digest) {
+        throw new ApiError('EXECUTION_DELIVERY_CONFLICT', '执行成果与本轮提测版本不一致，请刷新原任务后核对。')
+      }
+      const artifacts = final.outputs.flatMap(ref => {
+        if (ref.kind !== 'confirmed-artifact' || ref.executionId !== execution.executionId) return []
+        const artifact = execution.artifacts?.find(item => item.versionId === ref.versionId && item.artifactId === ref.artifactId &&
+          item.executionId === ref.executionId && item.bodyDigest === ref.bodyDigest && item.disposition === 'confirmed')
+        if (!artifact) throw new ApiError('BODY_MISMATCH', '交付清单中的成果版本无法核对。')
+        return [{ ref, kind: artifact.kind, title: artifact.title, byteLength: artifact.byteLength, createdAt: artifact.createdAt }]
+      })
+      assertCurrent()
+      return { ok: true, value: { reference, source: checkpoint.source, outputCount: final.outputs.length, artifacts } }
+    } catch (error) {
+      return ipcFail(IpcErrorCode.Unavailable, error instanceof ApiError ? error.message : '无法读取本轮交付，请刷新原任务后重试。')
+    }
+  }
+  private readonly testArtifact: NonNullable<CruxProgressApi['testArtifact']> = async input => {
+    try {
+      const { task, path, query, assertCurrent } = this.executionScope(input)
+      const ref = executionArtifactRefSchema.parse(input.ref)
+      const result = await this.testDelivery(input)
+      if (!result.ok) return result
+      if (!result.value?.artifacts.some(item => taskInputCanonical(item.ref) === taskInputCanonical(ref))) {
+        throw new ApiError('EXECUTION_DELIVERY_CONFLICT', '所选文件不属于本轮提测版本。')
+      }
+      assertCurrent()
+      const { artifact, text } = await request(`${path}/${ref.executionId}/artifacts/${ref.versionId}?${query}`, executionArtifactViewSchema, this.readOptions())
+      if (artifact.taskIdentity !== teamTaskIdentity(task) || artifact.disposition !== 'confirmed' || artifact.artifactId !== ref.artifactId ||
+        artifact.versionId !== ref.versionId || artifact.executionId !== ref.executionId || artifact.bodyDigest !== ref.bodyDigest) {
+        throw new ApiError('BODY_MISMATCH', '交付内容与选定版本不一致。')
+      }
+      await verifyDocument(text, ref.bodyDigest, artifact.byteLength)
+      assertCurrent()
+      return { ok: true, value: { text } }
+    } catch (error) {
+      return ipcFail(IpcErrorCode.Unavailable, error instanceof ApiError ? error.message : '无法核对交付正文，请重新打开原任务。')
+    }
   }
   private async mutate(input: CruxProgressQuery, operation: (current: TeamTaskProgressDto) => Promise<TeamTaskProgressDto>, retry = false): Promise<CruxProgressResult> {
     try {

@@ -3,6 +3,8 @@ import { openHostExternalUrl } from '../../platform/host-env'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand, type CruxRemoteSnapshot } from '../../../shared/crux-remote'
+import { cruxChangePageSchema, cruxChangeQuerySchema, cruxConnectionHeadSchema, type CruxChangePage } from '../../../shared/crux-task-sync'
+import { historyQuerySchema, readTaskHistory, type TaskHistoryResult } from '../../../shared/trellis-task-history'
 import { assertCruxSpaceMutation } from '../../../shared/crux-domain/commands'
 import { desktopAuthoredPublicationSchema, desktopConnectionIdSchema, desktopDocumentInputSchema, desktopFeedbackInputSchema, desktopFeedbackListSchema, desktopListInputSchema, desktopPairingInputSchema, desktopPublicationBaseSchema, desktopVersionsInputSchema, type DesktopAuthoredPublicationInput, type DesktopFeedbackInput, type DesktopMaterialPublicationInput, type DesktopTeamApi, type DesktopTeamConnection, type DesktopTeamConnectionContext, type DesktopTeamDocument, type DesktopTeamEventSync, type DesktopTeamOutbox, type DesktopTeamOutboxPage, type DesktopTeamPairing, type DesktopTeamSnapshot } from '../../../shared/team-desktop'
 import { desktopTeamAccountIdSchema, desktopTeamAuthOptionsSchema, desktopTeamConnectWorkspaceSchema, desktopTeamCreateInvitationSchema, desktopTeamCreatedInvitationSchema, desktopTeamCreatedOrganizationSchema, desktopTeamCreatedWorkspaceSchema, desktopTeamCreateOrganizationSchema, desktopTeamCreateWorkspaceSchema, desktopTeamInvitationAcceptSchema, desktopTeamInvitationListSchema, desktopTeamInvitationRevokeSchema, desktopTeamInvitationSchema, desktopTeamLoginSchema, desktopTeamPageOptionsSchema, desktopTeamRegisterSchema, type DesktopTeamAccount, type DesktopTeamAuthOptions, type DesktopTeamConnectWorkspaceInput, type DesktopTeamCreateInvitationInput, type DesktopTeamCreatedInvitation, type DesktopTeamCreatedOrganization, type DesktopTeamCreatedWorkspace, type DesktopTeamCreateOrganizationInput, type DesktopTeamCreateWorkspaceInput, type DesktopTeamInvitationAcceptInput, type DesktopTeamInvitationInput, type DesktopTeamInvitationListInput, type DesktopTeamInvitationRevokeInput, type DesktopTeamLoginInput, type DesktopTeamPageOptions, type DesktopTeamRegisterInput } from '../../../shared/team-desktop-account'
@@ -62,17 +64,29 @@ export type CruxRevalidationPin = Pick<ConnectionRecord, 'origin' | 'pairingId' 
   instanceId: string; epoch: string; authorizationRevision: number; revision: number
 }
 export class DesktopTeamService implements DesktopTeamApi {
-  private async withExecution<T>(raw: z.infer<typeof desktopExecutionScopeSchema>, action: (transport: TaskExecutionTransport, c: ConnectionRecord) => Promise<T>): Promise<T> {
+  private async withExecution<T>(raw: z.infer<typeof desktopExecutionScopeSchema>, action: (transport: TaskExecutionTransport, c: ConnectionRecord) => Promise<T>,
+    mode: 'command' | 'read' = 'command'): Promise<T> {
     return this.tracked(async () => {
       const input = desktopExecutionScopeSchema.parse(raw), c = await this.connection(input.connectionId, true)
       if (c.projectId !== input.task.projectId || !c.ownerId) throw new DesktopTeamError('BINDING_CHANGED', '原执行项目或账号已变化')
+      if (mode === 'read') {
+        return action(new TaskExecutionTransport(input.task, c.ownerId, c.deviceId, (path, schema, body) => {
+          if (body !== undefined) throw new DesktopTeamError('INVALID_ROUTE', '执行读取不可提交命令。')
+          // Parallel resource reads pin the same manifest independently before reading their own bytes.
+          if (path.includes('/inputs?')) {
+            return this.batchRead(`manifest:${this.readBinding(c)}:${path}`, () => this.readTaskProjection(c, path, schema))
+          }
+          return this.readTaskProjection(c, path, schema)
+        }), c)
+      }
       await this.verifyActive(c)
-      const original = canonicalTeamJson([c.origin, c.pairingId, c.deviceId, c.ownerId, c.projectId])
+      const original = this.readBinding(c)
       const check = async (): Promise<void> => {
         const current = await this.connection(input.connectionId, true)
-        if (canonicalTeamJson([current.origin, current.pairingId, current.deviceId, current.ownerId, current.projectId]) !== original) throw new DesktopTeamError('BINDING_CHANGED', '原执行连接已变化')
+        if (this.readBinding(current) !== original) throw new DesktopTeamError('BINDING_CHANGED', '原执行连接已变化')
       }
       return action(new TaskExecutionTransport(input.task, c.ownerId, c.deviceId, async (path, schema, body) => {
+        if (body === undefined) return this.readTaskProjection(c, path, schema)
         await check()
         const result = await this.request(c, path, schema, body)
         try { await check(); await this.verifyActive(c) }
@@ -82,16 +96,17 @@ export class DesktopTeamService implements DesktopTeamApi {
     })
   }
   async executionRead(raw: z.infer<typeof desktopExecutionScopeSchema>): ReturnType<DesktopTeamApi['executionRead']> {
-    return this.withExecution(desktopExecutionScopeSchema.parse(raw), transport => transport.read())
+    const input = desktopExecutionScopeSchema.parse(raw)
+    return this.batchRead(`execution:${canonicalTeamJson(input)}`, () => this.withExecution(input, transport => transport.read(), 'read'))
   }
   async executionHistory(raw: z.infer<typeof desktopExecutionHistorySchema>): ReturnType<DesktopTeamApi['executionHistory']> {
     const input = desktopExecutionHistorySchema.parse(raw)
-    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.history(input.executionId))
+    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.history(input.executionId), 'read')
   }
   /** Main-only fixed read; current task/space ACL is enforced by the service. */
   async executionArtifact(raw: z.infer<typeof desktopExecutionScopeSchema> & { ref: z.infer<typeof executionArtifactRefSchema> }): ReturnType<TaskExecutionTransport['artifact']> {
     const input = desktopExecutionScopeSchema.extend({ ref: executionArtifactRefSchema }).strict().parse(raw)
-    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.artifact(input.ref))
+    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.artifact(input.ref), 'read')
   }
   /** Main-only capture through the original authenticated connection and retained command UUID. */
   async executionInputCapture(raw: { connectionId: string; task: z.infer<typeof desktopExecutionScopeSchema>['task']; command: z.infer<typeof executionInputCommandSchema> }): ReturnType<TaskExecutionTransport['captureInput']> {
@@ -105,7 +120,7 @@ export class DesktopTeamService implements DesktopTeamApi {
     return this.withExecution({ connectionId: input.connectionId, task: input.task }, async transport => {
       const source = transport.inputSource(input.executionId), view = await source.read()
       return input.selectionId === undefined ? view : source.readResource(input.selectionId)
-    })
+    }, 'read')
   }
   async executionPending(raw: z.input<typeof desktopExecutionPendingInputSchema>): ReturnType<DesktopTeamApi['executionPending']> {
     const input = desktopExecutionPendingInputSchema.parse(raw)
@@ -114,7 +129,7 @@ export class DesktopTeamService implements DesktopTeamApi {
       const page = desktopExecutionPendingPageSchema.parse(await this.store.call({ op: 'execution-pending', input }))
       if (page.connectionId !== input.connectionId || teamTaskIdentity(page.task) !== teamTaskIdentity(input.task)) throw new DesktopTeamError('EXECUTION_SCOPE_CONFLICT', '执行恢复页不属于原连接或任务')
       return page
-    })
+    }, 'read')
   }
   async executionCommand(raw: z.infer<typeof desktopExecutionCommandSchema>): ReturnType<DesktopTeamApi['executionCommand']> {
     const input = desktopExecutionCommandSchema.parse(raw)
@@ -162,11 +177,11 @@ export class DesktopTeamService implements DesktopTeamApi {
   /** Read-only editor probe; independent MCP has no directory path grant. */
   async cutoverCheck(raw: z.infer<typeof desktopExecutionScopeSchema>): Promise<{ admitted: boolean; operationId: string | null; task: z.infer<typeof desktopExecutionScopeSchema>['task'] }> {
     const input = desktopExecutionScopeSchema.parse(raw)
-    return this.withExecution(input, async (transport, c) => {
+    return this.batchRead(`cutover:${canonicalTeamJson(input)}`, () => this.withExecution(input, async (transport, c) => {
       if (!c.deviceId) throw new DesktopTeamError('BINDING_CHANGED', 'Cutover check requires the original authorized device')
       const proof = await verifiedCutoverAdmission(this.options.dataDir, input.task, c.ownerId ?? '', c.deviceId, transport.cutover())
       return { admitted: true, operationId: proof?.operationId ?? null, task: input.task }
-    })
+    }, 'read'))
   }
   async executionReconcile(raw: z.infer<typeof desktopExecutionCommandSchema>): ReturnType<DesktopTeamApi['executionReconcile']> {
     const input = desktopExecutionCommandSchema.parse(raw)
@@ -184,7 +199,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   }
   async ruleDeliveryHistory(raw: z.infer<typeof desktopExecutionHistorySchema>): ReturnType<TaskExecutionTransport['ruleDeliveryHistory']> {
     const input = desktopExecutionHistorySchema.parse(raw)
-    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.ruleDeliveryHistory(input.executionId))
+    return this.withExecution({ connectionId: input.connectionId, task: input.task }, transport => transport.ruleDeliveryHistory(input.executionId), 'read')
   }
   async ruleDeliveryReview(raw: { connectionId: string; task: z.infer<typeof desktopExecutionScopeSchema>['task']; command: TeamRuleDeliveryReviewCommand }): Promise<TeamRuleDeliveryReply> {
     const input = desktopExecutionScopeSchema.extend({ command: teamRuleDeliveryReviewCommandSchema }).strict().parse(raw)
@@ -208,11 +223,18 @@ export class DesktopTeamService implements DesktopTeamApi {
       }
       await assertCurrent()
       const c = await connection()
+      // A single import can issue hundreds of writes through this transport.
+      // Verify the original session once at entry and fence each request by that binding.
       await this.verifyActive(c)
+      const original = this.readBinding(c)
+      const check = async (): Promise<void> => {
+        if (this.readBinding(await connection()) !== original) throw new DesktopTeamError('BINDING_CHANGED', '原内容操作的设备凭据已变化。')
+        await assertCurrent()
+      }
       return action(async (path, schema, body, validate) => {
-        await connection(); await assertCurrent()
+        await check()
         const value = await this.request(c, path, schema, body)
-        try { await connection(); await assertCurrent(); validate?.(value) }
+        try { await check(); validate?.(value) }
         catch (error) { throw new DesktopTeamError(error instanceof DesktopTeamError ? error.code : 'CONTENT_RESPONSE_MISMATCH', '原内容身份或回复在请求期间变化，请核对原操作。', body !== undefined) }
         return value
       })
@@ -229,10 +251,10 @@ export class DesktopTeamService implements DesktopTeamApi {
       }
       await assertCurrent()
       const c = await connection()
-      await this.verifyActive(c)
       return action(new GovernanceTransport(pin, async (path, schema, body) => {
+        if (body !== undefined) await this.verifyActive(c)
         await connection(); await assertCurrent()
-        const value = await this.request(c, path, schema, body)
+        const value = body === undefined ? await this.readTaskProjection(c, path, schema) : await this.request(c, path, schema, body)
         try { await connection(); await assertCurrent() }
         catch { throw new DesktopTeamError('BINDING_CHANGED', '原身份在请求期间变化，请回原来源核对命令。', body !== undefined) }
         return value
@@ -264,6 +286,9 @@ export class DesktopTeamService implements DesktopTeamApi {
   private readonly reveal: (value: string) => string
   private readonly browser: (url: string) => Promise<void>
   private readonly operations = new Map<string, Promise<unknown>>()
+  private readonly queuedReads = new Map<string, Promise<unknown>>()
+  private recentProjection?: { binding: string; expires: number; value: CruxRemoteSnapshot }
+  private legacyConnectionHead?: { origin: string; expires: number }
   private readonly inFlight = new Set<Promise<unknown>>()
   private closingTask: Promise<void> | null = null
   private closing = false
@@ -298,6 +323,20 @@ export class DesktopTeamService implements DesktopTeamApi {
     const work = previous.catch(() => {}).then(action)
     this.operations.set(key, work)
     try { return await work } finally { if (this.operations.get(key) === work) this.operations.delete(key) }
+  }
+  /** Callers that arrive after dispatch need their own fresh read. In particular,
+   * a post-write check can never join a request already in flight. */
+  private async batchRead<T>(key: string, action: () => Promise<T>): Promise<T> {
+    this.assertOpen()
+    const queued = this.queuedReads.get(key)
+    if (queued) return structuredClone((await queued) as T)
+    const read = this.tracked(async () => {
+      await wait(4)
+      this.queuedReads.delete(key)
+      return action()
+    })
+    this.queuedReads.set(key, read)
+    return read
   }
   private token(c: ConnectionRecord): string {
     try {
@@ -630,12 +669,13 @@ export class DesktopTeamService implements DesktopTeamApi {
     })
   }
   private async noteError(c: ConnectionRecord, error: unknown, path?: string): Promise<void> {
+    this.recentProjection = undefined
     if (!(error instanceof DesktopTeamError)) return
     let lock = lockedCodes.has(error.code)
     // These domains keep no generic published-document body cache. A denied
     // private draft/space operation must not revoke an otherwise active device.
     const contentScoped = path !== undefined && (/^\/api\/teams\/[^/]+\/content(?:[/?]|$)/.test(path) || /^\/api\/projects\/[^/]+\/(?:content(?:[/?]|$)|crux\/tasks\/[^/]+\/content(?:[/?]|$))/.test(path))
-    const scoped = contentScoped || path !== undefined && /^\/api\/projects\/[^/]+\/crux\/(?:tasks\/[^/]+\/(?:materials|inputs|executions|code-resource|development-context)|spaces\/[^/]+\/governance|code-resources)(?:[/?]|$)/.test(path)
+    const scoped = contentScoped || path !== undefined && /^\/api\/projects\/[^/]+\/(?:imports\/(?:tasks|items)|cutovers\/tasks|crux\/(?:tasks\/[^/]+\/(?:materials|inputs|executions|code-resource|development-context|progress)|spaces\/[^/]+\/governance|code-resources))(?:[/?]|$)/.test(path)
     if (error.code === 'FORBIDDEN' && scoped) {
       try {
         const session = await this.http.request(c.origin, '/api/session', teamSessionSchema, this.token(c))
@@ -670,6 +710,42 @@ export class DesktopTeamService implements DesktopTeamApi {
     }
     return session
   }
+  private async readTaskProjection<T extends z.ZodType>(c: ConnectionRecord, path: string, schema: T): Promise<z.output<T>> {
+    if (!c.ownerId || !c.projectId || !path.startsWith(`/api/projects/${c.projectId}/`)) {
+      throw new DesktopTeamError('BINDING_CHANGED', '任务读取与已配对设备不匹配。')
+    }
+    const binding = this.readBinding(c)
+    const check = async (): Promise<void> => {
+      if (this.readBinding(await this.connection(c.connectionId, true)) !== binding) {
+        throw new DesktopTeamError('BINDING_CHANGED', '读取任务期间原团队连接身份已改变。')
+      }
+    }
+    await check()
+    let value: z.output<T>
+    let legacy = false
+    try {
+      value = await this.http.request(c.origin, path, schema, this.token(c), undefined, undefined, {
+        actorId: c.ownerId, deviceId: c.deviceId,
+        verifyLegacy: async () => {
+          legacy = true
+          await check()
+          await this.verifyActive(c)
+        }
+      })
+    } catch (error) {
+      if (!legacy) {
+        await check()
+        await this.noteError(c, error, path)
+      }
+      throw error
+    }
+    await check()
+    if (!legacy && (c.network !== 'reachable' || c.lastErrorCode)) {
+      await this.store.call({ op: 'update-connection', input: { connectionId: c.connectionId, network: 'reachable', errorCode: null } })
+      await check()
+    }
+    return value
+  }
   /** Native-only Jira callback claim; paired device credentials never leave this service. */
   async createJiraOAuthRelay(raw: JiraOAuthRelayCreate, isCurrent: () => boolean): Promise<JiraOAuthRelay> {
     return this.tracked(async () => {
@@ -701,11 +777,11 @@ export class DesktopTeamService implements DesktopTeamApi {
       }
       await assertCurrent()
       const c = await connection()
-      await this.verifyActive(c)
       return action(new TaskMaterialsTransport(pin, async (path, schema, body) => {
+        if (body !== undefined) await this.verifyActive(c)
         await connection()
         await assertCurrent()
-        const value = await this.request(c, path, schema, body)
+        const value = body === undefined ? await this.readTaskProjection(c, path, schema) : await this.request(c, path, schema, body)
         // A POST may already be committed when selection or device ownership changes.
         try { await connection(); await assertCurrent() }
         catch (error) { throw new DesktopTeamError(error instanceof DesktopTeamError ? error.code : 'BINDING_CHANGED', '原材料身份在请求期间变化，请回原身份核对命令。', body !== undefined) }
@@ -722,21 +798,76 @@ export class DesktopTeamService implements DesktopTeamApi {
     }
     // A disconnect/revocation while HTTP was in flight must not expose a stale grant.
     const current = await this.connection(c.connectionId, true)
-    if (current.origin !== c.origin || current.ownerId !== c.ownerId || current.deviceId !== c.deviceId || current.projectId !== c.projectId || current.pairingId !== c.pairingId) throw new DesktopTeamError('BINDING_CHANGED', '远程协作连接身份已改变', write)
+    if (this.readBinding(c) !== this.readBinding(current)) throw new DesktopTeamError('BINDING_CHANGED', '远程协作连接身份已改变', write)
     return value
   }
-  async cruxSnapshot(connectionId: string, options: { afterRevision?: number; waitMs?: number; expectedInstanceId?: string } = {}): Promise<CruxRemoteSnapshot> {
+  async cruxChanges(connectionId: string, cursor?: string, taskIds?: string[]): Promise<CruxChangePage> {
     return this.tracked(async () => {
-      const input = z.object({ afterRevision: z.number().int().nonnegative().safe().optional(), waitMs: z.number().int().min(0).max(8000).optional(), expectedInstanceId: z.string().uuid().optional() }).strict().parse(options)
       const c = await this.connection(connectionId, true)
-      await this.verifyActive(c)
+      const input = cruxChangeQuerySchema.parse({ cursor, cards: taskIds?.join(',') })
+      const query = input.cursor ? '?cursor=' + encodeURIComponent(input.cursor) : input.cards ? '?cards=' + input.cards : ''
+      // The head is itself authenticated and returns the bound person/device. A passive
+      // check needs neither a separate /session probe nor a write on every idle tick.
+      let page: CruxChangePage
+      const path = `/api/projects/${c.projectId}/crux/changes${query}`
+      try {
+        page = await this.http.request(c.origin, path, cruxChangePageSchema, this.token(c))
+      } catch (error) {
+        if (!(error instanceof DesktopTeamError && error.code === 'NOT_FOUND')) await this.noteError(c, error, path)
+        throw error
+      }
+      const current = await this.connection(connectionId, true)
+      if (page.projectId !== c.projectId || page.actorId !== c.ownerId || page.deviceId !== c.deviceId ||
+        this.readBinding(current) !== this.readBinding(c)) {
+        throw new DesktopTeamError('BINDING_CHANGED', '进度核对期间原团队连接身份已改变')
+      }
+      return page
+    })
+  }
+  async cruxSnapshot(connectionId: string, options: { afterRevision?: number; waitMs?: number; expectedInstanceId?: string } = {}): Promise<CruxRemoteSnapshot> {
+    desktopConnectionIdSchema.parse(connectionId)
+    const input = z.object({ afterRevision: z.number().int().nonnegative().safe().optional(), waitMs: z.number().int().min(0).max(8000).optional(), expectedInstanceId: z.string().uuid().optional() }).strict().parse(options)
+    const immediate = input.waitMs === undefined && input.afterRevision === undefined
+    const read = async (): Promise<CruxRemoteSnapshot> => {
+      const c = await this.connection(connectionId, true)
+      const binding = this.readBinding(c)
+      const previous = this.recentProjection
+      if (immediate && previous?.binding === binding && previous.expires > performance.now()) {
+        const snapshot = previous.value
+        const head = await this.cruxChanges(connectionId).catch(error => {
+          if (error instanceof DesktopTeamError && error.code === 'NOT_FOUND') return null
+          throw error
+        })
+        if (head && head.instanceId === snapshot.instanceId && head.epoch === snapshot.epoch &&
+          head.revision === snapshot.revision && head.authorizationRevision === snapshot.authorizationRevision &&
+          head.actorId === snapshot.actor.id && head.deviceId === c.deviceId && head.projectId === snapshot.projectId &&
+          this.readBinding(await this.connection(connectionId, true)) === binding) {
+          return this.verifyCruxSnapshot(c, { ...structuredClone(snapshot), serverTime: head.serverTime }, false, input.expectedInstanceId)
+        }
+      }
       const query = new URLSearchParams()
       if (input.afterRevision !== undefined) query.set('afterRevision', String(input.afterRevision))
       if (input.waitMs !== undefined) query.set('waitMs', String(input.waitMs))
-      const value = await this.request(c, `/api/projects/${c.projectId}/crux/snapshot${query.size ? '?' + query : ''}`, cruxRemoteSnapshotSchema)
+      const value = await this.readTaskProjection(c, `/api/projects/${c.projectId}/crux/snapshot${query.size ? '?' + query : ''}`, cruxRemoteSnapshotSchema)
       // Revision ordering belongs to one instance/epoch. The coordinator owns
       // that durable head and must observe restore replies, including lower revisions.
-      return this.verifyCruxSnapshot(c, value, false, input.expectedInstanceId)
+      const verified = await this.verifyCruxSnapshot(c, value, false, input.expectedInstanceId)
+      if (immediate) this.recentProjection = { binding, expires: performance.now() + 5000, value: structuredClone(verified) }
+      return verified
+    }
+    return immediate ? this.batchRead(`snapshot:${connectionId}:${input.expectedInstanceId ?? ''}`, read) : this.tracked(read)
+  }
+  private readBinding(c: ConnectionRecord): string {
+    return canonicalTeamJson([c.connectionId, c.accountId ?? null, this.binding(c), c.accessGeneration, hash(c.encryptedToken)])
+  }
+  async taskImportHistory(connectionId: string, raw: unknown): Promise<TaskHistoryResult> {
+    return this.tracked(async () => {
+      const input = historyQuerySchema.parse(raw)
+      const connection = await this.connection(connectionId, true)
+      if (connection.ownerId !== input.actorId || connection.projectId !== input.task.projectId) {
+        throw new DesktopTeamError('BINDING_CHANGED', '历史材料与当前团队连接不匹配。')
+      }
+      return readTaskHistory(input, (path, schema) => this.readTaskProjection(connection, path, schema))
     })
   }
   /** Main-only fresh development facts; each source read obtains a new server response. */
@@ -744,8 +875,7 @@ export class DesktopTeamService implements DesktopTeamApi {
     return this.tracked(async () => {
       const task = teamTaskProgressResourceIdSchema.parse(taskId), instance = z.string().uuid().parse(expectedInstanceId)
       const c = await this.connection(connectionId, true)
-      await this.verifyActive(c)
-      const value = await this.request(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(task)}/development-context`, teamTaskDevelopmentContextSchema)
+      const value = await this.readTaskProjection(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(task)}/development-context`, teamTaskDevelopmentContextSchema)
       await this.verifyCruxSnapshot(c, value.snapshot, false, instance)
       if (value.inputs.taskId !== task) throw new DesktopTeamError('BINDING_CHANGED', '开发上下文不属于原任务')
       return value
@@ -855,8 +985,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   async cruxTaskProgress(connectionId: string, taskId: string, expectedInstanceId?: string): Promise<TeamTaskProgressDto> {
     return this.tracked(async () => {
       const id = teamTaskProgressResourceIdSchema.parse(taskId), c = await this.connection(connectionId, true)
-      await this.verifyActive(c)
-      const value = await this.request(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(id)}/progress`, teamTaskProgressDtoSchema)
+      const value = await this.readTaskProjection(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(id)}/progress?execution=1`, teamTaskProgressDtoSchema)
       await this.verifyTaskProgress(c, id, value, false, expectedInstanceId)
       return value
     })
@@ -904,8 +1033,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   async taskCodeResource(connectionId: string, taskId: string, expected: { instanceId: string; epoch: string }): Promise<TeamTaskCodeResourceDto> {
     return this.tracked(async () => {
       const id = teamCodeResourceScopeIdSchema.parse(taskId), c = await this.connection(connectionId, true)
-      await this.verifyActive(c)
-      const result = await this.request(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(id)}/code-resource`, teamTaskCodeResourceDtoSchema)
+      const result = await this.readTaskProjection(c, `/api/projects/${c.projectId}/crux/tasks/${encodeURIComponent(id)}/code-resource`, teamTaskCodeResourceDtoSchema)
       if (result.projectId !== c.projectId || result.instanceId !== expected.instanceId || result.epoch !== expected.epoch || result.taskId !== id) {
         throw new DesktopTeamError('BINDING_CHANGED', '任务代码资源不属于原服务或任务')
       }
@@ -1019,13 +1147,32 @@ export class DesktopTeamService implements DesktopTeamApi {
     })
   }
   async connectionContext(connectionId: string): Promise<DesktopTeamConnectionContext> {
-    return this.tracked(async () => {
-      const c = await this.connection(connectionId, true), session = await this.verifyActive(c)
+    desktopConnectionIdSchema.parse(connectionId)
+    return this.batchRead(`connection:${connectionId}`, async () => {
+      const c = await this.connection(connectionId, true)
+      if (this.legacyConnectionHead?.origin !== c.origin || this.legacyConnectionHead.expires <= performance.now()) {
+        try {
+          const head = await this.readTaskProjection(c, `/api/projects/${c.projectId}/crux/connection`, cruxConnectionHeadSchema)
+          if (!head.person.active || head.person.userId !== c.ownerId || head.deviceId !== c.deviceId || head.project.projectId !== c.projectId) {
+            const error = new DesktopTeamError('BINDING_CHANGED', '当前项目身份不属于原设备和账号')
+            await this.noteError(c, error)
+            throw error
+          }
+          return { person: head.person, project: head.project }
+        } catch (error) {
+          if (!(error instanceof DesktopTeamError && error.code === 'NOT_FOUND' && error.transport?.status === 404)) throw error
+          this.legacyConnectionHead = { origin: c.origin, expires: performance.now() + 60_000 }
+        }
+      }
+      const session = await this.verifyActive(c)
       let cursor: string | undefined
       for (let pageIndex = 0; pageIndex < 50; pageIndex++) {
         const query = new URLSearchParams({ limit: '100' }); if (cursor) query.set('cursor', cursor)
         const page = await this.request(c, '/api/projects?' + query, teamPageSchema(teamProjectSchema)), project = page.items.find((item) => item.projectId === c.projectId)
-        if (project) return { person: session.person, project }
+        if (project) {
+          if (this.readBinding(await this.connection(connectionId, true)) !== this.readBinding(c)) throw new DesktopTeamError('BINDING_CHANGED', '核对项目期间原团队连接身份已改变。')
+          return { person: session.person, project }
+        }
         if (!page.hasMore) { const error = new DesktopTeamError('FORBIDDEN', '原设备绑定的项目已不在当前授权列表中'); await this.noteError(c, error); throw error }
         if (!page.nextCursor || page.nextCursor === cursor) throw new DesktopTeamError('CURSOR_CONFLICT', '项目身份列表游标没有前进，请重新核对')
         cursor = page.nextCursor
@@ -1138,6 +1285,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   }
   async disconnect(connectionId: string): Promise<DesktopTeamConnection> {
     return this.tracked(async () => {
+    this.recentProjection = undefined
     const c = await this.connection(connectionId)
     writeTaskProgressCredential(this.options.dataDir, c, null, this.protection)
     writeBusinessHookCredential(this.options.dataDir, c, null, this.protection)
@@ -1319,6 +1467,7 @@ export class DesktopTeamService implements DesktopTeamApi {
   }
   async cachedSnapshot(connectionId: string): Promise<DesktopTeamSnapshot | null> { return this.tracked(async () => { await this.connection(connectionId, true); return this.store.call({ op: 'snapshot-read', input: connectionId }) }) }
   async close(): Promise<void> {
+    this.recentProjection = undefined
     if (this.closed) return
     if (this.closingTask) return this.closingTask
     this.closing = true

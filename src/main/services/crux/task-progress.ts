@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { z } from 'zod'
-import { cruxProgressQuerySchema, cruxProgressReportSchema, type CruxProgressApi, type CruxProgressQuery, type CruxProgressResult, type CruxProgressValue } from '../../../shared/crux-task-progress'
+import { cruxProgressQuerySchema, cruxProgressReportSchema, cruxTaskCardsQuerySchema, type CruxTaskCardsResult, type CruxProgressApi, type CruxProgressQuery, type CruxProgressResult, type CruxProgressValue } from '../../../shared/crux-task-progress'
 import { taskProgressPinSchema, type TaskProgressNativeInput, type TaskProgressPin } from '../../../shared/crux-task-progress-native'
 import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
 import type { DesktopTeamConnection } from '../../../shared/team-desktop'
@@ -8,8 +8,9 @@ import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
 import { withDesktopTeamService } from '../team-desktop'
 import { DesktopTeamError } from '../team-platform'
 import { runtimeCall } from '../daemon-client/runtime'
-import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } from './connection-service'
+import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus, cruxWorkspaceCurrentView } from './connection-service'
 import type { TaskProgressNativeView } from './task-progress-runtime'
+import { authorizedTaskCards } from '../../../shared/crux-task-sync'
 
 export const taskProgressNativeCall = <T>(input: TaskProgressNativeInput): Promise<T> => runtimeCall<T, 'runtime.cruxProgress'>('', 'runtime.cruxProgress', input)
 const codeOf = (error: unknown): string => error && typeof error === 'object' && 'code' in error ? String(error.code) : 'STORE_UNAVAILABLE'
@@ -78,8 +79,8 @@ export class CruxTaskProgressService implements CruxProgressApi {
       || context.actorId !== pin.ownerId || context.projectId !== pin.projectId) throw new DesktopTeamError('BINDING_CHANGED', '原绑定与当前登录身份不一致')
     await this.connection(pin)
   }
-  private async capture(query: CruxProgressQuery): Promise<{ pin: TaskProgressPin }> {
-    const before = await this.current(query), view = await cruxWorkspaceSnapshot(), after = await this.current(query)
+  private async capture(query: CruxProgressQuery, passive = false): Promise<{ pin: TaskProgressPin }> {
+    const before = await this.current(query), view = await (passive ? cruxWorkspaceCurrentView() : cruxWorkspaceSnapshot()), after = await this.current(query)
     if (view.context.state !== 'connected' || before.key !== after.key || before.actorId !== after.actorId || before.epoch !== after.epoch || before.instanceId !== after.instanceId
       || view.context.epoch !== after.epoch || view.context.actorId !== after.actorId) throw new DesktopTeamError('NETWORK_UNAVAILABLE', '当前正式任务身份尚未得到服务器确认')
     const c = await withDesktopTeamService(async service => (await service.connections()).find(entry => entry.connectionId === after.connectionId))
@@ -118,10 +119,29 @@ export class CruxTaskProgressService implements CruxProgressApi {
         error instanceof DesktopTeamError || error instanceof Error && code.startsWith('E_') ? error.message : error instanceof z.ZodError ? '任务进度参数无效' : '任务进度尚未确认，请核对原绑定与会话后重试', { ...(value ? { value } : {}), outcomeUnknown: uncertain(error) || Boolean(value?.local?.outcomeUnknown), progressCode: code })
     }
   }
+  async cards(raw: unknown): Promise<CruxTaskCardsResult> {
+    const generation = cruxWorkspaceGeneration()
+    try {
+      const { workspaceKey, taskIds } = cruxTaskCardsQuerySchema.parse(raw)
+      const context = await cruxWorkspaceStatus()
+      const connection = context.connectionId
+      if (!connection || workspaceKey !== context.key || context.state !== 'connected') throw Error()
+      const page = await withDesktopTeamService(service => service.cruxChanges(connection, undefined, taskIds), 'passive')
+      const current = await cruxWorkspaceStatus()
+      if (generation !== cruxWorkspaceGeneration() || current.connectionId !== connection || current.key !== workspaceKey) throw Error()
+      if (!page.cards) return ipcFail(IpcErrorCode.Version, '当前团队服务未提供任务进度摘要。')
+      return { ok: true, cards: authorizedTaskCards(page, current, taskIds), serverTime: page.serverTime }
+    } catch (error) {
+      if (error instanceof DesktopTeamError && (error.code === 'NOT_FOUND' || error.code === 'INVALID_INPUT')) {
+        return ipcFail(IpcErrorCode.Version, '当前团队服务未提供任务进度摘要。')
+      }
+      return ipcFail(IpcErrorCode.Unavailable, '暂时无法核对团队任务状态。')
+    }
+  }
   status(raw: unknown): Promise<CruxProgressResult> {
     return this.guarded(raw, async query => {
       let row = await this.nativeCall<TaskProgressNativeView | null>({ operation: 'read', query })
-      const scope = row ?? await this.capture(query)
+      const scope = row ?? await this.capture(query, true)
       const pin = scope.pin
       await this.assertOriginal(query, pin)
       const server = await withDesktopTeamService(service => service.cruxTaskProgress(pin.connectionId, pin.taskId, pin.instanceId))

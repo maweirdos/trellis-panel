@@ -6,6 +6,7 @@ import type { DesktopTeamService } from './team-platform'
 import { broadcastHostEvent as broadcastToWindows } from './host-event-sink'
 import { ipcEvent } from '../../shared/ipc-channels'
 import type { TeamDesktopChange } from '../../shared/team-desktop-bridge'
+import { isTaskSyncEvent } from '../../shared/crux-task-sync'
 
 let service: Promise<DesktopTeamService> | null = null
 let closed = false
@@ -99,16 +100,18 @@ async function instance(initialDelayMs = ACTIVE_POLL_INTERVAL_MS): Promise<Deskt
   return service
 }
 /** Register before any async work, so quit cannot close beneath an admitted call. */
-export async function withDesktopTeamService<T>(action: (value: DesktopTeamService) => Promise<T>): Promise<T> {
+export async function withDesktopTeamService<T>(action: (value: DesktopTeamService) => Promise<T>, activity?: 'passive'): Promise<T> {
   if (closed || admissionClosed) throw Object.assign(new Error('团队同步正在退出'), { code: 'SERVICE_CLOSED' })
-  lastForegroundActivityAt = Date.now()
-  idleBackoffStep = 0
-  clearIdleCloseTimer()
+  if (activity !== 'passive') {
+    lastForegroundActivityAt = Date.now()
+    idleBackoffStep = 0
+    clearIdleCloseTimer()
+  }
   const work = instance().then(action)
   pending.add(work)
   try { return await work } finally {
     pending.delete(work)
-    if (!closed && !admissionClosed && service) {
+    if (activity !== 'passive' && !closed && !admissionClosed && service) {
       if (backgroundIdle) schedule(ACTIVE_POLL_INTERVAL_MS)
       else wakeActivePolling()
     }
@@ -160,11 +163,11 @@ async function background(): Promise<boolean> {
       if (now >= state.syncAt) {
         state.syncAt = now + 10000
         const sync = await current.syncEvents(connection.connectionId)
-        if (sync.snapshotRequired || sync.page.items.length > 0) {
+        if (sync.snapshotRequired || sync.page.items.some(item => !isTaskSyncEvent(item))) {
           hadActiveWork = true
           if (!closed && !admissionClosed) await current.refreshSharedSnapshot(connection.connectionId)
+          changed(connection.connectionId)
         }
-        changed(connection.connectionId)
       }
       if (closed || admissionClosed) return
       // Walk bounded local pages across ticks. Never reset an uncertain dispatch

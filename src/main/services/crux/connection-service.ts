@@ -14,7 +14,7 @@ import type { TeamGitlabOwnerBinding, TeamGitlabConnectionStatus } from '../inte
 import type { VerifiedGitlabIdentity } from '../integrations/types'
 
 export type CruxConnectionServiceDependencies = {
-  withService: <T>(work: (service: DesktopTeamService) => Promise<T>) => Promise<T>
+  withService: <T>(work: (service: DesktopTeamService) => Promise<T>, activity?: 'passive') => Promise<T>
   notify: (channel: typeof ipcEvent.cruxWorkspaceChanged | typeof ipcEvent.integrationsChanged, payload: CruxWorkspaceContext | undefined) => void
   ensureGitlab?: (identity: VerifiedGitlabIdentity, owner: TeamGitlabOwnerBinding, signal: AbortSignal) => Promise<TeamGitlabConnectionStatus>
 }
@@ -23,9 +23,9 @@ export function configureCruxConnectionService(value: CruxConnectionServiceDepen
   if (dependencies || client || stopped) throw new Error('团队协作运行时只能在初始化前配置一次')
   dependencies = Object.freeze({ ...value })
 }
-function withService<T>(work: (service: DesktopTeamService) => Promise<T>): Promise<T> {
+function withService<T>(work: (service: DesktopTeamService) => Promise<T>, activity?: 'passive'): Promise<T> {
   if (!dependencies) throw new CruxRemoteClientError('SERVICE_UNCONFIGURED', '团队协作远端服务尚未配置')
-  return dependencies.withService(work)
+  return dependencies.withService(work, activity)
 }
 
 let client: Promise<CruxRemoteClient> | null = null
@@ -54,7 +54,7 @@ async function instance(restoreSelection = true): Promise<CruxRemoteClient> {
   if (stopped) throw new CruxRemoteClientError('SERVICE_CLOSED', '团队协作服务正在退出')
   if (!client) {
     client = (async () => {
-      const value = new CruxRemoteClient({ dataDir: getUserDataPath(), withService: (work) => withService((service) => work(service)), onChanged: (context, viewFingerprint) => {
+      const value = new CruxRemoteClient({ dataDir: getUserDataPath(), withService: (work, activity) => withService((service) => work(service), activity), onChanged: (context, viewFingerprint) => {
         localSourceSelected = context.state === 'local'
         const fingerprint = JSON.stringify([context, viewFingerprint ?? null])
         if (fingerprint === lastContext) return
@@ -196,7 +196,8 @@ export async function pendingCruxWorkspace(expectedScopeKey = 'local'): Promise<
   if (generation !== workspaceGeneration || value.status().key !== expectedScopeKey) throw new CruxRemoteClientError('SCOPE_CHANGED', '协作空间已切换，请核对原操作。', false, false, value.status())
   return value.pending().map((entry) => {
     const input = entry.command.operation === 'createTask' ? cruxMutationInputSchemas.createTask.parse(entry.command.input) : undefined
-    return { commandId: entry.commandId, operation: entry.command.operation, state: entry.state, outcomeUnknown: entry.outcomeUnknown, errorCode: entry.errorCode, createdAt: entry.createdAt,
+    const retired = context.state === 'connected' && context.epoch && entry.command.expectedEpoch !== context.epoch
+    return { commandId: entry.commandId, operation: entry.command.operation, state: retired ? 'retired' : entry.state, outcomeUnknown: entry.outcomeUnknown, errorCode: entry.errorCode, createdAt: entry.createdAt,
       ...(input?.handoff ? { taskHandoff: { id: input.handoff.id, spaceId: input.spaceId, creatorId: input.creatorId } } : {}) }
   })
 }
