@@ -945,7 +945,10 @@ export function ReasoningDisclosureRow({
         <button
           ref={triggerRef}
           type="button"
-          className="conversation-work-summary-trigger"
+          className={clsx(
+            'conversation-work-summary-trigger',
+            streaming && 'my-work-running-sweep'
+          )}
           data-transcript-disclosure={hasMoreBody || undefined}
           aria-expanded={hasMoreBody ? open : undefined}
           aria-controls={hasMoreBody && open ? panelId : undefined}
@@ -959,7 +962,7 @@ export function ReasoningDisclosureRow({
             <Brain size={13} />
           </span>
           <span className="conversation-work-summary-kind">思考</span>
-          <span className={clsx('conversation-work-summary-text', streaming && 'conversation-live-label')}>
+          <span className={clsx('conversation-work-summary-text', streaming && 'conversation-live-label my-shimmer-text')}>
             {headline}
           </span>
           {durationText && (
@@ -1015,7 +1018,17 @@ export function WorkLogGroup({
   const runningEntry = [...entries].reverse().find((entry) => entry.state === 'running')
   const runningPresented = runningEntry ? presentWorkEntry(runningEntry) : undefined
   const isRunning = Boolean(runningEntry)
+  const wasRunningRef = useRef(isRunning)
+  const [doneFlash, setDoneFlash] = useState(false)
   const { summary, category, hasFailure, failureCount, singleHint } = summarizeWorkEntries(entries)
+  useEffect(() => {
+    const finishedCleanly = wasRunningRef.current && !isRunning && !hasFailure
+    wasRunningRef.current = isRunning
+    if (!finishedCleanly) return
+    setDoneFlash(true)
+    const timer = window.setTimeout(() => setDoneFlash(false), 450)
+    return () => window.clearTimeout(timer)
+  }, [isRunning, hasFailure])
   const glyphs: readonly ActionGlyphKind[] = [category]
   const heading = isRunning
     ? `正在${runningPresented?.label ?? '执行工具'}`
@@ -1046,7 +1059,11 @@ export function WorkLogGroup({
         <button
           ref={triggerRef}
           type="button"
-          className="conversation-work-summary-trigger"
+          className={clsx(
+            'conversation-work-summary-trigger',
+            isRunning && 'my-work-running-sweep',
+            doneFlash && 'my-work-done-flash'
+          )}
           data-transcript-disclosure
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}

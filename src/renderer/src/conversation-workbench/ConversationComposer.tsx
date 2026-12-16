@@ -614,38 +614,42 @@ export function ConversationComposer({
         if (attachmentAvailable && !attachmentPending) void intake.addFiles(Array.from(event.dataTransfer.files))
       }}>
       {draftReferences}
-      {(send.references.length > 0 || send.attachments.length > 0) && <div className="acp-source-references">
-        {send.attachments.map(attachment => <div className="acp-source-chip conversation-context-chip" data-kind="file" key={attachment.id}>
-          {attachment.type === 'image' ? <Image size={14} aria-hidden="true" /> : <FileIcon size={14} aria-hidden="true" />}
-          <span title={attachment.name}>{attachment.name}</span>
-          <button type="button" className="my-icon-control" aria-label={`移除附件 ${attachment.name}`}
-            disabled={!attachmentAvailable || attachmentPending}
-            onClick={() => void intake.remove(attachment.id)}><X size={13} aria-hidden="true" /></button>
-        </div>)}
-        {send.references.map(reference => {
-          const isArtifactComments = reference.id.startsWith('artifact-annotations:')
-          const previewTitle = reference.text ? formatArtifactCommentsTextForDisplay(reference.text) : reference.label
-          const removeLabel = isArtifactComments
-            ? `从本次发送中移除${reference.label}（不删除画布批注）`
-            : `移除${reference.label}`
-          return (
-            <div className="acp-source-chip conversation-context-chip" data-kind="citation" key={reference.id}>
-              <Quote size={14} aria-hidden="true" />
-              <span title={previewTitle}>{reference.label}</span>
-              <button
-                type="button"
-                className="my-icon-control"
-                title={removeLabel}
-                aria-label={removeLabel}
-                disabled={!interactive}
-                onClick={() => send.removeReference(reference.id)}
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
-            </div>
-          )
-        })}
-      </div>}
+      <div className="my-attach-tray" data-open={(send.references.length > 0 || send.attachments.length > 0) ? 'true' : undefined}>
+        <div className="my-attach-tray-inner">
+          {(send.references.length > 0 || send.attachments.length > 0) && <div className="acp-source-references">
+            {send.attachments.map(attachment => <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="file" key={attachment.id}>
+              {attachment.type === 'image' ? <Image size={14} aria-hidden="true" /> : <FileIcon size={14} aria-hidden="true" />}
+              <span title={attachment.name}>{attachment.name}</span>
+              <button type="button" className="my-icon-control" aria-label={`移除附件 ${attachment.name}`}
+                disabled={!attachmentAvailable || attachmentPending}
+                onClick={() => void intake.remove(attachment.id)}><X size={13} aria-hidden="true" /></button>
+            </div>)}
+            {send.references.map(reference => {
+              const isArtifactComments = reference.id.startsWith('artifact-annotations:')
+              const previewTitle = reference.text ? formatArtifactCommentsTextForDisplay(reference.text) : reference.label
+              const removeLabel = isArtifactComments
+                ? `从本次发送中移除${reference.label}（不删除画布批注）`
+                : `移除${reference.label}`
+              return (
+                <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="citation" key={reference.id}>
+                  <Quote size={14} aria-hidden="true" />
+                  <span title={previewTitle}>{reference.label}</span>
+                  <button
+                    type="button"
+                    className="my-icon-control"
+                    title={removeLabel}
+                    aria-label={removeLabel}
+                    disabled={!interactive}
+                    onClick={() => send.removeReference(reference.id)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>}
+        </div>
+      </div>
       {attachmentPending && <p className="my-activity-note px-4 pt-2" role="status">
         <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在准备附件…
       </p>}
@@ -929,7 +933,7 @@ export function ConversationComposer({
             title="插话（Alt+Enter）" disabled={!allowSend || stopPending} onClick={() => submit(true)}>插话</button>}
           {showSend && <button type="submit" className="my-icon-control shrink-0" title={sendLabel} aria-label={sendLabel}
             disabled={!canAttemptSend || stopPending || stopped}>
-            <ArrowUp size={16} aria-hidden="true" />
+            <ArrowUp key="send-glyph" size={16} className="my-composer-action-morph" aria-hidden="true" />
           </button>}
           {showForceStop && <Button type="button" size="sm" variant="outline" className="shrink-0"
             title="引擎未响应停止请求，点击强制终止当前回合"
@@ -940,8 +944,9 @@ export function ConversationComposer({
             <button type="button" className="my-icon-control conversation-composer-primary-stop shrink-0"
               title={stopLabel} aria-label={stopLabel} disabled={!interactive || stopPending || stopped} onClick={triggerStop}
               aria-busy={stopPending || undefined}>
-              {stopPending ? <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                : stopped ? <Check size={15} aria-hidden="true" /> : <Square size={12} fill="currentColor" aria-hidden="true" />}
+              {stopPending ? <LoaderCircle key="stop-pending" size={15} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                : stopped ? <Check key="stop-landed" size={15} className="my-check-draw" aria-hidden="true" />
+                  : <Square key="stop-glyph" size={12} fill="currentColor" className="my-composer-action-morph" aria-hidden="true" />}
             </button>
           )}
           {showResume && (

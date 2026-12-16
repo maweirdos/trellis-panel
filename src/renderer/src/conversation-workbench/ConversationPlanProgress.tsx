@@ -165,6 +165,13 @@ export function ConversationHeaderPlanMenu({
             <span className="conversation-header-plan-card-title">任务进度</span>
             <span className="conversation-header-plan-card-fraction tabular-nums">{completed}/{total}</span>
           </div>
+          <div className="my-plan-progress-track" aria-hidden="true">
+            <div
+              className="my-plan-progress-fill"
+              data-all-done={finished ? 'true' : undefined}
+              style={{ width: `${Math.round((completed / total) * 100)}%` }}
+            />
+          </div>
           {item.explanation && (
             <p className="my-item-description conversation-header-plan-explanation">{item.explanation}</p>
           )}
@@ -180,7 +187,7 @@ export function ConversationHeaderPlanMenu({
                   <span className="conversation-header-plan-rail" aria-hidden="true">
                     <span className="conversation-header-plan-node" title={label}>
                       {state === 'done' ? (
-                        <Check size={10} strokeWidth={2.6} />
+                        <Check size={10} strokeWidth={2.6} className="my-check-draw" />
                       ) : state === 'running' ? (
                         <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" />
                       ) : state === 'pending' ? (
@@ -191,7 +198,7 @@ export function ConversationHeaderPlanMenu({
                     </span>
                     {!isLast && (
                       <span
-                        className="conversation-header-plan-connector"
+                        className="conversation-header-plan-connector my-plan-connector-flow"
                         data-completed={state === 'done' ? 'true' : undefined}
                       />
                     )}
@@ -292,7 +299,7 @@ export function ConversationPlanProgress({ item, run, reveal = false, onQuote }:
                   {isStepRunning ? (
                     <LoaderCircle size={14} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
                   ) : (
-                    <Icon size={state === 'pending' ? 10 : 14} aria-hidden="true" />
+                    <Icon size={state === 'pending' ? 10 : 14} aria-hidden="true" className={state === 'done' ? 'my-check-draw' : undefined} />
                   )}
                 </span>
                 <span className="conversation-plan-step-text"><span className="sr-only">{label}，</span>{step.text}

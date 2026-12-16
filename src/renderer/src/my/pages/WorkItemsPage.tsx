@@ -48,12 +48,14 @@ import {
   DropdownItem,
   EmptyState,
   LabelPill,
+  NumberTicker,
   SearchInput,
   Segmented,
   Switch,
   Tabs,
   Tooltip,
-  formatDate
+  formatDate,
+  useFlipList
 } from '../ui'
 import { LayoutIcon, PriorityIcon, StateGroupIcon } from '../icons'
 import { PAGE_LAYOUTS, PageHeader, PageLayout } from '../layout/PageLayout'
@@ -1054,6 +1056,7 @@ function BoardCard({
     <div
       role="button"
       tabIndex={0}
+      data-flip-id={issue.id}
       draggable={draggable}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/my-issue-id', issue.id)
@@ -1140,9 +1143,12 @@ function BoardLayout({
   onOpenContextMenu: (target: WorkItemContextTarget) => void
 }): JSX.Element {
   const source = useWorkItemsSource()
+  const boardCanvasRef = useRef<HTMLDivElement>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [pinnedEmpty, setPinnedEmpty] = useState<string[]>([])
+  const boardOrderKey = groups.map((g) => `${g.key}:${g.issues.map((i) => i.id).join(',')}`).join('|')
+  useFlipList(boardCanvasRef, boardOrderKey, { enabled: !dragging })
 
   const canMoveToState = (stateId: string): boolean => {
     if (!dragging) return false
@@ -1205,7 +1211,7 @@ function BoardLayout({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="my-scrollbar my-board-canvas min-h-0 flex-1">
+      <div ref={boardCanvasRef} className="my-scrollbar my-board-canvas min-h-0 flex-1">
       {shown.map((g) => {
         const isCollapsed = collapsed.has(g.key)
         const ephemeral = isEphemeralDropTarget(g)
@@ -1255,7 +1261,7 @@ function BoardLayout({
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <GroupBadge meta={g.meta} size={13} />
                 <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
-                <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">{g.issues.length}</span>
+                <NumberTicker value={g.issues.length} className="shrink-0 text-my-xs text-my-tertiary" />
               </div>
               <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 {isPinnedEmpty && (

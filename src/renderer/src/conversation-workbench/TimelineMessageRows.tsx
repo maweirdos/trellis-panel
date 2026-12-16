@@ -6,7 +6,7 @@ import type { AssistantCitation } from '../../../shared/conversation/assistantCi
 import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
 import { userMessageText } from './threadProjectionModel'
 import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
-import { Checkbox } from '../my/ui'
+import { Checkbox, CopyMorphIcon, ShimmerText } from '../my/ui'
 import { AgentActivityMark } from '../acp/AgentActivityMark'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
@@ -102,9 +102,7 @@ function MessageCopyButton({ message, user, copyText }: { message: ConversationM
     <button type="button" className="my-icon-control" title={label}
       aria-label={copy.status === 'error' ? `重试${label}` : label} aria-disabled={copying}
       onClick={() => { if (!copying) void copy.copy(copyText ?? message.text) }}>
-      {copy.status === 'copied' ? <Check size={13} aria-hidden="true" />
-        : copy.status === 'error' ? <TriangleAlert size={13} aria-hidden="true" />
-          : <Copy size={13} aria-hidden="true" />}
+      <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={13} />
     </button>
     <span role="status" className={copy.status === 'error' ? 'conversation-message-copy-error' : 'conversation-sr-only'}>
       {copy.status === 'error' ? '复制失败，请重试或选择文字复制' : copy.status === 'copied' ? '已复制' : ''}
@@ -528,7 +526,9 @@ export function WorkingTimelineRow({ identity, startedAt, label, showStatus, wai
       {identity}
       <span className="conversation-working-status" role="status">
         {waitingForUser ? <Clock size={13} aria-hidden="true" /> : !identity ? <AgentActivityMark /> : null}
-        <span className="truncate">{visibleStatus}</span>
+        <ShimmerText active={!waitingForUser} phaseKey={visibleStatus} className="truncate">
+          {visibleStatus}
+        </ShimmerText>
       </span>
       {startedAt && <span className="conversation-working-time" role="timer">{elapsed}</span>}
     </div>

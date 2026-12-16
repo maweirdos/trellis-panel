@@ -3,6 +3,7 @@ import { LegendList, type LegendListRef } from '@legendapp/list/react'
 import { flushSync } from 'react-dom'
 import { ArrowDown, Info, RotateCw } from 'lucide-react'
 import { AgentActivityMark } from '../acp/AgentActivityMark'
+import { MOTION_EXIT_MS, usePresence } from '../my/motion'
 import { Button, Tooltip } from '../my/ui'
 import { ConversationPlanProgress, currentPlanStep } from './ConversationPlanProgress'
 import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
@@ -670,7 +671,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   ) : null
   const timelineFooter = <>{!workingAnchor && workingRow}{footer}</>
   const showReturn = !follow && endPosition === 'away' && !inlineEdit && Boolean(assistantIdentity)
-  const liveStep = showReturn && workingIndex >= 0 && !workingWaitingForUser && !stopping &&
+  const returnPresence = usePresence(showReturn, MOTION_EXIT_MS)
+  const liveStep = returnPresence.mounted && workingIndex >= 0 && !workingWaitingForUser && !stopping &&
     ![...minimapInView].some(index => minimapItems[index]?.rowIndex === workingIndex)
     ? currentStepLabel(rows, workingIndex) : undefined
   const contentClass = 'my-conversation-column acp-transcript-content conversation-timeline-content'
@@ -781,7 +783,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         }}
       />}
       {sourceThreadId && onCite && <AssistantSelectionToolbar viewport={scrollElement} threadId={sourceThreadId} onCite={onCite} onSideChatQuote={onSideChatQuote} />}
-      {showReturn && <div className="conversation-return-anchor"><Tooltip label="回到最新消息">
+      {returnPresence.mounted && <div className="conversation-return-anchor my-jump-pill" data-state={returnPresence.state}><Tooltip label="回到最新消息">
         <button type="button" className="conversation-return-latest"
           aria-label={liveStep ? `回到最新消息，当前步骤：${liveStep}` : '回到最新消息'}
           onMouseDown={event => event.preventDefault()}
