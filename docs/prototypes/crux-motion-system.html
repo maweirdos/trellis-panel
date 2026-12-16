@@ -1,0 +1,3183 @@
+<!doctype html>
+<html lang="zh-CN" data-my-theme="light" data-feel="fluid" data-speed="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crux 动效系统原型</title>
+<style>
+/* ==========================================================================
+   Crux Canonical Design Tokens (Synced with packages/workspace-ui/src/styles/my-tokens.css)
+   Light / Dark / Midnight · Unified 10px Radius · Opaque Elevated Surfaces
+   ========================================================================== */
+:root {
+  --my-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+  --my-font-mono: ui-monospace, 'SFMono-Regular', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --my-radius-none: 0;
+  --my-radius-base: 10px;
+  --my-radius-composer: 16px;
+  --my-radius-full: 9999px;
+
+  /* Global Motion Scale (1x normal, 2.85x = ~0.35x slow-mo inspection) */
+  --motion-scale: 1;
+
+  /* Canonical Easing Curves */
+  --my-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --my-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --my-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --my-ease-spring-subtle: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --my-ease-snappy: cubic-bezier(0.2, 0.85, 0.25, 1);
+  --my-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Fluid Preset (Recommended Crux Target Feel) */
+  --dur-micro: calc(105ms * var(--motion-scale));
+  --dur-fast: calc(160ms * var(--motion-scale));
+  --dur-exit: calc(130ms * var(--motion-scale));
+  --dur-page: calc(185ms * var(--motion-scale));
+  --dur-disclosure: calc(230ms * var(--motion-scale));
+  --dur-reveal: calc(220ms * var(--motion-scale));
+  --dur-clamp: calc(280ms * var(--motion-scale));
+  --dur-normal: calc(220ms * var(--motion-scale));
+  --dur-slow: calc(320ms * var(--motion-scale));
+
+  --shift-xs: 4px;
+  --shift-sm: 7px;
+  --shift-md: 12px;
+  --shift-drawer: 24px;
+  --pop-scale: 0.965;
+}
+
+/* Subtle Preset (Current Baseline — almost invisible) */
+html[data-feel='subtle'] {
+  --dur-micro: calc(95ms * var(--motion-scale));
+  --dur-fast: calc(140ms * var(--motion-scale));
+  --dur-exit: calc(115ms * var(--motion-scale));
+  --dur-page: calc(140ms * var(--motion-scale));
+  --dur-disclosure: calc(180ms * var(--motion-scale));
+  --dur-reveal: calc(160ms * var(--motion-scale));
+  --dur-clamp: calc(220ms * var(--motion-scale));
+  --dur-normal: calc(180ms * var(--motion-scale));
+  --dur-slow: calc(240ms * var(--motion-scale));
+  --shift-xs: 2px;
+  --shift-sm: 4px;
+  --shift-md: 8px;
+  --shift-drawer: 16px;
+  --pop-scale: 0.988;
+}
+
+/* Slow-motion Microscope Mode (0.35x speed) */
+html[data-speed='slow'] {
+  --motion-scale: 2.85;
+}
+
+/* Reduced Motion Live Preview */
+html[data-feel='reduced'] {
+  --motion-scale: 0;
+}
+html[data-feel='reduced'] *,
+html[data-feel='reduced'] *::before,
+html[data-feel='reduced'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+  scroll-behavior: auto !important;
+}
+html[data-feel='reduced'] .my-brand-motion :is(.my-brand-unit, .my-brand-eye) {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+/* ---------------- Theme 1: Light (Paper White, strict R=G=B) ---------------- */
+html[data-my-theme='light'] {
+  color-scheme: light;
+  --my-bg-shell: #f5f5f5;
+  --my-bg-sidebar: #f9f9f9;
+  --my-bg-canvas: #ffffff;
+  --my-bg-panel: #ffffff;
+  --my-bg-panel-header: #fafafa;
+  --my-bg-elevated: #ffffff;
+  --my-bg-input: #ffffff;
+  --my-bg-layer-1: #fbfbfb;
+  --my-bg-layer-3: #f3f3f3;
+  --my-bg-hover: color-mix(in oklab, #141414 5.5%, transparent);
+  --my-bg-active: color-mix(in oklab, #141414 9%, transparent);
+  --my-bg-menu-hover: color-mix(in oklab, #141414 8%, transparent);
+  --my-bg-backdrop: rgba(20, 20, 20, 0.24);
+
+  --my-txt-primary: #141414;
+  --my-txt-secondary: #525252;
+  --my-txt-tertiary: #737373;
+  --my-txt-on-primary: #ffffff;
+
+  --my-border-subtle: color-mix(in oklab, #141414 8%, transparent);
+  --my-border-strong: color-mix(in oklab, #141414 15%, transparent);
+  --my-border-input: #e2e2e2;
+
+  --my-info: #0070f3;
+  --my-info-bg: color-mix(in oklab, #0070f3 10%, transparent);
+  --my-success: #16803c;
+  --my-success-bg: color-mix(in oklab, #16803c 11%, transparent);
+  --my-warning: #b45309;
+  --my-warning-bg: color-mix(in oklab, #b45309 11%, transparent);
+  --my-danger: #cf222e;
+  --my-danger-bg: color-mix(in oklab, #cf222e 11%, transparent);
+
+  --my-focus-ring: color-mix(in oklab, #141414 38%, transparent);
+  --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --my-shadow-raised-100: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --my-shadow-raised-200: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --my-shadow-overlay-200: 0 14px 40px -10px rgba(0, 0, 0, 0.14), 0 0 0 1px color-mix(in oklab, #141414 9%, transparent);
+  --my-code-bg: #f8f8f8;
+}
+
+/* ---------------- Theme 2: Dark (Strict R=G=B Neutral Charcoal) ---------------- */
+html[data-my-theme='dark'] {
+  color-scheme: dark;
+  --my-bg-shell: #121212;
+  --my-bg-sidebar: #161616;
+  --my-bg-canvas: #1b1b1b;
+  --my-bg-panel: #222222;
+  --my-bg-panel-header: #262626;
+  --my-bg-elevated: #2a2a2a;
+  --my-bg-input: #161616;
+  --my-bg-layer-1: #1f1f1f;
+  --my-bg-layer-3: #2a2a2a;
+  --my-bg-hover: color-mix(in oklab, #ffffff 6%, transparent);
+  --my-bg-active: color-mix(in oklab, #ffffff 10%, transparent);
+  --my-bg-menu-hover: color-mix(in oklab, #ffffff 9%, transparent);
+  --my-bg-backdrop: rgba(0, 0, 0, 0.56);
+
+  --my-txt-primary: #e6e6e6;
+  --my-txt-secondary: #b4b4b4;
+  --my-txt-tertiary: #8e8e8e;
+  --my-txt-on-primary: #141414;
+
+  --my-border-subtle: color-mix(in oklab, #ffffff 7.5%, transparent);
+  --my-border-strong: color-mix(in oklab, #ffffff 14%, transparent);
+  --my-border-input: #333333;
+
+  --my-info: #58a6ff;
+  --my-info-bg: color-mix(in oklab, #58a6ff 14%, transparent);
+  --my-success: #3fb950;
+  --my-success-bg: color-mix(in oklab, #3fb950 14%, transparent);
+  --my-warning: #d29922;
+  --my-warning-bg: color-mix(in oklab, #d29922 15%, transparent);
+  --my-danger: #f85149;
+  --my-danger-bg: color-mix(in oklab, #f85149 15%, transparent);
+
+  --my-focus-ring: color-mix(in oklab, #ffffff 42%, transparent);
+  --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --my-shadow-raised-100: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --my-shadow-raised-200: 0 3px 10px rgba(0, 0, 0, 0.34);
+  --my-shadow-overlay-200: 0 18px 48px -10px rgba(0, 0, 0, 0.58), 0 0 0 1px color-mix(in oklab, #ffffff 10%, transparent);
+  --my-code-bg: #171717;
+}
+
+/* ---------------- Theme 3: Midnight (Cool Obsidian Slate) ---------------- */
+html[data-my-theme='midnight'] {
+  color-scheme: dark;
+  --my-bg-shell: #121317;
+  --my-bg-sidebar: #17191f;
+  --my-bg-canvas: #1c1e24;
+  --my-bg-panel: #24272f;
+  --my-bg-panel-header: #2a2d36;
+  --my-bg-elevated: #2f323c;
+  --my-bg-input: #17191f;
+  --my-bg-layer-1: #202229;
+  --my-bg-layer-3: #2f323c;
+  --my-bg-hover: color-mix(in oklab, #eef2ff 7%, transparent);
+  --my-bg-active: color-mix(in oklab, #eef2ff 11%, transparent);
+  --my-bg-menu-hover: color-mix(in oklab, #eef2ff 10%, transparent);
+  --my-bg-backdrop: rgba(8, 10, 14, 0.62);
+
+  --my-txt-primary: #f3f4f7;
+  --my-txt-secondary: #b8bcc8;
+  --my-txt-tertiary: #9297a6;
+  --my-txt-on-primary: #0a0b0d;
+
+  --my-border-subtle: color-mix(in oklab, #eef2ff 8.5%, transparent);
+  --my-border-strong: color-mix(in oklab, #eef2ff 16%, transparent);
+  --my-border-input: #343844;
+
+  --my-info: #4da3ff;
+  --my-info-bg: color-mix(in oklab, #4da3ff 15%, transparent);
+  --my-success: #30d158;
+  --my-success-bg: color-mix(in oklab, #30d158 14%, transparent);
+  --my-warning: #ff9f0a;
+  --my-warning-bg: color-mix(in oklab, #ff9f0a 15%, transparent);
+  --my-danger: #ff453a;
+  --my-danger-bg: color-mix(in oklab, #ff453a 15%, transparent);
+
+  --my-focus-ring: color-mix(in oklab, #4da3ff 56%, transparent);
+  --my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --my-shadow-raised-100: 0 0 0 0.5px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.38);
+  --my-shadow-raised-200: 0 0 0 0.5px rgba(0, 0, 0, 0.42), 0 3px 10px rgba(0, 0, 0, 0.38);
+  --my-shadow-overlay-200: 0 20px 52px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px color-mix(in oklab, #eef2ff 11%, transparent);
+  --my-code-bg: #17191f;
+}
+
+/* ==========================================================================
+   Base Layout & Shared Controls
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--my-bg-shell);
+  color: var(--my-txt-primary);
+  font-family: var(--my-font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; color: inherit; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  transition:
+    background-color 140ms var(--my-ease-out),
+    border-color 140ms var(--my-ease-out),
+    color 140ms var(--my-ease-out),
+    box-shadow 140ms var(--my-ease-out);
+}
+.btn:hover:not(:disabled) {
+  background: var(--my-bg-panel-header);
+  border-color: color-mix(in oklab, var(--my-txt-primary) 24%, transparent);
+}
+/* Zero-jitter desktop press: no scale/translateY text wobble; instant surface & shadow compression */
+.btn:active:not(:disabled) {
+  background: var(--my-bg-active);
+  border-color: color-mix(in oklab, var(--my-txt-primary) 28%, transparent);
+  box-shadow: inset 0 1px 1.5px color-mix(in oklab, #000000 10%, transparent);
+  transition-duration: 45ms;
+}
+.btn:focus-visible, .seg-btn:focus-visible, .icon-btn:focus-visible, [tabindex]:focus-visible {
+  outline: 1.5px solid var(--my-focus-ring);
+  outline-offset: 2px;
+}
+.btn.primary {
+  background: var(--my-txt-primary);
+  color: var(--my-txt-on-primary);
+  border-color: transparent;
+}
+.btn.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--my-txt-primary) 88%, var(--my-bg-canvas));
+}
+.btn.primary:active:not(:disabled) {
+  background: color-mix(in oklab, var(--my-txt-primary) 78%, var(--my-bg-canvas));
+  border-color: transparent;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+.btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--my-txt-secondary);
+  box-shadow: none;
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--my-bg-hover);
+  color: var(--my-txt-primary);
+}
+.btn.ghost:active:not(:disabled) {
+  background: var(--my-bg-active);
+  border-color: transparent;
+  color: var(--my-txt-primary);
+  box-shadow: none;
+}
+.btn.danger {
+  color: var(--my-danger);
+  border-color: color-mix(in oklab, var(--my-danger) 30%, transparent);
+  background: var(--my-danger-bg);
+  box-shadow: none;
+}
+.btn.danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--my-danger) 15%, transparent);
+  border-color: color-mix(in oklab, var(--my-danger) 40%, transparent);
+}
+.btn.danger:active:not(:disabled) {
+  background: color-mix(in oklab, var(--my-danger) 20%, transparent);
+  border-color: color-mix(in oklab, var(--my-danger) 46%, transparent);
+  box-shadow: none;
+}
+/* Deliberate anti-pattern button ONLY for Card 14 A/B comparison */
+.btn.demo-bad-press {
+  transition: transform 105ms var(--my-ease-snappy), background-color 140ms var(--my-ease-out), border-color 140ms var(--my-ease-out);
+}
+.btn.demo-bad-press:active:not(:disabled) {
+  transform: translateY(1px) scale(0.975);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+}
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--my-ease-out),
+    color 140ms var(--my-ease-out);
+}
+.icon-btn:hover { background: var(--my-bg-hover); color: var(--my-txt-primary); }
+.icon-btn:active { background: var(--my-bg-active); color: var(--my-txt-primary); transition-duration: 45ms; }
+
+.svg-ic {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  flex: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--my-radius-full);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.chip.info { color: var(--my-info); background: var(--my-info-bg); border-color: transparent; }
+.chip.success { color: var(--my-success); background: var(--my-success-bg); border-color: transparent; }
+.chip.warning { color: var(--my-warning); background: var(--my-warning-bg); border-color: transparent; }
+.chip.danger { color: var(--my-danger); background: var(--my-danger-bg); border-color: transparent; }
+
+/* Segmented Control with Spring Sliding Pill */
+.seg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+  isolation: isolate;
+}
+.seg-pill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 8px;
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  pointer-events: none;
+  z-index: 0;
+  transform: translate3d(var(--x, 2px), 0, 0);
+  width: var(--w, 0px);
+  transition:
+    transform var(--dur-normal) var(--my-ease-spring),
+    width var(--dur-normal) var(--my-ease-spring);
+}
+.seg-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--my-ease-out);
+}
+.seg-btn[aria-pressed='true'] { color: var(--my-txt-primary); }
+
+/* ==========================================================================
+   Sticky Solid Top Header (Zero backdrop-filter per DESIGN.md)
+   ========================================================================== */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--my-bg-shell);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+.topbar-inner {
+  width: min(1160px, calc(100% - 32px));
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+}
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-right: auto;
+}
+.brand-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.controls-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.section-nav {
+  width: min(1160px, calc(100% - 32px));
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 0 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.section-nav::-webkit-scrollbar { display: none; }
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  text-decoration: none;
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--my-ease-out), color var(--dur-fast) var(--my-ease-out);
+}
+.nav-link:hover { background: var(--my-bg-hover); color: var(--my-txt-primary); }
+.nav-link .idx { color: var(--my-txt-tertiary); font-family: var(--my-font-mono); font-size: 11px; }
+
+/* ==========================================================================
+   Page Container & Cards
+   ========================================================================== */
+.page {
+  width: min(1160px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 24px 0 88px;
+}
+.hero {
+  background: var(--my-bg-canvas);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  padding: 22px 24px;
+  margin-bottom: 24px;
+  display: grid;
+  gap: 14px;
+}
+.hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.hero h1 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.hero p {
+  margin: 0;
+  max-width: 72ch;
+  color: var(--my-txt-secondary);
+  font-size: 13px;
+}
+.principles-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+.principle-pill {
+  padding: 10px 12px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  border: 1px solid var(--my-border-subtle);
+}
+.principle-pill strong { display: block; font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.principle-pill span { display: block; font-size: 11.5px; color: var(--my-txt-tertiary); line-height: 1.45; }
+
+.section-block { margin-top: 30px; scroll-margin-top: 106px; }
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.section-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.section-head .tag-num {
+  font-family: var(--my-font-mono);
+  font-size: 11.5px;
+  color: var(--my-txt-tertiary);
+  font-weight: 500;
+}
+.section-head p { margin: 0; font-size: 12px; color: var(--my-txt-tertiary); }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--my-bg-panel);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  overflow: hidden;
+}
+.card.wide { grid-column: 1 / -1; }
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  background: var(--my-bg-panel-header);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+.card-head h3 { margin: 0 0 2px; font-size: 13.5px; font-weight: 600; }
+.card-head small { display: block; font-size: 11.5px; color: var(--my-txt-tertiary); }
+.stage {
+  padding: 16px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--my-bg-canvas);
+}
+.card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 16px;
+  background: var(--my-bg-layer-1);
+  border-top: 1px solid var(--my-border-subtle);
+  font-size: 11px;
+  color: var(--my-txt-tertiary);
+}
+.token-code {
+  font-family: var(--my-font-mono);
+  font-size: 11px;
+  color: var(--my-txt-secondary);
+}
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ==========================================================================
+   01. Physics Curves & A/B Feel Comparison
+   ========================================================================== */
+.curve-lane {
+  display: grid;
+  gap: 8px;
+}
+.curve-row {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr) 86px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.curve-track {
+  position: relative;
+  height: 24px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  border: 1px solid var(--my-border-subtle);
+  overflow: hidden;
+}
+.curve-puck {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 28px;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--my-txt-primary);
+  transform: translate3d(0, 0, 0);
+}
+.curve-row[data-go='true'] .curve-puck {
+  transform: translate3d(calc(var(--travel, 240px)), 0, 0);
+}
+.curve-puck.c-standard { transition: transform calc(460ms * var(--motion-scale)) var(--my-ease-standard); }
+.curve-puck.c-spring { transition: transform calc(460ms * var(--motion-scale)) var(--my-ease-spring); background: var(--my-info); }
+.curve-puck.c-out { transition: transform calc(460ms * var(--motion-scale)) var(--my-ease-out); background: var(--my-txt-secondary); }
+.curve-puck.c-exit { transition: transform calc(360ms * var(--motion-scale)) var(--my-ease-exit); background: var(--my-warning); }
+
+.ab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ab-box {
+  padding: 12px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+}
+.ab-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 500;
+}
+/* Bad jittery trigger */
+.jitter-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--my-txt-secondary);
+}
+.jitter-box[data-open='true'] .jitter-trigger {
+  width: 100%;
+  padding: 7px 14px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-primary);
+}
+/* Good zero-shift trigger */
+.steady-card {
+  border-radius: var(--my-radius-base);
+  box-shadow: inset 0 0 0 1px transparent, 0 0 0 transparent;
+  background: transparent;
+  transition: background-color var(--dur-disclosure) var(--my-ease-standard), box-shadow var(--dur-disclosure) var(--my-ease-standard);
+}
+.steady-card[data-open='true'] {
+  background: var(--my-bg-panel);
+  box-shadow: inset 0 0 0 1px var(--my-border-strong), var(--my-shadow-raised-100);
+}
+.steady-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--my-radius-base) var(--my-radius-base) 0 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--my-txt-secondary);
+  border-bottom: 1px solid transparent;
+  transition: background-color var(--dur-disclosure) var(--my-ease-standard), border-color var(--dur-disclosure) var(--my-ease-standard), color var(--dur-fast) var(--my-ease-out);
+}
+.steady-card[data-open='true'] .steady-trigger {
+  background: var(--my-bg-panel-header);
+  border-bottom-color: var(--my-border-subtle);
+  color: var(--my-txt-primary);
+}
+.chev-rot {
+  transition: transform var(--dur-disclosure) var(--my-ease-standard);
+}
+[data-open='true'] > .steady-trigger .chev-rot,
+[data-open='true'] > .work-head .chev-rot,
+[data-open='true'] > .cmd-head .chev-rot {
+  transform: rotate(90deg);
+}
+
+/* Shared Flow Disclosure (0fr <-> 1fr) */
+.demo-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-disclosure) var(--my-ease-standard),
+    opacity var(--dur-fast) var(--my-ease-standard);
+}
+.demo-disclosure[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.demo-disclosure-inner { min-height: 0; overflow: hidden; }
+.demo-disclosure-body {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--my-txt-secondary);
+  transform: translateY(calc(-1 * var(--shift-xs)));
+  transition: transform var(--dur-disclosure) var(--my-ease-standard);
+}
+.demo-disclosure[data-open='true'] .demo-disclosure-body { transform: none; }
+
+/* ==========================================================================
+   02. Desktop Shell, Navigation & True Crossfade
+   ========================================================================== */
+.mini-shell {
+  display: grid;
+  grid-template-columns: 44px var(--sidebar-w, 152px) minmax(0, 1fr);
+  height: 230px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-strong);
+  background: var(--my-bg-shell);
+  overflow: hidden;
+  transition: grid-template-columns var(--dur-normal) var(--my-ease-standard);
+}
+.mini-shell[data-collapsed='true'] { --sidebar-w: 0px; }
+.mini-shell[data-focused='false'] .mini-rail,
+.mini-shell[data-focused='false'] .mini-side { opacity: 0.62; }
+
+.mini-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  transition: opacity var(--dur-fast) var(--my-ease-out);
+}
+.rail-btn {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--my-ease-out),
+    border-color 140ms var(--my-ease-out),
+    box-shadow 140ms var(--my-ease-out),
+    color 140ms var(--my-ease-out);
+}
+.rail-btn:hover { background: var(--my-bg-hover); color: var(--my-txt-primary); }
+.rail-btn:active { background: var(--my-bg-active); color: var(--my-txt-primary); transition-duration: 45ms; }
+.rail-btn[aria-current='page'] {
+  background: var(--my-bg-panel);
+  border-color: var(--my-border-subtle);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  color: var(--my-txt-primary);
+}
+.rail-badge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-danger);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px var(--my-bg-shell);
+}
+.mini-side {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--my-bg-sidebar);
+  border-inline: 1px solid var(--my-border-subtle);
+  padding: 10px 8px;
+  transition: opacity var(--dur-fast) var(--my-ease-out);
+}
+.mini-shell[data-collapsed='true'] .mini-side {
+  border-inline-color: transparent;
+  padding-inline: 0;
+}
+.mini-shell[data-collapsed='true'] .mini-side > * { opacity: 0; }
+.mini-side > * { transition: opacity var(--dur-fast) var(--my-ease-out); }
+.mini-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--my-radius-base);
+  font-size: 12px;
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-fast) var(--my-ease-out), color var(--dur-fast) var(--my-ease-out);
+}
+.mini-nav-item:hover { background: var(--my-bg-hover); color: var(--my-txt-primary); }
+.mini-nav-item.active { background: var(--my-bg-active); color: var(--my-txt-primary); }
+
+.mini-canvas {
+  position: relative;
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+}
+.route-layer {
+  position: absolute;
+  inset: 0;
+  padding: 14px 16px;
+  background: var(--my-bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.route-layer.entering {
+  z-index: 2;
+  animation: route-crossfade var(--dur-page) var(--my-ease-standard) both;
+}
+.route-layer.exiting { z-index: 1; pointer-events: none; }
+@keyframes route-crossfade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ==========================================================================
+   03. Conversation Workbench & Agent Motion
+   ========================================================================== */
+.work-fold-demo {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  padding: 8px 12px;
+}
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 4px;
+  border-bottom: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+  font-size: 12.5px;
+  color: var(--my-txt-secondary);
+  transition: color var(--dur-fast) var(--my-ease-out);
+}
+.work-head:hover { color: var(--my-txt-primary); }
+.work-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--my-danger);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+}
+.work-reveal {
+  animation: crux-reveal-in var(--dur-reveal) var(--my-ease-standard);
+}
+@keyframes crux-reveal-in {
+  from { opacity: 0; transform: translateY(calc(-1 * var(--shift-sm))); }
+  to { opacity: 1; transform: none; }
+}
+.work-steps {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 4px 24px;
+}
+.work-step {
+  position: relative;
+}
+.work-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 14px;
+  bottom: -20px;
+  width: 1px;
+  background: var(--my-border-subtle);
+}
+.work-step::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 12px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-border-strong);
+  box-shadow: 0 0 0 3px var(--my-bg-canvas);
+  z-index: 1;
+  transition: background-color var(--dur-fast) var(--my-ease-out);
+}
+.work-step[data-open='true']::before { background: var(--my-info); }
+.work-step[data-failed='true']::before { background: var(--my-danger); }
+
+.cmd-card {
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px transparent, 0 0 0 transparent;
+  transition: background-color var(--dur-disclosure) var(--my-ease-standard), box-shadow var(--dur-disclosure) var(--my-ease-standard);
+}
+.cmd-card[data-open='true'] {
+  background: var(--my-bg-panel);
+  box-shadow: inset 0 0 0 1px var(--my-border-strong), var(--my-shadow-raised-100);
+}
+.cmd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--my-radius-base) var(--my-radius-base) 0 0;
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  border-bottom: 1px solid transparent;
+  transition: background-color var(--dur-disclosure) var(--my-ease-standard), border-color var(--dur-disclosure) var(--my-ease-standard), color var(--dur-fast) var(--my-ease-out);
+}
+.cmd-card[data-open='true'] .cmd-head {
+  background: color-mix(in oklab, var(--my-bg-panel-header) 60%, var(--my-bg-layer-3));
+  border-bottom-color: var(--my-border-subtle);
+  color: var(--my-txt-primary);
+}
+.cmd-head .dur { margin-left: auto; color: var(--my-txt-tertiary); font-size: 11px; }
+.cmd-copy-badge {
+  font-size: 11px;
+  color: var(--my-txt-tertiary);
+  animation: fade-only var(--dur-fast) var(--my-ease-standard);
+}
+@keyframes fade-only { from { opacity: 0; } to { opacity: 1; } }
+
+/* ContentClamp Demo */
+.clamp-box {
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  overflow: hidden;
+}
+.clamp-inner {
+  position: relative;
+  max-height: 112px;
+  overflow: hidden;
+  transition: max-height var(--dur-clamp) var(--my-ease-standard);
+}
+.clamp-content {
+  padding: 12px 14px 8px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--my-txt-secondary);
+}
+.clamp-content h4 { margin: 0 0 6px; font-size: 13px; color: var(--my-txt-primary); }
+.clamp-content p { margin: 0 0 8px; }
+.clamp-fade {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 48px;
+  background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--my-bg-panel) 80%, transparent) 55%, var(--my-bg-panel));
+  pointer-events: none;
+  transition: opacity var(--dur-normal) var(--my-ease-standard);
+}
+.clamp-box[data-expanded='true'] .clamp-fade { opacity: 0; }
+.clamp-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px 8px;
+  background: var(--my-bg-panel);
+}
+
+/* 6 Thread/Agent Status Micro-animations */
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.status-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 8px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--my-ease-out), background-color var(--dur-fast) var(--my-ease-out), transform var(--dur-micro) var(--my-ease-snappy);
+}
+.status-tile:hover { background: var(--my-bg-hover); }
+.status-tile.active { border-color: var(--my-border-strong); background: var(--my-bg-panel); box-shadow: var(--my-shadow-raised-100); }
+.status-tile strong { font-size: 12px; font-weight: 500; }
+.status-tile span { font-size: 10.5px; color: var(--my-txt-tertiary); }
+.status-orb {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-panel);
+  border: 1px solid var(--my-border-subtle);
+  display: grid;
+  place-items: center;
+}
+.orb-spin {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--my-border-strong);
+  border-top-color: var(--my-info);
+  animation: kf-spin 900ms linear infinite;
+}
+@keyframes kf-spin { to { transform: rotate(360deg); } }
+.orb-knock-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--my-warning); z-index: 1; }
+.orb-knock-ring {
+  position: absolute; inset: 4px; border-radius: 50%;
+  border: 1.5px solid var(--my-warning);
+  animation: kf-knock 1.7s var(--my-ease-out) infinite;
+}
+@keyframes kf-knock { 0% { transform: scale(0.75); opacity: 0.9; } 75%, 100% { transform: scale(1.75); opacity: 0; } }
+.orb-check svg { width: 16px; height: 16px; color: var(--my-success); }
+.orb-check path { stroke-dasharray: 24; stroke-dashoffset: 0; animation: kf-draw calc(360ms * var(--motion-scale)) var(--my-ease-spring); }
+@keyframes kf-draw { from { stroke-dashoffset: 24; opacity: 0.3; } to { stroke-dashoffset: 0; opacity: 1; } }
+.orb-shake { color: var(--my-danger); animation: kf-shake calc(320ms * var(--motion-scale)) ease; }
+@keyframes kf-shake {
+  20%, 60% { transform: translateX(-2.5px); }
+  40%, 80% { transform: translateX(2.5px); }
+  100% { transform: none; }
+}
+.orb-breathe {
+  width: 10px; height: 10px; border-radius: 50%; background: var(--my-txt-secondary);
+  animation: kf-breathe 2.1s ease-in-out infinite;
+}
+@keyframes kf-breathe { 0%, 100% { opacity: 0.35; transform: scale(0.88); } 50% { opacity: 1; transform: scale(1.08); } }
+.orb-queue {
+  display: flex; gap: 2px; align-items: center;
+}
+.orb-queue i {
+  width: 3.5px; height: 3.5px; border-radius: 50%; background: var(--my-info);
+  animation: kf-dots 1.2s ease-in-out infinite;
+}
+.orb-queue i:nth-child(2) { animation-delay: 160ms; }
+.orb-queue i:nth-child(3) { animation-delay: 320ms; }
+@keyframes kf-dots { 0%, 80%, 100% { opacity: 0.28; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+
+/* Composer Send/Stop Morph + Copy Morph + Selection Toolbar */
+.composer-shell {
+  border: 1px solid var(--my-border-input);
+  border-radius: var(--my-radius-composer);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.composer-input-mock {
+  font-size: 12.5px;
+  color: var(--my-txt-primary);
+  min-height: 24px;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-morph {
+  position: relative;
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--my-ease-out), color 140ms var(--my-ease-out);
+}
+.send-morph:hover { background: var(--my-bg-hover); color: var(--my-txt-primary); }
+.send-morph:active { background: var(--my-bg-active); color: var(--my-txt-primary); transition-duration: 45ms; }
+.send-morph svg {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  transition: opacity var(--dur-fast) var(--my-ease-standard), transform var(--dur-fast) var(--my-ease-spring);
+}
+.send-morph .ic-stop { opacity: 0; transform: scale(0.6) rotate(-25deg); }
+.send-morph[data-running='true'] { color: var(--my-danger); }
+.send-morph[data-running='true']:hover { background: var(--my-danger-bg); color: var(--my-danger); }
+.send-morph[data-running='true']:active { background: color-mix(in oklab, var(--my-danger) 18%, transparent); color: var(--my-danger); }
+.send-morph[data-running='true'] .ic-send { opacity: 0; transform: scale(0.6) translateY(-3px); }
+.send-morph[data-running='true'] .ic-stop { opacity: 1; transform: none; }
+
+.copy-morph-btn {
+  position: relative;
+}
+.copy-morph-btn .ic-wrap {
+  position: relative;
+  width: 14px;
+  height: 14px;
+}
+.copy-morph-btn svg {
+  position: absolute;
+  inset: 0;
+  transition: opacity var(--dur-fast) var(--my-ease-standard), transform var(--dur-fast) var(--my-ease-spring);
+}
+.copy-morph-btn .ic-ok { opacity: 0; transform: scale(0.5); color: var(--my-success); }
+.copy-morph-btn[data-copied='true'] .ic-cp { opacity: 0; transform: scale(0.5); }
+.copy-morph-btn[data-copied='true'] .ic-ok { opacity: 1; transform: none; }
+
+/* ==========================================================================
+   04. Overlays, Dropdown, Modal, Right Task Drawer, Command Palette
+   ========================================================================== */
+.pop-stage {
+  position: relative;
+  min-height: 156px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.crux-pop {
+  position: absolute;
+  top: 38px;
+  left: 0;
+  width: 230px;
+  padding: 6px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 10;
+  transform-origin: top left;
+}
+.crux-pop[data-state='open'] {
+  animation: crux-pop-in var(--dur-fast) var(--my-ease-spring) backwards;
+}
+.crux-pop[data-state='closing'] {
+  pointer-events: none;
+  animation: crux-pop-out var(--dur-exit) var(--my-ease-exit) both;
+}
+@keyframes crux-pop-in {
+  from { opacity: 0; transform: translate3d(0, calc(-1 * var(--shift-sm)), 0) scale(var(--pop-scale)); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes crux-pop-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(0, calc(-1 * var(--shift-xs)), 0) scale(0.98); }
+}
+.crux-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--my-ease-out), color var(--dur-fast) var(--my-ease-out);
+}
+.crux-menu-item:hover { background: var(--my-bg-menu-hover); color: var(--my-txt-primary); }
+.crux-menu-item.selected { color: var(--my-txt-primary); }
+
+/* Right Task Preview Drawer Stage */
+.drawer-stage {
+  position: relative;
+  height: 196px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+  overflow: hidden;
+  padding: 12px;
+}
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--my-bg-backdrop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--my-ease-out);
+}
+.drawer-stage[data-open='true'] .drawer-scrim { opacity: 1; pointer-events: auto; }
+.drawer-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(260px, 82%);
+  background: var(--my-bg-elevated);
+  border-left: 1px solid var(--my-border-subtle);
+  box-shadow: var(--my-shadow-overlay-200);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform: translate3d(100%, 0, 0);
+  transition: transform var(--dur-normal) var(--my-ease-spring);
+}
+.drawer-stage[data-open='true'] .drawer-panel { transform: none; }
+
+/* Command Palette Mini Live Demo */
+.cmdp-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 10px;
+  align-items: start;
+}
+@media (max-width: 680px) { .cmdp-wrap { grid-template-columns: 1fr; } }
+.cmdp-box {
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  overflow: hidden;
+}
+.cmdp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+.cmdp-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 12.5px;
+}
+.cmdp-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--my-info-bg);
+  color: var(--my-info);
+  font-size: 11px;
+  font-weight: 500;
+  animation: chip-in var(--dur-fast) var(--my-ease-spring) backwards;
+}
+@keyframes chip-in {
+  from { opacity: 0; transform: translate3d(-5px, 0, 0) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+.cmdp-results {
+  padding: 6px;
+  overflow: hidden;
+  transition: height var(--dur-disclosure) var(--my-ease-standard);
+}
+.cmdp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--my-ease-out), color var(--dur-fast) var(--my-ease-out);
+}
+.cmdp-item.active { background: var(--my-bg-menu-hover); color: var(--my-txt-primary); }
+.cmdp-preview {
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  padding: 12px;
+  font-size: 12px;
+  min-height: 140px;
+}
+.cmdp-preview-body {
+  animation: preview-focus var(--dur-fast) var(--my-ease-out) backwards;
+}
+@keyframes preview-focus {
+  from { opacity: 0.25; transform: translate3d(0, 3px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ==========================================================================
+   05. Lists, FLIP, Hover Overlay Actions, Diff Review & Caliper Slider
+   ========================================================================== */
+.hover-list { display: grid; gap: 4px; }
+.hover-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  border: 1px solid var(--my-border-subtle);
+  overflow: hidden;
+  transition: background-color var(--dur-fast) var(--my-ease-out), border-color var(--dur-fast) var(--my-ease-out);
+}
+.hover-row:hover, .hover-row:focus-within {
+  background: var(--my-bg-panel-header);
+  border-color: var(--my-border-strong);
+}
+.hover-row .title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.hover-row .time { font-size: 11px; color: var(--my-txt-tertiary); transition: opacity var(--dur-fast) var(--my-ease-out); }
+.hover-row .floating-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translate3d(6px, -50%, 0);
+  display: flex;
+  gap: 2px;
+  padding-left: 16px;
+  background: linear-gradient(to right, transparent, var(--my-bg-panel-header) 14px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--my-ease-standard), transform var(--dur-fast) var(--my-ease-standard);
+}
+.hover-row:hover .time, .hover-row:focus-within .time { opacity: 0; }
+.hover-row:hover .floating-actions, .hover-row:focus-within .floating-actions {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0);
+  pointer-events: auto;
+}
+
+.flip-list { display: grid; gap: 6px; }
+.flip-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  font-size: 12px;
+  box-shadow: var(--my-shadow-raised-100);
+}
+.flip-item.entering { animation: flip-in var(--dur-normal) var(--my-ease-spring) backwards; }
+@keyframes flip-in { from { opacity: 0; transform: translate3d(0, var(--shift-sm), 0); } to { opacity: 1; transform: none; } }
+
+/* Diff Review Card */
+.diff-box {
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-code-bg);
+  overflow: hidden;
+  font-family: var(--my-font-mono);
+  font-size: 11.5px;
+}
+.diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--my-bg-panel-header);
+  border-bottom: 1px solid var(--my-border-subtle);
+  font-family: var(--my-font-sans);
+  font-size: 12px;
+}
+.diff-line { padding: 2px 10px; white-space: pre; }
+.diff-line.add { background: var(--my-success-bg); color: var(--my-success); }
+.diff-line.del { background: var(--my-danger-bg); color: var(--my-danger); }
+.diff-chunk.accepted { animation: diff-flash calc(420ms * var(--motion-scale)) var(--my-ease-out); }
+@keyframes diff-flash {
+  0% { background: color-mix(in oklab, var(--my-success) 26%, transparent); }
+  100% { background: transparent; }
+}
+
+/* ==========================================================================
+   06. Risk Confirmation (300ms Hold), Continuity & Crux Brand 4-State Mark
+   ========================================================================== */
+.hold-btn {
+  position: relative;
+  overflow: hidden;
+}
+.hold-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--my-danger) 24%, transparent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+.hold-btn[data-holding='true'] .hold-fill {
+  transform: scaleX(1);
+  transition: transform calc(420ms * var(--motion-scale)) linear;
+}
+.hold-btn[data-holding='false'] .hold-fill {
+  transform: scaleX(0);
+  transition: transform var(--dur-fast) var(--my-ease-out);
+}
+
+/* Top 2px Reconnect / Route Pending Progress Bar */
+.pending-bar-track {
+  position: relative;
+  height: 3px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+  overflow: hidden;
+}
+.pending-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 46%;
+  border-radius: var(--my-radius-full);
+  background: linear-gradient(90deg, transparent, var(--my-info), transparent);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--my-ease-out);
+}
+.pending-bar-track[data-active='true'] .pending-bar-fill {
+  opacity: 1;
+  animation: route-slide 1.1s var(--my-ease-standard) infinite;
+}
+@keyframes route-slide {
+  0% { transform: translateX(-100%) scaleX(0.4); }
+  50% { transform: translateX(70%) scaleX(0.75); }
+  100% { transform: translateX(220%) scaleX(0.4); }
+}
+
+/* Crux Real 36-Pixel Morphing Brand Mark (Synced 1:1 with BrandMotion.tsx + brand-motion.css) */
+.brand-stage {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 14px 16px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+}
+.brand-specimen-pair {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex: none;
+}
+.brand-specimen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 8px;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim);
+}
+.brand-specimen span.size-tag {
+  font-family: var(--my-font-mono);
+  font-size: 10px;
+  color: var(--my-txt-tertiary);
+}
+.my-brand-motion {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+  color: var(--my-txt-primary);
+}
+.my-brand-motion > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.my-brand-pixel {
+  transform-origin: 0 0;
+  transition: transform calc(var(--dur-slow) * 1.5) var(--my-ease-out), opacity var(--dur-normal) var(--my-ease-out);
+}
+.my-brand-eye { transform-origin: 0 0; }
+.my-brand-motion[data-state='observe'] .my-brand-eye {
+  animation: my-brand-glance calc(4200ms * var(--motion-scale)) var(--my-ease-standard) infinite;
+}
+.my-brand-motion[data-state='loading'] .my-brand-unit {
+  opacity: 0.24;
+  animation: my-brand-load calc(1600ms * var(--motion-scale)) linear calc(var(--cw-idx) * 400ms * var(--motion-scale)) infinite;
+}
+.my-brand-motion[data-state='waiting'] .my-brand-unit {
+  animation: my-brand-wait calc(1800ms * var(--motion-scale)) var(--my-ease-standard) calc(var(--u-idx) * 400ms * var(--motion-scale)) infinite;
+}
+@keyframes my-brand-glance {
+  0%, 10%, 100% { transform: translateX(0); }
+  25%, 40% { transform: translateX(-3.5px); }
+  60%, 75% { transform: translateX(3.5px); }
+  90% { transform: translateX(0); }
+}
+@keyframes my-brand-load {
+  0%, 12%, 100% { opacity: 1; }
+  25%, 90% { opacity: 0.24; }
+}
+@keyframes my-brand-wait {
+  0%, 18.889%, 100% { transform: translateY(0); }
+  9.444% { transform: translateY(-8px); }
+}
+
+/* Switch & Checkbox Micro */
+.crux-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-input);
+  box-shadow: inset 0 0 0 1px var(--my-border-input);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--my-ease-out), box-shadow var(--dur-fast) var(--my-ease-out);
+}
+.crux-switch[aria-checked='true'] { background: var(--my-txt-primary); box-shadow: none; }
+.crux-switch > span {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-txt-secondary);
+  transition: transform var(--dur-fast) var(--my-ease-spring), width var(--dur-micro) var(--my-ease-snappy), background-color var(--dur-fast) var(--my-ease-out);
+}
+.crux-switch[aria-checked='true'] > span {
+  background: var(--my-txt-on-primary);
+  transform: translateX(14px);
+}
+.crux-switch:active > span { width: 17px; }
+.crux-switch[aria-checked='true']:active > span { transform: translateX(11px); }
+
+/* Global Modal Portal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--my-bg-backdrop);
+}
+.modal-backdrop[data-state='open'] { animation: fade-only var(--dur-fast) var(--my-ease-out) both; }
+.modal-backdrop[data-state='closing'] { pointer-events: none; animation: fade-out var(--dur-exit) var(--my-ease-exit) both; }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+.modal-panel {
+  width: min(440px, 100%);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  overflow: hidden;
+}
+.modal-panel[data-state='open'] { animation: modal-in var(--dur-normal) var(--my-ease-spring) backwards; }
+.modal-panel[data-state='closing'] { animation: modal-out var(--dur-exit) var(--my-ease-exit) both; }
+@keyframes modal-in {
+  from { opacity: 0; transform: translate3d(0, var(--shift-md), 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes modal-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(0, var(--shift-xs), 0) scale(0.975); }
+}
+
+/* Global Actionable Toast Stack */
+.toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 120;
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  pointer-events: none;
+}
+.toast-card {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+  max-width: 340px;
+  padding: 10px 12px;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  font-size: 12.5px;
+  animation: toast-enter var(--dur-normal) var(--my-ease-spring) backwards;
+}
+.toast-card.leaving { animation: toast-leave var(--dur-exit) var(--my-ease-exit) both; }
+@keyframes toast-enter {
+  from { opacity: 0; transform: translate3d(0, var(--shift-md), 0) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-leave {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translate3d(0, var(--shift-sm), 0) scale(0.96); }
+}
+
+.spec-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.spec-table th, .spec-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+.spec-table th { color: var(--my-txt-tertiary); font-weight: 500; background: var(--my-bg-layer-1); }
+.spec-table tr:last-child td { border-bottom: 0; }
+</style>
+</head>
+<body>
+
+<!-- ==================== Top Control Bar ==================== -->
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-group">
+      <span id="topbarBrandMark" aria-hidden="true"></span>
+      <div>
+        <div class="brand-title">Crux 全链路动效系统 · 交互方案原型</div>
+      </div>
+      <span class="chip info">6 大模块 · 18 组实机对照</span>
+    </div>
+
+    <div class="controls-group">
+      <!-- Feel Preset Switcher -->
+      <div class="seg" data-seg="feel" role="group" aria-label="动效体感档位">
+        <span class="seg-pill"></span>
+        <button type="button" class="seg-btn" data-val="subtle" aria-pressed="false">旧基线(偏隐形)</button>
+        <button type="button" class="seg-btn" data-val="fluid" aria-pressed="true">丝滑推荐</button>
+        <button type="button" class="seg-btn" data-val="reduced" aria-pressed="false">减弱动态</button>
+      </div>
+
+      <!-- Speed Switcher -->
+      <div class="seg" data-seg="speed" role="group" aria-label="播放倍速">
+        <span class="seg-pill"></span>
+        <button type="button" class="seg-btn" data-val="1" aria-pressed="true">1×</button>
+        <button type="button" class="seg-btn" data-val="slow" aria-pressed="false">0.35× 慢放</button>
+      </div>
+
+      <!-- Theme Switcher -->
+      <div class="seg" data-seg="theme" role="group" aria-label="Crux 三套主题">
+        <span class="seg-pill"></span>
+        <button type="button" class="seg-btn" data-val="light" aria-pressed="true">浅色</button>
+        <button type="button" class="seg-btn" data-val="dark" aria-pressed="false">暗色</button>
+        <button type="button" class="seg-btn" data-val="midnight" aria-pressed="false">午夜</button>
+      </div>
+    </div>
+  </div>
+
+  <nav class="section-nav" aria-label="原型目录">
+    <a class="nav-link" href="#sec-physics"><span class="idx">01</span>物理基准与手感对比</a>
+    <a class="nav-link" href="#sec-shell"><span class="idx">02</span>桌面外壳与导航</a>
+    <a class="nav-link" href="#sec-chat"><span class="idx">03</span>对话与 Agent 工作台</a>
+    <a class="nav-link" href="#sec-overlay"><span class="idx">04</span>浮层、抽屉与命令面板</a>
+    <a class="nav-link" href="#sec-collab"><span class="idx">05</span>列表、Diff 与控件微交互</a>
+    <a class="nav-link" href="#sec-safety"><span class="idx">06</span>风险确认、连续性与品牌</a>
+  </nav>
+</header>
+
+<main class="page">
+  <!-- Hero Summary -->
+  <section class="hero">
+    <div class="hero-top">
+      <div>
+        <h1>克制但清晰可感知：Crux 全系统丝滑动效方案</h1>
+        <p>
+          相比此前 <code>140ms / 2px</code> 几乎隐形的旧基线，右上角可随时在<strong>「旧基线」</strong>与<strong>「丝滑推荐」</strong>之间热切，并用 <strong>0.35× 慢放</strong>逐帧检视曲线与对齐。所有演示严格遵守 Crux 视觉红线：<code>10px</code> 统一圆角、实色浮层（零 <code>backdrop-filter</code>）、Windows ClearType 终态 <code>transform: none</code>、触发器 <code>0px</code> 零抖动。
+        </p>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn primary" id="openGlobalModalBtn">预览 Modal 进退场</button>
+        <button type="button" class="btn" id="fireToastBtn">触发可撤销 Toast</button>
+      </div>
+    </div>
+
+    <div class="principles-strip">
+      <div class="principle-pill"><strong>1. 触发器 0px 零跳动</strong><span>展开/激活绝不改 padding、字重、宽度或容器查询模式。</span></div>
+      <div class="principle-pill"><strong>2. 进柔退快有呼吸</strong><span>进场 160–230ms 顺滑减速，退场 130ms 干脆收口不拖沓。</span></div>
+      <div class="principle-pill"><strong>3. 流式与虚拟列表分治</strong><span>文档流用 Grid <code>0fr↔1fr</code>，<code>LegendList</code> 顶层行用单帧+合成层淡滑。</span></div>
+      <div class="principle-pill"><strong>4. ClearType 与 Sticky 安全</strong><span>进场终态归零 <code>transform: none</code>，杜绝 <code>forwards</code> 锁层发虚。</span></div>
+      <div class="principle-pill"><strong>5. 全程可打断 + 无障碍</strong><span>任意时刻反向点击自然回弹，减弱动态模式零延迟直切。</span></div>
+    </div>
+  </section>
+
+  <!-- ==================== 01. Physics & A/B Comparison ==================== -->
+  <section class="section-block" id="sec-physics">
+    <div class="section-head">
+      <h2><span class="tag-num">01</span>物理缓动基准与 A/B 防抖实测</h2>
+      <p>先对齐 4 条全局缓动曲线，再亲手对比“为什么旧写法会抖、新标准为什么纹丝不动”</p>
+    </div>
+
+    <div class="grid">
+      <!-- Card 1: Curve Lab -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>四条标准缓动曲线同台竞速</h3>
+            <small>统一取代全仓散落的 ease / linear，点击反复对比减速收尾质感</small>
+          </div>
+          <button type="button" class="btn sm primary" id="raceCurvesBtn">发车对比</button>
+        </div>
+        <div class="stage">
+          <div class="curve-lane" id="curveLane">
+            <div class="curve-row">
+              <span><strong>Standard</strong> (折叠)</span>
+              <div class="curve-track"><div class="curve-puck c-standard"></div></div>
+              <span class="token-code">0.2, 0, 0, 1</span>
+            </div>
+            <div class="curve-row">
+              <span><strong>Spring</strong> (浮层/滑块)</span>
+              <div class="curve-track"><div class="curve-puck c-spring"></div></div>
+              <span class="token-code">0.16, 1, 0.3, 1</span>
+            </div>
+            <div class="curve-row">
+              <span><strong>Ease-Out</strong> (微反馈)</span>
+              <div class="curve-track"><div class="curve-puck c-out"></div></div>
+              <span class="token-code">0.22, 1, 0.36, 1</span>
+            </div>
+            <div class="curve-row">
+              <span><strong>Exit</strong> (干脆退场)</span>
+              <div class="curve-track"><div class="curve-puck c-exit"></div></div>
+              <span class="token-code">0.4, 0, 1, 1</span>
+            </div>
+          </div>
+          <div class="caption" style="font-size:11.5px;color:var(--my-txt-tertiary)">
+            开启顶部 <strong>0.35× 慢放</strong> 再点“发车对比”，能一眼看出 <code>Standard</code> 尾段像磁吸落地，而 <code>Exit</code> 干脆利落收尾。
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">--my-ease-standard / spring / out / exit</span>
+          <span>落点：my-tokens.css</span>
+        </div>
+      </article>
+
+      <!-- Card 2: A/B Zero Layout Shift -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>A/B 实测：抖动旧写法 vs 0px 稳态新标准</h3>
+            <small>实时测量点击瞬间按钮自身 X / Y 像素偏移，拒绝肉眼错觉</small>
+          </div>
+          <span class="chip success" id="shiftMeter">新标准偏移：0.0px</span>
+        </div>
+        <div class="stage">
+          <div class="ab-grid">
+            <div class="ab-box jitter-box" id="badBox" data-open="false">
+              <div class="ab-box-head">
+                <span>反例（旧写法）</span>
+                <span class="chip danger" id="badDelta">未测</span>
+              </div>
+              <button type="button" class="jitter-trigger" id="badTrigger">
+                <span>▸</span><span>读取 trellis-start/SKILL.md</span>
+              </button>
+              <div id="badBody" style="display:none;padding:8px 14px;font-size:12px;color:var(--my-txt-secondary)">
+                打开瞬间改了 padding、字重和宽度，标题直接右跳 8px、下沉 3px。
+              </div>
+            </div>
+
+            <div class="ab-box">
+              <div class="ab-box-head">
+                <span>正例（Crux 新标准）</span>
+                <span class="chip success" id="goodDelta">未测</span>
+              </div>
+              <div class="steady-card" id="goodCard" data-open="false">
+                <button type="button" class="steady-trigger" id="goodTrigger">
+                  <svg class="svg-ic chev-rot" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                  <span>读取 trellis-start/SKILL.md</span>
+                </button>
+                <div class="demo-disclosure" id="goodDisc" data-open="false">
+                  <div class="demo-disclosure-inner">
+                    <div class="demo-disclosure-body">
+                      常态与展开态锁定 10px 左边距与 400 字重，外框/底色随 0fr↔1fr 同步淡入，触发点 0.0px 纹丝不动。
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">DisclosureGrid mode="flow" · 230ms standard</span>
+          <span>落点：ui.tsx / WorkLog.tsx</span>
+        </div>
+      </article>
+
+      <!-- Card 3: Master Preset Parameter Table -->
+      <article class="card wide">
+        <div class="card-head">
+          <div>
+            <h3>旧基线（偏隐形）vs 丝滑推荐（Linear 质感）核心参数对照</h3>
+            <small>所有升级仅改动共享层令牌与原语默认值，业务页面零侵入同步生效</small>
+          </div>
+          <span class="chip info">推荐切换为「丝滑推荐」档位</span>
+        </div>
+        <div class="stage" style="padding:0">
+          <table class="spec-table">
+            <thead>
+              <tr>
+                <th>动效层级</th>
+                <th>旧基线（感觉不到）</th>
+                <th>丝滑推荐（清晰但不拖沓）</th>
+                <th>对应共享原语 / 文件</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>下拉菜单 / 气泡</strong></td>
+                <td><code>140ms · 2–3px · 无缩放</code></td>
+                <td><code>160ms spring · 6–7px + scale(0.965→1)</code>，退场 <code>130ms</code></td>
+                <td><code>Dropdown</code> / <code>Tooltip</code> / <code>my-motion.css</code></td>
+              </tr>
+              <tr>
+                <td><strong>文档流折叠抽屉</strong></td>
+                <td><code>180ms ease-out</code>（且曾因竞态跳帧）</td>
+                <td><code>230ms standard · 0fr↔1fr + 轻上浮 4px</code>（已修竞态）</td>
+                <td><code>DisclosureGrid mode="flow"</code>（全站 45+ 处）</td>
+              </tr>
+              <tr>
+                <td><strong>虚拟列表顶层折叠</strong></td>
+                <td>直接动画高度 → 绝对定位行 1–2 帧重叠抖动</td>
+                <td>单帧定稿高度 + <code>220ms standard</code> 纯 GPU <code>7px</code> 淡滑</td>
+                <td><code>DisclosureGrid mode="reveal"</code>（对话过程/计划）</td>
+              </tr>
+              <tr>
+                <td><strong>长内容截断展开</strong></td>
+                <td>硬切 <code>max-height: none</code></td>
+                <td><code>280ms standard</code> 平滑展高 + 柔光淡出 + 栏位收拢</td>
+                <td><code>ContentClamp</code>（技能文档/长日志/摘要）</td>
+              </tr>
+              <tr>
+                <td><strong>弹窗 / 抽屉 / 切页</strong></td>
+                <td>切页 <code>140ms</code> 极短 / 弹窗 <code>200ms</code></td>
+                <td>切页 <code>185ms</code> 零位移 True Crossfade，弹窗/抽屉 <code>220ms spring</code></td>
+                <td><code>Modal</code> / <code>TaskSurface</code> / <code>RouteStage</code></td>
+              </tr>
+              <tr>
+                <td><strong>按钮 / 图标按压</strong></td>
+                <td><code>translateY(1px) + scale(0.988)</code>（点击边缘跳动、文字重采样发颤）</td>
+                <td><strong>零位移、零缩放</strong>：<code>45ms</code> 瞬时底色沉降 + 阴影收平，<code>140ms</code> 柔和回弹</td>
+                <td><code>my-components.css</code> / 全局按钮与图标控件</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== 02. Desktop Shell & Navigation ==================== -->
+  <section class="section-block" id="sec-shell">
+    <div class="section-head">
+      <h2><span class="tag-num">02</span>桌面外壳、导航与页面连续性</h2>
+      <p>左侧立体键帽、上下文侧栏平顺收拢、页面零位移 True Crossfade 与窗口失焦柔退</p>
+    </div>
+
+    <div class="grid">
+      <article class="card wide">
+        <div class="card-head">
+          <div>
+            <h3>桌面主壳实机沙盒：模块切换 · 侧栏收折 · 窗口失焦唤醒</h3>
+            <small>点左侧 4 个模块按钮看零位移 True Crossfade；点顶部切换收折侧栏与模拟失焦态</small>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn sm" id="toggleSideBtn">收折上下文侧栏</button>
+            <button type="button" class="btn sm" id="toggleFocusBtn">模拟窗口失焦</button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="mini-shell" id="miniShell" data-collapsed="false" data-focused="true">
+            <div class="mini-rail" role="tablist" aria-label="模块栏">
+              <button type="button" class="rail-btn" data-route="team" aria-current="page" title="团队协作">
+                <svg class="svg-ic" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span class="rail-badge">3</span>
+              </button>
+              <button type="button" class="rail-btn" data-route="chat" title="Agent 对话">
+                <svg class="svg-ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </button>
+              <button type="button" class="rail-btn" data-route="knowledge" title="知识与产物">
+                <svg class="svg-ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </button>
+              <button type="button" class="rail-btn" data-route="settings" title="设置">
+                <svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+            <div class="mini-side" id="miniSide">
+              <div style="font-size:11px;color:var(--my-txt-tertiary);padding:2px 8px 6px">当前空间</div>
+              <div class="mini-nav-item active">收件箱与任务</div>
+              <div class="mini-nav-item">HONSKY-2147 药库</div>
+              <div class="mini-nav-item">自动化巡检</div>
+            </div>
+            <div class="mini-canvas" id="miniCanvas">
+              <div class="route-layer" data-active-route="team">
+                <div style="display:flex;align-items:center;justify-content:space-between">
+                  <strong style="font-size:14px">团队工作台 · 待办与协作</strong>
+                  <span class="chip success">True Crossfade 零闪白</span>
+                </div>
+                <p style="margin:0;color:var(--my-txt-secondary);font-size:12px">
+                  旧页原地垫底保持 100% 不透明，新页在其上方从 0 → 1 光学叠化覆盖，绝不做整页左右/上下漂移，避免桌面工具晕动感。
+                </p>
+                <div style="display:flex;gap:8px;margin-top:auto">
+                  <span class="chip">进行中 4</span>
+                  <span class="chip warning">待确认 1</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">my-route-stage · True Crossfade 185ms · grid-template-columns 220ms</span>
+          <span>落点：my-shell.css / src/renderer/src/my/my-motion.css</span>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== 03. Conversation Workbench & Agent ==================== -->
+  <section class="section-block" id="sec-chat">
+    <div class="section-head">
+      <h2><span class="tag-num">03</span>对话工作台与 Agent 动效</h2>
+      <p>核心高频场景：过程抽屉双层动效、长内容柔光展高、6 态生命微动效与编写器 Morph</p>
+    </div>
+
+    <div class="grid">
+      <!-- Card 4: Process Fold (reveal) + Inner Tool Card (flow) -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>过程折叠（reveal）+ 内层工具卡（flow）</h3>
+            <small>外层零虚拟列表抖动，内层平滑展开且触发点纹丝不动</small>
+          </div>
+          <span class="chip info">双模式联动</span>
+        </div>
+        <div class="stage">
+          <div class="work-fold-demo" id="workFoldDemo" data-open="false">
+            <div class="work-head" id="workFoldHead" role="button" tabindex="0" aria-expanded="false">
+              <span class="work-avatar">C</span>
+              <svg class="svg-ic chev-rot" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+              <span>使用了 3 个工具</span>
+              <span style="color:var(--my-txt-tertiary)">·</span>
+              <span style="color:var(--my-danger);font-weight:500">1 项失败</span>
+              <span style="color:var(--my-txt-tertiary)">· 4.2s</span>
+            </div>
+            <div id="workFoldBody" style="display:none">
+              <div class="work-reveal">
+                <div class="work-steps">
+                  <div class="work-step" id="stepRead" data-open="false">
+                    <div class="cmd-card" id="cmdRead" data-open="false">
+                      <button type="button" class="cmd-head" data-cmd="read">
+                        <svg class="svg-ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+                        <span>读取文件 trellis-start/SKILL.md</span>
+                        <span class="dur">487ms</span>
+                        <svg class="svg-ic chev-rot" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                      </button>
+                      <div class="demo-disclosure" data-open="false">
+                        <div class="demo-disclosure-inner">
+                          <div class="demo-disclosure-body" style="border-top:1px solid var(--my-border-subtle)">
+                            <span class="chip" style="margin-bottom:6px">trellis-start</span>
+                            <div>已加载开发工作流、身份与当前任务上下文，准备定位药库提取申请单入口。</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="work-step" data-failed="true" id="stepFail" data-open="false">
+                    <div class="cmd-card" id="cmdFail" data-open="false">
+                      <button type="button" class="cmd-head" data-cmd="fail">
+                        <svg class="svg-ic" style="color:var(--my-danger)" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                        <span>搜索代码 applyBill · src/views</span>
+                        <span class="dur" style="color:var(--my-danger)">退出码 1 · 872ms</span>
+                        <svg class="svg-ic chev-rot" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+                      </button>
+                      <div class="demo-disclosure" data-open="false">
+                        <div class="demo-disclosure-inner">
+                          <div class="demo-disclosure-body" style="font-family:var(--my-font-mono);font-size:11px;background:var(--my-code-bg)">rg: no files were searched under src/views (retrying in his-workbench-frontend)</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--my-txt-secondary);padding:2px 4px">
+            已实现提取申请单「药品名称」筛选，前后端构建与相关用例均通过。
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">mode="reveal" (外) + mode="flow" (内)</span>
+          <span>落点：WorkLog.tsx / ConversationPlanProgress.tsx</span>
+        </div>
+      </article>
+
+      <!-- Card 5: ContentClamp Smooth Unfold -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>长内容柔光截断与平滑展高（ContentClamp）</h3>
+            <small>一屏内可见预览 + 白雾渐隐 + 显示全部，展开/收起线性丝滑</small>
+          </div>
+          <button type="button" class="btn sm ghost" id="resetClampBtn">重置折叠</button>
+        </div>
+        <div class="stage">
+          <div class="clamp-box" id="clampBox" data-expanded="false">
+            <div class="clamp-inner" id="clampInner">
+              <div class="clamp-content" id="clampContent">
+                <h4>开始会话 · trellis-start</h4>
+                <p>初始化由 Trellis 管理的开发会话，自动读取工作流阶段、开发者身份、当前 Git 分支与活动任务规范。</p>
+                <p><strong>步骤 1：当前状态</strong> — 运行 <code>python ./.trellis/scripts/get_context.py</code> 汇总基础上下文。</p>
+                <p><strong>步骤 2：规范索引</strong> — 按目标层按需读取 <code>.trellis/spec/frontend/motion-system.md</code>，避免无关全量加载。</p>
+                <p><strong>步骤 3：验收边界</strong> — 每次代码改动后运行 <code>typecheck</code>、<code>check:ui</code> 与架构校验，如实区分已验证与未实机验证项。</p>
+              </div>
+              <div class="clamp-fade"></div>
+            </div>
+            <div class="clamp-bar">
+              <button type="button" class="btn sm ghost" id="clampToggleBtn">显示全部</button>
+              <span style="font-size:11px;color:var(--my-txt-tertiary)">280ms standard</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">&lt;ContentClamp surface="panel" /&gt;</span>
+          <span>落点：workspace-ui/controls/ui.tsx</span>
+        </div>
+      </article>
+
+      <!-- Card 6: 6 Agent / Thread Status Micro-Animations -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>Agent / 线程六态生命微动效</h3>
+            <small>点任意状态卡重播单次动效；不同状态用节奏区分紧急度</small>
+          </div>
+          <span class="chip" id="activeStatusLabel">处理中</span>
+        </div>
+        <div class="stage">
+          <div class="status-grid" id="statusGrid">
+            <button type="button" class="status-tile active" data-st="处理中">
+              <div class="status-orb"><div class="orb-spin"></div></div>
+              <strong>处理中</strong><span>匀速环 900ms</span>
+            </button>
+            <button type="button" class="status-tile" data-st="待审批">
+              <div class="status-orb"><div class="orb-knock-ring"></div><div class="orb-knock-dot"></div></div>
+              <strong>待审批</strong><span>轻叩波纹 1.7s</span>
+            </button>
+            <button type="button" class="status-tile" data-st="已完成">
+              <div class="status-orb"><div class="orb-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg></div></div>
+              <strong>已完成</strong><span>描边勾 360ms</span>
+            </button>
+            <button type="button" class="status-tile" data-st="执行失败">
+              <div class="status-orb"><div class="orb-shake"><svg class="svg-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div></div>
+              <strong>执行失败</strong><span>横向轻震 320ms</span>
+            </button>
+            <button type="button" class="status-tile" data-st="等待中">
+              <div class="status-orb"><div class="orb-breathe"></div></div>
+              <strong>等待中</strong><span>静息呼吸 2.1s</span>
+            </button>
+            <button type="button" class="status-tile" data-st="排队中">
+              <div class="status-orb"><div class="orb-queue"><i></i><i></i><i></i></div></div>
+              <strong>排队中</strong><span>三点波浪 1.2s</span>
+            </button>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">KnockIndicator · CheckDraw · Shake</span>
+          <span>落点：会话列表 / 工作台状态栏</span>
+        </div>
+      </article>
+
+      <!-- Card 7: Composer Send/Stop Morph + Copy Morph -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>编写器发送/停止 Morph 与一键复制形变</h3>
+            <small>同一按钮原地旋转缩放变形，不突兀切换图标</small>
+          </div>
+          <span class="chip" id="composerStateChip">就绪</span>
+        </div>
+        <div class="stage">
+          <div class="composer-shell">
+            <div class="composer-input-mock" id="streamMock">帮我给 Crux 整理一套全链路动效方案…</div>
+            <div class="composer-bar">
+              <button type="button" class="btn sm ghost copy-morph-btn" id="copyMorphBtn" data-copied="false">
+                <span class="ic-wrap">
+                  <svg class="svg-ic ic-cp" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="svg-ic ic-ok" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+                </span>
+                <span id="copyMorphTxt">复制提示词</span>
+              </button>
+              <button type="button" class="send-morph" id="sendMorphBtn" data-running="false" aria-label="发送或停止">
+                <svg class="ic-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                <svg class="ic-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              </button>
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--my-txt-tertiary)">
+            点击右下角圆形按钮切换 <strong>发送 ↑ ↔ 停止 ■</strong> 模拟流式回复；点左侧按钮体验 <strong>复制 ↔ 对勾</strong> 原地 Morph。
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">opacity + scale(0.55→1) · 160ms spring</span>
+          <span>落点：ComposerSurface / useCopyFeedback</span>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== 04. Overlays, Drawer & Command Palette ==================== -->
+  <section class="section-block" id="sec-overlay">
+    <div class="section-head">
+      <h2><span class="tag-num">04</span>浮层、右侧抽屉与命令面板</h2>
+      <p>进柔退快的双态 Presence 托管，不透明实色表面 + 1px 发丝边 + 轻阴影</p>
+    </div>
+
+    <div class="grid">
+      <!-- Card 8: Dropdown Popover -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>下拉菜单方向微弹（Dropdown）</h3>
+            <small>对比右上角「旧基线 2px」与「丝滑推荐 7px + scale(0.965)」的手感差距</small>
+          </div>
+          <span class="chip">不透明实色浮层</span>
+        </div>
+        <div class="stage">
+          <div class="pop-stage" id="popStage">
+            <button type="button" class="btn" id="popTriggerBtn" aria-expanded="false">
+              <span>切换模型 · GPT-5.4</span>
+              <svg class="svg-ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div style="font-size:11.5px;color:var(--my-txt-tertiary);margin-top:auto">
+              反复打开/关闭看进场（160ms spring）与退场（130ms exit）的节奏差，按 Esc 也可关闭。
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">usePresence · crux-pop-in / crux-pop-out</span>
+          <span>落点：Dropdown / Select / ActionMenu</span>
+        </div>
+      </article>
+
+      <!-- Card 9: Right Task Preview Drawer -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>右侧任务详情抽屉（Task Preview）</h3>
+            <small>边缘 100% 平滑滑入配合柔和遮罩，点击遮罩或按钮干脆退场</small>
+          </div>
+          <button type="button" class="btn sm primary" id="toggleDrawerBtn">打开抽屉</button>
+        </div>
+        <div class="stage">
+          <div class="drawer-stage" id="drawerStage" data-open="false">
+            <div style="font-size:12px;color:var(--my-txt-secondary);margin-bottom:8px">主列表区域（抽屉打开时无需缩放或模糊背景）</div>
+            <div class="hover-row" style="cursor:pointer" id="drawerRowTrigger">
+              <span class="chip info">HONSKY-2147</span>
+              <span class="title">提取申请单增加药品名称筛选</span>
+            </div>
+            <div class="drawer-scrim" id="drawerScrim"></div>
+            <div class="drawer-panel">
+              <div style="display:flex;align-items:center;justify-content:space-between">
+                <strong style="font-size:13px">HONSKY-2147</strong>
+                <button type="button" class="icon-btn" id="closeDrawerBtn" aria-label="关闭">✕</button>
+              </div>
+              <span class="chip success" style="width:fit-content">已完成验收</span>
+              <p style="margin:0;font-size:12px;color:var(--my-txt-secondary)">
+                抽屉以 <code>translate3d</code> GPU 合成滑入，终态 <code>transform: none</code>，保障 Windows 字体清晰。
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">translate3d(100%→0) · 220ms spring</span>
+          <span>落点：TaskSurface preview / SidePanel</span>
+        </div>
+      </article>
+
+      <!-- Card 10: Command Palette Live Mini -->
+      <article class="card wide">
+        <div class="card-head">
+          <div>
+            <h3>命令面板（Ctrl+K）：高度自适应 + 实体钻取胶囊 + 右侧定焦预览卡</h3>
+            <small>输入关键词过滤看高度平滑伸缩，点“钻取 ⇥”插入实体胶囊，悬浮或点击项看右侧定焦淡入</small>
+          </div>
+          <button type="button" class="btn sm ghost" id="cmdpResetBtn">重置面板</button>
+        </div>
+        <div class="stage">
+          <div class="cmdp-wrap">
+            <div class="cmdp-box">
+              <div class="cmdp-search">
+                <svg class="svg-ic" style="color:var(--my-txt-tertiary)" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <span id="cmdpScopeSlot"></span>
+                <input type="text" id="cmdpInput" placeholder="输入“任务 / 主题 / 设置”测试平滑高度伸缩…">
+              </div>
+              <div class="cmdp-results" id="cmdpResults"></div>
+            </div>
+            <div class="cmdp-preview" id="cmdpPreview"></div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">height 230ms standard · chip-in 160ms spring · preview-focus 160ms</span>
+          <span>落点：CommandPaletteSurface.tsx</span>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== 05. Lists, FLIP, Diff & Controls ==================== -->
+  <section class="section-block" id="sec-collab">
+    <div class="section-head">
+      <h2><span class="tag-num">05</span>列表操作、FLIP 重排、Diff 审阅与微控件</h2>
+      <p>零挤压悬浮操作条、真实 FLIP 补间重排、代码块采纳绿闪、弹簧分段器与液态 Switch</p>
+    </div>
+
+    <div class="grid">
+      <!-- Card 11: Zero-Squeeze Hover Actions -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>会话/列表行渐进披露（零挤压）</h3>
+            <small>悬停时时间戳淡出、操作按钮自右侧渐隐浮出，正文宽度恒定不跳</small>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="hover-list">
+            <div class="hover-row" tabindex="0">
+              <span class="title">HONSKY-2147 · 药库提取申请单增加药品名筛选</span>
+              <span class="time">12/15</span>
+              <div class="floating-actions">
+                <button type="button" class="icon-btn" title="置顶">★</button>
+                <button type="button" class="icon-btn" title="删除">✕</button>
+              </div>
+            </div>
+            <div class="hover-row" tabindex="0">
+              <span class="title">Crux 全系统丝滑动效方案与防抖守卫落地</span>
+              <span class="time">刚刚</span>
+              <div class="floating-actions">
+                <button type="button" class="icon-btn" title="置顶">★</button>
+                <button type="button" class="icon-btn" title="删除">✕</button>
+              </div>
+            </div>
+            <div class="hover-row" tabindex="0">
+              <span class="title">团队知识库侧栏交互走查与三套主题适配</span>
+              <span class="time">昨天</span>
+              <div class="floating-actions">
+                <button type="button" class="icon-btn" title="置顶">★</button>
+                <button type="button" class="icon-btn" title="删除">✕</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">absolute overlay + translate3d(6px→0) 160ms</span>
+          <span>落点：会话列表 / 任务行 / 产物列表</span>
+        </div>
+      </article>
+
+      <!-- Card 12: FLIP Reorder -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>真实 FLIP 列表重排与新项入场</h3>
+            <small>置顶、排序或待发送队列调序时，每一行平滑飞到新位置</small>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn sm" id="flipShuffleBtn">重排</button>
+            <button type="button" class="btn sm primary" id="flipAddBtn">+ 新增</button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="flip-list" id="flipList"></div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">FLIP transform 260ms standard · row-in 220ms spring</span>
+          <span>落点：待发消息队列 / 看板排序 / 收件箱</span>
+        </div>
+      </article>
+
+      <!-- Card 13: Diff Review -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>代码 Diff 审阅：展开折叠与采纳绿闪</h3>
+            <small>采纳变更给予一次克制清晰的绿色高光确认，不过度弹窗</small>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn sm" id="diffAcceptBtn">采纳变更</button>
+            <button type="button" class="btn sm ghost" id="diffToggleCtxBtn">展开上下文</button>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="diff-box">
+            <div class="diff-bar">
+              <span>packages/workspace-ui/src/controls/ui.tsx</span>
+              <span class="chip success" id="diffStatus">+12 -4</span>
+            </div>
+            <div class="demo-disclosure" id="diffCtxDisc" data-open="false">
+              <div class="demo-disclosure-inner">
+                <div class="diff-line" style="color:var(--my-txt-tertiary)">  1646   if (!shouldAnimateFlow) return</div>
+                <div class="diff-line" style="color:var(--my-txt-tertiary)">  1647   let raf1 = null, raf2 = null</div>
+              </div>
+            </div>
+            <div class="diff-chunk" id="diffChunk">
+              <div class="diff-line del">- const DISCLOSURE_EXIT_MS = 185</div>
+              <div class="diff-line add">+ const durationMs = MOTION_DISCLOSURE_MS // 230ms</div>
+              <div class="diff-line add">+ if (!presence.mounted) return</div>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">diff-flash 420ms ease-out · flow disclosure</span>
+          <span>落点：ConversationTurnFileChange / Git Diff</span>
+        </div>
+      </article>
+
+      <!-- Card 14: Tactile Controls (Zero-Jitter Press A/B + Switch + Segmented) -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>高频基础控件：零抖动按压对照 · 液态 Switch · 弹簧分段器</h3>
+            <small>桌面按钮严禁用位移/缩放制造抖动；改用 45ms 底色沉降与阴影收平</small>
+          </div>
+        </div>
+        <div class="stage">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 10px;border-radius:var(--my-radius-base);background:var(--my-bg-layer-1);border:1px solid var(--my-border-subtle)">
+            <div>
+              <div style="font-size:12.5px;font-weight:500">按压手感 A/B 实测</div>
+              <div style="font-size:11px;color:var(--my-txt-tertiary)">连点右侧两个按钮对比：旧位移缩放会颤，稳态按压文字 0px 不动</div>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn sm demo-bad-press">反例：位移缩放(抖)</button>
+              <button type="button" class="btn sm">正例：零位移沉降</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:var(--my-radius-base);background:var(--my-bg-layer-1);border:1px solid var(--my-border-subtle)">
+            <div>
+              <div style="font-size:12.5px;font-weight:500">启用自动追随底部</div>
+              <div style="font-size:11px;color:var(--my-txt-tertiary)">按住开关再松手看液态微伸展</div>
+            </div>
+            <button type="button" class="crux-switch" id="demoSwitch" role="switch" aria-checked="true"><span></span></button>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:var(--my-radius-base);background:var(--my-bg-layer-1);border:1px solid var(--my-border-subtle)">
+            <span style="font-size:12.5px">权限档位</span>
+            <div class="seg" data-seg="perm" role="group">
+              <span class="seg-pill"></span>
+              <button type="button" class="seg-btn" data-val="ask" aria-pressed="false">逐次询问</button>
+              <button type="button" class="seg-btn" data-val="auto" aria-pressed="true">工作区自动</button>
+              <button type="button" class="seg-btn" data-val="full" aria-pressed="false">完全访问</button>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">zero-transform press · my-switch · my-segmented-indicator</span>
+          <span>落点：my-components.css / 设置页 / 工具栏</span>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ==================== 06. Safety, Continuity & Brand ==================== -->
+  <section class="section-block" id="sec-safety">
+    <div class="section-head">
+      <h2><span class="tag-num">06</span>风险防御、连续性加载与品牌生命动效</h2>
+      <p>关键时刻才强反馈：长按物理阻尼确认、2px 无干扰顶流光、140ms 防闪烁加载与 Crux 像素标志</p>
+    </div>
+
+    <div class="grid">
+      <!-- Card 15: Hold-to-Confirm Destructive Action -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>高危不可逆操作：长按 420ms 物理阻尼确认</h3>
+            <small>防止误点删除会话/工作树，按住进度条走满才触发，中途松手自动回退</small>
+          </div>
+          <span class="chip danger" id="holdStatus">待触发</span>
+        </div>
+        <div class="stage">
+          <div class="row-actions">
+            <button type="button" class="btn danger hold-btn" id="holdBtn" data-holding="false">
+              <span class="hold-fill"></span>
+              <span style="position:relative;z-index:1">按住 0.4 秒删除工作树</span>
+            </button>
+            <button type="button" class="btn sm ghost" id="holdResetBtn">重置</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--my-txt-tertiary)">
+            按住不放看进度填充，提前松手立刻柔和回撤；比二次弹窗更快，比单击更安全。
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">scaleX(0→1) 420ms linear · cancel 160ms</span>
+          <span>落点：删除工作树 / 清空敏感配置</span>
+        </div>
+      </article>
+
+      <!-- Card 16: Continuity Top Progress & 140ms Anti-Flash Loading -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h3>连续性加载：2px 顶流光 + 140ms 延迟柔显</h3>
+            <small>快请求（&lt;140ms）全程不露转圈消除闪屏；慢请求平稳滑出 2px 顶部流光</small>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="pending-bar-track" id="pendingTrack" data-active="false">
+            <div class="pending-bar-fill"></div>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn sm" id="fastReqBtn">模拟快请求 (90ms · 零闪圈)</button>
+            <button type="button" class="btn sm primary" id="slowReqBtn">模拟慢请求 (1.2s · 柔显流光)</button>
+          </div>
+          <div id="reqLog" style="font-size:12px;color:var(--my-txt-secondary)">点击上方按钮对比快/慢加载的连续性体验。</div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">my-route-pending-bar · 140ms delay reveal</span>
+          <span>落点：懒加载路由 / Daemon 断线重连</span>
+        </div>
+      </article>
+
+      <!-- Card 17: Crux 4-State Pixel Brand Mark (Exact 36-Pixel Morphing Geometry) -->
+      <article class="card wide">
+        <div class="card-head">
+          <div>
+            <h3>Crux 像素品牌标志四态生命动效（1:1 真实 36 像素几何变形）</h3>
+            <small>与项目 resources/brand/geometry.json + BrandMotion.tsx 完全同步：36 颗持久像素在观察、C 字形、载入、等待四态间无缝重组</small>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn sm" id="brandTourBtn">顺序演示四态变形</button>
+            <div class="seg" data-seg="brand" role="group">
+              <span class="seg-pill"></span>
+              <button type="button" class="seg-btn" data-val="observe" aria-pressed="true">观察 (observe)</button>
+              <button type="button" class="seg-btn" data-val="c" aria-pressed="false">C 字形 (c)</button>
+              <button type="button" class="seg-btn" data-val="loading" aria-pressed="false">载入 (loading)</button>
+              <button type="button" class="seg-btn" data-val="waiting" aria-pressed="false">等待 (waiting)</button>
+            </div>
+          </div>
+        </div>
+        <div class="stage">
+          <div class="brand-stage">
+            <div class="brand-specimen-pair">
+              <div class="brand-specimen">
+                <span id="brandMarkDisplay" aria-label="Crux 展示尺寸品牌标志"></span>
+                <span class="size-tag">64px · geometric</span>
+              </div>
+              <div class="brand-specimen">
+                <span id="brandMarkCompact" aria-label="Crux 工具栏尺寸品牌标志"></span>
+                <span class="size-tag">20px · crispEdges</span>
+              </div>
+            </div>
+            <div style="flex:1;min-width:220px">
+              <strong style="display:block;font-size:13px" id="brandStateTitle">观察态（observe）</strong>
+              <span style="font-size:12px;color:var(--my-txt-secondary);display:block;margin-top:3px" id="brandStateDesc">32 颗外围像素构成 Crux 观察者轮廓，中央 4 颗核心像素眼以 4200ms 周期轻缓左右环视（±3.5px），适合启动欢迎态与空对话页。</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span class="token-code">BrandMotion.tsx · geometry.json (36px morph) · my-brand-glance / load / wait</span>
+          <span>落点：startup-brand-handoff / BrandLoader / 空状态</span>
+        </div>
+      </article>
+    </div>
+  </section>
+</main>
+
+<!-- Global Toast Host -->
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+
+<script>
+(() => {
+  /* ---------- 1. Spring Segmented Indicator Sync ---------- */
+  function syncSeg(segEl) {
+    const pill = segEl.querySelector('.seg-pill');
+    const active = segEl.querySelector('.seg-btn[aria-pressed="true"]');
+    if (!pill || !active) return;
+    pill.style.setProperty('--x', active.offsetLeft + 'px');
+    pill.style.setProperty('--w', active.offsetWidth + 'px');
+  }
+  const allSegs = Array.from(document.querySelectorAll('.seg'));
+  allSegs.forEach(seg => {
+    seg.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      seg.querySelectorAll('.seg-btn').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      syncSeg(seg);
+      const kind = seg.dataset.seg;
+      const val = btn.dataset.val;
+      if (kind === 'theme') document.documentElement.dataset.myTheme = val;
+      if (kind === 'feel') document.documentElement.dataset.feel = val;
+      if (kind === 'speed') document.documentElement.dataset.speed = val;
+      if (kind === 'brand') { clearTimeout(brandTourTimer); updateBrandState(val); }
+    });
+  });
+  const resyncAllSegs = () => allSegs.forEach(syncSeg);
+  window.addEventListener('resize', resyncAllSegs);
+  requestAnimationFrame(resyncAllSegs);
+
+  /* ---------- 2. Curve Race ---------- */
+  let raced = false;
+  document.getElementById('raceCurvesBtn').addEventListener('click', () => {
+    raced = !raced;
+    document.querySelectorAll('#curveLane .curve-row').forEach(row => {
+      const track = row.querySelector('.curve-track');
+      const travel = Math.max(40, track.clientWidth - 36);
+      row.style.setProperty('--travel', travel + 'px');
+      row.dataset.go = String(raced);
+    });
+  });
+
+  /* ---------- 3. A/B Zero Layout Shift Telemetry ---------- */
+  const badBox = document.getElementById('badBox');
+  const badTrigger = document.getElementById('badTrigger');
+  const badBody = document.getElementById('badBody');
+  const badDelta = document.getElementById('badDelta');
+  badTrigger.addEventListener('click', () => {
+    const before = badTrigger.querySelector('span:last-child').getBoundingClientRect();
+    const next = badBox.dataset.open !== 'true';
+    badBox.dataset.open = String(next);
+    badBody.style.display = next ? 'block' : 'none';
+    const after = badTrigger.querySelector('span:last-child').getBoundingClientRect();
+    const dx = Math.abs(after.left - before.left).toFixed(1);
+    const dy = Math.abs(after.top - before.top).toFixed(1);
+    badDelta.textContent = `偏移 X:${dx}px Y:${dy}px`;
+  });
+
+  const goodCard = document.getElementById('goodCard');
+  const goodTrigger = document.getElementById('goodTrigger');
+  const goodDisc = document.getElementById('goodDisc');
+  const goodDelta = document.getElementById('goodDelta');
+  const shiftMeter = document.getElementById('shiftMeter');
+  goodTrigger.addEventListener('click', () => {
+    const before = goodTrigger.querySelector('span').getBoundingClientRect();
+    const next = goodCard.dataset.open !== 'true';
+    goodCard.dataset.open = String(next);
+    goodDisc.dataset.open = String(next);
+    const after = goodTrigger.querySelector('span').getBoundingClientRect();
+    const dx = Math.abs(after.left - before.left).toFixed(1);
+    const dy = Math.abs(after.top - before.top).toFixed(1);
+    goodDelta.textContent = `偏移 X:${dx}px Y:${dy}px`;
+    shiftMeter.textContent = `新标准偏移：${dx}px`;
+  });
+
+  /* ---------- 4. Mini Desktop Shell & True Crossfade ---------- */
+  const routeCopy = {
+    team: { title: '团队工作台 · 待办与协作', body: '旧页原地垫底保持 100% 不透明，新页在其上方从 0 → 1 光学叠化覆盖，绝不做整页位移。', chips: ['进行中 4', '待确认 1'] },
+    chat: { title: 'Agent 对话工作台', body: '消息流与编写器共用 760px 中轴与稳定滚槽；切回对话无白屏、保留阅读锚点。', chips: ['GPT-5.4', '3 个工具'] },
+    knowledge: { title: '知识库与产物空间', body: '只做纯净光学叠化，保持侧栏与顶栏几何纹丝不动，长列表不重新抖动。', chips: ['18 篇文档', '4 个产物'] },
+    settings: { title: '系统偏好设置', body: '四层表面层级基线：bg-shell → bg-canvas → bg-panel → bg-elevated。', chips: ['Light / Dark / Midnight'] }
+  };
+  const miniCanvas = document.getElementById('miniCanvas');
+  document.querySelectorAll('.rail-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const route = btn.dataset.route;
+      if (btn.getAttribute('aria-current') === 'page') return;
+      document.querySelectorAll('.rail-btn').forEach(b => b.removeAttribute('aria-current'));
+      btn.setAttribute('aria-current', 'page');
+      const oldLayer = miniCanvas.querySelector('.route-layer:not(.exiting)');
+      if (oldLayer) {
+        oldLayer.classList.remove('entering');
+        oldLayer.classList.add('exiting');
+        setTimeout(() => oldLayer.remove(), 600);
+      }
+      const info = routeCopy[route];
+      const nextLayer = document.createElement('div');
+      nextLayer.className = 'route-layer entering';
+      nextLayer.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <strong style="font-size:14px">${info.title}</strong>
+          <span class="chip success">True Crossfade</span>
+        </div>
+        <p style="margin:0;color:var(--my-txt-secondary);font-size:12px">${info.body}</p>
+        <div style="display:flex;gap:8px;margin-top:auto">${info.chips.map(c => `<span class="chip">${c}</span>`).join('')}</div>`;
+      miniCanvas.appendChild(nextLayer);
+    });
+  });
+  const miniShell = document.getElementById('miniShell');
+  document.getElementById('toggleSideBtn').addEventListener('click', (e) => {
+    const next = miniShell.dataset.collapsed !== 'true';
+    miniShell.dataset.collapsed = String(next);
+    e.currentTarget.textContent = next ? '展开上下文侧栏' : '收折上下文侧栏';
+  });
+  document.getElementById('toggleFocusBtn').addEventListener('click', (e) => {
+    const next = miniShell.dataset.focused !== 'false';
+    miniShell.dataset.focused = String(!next);
+    e.currentTarget.textContent = next ? '恢复窗口聚焦' : '模拟窗口失焦';
+  });
+
+  /* ---------- 5. Work Fold (reveal) + Inner Tool Cards (flow) ---------- */
+  const workFoldDemo = document.getElementById('workFoldDemo');
+  const workFoldHead = document.getElementById('workFoldHead');
+  const workFoldBody = document.getElementById('workFoldBody');
+  const toggleWorkFold = () => {
+    const next = workFoldDemo.dataset.open !== 'true';
+    workFoldDemo.dataset.open = String(next);
+    workFoldHead.setAttribute('aria-expanded', String(next));
+    if (next) {
+      workFoldBody.style.display = 'block';
+      const rev = workFoldBody.querySelector('.work-reveal');
+      rev.style.animation = 'none';
+      void rev.offsetWidth;
+      rev.style.animation = '';
+    } else {
+      workFoldBody.style.display = 'none';
+    }
+  };
+  workFoldHead.addEventListener('click', toggleWorkFold);
+  workFoldHead.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleWorkFold(); } });
+
+  document.querySelectorAll('.cmd-head').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const card = btn.closest('.cmd-card');
+      const step = btn.closest('.work-step');
+      const disc = card.querySelector('.demo-disclosure');
+      const next = card.dataset.open !== 'true';
+      card.dataset.open = String(next);
+      step.dataset.open = String(next);
+      disc.dataset.open = String(next);
+    });
+  });
+
+  /* ---------- 6. ContentClamp Smooth Unfold ---------- */
+  const clampBox = document.getElementById('clampBox');
+  const clampInner = document.getElementById('clampInner');
+  const clampContent = document.getElementById('clampContent');
+  const clampToggleBtn = document.getElementById('clampToggleBtn');
+  const setClamp = (expanded) => {
+    clampBox.dataset.expanded = String(expanded);
+    clampToggleBtn.textContent = expanded ? '收起预览' : '显示全部';
+    if (expanded) {
+      clampInner.style.maxHeight = clampContent.scrollHeight + 'px';
+    } else {
+      clampInner.style.maxHeight = '112px';
+    }
+  };
+  clampToggleBtn.addEventListener('click', () => setClamp(clampBox.dataset.expanded !== 'true'));
+  document.getElementById('resetClampBtn').addEventListener('click', () => setClamp(false));
+
+  /* ---------- 7. 6 Agent Status Tiles ---------- */
+  const statusGrid = document.getElementById('statusGrid');
+  const activeStatusLabel = document.getElementById('activeStatusLabel');
+  statusGrid.addEventListener('click', (e) => {
+    const tile = e.target.closest('.status-tile');
+    if (!tile) return;
+    statusGrid.querySelectorAll('.status-tile').forEach(t => t.classList.remove('active'));
+    tile.classList.add('active');
+    activeStatusLabel.textContent = tile.dataset.st;
+    const animEl = tile.querySelector('.orb-check path, .orb-shake');
+    if (animEl) {
+      animEl.style.animation = 'none';
+      void animEl.getBoundingClientRect();
+      animEl.style.animation = '';
+    }
+  });
+
+  /* ---------- 8. Composer Send/Stop Morph + Copy Morph ---------- */
+  const sendMorphBtn = document.getElementById('sendMorphBtn');
+  const composerStateChip = document.getElementById('composerStateChip');
+  const streamMock = document.getElementById('streamMock');
+  let streamTimer = null;
+  const fullStream = '正在生成 Crux 动效标准：1）触发器零位移；2）文档流与虚拟列表分治；3）230ms standard 平滑减速收尾…';
+  sendMorphBtn.addEventListener('click', () => {
+    const running = sendMorphBtn.dataset.running === 'true';
+    clearInterval(streamTimer);
+    if (!running) {
+      sendMorphBtn.dataset.running = 'true';
+      composerStateChip.textContent = '生成中';
+      composerStateChip.className = 'chip info';
+      let i = 0;
+      streamMock.textContent = '';
+      streamTimer = setInterval(() => {
+        i += 2;
+        streamMock.textContent = fullStream.slice(0, i);
+        if (i >= fullStream.length) {
+          clearInterval(streamTimer);
+          sendMorphBtn.dataset.running = 'false';
+          composerStateChip.textContent = '已完成';
+          composerStateChip.className = 'chip success';
+        }
+      }, 36);
+    } else {
+      sendMorphBtn.dataset.running = 'false';
+      composerStateChip.textContent = '已停止';
+      composerStateChip.className = 'chip warning';
+    }
+  });
+
+  const copyMorphBtn = document.getElementById('copyMorphBtn');
+  const copyMorphTxt = document.getElementById('copyMorphTxt');
+  let copyTimer = null;
+  copyMorphBtn.addEventListener('click', () => {
+    clearTimeout(copyTimer);
+    copyMorphBtn.dataset.copied = 'true';
+    copyMorphTxt.textContent = '已复制';
+    copyTimer = setTimeout(() => {
+      copyMorphBtn.dataset.copied = 'false';
+      copyMorphTxt.textContent = '复制提示词';
+    }, 1400);
+  });
+
+  /* ---------- 9. Dropdown Dual-State Presence ---------- */
+  const popStage = document.getElementById('popStage');
+  const popTriggerBtn = document.getElementById('popTriggerBtn');
+  let popEl = null;
+  let popClosingTimer = null;
+  const models = ['GPT-5.4 · 推荐', 'Claude Sonnet 4.6', 'Gemini 2.5 Pro'];
+  let selectedModel = models[0];
+  function closePop() {
+    if (!popEl) return;
+    popTriggerBtn.setAttribute('aria-expanded', 'false');
+    const target = popEl;
+    target.dataset.state = 'closing';
+    clearTimeout(popClosingTimer);
+    const wait = document.documentElement.dataset.feel === 'reduced' ? 0 : (document.documentElement.dataset.speed === 'slow' ? 380 : 140);
+    popClosingTimer = setTimeout(() => {
+      target.remove();
+      if (popEl === target) popEl = null;
+    }, wait);
+  }
+  function openPop() {
+    clearTimeout(popClosingTimer);
+    if (popEl) popEl.remove();
+    popTriggerBtn.setAttribute('aria-expanded', 'true');
+    popEl = document.createElement('div');
+    popEl.className = 'crux-pop';
+    popEl.dataset.state = 'open';
+    popEl.innerHTML = models.map(m =>
+      `<button type="button" class="crux-menu-item ${m === selectedModel ? 'selected' : ''}" data-m="${m}">
+        <span style="flex:1">${m}</span>${m === selectedModel ? '✓' : ''}
+      </button>`
+    ).join('');
+    popEl.addEventListener('click', (e) => {
+      const item = e.target.closest('.crux-menu-item');
+      if (!item) return;
+      selectedModel = item.dataset.m;
+      popTriggerBtn.querySelector('span').textContent = '切换模型 · ' + selectedModel.split(' · ')[0];
+      closePop();
+    });
+    popStage.appendChild(popEl);
+  }
+  popTriggerBtn.addEventListener('click', () => (popEl && popEl.dataset.state === 'open' ? closePop() : openPop()));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePop(); closeGlobalModal(); setDrawer(false); } });
+
+  /* ---------- 10. Right Task Drawer ---------- */
+  const drawerStage = document.getElementById('drawerStage');
+  const toggleDrawerBtn = document.getElementById('toggleDrawerBtn');
+  const setDrawer = (open) => {
+    drawerStage.dataset.open = String(open);
+    toggleDrawerBtn.textContent = open ? '关闭抽屉' : '打开抽屉';
+  };
+  toggleDrawerBtn.addEventListener('click', () => setDrawer(drawerStage.dataset.open !== 'true'));
+  document.getElementById('drawerRowTrigger').addEventListener('click', () => setDrawer(true));
+  document.getElementById('drawerScrim').addEventListener('click', () => setDrawer(false));
+  document.getElementById('closeDrawerBtn').addEventListener('click', () => setDrawer(false));
+
+  /* ---------- 11. Command Palette Mini Live ---------- */
+  const cmdpData = [
+    { id: 't1', scope: '任务', title: '打开 HONSKY-2147 药库筛选', hint: '回车打开', detail: '状态：已完成验收 · 分支：crux/task-honsky-2147 · 已通过前端构建与 12 项用例。' },
+    { id: 't2', scope: '主题', title: '切换界面主题：浅色 / 暗色 / 午夜', hint: '操作', detail: '三套正式主题共用 10px 统一圆角与四层表面色阶，切换零闪白。' },
+    { id: 't3', scope: '设置', title: '检查系统动效与减弱动态模式', hint: '设置', detail: '所有共享动效原语由 packages/workspace-ui/src/styles/my-motion.css 统一托管。' },
+    { id: 't4', scope: '任务', title: '新建协作任务并指派 Agent', hint: 'Ctrl+N', detail: '居中 Modal 进场 220ms spring，退场 130ms exit，保持键盘焦点闭环。' }
+  ];
+  const cmdpInput = document.getElementById('cmdpInput');
+  const cmdpResults = document.getElementById('cmdpResults');
+  const cmdpPreview = document.getElementById('cmdpPreview');
+  const cmdpScopeSlot = document.getElementById('cmdpScopeSlot');
+  let cmdpScope = null;
+  let cmdpActiveId = 't1';
+
+  function renderCmdp() {
+    const q = cmdpInput.value.trim().toLowerCase();
+    const list = cmdpData.filter(item =>
+      (!cmdpScope || item.scope === cmdpScope) &&
+      (!q || item.title.toLowerCase().includes(q) || item.scope.includes(q))
+    );
+    if (!list.some(i => i.id === cmdpActiveId)) cmdpActiveId = list[0]?.id ?? '';
+    cmdpScopeSlot.innerHTML = cmdpScope ? `<span class="cmdp-scope-chip">${cmdpScope} <button type="button" id="clearScopeBtn" style="border:0;background:transparent;cursor:pointer;padding:0;color:inherit">×</button></span>` : '';
+    const clearBtn = document.getElementById('clearScopeBtn');
+    if (clearBtn) clearBtn.addEventListener('click', () => { cmdpScope = null; renderCmdp(); });
+
+    const prevH = cmdpResults.getBoundingClientRect().height;
+    cmdpResults.innerHTML = list.length
+      ? list.map(i => `<div class="cmdp-item ${i.id === cmdpActiveId ? 'active' : ''}" data-id="${i.id}">
+          <span>${i.title}</span>
+          <span style="display:inline-flex;gap:6px;align-items:center">
+            ${!cmdpScope ? `<button type="button" class="btn sm ghost drill-btn" data-scope="${i.scope}" style="height:20px;padding:0 6px;font-size:11px">钻取 ${i.scope} ⇥</button>` : ''}
+            <span style="font-size:11px;color:var(--my-txt-tertiary)">${i.hint}</span>
+          </span>
+        </div>`).join('')
+      : `<div style="padding:12px 8px;color:var(--my-txt-tertiary);font-size:12px">无匹配命令</div>`;
+    const nextH = cmdpResults.scrollHeight;
+    if (prevH > 0 && prevH !== nextH) {
+      cmdpResults.style.height = prevH + 'px';
+      void cmdpResults.offsetHeight;
+      cmdpResults.style.height = nextH + 'px';
+    } else {
+      cmdpResults.style.height = nextH + 'px';
+    }
+
+    const active = list.find(i => i.id === cmdpActiveId);
+    cmdpPreview.innerHTML = active
+      ? `<div class="cmdp-preview-body" key="${active.id}">
+          <span class="chip info" style="margin-bottom:8px">${active.scope}</span>
+          <div style="font-weight:600;margin-bottom:6px">${active.title}</div>
+          <div style="color:var(--my-txt-secondary);line-height:1.6">${active.detail}</div>
+        </div>`
+      : `<div style="color:var(--my-txt-tertiary)">暂无预览</div>`;
+  }
+  cmdpInput.addEventListener('input', renderCmdp);
+  cmdpResults.addEventListener('click', (e) => {
+    const drill = e.target.closest('.drill-btn');
+    if (drill) { cmdpScope = drill.dataset.scope; renderCmdp(); return; }
+    const item = e.target.closest('.cmdp-item');
+    if (item) { cmdpActiveId = item.dataset.id; renderCmdp(); }
+  });
+  document.getElementById('cmdpResetBtn').addEventListener('click', () => { cmdpScope = null; cmdpInput.value = ''; renderCmdp(); });
+  renderCmdp();
+
+  /* ---------- 12. Real FLIP Reorder List ---------- */
+  const flipList = document.getElementById('flipList');
+  let flipItems = [
+    { id: 'f1', label: '1. 校准全局五档动效令牌', tag: '进行中' },
+    { id: 'f2', label: '2. 升级 DisclosureGrid 双模式', tag: '已完成' },
+    { id: 'f3', label: '3. 统一命令面板与抽屉进退场', tag: '待排期' }
+  ];
+  let flipCounter = 4;
+  function renderFlip(newId) {
+    const firstRects = new Map();
+    flipList.querySelectorAll('.flip-item').forEach(el => firstRects.set(el.dataset.id, el.getBoundingClientRect()));
+    flipList.innerHTML = flipItems.map(item =>
+      `<div class="flip-item ${item.id === newId ? 'entering' : ''}" data-id="${item.id}">
+        <span>${item.label}</span><span class="chip">${item.tag}</span>
+      </div>`
+    ).join('');
+    if (document.documentElement.dataset.feel === 'reduced') return;
+    const ms = document.documentElement.dataset.speed === 'slow' ? 720 : 260;
+    flipList.querySelectorAll('.flip-item').forEach(el => {
+      const prev = firstRects.get(el.dataset.id);
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      const dy = prev.top - next.top;
+      if (Math.abs(dy) < 1) return;
+      el.style.transform = `translate3d(0, ${dy}px, 0)`;
+      el.style.transition = 'none';
+      requestAnimationFrame(() => {
+        el.style.transition = `transform ${ms}ms cubic-bezier(0.2, 0, 0, 1)`;
+        el.style.transform = 'none';
+      });
+    });
+  }
+  document.getElementById('flipShuffleBtn').addEventListener('click', () => {
+    flipItems = [flipItems[flipItems.length - 1], ...flipItems.slice(0, -1)];
+    renderFlip();
+  });
+  document.getElementById('flipAddBtn').addEventListener('click', () => {
+    const id = 'f' + flipCounter;
+    flipItems.unshift({ id, label: `${flipCounter}. 新增待发送指令 #${flipCounter}`, tag: '排队中' });
+    flipCounter += 1;
+    if (flipItems.length > 5) flipItems.pop();
+    renderFlip(id);
+  });
+  renderFlip();
+
+  /* ---------- 13. Diff Review ---------- */
+  const diffCtxDisc = document.getElementById('diffCtxDisc');
+  document.getElementById('diffToggleCtxBtn').addEventListener('click', (e) => {
+    const next = diffCtxDisc.dataset.open !== 'true';
+    diffCtxDisc.dataset.open = String(next);
+    e.currentTarget.textContent = next ? '收起上下文' : '展开上下文';
+  });
+  const diffChunk = document.getElementById('diffChunk');
+  const diffStatus = document.getElementById('diffStatus');
+  document.getElementById('diffAcceptBtn').addEventListener('click', () => {
+    diffChunk.classList.remove('accepted');
+    void diffChunk.offsetWidth;
+    diffChunk.classList.add('accepted');
+    diffStatus.textContent = '已采纳 ✓';
+    spawnToast('已采纳 3 行改动', true);
+  });
+
+  /* ---------- 14. Liquid Switch ---------- */
+  const demoSwitch = document.getElementById('demoSwitch');
+  demoSwitch.addEventListener('click', () => {
+    demoSwitch.setAttribute('aria-checked', String(demoSwitch.getAttribute('aria-checked') !== 'true'));
+  });
+
+  /* ---------- 15. 420ms Hold-to-Confirm ---------- */
+  const holdBtn = document.getElementById('holdBtn');
+  const holdStatus = document.getElementById('holdStatus');
+  let holdTimer = null;
+  const startHold = () => {
+    if (holdBtn.dataset.done === 'true') return;
+    holdBtn.dataset.holding = 'true';
+    const ms = document.documentElement.dataset.feel === 'reduced' ? 0 : (document.documentElement.dataset.speed === 'slow' ? 1150 : 420);
+    holdTimer = setTimeout(() => {
+      holdBtn.dataset.done = 'true';
+      holdBtn.dataset.holding = 'false';
+      holdStatus.textContent = '已确认删除';
+      holdStatus.className = 'chip success';
+      spawnToast('已安全清理临时工作树', true);
+    }, ms);
+  };
+  const cancelHold = () => {
+    clearTimeout(holdTimer);
+    if (holdBtn.dataset.done !== 'true') holdBtn.dataset.holding = 'false';
+  };
+  holdBtn.addEventListener('pointerdown', startHold);
+  holdBtn.addEventListener('pointerup', cancelHold);
+  holdBtn.addEventListener('pointerleave', cancelHold);
+  holdBtn.addEventListener('pointercancel', cancelHold);
+  document.getElementById('holdResetBtn').addEventListener('click', () => {
+    delete holdBtn.dataset.done;
+    holdBtn.dataset.holding = 'false';
+    holdStatus.textContent = '待触发';
+    holdStatus.className = 'chip danger';
+  });
+
+  /* ---------- 16. Continuity Top Progress & 140ms Anti-Flash ---------- */
+  const pendingTrack = document.getElementById('pendingTrack');
+  const reqLog = document.getElementById('reqLog');
+  let delayTimer = null, finishTimer = null;
+  function runRequest(duration, label) {
+    clearTimeout(delayTimer);
+    clearTimeout(finishTimer);
+    pendingTrack.dataset.active = 'false';
+    reqLog.textContent = `请求中（${label}）…`;
+    delayTimer = setTimeout(() => { pendingTrack.dataset.active = 'true'; }, 140);
+    finishTimer = setTimeout(() => {
+      clearTimeout(delayTimer);
+      pendingTrack.dataset.active = 'false';
+      reqLog.textContent = duration < 140
+        ? `完成（${duration}ms）：短于 140ms 阈值，全程未触发加载条，零闪烁。`
+        : `完成（${duration}ms）：超过 140ms 才平滑显出 2px 顶部流光并自然收口。`;
+    }, duration);
+  }
+  document.getElementById('fastReqBtn').addEventListener('click', () => runRequest(90, '90ms'));
+  document.getElementById('slowReqBtn').addEventListener('click', () => runRequest(1200, '1.2s'));
+
+  /* ---------- 17. Crux Real 36-Pixel Morphing Brand Mark (1:1 geometry.json) ---------- */
+  const CRUX_BRAND_GEOMETRY = {"viewBox":[0,0,112,112],"size":7.8,"rx":1.5,"coreIds":["a-0-0","a-0-1","a-1-0","a-1-1"],"shapes":{"observer":{"f-0-2":{"x":36,"y":16},"f-0-3":{"x":46,"y":16},"f-0-4":{"x":56,"y":16},"f-1-1":{"x":26,"y":26},"f-1-2":{"x":36,"y":26},"f-1-3":{"x":46,"y":26},"f-1-4":{"x":56,"y":26},"f-2-0":{"x":16,"y":36},"f-2-1":{"x":26,"y":36},"f-3-0":{"x":16,"y":46},"f-3-1":{"x":26,"y":46},"f-4-0":{"x":16,"y":56},"f-4-1":{"x":26,"y":56},"f-0-5":{"x":66,"y":16},"f-1-5":{"x":66,"y":26},"f-3-8":{"x":96,"y":46},"f-4-7":{"x":86,"y":56},"f-4-8":{"x":96,"y":56},"f-5-0":{"x":16,"y":66},"f-7-3":{"x":46,"y":86},"f-7-4":{"x":56,"y":86},"f-8-3":{"x":46,"y":96},"f-8-4":{"x":56,"y":96},"f-5-7":{"x":86,"y":66},"f-5-8":{"x":96,"y":66},"f-6-7":{"x":86,"y":76},"f-6-8":{"x":96,"y":76},"f-7-5":{"x":66,"y":86},"f-7-6":{"x":76,"y":86},"f-7-7":{"x":86,"y":86},"f-8-5":{"x":66,"y":96},"f-8-6":{"x":76,"y":96},"a-0-0":{"x":48,"y":51},"a-0-1":{"x":64,"y":51},"a-1-0":{"x":48,"y":61},"a-1-1":{"x":64,"y":61}},"c":{"f-0-2":{"x":41,"y":16},"f-0-3":{"x":51,"y":16},"f-0-4":{"x":61,"y":16},"f-1-1":{"x":31,"y":26},"f-1-2":{"x":41,"y":26},"f-1-3":{"x":51,"y":26},"f-1-4":{"x":61,"y":26},"f-2-0":{"x":21,"y":36},"f-2-1":{"x":31,"y":36},"f-3-0":{"x":21,"y":46},"f-3-1":{"x":41,"y":36},"f-4-0":{"x":21,"y":66},"f-4-1":{"x":21,"y":56},"f-0-5":{"x":71,"y":16},"f-1-5":{"x":71,"y":26},"f-3-8":{"x":91,"y":26},"f-4-7":{"x":81,"y":26},"f-4-8":{"x":81,"y":16},"f-5-0":{"x":21,"y":76},"f-7-3":{"x":31,"y":86},"f-7-4":{"x":41,"y":86},"f-8-3":{"x":41,"y":96},"f-8-4":{"x":51,"y":96},"f-5-7":{"x":41,"y":76},"f-5-8":{"x":51,"y":86},"f-6-7":{"x":81,"y":86},"f-6-8":{"x":91,"y":86},"f-7-5":{"x":61,"y":86},"f-7-6":{"x":71,"y":86},"f-7-7":{"x":81,"y":96},"f-8-5":{"x":61,"y":96},"f-8-6":{"x":71,"y":96},"a-0-0":{"x":31,"y":46},"a-0-1":{"x":31,"y":56},"a-1-0":{"x":31,"y":66},"a-1-1":{"x":31,"y":76}}},"components":[{"id":"nw","clockwiseIndex":0,"loadingCenter":{"x":36,"y":36},"waitingCenter":{"x":23,"y":56},"loadingSize":30,"waitingSize":17.8,"children":[{"id":"nw-0-0","row":0,"col":0,"members":["f-1-1","f-1-2","a-0-0"]},{"id":"nw-0-1","row":0,"col":1,"members":["f-0-3","f-1-3"]},{"id":"nw-1-0","row":1,"col":0,"members":["f-2-1","f-3-1"]},{"id":"nw-1-1","row":1,"col":1,"members":["f-2-0","f-0-2"]}]},{"id":"ne","clockwiseIndex":1,"loadingCenter":{"x":76,"y":36},"waitingCenter":{"x":45,"y":56},"loadingSize":30,"waitingSize":17.8,"children":[{"id":"ne-0-0","row":0,"col":0,"members":["f-1-5","f-0-4","a-0-1"]},{"id":"ne-0-1","row":0,"col":1,"members":["f-0-5","f-3-8"]},{"id":"ne-1-0","row":1,"col":0,"members":["f-1-4","f-5-8"]},{"id":"ne-1-1","row":1,"col":1,"members":["f-4-7","f-4-8"]}]},{"id":"sw","clockwiseIndex":3,"loadingCenter":{"x":36,"y":76},"waitingCenter":{"x":67,"y":56},"loadingSize":30,"waitingSize":17.8,"children":[{"id":"sw-0-0","row":0,"col":0,"members":["f-4-0","f-4-1","a-1-0"]},{"id":"sw-0-1","row":0,"col":1,"members":["f-3-0","f-7-4"]},{"id":"sw-1-0","row":1,"col":0,"members":["f-5-0","f-8-3"]},{"id":"sw-1-1","row":1,"col":1,"members":["f-8-4","f-7-3"]}]},{"id":"se","clockwiseIndex":2,"loadingCenter":{"x":76,"y":76},"waitingCenter":{"x":89,"y":56},"loadingSize":30,"waitingSize":17.8,"children":[{"id":"se-0-0","row":0,"col":0,"members":["f-8-6","f-6-8","a-1-1"]},{"id":"se-0-1","row":0,"col":1,"members":["f-5-7","f-6-7"]},{"id":"se-1-0","row":1,"col":0,"members":["f-8-5","f-7-5"]},{"id":"se-1-1","row":1,"col":1,"members":["f-7-6","f-7-7"]}]}],"displayGrid":{"rows":2,"columns":2,"loadingGap":2.4,"waitingGap":2.2}};
+  const BRAND_CORE_IDS = new Set(CRUX_BRAND_GEOMETRY.coreIds);
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function brandCompactCell(unit, cell, state, size) {
+    const g = CRUX_BRAND_GEOMETRY;
+    const scale = size / g.viewBox[2];
+    const opticalScale = Math.min(1.3, 24 / size);
+    const center = state === 'loading' ? unit.loadingCenter : unit.waitingCenter;
+    const originX = g.viewBox[0] + g.viewBox[2] / 2;
+    const originY = g.viewBox[1] + g.viewBox[3] / 2;
+    const parentSize = (state === 'loading' ? unit.loadingSize : unit.waitingSize) * opticalScale * scale;
+    const side = Math.max(1, Math.round((parentSize - 1) / 2));
+    const extent = side * 2 + 1;
+    const left = Math.round((originX + (center.x - originX) * opticalScale) * scale - extent / 2);
+    const top = Math.round((originY + (center.y - originY) * opticalScale) * scale - extent / 2);
+    return {
+      x: (left + cell.col * (side + 1) + side / 2) / scale,
+      y: (top + cell.row * (side + 1) + side / 2) / scale,
+      sx: side / (g.size * scale),
+      sy: side / (g.size * scale),
+      visible: true
+    };
+  }
+
+  function brandPixelTarget(id, unit, cell, state, size) {
+    const g = CRUX_BRAND_GEOMETRY;
+    if (state === 'observe' || state === 'c') {
+      const pt = g.shapes[state === 'observe' ? 'observer' : 'c'][id];
+      return { x: pt.x, y: pt.y, sx: 1, sy: 1, visible: true };
+    }
+    const visible = id === cell.members[0];
+    if (size <= 24) return { ...brandCompactCell(unit, cell, state, size), visible };
+    const center = state === 'loading' ? unit.loadingCenter : unit.waitingCenter;
+    const parentSize = state === 'loading' ? unit.loadingSize : unit.waitingSize;
+    const gap = state === 'loading' ? g.displayGrid.loadingGap : g.displayGrid.waitingGap;
+    const side = (parentSize - gap) / 2;
+    return {
+      x: center.x - parentSize / 2 + cell.col * (side + gap) + side / 2,
+      y: center.y - parentSize / 2 + cell.row * (side + gap) + side / 2,
+      sx: side / g.size,
+      sy: side / g.size,
+      visible
+    };
+  }
+
+  function mountCruxBrandMark(host, extent, initialState) {
+    const g = CRUX_BRAND_GEOMETRY;
+    host.classList.add('my-brand-motion');
+    host.dataset.state = initialState;
+    host.style.width = extent + 'px';
+    host.style.height = extent + 'px';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', g.viewBox.join(' '));
+    svg.setAttribute('width', String(extent));
+    svg.setAttribute('height', String(extent));
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('shape-rendering', extent <= 24 ? 'crispEdges' : 'geometricPrecision');
+
+    const pixelNodes = [];
+    g.components.forEach((unit, uIdx) => {
+      const unitG = document.createElementNS(SVG_NS, 'g');
+      unitG.setAttribute('class', 'my-brand-unit');
+      unitG.style.setProperty('--cw-idx', String(unit.clockwiseIndex));
+      unitG.style.setProperty('--u-idx', String(uIdx));
+      unit.children.forEach((cell) => {
+        const cellG = document.createElementNS(SVG_NS, 'g');
+        cell.members.forEach((id) => {
+          const pxG = document.createElementNS(SVG_NS, 'g');
+          pxG.setAttribute('class', 'my-brand-pixel');
+          const rect = document.createElementNS(SVG_NS, 'rect');
+          rect.setAttribute('x', String(-g.size / 2));
+          rect.setAttribute('y', String(-g.size / 2));
+          rect.setAttribute('width', String(g.size));
+          rect.setAttribute('height', String(g.size));
+          rect.setAttribute('rx', String(extent <= 24 ? 0 : g.rx));
+          if (BRAND_CORE_IDS.has(id)) {
+            const eyeG = document.createElementNS(SVG_NS, 'g');
+            eyeG.setAttribute('class', 'my-brand-eye');
+            eyeG.appendChild(rect);
+            pxG.appendChild(eyeG);
+          } else {
+            pxG.appendChild(rect);
+          }
+          cellG.appendChild(pxG);
+          pixelNodes.push({ id, unit, cell, node: pxG });
+        });
+        unitG.appendChild(cellG);
+      });
+      svg.appendChild(unitG);
+    });
+    host.replaceChildren(svg);
+
+    function setState(state) {
+      host.dataset.state = state;
+      pixelNodes.forEach(({ id, unit, cell, node }) => {
+        const t = brandPixelTarget(id, unit, cell, state, extent);
+        node.style.transform = `translate(${t.x}px, ${t.y}px) scale(${t.sx}, ${t.sy})`;
+        node.style.opacity = t.visible ? '1' : '0';
+      });
+    }
+    setState(initialState);
+    return { setState };
+  }
+
+  mountCruxBrandMark(document.getElementById('topbarBrandMark'), 22, 'c');
+  const brandDisplayCtrl = mountCruxBrandMark(document.getElementById('brandMarkDisplay'), 64, 'observe');
+  const brandCompactCtrl = mountCruxBrandMark(document.getElementById('brandMarkCompact'), 20, 'observe');
+
+  const brandMeta = {
+    observe: ['观察态（observe）', '32 颗外围像素构成 Crux 观察者轮廓，中央 4 颗核心像素眼以 4200ms 周期轻缓左右环视（±3.5px），适合启动欢迎态与空对话页。'],
+    c: ['C 字形（c）', '36 颗持久像素无缝变形重组为 Crux 品牌「C」字形并静止落地，零循环动画干扰，用于页头标识与启动交接终态。'],
+    loading: ['载入态（loading）', '36 颗像素收敛为 4 组 2×2 方块（重叠像素渐隐），按顺时针 400ms 错拍扫亮（1600ms linear），用于冷启动与重模块载入。'],
+    waiting: ['等待态（waiting）', '4 组 2×2 方块展开为一排 4 颗等待指示块，按 400ms 节拍顺序轻跳 -8px（1800ms），用于等待授权或模型首字响应。']
+  };
+  function updateBrandState(state) {
+    brandDisplayCtrl.setState(state);
+    brandCompactCtrl.setState(state);
+    document.getElementById('brandStateTitle').textContent = brandMeta[state][0];
+    document.getElementById('brandStateDesc').textContent = brandMeta[state][1];
+  }
+
+  let brandTourTimer = null;
+  document.getElementById('brandTourBtn').addEventListener('click', () => {
+    clearTimeout(brandTourTimer);
+    const seq = ['observe', 'c', 'loading', 'waiting', 'observe'];
+    const seg = document.querySelector('.seg[data-seg="brand"]');
+    let i = 0;
+    const step = () => {
+      const val = seq[i++];
+      seg.querySelectorAll('.seg-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.val === val)));
+      syncSeg(seg);
+      updateBrandState(val);
+      if (i < seq.length) {
+        const ms = document.documentElement.dataset.speed === 'slow' ? 2600 : 1550;
+        brandTourTimer = setTimeout(step, ms);
+      }
+    };
+    step();
+  });
+
+  /* ---------- 18. Global Modal & Actionable Toast Stack ---------- */
+  let modalBackdrop = null;
+  function closeGlobalModal() {
+    if (!modalBackdrop) return;
+    const target = modalBackdrop;
+    target.dataset.state = 'closing';
+    target.querySelector('.modal-panel').dataset.state = 'closing';
+    const wait = document.documentElement.dataset.feel === 'reduced' ? 0 : (document.documentElement.dataset.speed === 'slow' ? 380 : 140);
+    setTimeout(() => { target.remove(); if (modalBackdrop === target) modalBackdrop = null; }, wait);
+  }
+  document.getElementById('openGlobalModalBtn').addEventListener('click', () => {
+    if (modalBackdrop) return;
+    modalBackdrop = document.createElement('div');
+    modalBackdrop.className = 'modal-backdrop';
+    modalBackdrop.dataset.state = 'open';
+    modalBackdrop.innerHTML = `
+      <div class="modal-panel" data-state="open" role="dialog" aria-modal="true">
+        <div class="card-head">
+          <div><h3>新建任务 · Modal 双态 Presence</h3><small>进场 220ms spring + 12px 上浮，退场 130ms exit 干脆收口</small></div>
+          <button type="button" class="icon-btn" id="closeModalX">✕</button>
+        </div>
+        <div style="padding:16px;font-size:12.5px;color:var(--my-txt-secondary);display:grid;gap:10px">
+          <div>严禁外层写 <code>if (!open) return null</code> 短路卸载，确保关闭时退场动画完整播放；不透明实色表面 + 无 <code>backdrop-filter</code>。</div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+            <button type="button" class="btn ghost" id="cancelModalBtn">取消</button>
+            <button type="button" class="btn primary" id="okModalBtn">创建任务</button>
+          </div>
+        </div>
+      </div>`;
+    modalBackdrop.addEventListener('click', (e) => { if (e.target === modalBackdrop) closeGlobalModal(); });
+    document.body.appendChild(modalBackdrop);
+    document.getElementById('closeModalX').addEventListener('click', closeGlobalModal);
+    document.getElementById('cancelModalBtn').addEventListener('click', closeGlobalModal);
+    document.getElementById('okModalBtn').addEventListener('click', () => { closeGlobalModal(); spawnToast('已创建任务 HONSKY-2148', true); });
+  });
+
+  const toastStack = document.getElementById('toastStack');
+  function spawnToast(msg, undoable) {
+    const el = document.createElement('div');
+    el.className = 'toast-card';
+    el.innerHTML = `<span style="flex:1">${msg}</span>${undoable ? '<button type="button" class="btn sm ghost undo-btn">撤销</button>' : ''}`;
+    const dismiss = () => {
+      el.classList.add('leaving');
+      const wait = document.documentElement.dataset.feel === 'reduced' ? 0 : (document.documentElement.dataset.speed === 'slow' ? 380 : 140);
+      setTimeout(() => el.remove(), wait);
+    };
+    const undo = el.querySelector('.undo-btn');
+    if (undo) undo.addEventListener('click', () => { dismiss(); spawnToast('已撤销刚才的操作', false); });
+    toastStack.appendChild(el);
+    setTimeout(dismiss, 3200);
+  }
+  document.getElementById('fireToastBtn').addEventListener('click', () => spawnToast('已归档 1 条对话记录', true));
+})();
+</script>
+</body>
+</html>
