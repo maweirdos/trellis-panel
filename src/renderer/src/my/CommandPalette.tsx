@@ -1,6 +1,6 @@
 // 全局命令面板（Ctrl+K）：统一复用 CommandPaletteSurface，覆盖任务、Agent、空间、导航与全局操作。
 import { useCallback, useEffect, useMemo, type JSX, type ReactNode } from 'react'
-import { BarChart3, Calendar, Columns3, Copy, FolderKanban, Layers, ListTodo, Moon, Plus, Sparkles, Star, Sun } from 'lucide-react'
+import { BarChart3, Calendar, CircleHelp, Columns3, Compass, Copy, FolderKanban, Layers, ListTodo, Moon, Plus, Sparkles, Star, Sun } from 'lucide-react'
 import { nextQuickToggleTheme, themeLabel } from '@shared/theme'
 import { useApp, type Page } from '../store'
 import { useMy } from './store'
@@ -18,6 +18,9 @@ import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '../crux/task-workspace-adapter'
 import { hasIpc } from '../api'
+import { useGuideStore } from './guides/guide-store'
+import { resolveActiveGuideModule } from './guides/modules'
+import { readGuideContext } from './guides/router'
 import { copyText } from './command-palette-copy'
 import {
   CommandPaletteSurface,
@@ -452,6 +455,54 @@ export function CommandPalette(): JSX.Element {
         },
         run: () => { close(); useAgentChatBridge.getState().startAgentChat(null) }
       },
+      {
+        id: 'a-help-guide',
+        category: 'actions',
+        section: '快捷操作',
+        label: '帮助与指引',
+        icon: <CircleHelp size={14} />,
+        hint: '?',
+        actionVerb: '打开',
+        keywords: 'help guide tutorial shortcuts 帮助 指引 教程 快捷键 新手 模块说明',
+        preview: {
+          eyebrow: '帮助与指引',
+          icon: <CircleHelp size={15} />,
+          title: '帮助与指引',
+          summary: '按模块浏览核心功能教程、联动流程与快捷键速查，支持发起互动实操引导。',
+          meta: [{ label: '快捷键', value: '?' }]
+        },
+        run: () => {
+          close()
+          useGuideStore.getState().openCenter()
+        }
+      },
+      ...(() => {
+        const activeGuide = resolveActiveGuideModule(readGuideContext())
+        const flowSummary = activeGuide.steps.map((s) => s.nodeLabel).join(' → ')
+        return [{
+          id: 'a-help-tour',
+          category: 'actions',
+          section: '快捷操作',
+          label: '开始当前模块实操引导',
+          subtitle: activeGuide.title,
+          icon: <Compass size={14} />,
+          hint: activeGuide.title,
+          actionVerb: '开始',
+          keywords: `tour walkthrough guide 实操 引导 教程 当前模块 ${activeGuide.title} ${flowSummary}`,
+          preview: {
+            eyebrow: '实操引导',
+            icon: <Compass size={15} />,
+            title: `${activeGuide.title} · 实操引导`,
+            summary: flowSummary,
+            meta: [{ label: '当前模块', value: activeGuide.title }]
+          },
+          run: () => {
+            close()
+            const targetGuide = resolveActiveGuideModule(readGuideContext())
+            useGuideStore.getState().startTour(targetGuide.id)
+          }
+        }]
+      })(),
       ...(() => {
         const nextTheme = nextQuickToggleTheme(theme)
         const nextThemeIcon = nextTheme === 'light' ? <Sun size={14} /> : nextTheme === 'midnight' ? <Sparkles size={14} /> : <Moon size={14} />

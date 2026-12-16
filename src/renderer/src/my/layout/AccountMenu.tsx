@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { CircleUser, Moon, Settings2, Sparkles, Sun, UserCog, UserPlus } from 'lucide-react'
+import { CircleHelp, CircleUser, Moon, Settings2, Sparkles, Sun, UserCog, UserPlus } from 'lucide-react'
 import { nextQuickToggleTheme, themeLabel } from '@shared/theme'
 import { hasIpc } from '../../api'
 import { useApp } from '../../store'
@@ -8,6 +8,8 @@ import { desktopAccountAdapter } from '../../crux/account/desktop-account-adapte
 import type { DesktopAccountGroup } from '@workspace/collaboration/account/model'
 import { useCrux } from '../../crux/store'
 import { useMy } from '../store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
+import { useGuideStore } from '../guides/guide-store'
 import { Avatar, Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Tooltip } from '../ui'
 import { resolveUserAvatar, userAvatarStorageKey, useUserProfile } from '../user-profile'
 
@@ -103,6 +105,7 @@ export function AccountMenu(): JSX.Element {
         aria-label="个人账号与主题"
         aria-haspopup="menu"
         aria-expanded={open}
+        {...guideAnchorProps(GUIDE_ANCHORS.accountMenuTrigger)}
         onClick={() => { if (!open) refreshAccountsOnOpen(); toggle() }}
         className="my-rail-account-trigger"
       >
@@ -165,6 +168,14 @@ export function AccountMenu(): JSX.Element {
           const NextIcon = nextTheme === 'light' ? Sun : nextTheme === 'midnight' ? Sparkles : Moon
           return <DropdownItem icon={<NextIcon size={14} />} onClick={() => { toggleTheme(); close() }}>切换{themeLabel(nextTheme)}主题</DropdownItem>
         })()}
+        <DropdownDivider />
+        <DropdownItem
+          icon={<CircleHelp size={14} />}
+          trailing={<kbd className="my-kbd">?</kbd>}
+          onClick={() => { close(); useGuideStore.getState().openCenter() }}
+        >
+          帮助与指引
+        </DropdownItem>
       </>}
     </Dropdown>
     <ConnectionPanel hideTrigger open={connectionsOpen} initialStep={connectionsStep} onOpenChange={setConnectionsOpen} />

@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { BookOpen, ChevronRight, CircleHelp, CircleUser, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Workflow, Wrench, X } from 'lucide-react'
+import { BookOpen, ChevronRight, CircleUser, FolderInput, House, LayoutGrid, ListTodo, MessageCircle, PanelsTopLeft, RotateCw, Settings, SquareTerminal, Star, Workflow, Wrench, X } from 'lucide-react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { useApp, type Page } from '../../store'
 import { inboxGroups, useCrux } from '../../crux/store'
@@ -17,7 +17,14 @@ import { PrimaryQuotaRailButton } from './PrimaryQuotaRailButton'
 import { activeModule, DOMAIN_LABELS, getPageNavigation, isSettingsRoute, pageRequiresProject, PRIMARY_NAVIGATION, type ModuleId } from '../navigation'
 import { preloadPage } from './page-registry'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../../utils/intent-prewarm'
+import { GUIDE_ANCHORS, guideAnchorProps, type GuideAnchorId } from '../guides/anchors'
 import type { AcpAgentStatus } from '../../../../shared/types'
+
+const PRIMARY_RAIL_ANCHORS: Partial<Record<ModuleId, GuideAnchorId>> = {
+  team: GUIDE_ANCHORS.railWorkspace,
+  agents: GUIDE_ANCHORS.railChat,
+  knowledge: GUIDE_ANCHORS.railKnowledge
+}
 
 const MODULE_ICONS: Record<ModuleId, ReactNode> = {
   home: <CircleUser className="my-module-icon" aria-hidden="true" />,
@@ -106,7 +113,8 @@ export function WorkspaceSidebar(): JSX.Element {
             if (isAgents) scheduleIntentPrewarm('conversation.compose', 'focus')
             else preloadPage(resolvePrimaryTarget(item))
           }
-          return <button key={item.id} type="button" aria-label={item.label} title={item.label} aria-current={activeRail === item.id ? 'page' : undefined} onPointerEnter={warmHover} onPointerLeave={isAgents ? () => cancelIntentPrewarm('conversation.compose') : undefined} onFocus={warmFocus} onClick={() => {
+          const railAnchor = PRIMARY_RAIL_ANCHORS[item.id]
+          return <button key={item.id} type="button" aria-label={item.label} title={item.label} aria-current={activeRail === item.id ? 'page' : undefined} {...(railAnchor ? guideAnchorProps(railAnchor) : {})} onPointerEnter={warmHover} onPointerLeave={isAgents ? () => cancelIntentPrewarm('conversation.compose') : undefined} onFocus={warmFocus} onClick={() => {
             if (isAgents) recordIntentPrewarmHit('conversation.compose')
             const app = useApp.getState()
             if (item.id === 'team') {
@@ -135,6 +143,7 @@ export function WorkspaceSidebar(): JSX.Element {
         <button
           type="button"
           aria-label="机器与 Runtime 中心"
+          {...guideAnchorProps(GUIDE_ANCHORS.railMachines)}
           title={readyRuntimeCount > 0 ? `机器与 Runtime 中心（检测到 ${readyRuntimeCount} 个本机引擎）` : '机器与 Runtime 中心（待探测或配置引擎）'}
           aria-current={page === 'machines' ? 'page' : undefined}
           onPointerEnter={() => preloadPage('machines')}
@@ -154,6 +163,7 @@ export function WorkspaceSidebar(): JSX.Element {
           aria-label="应用集成"
           title="应用集成"
           aria-current={page === 'integrations' ? 'page' : undefined}
+          {...guideAnchorProps(GUIDE_ANCHORS.railIntegrations)}
           onPointerEnter={() => scheduleIntentPrewarm('settings.integrations', 'pointerenter')}
           onPointerLeave={() => cancelIntentPrewarm('settings.integrations')}
           onFocus={() => scheduleIntentPrewarm('settings.integrations', 'focus')}
@@ -166,21 +176,13 @@ export function WorkspaceSidebar(): JSX.Element {
         >
           {MODULE_ICONS.integrations}
         </button>
-        <button
-          type="button"
-          aria-label="帮助与指引"
-          title="帮助与指引 (?)"
-          onClick={() => useMy.getState().setHelpOpen(true)}
-          className={railClass(false)}
-        >
-          <CircleHelp className="my-module-icon" aria-hidden="true" />
-        </button>
         <PrimaryQuotaRailButton />
         <button
           type="button"
           aria-label="设置"
           title="设置"
           aria-current={isSettingsRoute(page) ? 'page' : undefined}
+          {...guideAnchorProps(GUIDE_ANCHORS.railSettings)}
           onPointerEnter={() => preloadPage('settings')}
           onFocus={() => preloadPage('settings')}
           onClick={() => {

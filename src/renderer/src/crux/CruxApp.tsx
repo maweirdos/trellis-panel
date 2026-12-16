@@ -7,6 +7,7 @@ import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { useActiveExternalRefresh } from '../external-work/useActiveExternalRefresh'
 import { Button, LazyStage, Modal } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
 import { ContextRegion } from '../my/layout/ContextRegion'
 import type { WebInvitationCapability } from './pages/MembersPage'
@@ -57,11 +58,13 @@ export function useCollaborationWorkspace(active = true): number {
   return now
 }
 
-export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, automationsOnly = false }: {
+export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, automationsOnly = false, onOpenHelpGuide, onStartCurrentGuideTour }: {
   host?: 'desktop' | 'web'
   webInvitation?: WebInvitationCapability
   webSpaceAction?: ReactNode
   automationsOnly?: boolean
+  onOpenHelpGuide?: () => void
+  onStartCurrentGuideTour?: () => void
 } = {}): JSX.Element {
   const bootstrap = useCrux((state) => state.bootstrap)
   const snapshot = useCrux((state) => state.snapshot)
@@ -139,7 +142,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     <LazyStage variant="page" loading={false} animateOnlyAfterLoad label={automationsOnly ? '正在加载自动化' : '正在加载团队协作'}>
       <div className="collab-workspace" data-host={host} aria-label="团队协作工作区">
       <ContextRegion collapsed={host === 'desktop' && collapsed}>
-        <aside aria-label="协作导航" style={sidebarStyle} className="collab-sidebar">
+        <aside aria-label="协作导航" style={sidebarStyle} className="collab-sidebar" {...guideAnchorProps(GUIDE_ANCHORS.workspaceSidebar)}>
           <SidebarResizeHandle />
           {host === 'web' && webSpaceAction && (
             <header className="flex items-center justify-between gap-2 border-b border-my-line px-3 py-2">
@@ -224,6 +227,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
               open={paletteOpen}
               onClose={() => setPaletteOpen(false)}
               onOpenOrgSwitcher={host === 'desktop' ? () => setOrgDialogOpen(true) : undefined}
+              onOpenHelpGuide={host === 'desktop' ? onOpenHelpGuide : undefined}
+              onStartCurrentGuideTour={host === 'desktop' ? onStartCurrentGuideTour : undefined}
             />
           </Suspense>
         )}

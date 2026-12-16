@@ -18,6 +18,7 @@ import { formatRelativeTime } from '../acp/conversation-selection'
 import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../conversation-workbench/SessionDeleteConfirmModal'
 import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
 import { useApp } from '../store'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { AgentAvatar } from './AgentAvatar'
@@ -25,7 +26,6 @@ import { useAgentChatBridge, type FocusedConversationTarget } from './agent-chat
 import { useAssistantAttentionCount } from '../bot-assistant/usePersonalAssistant'
 import { useCollaborationPlatform } from './collaboration-platform-store'
 import { CustomizeSidebarModal } from './CustomizeSidebarModal'
-import { GetStartedWidget } from './GetStartedWidget'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { SpaceSetupWizard } from './account/SpaceSetupWizard'
 import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from '@workspace/collaboration/sidebar-preferences'
@@ -588,7 +588,7 @@ export function WorkspaceNavigation({
   const globalMoreExpanded = globalMoreOpen || foldedGlobalKeys.some((key) => globalNavEntries[key].selected)
 
   return <>
-    <div className="flex h-my-header shrink-0 items-center justify-between px-4">
+    <div className="flex h-my-header shrink-0 items-center justify-between px-4" {...guideAnchorProps(GUIDE_ANCHORS.workspaceHeader)}>
       <h1 className="my-sidebar-heading">首页</h1>
       <div className="flex items-center gap-0.5">
         <button
@@ -1386,8 +1386,6 @@ export function WorkspaceNavigation({
         </DisclosureGrid>
       </section>
     </nav>
-
-    <GetStartedWidget variant="sidebar" />
 
     <CustomizeSidebarModal open={customizeOpen} onClose={() => setCustomizeOpen(false)} />
 

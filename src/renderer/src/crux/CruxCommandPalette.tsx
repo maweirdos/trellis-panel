@@ -1,6 +1,6 @@
 // 协作工作区命令面板：统一复用全局 CommandPaletteSurface，完整保留 Modal 115ms 退场动效。
 import { useMemo, type JSX } from 'react'
-import { BarChart3, Calendar, Columns3, Copy, Cpu, FolderKanban, Inbox, Layers, ListTodo, Plus, Sparkles, Star, Users, Users2 } from 'lucide-react'
+import { BarChart3, Calendar, CircleHelp, Columns3, Compass, Copy, Cpu, FolderKanban, Inbox, Layers, ListTodo, Plus, Sparkles, Star, Users, Users2 } from 'lucide-react'
 import { copyText } from '../my/command-palette-copy'
 import { PriorityIcon, StateGroupIcon } from '../my/icons'
 import type { Priority } from '../my/types'
@@ -39,11 +39,15 @@ const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
 export function CruxCommandPalette({
   open,
   onClose,
-  onOpenOrgSwitcher
+  onOpenOrgSwitcher,
+  onOpenHelpGuide,
+  onStartCurrentGuideTour
 }: {
   open: boolean
   onClose: () => void
   onOpenOrgSwitcher?: () => void
+  onOpenHelpGuide?: () => void
+  onStartCurrentGuideTour?: () => void
 }): JSX.Element {
   const snapshot = useCrux((state) => state.snapshot)
   const executionSessions = useWorkspaceSessions()
@@ -151,6 +155,55 @@ export function CruxCommandPalette({
       },
       run: () => { onClose(); useAgentChatBridge.getState().startAgentChat(null) }
     })
+
+    if (onOpenHelpGuide) {
+      list.push({
+        id: 'act:help-guide',
+        category: 'actions',
+        section: '快捷操作',
+        label: '帮助与指引',
+        subtitle: '快捷键 ? · 模块教程与快捷键速查',
+        keywords: 'help guide tutorial shortcuts 帮助 指引 教程 快捷键 新手',
+        icon: <CircleHelp size={14} />,
+        hint: '?',
+        actionVerb: '打开',
+        preview: {
+          eyebrow: '帮助与指引',
+          icon: <CircleHelp size={15} />,
+          title: '帮助与指引',
+          summary: '按模块查看功能说明、常见联动流程与快捷键，随时发起步骤式实操引导。',
+          meta: [{ label: '快捷键', value: '?' }]
+        },
+        run: () => {
+          onClose()
+          onOpenHelpGuide()
+        }
+      })
+    }
+
+    if (onStartCurrentGuideTour) {
+      list.push({
+        id: 'act:help-tour',
+        category: 'actions',
+        section: '快捷操作',
+        label: '开始当前模块实操引导',
+        subtitle: '逐步定位当前工作区关键入口',
+        keywords: 'tour walkthrough guide 实操 引导 教程 当前模块 工作台',
+        icon: <Compass size={14} />,
+        hint: '实操引导',
+        actionVerb: '开始',
+        preview: {
+          eyebrow: '实操引导',
+          icon: <Compass size={15} />,
+          title: '开始当前模块实操引导',
+          summary: '在当前所在模块按步骤高亮关键控件与常见操作路径，随时可暂停或跳过。'
+        },
+        run: () => {
+          onClose()
+          onStartCurrentGuideTour()
+        }
+      })
+    }
 
     if (onOpenOrgSwitcher) {
       list.push({
@@ -377,7 +430,7 @@ export function CruxCommandPalette({
     ]
 
     return { items: list, categories: cats }
-  }, [snapshot, executionSessions, currentSpaceId, favorites, beginCreateTask, onClose, onOpenOrgSwitcher, openTask, setCurrentSpace, setModule])
+  }, [snapshot, executionSessions, currentSpaceId, favorites, beginCreateTask, onClose, onOpenHelpGuide, onOpenOrgSwitcher, onStartCurrentGuideTour, openTask, setCurrentSpace, setModule])
 
   return (
     <CommandPaletteSurface

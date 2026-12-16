@@ -11,7 +11,7 @@ export interface CollaborationModule {
 }
 
 export const COLLABORATION_MODULES: CollaborationModule[] = [
-  { id: 'overview', label: '新手指引与概览', group: '工作台', icon: 'overview', scope: 'global' },
+  { id: 'overview', label: '概览', group: '工作台', icon: 'overview', scope: 'global' },
   { id: 'inbox', label: '收件箱', group: '工作台', icon: 'inbox', scope: 'global' },
   { id: 'my-tasks', label: '我的任务', group: '工作台', icon: 'tasks', scope: 'global' },
   { id: 'all-agents', label: '全部 Agent', group: '工作台', icon: 'agents', scope: 'global' },

@@ -1,8 +1,7 @@
 // 项目工作区：固定模块栏 + 按需上下文 + 稳定的来源页与任务阅读面。
 // 路由唯一事实是主 store 的 useApp.page，IPC 事件联动不受换壳影响。
-import { useEffect, useLayoutEffect, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
-import { clsx } from "clsx"
-import { ArrowUpRight, BookOpen, CircleHelp, FolderOpen, Keyboard, ListTodo, MessageCircle, X } from 'lucide-react'
+import { lazy, useEffect, useLayoutEffect, Suspense, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
+import { ArrowUpRight, X } from 'lucide-react'
 import { useApp, type Page } from '../../store'
 import { observeCollaborationWorkspace, useCrux } from '../../crux/store'
 import { observeDevelopmentNavigation } from '../../crux/local-work'
@@ -15,7 +14,10 @@ import { LegacyContextSidebar, WorkspaceSidebar } from './WorkspaceSidebar'
 import { ModuleLinks } from './ModuleLinks'
 import { SettingsWorkspace, type SettingsRoutePage } from './SettingsWorkspace'
 import { CommandPalette } from '../CommandPalette'
-import { Button, Modal } from '../ui'
+import { Button } from '../ui'
+import { useGuideStore } from '../guides/guide-store'
+import { resolveActiveGuideModule } from '../guides/modules'
+import { readGuideContext } from '../guides/router'
 import { IssuePeek } from '../pages/IssuePeek'
 import { CreateIssueModal } from '../pages/work-items/CreateIssueModal'
 import { PageFrame } from './PageFrame'
@@ -49,6 +51,9 @@ import {
 } from './page-registry'
 import './knowledge-discussion.css'
 
+const GuideCenterModal = lazy(() => import('../guides/GuideCenterModal'))
+const GuideSpotlightOverlay = lazy(() => import('../guides/GuideSpotlightOverlay'))
+
 function isTextEditingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="textbox"], .monaco-editor, .cm-editor')))
 }
@@ -69,7 +74,15 @@ const FRAMED_PAGES: Partial<Record<Page, ReactNode>> = {
   spec: <SpecPage navigation={knowledgeNavigation} />,
   channels: <ChannelsPage />,
   acp: <AcpConsolePage />,
-  crux: <CruxApp />,
+  crux: (
+    <CruxApp
+      onOpenHelpGuide={() => useGuideStore.getState().openCenter()}
+      onStartCurrentGuideTour={() => {
+        const activeGuide = resolveActiveGuideModule(readGuideContext())
+        useGuideStore.getState().startTour(activeGuide.id)
+      }}
+    />
+  ),
   creations: <CreationWorkspace scope="personal" />,
   jira: <JiraPage />,
   devtools: <DevToolsPage />,
@@ -469,8 +482,12 @@ export function MyApp(): JSX.Element {
   const root = useApp((s) => projectRootKey(s.snapshot?.meta.root))
   const toggleSidebar = useMy((s) => s.toggleSidebar)
   const setCreateIssueOpen = useMy((s) => s.setCreateIssueOpen)
-  const helpOpen = useMy((s) => s.helpOpen)
-  const setHelpOpen = useMy((s) => s.setHelpOpen)
+  const guideCenterOpen = useGuideStore((s) => s.centerOpen)
+  const guideTourActive = useGuideStore((s) => s.tour !== null)
+  const [guideCenterMounted, setGuideCenterMounted] = useState(false)
+  const [guideTourMounted, setGuideTourMounted] = useState(false)
+  if (guideCenterOpen && !guideCenterMounted) setGuideCenterMounted(true)
+  if (guideTourActive && !guideTourMounted) setGuideTourMounted(true)
   const workspace = useApp((s) => s.taskExpandOrigin !== null)
   const sourceRef = useRef<HTMLDivElement>(null)
   const sourceFocus = useRef<HTMLElement | null>(null)
@@ -603,9 +620,25 @@ export function MyApp(): JSX.Element {
   // 全局快捷键：C 新建 / / 面板 / ? 帮助 / Ctrl+B 折叠侧栏（输入态不拦截）
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || escLayerCount() > 0 || document.querySelector('[aria-modal="true"]') || isTextEditingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isTextEditingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === '?') {
+        const guide = useGuideStore.getState()
+        if (guide.tour !== null) return
+        if (guide.centerOpen) {
+          if (escLayerCount() <= 1 && document.querySelectorAll('[aria-modal="true"]').length <= 1) {
+            e.preventDefault()
+            guide.closeCenter()
+          }
+          return
+        }
+        if (escLayerCount() === 0 && !document.querySelector('[aria-modal="true"]')) {
+          e.preventDefault()
+          guide.openCenter()
+        }
+        return
+      }
+      if (escLayerCount() > 0 || document.querySelector('[aria-modal="true"]')) return
       if (e.key === 'c' || e.key === 'C') {
-        if (escLayerCount() > 0) return
         const app = useApp.getState()
         if (app.page === 'crux' || app.page === 'tasks' && app.personalTaskSource === 'team' && !app.openTaskDir) {
           const team = useCrux.getState()
@@ -615,13 +648,11 @@ export function MyApp(): JSX.Element {
       } else if (e.key === '/') {
         e.preventDefault()
         setPaletteOpen(true)
-      } else if (e.key === '?') {
-        setHelpOpen((v: boolean) => !v)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [setCreateIssueOpen, setPaletteOpen, setHelpOpen])
+  }, [setCreateIssueOpen, setPaletteOpen])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -669,125 +700,16 @@ export function MyApp(): JSX.Element {
       <IssuePeek key={`peek:${root}`} />
       <CreateIssueModal key={`create:${root}`} />
       <CommandPalette key={`palette:${root}`} />
-      <HelpOverlay open={helpOpen} onClose={() => setHelpOpen(false)} />
+      {guideCenterMounted && (
+        <Suspense fallback={null}>
+          <GuideCenterModal />
+        </Suspense>
+      )}
+      {guideTourMounted && (
+        <Suspense fallback={null}>
+          <GuideSpotlightOverlay />
+        </Suspense>
+      )}
     </div>
-  )
-}
-
-/** 快捷键与功能指引帮助浮层（? 呼出或左下角帮助按钮打开） */
-const SHORTCUTS: Array<[string, string]> = [
-  ['C', '新建工作项与任务'],
-  ['/', '打开命令面板与全库搜索'],
-  ['Ctrl+K', '命令面板（同 /）'],
-  ['Ctrl+B', '收起 / 展开上下文栏'],
-  ['↑ ↓', '列表项快捷聚焦与导航'],
-  ['Enter', '打开当前聚焦项'],
-  ['?', '显示 / 关闭本帮助浮层'],
-  ['Esc', '退出当前弹层或焦点']
-]
-
-const HELP_MODULES = [
-  {
-    icon: <MessageCircle size={15} className="text-my-icon-secondary shrink-0" />,
-    title: "工程对话 (ACP Agent)",
-    description: "随时呼叫后台智能体协助分析工程、梳理需求、修改代码或进行架构设计，支持完整会话历史与材料回溯。"
-  },
-  {
-    icon: <ListTodo size={15} className="text-my-icon-secondary shrink-0" />,
-    title: "任务与工作项 (Work)",
-    description: "管理迭代、版本与团队待办，支持多维筛选、视图保存与看板呈现，按优先级与责任人推进项目落地。"
-  },
-  {
-    icon: <FolderOpen size={15} className="text-my-icon-secondary shrink-0" />,
-    title: "对话工作目录按需绑定 (默认目录 / 本机目录)",
-    description: "新建对话默认落在托管工作目录，零门槛直接提问；若需改代码或跑服务，可在对话顶部或输入栏切换本机工程目录，自动解锁 Git 分支与终端服务。"
-  },
-  {
-    icon: <BookOpen size={15} className="text-my-icon-secondary shrink-0" />,
-    title: "知识库与资料 (Knowledge)",
-    description: "沉淀团队规范、架构文档与参考资产，对话智能体可随时自动检索并引用项目知识库作为上下文。"
-  }
-]
-
-function HelpOverlay({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element {
-  const [tab, setTab] = useState<'guide' | 'shortcuts'>('guide')
-  return (
-    <Modal open={open} onClose={onClose} width={460} placement="center" ariaLabel="帮助与指引">
-      <div className="p-5">
-        <div className="mb-3.5 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-my-base bg-my-layer-1 text-my-primary border border-my-line">
-              <CircleHelp size={16} />
-            </span>
-            <div>
-              <h2 className="text-my-md font-medium text-my-primary leading-tight">帮助与指引</h2>
-              <p className="text-my-2xs text-my-tertiary">快速掌握核心功能与效率捷径</p>
-            </div>
-          </div>
-          <button type="button" className="my-icon-control" aria-label="关闭帮助" onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-
-        <div className="mb-3 flex border-b border-my-line pb-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              className={clsx(
-                "px-2.5 py-1 text-my-sm rounded-my-base transition-colors font-medium",
-                tab === "guide"
-                  ? "bg-my-layer-2-active text-my-primary"
-                  : "text-my-secondary hover:text-my-primary hover:bg-my-layer-transparent-hover"
-              )}
-              onClick={() => setTab("guide")}
-            >
-              核心功能指南
-            </button>
-            <button
-              type="button"
-              className={clsx(
-                "px-2.5 py-1 text-my-sm rounded-my-base transition-colors font-medium",
-                tab === "shortcuts"
-                  ? "bg-my-layer-2-active text-my-primary"
-                  : "text-my-secondary hover:text-my-primary hover:bg-my-layer-transparent-hover"
-              )}
-              onClick={() => setTab("shortcuts")}
-            >
-              快捷键速查
-            </button>
-          </div>
-        </div>
-
-        {tab === "guide" ? (
-          <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1 my-scrollbar">
-            {HELP_MODULES.map((item) => (
-              <div key={item.title} className="rounded-my-base border border-my-line bg-my-panel p-3">
-                <div className="flex items-center gap-2 text-my-sm font-medium text-my-primary">
-                  {item.icon}
-                  <span>{item.title}</span>
-                </div>
-                <p className="mt-1 text-my-xs text-my-secondary leading-relaxed">
-                  {item.description}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1 max-h-[380px] overflow-y-auto pr-1 my-scrollbar">
-            {SHORTCUTS.map(([keys, label]) => (
-              <div key={keys} className="flex items-center justify-between rounded-my-base px-2.5 py-1.5 text-my-sm hover:bg-my-layer-transparent-hover">
-                <span className="text-my-secondary">{label}</span>
-                <span className="my-kbd">{keys}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-4 pt-3 border-t border-my-line flex items-center justify-between text-my-2xs text-my-tertiary">
-          <span>提示：随时按 <kbd className="my-kbd text-my-2xs px-1">?</kbd> 键均可唤起此帮助</span>
-          <span>按 <kbd className="my-kbd text-my-2xs px-1">Esc</kbd> 关闭</span>
-        </div>
-      </div>
-    </Modal>
   )
 }

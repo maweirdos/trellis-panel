@@ -3,8 +3,8 @@ import { ArrowRight, Bot, Cpu, Plus } from 'lucide-react'
 import type { AcpAgentStatus } from '../../../../shared/types'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
 import { Button, EmptyState } from '../../my/ui'
+import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
 import { AgentAvatar } from '../AgentAvatar'
-import { GetStartedWidget } from '../GetStartedWidget'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { matchDetectedRuntime, useLocalExecutionSlot } from '../local-execution-slot'
 import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, TASK_EXECUTION_INTENT_META, type AgentPresenceState } from '@shared/task-execution-session'
@@ -46,7 +46,7 @@ export function OverviewPage(): JSX.Element | null {
           title={canManage ? '还没有空间' : '还没有加入空间'}
           description={canManage ? '创建一个协作空间来组织任务、迭代与 Agent 执行。' : '浏览并加入公开空间，或联系管理员为你开通权限。'}
           action={
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2" {...guideAnchorProps(GUIDE_ANCHORS.workspaceOverview)}>
               {canManage && <Button variant="primary" size="sm" onClick={() => setCreatingSpace(true)}>创建空间</Button>}
               <Button variant={canManage ? 'outline' : 'primary'} size="sm" onClick={() => setModule('spaces')}>浏览空间</Button>
             </div>
@@ -176,9 +176,7 @@ export function OverviewPage(): JSX.Element | null {
       />
 
       <div className="my-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto pr-1">
-        <GetStartedWidget />
-
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="空间核心指标">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="空间核心指标" {...guideAnchorProps(GUIDE_ANCHORS.workspaceOverview)}>
         {summaryCards.map((card) => (
           <button
             key={card.label}
