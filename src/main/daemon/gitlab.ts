@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { GITLAB_DAEMON, gitlabRequests, gitlabResults } from '../../shared/gitlab-integration'
+import { GITLAB_DELIVERY_DAEMON, gitlabDeliveryReadSchema, gitlabDeliveryWriteSchema, gitlabDeliveryResultSchema } from '../../shared/gitlab-delivery'
+import { createGitlabDelivery } from '../services/integrations/gitlab-workspace/delivery'
+import type { GitlabWorkspacePorts } from '../services/integrations/gitlab-workspace'
 import type { DaemonRequest, WorkspaceGrant } from '../../shared/daemon'
 import { createGitlabWorkspace, GitlabWorkspaceRepository, createGitlabTaskAdapter, authorizeGitlabWritesThroughOwner } from '../services/integrations/gitlab-workspace'
 import { resolveConnection } from '../services/integrations/service'
@@ -23,7 +26,7 @@ export function installGitlabDomain(input: WorkspaceInstallation): IntegrationWo
   function request(method: 'jobs.enqueue' | 'jobs.cancel', workspace: WorkspaceGrant, payload: unknown, commandId: string): DaemonRequest {
     return { type: 'request', version: 1, requestId: randomUUID(), commandId, expectedEpoch: repository.epoch, method, workspace, payload }
   }
-  const gitlab = createGitlabWorkspace({
+  const ports: GitlabWorkspacePorts = {
     repository: new GitlabWorkspaceRepository(context.directory, assertOwner),
     profileId: context.identity.profileId,
     workspace: async root => scope.capture(root), assertWorkspace: scope.assert.bind(scope),
@@ -64,7 +67,11 @@ export function installGitlabDomain(input: WorkspaceInstallation): IntegrationWo
         return stored.revision
       })
     } })
-  })
+  }
+  const gitlab = createGitlabWorkspace(ports)
+  const delivery = createGitlabDelivery(ports)
+  domain.add(GITLAB_DELIVERY_DAEMON.read, gitlabDeliveryReadSchema, gitlabDeliveryResultSchema, delivery)
+  domain.add(GITLAB_DELIVERY_DAEMON.write, gitlabDeliveryWriteSchema, gitlabDeliveryResultSchema, delivery)
   domain.add(GITLAB_DAEMON.snapshot, gitlabRequests.snapshot, gitlabResults.snapshot, (i, signal) => gitlab.actions.snapshot(i))
   domain.add(GITLAB_DAEMON.authorizeWrites, gitlabRequests.authorizeWrites, gitlabResults.authorizeWrites, (i, signal) => gitlab.actions.authorizeWrites(i, signal ?? AbortSignal.timeout(5 * 60_000)))
   domain.add(GITLAB_DAEMON.projects, gitlabRequests.projects, gitlabResults.projects, (i, signal) => gitlab.actions.projects(i, signal ?? AbortSignal.timeout(5 * 60_000)))

@@ -1,0 +1,115 @@
+.te-release {
+  container: task-release / inline-size;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.te-release-evidence,
+.te-release-receipt,
+.te-release-provider {
+  display: grid;
+  min-width: 0;
+  gap: var(--my-space-6);
+  padding: var(--my-space-8) var(--my-space-12);
+  color: var(--my-txt-secondary);
+}
+
+.te-release-evidence {
+  background: var(--my-bg-layer-1);
+  border-radius: var(--my-radius-base);
+}
+
+.te-release-provider {
+  border-top: 1px solid var(--my-border-subtle);
+  padding-bottom: 0;
+}
+
+.te-release-controls,
+.te-release-query,
+.te-release-row {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.te-release-query {
+  grid-template-columns: minmax(0, 12em) auto;
+}
+
+.te-release-source {
+  display: block;
+  max-width: 7em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.te-release-row {
+  grid-template-columns: auto minmax(0, 1fr) minmax(11em, auto) 8em;
+  min-height: var(--my-control-height-sm);
+  user-select: text;
+}
+
+.te-release-row > button,
+.te-release-controls > button:last-child {
+  justify-self: end;
+}
+
+.te-release-row code {
+  color: var(--my-txt-tertiary);
+}
+
+.te-release [data-result='failed'] {
+  color: var(--my-txt-danger-primary);
+}
+
+.te-release [data-result='unknown'] {
+  color: var(--my-txt-secondary);
+}
+
+.te-release form {
+  color: var(--my-txt-secondary);
+  padding-inline: var(--my-space-8);
+}
+
+.te-release .te-release-fields {
+  align-items: end;
+}
+
+.my-root .te-release .my-input {
+  height: var(--my-control-height-sm);
+  padding-block: 0;
+}
+
+.te-release form .te-dev-trigger {
+  padding-block: var(--my-space-4);
+}
+
+@container task-release (max-width: 540px) {
+  .te-release-controls {
+    grid-template-columns: 5em minmax(0, 1fr);
+  }
+
+  .te-release-controls > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .te-release-query {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .te-release-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .te-release-row > [data-result] {
+    grid-column: 2;
+  }
+
+  .te-release-row > button {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+}

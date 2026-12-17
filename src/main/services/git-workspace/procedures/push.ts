@@ -3,22 +3,35 @@ import { IpcErrorCode } from '../../../../shared/ipc-errors'
 import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
 import { parse, checkScope, guardContext, validBranch } from '../lib/helpers'
 import { runGit, redactGitText } from '../lib/git'
+import { readPushHead, remoteAddress, validateTrackingRefs } from '../lib/remote'
 
 export async function push(context: GitWorkspaceProcedureContext, root: string, input: unknown, options: GitWorkspaceOperationOptions): Promise<GitWorkspaceMutationResult> {
   try {
     const request = parse(gitWorkspacePushSchema, input)
+    const expected = options.expectedRemoteHead
     const selectedRoot = checkScope(root, request.expectedRoot)
     return await context.enqueue(selectedRoot, async () => {
       let state = await context.checked(selectedRoot, request.revision, options)
       if (!state.snapshot.head || !state.snapshot.branch || state.snapshot.branch !== request.branch) throw new GitWorkspaceError(IpcErrorCode.Conflict, '仅推送当前有提交的本地分支，请刷新后重试')
       await validBranch(state.snapshot.repoRoot, request.remoteBranch)
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,249}$/.test(request.remote)) throw new GitWorkspaceError(IpcErrorCode.InvalidArg, '远端名称无效')
-      const remote = state.snapshot.remotes.find((item) => item.name === request.remote)
-      if (!remote) throw new GitWorkspaceError(IpcErrorCode.NotFound, '请选择已经配置的远端')
-      const urls = (await runGit(state.snapshot.repoRoot, ['remote', 'get-url', '--push', '--all', request.remote])).stdout.trim().split(/\r?\n/)
-      if (urls.length !== 1 || /^ext::/i.test(urls[0])) throw new GitWorkspaceError(IpcErrorCode.Denied, '不通过面板推送到多个地址或可执行传输，请使用独立 Git 工具核验')
-      if (!options.review || !await options.review({ kind: 'push', root: selectedRoot, revision: request.revision, branch: request.branch, paths: [], remote: request.remote, remoteBranch: request.remoteBranch, remoteUrl: redactGitText(urls[0]) })) throw new GitWorkspaceError(IpcErrorCode.Denied, '已取消推送')
+      if (expected !== undefined && expected !== null && (!/^[a-f0-9]+$/.test(expected) || expected.length !== state.objectZero.length)) {
+        throw new GitWorkspaceError(IpcErrorCode.InvalidArg, '已审阅的远端提交标识无效')
+      }
+      const address = await remoteAddress(state.snapshot.repoRoot, request.remote, 'push')
+      await guardContext(options)
+      if (!options.review || !await options.review({ kind: 'push', root: selectedRoot, revision: request.revision, branch: request.branch, paths: [], remote: request.remote, remoteBranch: request.remoteBranch, remoteUrl: redactGitText(address) })) throw new GitWorkspaceError(IpcErrorCode.Denied, '已取消推送')
       state = await context.checked(selectedRoot, request.revision, options)
+      if (expected !== undefined) {
+        await guardContext(options)
+        if (await readPushHead(state.snapshot.repoRoot, request.remote, request.remoteBranch, address) !== expected) {
+          throw new GitWorkspaceError(IpcErrorCode.Conflict, '远端分支已变化，请重新比较后再推送')
+        }
+        state = await context.checked(selectedRoot, request.revision, options)
+      }
+      await validateTrackingRefs(state.snapshot.repoRoot, request.remote)
+      if (await remoteAddress(state.snapshot.repoRoot, request.remote, 'push') !== address) {
+        throw new GitWorkspaceError(IpcErrorCode.Conflict, '推送地址已变化，请重新审阅')
+      }
       await guardContext(options)
       const result = await runGit(state.snapshot.repoRoot, ['push', '--porcelain', '--', request.remote, `${state.snapshot.head}:refs/heads/${request.remoteBranch}`], { network: true, allowFailure: true, config: ['push.followTags=false', 'push.recurseSubmodules=no', `remote.${request.remote}.mirror=false`] })
       if (/\[(?:rejected|remote rejected)\]/.test(result.stdout)) throw new GitWorkspaceError(IpcErrorCode.Conflict, '远端拒绝推送，请核对远端分支；不会自动强推')

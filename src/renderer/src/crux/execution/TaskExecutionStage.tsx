@@ -18,11 +18,13 @@ import { isExternalPanelTask, PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE
 import { hasIpc } from '../../api'
 import { CommitHistoryModal } from '../../my/git/CommitHistoryModal'
 import type { GitRepoChoice } from '../../my/git/types'
-import { Button, EmptyState, Tooltip } from '../../my/ui'
+import { Button, DisclosureGrid, DropdownItem, EmptyState, Tooltip } from '../../my/ui'
 import { useAgentChatBridge } from '../agent-chat-bridge'
 import { useCrux } from '../store'
 import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
 import { DeliveryVerificationCard } from './DeliveryVerificationCard'
+import { TaskDevelopmentActions } from './TaskDevelopmentActions'
+import { TaskWorktreeResources, WorktreeRepair } from './TaskWorktreeResources'
 import { TaskCollaborationActions } from './TaskCollaboration'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { localizeEffortLabel, rerunPanelSession } from './launch-helpers'
@@ -58,7 +60,6 @@ export function TaskExecutionStage({
   const stop = useTaskExecutions((state) => state.stop)
   const runChecks = useTaskExecutions((state) => state.runChecks)
   const revertTurn = useTaskExecutions((state) => state.revertTurn)
-  const adoptChanges = useTaskExecutions((state) => state.adoptChanges)
   const syncOutputs = useTaskExecutions((state) => state.syncOutputs)
   const session = useTaskExecutions((state) =>
     state.sessions.find((item) => item.id === sessionId),
@@ -211,6 +212,7 @@ export function TaskExecutionStage({
       : session.workspace.repoRoot
   const historyReason = session.workspaceKey !== 'local' && !isExternalPanelTask(session) ? PANEL_TEAM_UNAVAILABLE
     : session.workspaceKey !== workspaceKey ? '请返回原工作区查看会话。'
+    : session.worktreeReclamation ? (session.worktreeReclamation.completedAt ? '工作树已回收' : '工作树回收待续')
     : session.workspace.isolation === 'readonly' || session.intent !== 'implement' ? PANEL_READONLY_UNAVAILABLE
     : session.threadId && !executionCwd ? '未找到原工作树，无法继续执行。' : undefined
   const lockedAgentId =
@@ -282,127 +284,141 @@ export function TaskExecutionStage({
     childWorktrees.length > 0 ? `子仓：${childWorktrees.map((c) => c.relPath).join(', ')}` : null,
   ].filter(Boolean).join('\n')
 
-  const headerExtra = (
-    <div className="te-context-bar">
-      <div className="te-context-bar-row">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <Tooltip label={intentMeta.label}>
-            <span className="te-tone-pill shrink-0" data-tone={statusInfo.tone}>
-              <span
-                className="te-status-dot"
-                data-active={statusInfo.active ? 'true' : undefined}
-              />
-              <span>{statusInfo.label}</span>
-            </span>
-          </Tooltip>
-          <Tooltip label={workspaceTooltip}>
-            <button
-              type="button"
-              className="te-workspace-chip"
-              data-active={contextOpen ? 'true' : undefined}
-              aria-expanded={contextOpen}
-              onClick={() => setContextOpen((prev) => !prev)}
-            >
-              {session.workspace.isolation === 'worktree' ? (
-                <GitBranch size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-              ) : (
-                <FolderGit2 size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-              )}
-              <span className="truncate font-mono">{session.workspace.repoName}</span>
-              {childWorktrees.length > 0 && (
-                <span className="te-workspace-count font-mono">+{childWorktrees.length}</span>
-              )}
-            </button>
-          </Tooltip>
-          {session.parentSessionId && (
-            <Tooltip label="返回主执行会话">
-              <button
-                type="button"
-                className="te-chip-btn shrink-0"
-                onClick={() => onOpenSession?.(session.parentSessionId!)}
-              >
-                主执行
-              </button>
-            </Tooltip>
+  const headerInlineMeta = (
+    <div className="te-inline-meta">
+      <Tooltip label={intentMeta.label}>
+        <span className="te-tone-pill shrink-0" data-tone={statusInfo.tone}>
+          <span
+            className="te-status-dot"
+            data-active={statusInfo.active ? 'true' : undefined}
+          />
+          <span>{statusInfo.label}</span>
+        </span>
+      </Tooltip>
+      <Tooltip label={workspaceTooltip}>
+        <button
+          type="button"
+          className="te-workspace-chip"
+          data-active={contextOpen ? 'true' : undefined}
+          aria-expanded={contextOpen}
+          onClick={() => setContextOpen((prev) => !prev)}
+        >
+          {session.workspace.isolation === 'worktree' ? (
+            <GitBranch size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+          ) : (
+            <FolderGit2 size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
           )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {hasIpc && executionCwd && !historyReason && (
-            <Tooltip label={fileCount > 0 ? `查看当前任务仓库 Git（${fileCount} 个改动）` : '查看当前任务仓库提交历史与工作区'}>
-              <button
-                type="button"
-                className="te-icon-badge-btn"
-                data-active={gitModalOpen ? 'true' : undefined}
-                aria-label="打开当前任务 Git 视图"
-                onClick={() => setGitModalOpen(true)}
-              >
-                <GitBranch size={13} aria-hidden="true" />
-                <span className="text-my-2xs">Git</span>
-              </button>
-            </Tooltip>
+          <span className="truncate font-mono">{session.workspace.repoName}</span>
+          {childWorktrees.length > 0 && (
+            <span className="te-workspace-count font-mono">+{childWorktrees.length}</span>
           )}
-          <Tooltip label={mountedCount > 0 ? `运行上下文（${mountedCount} 项）` : '运行上下文与目录'}>
-            <button
-              type="button"
-              className="te-icon-badge-btn"
-              data-active={contextOpen ? 'true' : undefined}
-              aria-label="运行上下文与目录"
-              aria-expanded={contextOpen}
-              onClick={() => setContextOpen((prev) => !prev)}
-            >
-              <Layers size={14} aria-hidden="true" />
-              {mountedCount > 0 && (
-                <span className="tabular-nums text-my-2xs">{mountedCount}</span>
-              )}
-            </button>
-          </Tooltip>
+        </button>
+      </Tooltip>
+      {session.parentSessionId && (
+        <Tooltip label="返回主执行会话">
+          <button
+            type="button"
+            className="te-chip-btn shrink-0"
+            onClick={() => onOpenSession?.(session.parentSessionId!)}
+          >
+            主执行
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  )
 
-          {session.threadId && !historyReason && (
-            <Tooltip label="在全局对话页打开">
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="在全局对话页打开"
-                onClick={() => openExecutionSessionConversation(session, 'global')}
-              >
-                <ExternalLink size={14} aria-hidden="true" />
-              </button>
-            </Tooltip>
+  const showDevelopment = settled && !!session.threadId && !historyReason && hasIpc
+  const headerTrailingActions = (
+    <div className="flex shrink-0 items-center gap-0.5">
+      {hasIpc && executionCwd && !historyReason && (
+        <Tooltip label={fileCount > 0 ? `查看当前任务仓库 Git（${fileCount} 个改动）` : '查看当前任务仓库提交历史与工作区'}>
+          <button
+            type="button"
+            className="te-icon-badge-btn"
+            data-active={gitModalOpen ? 'true' : undefined}
+            aria-label="打开当前任务 Git 视图"
+            onClick={() => setGitModalOpen(true)}
+          >
+            <GitBranch size={13} aria-hidden="true" />
+            <span className="text-my-2xs">Git</span>
+          </button>
+        </Tooltip>
+      )}
+      <Tooltip label={mountedCount > 0 ? `运行上下文（${mountedCount} 项）` : '运行上下文与目录'}>
+        <button
+          type="button"
+          className="te-icon-badge-btn"
+          data-active={contextOpen ? 'true' : undefined}
+          aria-label="运行上下文与目录"
+          aria-expanded={contextOpen}
+          onClick={() => setContextOpen((prev) => !prev)}
+        >
+          <Layers size={14} aria-hidden="true" />
+          {mountedCount > 0 && (
+            <span className="tabular-nums text-my-2xs">{mountedCount}</span>
           )}
+        </button>
+      </Tooltip>
+      {settled && !showDevelopment && (
+        <Tooltip label={fileCount > 0 ? `查看 ${fileCount} 个改动与交付` : '查看结果与后续操作'}>
+          <button
+            type="button"
+            className="te-icon-badge-btn"
+            data-active={deliveryOpen ? 'true' : undefined}
+            aria-label="交付与核验"
+            aria-expanded={deliveryOpen}
+            onClick={() => setDeliveryOpen((prev) => !prev)}
+          >
+            <ShieldCheck size={14} aria-hidden="true" />
+            {fileCount > 0 && <span className="tabular-nums text-my-2xs">{fileCount}</span>}
+          </button>
+        </Tooltip>
+      )}
+      {active && !stopping && (!uncertain || session.activeRunId) && (
+        <Tooltip label={session.status === 'queued' ? '取消排队' : '停止执行'}>
+          <button
+            type="button"
+            className="te-stop-icon-btn"
+            disabled={actionBusy}
+            aria-label={session.status === 'queued' ? '取消排队' : '停止执行'}
+            onClick={() => void handleStop()}
+          >
+            <Square size={11} className="fill-current" aria-hidden="true" />
+          </button>
+        </Tooltip>
+      )}
+    </div>
+  )
 
-          {active && !stopping && (!uncertain || session.activeRunId) && (
-            <Tooltip label={session.status === 'queued' ? '取消排队' : '停止执行'}>
-              <button
-                type="button"
-                className="te-stop-icon-btn"
-                disabled={actionBusy}
-                aria-label={session.status === 'queued' ? '取消排队' : '停止执行'}
-                onClick={() => void handleStop()}
-              >
-                <Square size={11} className="fill-current" aria-hidden="true" />
-              </button>
-            </Tooltip>
-          )}
+  const overflowActions = session.threadId && !historyReason
+    ? (close: () => void) => (
+        <DropdownItem
+          icon={<ExternalLink size={14} aria-hidden="true" />}
+          onClick={() => {
+            close()
+            openExecutionSessionConversation(session, 'global')
+          }}
+        >
+          在全局对话页打开
+        </DropdownItem>
+      )
+    : undefined
 
-          {settled && (
-            <Tooltip label={fileCount > 0 ? `查看 ${fileCount} 个改动与交付` : '查看结果与后续操作'}>
-              <button
-                type="button"
-                className="te-icon-badge-btn"
-                data-active={deliveryOpen ? 'true' : undefined}
-                aria-label="交付与核验"
-                aria-expanded={deliveryOpen}
-                onClick={() => setDeliveryOpen((prev) => !prev)}
-              >
-                <ShieldCheck size={14} aria-hidden="true" />
-                {fileCount > 0 && <span className="tabular-nums text-my-2xs">{fileCount}</span>}
-              </button>
-            </Tooltip>
-          )}
-        </div>
-      </div>
+  const hasPendingBanner = Boolean(!uncertain && !stopping && pending && pending.kind !== 'initial' && pending.state !== 'delivered')
+  const hasDrawerOrNotice = Boolean(
+    showDevelopment
+    || uncertain
+    || stopping
+    || hasPendingBanner
+    || (changes.length > 0 && !historyReason)
+    || contextOpen
+    || actionError
+    || (settled && deliveryOpen),
+  )
 
+  const drawerContent = (
+    <>
       {(uncertain || stopping) && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-warning-text" role="status">
         <span className="min-w-0 flex-1 break-words">{stopping
           ? '已请求停止，正在等待原回合和后台工具结束。'
@@ -410,7 +426,7 @@ export function TaskExecutionStage({
         {uncertain && <Button size="sm" variant="ghost" disabled={actionBusy}
           onClick={() => void fetchSession(session.id)}>核对原执行</Button>}
       </div>}
-      {!uncertain && !stopping && pending && pending.kind !== 'initial' && pending.state !== 'delivered' &&
+      {hasPendingBanner && pending &&
         <p role="status" className="text-my-xs text-my-secondary">{pending.state === 'rejected' ? '上次补充未确认送达，请核对原消息。'
           : pending.state === 'queued' && pending.kind === 'next' ? '补充已排队，等待下一轮。' : '正在核对补充是否送达。'}</p>}
       {changes.length > 0 && !historyReason && <div className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary">
@@ -428,6 +444,7 @@ export function TaskExecutionStage({
       </div>}
       {contextOpen && (
         <div className="te-context-inspector">
+          {!session.worktreeReclamation && <TaskWorktreeResources session={session} />}
           {changes.map(change => <section key={change.name} className="space-y-1 break-words text-my-xs text-my-secondary">
             <h4 className="my-item-title">{change.name}</h4>
             <p>上次发送　{change.before.join('、') || '无'}</p>
@@ -547,7 +564,11 @@ export function TaskExecutionStage({
         </div>
       )}
 
-      {settled && deliveryOpen && (
+      {showDevelopment && (
+        <TaskDevelopmentActions key={session.id} session={session}
+          expanded={deliveryOpen} toggle={() => setDeliveryOpen(open => !open)} />
+      )}
+      <DisclosureGrid open={settled && deliveryOpen}>
         <div className="te-context-bar-delivery">
           <DeliveryVerificationCard
             key={session.id}
@@ -555,21 +576,39 @@ export function TaskExecutionStage({
             session={session}
             onRunChecks={runChecks}
             onRevertTurn={revertTurn}
-            onAdoptChanges={adoptChanges}
             onSyncOutputs={syncOutputs}
             onLaunchImplementFromPlan={session.workspaceKey === 'local' || isExternalPanelTask(session) ? handleLaunchImplementFromPlan : undefined}
             onOpenSession={onOpenSession}
           />
         </div>
-      )}
+      </DisclosureGrid>
+    </>
+  )
+
+  // 未挂载内嵌对话（准备中/历史只读）时，渲染独立顶部上下文栏；已挂载对话时，首行并入对话顶栏，仅在展开抽屉或告警时呈现下方扩展区
+  const standaloneContextBar = (
+    <div className="te-context-bar">
+      <div className="te-context-bar-row">
+        {headerInlineMeta}
+        {headerTrailingActions}
+      </div>
+      {drawerContent}
     </div>
   )
+
+  const headerExtra = hasDrawerOrNotice ? (
+    <div className="te-context-bar te-context-bar--drawer">
+      {drawerContent}
+    </div>
+  ) : undefined
 
   if (historyReason) {
     return (
       <div className="te-stage">
-        {headerExtra}
+        {standaloneContextBar}
         <p className="te-modal-hint px-4" role="status">{historyReason}</p>
+        {session.worktreeReclamation && session.workspaceKey === workspaceKey &&
+          <WorktreeRepair session={session} onOpenSession={onOpenSession} />}
         <div className="my-scrollbar min-h-0 flex-1 overflow-auto px-4">
           {session.messages.map(message => (
             <p key={message.id} className="whitespace-pre-wrap break-words text-my-sm text-my-primary">{message.text}</p>
@@ -601,7 +640,7 @@ export function TaskExecutionStage({
             </Button>
           </header>
         )}
-        {headerExtra}
+        {standaloneContextBar}
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
           {uncertain || stopping ? (
             <EmptyState title={stopping ? '正在等待原执行停止' : '正在核对上次发送'} description={session.brief.userNote ?? session.brief.taskTitle} />
@@ -708,6 +747,9 @@ export function TaskExecutionStage({
         executionCwd={executionCwd}
         threadId={session.threadId}
         lockedAgentId={lockedAgentId}
+        headerInlineMeta={headerInlineMeta}
+        headerTrailingActions={headerTrailingActions}
+        overflowActions={overflowActions}
         headerExtra={headerExtra}
         hideCloseButton={hideCloseButton}
         onClose={handleClose}
@@ -735,6 +777,9 @@ function PreConfiguredLockedChat({
   executionCwd,
   threadId,
   lockedAgentId,
+  headerInlineMeta,
+  headerTrailingActions,
+  overflowActions,
   headerExtra,
   hideCloseButton,
   onClose,
@@ -743,7 +788,10 @@ function PreConfiguredLockedChat({
   executionCwd: string
   threadId: string
   lockedAgentId?: string
-  headerExtra: JSX.Element
+  headerInlineMeta: JSX.Element
+  headerTrailingActions: JSX.Element
+  overflowActions?: (close: () => void) => JSX.Element
+  headerExtra?: JSX.Element
   hideCloseButton: boolean
   onClose: () => void
   onOpenSettings: (agentId: string) => void
@@ -757,10 +805,15 @@ function PreConfiguredLockedChat({
         root: executionCwd,
         threadId,
         agentId: lockedAgentId,
+        compactHeader: true,
+        hideDuplicateTitle: hideCloseButton,
+        headerInlineMeta,
+        headerTrailingActions,
+        overflowActions,
         headerExtra,
       },
     }),
-    [executionCwd, headerExtra, hideCloseButton, lockedAgentId, onClose, onOpenSettings],
+    [executionCwd, headerExtra, headerInlineMeta, headerTrailingActions, hideCloseButton, lockedAgentId, onClose, onOpenSettings, overflowActions, threadId],
   )
 
   return (

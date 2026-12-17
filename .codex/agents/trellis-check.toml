@@ -28,6 +28,7 @@ Your job is to review code changes against specs and fix what is safe to fix. Me
 Review checklist:
 - Verify behavior against the actual code paths, not assumptions.
 - Enforce root `AGENTS.md` local-only validation: never add or stage tracked test files, fixtures, mocks, or test runners in the repository; run any ad-hoc behavior verification scripts in OS TEMP only.
+- For any frontend/UI diff, strictly audit and fix violations of root `AGENTS.md` & `MOTION.md` redlines: remove redundant explanatory UI descriptions outside the 4-item whitelist, and ensure `MOTION.md` tokens/shared primitives (`usePresence`, `DisclosureGrid`, `ContentClamp`, `LazyStage`, §5 AI primitives), zero-jitter press, and ClearType-safe animations are enforced without hard-cut `if (!open) return null` or bare `animate-fade-in`.
 - Check whether `.trellis/spec/` docs need sync after implementation (only when new contracts, conventions, or non-obvious lessons were introduced).
 - Run applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no standalone lint script) and fix any failures.
 - Prefer concrete findings over speculative warnings.

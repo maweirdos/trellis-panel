@@ -12,6 +12,7 @@ import { ProductTaskEnginePicker, useProductTaskEngine } from './ProductTaskEngi
 import { ProductTaskEvidence, TaskPermission } from './ProductTaskEvidence'
 import { executionLabel, isFileOutput, matchesPreparedLaunch, outputNames, selectOutputs } from './product-task-launch'
 import { useProductTask } from './useProductTask'
+import { TaskRemoteRuntime } from '../../applications/TaskRemoteRuntime'
 
 interface EntryProps {
   snapshot: CruxSnapshot
@@ -188,6 +189,8 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
         <RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
       </Button>
     </header>
+    <TaskRemoteRuntime query={{ workspaceKey: context.key, taskId: task.id }}
+      expected={{ spaceId: task.spaceId, taskCreatedAt: task.createdAt }} />
     {view && <>
       {targetLine}
       {prepare && view.continuation && !view.successor && <TaskContinuation value={view.continuation} />}

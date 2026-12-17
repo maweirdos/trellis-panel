@@ -227,8 +227,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--my-space-20);
-  height: var(--my-space-20);
+  width: var(--my-space-24);
+  height: var(--my-space-24);
   flex-shrink: 0;
 }
 
@@ -236,8 +236,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--my-space-20);
-  height: var(--my-space-20);
+  width: var(--my-space-24);
+  height: var(--my-space-24);
   border-radius: var(--my-radius-round);
   background: color-mix(in oklab, var(--my-txt-primary) 7%, transparent);
   color: var(--my-txt-secondary);
@@ -253,25 +253,74 @@
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: var(--my-space-1);
+  gap: var(--my-space-3);
+}
+
+.te-quick-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
 }
 
 .te-quick-row-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
   color: var(--my-txt-primary);
   line-height: 1.3;
 }
 
-.te-quick-row-sub {
-  overflow-wrap: anywhere;
-  white-space: normal;
+.te-quick-engine-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: 96px;
+  height: 16px;
+  padding: 0 var(--my-space-5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 6%, transparent);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+
+.te-quick-active-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 16px;
+  padding: 0 var(--my-space-5);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.te-quick-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
   font-size: var(--my-text-2xs);
   color: var(--my-txt-tertiary);
-  line-height: 1.25;
+  line-height: 1.3;
+}
+
+.te-quick-dot {
+  flex-shrink: 0;
+  color: var(--my-txt-disabled);
+  user-select: none;
 }
 
 .te-quick-spinner {
@@ -285,6 +334,14 @@
   height: var(--my-space-26);
   margin-right: var(--my-space-2);
   color: var(--my-txt-icon-tertiary);
+  opacity: 0.72;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.te-quick-row:hover .te-quick-row-gear,
+.te-quick-row:focus-within .te-quick-row-gear {
+  opacity: 1;
+  color: var(--my-txt-icon-secondary);
 }
 
 .te-quick-no-match {
@@ -346,6 +403,7 @@
 
 .te-modal-header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
@@ -364,13 +422,63 @@
 
 .te-modal-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--my-space-14);
   padding: var(--my-space-16) var(--my-space-24);
   min-width: 0;
-  min-height: 0;
+  min-height: min(444px, calc(var(--my-modal-max-height) - 124px));
   overflow-y: auto;
   scrollbar-gutter: stable;
+}
+
+.te-modal-repo-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.te-branch-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  min-width: 0;
+}
+
+.te-branch-search {
+  padding: var(--my-space-2) var(--my-space-2) 0;
+}
+
+.te-branch-tree-scroll {
+  max-height: 264px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.te-launch-branches {
+  min-width: 0;
+  padding-inline: var(--my-space-6);
+}
+
+.te-launch-branches > .te-modal-advanced-toggle {
+  width: calc(100% + 2 * var(--my-space-6));
+  min-height: var(--my-control-height-sm);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.te-launch-branches > .te-modal-advanced-toggle:active {
+  background: var(--my-bg-layer-2);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.te-launch-branches .te-branch-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--my-space-14) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--my-space-8);
 }
 
 .te-modal-body > * {
@@ -565,6 +673,7 @@
 
 .te-modal-footer {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
@@ -741,6 +850,42 @@
   background: var(--my-bg-canvas);
 }
 
+/* 任务伴随舞台合并单层紧凑上下文顶栏：收敛高度至 38px，与上方页签栏自然区分、消除三层堆叠 */
+.te-stage .acp-workspace-header {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-layer-1);
+  border-bottom: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+.te-stage .acp-workspace-header .acp-header-identity strong {
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.te-stage .acp-workspace-header .my-icon-control,
+.te-stage .acp-workspace-header .te-icon-badge-btn,
+.te-stage .acp-workspace-header .te-stop-icon-btn {
+  height: var(--my-space-26);
+  min-width: var(--my-space-26);
+}
+
+.te-stage .acp-workspace-header .te-stop-icon-btn {
+  width: var(--my-space-26);
+}
+
+.te-inline-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .te-stage-header {
   display: flex;
   align-items: center;
@@ -777,6 +922,11 @@
   gap: var(--my-space-6);
   padding: var(--my-space-6) var(--my-space-14);
   border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+}
+
+.te-context-bar--drawer {
+  padding: var(--my-space-8) var(--my-space-14);
   background: var(--my-bg-panel);
 }
 
@@ -1025,9 +1175,11 @@
   }
 
   .te-launch-trigger .te-trigger-chevron,
+  .te-launch-branches > .te-modal-advanced-toggle,
   .te-rail-session-card,
   .te-rail-more-sessions,
   .te-quick-row,
+  .te-quick-row-gear,
   .te-modal-repo-btn,
   .te-modal-advanced-toggle,
   .te-inline-action,

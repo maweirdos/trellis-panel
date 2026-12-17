@@ -1,6 +1,13 @@
 # 前端动效与防抖系统规范
 
-全系统（桌面端、团队 Web 与共享 `workspace-ui`）统一遵守根级 [MOTION.md](../../../MOTION.md) 动效契约、共享动效令牌、共享原语与零抖动红线。所有新交互与重构优先复用共享底座，不另起局部手写动画体系。
+全系统（桌面端、团队 Web 与共享 `workspace-ui`）**强制**遵守根级 [MOTION.md](../../../MOTION.md) 动效契约、共享动效令牌、共享原语与零抖动红线。所有新交互与重构必须复用共享底座，严禁另起局部手写动画体系或引入第三方动画库。
+
+## 0. 强制执行红线（开发与审查阻断项）
+
+1. **禁止手写私有参数与绕过退场**：时长与缓动必须来自 `my-tokens.css` / `presence.ts`；弹窗、菜单、气泡、抽屉、浮动胶囊、筛选芯片必须经 `usePresence` / `Modal` / `Dropdown` / `Tooltip` 实现双态进退场，**严禁**外层直接 `if (!open) return null` 绕过退场，**严禁**裸用 `animate-fade-in` 只进不退。
+2. **禁止裸切展开与加载闪现**：常规文档流折叠必须用 `<DisclosureGrid mode="flow">`，`LegendList` 虚拟列表顶层行必须用 `<DisclosureGrid mode="reveal">`，长内容展开必须用 `<ContentClamp>`（严禁硬切 `max-height: none`），懒加载/异步就绪交接必须用 `<LazyStage>` + `<PageLoading>`（快于 `140ms` 不显转圈/流光条）。
+3. **强制复用 AI 工作台与高频微交互原语**：命中 `MOTION.md` §5 场景（思考扫光、工具轨迹、滚动数字、非虚拟列表 FLIP、复制图标切换、同步骨架屏、上下文树图、长按确认、菜单光枕、连接心跳、空状态）时，必须优先复用已有原语（`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`EmptyState`）。
+4. **触感零抖动与 ClearType 安全**：按钮/图标/导航/卡片 `:hover` / `:active` 严禁 `translateY` / `scale`；进场 `@keyframes` 终态必须 `transform: none` 且禁止 `forwards`；全屏遮罩与吸顶头严禁 `backdrop-filter`；交互伪类严禁改 `overflow` / `scrollbar-*`。
 
 ## 1. 架构分层与单源契约
 

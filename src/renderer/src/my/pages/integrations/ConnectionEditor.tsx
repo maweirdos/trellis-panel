@@ -68,8 +68,14 @@ export function ConnectionEditor({ provider, connection, connections, authorizat
     ? [{ key: 'baseUrl', label: '实例地址', required: true }, { key: 'user', label: '用户名', required: true }, { key: 'password', label: '密码', secret: true, required: true }, { key: 'project', label: '原有项目路径' }]
     : connectionFields(provider, config)).filter((field) => !(jira && ['statusMap', 'redirectUri'].includes(field.key)))
   const method = connectionAuthentication(provider, config)
+  const jenkinsChanged = provider.id === 'jenkins' && stored && (
+    URL.parse(config.baseUrl?.trim())?.href.replace(/\/+$/, '') !== stored.config.baseUrl ||
+    config.user?.trim() !== stored.config.user
+  )
+  const hasStoredSecret = (key: string) => !jenkinsChanged && stored?.hasSecrets.includes(key)
   const requiredFieldsComplete = fields.every((field) => !field.required || (field.secret
-    ? !enabled || Boolean(secrets[field.key]?.trim() || stored?.hasSecrets.includes(field.key))
+    ? !enabled || Boolean(secrets[field.key]?.trim() || hasStoredSecret(field.key) &&
+        (provider.id !== 'jenkins' || !clear.includes(field.key)))
     : Boolean(config[field.key]?.trim())))
   const busy = jira ? binding.busy : action.busy
   const phase = binding.state.phase
@@ -116,8 +122,11 @@ export function ConnectionEditor({ provider, connection, connections, authorizat
   const renderField = (field: ConfigField): JSX.Element => <div key={field.key} className="space-y-2">
     <label className="my-item-title block" htmlFor={fieldId + '-' + field.key}>{field.label}{field.required && <span className="ml-1 text-my-tertiary" aria-hidden="true">*</span>}</label>
     {field.multiline ? <textarea id={fieldId + '-' + field.key} className="my-input min-h-20 w-full" value={config[field.key] || ''} onChange={(event) => { setConfig((previous) => ({ ...previous, [field.key]: event.target.value })); clearError() }} placeholder={field.placeholder} />
-      : <input id={fieldId + '-' + field.key} className="my-input w-full" type={field.secret ? 'password' : 'text'} aria-required={field.required} autoComplete="off" value={field.secret ? secrets[field.key] || '' : config[field.key] || ''} onChange={(event) => { const value = event.target.value; if (field.secret) setSecrets((previous) => ({ ...previous, [field.key]: value })); else setConfig((previous) => ({ ...previous, [field.key]: value })); clearError() }} placeholder={field.secret && stored?.hasSecrets.includes(field.key) ? '已保存，留空保留' : jira && field.key === 'baseUrl' ? 'http://jira.example.com:8080/jira' : field.placeholder} />}
-    {field.secret && stored?.hasSecrets.includes(field.key) && <label className="flex items-start gap-2 text-my-xs text-my-secondary"><Checkbox checked={clear.includes(field.key)} onChange={(checked) => { setClear((previous) => checked ? [...previous, field.key] : previous.filter((key) => key !== field.key)); clearError() }} /><span>清除已保存的凭证（填写新值则替换）</span></label>}
+      : <input id={fieldId + '-' + field.key} className="my-input w-full" type={field.secret ? 'password' : 'text'} aria-required={field.required} autoComplete="off" value={field.secret ? secrets[field.key] || '' : config[field.key] || ''} onChange={(event) => { const value = event.target.value; if (field.secret) setSecrets((previous) => ({ ...previous, [field.key]: value })); else setConfig((previous) => ({ ...previous, [field.key]: value })); clearError() }} placeholder={field.secret && hasStoredSecret(field.key) && !clear.includes(field.key) ? '已保存，留空保留' : jira && field.key === 'baseUrl' ? 'http://jira.example.com:8080/jira' : field.placeholder} />}
+    {field.secret && hasStoredSecret(field.key) && <label className="flex items-start gap-2 text-my-xs text-my-secondary"><Checkbox checked={clear.includes(field.key)} onChange={(checked) => { setClear((previous) => checked ? [...previous, field.key] : previous.filter((key) => key !== field.key)); clearError() }} /><span>清除已保存的凭证（填写新值则替换）</span></label>}
+    {field.secret && jenkinsChanged && !secrets[field.key] && <p role="status" className="my-item-description">
+      实例地址或用户名已更改，保存后会清除原令牌。启用连接需重新填写 API Token。
+    </p>}
   </div>
   const managementFields = <><label className="block space-y-2"><span className="my-item-title">连接名称</span><input className="my-input w-full" value={name} disabled={connection?.legacy || locked} onChange={(event) => { setName(event.target.value); clearError() }} maxLength={100} /></label><label className="flex items-center gap-2"><Checkbox checked={enabled} onChange={(value) => { setEnabled(value); clearError() }} /><span className="my-item-title">启用此连接</span></label></>
   const instance = jira || provider.id === 'gitlab'

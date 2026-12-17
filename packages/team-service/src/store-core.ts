@@ -13,7 +13,8 @@ import {
 } from '../../../src/shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
 import { fileDigest, withStagedFile, writeExclusiveFile } from './files'
-import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL } from './store-schema'
+import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL, TEAM_REMOTE_RUNTIME_SQL } from './store-schema'
+import { TeamRemoteRuntime } from './remote-runtime'
 import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
 import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
 import { TeamCollaboration } from './collaboration'
@@ -176,7 +177,10 @@ export class TeamStoreCore {
     get: (...args) => this.get(...args), all: (...args) => this.all(...args), run: (...args) => this.run(...args),
     authenticate: (actor) => this.authenticate(actor), project: (p, projectId) => { this.project(p, projectId) },
     mutation: (...args) => this.mutation(...args), after: (...args) => this.listAfter(...args), page: (...args) => this.page(...args),
-    invalidateExecution: (...args) => this.executions.invalidateResource(...args)
+    invalidateExecution: (projectId, taskId) => {
+      this.executions.invalidateResource(projectId, taskId)
+      this.remoteRuntime.invalidate(projectId, taskId)
+    }
   })
   private readonly taskProgress = new TeamTaskProgress({
     identity: () => ({ instanceId: this.meta('instanceId'), epoch: this.meta('epoch'), authorizationRevision: Number(this.meta('authorizationRevision')) }),
@@ -224,6 +228,15 @@ export class TeamStoreCore {
     transition: (...args) => this.crux.executionTransition(...args),
     event: (...args) => this.executionChanged(...args)
   })
+  private readonly remoteRuntime = new TeamRemoteRuntime({
+    ...this.governanceHost,
+    transaction: action => this.transaction(action),
+    runtimeFence: (principal, task) => this.executions.runtimeFence(principal, task),
+    device: deviceId => {
+      const row = this.get('SELECT * FROM devices WHERE deviceId=?', deviceId)
+      return row && this.device(row)
+    }
+  })
   private readonly executionInputs = new TeamExecutionInputs({ ...this.governanceHost,
     event: (actorId, task, executionId, commandId) => this.executionChanged(actorId, task, executionId, commandId, 'input-captured')
   }, this.taskInputs, this.executions)
@@ -241,6 +254,7 @@ export class TeamStoreCore {
     invalidateProgress: (projectId, before, after) => {
       this.taskProgress.reconcileWorkspace(projectId, before, after)
       this.executions.reconcileWorkspace(projectId, before, after)
+      this.remoteRuntime.reconcileWorkspace(projectId, before, after)
       // This callback runs immediately before the business writer increments its CAS.
       const previous = new Map(before.tasks.map(task => [task.id, task]))
       const revision = this.workspaceRevision(projectId) + 1
@@ -382,6 +396,7 @@ export class TeamStoreCore {
       if (current >= 1 && current <= 25) this.transaction(() => { this.db.exec(TEAM_INVITATION_ACCEPTANCES_SQL); this.db.exec('PRAGMA user_version=26') })
       if (current >= 1 && current <= 26) this.transaction(() => { this.db.exec(TEAM_LESSONS_SQL); this.db.exec('PRAGMA user_version=27') })
       if (current >= 1 && current <= 27) this.transaction(() => { this.db.exec(TEAM_RULE_DELIVERY_SQL); this.db.exec('PRAGMA user_version=28') })
+      if (current >= 1 && current <= 28) this.transaction(() => { this.db.exec(TEAM_REMOTE_RUNTIME_SQL); this.db.exec('PRAGMA user_version=29') })
       this.meta('instanceId'); this.meta('epoch'); this.meta('cursorSecret'); this.meta('authorizationRevision')
       const blobPath = join(this.directory, 'blobs')
       mkdirSync(blobPath, { mode: 0o700, recursive: true })
@@ -477,7 +492,7 @@ export class TeamStoreCore {
     const requestHash = digest(canonical({ kind, input }))
     return this.transaction(() => {
       const principal = authenticate(); authorize(principal)
-      if (['taskExecutionCommand', 'taskExecutionCancelClaim', 'executionInputCommand', 'cutoverCommand'].includes(kind) && this.get('SELECT commandId FROM crux_task_progress_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a v1 progress operation', 409)
+      if (['taskExecutionCommand', 'taskExecutionCancelClaim', 'executionInputCommand', 'cutoverCommand', 'remoteRuntime'].includes(kind) && this.get('SELECT commandId FROM crux_task_progress_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a v1 progress operation', 409)
       if (this.get('SELECT commandId FROM team_content_commands WHERE userId=? AND commandId=?', principal.person.userId, commandId)) throw new TeamServiceError('COMMAND_CONFLICT', 'Command UUID already belongs to a content operation', 409)
       if (kind === 'feishuTaskCommand' && this.get("SELECT commandId FROM commands WHERE commandId=? AND kind='feishuTaskCommand' AND userId<>?", commandId, principal.person.userId)) {
         throw new TeamServiceError('COMMAND_CONFLICT', 'This Feishu command identity already belongs to another original member', 409)
@@ -916,6 +931,7 @@ export class TeamStoreCore {
     if (operation === 'taskProgressCommand') return this.taskProgress.command(actor, raw)
     if (operation === 'taskProgressReceipt') return this.taskProgress.receipt(actor, raw)
     if (operation === 'taskExecutionRead') return this.executions.read(actor, teamTaskRefSchema.parse(raw.task))
+    if (operation === 'remoteRuntime') return this.remoteRuntime.dispatch(principal, raw.body)
     if (operation === 'taskExecutionHistory') return this.executions.history(actor, teamTaskRefSchema.parse(raw.task), teamIdSchema.parse(raw.executionId))
     if (operation === 'taskExecutionArtifact') return this.executions.readArtifact(actor, teamTaskRefSchema.parse(raw.task), teamIdSchema.parse(raw.executionId), teamIdSchema.parse(raw.versionId))
     if (operation === 'taskExecutionCommand') return this.executions.command(actor, raw.body)

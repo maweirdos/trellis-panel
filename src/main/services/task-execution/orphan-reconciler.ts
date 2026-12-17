@@ -13,8 +13,18 @@ interface ThreadInventory {
   liveThreadIds: ReadonlySet<string>
 }
 
+interface QueuedVerification {
+  session: TaskExecutionSession
+  root: string
+  thread: string
+}
+
+const MAX_CONCURRENT_ORPHAN_CHECKS = 2
+
 export class OrphanReconciler {
   private readonly pending = new Set<string>()
+  private readonly queue: QueuedVerification[] = []
+  private active = 0
   private lastScan = -Infinity
 
   constructor(private readonly ports: ReconciliationPorts) {}
@@ -37,7 +47,27 @@ export class OrphanReconciler {
       }
       if (inventory && !inventory.succeededRootKeys.has(pathKey(root))) continue
       this.pending.add(session.id)
-      void this.verify(session, root, thread)
+      this.queue.push({ session, root, thread })
+    }
+    this.pump()
+  }
+
+  private pump(): void {
+    while (this.active < MAX_CONCURRENT_ORPHAN_CHECKS && this.queue.length > 0) {
+      const next = this.queue.shift()
+      if (!next) break
+      this.active += 1
+      void this.verify(next.session, next.root, next.thread).finally(() => {
+        this.active -= 1
+        this.pump()
+      })
+    }
+  }
+
+  private yieldBackpressure(): void {
+    while (this.queue.length > 0) {
+      const dropped = this.queue.shift()
+      if (dropped) this.pending.delete(dropped.session.id)
     }
   }
 
@@ -49,6 +79,10 @@ export class OrphanReconciler {
         this.ports.directory(session) === root && directoryIdentity(root) === identity
       if (!current()) return
       const result = await this.ports.read(root, thread, current)
+      if (!result.ok && result.code === 'E_BUSY') {
+        this.yieldBackpressure()
+        return
+      }
       if (!result.ok && result.code === 'E_NOT_FOUND' && current()) await this.ports.retire(session.id, current)
     } catch {
       return

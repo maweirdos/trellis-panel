@@ -39,6 +39,11 @@ TPAP wire responses. CLI mutations accept known IDs, not commands/env or approva
 - Identity is canonical real project root plus stable application ID. Main derives
   its active root and compares the untrusted renderer `expectedRoot` before doing
   work. Capture the root before awaiting; never retarget delayed work after a switch.
+- For isolated delivery, resolve `sessionId`, `memberKey` and `integrationId`
+  against the registered worktree. Plan and environment checks return the resolved
+  `integrationId`. Discard mismatched or missing acknowledgements before exposing
+  actions. Pin the same ID in the run snapshot across reloads. Reuse requires the
+  same integration and worktree. Recheck the original binding on each launch.
 - Register invokes under `ipcInvoke.appRuntime`; state/attention, output and done
   use the corresponding registered event constants. Events include root/app/run
   identities. Summary reads omit output; logs have a byte cursor and truncation flag.

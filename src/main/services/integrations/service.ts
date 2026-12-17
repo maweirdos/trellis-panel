@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { BindingRequest, Capability, ConnectionRequest, DeliveryReceipt, IntegrationBinding, IntegrationConnection, IntegrationSnapshot, JiraContext, NotificationPreview, SaveBindingInput, SaveConnectionInput } from '../../../shared/integrations'
 import { classifyJiraOAuthRedirectUri, JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, externalObjectSchema, providerIdSchema } from '../../../shared/integrations'
 import type { ExternalLink, ExternalObject } from '../../../shared/integrations'
+import { parseJenkinsBinding } from '../../../shared/jenkins-delivery'
 import { integrationWorkspaceRoot, integrationWorkspaceSnapshot } from './workspace-host'
 import type { NotificationFormatter } from './notification-format'
 import { getSettings, setSettings } from '../store'
@@ -151,6 +152,8 @@ function saveConnectionWithTeamBinding(input: SaveConnectionInput, trustedBindin
     const fields = connectionFields(manifest, config)
     const methodChanged = previous && connectionAuthentication(manifest, previous.config)?.id !== connectionAuthentication(manifest, config)?.id
     const secrets: Record<string, string> = methodChanged ? {} : { ...previous?.secrets }
+    if (input.providerId === 'jenkins' && previous &&
+        (previous.config.baseUrl !== config.baseUrl || previous.config.user !== config.user)) delete secrets.token
     if (previous && (previous.config.baseUrl !== config.baseUrl || previous.config.clientId !== config.clientId || previous.config.redirectUri !== config.redirectUri || input.secrets.clientSecret?.op === 'replace' || input.secrets.clientSecret?.op === 'clear')) delete secrets.oauthTokens
     for (const field of fields.filter((f) => f.secret)) {
       const patch = input.secrets[field.key]
@@ -263,6 +266,9 @@ export function saveBinding(input: SaveBindingInput): IntegrationBinding {
   const root = canonicalRoot(requireProject(input.expectedRoot))
   const connection = resolveConnection(input)
   if (integrationRegistry.supports(connection.public.providerId, 'repository.read') && !input.scope) throw new IntegrationError('请先选择或填写项目绑定的仓库路径')
+  if (connection.public.providerId === 'jenkins' && !parseJenkinsBinding(input.scope)) {
+    throw new IntegrationError('请核对 Jenkins 仓库地址、作业、环境及参数映射。')
+  }
   if (connection.public.providerId === 'weknora' && (!input.knowledge || (input.enabled && !input.knowledge.defaultCollectionIds.length))) throw new IntegrationError('请选择项目默认知识库；空范围不会检索远端')
   if (connection.public.providerId === 'weknora' && input.scope) throw new IntegrationError('知识绑定使用类型化知识库选择，不接受仓库/JQL 范围')
   if (connection.public.providerId !== 'weknora' && input.knowledge) throw new IntegrationError('此连接不支持知识库绑定')

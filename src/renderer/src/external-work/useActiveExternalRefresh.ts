@@ -22,14 +22,8 @@ export function resolveSourceForExternalRef(
   sources: readonly ExternalWorkSourceDescriptor[],
   ref: NonNullable<CruxTask['externalRef']>
 ): ExternalWorkScope | null {
-  const byConn = sources.find((s) => s.scope.connectionId === ref.connectionId)
-  if (byConn) return byConn.scope
-  const byInstance = sources.find(
-    (s) => s.scope.providerId === ref.providerId && s.scope.instanceId === ref.instanceId
-  )
-  if (byInstance) return byInstance.scope
-  const byProvider = sources.find((s) => s.scope.providerId === ref.providerId)
-  return byProvider?.scope ?? null
+  return sources.find(({ scope }) => scope.providerId === ref.providerId &&
+    scope.connectionId === ref.connectionId && scope.instanceId === ref.instanceId)?.scope ?? null
 }
 
 /** 轻量刷新单条关联了外部工单的空间任务（不做全量同步，只查这一条）。 */
@@ -60,6 +54,7 @@ export async function refreshSingleLinkedTask(
     }
 
     const detail = res.data
+    if (externalLiveKey(detail.item.ref) !== key) return false
     const prevCheckpoint = useExternalWorkLiveCache.getState().checkpoints[key]
     const bounceCheck = detectExternalBounce(prevCheckpoint, detail.item)
     const latestComment = detail.comments.length > 0 ? detail.comments[detail.comments.length - 1] : undefined
@@ -98,7 +93,7 @@ export async function refreshSingleLinkedTask(
       const autoReopen = resolveEffectiveAutoReopen(platform.jiraGlobalDefaults, mapping)
 
       // 若开启自动回流且当前任务在待验收/已完成，自动切回空间「进行中」状态
-      if (autoReopen && snapshot) {
+      if (autoReopen && snapshot && !task.workflow) {
         const curStatus = statusOf(snapshot, task.statusId)
         if (curStatus && (curStatus.category === 'in_review' || curStatus.category === 'done')) {
           const inProgressId = resolveTargetCruxStatusId(snapshot, task.spaceId, 'in_progress')

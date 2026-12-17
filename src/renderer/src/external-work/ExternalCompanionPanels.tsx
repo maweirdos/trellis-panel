@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentProps, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
   ArrowUpRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -14,19 +13,15 @@ import {
   Loader2,
   Lock,
   RefreshCw,
-  Send,
   Sparkles
 } from 'lucide-react'
 import {
-  hasExternalWorkApi,
   hasExternalWorkLinkResolver,
   type ExternalCodeActivity,
   type ExternalDocReference,
   type ExternalLinkDiffFile,
   type ExternalLinkPreview,
-  type ExternalWorkAction,
   type ExternalWorkAttachment,
-  type ExternalWorkItemDetail,
   type ExternalWorkScope
 } from '@shared/external-work'
 import { api, hasIpc } from '../api'
@@ -35,8 +30,12 @@ import { useApp } from '../store'
 import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
 import { Button } from '../my/ui'
 import { ZoomableImageCanvas } from './ExternalImageViewer'
+import {
+  getCachedExternalAttachment,
+  invalidateCachedExternalAttachment,
+  loadExternalAttachment
+} from './attachment-cache'
 import { formatDateTime } from './format'
-import type { ExternalWorkFrontendPlugin } from './types'
 
 const DOC_PROVIDER_LABELS: Record<ExternalDocReference['provider'], string> = {
   feishu: '飞书云文档',
@@ -66,20 +65,26 @@ export function ExternalAttachmentPreview({
     | { status: 'loading' }
     | { status: 'ready'; dataUrl: string; size: number; mimeType: string }
     | { status: 'error'; message: string }
-  >({ status: 'loading' })
+  >(() => {
+    const hit = getCachedExternalAttachment(scope, remoteId, attachment.id)
+    return hit
+      ? { status: 'ready', dataUrl: hit.url, size: hit.size, mimeType: hit.mimeType }
+      : { status: 'loading' }
+  })
   const mounted = useRef(true)
 
-  const load = useCallback(async () => {
-    setState({ status: 'loading' })
-    if (!hasIpc || !hasExternalWorkApi(api.externalWork)) {
-      setState({ status: 'error', message: '当前环境未加载外部任务源桥接，请重启应用后重试。' })
-      return
+  const load = useCallback(async (force = false) => {
+    if (force) {
+      invalidateCachedExternalAttachment(scope, remoteId, attachment.id)
+    } else {
+      const hit = getCachedExternalAttachment(scope, remoteId, attachment.id)
+      if (hit) {
+        setState({ status: 'ready', dataUrl: hit.url, size: hit.size, mimeType: hit.mimeType })
+        return
+      }
     }
-    const result = await api.externalWork.readAttachment({
-      ...scope,
-      remoteId,
-      attachmentId: attachment.id
-    })
+    setState({ status: 'loading' })
+    const result = await loadExternalAttachment(scope, remoteId, attachment.id)
     if (!mounted.current) return
     if (!result.ok) {
       setState({ status: 'error', message: result.error })
@@ -87,7 +92,7 @@ export function ExternalAttachmentPreview({
     }
     setState({
       status: 'ready',
-      dataUrl: result.data.dataUrl,
+      dataUrl: result.data.url,
       size: result.data.size,
       mimeType: result.data.mimeType
     })
@@ -113,7 +118,7 @@ export function ExternalAttachmentPreview({
             <AlertTriangle size={18} className="text-my-warning-text" />
             <p className="max-w-sm text-my-sm text-my-secondary">{state.message}</p>
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => void load()}>
+              <Button size="sm" variant="outline" onClick={() => void load(true)}>
                 <RefreshCw size={12} />重试拉取
               </Button>
               {hasIpc && issueUrl && (
@@ -126,7 +131,14 @@ export function ExternalAttachmentPreview({
         )}
         {state.status === 'ready' && (
           <>
-            <ZoomableImageCanvas src={state.dataUrl} alt={attachment.filename} />
+            <ZoomableImageCanvas
+              src={state.dataUrl}
+              alt={attachment.filename}
+              onLoadError={() => {
+                invalidateCachedExternalAttachment(scope, remoteId, attachment.id)
+                setState({ status: 'error', message: '图片内容无法正常解码显示，请重试拉取或在原工单中查看。' })
+              }}
+            />
             <div className="ew-companion-floating-action">
               <Button
                 size="sm"
@@ -472,180 +484,10 @@ export function ExternalGitLabDiffPanel({
   )
 }
 
-/** 伴随舞台原位交付回写面板（无重复二层顶栏，聚焦目标流转与自测说明）。 */
-export function ExternalDeliveryPanel({
-  scope,
-  detail,
-  plugin,
-  initialActionId,
-  onCompleted
-}: {
-  scope: ExternalWorkScope
-  detail: ExternalWorkItemDetail
-  plugin: ExternalWorkFrontendPlugin
-  initialActionId?: string | null
-  onCompleted: () => Promise<void> | void
-}): JSX.Element {
-  const deliveryPreferred = detail.actions.find((act) => act.id === initialActionId)
-    ?? detail.actions.find((act) => act.semantic === 'deliver')
-    ?? detail.actions.find((act) => act.semantic === 'close')
-    ?? detail.actions[0]
-    ?? null
+const DeliveryPanel = lazy(async () => ({ default: (await import('./ExternalDeliveryPanel')).ExternalDeliveryPanel }))
 
-  const [selectedActionId, setSelectedActionId] = useState<string>(deliveryPreferred?.id ?? '')
-  const [comment, setComment] = useState<string>('')
-  const [submitting, setSubmitting] = useState(false)
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'unknown'; text: string } | null>(null)
-  const commandIdRef = useRef<string | null>(null)
-
-  const selectedAction = detail.actions.find((act) => act.id === selectedActionId) ?? null
-  const ActionDeliverySlot = plugin.ActionDeliverySlot
-
-  const handleSelectAction = (action: ExternalWorkAction): void => {
-    setSelectedActionId(action.id)
-    setFeedback(null)
-    commandIdRef.current = null
-  }
-
-  const handleSubmit = async (): Promise<void> => {
-    if (!selectedAction || submitting) return
-    if (!hasIpc || !hasExternalWorkApi(api.externalWork)) {
-      setFeedback({ kind: 'error', text: '外部任务源桥接未就绪，请重启应用后重试。' })
-      return
-    }
-    const commandId = commandIdRef.current ?? crypto.randomUUID()
-    commandIdRef.current = commandId
-    setSubmitting(true)
-    setFeedback(null)
-    try {
-      const result = await api.externalWork.executeAction({
-        ...scope,
-        remoteId: detail.item.ref.remoteId,
-        displayKey: detail.item.ref.displayKey,
-        actionId: selectedAction.id,
-        expectedStatusName: selectedAction.targetStatusName,
-        comment: comment.trim() || undefined,
-        commandId
-      })
-      if (!result.ok) {
-        setFeedback({
-          kind: result.code === 'E_UNKNOWN' ? 'unknown' : 'error',
-          text: result.error
-        })
-        if (result.code !== 'E_UNKNOWN') commandIdRef.current = null
-        return
-      }
-      commandIdRef.current = null
-      setComment('')
-      setFeedback({ kind: 'success', text: result.data.detail })
-      useApp.getState().pushToast({
-        kind: 'success',
-        title: `${detail.item.ref.displayKey} 已完成交付回写`,
-        body: result.data.detail
-      })
-      await onCompleted()
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <div className="ew-companion-panel">
-      <div className="ew-delivery-body my-scrollbar">
-        <div className="space-y-1">
-          <h3 className="text-my-md font-medium text-my-primary">流转与交付回写</h3>
-          <p className="text-my-xs text-my-tertiary">
-            {detail.item.ref.displayKey} · 当前状态：{detail.item.statusName}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-my-xs font-medium text-my-secondary">目标状态流转</p>
-          {detail.actions.length === 0 ? (
-            <p className="rounded-my-base bg-my-layer-1 px-3 py-2.5 text-my-xs text-my-tertiary">
-              远端当前未返回可执行的合法流转动作（可能已处于终态或账号缺少流转权限）。
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {detail.actions.map((action) => {
-                const active = action.id === selectedActionId
-                return (
-                  <button
-                    key={action.id}
-                    type="button"
-                    aria-pressed={active}
-                    disabled={submitting}
-                    onClick={() => handleSelectAction(action)}
-                    className={clsx('ew-action-option', active && 'is-selected')}
-                  >
-                    <span>{action.name}</span>
-                    {action.targetStatusName && action.targetStatusName !== action.name && (
-                      <span className="text-my-2xs text-my-tertiary">→ {action.targetStatusName}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <label htmlFor="ew-delivery-comment" className="block text-my-xs font-medium text-my-secondary">
-            交付与自测说明（同步写入远端评论）
-          </label>
-          <textarea
-            id="ew-delivery-comment"
-            rows={5}
-            value={comment}
-            disabled={submitting}
-            onChange={(event) => setComment(event.target.value)}
-            placeholder="简述本次修改点、自测结果或需要测试关注的边界…"
-            className="ew-textarea"
-          />
-          <ActionDeliverySlot
-            detail={detail}
-            selectedAction={selectedAction}
-            comment={comment}
-            onCommentChange={setComment}
-          />
-        </div>
-
-        {feedback && (
-          <div
-            role={feedback.kind === 'success' ? 'status' : 'alert'}
-            className={clsx(
-              'flex items-start gap-2 rounded-my-base px-3 py-2.5 text-my-xs',
-              feedback.kind === 'success'
-                ? 'bg-my-success-subtle text-my-success-text'
-                : feedback.kind === 'unknown'
-                  ? 'bg-my-warning-subtle text-my-warning-text'
-                  : 'bg-my-danger-subtle text-my-danger-text'
-            )}
-          >
-            {feedback.kind === 'success' ? (
-              <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
-            ) : (
-              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-            )}
-            <span className="leading-relaxed">{feedback.text}</span>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-2 border-t border-my-line pt-3">
-          <span className="text-my-2xs text-my-tertiary">
-            提交后自动回读远端状态校验结果
-          </span>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={!selectedAction || submitting}
-            onClick={() => void handleSubmit()}
-          >
-            {submitting ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> : <Send size={13} />}
-            <span>{submitting ? '正在回写…' : selectedAction ? `执行「${selectedAction.name}」` : '无可用流转'}</span>
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
+export function ExternalDeliveryPanel(props: ComponentProps<typeof DeliveryPanel>): JSX.Element {
+  return <Suspense fallback={<p role="status" className="my-item-description">读取工单…</p>}>
+    <DeliveryPanel {...props} />
+  </Suspense>
 }

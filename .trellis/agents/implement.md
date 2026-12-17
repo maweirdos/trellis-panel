@@ -49,6 +49,9 @@ The supervising main session owns commits. Report what changed; do not commit on
 - Don't add unnecessary abstractions
 - Only do what the PRD asks for; no speculative scope expansion
 - Surface uncertainty back to the channel rather than guessing
+- **Frontend UI mandatory redlines (per root `AGENTS.md` & `MOTION.md`)**:
+  - Strictly forbid explanatory UI text, subtitles, help paragraphs, tooltips-as-prose, slogans, or permanent success descriptions (allow only the 4-item whitelist: real data/names, short action/field labels, pre-decision risk/permission warnings, actionable errors).
+  - Strictly reuse `MOTION.md` tokens and shared primitives (`usePresence`, `Modal`, `Dropdown`, `Tooltip`, `DisclosureGrid(flow/reveal)`, `ContentClamp`, `LazyStage`, §5 AI primitives); forbid raw `if (!open) return null` bypassing exit motion, raw `animate-fade-in`, button `:hover/:active` `translateY`/`scale`, enter keyframes leaving `transform != none` or `forwards`, and `backdrop-filter` on full-screen backdrops/sticky headers.
 
 ## Report Format
 

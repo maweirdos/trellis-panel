@@ -37,6 +37,31 @@ export function isLocalFileUri(uri: string | null | undefined): uri is string {
   return !/^https?:\/\//i.test(trimmed) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
 }
 
+export type KbFormatIconTone = 'danger' | 'info' | 'success' | 'warning' | 'violet' | 'neutral'
+
+/** 克制的低饱和文件格式色调映射，消费语义文字令牌，严控全屏点睛色比例。 */
+export function formatDocTone(format: KbDocumentFormat): KbFormatIconTone {
+  switch (format) {
+    case 'pdf':
+      return 'danger'
+    case 'docx':
+    case 'html':
+      return 'info'
+    case 'xlsx':
+    case 'csv':
+      return 'success'
+    case 'spec':
+    case 'material':
+      return 'warning'
+    case 'code':
+    case 'json':
+    case 'creation':
+      return 'violet'
+    default:
+      return 'neutral'
+  }
+}
+
 export function formatDocIcon(format: KbDocumentFormat, size = 15): JSX.Element {
   switch (format) {
     case 'spec':

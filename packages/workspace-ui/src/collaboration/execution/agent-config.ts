@@ -62,6 +62,10 @@ export function resolveAgentWorkingDirectoryMode(
 
 export function projectRepoMemoryKey(subject: Pick<TaskLaunchSubject, 'spaceId' | 'externalRef' | 'projectScopeKey'>): string {
   if (subject.externalRef) {
+    const ref = subject.externalRef
+    if (ref.providerId === 'jira') {
+      return JSON.stringify(['jira', ref.connectionId, ref.instanceId, ref.projectId || `issue:${ref.remoteId}`])
+    }
     const scopeToken =
       subject.projectScopeKey?.trim() ||
       subject.externalRef.instanceId ||

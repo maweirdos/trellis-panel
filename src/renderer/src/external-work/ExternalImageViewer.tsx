@@ -15,12 +15,16 @@ import {
   X
 } from 'lucide-react'
 import {
-  hasExternalWorkApi,
   type ExternalWorkAttachment,
   type ExternalWorkScope
 } from '@shared/external-work'
 import { api, hasIpc } from '../api'
 import { Button, Modal, Tooltip } from '../my/ui'
+import {
+  getCachedExternalAttachment,
+  invalidateCachedExternalAttachment,
+  loadExternalAttachment
+} from './attachment-cache'
 import { formatAttachmentSize, formatDateTime } from './format'
 
 function clampScale(value: number): number {
@@ -55,6 +59,7 @@ export interface ZoomableImageCanvasProps {
   src: string
   alt: string
   onNaturalSize?: (size: { w: number; h: number }) => void
+  onLoadError?: () => void
 }
 
 /**
@@ -65,7 +70,8 @@ export interface ZoomableImageCanvasProps {
 export function ZoomableImageCanvas({
   src,
   alt,
-  onNaturalSize
+  onNaturalSize,
+  onLoadError
 }: ZoomableImageCanvasProps): JSX.Element {
   const viewportRef = useRef<HTMLDivElement>(null)
   const [container, setContainer] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -211,6 +217,7 @@ export function ZoomableImageCanvas({
           src={src}
           alt={alt}
           draggable={false}
+          decoding="async"
           onLoad={(event) => {
             const img = event.currentTarget
             const measured = { w: img.naturalWidth, h: img.naturalHeight }
@@ -221,6 +228,7 @@ export function ZoomableImageCanvas({
             setNatural(measured)
             onNaturalSize?.(measured)
           }}
+          onError={() => onLoadError?.()}
           className={clsx('ew-viewer-img', !natural && 'opacity-0')}
           style={natural ? {
             width: `${natural.w}px`,
@@ -327,20 +335,22 @@ export function ExternalImageLightbox({
   }, [attachments, activeId])
 
   const current = activeIndex >= 0 ? attachments[activeIndex] : null
-  const currentDataUrl = current ? (loadedMap[current.id]?.dataUrl ?? cachedThumbs[current.id] ?? null) : null
+  const sharedHit = current ? getCachedExternalAttachment(scope, remoteId, current.id) : null
+  const currentDataUrl = current ? (loadedMap[current.id]?.dataUrl ?? sharedHit?.url ?? cachedThumbs[current.id] ?? null) : null
 
-  const fetchAttachment = useCallback(async (att: ExternalWorkAttachment): Promise<void> => {
-    if (!hasIpc || !hasExternalWorkApi(api.externalWork)) {
-      setErrorMsg('当前环境未加载外部任务源桥接，请重启应用后重试。')
-      return
+  const fetchAttachment = useCallback(async (att: ExternalWorkAttachment, force = false): Promise<void> => {
+    if (force) {
+      invalidateCachedExternalAttachment(scope, remoteId, att.id)
+      setLoadedMap((prev) => {
+        if (!prev[att.id]) return prev
+        const next = { ...prev }
+        delete next[att.id]
+        return next
+      })
     }
     setLoadingId(att.id)
     setErrorMsg(null)
-    const result = await api.externalWork.readAttachment({
-      ...scope,
-      remoteId,
-      attachmentId: att.id
-    })
+    const result = await loadExternalAttachment(scope, remoteId, att.id)
     setLoadingId((prev) => (prev === att.id ? null : prev))
     if (!result.ok) {
       setErrorMsg(result.error)
@@ -348,7 +358,7 @@ export function ExternalImageLightbox({
     }
     setLoadedMap((prev) => ({
       ...prev,
-      [att.id]: { dataUrl: result.data.dataUrl, size: result.data.size }
+      [att.id]: { dataUrl: result.data.url, size: result.data.size }
     }))
   }, [remoteId, scope])
 
@@ -357,10 +367,17 @@ export function ExternalImageLightbox({
     setNaturalSize(null)
     if (currentDataUrl) {
       setErrorMsg(null)
-      return
+    } else {
+      void fetchAttachment(current)
     }
-    void fetchAttachment(current)
-  }, [open, current, currentDataUrl, fetchAttachment])
+    // 静默预拉下一张图片，切换多图灯箱可零等待
+    if (attachments.length > 1 && activeIndex >= 0) {
+      const nextAtt = attachments[(activeIndex + 1) % attachments.length]
+      if (nextAtt && nextAtt.id !== current.id && !getCachedExternalAttachment(scope, remoteId, nextAtt.id)) {
+        void loadExternalAttachment(scope, remoteId, nextAtt.id)
+      }
+    }
+  }, [open, current, currentDataUrl, fetchAttachment, attachments, activeIndex, scope, remoteId])
 
   const goPrev = useCallback((): void => {
     if (attachments.length <= 1 || activeIndex < 0) return
@@ -444,11 +461,11 @@ export function ExternalImageLightbox({
                 <Loader2 size={20} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
                 <span className="text-my-xs text-my-tertiary">正在加载原图…</span>
               </div>
-            ) : errorMsg && !currentDataUrl ? (
+            ) : errorMsg ? (
               <div className="ew-centered-state" role="alert">
                 <AlertTriangle size={20} className="text-my-warning-text" />
                 <p className="max-w-sm text-my-sm text-my-secondary">{errorMsg}</p>
-                <Button size="sm" variant="outline" onClick={() => void fetchAttachment(current)}>
+                <Button size="sm" variant="outline" onClick={() => void fetchAttachment(current, true)}>
                   <RefreshCw size={12} />重试加载
                 </Button>
               </div>
@@ -457,6 +474,16 @@ export function ExternalImageLightbox({
                 src={currentDataUrl}
                 alt={current.filename}
                 onNaturalSize={setNaturalSize}
+                onLoadError={() => {
+                  invalidateCachedExternalAttachment(scope, remoteId, current.id)
+                  setLoadedMap((prev) => {
+                    if (!prev[current.id]) return prev
+                    const next = { ...prev }
+                    delete next[current.id]
+                    return next
+                  })
+                  setErrorMsg('图片内容无法正常解码显示，请重试加载或前往原工单查看。')
+                }}
               />
             ) : null}
 

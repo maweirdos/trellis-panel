@@ -18,6 +18,7 @@ export type StoreOperation = 'health' | 'createLogin' | 'consumeLogin' | 'comple
   | FeishuMemberOperation
   | 'taskProgressRead' | 'taskProgressCommand' | 'taskProgressReceipt'
   | 'taskExecutionRead' | 'taskExecutionCommand' | 'taskExecutionCancelClaim' | 'taskExecutionReconcile' | 'taskExecutionHistory' | 'taskExecutionArtifact'
+  | 'remoteRuntime'
   | 'executionInputRead' | 'executionInputResource' | 'executionInputCommand' | 'executionInputReconcile'
   | 'cutoverCommand' | 'cutoverReconcile' | 'cutoverRead' | 'cutoverTask'
   | 'importCommand' | 'importReconcile' | 'importNamespaces' | 'importMappings' | 'importItems' | 'importRead' | 'importBatch'

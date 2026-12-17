@@ -1,8 +1,10 @@
 import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
-import { Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
+import { clsx } from 'clsx'
+import { FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
 import { personalCollaborationId } from '@shared/personal-workflow'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { selectedFixVersion } from '@shared/task-launch-branches'
 import { getRuntimeInventorySnapshot } from '../../acp/useRuntimeInventoryRefresh'
 import {
   Button,
@@ -25,6 +27,7 @@ import {
   hasLaunchExecutors,
   launchQuickPanel,
   listLaunchExecutors,
+  matchesPanelTask,
   panelPermissionLabel,
   panelRuntimeMode,
   panelScopeError,
@@ -159,6 +162,11 @@ function ExecutorPopover({
   )
   const isExternalSubject = subject.spaceId.startsWith('external:')
   const scopeError = panelScopeError(subject)
+  const previous = sessions.find(session => !session.worktreeReclamation && session.threadId && session.workspace.worktreePath && matchesPanelTask(session, subject))
+  const previousTargets = [...new Set(Object.values(previous?.workspace.targetBranches ?? {}))]
+  const previousTarget = selectedFixVersion(previous?.externalRef)?.name ??
+    (previousTargets.length > 1 ? `${previousTargets.length} 个目标` : previousTargets[0])
+  const version = selectedFixVersion(subject.externalRef)
   const hasExecutors = useMemo(
     () => hasLaunchExecutors(resolvedSnapshot, subjectProp, taskProp),
     [resolvedSnapshot, subjectProp, taskProp],
@@ -208,7 +216,15 @@ function ExecutorPopover({
     return allChoices.filter((choice) => matchesSearch(choice, keyword))
   }, [allChoices, search])
 
-  const describeChoiceRow = (choice: ExecutorChoice): string => {
+  const buildChoiceMeta = (choice: ExecutorChoice): {
+    engineBadge: string
+    repoLabel: string
+    repoReady: boolean
+    activeText: string | null
+    isolationTag: string | null
+    permissionTag: { label: string; tone: 'neutral' | 'warning' } | null
+    fullTooltip: string
+  } => {
     const policyAgent = resolvePolicyAgent(choice, resolvedSnapshot)
     const slot = policyAgent
       ? resolveAgentSlot(policyAgent.id, {
@@ -219,23 +235,51 @@ function ExecutorPopover({
     const meta = policyAgent ? getAgentMeta(policyAgent.id) : undefined
     const candidateRepo = resolveCandidateRepo(sessions, subject, policyAgent, slot, getProjectRepo)
     const active = countActiveForChoice(sessions, choice)
-    const parts: string[] = [slot?.runtimeId ? resolveRuntimeDisplayName(slot, getRuntimeInventorySnapshot()) : '待选引擎']
-    if (slot?.runtimeId) parts.push(slot.model === 'follow-runtime' ? '默认模型' : slot.model)
-    if (candidateRepo) {
-      parts.push(compactBasename(candidateRepo))
-    } else if (choice.kind === 'crew') {
-      parts.push(`${choice.crew.members.length} 名成员 · 待选目录`)
-    } else {
-      parts.push('待选目录')
+
+    const engineName = slot?.runtimeId ? resolveRuntimeDisplayName(slot, getRuntimeInventorySnapshot()) : '待选引擎'
+    const customModel = slot?.runtimeId && slot.model && slot.model !== 'follow-runtime' ? slot.model : null
+    const engineBadge = customModel ? `${engineName} · ${customModel}` : engineName
+
+    const repoReady = Boolean(candidateRepo)
+    const repoLabel = candidateRepo
+      ? compactBasename(candidateRepo)
+      : choice.kind === 'crew'
+        ? `${choice.crew.members.length} 名成员 · 待选目录`
+        : '待选代码目录'
+
+    const activeText = active > 0 ? `${active}/${meta?.concurrency ?? 2}` : null
+
+    const showExecDetails = subject.defaultIntent === 'implement' && Boolean(candidateRepo) && Boolean(slot?.runtimeId)
+    const isolationTag = showExecDetails
+      ? (meta?.isolationMode === 'in_place' ? '原地' : '工作树')
+      : null
+    const runtimeMode = showExecDetails ? panelRuntimeMode(policyAgent?.id, slot) : null
+    const permissionTag = runtimeMode
+      ? runtimeMode === 'full-access'
+        ? { label: '免确认', tone: 'warning' as const }
+        : runtimeMode === 'approval-required'
+          ? { label: '需确认', tone: 'neutral' as const }
+          : { label: '自动改码', tone: 'neutral' as const }
+      : null
+
+    const tooltipParts: string[] = [engineName]
+    if (slot?.runtimeId) tooltipParts.push(customModel ?? '默认模型')
+    tooltipParts.push(candidateRepo ? `仓库 ${compactBasename(candidateRepo)}` : '待选目录')
+    if (activeText) tooltipParts.push(`工作中 ${activeText}`)
+    if (showExecDetails && runtimeMode) {
+      tooltipParts.push(meta?.isolationMode === 'in_place' ? '原地执行' : '独立工作树')
+      tooltipParts.push(panelPermissionLabel(runtimeMode))
     }
-    if (active > 0) {
-      parts.push(`工作中 ${active}/${meta?.concurrency ?? 2}`)
+
+    return {
+      engineBadge,
+      repoLabel,
+      repoReady,
+      activeText,
+      isolationTag,
+      permissionTag,
+      fullTooltip: tooltipParts.join(' · '),
     }
-    if (subject.defaultIntent === 'implement' && candidateRepo && slot?.runtimeId) {
-      parts.push(meta?.isolationMode === 'in_place' ? '原地执行' : '独立工作树')
-      parts.push(panelPermissionLabel(panelRuntimeMode(policyAgent?.id, slot)))
-    }
-    return parts.join(' · ')
   }
 
   const openConfigModal = (
@@ -278,7 +322,7 @@ function ExecutorPopover({
         align={align}
         placement={placement}
         gap={6}
-        width={340}
+        width={288}
         layoutKey={filteredChoices.length}
         disabled={disabled}
         className={className}
@@ -321,6 +365,20 @@ function ExecutorPopover({
             </div>
           ) : (
             <div className="te-quick-menu">
+              {previous && (companion || onOpenSession) && (
+                <>
+                  <DropdownItem icon={<FolderGit2 size={13} aria-hidden="true" />}
+                    description={[previous.workspace.repoName, previousTarget].filter(Boolean).join(' · ')}
+                    onClick={() => {
+                      close()
+                      if (onOpenSession) onOpenSession(previous)
+                      else companion?.openTaskExecution({ sessionId: previous.id, taskId: subject.taskId, title: subject.taskTitle })
+                    }}>
+                    继续原工作树
+                  </DropdownItem>
+                  <DropdownDivider />
+                </>
+              )}
               {allChoices.length >= 5 ? (
                 <div className="te-quick-search">
                   <SearchInput
@@ -334,13 +392,13 @@ function ExecutorPopover({
                 </div>
               ) : null}
 
-              <DropdownHeader>{subject.defaultIntent === 'implement' ? '启动个人工作区' : '选择工作区参数'}</DropdownHeader>
+              <DropdownHeader>{subject.defaultIntent === 'implement' ? '本地开始' : '选择工作区 Agent'}{version ? ` · ${version.name}` : ''}</DropdownHeader>
 
               {filteredChoices.length > 0 ? (
                 <div className="te-quick-list">
                   {filteredChoices.map((choice) => {
                     const isLaunching = launchingKey === choice.key
-                    const subText = describeChoiceRow(choice)
+                    const meta = buildChoiceMeta(choice)
                     return (
                       <div key={choice.key} className="te-quick-row">
                         <button
@@ -348,28 +406,54 @@ function ExecutorPopover({
                           className="te-quick-row-main"
                           disabled={Boolean(launchingKey)}
                           aria-busy={isLaunching}
+                          title={meta.fullTooltip}
                           onClick={() => {
                             void handleQuickLaunch(choice, close)
                           }}
                         >
                           <span className="te-quick-row-avatar" aria-hidden="true">
                             {choice.kind === 'defined_agent' ? (
-                              <AgentAvatar avatarId={choice.agent.avatarId} size={20} />
+                              <AgentAvatar avatarId={choice.agent.avatarId} size={24} />
                             ) : (
                               <span className="te-quick-crew-icon">
                                 <Users size={12} />
                               </span>
                             )}
                           </span>
-                          <span className="te-quick-row-text" title={subText}>
-                            <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
-                            <span className="te-quick-row-sub">{subText}</span>
+                          <span className="te-quick-row-text">
+                            <span className="te-quick-row-head">
+                              <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
+                              <span className="te-quick-engine-tag">{meta.engineBadge}</span>
+                              {meta.activeText && (
+                                <span className="te-quick-active-tag">工作中 {meta.activeText}</span>
+                              )}
+                            </span>
+                            <span className="te-quick-row-meta">
+                              <FolderGit2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                              <span className={clsx('min-w-0 truncate', !meta.repoReady && 'text-my-warning-text')}>
+                                {meta.repoLabel}
+                              </span>
+                              {meta.isolationTag && (
+                                <>
+                                  <span className="te-quick-dot" aria-hidden="true">·</span>
+                                  <span className="shrink-0">{meta.isolationTag}</span>
+                                </>
+                              )}
+                              {meta.permissionTag && (
+                                <>
+                                  <span className="te-quick-dot" aria-hidden="true">·</span>
+                                  <span className={clsx('shrink-0', meta.permissionTag.tone === 'warning' && 'text-my-warning-text')}>
+                                    {meta.permissionTag.label}
+                                  </span>
+                                </>
+                              )}
+                            </span>
                           </span>
                           {isLaunching ? (
                             <Loader2 size={13} className="animate-spin te-quick-spinner" aria-hidden="true" />
                           ) : null}
                         </button>
-                        <Tooltip label="配置仓库、模型或模式…">
+                        <Tooltip label="配置仓库、模型或权限…">
                           <button
                             type="button"
                             className="my-icon-control te-quick-row-gear"

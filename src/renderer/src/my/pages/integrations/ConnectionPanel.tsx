@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
 import { ArrowRight, ChevronRight, MoreHorizontal, Plus, X } from 'lucide-react'
 import type { IntegrationBinding, IntegrationConnection, ProviderManifest, RemoteRepository } from '../../../../../shared/integrations'
+import { parseJenkinsBinding } from '@shared/jenkins-delivery'
+import { JenkinsBindingFields, jenkinsDraft, jenkinsScope } from './JenkinsBindingFields'
 import { api } from '../../../api'
 import { useApp } from '../../../store'
 import { hasExternalWorkPlugin, openExternalSourceInMyTasks } from '../../../external-work'
@@ -69,22 +71,51 @@ function KnowledgeLegacyImportDialog({ root, onClose, onSaved }: { root: string;
 
 /** Shared editor preserves source identity and native compare-and-swap checks. */
 export function BindingEditor({ root, connection, provider, repo, binding, onClose, onSaved }: { root: string; connection: IntegrationConnection; provider: ProviderManifest; repo?: RemoteRepository; binding?: IntegrationBinding; onClose: () => void; onSaved: () => Promise<void> }): JSX.Element {
-  const [label, setLabel] = useState(binding?.label || repo?.fullName || connection.name)
+  const [label, setLabel] = useState(binding?.label || repo?.fullName || (provider.id === 'jenkins' ? '' : connection.name))
   const [scope, setScope] = useState(binding?.scope || repo?.fullName || (provider.id === 'jira' ? connection.config.jql || '' : ''))
   const [enabled, setEnabled] = useState(binding?.enabled ?? true)
   const [collectionIds, setCollectionIds] = useState(binding?.knowledge?.defaultCollectionIds ?? [])
+  const [job, setJob] = useState(() => jenkinsDraft(provider.id === 'jenkins' ? binding?.scope : undefined))
+  const jenkins = provider.id === 'jenkins' ? jenkinsScope(job) : null
   const action = useIntegrationAction(JSON.stringify([root, connection.id, connection.revision, binding?.id, binding?.revision]))
   const validOwner = !binding || (binding.connectionId === connection.id && projectRootKey(binding.root) === projectRootKey(root))
-  return <Modal open placement="center" ariaLabel={`${binding ? '编辑' : '添加'}项目绑定`} onClose={() => { if (!action.busy) onClose() }}>
-    <div className="border-b border-my-line px-5 py-4"><h2 className="text-my-lg font-medium">{binding ? '编辑' : '添加'}项目绑定</h2><p className="my-item-description mt-1">{connection.name}</p></div>
-    <div className="my-scrollbar max-h-[60vh] space-y-4 overflow-y-auto px-5 py-4"><fieldset disabled={action.busy} className="space-y-4"><label className="block space-y-1"><span className="my-item-title">名称</span><input className="my-input w-full" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} /></label>
-      {provider.category === 'knowledge' ? <KnowledgeBindingFields root={root} connection={connection} selected={collectionIds} onChange={setCollectionIds} /> : provider.category !== 'messaging' && <label className="block space-y-1"><span className="my-item-title">{provider.category === 'tasks' ? 'JQL 查询范围（可选）' : '仓库路径'}</span><textarea className="my-input min-h-20 w-full" value={scope} onChange={(e) => setScope(e.target.value)} placeholder={provider.category === 'tasks' ? '留空沿用实例查询范围' : 'namespace/repository'} /></label>}
-      {provider.id === 'jira' && <p className="text-my-xs text-my-secondary">启用后将切换当前项目的 Jira 来源，其他 Jira 绑定会停用。</p>}
-      <label className="flex items-center gap-2"><Checkbox checked={enabled} onChange={setEnabled} /><span className="my-item-title">在当前项目启用</span></label></fieldset>
-      {!validOwner && <p role="alert" className="text-my-sm text-my-danger-text">绑定来源已变化，请关闭后重新选择。</p>}
-      {action.error && <p role="alert" className="text-my-sm text-my-danger-text">{action.error}</p>}
+  const defaultLabel = jenkins && job.job.trim() && job.environment.trim()
+    ? `${job.job.trim()} · ${job.environment.trim()}`.slice(-100) : ''
+  const canSave = !action.busy && validOwner && connection.enabled && !!(label.trim() || defaultLabel) &&
+    (!jenkins || !!jenkins.scope) && (provider.category !== 'knowledge' || (knowledgeBridge() && (!enabled || collectionIds.length > 0)))
+  async function save(): Promise<void> {
+    if (!canSave) return
+    const result = await action.run(() => api.integrations.saveBinding({
+      expectedRoot: root, connectionId: connection.id, connectionRevision: connection.revision,
+      id: binding?.id, revision: binding?.revision, label: jenkins ? label.trim() || defaultLabel : label, enabled,
+      scope: provider.category === 'knowledge' ? '' : jenkins?.scope ?? scope,
+      ...(provider.category === 'knowledge' ? { knowledge: { defaultCollectionIds: collectionIds } } : {}),
+    }))
+    if (result && action.current()) { onClose(); await onSaved() }
+  }
+  const heading = jenkins ? (binding ? '编辑 Jenkins 作业' : '绑定 Jenkins 作业') : `${binding ? '编辑' : '添加'}项目绑定`
+  return <Modal open placement="center" ariaLabel={heading} onClose={() => { if (!action.busy) onClose() }}>
+    <div className="flex max-h-[calc(var(--my-modal-max-height)-var(--my-space-2))] flex-col">
+      <div className="shrink-0 border-b border-my-line px-5 py-4"><h2 className="text-my-lg font-medium">{heading}</h2><p className="my-item-description mt-1 break-all">{connection.name}</p></div>
+      <div className="my-scrollbar min-h-0 max-h-[60vh] space-y-4 overflow-y-auto px-5 py-4"><fieldset disabled={action.busy} className="min-w-0 space-y-4">
+        <label className="block space-y-1">
+          <span className="my-item-title">名称</span>
+          <input className="my-input w-full" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100}
+            placeholder={jenkins ? defaultLabel || '默认使用作业路径和环境' : undefined} />
+        </label>
+        {jenkins ? <JenkinsBindingFields draft={job} onChange={setJob} />
+          : provider.category === 'knowledge' ? <KnowledgeBindingFields root={root} connection={connection} selected={collectionIds} onChange={setCollectionIds} /> : provider.category !== 'messaging' && <label className="block space-y-1"><span className="my-item-title">{provider.category === 'tasks' ? 'JQL 查询范围（可选）' : '仓库路径'}</span><textarea className="my-input min-h-20 w-full" value={scope} onChange={(e) => setScope(e.target.value)} placeholder={provider.category === 'tasks' ? '留空沿用实例查询范围' : 'namespace/repository'} /></label>}
+        {provider.id === 'jira' && <p className="text-my-xs text-my-secondary">启用后将切换当前项目的 Jira 来源，其他 Jira 绑定会停用。</p>}
+        <label className="flex items-center gap-2"><Checkbox checked={enabled} onChange={setEnabled} /><span className="my-item-title">在当前项目启用</span></label></fieldset>
+        {!validOwner && <p role="alert" className="text-my-sm text-my-danger-text">绑定来源已变化，请关闭后重新选择。</p>}
+        {action.error && <p role="alert" className="text-my-sm text-my-danger-text">{action.error}</p>}
+      </div>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-my-line px-5 py-3">
+        {jenkins?.error && <p role="alert" className="my-decision-enter mr-auto min-w-0 break-words text-my-xs text-my-danger-text">{jenkins.error}</p>}
+        <Button disabled={action.busy} onClick={onClose}>取消</Button>
+        <Button variant="primary" disabled={!canSave} onClick={() => void save()}>{action.busy ? '保存中…' : '保存绑定'}</Button>
+      </div>
     </div>
-    <div className="flex justify-end gap-2 border-t border-my-line px-5 py-3"><Button disabled={action.busy} onClick={onClose}>取消</Button><Button variant="primary" disabled={action.busy || !validOwner || !connection.enabled || !label.trim() || (provider.category === 'knowledge' && (!knowledgeBridge() || (enabled && collectionIds.length === 0)))} onClick={() => void action.run(() => api.integrations.saveBinding({ expectedRoot: root, connectionId: connection.id, connectionRevision: connection.revision, id: binding?.id, revision: binding?.revision, label, scope: provider.category === 'knowledge' ? '' : scope, enabled, ...(provider.category === 'knowledge' ? { knowledge: { defaultCollectionIds: collectionIds } } : {}) })).then(async (result) => { if (result && action.current()) { onClose(); await onSaved() } })}>{action.busy ? '保存中…' : '保存绑定'}</Button></div>
   </Modal>
 }
 
@@ -133,6 +164,8 @@ function ConnectedPanel({ provider, connection, root, bindings, authorizationAva
   const action = useIntegrationAction(`${connection.id}:${connection.revision}`)
   const selectedBindings = bindings.filter((binding) => binding.connectionId === connection.id && Boolean(root) && projectRootKey(binding.root) === projectRootKey(root))
   const displayName = connectionDisplayName(connection, provider)
+  const repositories = provider.capabilities.includes('repository.read')
+  const jenkins = provider.id === 'jenkins'
   const host = connectionHost(connection, provider)
   const bind = (binding?: IntegrationBinding): void => { if (action.current()) { if (onBindProject) onBindProject(binding); else setBindingEdit({ binding }) } }
   const add = (): void => { if (action.current()) { if (onConnect) onConnect(); else setEditing({ kind: 'new' }) } }
@@ -154,10 +187,32 @@ function ConnectedPanel({ provider, connection, root, bindings, authorizationAva
       {action.error && <p role="alert" className="text-my-sm text-my-danger-text">{action.error}</p>}
     </IntegrationSection>
     {workspaceEnabled && <>
-      <IntegrationSection title={provider.category === 'repositories' ? '项目仓库' : provider.category === 'messaging' ? '通知目的地' : provider.category === 'knowledge' ? '项目知识库' : '项目来源'} action={{ label: provider.category === 'repositories' ? '绑定仓库' : provider.category === 'knowledge' ? '选择知识库' : '添加绑定', disabled: !root || !nativeAvailable || !connection.enabled || action.busy, onClick: () => provider.category === 'repositories' ? open({ kind: 'repositories' }) : bind() }}>
-        {!root ? <p className="my-item-description">打开项目后设置绑定</p> : selectedBindings.length === 0 ? <p className="my-item-description">尚未绑定当前项目</p> : selectedBindings.map((binding) => <div key={binding.id} className="integration-list-row"><div className="min-w-0 flex-1"><p className="my-item-title">{binding.label}</p><p className="mt-1 text-my-xs text-my-tertiary">{binding.enabled ? '已启用' : '已停用'}{provider.category === 'knowledge' ? ` · ${binding.knowledge?.defaultCollectionIds.length ?? 0} 个知识库` : ''}</p></div><div className="flex flex-wrap items-center gap-1">{provider.category === 'repositories' && binding.enabled && <Button size="sm" disabled={!nativeAvailable || !connection.enabled} onClick={() => open({ kind: 'pull-requests', binding })}>PR / MR</Button>}<Button size="sm" disabled={!nativeAvailable || !connection.enabled || action.busy} onClick={() => bind(binding)}>编辑</Button><Dropdown align="right" trigger={({ open: expanded, toggle }) => <Button size="sm" variant="ghost" aria-label={`${binding.label}的更多操作`} aria-expanded={expanded} onClick={toggle}><MoreHorizontal size={15} /></Button>}>{(close) => <DropdownItem disabled={!nativeAvailable || action.busy || !binding.enabled || !connection.enabled} onClick={() => { close(); if (!root) return; void action.run(() => api.integrations.removeBinding(boundRequest(root, binding, connection))).then(async (result) => { if (result !== undefined && action.current()) await onSaved() }) }}>停用绑定</DropdownItem>}</Dropdown></div></div>)}
-        <div className="flex flex-wrap gap-2">
-          {provider.category === 'repositories' && <Button size="sm" disabled={!root || !nativeAvailable || !connection.enabled} onClick={() => bind()}><Plus size={13} />按路径绑定</Button>}
+      <IntegrationSection title={jenkins ? '项目作业' : repositories ? '项目仓库' : provider.category === 'messaging' ? '通知目的地' : provider.category === 'knowledge' ? '项目知识库' : '项目来源'} action={{
+        label: jenkins ? '绑定作业' : repositories ? '绑定仓库' : provider.category === 'knowledge' ? '选择知识库' : '添加绑定',
+        disabled: !root || !nativeAvailable || !connection.enabled || action.busy,
+        onClick: () => repositories ? open({ kind: 'repositories' }) : bind(),
+      }}>
+        {!root ? <p className="my-item-description">打开项目后设置绑定</p> : selectedBindings.length === 0 ? <p className="my-item-description">尚未绑定当前项目</p> : selectedBindings.map((binding) => {
+          const job = jenkins && parseJenkinsBinding(binding.scope)
+          return <div key={binding.id} className="integration-list-row">
+            <div className="min-w-0 flex-1">
+              <p className="my-item-title break-words">{binding.label}</p>
+              <p className="my-item-description mt-1 break-all">
+                {binding.enabled ? '已启用' : '已停用'}
+                {provider.category === 'knowledge' && ` · ${binding.knowledge?.defaultCollectionIds.length ?? 0} 个知识库`}
+                {job && ` · ${job.job} · ${job.environment} · ${job.mode === 'build' ? '仅构建' : '部署'}${job.shaParameter ? '' : ' · 只读'}`}
+                {jenkins && !job && ' · 请核对作业配置'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {repositories && binding.enabled && <Button size="sm" disabled={!nativeAvailable || !connection.enabled} onClick={() => open({ kind: 'pull-requests', binding })}>PR / MR</Button>}
+              <Button size="sm" disabled={!nativeAvailable || !connection.enabled || action.busy} onClick={() => bind(binding)}>编辑</Button>
+              <Dropdown align="right" trigger={({ open: expanded, toggle }) => <Button size="sm" variant="ghost" aria-label={`${binding.label}的更多操作`} aria-expanded={expanded} onClick={toggle}><MoreHorizontal size={15} /></Button>}>{(close) => <DropdownItem disabled={!nativeAvailable || action.busy || !binding.enabled || !connection.enabled} onClick={() => { close(); if (!root) return; void action.run(() => api.integrations.removeBinding(boundRequest(root, binding, connection))).then(async (result) => { if (result !== undefined && action.current()) await onSaved() }) }}>停用绑定</DropdownItem>}</Dropdown>
+            </div>
+          </div>
+        })}
+        {!jenkins && <div className="flex flex-wrap gap-2">
+          {repositories && <Button size="sm" disabled={!root || !nativeAvailable || !connection.enabled} onClick={() => bind()}><Plus size={13} />按路径绑定</Button>}
           {provider.category === 'tasks' && (
             <Button
               size="sm"
@@ -172,9 +227,9 @@ function ConnectedPanel({ provider, connection, root, bindings, authorizationAva
             </Button>
           )}
           {provider.category === 'knowledge' && <><Button size="sm" disabled={!root} onClick={() => useApp.getState().setPage('knowledge')}>打开知识库<ArrowRight size={13} /></Button>{root && <KnowledgeLegacyImportAction key={root} root={root} nativeAvailable={nativeAvailable} onSaved={onSaved} />}</>}
-        </div>
+        </div>}
       </IntegrationSection>
-      {provider.category !== 'tasks' && provider.category !== 'knowledge' && <IntegrationSection title={provider.category === 'messaging' ? '工作项通知' : '工作项关联'} action={{ label: provider.category === 'messaging' ? '预览通知' : '关联 PR / MR', disabled: !root || !nativeAvailable || !connection.enabled, onClick: () => open({ kind: 'work-items' }) }}><p className="my-item-description">{provider.category === 'messaging' ? '选择工作项与目的地，确认内容后发送。' : '将 Pull Request 或 Merge Request 关联到工作项。'}</p></IntegrationSection>}
+      {(repositories || provider.category === 'messaging') && <IntegrationSection title={provider.category === 'messaging' ? '工作项通知' : '工作项关联'} action={{ label: provider.category === 'messaging' ? '预览通知' : '关联 PR / MR', disabled: !root || !nativeAvailable || !connection.enabled, onClick: () => open({ kind: 'work-items' }) }}><p className="my-item-description">{provider.category === 'messaging' ? '选择工作项与目的地，确认内容后发送。' : '将 Pull Request 或 Merge Request 关联到工作项。'}</p></IntegrationSection>}
     </>}
     <ModalPresence value={editing}>{(activeEdit) => <ConnectionEditor provider={provider} connection={activeEdit.connection} connections={connections} authorizationAvailable={authorizationAvailable} onClose={() => setEditing(null)} onSaved={provider.id === 'jira' ? onAuthorizationSaved : onSaved} />}</ModalPresence>
     <ModalPresence value={bindingEdit && root ? { bindingEdit, root } : null}>{(activeBind) => <BindingEditor root={activeBind.root} connection={connection} provider={provider} {...activeBind.bindingEdit} onClose={() => setBindingEdit(null)} onSaved={onSaved} />}</ModalPresence>

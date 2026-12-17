@@ -14,6 +14,7 @@ import { taskExecutionApi } from './api'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskExecutionStage } from './TaskExecutionStage'
+import { TaskWorktreeResources } from './TaskWorktreeResources'
 import { TaskCollaborationActions } from './TaskCollaboration'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
 import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
@@ -86,6 +87,10 @@ export function TaskExecutionHistoryTab({
       const preflightRes = client
         ? await client.preflightRemove({ sessionId: session.id })
         : null
+      if (preflightRes && !preflightRes.ok) {
+        setErrorText(preflightRes.error)
+        return
+      }
       const preflight = preflightRes?.ok
         ? preflightRes.data
         : {
@@ -248,6 +253,7 @@ export function TaskExecutionHistoryTab({
                       onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => e.stopPropagation()}
                     >
+                      <TaskWorktreeResources session={session} compact />
                       <Tooltip label={active ? '停止并删除' : '删除记录'}>
                         <button
                           type="button"
@@ -267,7 +273,7 @@ export function TaskExecutionHistoryTab({
                   <span className="inline-flex items-center gap-1 font-mono">
                     <GitBranch size={11} aria-hidden="true" />
                     <span>
-                      {session.workspace.worktreeBranch ??
+                      {session.worktreeReclamation ? (session.worktreeReclamation.completedAt ? '已回收 · 可返修' : '回收待续') : session.workspace.worktreeBranch ??
                         session.workspace.baseBranch ??
                         session.workspace.repoName}
                     </span>

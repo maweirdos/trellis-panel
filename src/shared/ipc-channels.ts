@@ -343,8 +343,11 @@ export const ipcInvoke = {
     pull: 'gitWorkspace:pull'
   },
   appRuntime: {
+    taskRemote: 'appRuntime:taskRemote',
+    taskGroup: 'appRuntime:taskGroup',
     taskPlan: 'appRuntime:taskPlan', taskVerify: 'appRuntime:taskVerify', taskStart: 'appRuntime:taskStart',
     taskReuse: 'appRuntime:taskReuse', taskDetach: 'appRuntime:taskDetach',
+    taskSleep: 'appRuntime:taskSleep',
     detachInstanceReference: 'appRuntime:detachInstanceReference',
     list: 'appRuntime:list',
     save: 'appRuntime:save',
@@ -647,12 +650,21 @@ export const ipcInvoke = {
     handToBot: 'taskExecution:handToBot',
     reclaimFromBot: 'taskExecution:reclaimFromBot',
     runChecks: 'taskExecution:runChecks',
+    readChanges: 'taskExecution:readChanges',
     revertTurn: 'taskExecution:revertTurn',
+    editor: 'taskExecution:editor',
+    inspectVerification: 'taskExecution:inspectVerification',
+    previewCodeDelivery: 'taskExecution:previewCodeDelivery',
+    executeCodeDelivery: 'taskExecution:executeCodeDelivery',
+    release: 'taskExecution:release',
+    recordVerification: 'taskExecution:recordVerification',
+    previewAdoption: 'taskExecution:previewAdoption',
     adoptChanges: 'taskExecution:adoptChanges',
     readArtifact: 'taskExecution:readArtifact',
     syncOutputs: 'taskExecution:syncOutputs',
     startReview: 'taskExecution:startReview',
     preflightRemove: 'taskExecution:preflightRemove',
+    worktreeResources: 'taskExecution:worktreeResources',
     remove: 'taskExecution:remove'
   },
   cruxAutomation: {

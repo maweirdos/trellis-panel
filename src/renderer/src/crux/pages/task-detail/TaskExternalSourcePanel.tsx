@@ -6,6 +6,7 @@ import {
   ChevronRight,
   GitCommitHorizontal,
   Image as ImageIcon,
+  ImageOff,
   Maximize2,
   MessageSquare,
   RefreshCw,
@@ -21,17 +22,19 @@ import { ExternalDeliveryPanel } from '../../../external-work/ExternalCompanionP
 import { ExternalImageLightbox } from '../../../external-work/ExternalImageViewer'
 import { formatDateTime } from '../../../external-work/format'
 import {
-  mapExternalStatusToCruxCategory,
-  resolveEffectiveJiraMilestones,
   resolveTargetCruxStatusId
 } from '../../../external-work/jira-space-routing'
+import {
+  getCachedExternalAttachment,
+  invalidateCachedExternalAttachment,
+  loadExternalAttachment
+} from '../../../external-work/attachment-cache'
 import { externalLiveKey, useExternalWorkLiveCache } from '../../../external-work/live-cache'
 import { getExternalWorkPlugin } from '../../../external-work/registry'
 import { refreshSingleLinkedTask, resolveSourceForExternalRef } from '../../../external-work/useActiveExternalRefresh'
 import { useExternalWorkSources } from '../../../external-work/useExternalWorkSources'
 import { IntegrationProductIcon } from '../../../my/pages/integrations/IntegrationProductIcon'
 import { Button, DisclosureGrid, Modal, Tooltip } from '../../../my/ui'
-import { useCollaborationPlatform } from '../../collaboration-platform-store'
 import { statusOf, useCrux } from '../../store'
 
 export interface TaskExternalSourcePanelProps {
@@ -58,12 +61,10 @@ export function TaskExternalSourcePanel({
   const dismissBounce = useExternalWorkLiveCache((s) => s.dismissBounce)
   const clearBounce = useExternalWorkLiveCache((s) => s.clearBounce)
 
-  const jiraGlobalDefaults = useCollaborationPlatform((s) => s.jiraGlobalDefaults)
-  const spaceJiraMapping = useCollaborationPlatform((s) => s.spaceSettings[task.spaceId]?.jiraMapping)
-
   const [expanded, setExpanded] = useState(true)
   const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({})
   const [lightboxAttachmentId, setLightboxAttachmentId] = useState<string | null>(null)
   const [syncingStatus, setSyncingStatus] = useState(false)
 
@@ -93,25 +94,30 @@ export function TaskExternalSourcePanel({
     [detail?.attachments]
   )
 
-  // 后台加载前 4 张原工单截图缩略图
+  // 共享 Blob 缓存 + 单飞去重拉取前 6 张原工单截图缩略图
   useEffect(() => {
     if (!scope || !detail || !hasIpc || !hasExternalWorkApi(api.externalWork)) return
-    const previewTargets = imageAttachments.slice(0, 4)
+    const previewTargets = imageAttachments.slice(0, 6)
     if (previewTargets.length === 0) return
     let cancelled = false
+    const immediate: Record<string, string> = {}
+    const pending: typeof previewTargets = []
     for (const att of previewTargets) {
-      if (thumbs[att.id]) continue
-      void api.externalWork.readAttachment({
-        ...scope,
-        remoteId: detail.item.ref.remoteId,
-        attachmentId: att.id
-      }).then((res) => {
+      const hit = getCachedExternalAttachment(scope, detail.item.ref.remoteId, att.id)
+      if (hit) immediate[att.id] = hit.url
+      else pending.push(att)
+    }
+    if (Object.keys(immediate).length > 0) {
+      setThumbs((prev) => ({ ...immediate, ...prev }))
+    }
+    for (const att of pending) {
+      void loadExternalAttachment(scope, detail.item.ref.remoteId, att.id).then((res) => {
         if (cancelled || !res.ok) return
-        setThumbs((prev) => (prev[att.id] ? prev : { ...prev, [att.id]: res.data.dataUrl }))
+        setThumbs((prev) => (prev[att.id] ? prev : { ...prev, [att.id]: res.data.url }))
       }).catch(() => undefined)
     }
     return () => { cancelled = true }
-  }, [detail, imageAttachments, scope, thumbs])
+  }, [detail, imageAttachments, scope])
 
   const handleReopenToInProgress = async (): Promise<void> => {
     if (disabled || syncingStatus) return
@@ -128,30 +134,6 @@ export function TaskExternalSourcePanel({
     } finally {
       setSyncingStatus(false)
     }
-  }
-
-  const handleDeliveryCompleted = async (): Promise<void> => {
-    if (!ref) return
-    await refreshSingleLinkedTask(task, sources, { notifyOnBounce: false })
-    const updatedLive = useExternalWorkLiveCache.getState().entries[liveKey]?.item
-    if (updatedLive && !disabled) {
-      const milestones = resolveEffectiveJiraMilestones(jiraGlobalDefaults, spaceJiraMapping)
-      const desiredCat = mapExternalStatusToCruxCategory(
-        updatedLive.statusName,
-        updatedLive.statusCategory,
-        milestones
-      )
-      const nextStatusId = resolveTargetCruxStatusId(snapshot, task.spaceId, desiredCat)
-      if (nextStatusId && nextStatusId !== task.statusId) {
-        await useCrux.getState().run('同步里程碑状态', () =>
-          api.crux.updateTask({ id: task.id, patch: { statusId: nextStatusId } })
-        )
-      }
-      if (desiredCat === 'in_review' || desiredCat === 'done') {
-        clearBounce(liveKey)
-      }
-    }
-    setDeliveryOpen(false)
   }
 
   const recentComments = useMemo(() => {
@@ -189,7 +171,7 @@ export function TaskExternalSourcePanel({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {curStatus?.category !== 'in_progress' && !disabled && (
+            {!task.workflow && curStatus?.category !== 'in_progress' && !disabled && (
               <Button size="sm" variant="surface" disabled={syncingStatus} onClick={() => void handleReopenToInProgress()}>
                 <RotateCcw size={12} />
                 <span>切回进行中</span>
@@ -241,7 +223,7 @@ export function TaskExternalSourcePanel({
           {scope && detail && plugin && (
             <Button size="sm" variant="soft" disabled={disabled} onClick={() => setDeliveryOpen(true)}>
               <Send size={12} />
-              <span>提测 / 回写</span>
+              <span>{activeBounce ? '继续修复' : '提测与记录'}</span>
             </Button>
           )}
           <Tooltip label="在「我的任务」打开完整外部工单视图">
@@ -308,10 +290,21 @@ export function TaskExternalSourcePanel({
                           className="group relative flex h-16 w-24 items-center justify-center overflow-hidden rounded-my-base border border-my-line bg-my-canvas transition-colors hover:border-my-line-strong"
                           title={`查看大图：${att.filename}`}
                         >
-                          {src ? (
-                            <img src={src} alt={att.filename} className="h-full w-full object-cover" />
+                          {src && !failedThumbs[att.id] ? (
+                            <img
+                              src={src}
+                              alt=""
+                              decoding="async"
+                              className="h-full w-full object-cover"
+                              onError={() => {
+                                if (scope && detail) invalidateCachedExternalAttachment(scope, detail.item.ref.remoteId, att.id)
+                                setFailedThumbs((prev) => ({ ...prev, [att.id]: true }))
+                              }}
+                            />
+                          ) : failedThumbs[att.id] ? (
+                            <ImageOff size={14} className="text-my-icon-tertiary" aria-hidden="true" />
                           ) : (
-                            <ImageIcon size={14} className="text-my-icon-tertiary" />
+                            <ImageIcon size={14} className="text-my-icon-tertiary" aria-hidden="true" />
                           )}
                           <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-my-backdrop px-1 py-0.5 text-my-2xs text-my-on-color opacity-0 transition-opacity group-hover:opacity-100">
                             <Maximize2 size={9} />
@@ -385,7 +378,6 @@ export function TaskExternalSourcePanel({
         </div>
       </DisclosureGrid>
 
-      {/* 原地提测 / 回写 Jira 模态窗（直接复用 ExternalDeliveryPanel，回写后自动同步 crux 任务状态） */}
       <Modal
         open={deliveryOpen && Boolean(scope && detail && plugin)}
         onClose={() => setDeliveryOpen(false)}
@@ -399,7 +391,9 @@ export function TaskExternalSourcePanel({
               scope={scope}
               detail={detail}
               plugin={plugin}
-              onCompleted={handleDeliveryCompleted}
+              task={task}
+              onNavigate={() => setDeliveryOpen(false)}
+              onCompleted={() => setDeliveryOpen(false)}
             />
           </div>
         )}

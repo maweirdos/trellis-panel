@@ -7,6 +7,7 @@ import {
   FileText,
   FolderPlus,
   Globe,
+  Lock,
   PanelsTopLeft,
   Pencil,
   Plus,
@@ -24,6 +25,7 @@ import { ActionMenu, type ActionMenuEntry } from '../../crux/ActionMenu'
 import { useCrux } from '../../crux/store'
 import { collectionIcon } from './kb-v2-helpers'
 import { useKbV2Ui, type KbSection } from './kb-v2-store'
+import type { KbDropState } from './KbDragOverlay'
 
 export interface KbSidebarProps {
   collections: readonly KbCollection[]
@@ -32,6 +34,10 @@ export interface KbSidebarProps {
   canSyncTeam: boolean
   syncingProject: boolean
   syncingTeam: boolean
+  draggingActive?: boolean
+  hoveredDropColId?: string | null
+  peekColId?: string | null
+  resolveDropState?: (collection: KbCollection) => KbDropState | null
   onSelectSection: (section: KbSection, collectionId?: string | null) => void
   onScopeChange: (scope: KbScope | 'all') => void
   onCreateCollection: () => void
@@ -55,6 +61,10 @@ export function KbSidebar({
   canSyncTeam,
   syncingProject,
   syncingTeam,
+  draggingActive = false,
+  hoveredDropColId = null,
+  peekColId = null,
+  resolveDropState,
   onSelectSection,
   onScopeChange,
   onCreateCollection,
@@ -260,21 +270,37 @@ export function KbSidebar({
 
           {collections.map((collection) => {
             const active = section === 'kb' && selectedCollectionId === collection.id
+            const isHoveredDrop = draggingActive && hoveredDropColId === collection.id
+            const dropState = isHoveredDrop ? resolveDropState?.(collection) ?? null : null
+            const showDwell = isHoveredDrop && !collection.readonly && peekColId !== collection.id
             return (
               <div key={collection.id} className="kb2-nav-row-wrap">
                 <button
                   type="button"
                   aria-current={active ? 'page' : undefined}
+                  data-drop-col={collection.id}
+                  data-drop-surface="sidebar"
+                  data-drop-state={dropState ?? undefined}
                   className={clsx('kb2-nav-row my-nav-item', active && 'is-selected')}
                   onClick={() => onSelectSection('kb', collection.id)}
                 >
                   <span className="kb2-nav-icon">{collectionIcon(collection, 15)}</span>
                   <span className="kb2-nav-label" title={collection.name}>{collection.name}</span>
+                  {collection.readonly ? (
+                    <span className="kb2-nav-badge" title="只读同步合集">
+                      <Lock size={11} aria-hidden="true" />
+                    </span>
+                  ) : scopeFilter === 'all' && collection.scope === 'team' ? (
+                    <span className="kb2-nav-badge" data-tone="team">团队</span>
+                  ) : null}
                   <span className="kb2-nav-count kb2-nav-count-hide-on-hover">{collection.documentCount}</span>
+                  {showDwell && <span className="kb2-dwell-bar" aria-hidden="true" />}
                 </button>
-                <div className="kb2-nav-row-actions my-hover-reveal">
-                  <ActionMenu ariaLabel={`${collection.name} 操作`} items={buildCollectionMenu(collection)} />
-                </div>
+                {!draggingActive && (
+                  <div className="kb2-nav-row-actions my-hover-reveal">
+                    <ActionMenu ariaLabel={`${collection.name} 操作`} items={buildCollectionMenu(collection)} />
+                  </div>
+                )}
               </div>
             )
           })}

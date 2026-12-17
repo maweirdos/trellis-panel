@@ -66,9 +66,11 @@ export const CONVERSATION_CAP_METHODS = [
   'runtime.conversationDescribeDriver',
   'runtime.conversationCreate',
   'runtime.conversationList',
+  'runtime.conversationListAll',
   'runtime.conversationWorkTaskDraftStart',
   'runtime.conversationWorkTaskDraftRead',
   'runtime.conversationSearch',
+  'runtime.conversationSearchAll',
   'runtime.conversationCheckpointDiff',
   'runtime.conversationRead',
   'runtime.conversationCommand',
@@ -205,7 +207,14 @@ export const EXTERNAL_WORK_METHODS = [
   'external.work.addComment'
 ] as const
 
+export const JENKINS_WORKSPACE_METHODS = [
+  'jenkins.workspace.deliveryRead',
+  'jenkins.workspace.deliveryTrigger',
+] as const
+
 export const GITLAB_WORKSPACE_METHODS = [
+  'gitlab.workspace.deliveryRead',
+  'gitlab.workspace.deliveryWrite',
   'gitlab.workspace.authorizeWrites',
   'gitlab.workspace.snapshot',
   'gitlab.workspace.projects',
@@ -233,7 +242,8 @@ export const INTEGRATIONS_CAP_METHODS = [
   'integration.execute',
   ...JIRA_WORKSPACE_METHODS,
   ...EXTERNAL_WORK_METHODS,
-  ...GITLAB_WORKSPACE_METHODS
+  ...GITLAB_WORKSPACE_METHODS,
+  ...JENKINS_WORKSPACE_METHODS
 ] as const
 
 export const DINGTALK_WORKSPACE_METHODS = [
@@ -343,6 +353,7 @@ export const MOBILE_GATEWAY_MUTATING_METHOD_NAMES = [
 ] as const
 
 export const PROVIDER_READ_METHOD_NAMES = [
+  'jenkins.workspace.deliveryRead',
   'external.work.capabilities',
   'external.work.projects',
   'external.work.listItems',
@@ -350,6 +361,7 @@ export const PROVIDER_READ_METHOD_NAMES = [
   'external.work.listActions',
   'external.work.readAttachment',
   'external.work.resolveLink',
+  'gitlab.workspace.deliveryRead',
   'gitlab.workspace.snapshot',
   'gitlab.workspace.projects',
   'gitlab.workspace.members',
@@ -367,6 +379,7 @@ export const PROVIDER_READ_METHOD_NAMES = [
 ] as const
 
 export const PROVIDER_MUTATING_METHOD_NAMES = [
+  'jenkins.workspace.deliveryTrigger',
   'jira.workspace.selectProject',
   'jira.workspace.bindAccount',
   'jira.workspace.savePlan',
@@ -394,6 +407,7 @@ export const PROVIDER_MUTATING_METHOD_NAMES = [
   'gitlab.workspace.recoverHook',
   'gitlab.workspace.createIssue',
   'gitlab.workspace.addComment',
+  'gitlab.workspace.deliveryWrite',
   'dingtalk.workspace.saveApp',
   'dingtalk.workspace.verifyApp',
   'dingtalk.workspace.revokeApp',

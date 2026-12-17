@@ -26,6 +26,8 @@ import type { IpcFail } from './ipc-errors'
 import type { ProjectSnapshotDelta, ProjectSnapshotSync } from './project-snapshot'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi } from './app-runtime'
 import type { ApplicationTaskRuntimeApi } from './app-task-runtime'
+import type { TaskRuntimeGroupApi } from './task-runtime-group'
+import type { TaskRemoteRuntimeApi } from './task-remote-runtime'
 import type { TaskConversationsApi } from './task-conversations'
 import type { GitHistoryRequest, GitHistoryResult, GitCommitRequest, GitCommitResult, GitCommitDiffRequest, GitCommitDiffResult } from './git-readonly'
 import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryAgent, AcpRegistryCatalogState } from './acp-provider-ecosystem'
@@ -983,7 +985,7 @@ export interface SyncExtensionResult {
 }
 
 /** APIs exposed to the renderer via contextBridge. */
-export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, DocumentWindowApi, TaskConversationsApi {
+export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, TaskRuntimeGroupApi, TaskRemoteRuntimeApi, DocumentWindowApi, TaskConversationsApi {
   tray?: import('./tray-menu').TrayWorkspaceApi
   speech?: import('./speech').SpeechApi
   teamContent: import('./team-content-api').TeamContentApi

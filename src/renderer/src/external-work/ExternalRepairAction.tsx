@@ -1,0 +1,110 @@
+import { useState, type JSX } from 'react'
+import { RotateCcw } from 'lucide-react'
+import type { CruxTask } from '@shared/crux'
+import type { ExternalWorkItemDetail, ExternalWorkScope } from '@shared/external-work'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { cruxTaskToLaunchSubject, externalWorkToLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { taskExecutionApi } from '../crux/execution/api'
+import { openExecutionSessionConversation } from '../crux/execution/navigation'
+import { TaskLaunchModal } from '../crux/execution/TaskLaunchModal'
+import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
+import { useCrux } from '../crux/store'
+import { Button, DisclosureGrid } from '../my/ui'
+import { useApp } from '../store'
+import { deliveryCommits, describeCommits, type DeliveryReceipt } from './delivery-receipts'
+import { detectExternalBounce } from './jira-space-routing'
+import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
+
+export function openDeliveryTask(task: CruxTask): void {
+  const state = useCrux.getState()
+  state.setCurrentSpace(task.spaceId)
+  state.setModule('tasks')
+  useApp.getState().setPage('crux')
+  state.openTask(task.id)
+}
+
+interface RepairProps {
+  detail: ExternalWorkItemDetail
+  scope: ExternalWorkScope
+  task?: CruxTask
+  previous?: DeliveryReceipt
+  session?: TaskExecutionSession
+  chooseSession: boolean
+  onNavigate?: () => void
+}
+
+export function ExternalRepairAction({ detail, scope, task, session, previous, chooseSession, onNavigate }: RepairProps): JSX.Element | null {
+  const { item } = detail
+  const bounce = useExternalWorkLiveCache(state => state.entries[externalLiveKey(item.ref)]?.bounce)
+  const snapshot = useCrux(state => state.snapshot)
+  const workspace = useCrux(state => state.workspaceContext.key)
+  const ready = useTaskExecutions(state => state.initialized && !state.loading && !state.error)
+  const [checking, setChecking] = useState(false)
+  const [inspection, setInspection] = useState<{ count: number; unavailable: boolean }>()
+  const [launch, setLaunch] = useState(false)
+  const workflow = task?.workflow
+  const lastEvent = workflow?.history.slice().reverse().find(row => ['return_development', 'return_delivery', 'submit_test', 'submit_delivery'].includes(row.action))
+  const returned = lastEvent?.action === 'return_development' || lastEvent?.action === 'return_delivery' ? lastEvent : undefined
+  const backToWork = previous && item.statusName !== previous.target && ['in_progress', 'todo'].includes(item.statusCategory)
+  if (!returned && !backToWork && bounce?.toStatus !== item.statusName && !detectExternalBounce(undefined, item).bounced) return null
+
+  const fixed = workflow?.deliveryState
+  const lastId = returned?.deliveryLinks?.deliveryId ?? previous?.formal?.deliveryId
+  const testId = returned?.deliveryLinks?.testRunId
+  const delivery = fixed?.deliveries.find(row => row.id === lastId)
+  const test = fixed?.testRuns.find(row => row.deliveryId === lastId && row.id === testId)
+  const issues = fixed?.issues.filter(row => lastId && row.deliveryId === lastId && (!testId || row.testRunId === testId)) ?? []
+  const commits = previous?.commits ?? deliveryCommits(session)
+  const targets = commits.map(row => `${row.key} → ${row.target} · ${row.head}`).join('\n')
+  const latest = detail.comments.filter(row => !detail.codeActivities.some(act => act.id === `code-${row.id}`)).at(-1)
+  const subject = task && snapshot ? cruxTaskToLaunchSubject(task, snapshot, workspace) : externalWorkToLaunchSubject(item, detail, scope)
+
+  async function checkCopy(): Promise<void> {
+    setChecking(true)
+    try {
+      const result = session && await taskExecutionApi()?.readChanges({ sessionId: session.id, scope: 'uncommitted' })
+      const members = result?.ok ? result.data.members : []
+      setInspection({ count: members.reduce((sum, row) => sum + row.files.length, 0),
+        unavailable: !members.length || members.some(row => row.problem !== undefined) })
+    } catch {
+      setInspection({ count: 0, unavailable: true })
+    } finally { setChecking(false) }
+  }
+
+  function openSession(target: TaskExecutionSession): void {
+    onNavigate?.()
+    openExecutionSessionConversation(target)
+  }
+
+  const resume = session && inspection && !inspection.unavailable
+  return <div className="space-y-2 break-words rounded-my-base bg-my-layer-1 p-3">
+    <Button variant="surface" size="sm" disabled={checking || chooseSession || !ready} aria-expanded={!!inspection}
+      onClick={() => inspection ? setInspection(undefined) : void checkCopy()}>
+      <RotateCcw size={13} />{checking ? '核对副本…' : '继续修复'}
+    </Button>
+    {chooseSession && <span>请先选择开发会话</span>}
+    <DisclosureGrid open={!!inspection}>
+      <div className="space-y-2">
+        {delivery && <p>第 {delivery.number} 轮 · {delivery.testPackage?.scope ?? '正式交付'}</p>}
+        {returned?.body && <p>退回意见 · {returned.body}</p>}
+        {test && <p>复测记录 · {test.summary}</p>}
+        {issues.map(issue => <p key={issue.id}>{issue.severity} {issue.title}</p>)}
+        {latest && <p className="line-clamp-3">最新评论 · {latest.body}</p>}
+        {!!commits.length && <p className="whitespace-pre-wrap">{previous ? '上轮记录' : '会话记录'} · {describeCommits(commits)}</p>}
+        {!!commits.length && <p>登记目标 · {commits.map(row => `${row.key} → ${row.target}`).join('、')}</p>}
+        <p>{resume ? `原副本 · ${inspection?.count} 个未提交文件` : '原副本待核对，请先检查未交付修改。'}</p>
+        <p>修复前请核对并同步目标分支。</p>
+        {workflow && task ? <Button size="sm" variant="surface" onClick={() => { onNavigate?.(); openDeliveryTask(task) }}>进入任务流程</Button>
+          : <div className="flex flex-wrap gap-2">
+            {session && <Button size="sm" variant="surface" onClick={() => openSession(session)}>打开原会话</Button>}
+            {!resume && <Button size="sm" variant="surface" onClick={() => setLaunch(true)}>准备新副本</Button>}
+          </div>}
+      </div>
+    </DisclosureGrid>
+    {launch && <TaskLaunchModal open onClose={() => setLaunch(false)} onOpenSession={openSession}
+      subject={{ ...subject, defaultIntent: 'implement', confirmedNotes: [ ...subject.confirmedNotes,
+        ...(targets ? [`上轮登记目标与提交（同步前请核对）\n${targets}`] : []),
+        ...(task && latest ? [`工单最新评论：${latest.body}`] : []),
+      ] }} />}
+  </div>
+}

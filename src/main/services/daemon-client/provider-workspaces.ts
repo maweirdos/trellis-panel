@@ -54,7 +54,7 @@ function capture(selection: ProviderWorkspaceSelection, expectedRoot: string | n
  * Check current GUI ownership before that transport can create a workspace grant.
  * Only static transient methods receive backend signal control. Durable job
  * cancellation always uses its explicit feature method. */
-function workspaceForwarder(selection: ProviderWorkspaceSelection) {
+export function workspaceForwarder(selection: ProviderWorkspaceSelection) {
   const namespaceId = randomUUID()
   return async <I extends object, O>(method: ProviderDaemonMethod, request: ProviderSchemaParser<I>, response: ProviderSchemaParser<O>, raw: I, signal?: AbortSignal, ownerCurrent?: () => boolean): Promise<O> => {
     const parsed = request.safeParse(raw)

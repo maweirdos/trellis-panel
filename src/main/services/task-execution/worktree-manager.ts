@@ -13,8 +13,6 @@ import {
   rmdirSync,
   rmSync,
   statSync,
-  unlinkSync,
-  writeFileSync,
 } from 'node:fs'
 import { temporaryRoot } from '../../platform/temporary.mts'
 import { hostPaths } from '../../platform/host-env'
@@ -22,7 +20,9 @@ import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
 import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
 import { checkedDirectory, components, directoryIdentity, pathKey } from '../private-conversations/files'
 import { workbenchPath } from '../project-workbench/files'
+import { parseNumstat } from '../git-readonly-reader'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { launchRepositories, type LaunchMember } from '../../../shared/task-launch-branches'
 import type {
   TaskExecutionArtifact,
   TaskExecutionCheckResult,
@@ -32,6 +32,7 @@ import type {
   TaskExecutionDelivery,
   TaskExecutionDiffFile,
   TaskExecutionRepoInspection,
+  TaskExecutionSession,
 } from '../../../shared/task-execution-session'
 
 export const SAFE_GIT_OPTIONS = [
@@ -585,12 +586,34 @@ function isDirectGitRepoRoot(realDir: string): boolean {
   }
 }
 
+async function inspectBranches(cwd: string) {
+  const [refs, remoteList] = await Promise.all([
+    execGitText(['for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes'], { cwd }),
+    execGitText(['remote', '-v'], { cwd }).catch(() => ({ stdout: '' })),
+  ])
+  const branches: string[] = []
+  const remoteBranches: string[] = []
+  for (const line of refs.stdout.split(/\r?\n/)) {
+    const [ref, symbolic] = line.split('\t')
+    if (symbolic) continue
+    if (ref.startsWith('refs/heads/')) branches.push(ref.slice('refs/heads/'.length))
+    if (ref.startsWith('refs/remotes/')) remoteBranches.push(ref.slice('refs/remotes/'.length))
+  }
+  const remotes = remoteList.stdout.split(/\r?\n/).flatMap(line => {
+    const match = /^([A-Za-z0-9][A-Za-z0-9._-]{0,249})\s+(.+) \(fetch\)$/.exec(line)
+    if (!match || /^[\w+.-]+::/i.test(match[2])) return []
+    return [{ name: match[1], revision: createHash('sha256').update(line).digest('hex') }]
+  })
+  return { branches, remoteBranches, remotes, checkedAt: Date.now() }
+}
+
 async function inspectChildGitRepo(
   relPath: string,
   realChildRoot: string,
   kind: TaskExecutionChildRepoKind,
 ): Promise<TaskExecutionChildRepo | null> {
   try {
+    const repoIdentity = directoryIdentity(realChildRoot)
     let topLevel: string
     if (isDirectGitRepoRoot(realChildRoot)) {
       topLevel = realChildRoot
@@ -602,11 +625,13 @@ async function inspectChildGitRepo(
       }
     }
 
-    // Single machine-readable porcelain=v2 --branch call yields hasHead, currentBranch, and changedCount in 1 spawn.
-    const statusRes = await execGitText(
-      ['status', '--porcelain=v2', '--branch', '--untracked-files=normal', '--ignore-submodules=dirty'],
-      { cwd: topLevel, quotePathFalse: true },
-    )
+    const [statusRes, refs] = await Promise.all([
+      execGitText(
+        ['status', '--porcelain=v2', '--branch', '--untracked-files=normal', '--ignore-submodules=dirty'],
+        { cwd: topLevel, quotePathFalse: true },
+      ),
+      inspectBranches(topLevel).catch(() => undefined),
+    ])
     const { hasHead, currentBranch, changedCount } = parsePorcelainV2Status(statusRes.stdout)
     const dirty = changedCount > 0
 
@@ -617,8 +642,11 @@ async function inspectChildGitRepo(
       safeDotGit = false
     }
 
+    if (repoIdentity !== directoryIdentity(topLevel)) return null
     return {
       relPath,
+      repoIdentity,
+      ...refs,
       repoRoot: topLevel,
       repoName: basename(topLevel) || basename(relPath) || relPath,
       kind,
@@ -1088,18 +1116,11 @@ export async function inspectRepository(
     execGitText(parentStatusArgs, { cwd: topLevel, quotePathFalse: true })
       .then((res) => parsePorcelainV2Status(res.stdout))
       .catch(() => ({ hasHead: false, currentBranch: undefined, changedCount: 0 })),
-    execGitText(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd: topLevel })
-      .then((refsRes) =>
-        refsRes.stdout
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0),
-      )
-      .catch(() => null),
+    inspectBranches(topLevel).catch(() => undefined),
   ])
 
   const { hasHead, currentBranch, changedCount: ownChangedCount } = parentStatus
-  const branches = rawBranches ?? (currentBranch ? [currentBranch] : [])
+  const refs = rawBranches ?? { branches: currentBranch ? [currentBranch] : [] }
   const dirty = ownChangedCount > 0 || childRepos.some((child) => child.dirty)
   if (repoIdentity !== directoryIdentity(topLevel)) throw new Error('检测期间仓库已被替换，请重新选择。')
 
@@ -1110,7 +1131,7 @@ export async function inspectRepository(
         repoName: basename(topLevel) || topLevel,
         isGit: true,
         currentBranch,
-        branches,
+        ...refs,
         dirty,
         changedCount: ownChangedCount,
         safeForWorktree: false,
@@ -1123,7 +1144,7 @@ export async function inspectRepository(
         repoName: basename(topLevel) || topLevel,
         isGit: true,
         currentBranch,
-        branches,
+        ...refs,
         dirty,
         changedCount: ownChangedCount,
         safeForWorktree: true,
@@ -1169,6 +1190,8 @@ export async function provisionWorktree(
   sessionId: string,
   taskId: string,
   preInspected?: TaskExecutionRepoInspection,
+  members?: LaunchMember[],
+  current: () => boolean = () => true,
 ): Promise<ProvisionedWorktree> {
   const inspection = preInspected ?? (await inspectRepository(repoRoot))
   if (!inspection.safeForWorktree) {
@@ -1182,6 +1205,26 @@ export async function provisionWorktree(
   if (inspection.isGit) {
     assertSafeRepoConfig(inspection.repoRoot)
   }
+  const repositories = launchRepositories(inspection)
+  const assertCurrent = (): void => {
+    if (!current() || inspection.repoIdentity !== directoryIdentity(inspection.repoRoot) ||
+      repositories.some(repo => repo.repoIdentity && repo.repoIdentity !== directoryIdentity(repo.repoRoot))) {
+      throw new Error('创建期间任务或仓库目录已变化，请重新选择。')
+    }
+  }
+  assertCurrent()
+  const starts = await Promise.all(repositories.map(async repo => {
+    const selected = members?.find(item => item.relPath === repo.relPath)
+    const branch = selected?.baseBranch || (repo.relPath === '.' ? baseBranch : undefined) || repo.currentBranch
+    const remoteRef = selected?.remote && `${selected.remote}/${branch}`
+    const ref = remoteRef ? `refs/remotes/${remoteRef}` : branch ? `refs/heads/${branch}` : 'HEAD'
+    const revision = await execGitText(['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], { cwd: repo.repoRoot })
+      .catch(() => { throw new Error(`无法核对 ${repo.repoName} 的起点 ${ref}，请重新选择。`) })
+    const sha = revision.stdout.trim()
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)) throw new Error(`无法核对 ${repo.repoName} 的起点提交。`)
+    return { relPath: repo.relPath, sha, branch: remoteRef ? ref : branch }
+  }))
+  assertCurrent()
   const containerRealPath = await getWorktreesContainerPath()
 
   const safeSessionDir = buildShortWorktreeDirName(sessionId, containerRealPath)
@@ -1207,16 +1250,13 @@ export async function provisionWorktree(
 
   try {
     if (inspection.isGit) {
-      const revRes = await execGitText(['rev-parse', '--verify', `${targetBranch}^{commit}`], {
-        cwd: inspection.repoRoot,
-      })
-      baseSha = revRes.stdout.trim()
-      if (!baseSha) {
-        throw new Error(`无法解析基准分支提交: ${targetBranch}`)
-      }
-      baseDriftCommits = await listDriftCommits(inspection.repoRoot, 'HEAD', targetBranch)
+      const root = starts.find(start => start.relPath === '.')
+      if (!root) throw new Error('缺少主仓库起点。')
+      baseSha = root.sha
+      targetBranch = root.branch ?? 'HEAD'
+      baseDriftCommits = await listDriftCommits(inspection.repoRoot, 'HEAD', baseSha)
       worktreeBranch = await resolveUniqueWorktreeBranch(inspection.repoRoot, baseBranchCandidate)
-
+      assertCurrent()
       await execGitText(
         ['-c', 'checkout.workers=4', 'worktree', 'add', '--no-track', '-b', worktreeBranch, worktreePath, baseSha],
         { cwd: inspection.repoRoot },
@@ -1260,17 +1300,12 @@ export async function provisionWorktree(
         mkdirSync(dirname(childDest), { recursive: true })
       }
 
-      const [childRev, childBranch] = await Promise.all([
-        execGitText(['rev-parse', '--verify', 'HEAD'], { cwd: child.repoRoot }),
-        resolveUniqueWorktreeBranch(child.repoRoot, baseBranchCandidate, child.repoName),
-      ])
-      const childBaseSha = childRev.stdout.trim()
-      if (!childBaseSha) {
-        throw new Error(`无法核对以下子仓库的基线提交。${child.relPath}`)
-      }
-
+      const start = starts.find(item => item.relPath === child.relPath)
+      if (!start) throw new Error(`缺少 ${child.relPath} 的起点。`)
+      const childBranch = await resolveUniqueWorktreeBranch(child.repoRoot, baseBranchCandidate, child.repoName)
+      assertCurrent()
       await execGitText(
-        ['-c', 'checkout.workers=4', 'worktree', 'add', '--no-track', '-b', childBranch, childDest, childBaseSha],
+        ['-c', 'checkout.workers=4', 'worktree', 'add', '--no-track', '-b', childBranch, childDest, start.sha],
         { cwd: child.repoRoot },
       )
 
@@ -1280,8 +1315,8 @@ export async function provisionWorktree(
         repoRoot: child.repoRoot,
         worktreePath: childRealDest,
         worktreeBranch: childBranch,
-        baseSha: childBaseSha,
-        ...(child.currentBranch ? { baseBranch: child.currentBranch } : {}),
+        baseSha: start.sha,
+        ...(start.branch ? { baseBranch: start.branch } : {}),
         kind: child.kind,
         dirtyAtStart: child.dirty,
       })
@@ -1299,6 +1334,7 @@ export async function provisionWorktree(
       if (failed) throw failed.reason
     }
 
+    assertCurrent()
     return {
       worktreePath: worktreeRealPath,
       worktreeBranch,
@@ -1375,6 +1411,7 @@ export async function captureWorkspaceBaselineTree(
     const resolved = realpathSync.native(repoRoot)
     const res = await execGitText(['rev-parse', '--show-toplevel'], { cwd: resolved })
     topLevel = realpathSync.native(res.stdout.trim())
+    if (pathKey(topLevel) !== pathKey(resolved)) return { isGit: false }
   } catch {
     return { isGit: false }
   }
@@ -1426,170 +1463,6 @@ async function captureWorktreeSnapshotTree(
     throw new Error('生成工作树快照树失败')
   }
   return { headSha, treeSha: baseline.treeSha }
-}
-
-/**
- * 使用临时 GIT_INDEX_FILE 非破坏性地记录当前工作区（含未追踪文件）的检查点提交 SHA。
- * 不改动 HEAD、工作分支与仓库真实索引。
- */
-export async function checkpointTurn(
-  worktreePath: string,
-  excludeRelPaths?: readonly string[],
-): Promise<string | undefined> {
-  if (!existsSync(worktreePath)) {
-    return undefined
-  }
-  try {
-    const excludeSpecs = buildExcludePathspecs(excludeRelPaths)
-    const statusArgs =
-      excludeSpecs.length > 0
-        ? ['status', '--porcelain', '--untracked-files=normal', '--', '.', ...excludeSpecs]
-        : ['status', '--porcelain', '--untracked-files=normal']
-    const statusRes = await execGitText(statusArgs, {
-      cwd: worktreePath,
-      quotePathFalse: true,
-    })
-    const headRes = await execGitText(['rev-parse', '--verify', 'HEAD'], { cwd: worktreePath })
-    const headSha = headRes.stdout.trim()
-
-    if (!statusRes.stdout.trim()) {
-      return headSha
-    }
-
-    const { treeSha } = await captureWorktreeSnapshotTree(worktreePath, excludeRelPaths)
-    const commitRes = await execGitText(
-      ['commit-tree', treeSha, '-p', headSha, '-m', 'crux-turn-checkpoint'],
-      { cwd: worktreePath },
-    )
-    const checkpointSha = commitRes.stdout.trim()
-    return checkpointSha || headSha
-  } catch {
-    return undefined
-  }
-}
-
-export async function checkpointCompositeTurn(
-  worktreePath: string,
-  childWorktrees?: readonly TaskExecutionChildWorktree[],
-): Promise<{ parentSha?: string; childShas?: Record<string, string> }> {
-  const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
-  const parentSha = await checkpointTurn(worktreePath, childRelPaths)
-  const childShas: Record<string, string> = {}
-  for (const child of childWorktrees ?? []) {
-    const sha = await checkpointTurn(child.worktreePath)
-    if (sha) {
-      childShas[child.relPath] = sha
-    }
-  }
-  return {
-    parentSha,
-    ...(Object.keys(childShas).length > 0 ? { childShas } : {}),
-  }
-}
-
-function pruneEmptyParentDirs(startDir: string, stopDirReal: string): void {
-  let cursor = startDir
-  while (cursor.length > stopDirReal.length) {
-    if (
-      process.platform === 'win32'
-        ? cursor.toLowerCase() === stopDirReal.toLowerCase()
-        : cursor === stopDirReal
-    ) {
-      break
-    }
-    try {
-      const entries = readdirSync(cursor)
-      if (entries.length > 0) {
-        break
-      }
-      rmSync(cursor, { recursive: false, force: false })
-      cursor = dirname(cursor)
-    } catch {
-      break
-    }
-  }
-}
-
-async function revertSingleRepoToCheckpoint(
-  worktreePath: string,
-  checkpointSha: string,
-  excludeRelPaths?: readonly string[],
-): Promise<void> {
-  if (!existsSync(worktreePath)) {
-    throw new Error(`工作区目录不存在: ${worktreePath}`)
-  }
-  await execGitText(['rev-parse', '--verify', `${checkpointSha}^{tree}`], { cwd: worktreePath })
-
-  const realRoot = realpathSync.native(worktreePath)
-  const { treeSha: currentTreeSha } = await captureWorktreeSnapshotTree(realRoot, excludeRelPaths)
-  const excludeSpecs = buildExcludePathspecs(excludeRelPaths)
-
-  const diffArgs =
-    excludeSpecs.length > 0
-      ? ['diff-tree', '-r', '--name-status', '--no-renames', checkpointSha, currentTreeSha, '--', '.', ...excludeSpecs]
-      : ['diff-tree', '-r', '--name-status', '--no-renames', checkpointSha, currentTreeSha]
-
-  const diffRes = await execGitText(diffArgs, { cwd: realRoot, quotePathFalse: true })
-
-  const addedAfterCheckpoint: string[] = []
-  const changedOrDeletedAfterCheckpoint: string[] = []
-
-  for (const line of diffRes.stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const tabIndex = line.indexOf('\t')
-    if (tabIndex <= 0) continue
-    const code = line.slice(0, tabIndex).trim()
-    const relPath = line.slice(tabIndex + 1).trim()
-    if (!relPath || isRelPathUnderAny(relPath, excludeRelPaths)) continue
-    if (code === 'A') {
-      addedAfterCheckpoint.push(relPath)
-    } else {
-      changedOrDeletedAfterCheckpoint.push(relPath)
-    }
-  }
-
-  for (const relPath of addedAfterCheckpoint) {
-    const absPath = resolveFileTargetInsideRoot(realRoot, relPath)
-    if (existsSync(absPath)) {
-      const st = lstatSync(absPath)
-      if (st.isDirectory() && !st.isSymbolicLink()) {
-        rmSync(absPath, { recursive: true, force: true })
-      } else {
-        unlinkSync(absPath)
-      }
-      pruneEmptyParentDirs(dirname(absPath), realRoot)
-    }
-  }
-
-  for (const relPath of changedOrDeletedAfterCheckpoint) {
-    const absPath = resolveFileTargetInsideRoot(realRoot, relPath)
-    const blobBuf = await execGitBuffer(['cat-file', 'blob', `${checkpointSha}:${relPath}`], {
-      cwd: realRoot,
-    })
-    mkdirSync(dirname(absPath), { recursive: true })
-    writeFileSync(absPath, blobBuf)
-  }
-}
-
-/**
- * 将工作区（含全部复合子工作树）精确回退到指定轮次检查点，严禁使用 git reset --hard。
- */
-export async function revertLastTurn(
-  worktreePath: string,
-  checkpointSha?: string,
-  childWorktrees?: readonly TaskExecutionChildWorktree[],
-  childCheckpointShas?: Readonly<Record<string, string>>,
-): Promise<void> {
-  const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
-  if (checkpointSha?.trim()) {
-    await revertSingleRepoToCheckpoint(worktreePath, checkpointSha, childRelPaths)
-  }
-  for (const child of childWorktrees ?? []) {
-    const childSha = childCheckpointShas?.[child.relPath]
-    if (childSha?.trim()) {
-      await revertSingleRepoToCheckpoint(child.worktreePath, childSha)
-    }
-  }
 }
 
 function classifyDiffStatus(rawCode: string): TaskExecutionDiffFile['status'] {
@@ -1644,135 +1517,90 @@ export function verifyArtifactPaths(
   return artifacts
 }
 
-function expandNumstatPath(rawFile: string): string {
-  const braceMatch = /^(.*)\{(.*) => (.*)\}(.*)$/.exec(rawFile)
-  if (braceMatch) {
-    const [, prefix = '', , newPart = '', suffix = ''] = braceMatch
-    return `${prefix}${newPart}${suffix}`.replace(/\/+/g, '/').replace(/^\//, '')
+export function changeBudget() {
+  return { filesRemaining: MAX_DIFF_FILES, patchBytesRemaining: MAX_PATCH_BYTES_TOTAL }
+}
+
+/** Compare immutable trees, or the real index for staged changes canceled out on disk. */
+export async function collectTreeDiff(
+  root: string,
+  from: string,
+  to: string | undefined,
+  exclude: readonly string[],
+  budget: ReturnType<typeof changeBudget>,
+  stagedPaths?: string[],
+): Promise<{ files: TaskExecutionDiffFile[]; truncated: boolean }> {
+  const oid = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
+  if (!oid.test(from) || (to && !oid.test(to))) throw new Error('缺少可核对的 Git 起点。')
+  if (from === to) return { files: [], truncated: false }
+  const options = { cwd: root, envExtra: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' } }
+  const args = ['--no-ext-diff', '--no-textconv', ...(to ? ['-M', from, to] : ['--no-renames', '--cached', from])]
+  const paths = stagedPaths ? stagedPaths.map(path => `:(literal)${path}`) : ['.', ...buildExcludePathspecs(exclude)]
+  const read = async (format: string): Promise<string> => {
+    const bytes = await execGitBuffer(['diff', format, '-z', ...args, '--', ...paths], options)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   }
-  if (rawFile.includes(' => ')) {
-    return rawFile.split(' => ').pop()?.trim() ?? rawFile
+  const [labels, numbers] = await Promise.all([read('--name-status'), read('--numstat')])
+  const names = labels.split('\0')
+  const stats = parseNumstat(numbers)
+  const files: TaskExecutionDiffFile[] = []
+  // -z preserves tabs, literal " => " and Unicode filenames. Renames have two separate path fields.
+  for (let i = 0; names[i];) {
+    if (!budget.filesRemaining) return { files, truncated: true }
+    const status = classifyDiffStatus(names[i++])
+    const previousPath = status === 'renamed' ? names[i++] : undefined
+    const path = names[i++]
+    const row = stats[files.length]
+    if (!path || row?.path !== path || (row.previousPath ?? undefined) !== previousPath) {
+      throw new Error('文件名和差异统计不一致，请刷新。')
+    }
+    const file: TaskExecutionDiffFile = {
+      path, status, additions: row.additions, deletions: row.deletions,
+      ...(previousPath && { previousPath }),
+      ...(row.binary && { binary: true }),
+      ...(!to && { stagedOnly: true }),
+    }
+    if (!file.binary && budget.patchBytesRemaining > 0) {
+      const selected = previousPath ? [previousPath, path] : [path]
+      try {
+        const patch = await execGitBuffer(['diff', ...args, '--', ...selected.map(name => `:(literal)${name}`)], options)
+        const limit = Math.min(MAX_PATCH_BYTES_PER_FILE, budget.patchBytesRemaining)
+        file.patch = patch.length > limit ? `${patch.toString('utf8', 0, limit)}\n…（差异已截断）` : patch.toString('utf8')
+        budget.patchBytesRemaining -= Math.min(limit, patch.length)
+      } catch { /* The file list remains usable if an individual patch exceeds the preview limit. */ }
+    }
+    budget.filesRemaining--
+    files.push(file)
   }
-  return rawFile
+  if (stats.length !== files.length) throw new Error('差异统计已变化，请刷新。')
+  return { files, truncated: false }
 }
 
 async function collectSingleRepoDiff(
   repoPath: string,
   baseSha: string | undefined,
-  isBaselineTree: boolean,
-  excludeRelPaths: readonly string[] | undefined,
+  excludeRelPaths: readonly string[],
   pathPrefix: string,
-  budget: { filesRemaining: number; patchBytesRemaining: number },
+  budget: ReturnType<typeof changeBudget>,
 ): Promise<Pick<TaskExecutionDelivery, 'baseSha' | 'comparison' | 'files' | 'artifacts'>> {
   const unavailable = { baseSha, comparison: 'unavailable' as const, files: [], artifacts: [] }
-  if (!existsSync(repoPath) || budget.filesRemaining <= 0) {
-    return unavailable
-  }
-  if (isBaselineTree && !baseSha?.trim()) {
-    return { baseSha: undefined, comparison: 'no-baseline', files: [], artifacts: [] }
-  }
-
+  if (!baseSha || baseSha === 'HEAD') return { ...unavailable, comparison: 'no-baseline' }
+  if (!existsSync(repoPath) || budget.filesRemaining <= 0) return unavailable
   let topLevel: string
+  let diff: Awaited<ReturnType<typeof collectTreeDiff>>
   try {
-    const resolved = realpathSync.native(repoPath)
-    const topRes = await execGitText(['rev-parse', '--show-toplevel'], { cwd: resolved })
-    topLevel = realpathSync.native(topRes.stdout.trim())
+    topLevel = checkedDirectory(repoPath)
+    if (!existsSync(join(topLevel, '.git'))) return unavailable
+    const current = await captureWorkspaceBaselineTree(topLevel, excludeRelPaths)
+    if (!current.treeSha) return unavailable
+    diff = await collectTreeDiff(topLevel, baseSha, current.treeSha, excludeRelPaths, budget)
   } catch {
     return unavailable
   }
-
-  const diffRef = baseSha?.trim() || 'HEAD'
-  try {
-    await execGitText(['rev-parse', '--verify', `${diffRef}^{tree}`], { cwd: topLevel })
-  } catch {
-    return unavailable
-  }
-
-  const currentSnapshot = await captureWorkspaceBaselineTree(topLevel, excludeRelPaths)
-  const currentTreeSha = currentSnapshot.treeSha
-  if (!currentTreeSha) return unavailable
-  if (currentTreeSha === diffRef) {
-    return { baseSha: diffRef, comparison: 'compared', files: [], artifacts: [] }
-  }
-
-  const excludeSpecs = buildExcludePathspecs(excludeRelPaths)
-  const pathspecTail = excludeSpecs.length > 0 ? ['--', '.', ...excludeSpecs] : []
-
-  const files: TaskExecutionDiffFile[] = []
-  const statusMap = new Map<string, TaskExecutionDiffFile['status']>()
-
-  const nameStatusRes = await execGitText(
-    ['diff', '--name-status', '-M', diffRef, currentTreeSha, ...pathspecTail],
-    {
-      cwd: topLevel,
-      quotePathFalse: true,
-    },
-  )
-  for (const line of nameStatusRes.stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue
-    const parts = line.split('\t')
-    if (parts.length < 2) continue
-    const status = classifyDiffStatus(parts[0] ?? 'M')
-    const targetPath = (status === 'renamed' && parts[2] ? parts[2] : parts[1])?.trim()
-    if (targetPath && !isRelPathUnderAny(targetPath, excludeRelPaths)) {
-      statusMap.set(targetPath, status)
-    }
-  }
-
-  const numstatRes = await execGitText(
-    ['diff', '--numstat', '-M', diffRef, currentTreeSha, ...pathspecTail],
-    {
-      cwd: topLevel,
-      quotePathFalse: true,
-    },
-  )
-
-  for (const line of numstatRes.stdout.split(/\r?\n/)) {
-    if (!line.trim() || budget.filesRemaining <= 0) continue
-    const parts = line.split('\t')
-    if (parts.length < 3) continue
-    const additions = /^\d+$/.test(parts[0] ?? '') ? Number.parseInt(parts[0] ?? '0', 10) : 0
-    const deletions = /^\d+$/.test(parts[1] ?? '') ? Number.parseInt(parts[1] ?? '0', 10) : 0
-    const rawFile = parts.slice(2).join('\t').trim()
-    const repoRelPath = expandNumstatPath(rawFile)
-    if (!repoRelPath || isRelPathUnderAny(repoRelPath, excludeRelPaths)) continue
-    const status = statusMap.get(repoRelPath) ?? 'modified'
-
-    let patch: string | undefined
-    if (budget.patchBytesRemaining > 0) {
-      try {
-        const diffRes = await execGitText(
-          ['diff', '--no-ext-diff', diffRef, currentTreeSha, '--', repoRelPath],
-          {
-            cwd: topLevel,
-            quotePathFalse: true,
-          },
-        )
-        if (diffRes.stdout) {
-          const trimmedPatch =
-            Buffer.byteLength(diffRes.stdout, 'utf8') > MAX_PATCH_BYTES_PER_FILE
-              ? `${diffRes.stdout.slice(0, MAX_PATCH_BYTES_PER_FILE)}\n...（补丁已截断）`
-              : diffRes.stdout
-          patch = trimmedPatch
-          budget.patchBytesRemaining = Math.max(
-            0,
-            budget.patchBytesRemaining - Buffer.byteLength(trimmedPatch, 'utf8'),
-          )
-        }
-      } catch {
-        patch = undefined
-      }
-    }
-
-    budget.filesRemaining -= 1
-    files.push({
-      path: pathPrefix ? `${pathPrefix}${repoRelPath}` : repoRelPath,
-      status,
-      additions,
-      deletions,
-      patch,
-    })
-  }
+  const files = diff.files.map(file => ({
+    ...file, path: `${pathPrefix}${file.path}`,
+    ...(file.previousPath && { previousPath: `${pathPrefix}${file.previousPath}` }),
+  }))
 
   const candidatePaths = files
     .filter((file) => file.status !== 'deleted')
@@ -1782,8 +1610,8 @@ async function collectSingleRepoDiff(
   )
 
   return {
-    baseSha: diffRef,
-    comparison: 'compared',
+    baseSha,
+    comparison: diff.truncated ? 'unavailable' : 'compared',
     files,
     artifacts: verified,
   }
@@ -1793,56 +1621,52 @@ export async function collectDelivery(
   worktreePath: string,
   baseSha?: string,
   isBaselineTree = false,
-  childWorktrees?: readonly TaskExecutionChildWorktree[],
+  childWorktrees?: readonly { relPath: string; worktreePath: string; baseSha?: string }[],
   directArtifacts: readonly Pick<TaskExecutionArtifact, 'path' | 'sourceRunId'>[] = [],
 ): Promise<TaskExecutionDelivery> {
   if (!existsSync(worktreePath)) {
     return { baseSha, comparison: 'unavailable', files: [], checks: [], artifacts: [] }
   }
-  if (isBaselineTree && !baseSha && !childWorktrees?.length) {
+  let directFiles: TaskExecutionArtifact[] = []
+  if (isBaselineTree && !baseSha) {
     const paths = new Map<string, string | undefined>()
     for (const { path, sourceRunId } of directArtifacts) {
       if (!paths.has(path)) paths.set(path, sourceRunId)
       if (paths.size >= MAX_DIFF_FILES) break
     }
-    const artifacts = verifyArtifactPaths(worktreePath, [...paths.keys()]).map(artifact => {
+    directFiles = verifyArtifactPaths(worktreePath, [...paths.keys()]).map(artifact => {
       const sourceRunId = paths.get(artifact.path)
       return artifact.verifiedExists && sourceRunId ? { ...artifact, sourceRunId } : artifact
     })
-    return { comparison: 'no-baseline', files: [], checks: [], artifacts }
+    if (!childWorktrees?.length) return { comparison: 'no-baseline', files: [], checks: [], artifacts: directFiles }
   }
 
   const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
-  const budget = {
-    filesRemaining: MAX_DIFF_FILES,
-    patchBytesRemaining: MAX_PATCH_BYTES_TOTAL,
-  }
+  const budget = changeBudget()
 
   const parentDiff = await collectSingleRepoDiff(
     worktreePath,
     baseSha,
-    isBaselineTree,
     childRelPaths,
     '',
     budget,
   )
 
   const files: TaskExecutionDiffFile[] = [...parentDiff.files]
-  const artifacts: TaskExecutionArtifact[] = [...parentDiff.artifacts]
+  const artifacts: TaskExecutionArtifact[] = [...parentDiff.artifacts, ...directFiles]
   let comparison = parentDiff.comparison
 
   for (const child of childWorktrees ?? []) {
-    if (budget.filesRemaining <= 0) break
+    if (budget.filesRemaining <= 0) { comparison = 'unavailable'; break }
     const childDiff = await collectSingleRepoDiff(
       child.worktreePath,
       child.baseSha,
-      false,
-      undefined,
+      [],
       `${normalizeRelPath(child.relPath)}/`,
       budget,
     )
     files.push(...childDiff.files)
-    artifacts.push(...childDiff.artifacts)
+    artifacts.push(...childDiff.artifacts.filter(artifact => !directFiles.some(file => file.path === artifact.path)))
     if (childDiff.comparison !== 'compared') comparison = 'unavailable'
   }
 
@@ -2076,195 +1900,21 @@ function adaptPatchLineEndingsForTargetRepo(patchBuf: Buffer, repoRoot: string):
   return Buffer.from(adapted.join(''), 'latin1')
 }
 
-interface PreparedAdoptionPatch {
-  label: string
-  targetRepoRoot: string
-  targetBranch?: string
-  filesAdopted: number
-  applyBuf: Buffer
-}
-
-async function prepareSingleRepoAdoptionPatch(
-  label: string,
-  wtPath: string,
-  targetRepoRoot: string,
-  baseSha: string | undefined,
-  excludeRelPaths?: readonly string[],
-): Promise<PreparedAdoptionPatch | null> {
-  if (!existsSync(wtPath)) {
-    return null
-  }
-  const realWt = realpathSync.native(wtPath)
-  const targetReal = realpathSync.native(targetRepoRoot)
-
-  // 验证目标目录确实是有效 Git 仓库
-  let targetTop: string
-  try {
-    const topRes = await execGitText(['rev-parse', '--show-toplevel'], { cwd: targetReal })
-    targetTop = realpathSync.native(topRes.stdout.trim())
-  } catch {
-    return null
-  }
-
-  let targetBranch: string | undefined
-  try {
-    const brRes = await execGitText(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: targetTop })
-    targetBranch = brRes.stdout.trim() || undefined
-  } catch {
-    targetBranch = undefined
-  }
-
-  const diffRef = baseSha?.trim() || 'HEAD'
-  const addExcludeSpecs = await buildGitAddExcludePathspecs(realWt, excludeRelPaths)
-  const diffExcludeSpecs = buildExcludePathspecs(excludeRelPaths)
-  const pathspecTail = diffExcludeSpecs.length > 0 ? ['--', '.', ...diffExcludeSpecs] : []
-
-  const tempDir = await createTempIndexDir()
-  const tempIndex = join(tempDir, 'index')
-  let patchBuf: Buffer
-  let filesAdopted = 0
-
-  try {
-    await execGitText(['read-tree', 'HEAD'], {
-      cwd: realWt,
-      envExtra: { GIT_INDEX_FILE: tempIndex },
-    })
-    await execGitText(['add', '-A', '--', '.', ...addExcludeSpecs], {
-      cwd: realWt,
-      envExtra: { GIT_INDEX_FILE: tempIndex },
-    })
-
-    const statRes = await execGitText(['diff', '--cached', '--name-only', diffRef, ...pathspecTail], {
-      cwd: realWt,
-      envExtra: { GIT_INDEX_FILE: tempIndex },
-      quotePathFalse: true,
-    })
-    filesAdopted = statRes.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !isRelPathUnderAny(line, excludeRelPaths)).length
-
-    patchBuf = await execGitBuffer(['diff', '--no-ext-diff', '--no-textconv', '--cached', '--binary', diffRef, ...pathspecTail], {
-      cwd: realWt,
-      envExtra: { GIT_INDEX_FILE: tempIndex },
-    })
-  } finally {
-    rmSync(tempDir, { recursive: true, force: true })
-  }
-
-  if (patchBuf.length === 0 || filesAdopted === 0) {
-    return null
-  }
-
-  let applyBuf = patchBuf
-  try {
-    await execGitBuffer(['apply', '--check', '--whitespace=nowarn', '-'], {
-      cwd: targetTop,
-      input: applyBuf,
-    })
-  } catch (initialError) {
-    applyBuf = adaptPatchLineEndingsForTargetRepo(patchBuf, targetTop)
-    try {
-      await execGitBuffer(['apply', '--check', '--whitespace=nowarn', '-'], {
-        cwd: targetTop,
-        input: applyBuf,
-      })
-    } catch (crlfError) {
-      const msg = crlfError instanceof Error ? crlfError.message : String(initialError)
-      throw new Error(`仓库「${label}」存在冲突，已安全中止采纳（未改动任何仓库文件）：${msg}`)
-    }
-  }
-
-  return {
-    label,
-    targetRepoRoot: targetTop,
-    targetBranch,
-    filesAdopted,
-    applyBuf,
-  }
-}
-
-export async function adoptWorktreeChanges(
-  worktreePath: string,
-  repoRoot: string,
-  baseSha?: string,
-  childWorktrees?: readonly TaskExecutionChildWorktree[],
-): Promise<{ adoptedAt: string; targetBranch?: string; filesAdopted: number }> {
-  if (!existsSync(worktreePath)) {
-    throw new Error(`隔离工作树目录不存在: ${worktreePath}`)
-  }
-
-  const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
-  const preparedPatches: PreparedAdoptionPatch[] = []
-
-  // 第一阶段：跨父仓 + 全部子仓执行全量 --check 预检，确保任一仓库冲突时零改动
-  const parentPatch = await prepareSingleRepoAdoptionPatch(
-    basename(repoRoot) || repoRoot,
-    worktreePath,
-    repoRoot,
-    baseSha,
-    childRelPaths,
-  )
-  if (parentPatch) {
-    preparedPatches.push(parentPatch)
-  }
-
-  for (const child of childWorktrees ?? []) {
-    const childPatch = await prepareSingleRepoAdoptionPatch(
-      child.relPath,
-      child.worktreePath,
-      child.repoRoot,
-      child.baseSha,
-    )
-    if (childPatch) {
-      preparedPatches.push(childPatch)
-    }
-  }
-
-  if (preparedPatches.length === 0) {
-    throw new Error('隔离工作树暂无可采纳的代码改动')
-  }
-
-  // 第二阶段：全部通过预检后再逐仓落盘
-  let totalFiles = 0
-  const applied: PreparedAdoptionPatch[] = []
-  try {
-    for (const item of preparedPatches) {
-      await execGitBuffer(['apply', '--whitespace=nowarn', '-'], {
-        cwd: item.targetRepoRoot,
-        input: item.applyBuf,
-      })
-      applied.push(item)
-      totalFiles += item.filesAdopted
-    }
-  } catch (error) {
-    const retained: string[] = []
-    for (const item of applied.reverse()) {
-      try {
-        await execGitBuffer(['apply', '--reverse', '--whitespace=nowarn', '-'], {
-          cwd: item.targetRepoRoot,
-          input: item.applyBuf,
-        })
-      } catch {
-        retained.push(item.targetRepoRoot)
-      }
-    }
-    if (retained.length) {
-      throw new Error(`采纳失败，部分补丁未能安全撤回，请核对这些仓库：${retained.join('、')}`, { cause: error })
-    }
-    throw error
-  }
-
-  const primaryBranch =
-    preparedPatches.length === 1
-      ? preparedPatches[0]!.targetBranch ?? 'HEAD'
-      : preparedPatches.map((p) => `${p.label}:${p.targetBranch ?? 'HEAD'}`).join(', ')
-
-  return {
-    adoptedAt: new Date().toISOString(),
-    targetBranch: primaryBranch,
-    filesAdopted: totalFiles,
-  }
+// Reuse the task runner's restricted Git environment and private index for adoption.
+export const adoptionGit = {
+  text: execGitText,
+  buffer: execGitBuffer,
+  createTempIndexDir,
+  buildExcludePathspecs,
+  buildGitAddExcludePathspecs,
+  adaptPatchLineEndingsForTargetRepo,
+  async retainTrees(root: string, source: string, before: string, after: string, guard: () => void): Promise<void> {
+    const input = `040000 tree ${source}\tsource\n040000 tree ${before}\tbefore\n040000 tree ${after}\tafter\n`
+    const tree = (await execGitText(['mktree'], { cwd: root, input })).stdout.trim()
+    const name = `${RECOVERY_REF_PREFIX}apply-${tree.slice(0, 16)}-${Date.now()}`
+    guard()
+    await execGitText(['update-ref', '--no-deref', name, tree, ''], { cwd: root })
+  },
 }
 
 async function collectDirtyPathsForDir(
@@ -2287,59 +1937,6 @@ async function collectDirtyPathsForDir(
       .filter(Boolean)
   } catch (error) {
     throw new Error(`无法确认工作树「${worktreePath}」的改动，已停止清理：${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-
-export interface WorktreeDeletionInspection {
-  readonly exists: boolean
-  readonly dirty: boolean
-  readonly dirtyFileCount: number
-  readonly dirtyRepos: string[]
-  readonly sampleFiles: string[]
-}
-
-export async function inspectWorktreeDeletion(
-  worktreePath: string,
-  childWorktrees?: readonly TaskExecutionChildWorktree[],
-  nonGitParent = false,
-): Promise<WorktreeDeletionInspection> {
-  const parentExists = existsSync(worktreePath)
-  const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
-  const dirtyRepos: string[] = []
-  const sampleFiles: string[] = []
-  let dirtyFileCount = 0
-
-  if (parentExists && !nonGitParent) {
-    const parentPaths = await collectDirtyPathsForDir(worktreePath, childRelPaths)
-    if (parentPaths.length > 0) {
-      dirtyRepos.push('主仓库')
-      dirtyFileCount += parentPaths.length
-      for (const filePath of parentPaths) {
-        if (sampleFiles.length < 5) sampleFiles.push(filePath)
-      }
-    }
-  }
-
-  let anyChildExists = false
-  for (const child of childWorktrees ?? []) {
-    if (!existsSync(child.worktreePath)) continue
-    anyChildExists = true
-    const childPaths = await collectDirtyPathsForDir(child.worktreePath)
-    if (childPaths.length > 0) {
-      dirtyRepos.push(child.relPath)
-      dirtyFileCount += childPaths.length
-      for (const filePath of childPaths) {
-        if (sampleFiles.length < 5) sampleFiles.push(`${child.relPath}/${filePath}`)
-      }
-    }
-  }
-
-  return {
-    exists: parentExists || anyChildExists,
-    dirty: dirtyFileCount > 0,
-    dirtyFileCount,
-    dirtyRepos,
-    sampleFiles,
   }
 }
 
@@ -2390,13 +1987,50 @@ export async function pruneOrphanWorktreeDirs(activeSessionIds: ReadonlySet<stri
   collectRetiredWorktrees(containerRealPath, activeSessionIds)
 }
 
+/** Recovery may revisit an already removed child. Its path must still belong to this session. */
+export function assertManagedWorktree(session: TaskExecutionSession): string {
+  const root = session.workspace.worktreePath
+  const container = checkedDirectory(hostPaths().worktrees)
+  const digest = createHash('sha256').update(session.id).digest('hex')
+  if (!root || !isAbsolute(root) || pathKey(dirname(root)) !== pathKey(container) ||
+      ![8, 10, 12, 16].some(length => basename(root) === `w-${digest.slice(0, length)}`) &&
+        basename(root) !== sanitizeBranchSegment(session.id, 24)) {
+    throw new Error('无法确认此目录由当前任务创建，已保留目录。')
+  }
+  const prefix = `crux/task-${sanitizeBranchSegment(session.taskId, 24)}-${sanitizeBranchSegment(session.id, 8)}`
+  for (const item of [session.workspace, ...session.workspace.childWorktrees ?? []]) {
+    if (item.worktreeBranch !== prefix && !item.worktreeBranch?.startsWith(`${prefix}-`)) {
+      throw new Error('无法确认任务临时分支的归属。')
+    }
+  }
+  return root
+}
+
+export async function removeManagedMember(
+  repoRoot: string, path: string, git: boolean, confirm: () => Promise<void>,
+): Promise<void> {
+  const container = await getWorktreesContainerPath()
+  const safe = assertPathContainedInDir(checkedDirectory(path), container)
+  await confirm()
+  if (pathKey(checkedDirectory(path)) !== pathKey(safe)) throw new Error('工作树目录已变化。')
+  if (git) {
+    await execGitText(['worktree', 'remove', safe], { cwd: repoRoot })
+    clearRepoInspectionCache()
+  } else {
+    rmSync(safe, { recursive: true })
+  }
+  if (lstatSync(safe, { throwIfNoEntry: false })) throw new Error('目录仍被占用，请关闭相关程序后重试。')
+}
+
 async function removeSingleWorktreeDir(
   repoRoot: string,
   worktreePath: string,
   containerRealPath: string,
   _force: boolean,
+  confirm?: (path: string) => Promise<void>,
 ): Promise<void> {
   const safePath = assertPathContainedInDir(worktreePath, containerRealPath)
+  await confirm?.(safePath)
 
   if (!existsSync(safePath)) {
     try {
@@ -2411,7 +2045,10 @@ async function removeSingleWorktreeDir(
   // 否则自动物化的忽略文件（.mcp.json / .env）或复合子仓目录会让普通 git worktree remove 必然报错。
   try {
     await execGitText(['worktree', 'remove', '--force', safePath], { cwd: repoRoot })
-  } catch {
+  } catch (error) {
+    if (confirm && existsSync(safePath)) {
+      throw new Error(`Git 无法安全移除工作树，请核对目录占用和锁。${safePath}`, { cause: error })
+    }
     await removeDirectoryResilient(safePath, containerRealPath)
     try {
       await execGitText(['worktree', 'prune'], { cwd: repoRoot })
@@ -2423,6 +2060,7 @@ async function removeSingleWorktreeDir(
 
   // Windows 下 git worktree remove 可能已清完内部文件但留了空外壳目录，顺手做一次抗占用兜底清理
   if (existsSync(safePath)) {
+    if (confirm && readdirSync(safePath).length) throw new Error('工作树内仍有文件，已停止清理。')
     await removeDirectoryResilient(safePath, containerRealPath)
     try {
       await execGitText(['worktree', 'prune'], { cwd: repoRoot })
@@ -2432,10 +2070,7 @@ async function removeSingleWorktreeDir(
   }
 }
 
-/**
- * 回收/强制删除脏工作树前，将全部未提交与未追踪文件快照写入父仓库的隐藏引用
- * `refs/crux/worktree-recovery/<short>-<ts>`（保留 7 天），保证误删也能 100% 恢复代码。
- */
+/** 保留工作区及其暂存版本。部分暂存时，恢复提交的父提交包含独立的暂存内容。 */
 export async function snapshotWorktreeRecoveryRef(
   repoRoot: string,
   worktreePath: string,
@@ -2448,17 +2083,33 @@ export async function snapshotWorktreeRecoveryRef(
   const dirty = await isWorktreeDirty(worktreePath, excludeRelPaths)
   if (!dirty) return null
   const { headSha, treeSha } = await captureWorktreeSnapshotTree(worktreePath, excludeRelPaths)
-  const commitRes = await execGitText(
-    ['commit-tree', treeSha, '-p', headSha, '-m', `crux worktree recovery snapshot (${basename(worktreePath)})`],
-    {
-      cwd: worktreePath,
-      envExtra: {
-        GIT_AUTHOR_NAME: 'crux Recovery',
-        GIT_AUTHOR_EMAIL: 'recovery@crux.local',
-        GIT_COMMITTER_NAME: 'crux Recovery',
-        GIT_COMMITTER_EMAIL: 'recovery@crux.local',
-      },
+  const options = {
+    cwd: worktreePath,
+    envExtra: {
+      GIT_AUTHOR_NAME: 'crux Recovery',
+      GIT_AUTHOR_EMAIL: 'recovery@crux.local',
+      GIT_COMMITTER_NAME: 'crux Recovery',
+      GIT_COMMITTER_EMAIL: 'recovery@crux.local',
     },
+  }
+  const directory = (await execGitText(['rev-parse', '--absolute-git-dir'], options)).stdout.trim()
+  const index = join(checkedDirectory(resolve(directory)), 'index')
+  const stat = lstatSync(index)
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32 * 1024 * 1024) throw new Error('无法备份工作树暂存区。')
+  const folder = await createTempIndexDir()
+  let parent = headSha
+  try {
+    const privateIndex = join(folder, 'index')
+    copyFileSync(index, privateIndex)
+    const staged = (await execGitText(['write-tree'], { cwd: worktreePath, envExtra: { GIT_INDEX_FILE: privateIndex } })).stdout.trim()
+    if (staged !== treeSha) {
+      parent = (await execGitText(['commit-tree', staged, '-p', headSha, '-m', 'crux index recovery'], options)).stdout.trim()
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+  const commitRes = await execGitText(
+    ['commit-tree', treeSha, '-p', parent, '-m', `crux worktree recovery snapshot (${basename(worktreePath)})`], options,
   )
   const commitSha = commitRes.stdout.trim()
   if (!commitSha) throw new Error('工作树恢复快照未生成，已停止清理')
@@ -2530,11 +2181,13 @@ export async function removeWorktree(
   force = false,
   childWorktrees?: readonly TaskExecutionChildWorktree[],
   nonGitParent = false,
+  confirm?: (path: string) => Promise<void>,
 ): Promise<void> {
   const containerRealPath = await getWorktreesContainerPath()
   const safePath = assertPathContainedInDir(worktreePath, containerRealPath)
   const childRelPaths = (childWorktrees ?? []).map((child) => child.relPath)
   const removeStartedAtMs = Date.now()
+  if (nonGitParent && confirm) await confirm(safePath)
 
   if (!force) {
     if (!nonGitParent && await isWorktreeDirty(safePath, childRelPaths)) {
@@ -2555,13 +2208,14 @@ export async function removeWorktree(
     if (!nonGitParent) {
       await snapshotWorktreeRecoveryRef(repoRoot, safePath, childRelPaths)
     }
-  } else if (hasConcurrentWriteSince(safePath, removeStartedAtMs + 50)) {
+  }
+  if (hasConcurrentWriteSince(safePath, removeStartedAtMs + 50)) {
     throw new Error('检测到回收期间工作树内有新的文件写入，已中止删除以防丢失最新改动')
   }
 
   // 先按逆序卸载全部子工作树，彻底清理子仓 `.git/worktrees/*` 元数据
   for (const child of [...(childWorktrees ?? [])].reverse()) {
-    await removeSingleWorktreeDir(child.repoRoot, child.worktreePath, containerRealPath, force)
+    await removeSingleWorktreeDir(child.repoRoot, child.worktreePath, containerRealPath, force, confirm)
   }
 
   if (!existsSync(safePath)) {
@@ -2582,8 +2236,10 @@ export async function removeWorktree(
   }
 
   if (parentIsGit) {
-    await removeSingleWorktreeDir(repoRoot, safePath, containerRealPath, force)
+    await removeSingleWorktreeDir(repoRoot, safePath, containerRealPath, force, confirm)
   } else {
+    if (confirm && !nonGitParent) throw new Error('原工作树的 Git 元数据已变化，已停止清理。')
+    await confirm?.(safePath)
     await removeDirectoryResilient(safePath, containerRealPath)
   }
 }

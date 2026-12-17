@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { Activity, ArrowLeft, ChevronRight, FolderOpen, Loader2, Pause, Play, RefreshCw, Square, Terminal, X } from 'lucide-react'
-import type { ApplicationInstanceSummary, ApplicationLogsResult, ApplicationTaskServiceUse } from '@shared/app-runtime'
+import { Activity, ArrowLeft, ChevronRight, FolderOpen, Loader2, RefreshCw, Square, Terminal, X } from 'lucide-react'
+import type { ApplicationInstanceSummary, ApplicationTaskServiceUse } from '@shared/app-runtime'
 import { useAgentChatBridge } from '../crux/agent-chat-bridge'
 import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
 import { useCrux } from '../crux/store'
@@ -10,6 +10,7 @@ import { useApp } from '../store'
 import { useMy } from '../my/store'
 import { projectRootKey } from '../my/navigation'
 import { ProcessStatus, ReadinessStatus } from './ApplicationList'
+import { InstanceOutput } from './InstanceOutput'
 import { ApplicationRunFacts } from './ApplicationRunFacts'
 import { instanceKey, operateInstance, refreshApplicationInstances, runReceiptMessage, useApplicationInstances } from './useApplicationInstances'
 import { buildActivitySections, computeTopbarActivitySummary } from './activity-model'
@@ -40,71 +41,6 @@ function RunOriginDisclosure({ children }: { children: JSX.Element }): JSX.Eleme
       </button>
       <DisclosureGrid open={open}>{children}</DisclosureGrid>
     </div>
-  )
-}
-
-function InstanceOutput({ instance }: { instance: ApplicationInstanceSummary }): JSX.Element {
-  const [logs, setLogs] = useState<Extract<ApplicationLogsResult, { ok: true }> | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [follow, setFollow] = useState(true)
-  const [retry, setRetry] = useState(0)
-  const output = useRef<HTMLPreElement>(null)
-  const { root, appId, expectedRunId, handle } = instance.target
-
-  useEffect(() => {
-    let live = true
-    let reading = false
-    const read = async (): Promise<void> => {
-      if (reading) return
-      reading = true
-      try {
-        const result = await api.appRuntimeLogsInstance({ root, appId, expectedRunId, handle })
-        if (!live) return
-        if (!result.ok) setError(result.error)
-        else if (result.root === root && result.appId === appId && result.runId === expectedRunId) {
-          setLogs(result)
-          setError(null)
-        } else {
-          setError('输出实例不匹配，请重新核对')
-        }
-      } catch {
-        if (live) setError('输出读取失败，请重试')
-      } finally {
-        reading = false
-      }
-    }
-    void read()
-    const timer = setInterval(() => { void read() }, 2000)
-    return () => {
-      live = false
-      clearInterval(timer)
-    }
-  }, [root, appId, expectedRunId, handle, retry])
-
-  useEffect(() => {
-    if (follow && output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [follow, logs?.output])
-
-  return (
-    <section className="my-application-output" aria-label="原实例输出">
-      <div className="flex items-center gap-2 px-3 py-2">
-        <h4 className="flex-1 text-my-xs text-my-secondary">实例输出</h4>
-        <Button variant="ghost" size="sm" aria-pressed={follow} onClick={() => setFollow(!follow)}>
-          {follow ? <Pause size={12} /> : <Play size={12} />}
-          {follow ? '暂停跟随' : '继续跟随'}
-        </Button>
-      </div>
-      {logs?.outputTruncated && <p className="px-3 text-my-xs text-my-tertiary">早期输出已截断或不可恢复</p>}
-      {error && (
-        <div role="alert" className="my-application-message text-my-danger-text">
-          {error}
-          <Button variant="ghost" size="sm" onClick={() => setRetry(retry + 1)}>重试</Button>
-        </div>
-      )}
-      <pre ref={output} tabIndex={0} aria-label="原实例日志内容" className="my-application-console my-scrollbar is-compact">
-        {logs ? logs.output || '暂无输出' : error ? '输出尚未取得' : '正在读取输出…'}
-      </pre>
-    </section>
   )
 }
 
@@ -466,7 +402,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                                 {reference.taskLabel}
                                 <br />
                                 <span className="text-my-tertiary">
-                                  尝试 {reference.contextRevision.split(':')[0]} · {reference.coordination === 'ready' ? '使用范围已确认' : '原变更待核对'}
+                                  {reference.consumerRoot ? `共享至 ${reference.consumerRoot}` : `尝试 ${reference.contextRevision.split(':')[0]}`} · {reference.coordination === 'ready' ? '使用范围已确认' : '原变更待核对'}
                                 </span>
                               </div>
                               <Button
@@ -503,7 +439,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                         </Button>
                       </div>
                       {locateError?.key === selectedKey && <p role="alert" className="my-application-message text-my-danger-text">{locateError.message}</p>}
-                      <InstanceOutput key={instanceKey(detail.target)} instance={detail} />
+                      <InstanceOutput key={instanceKey(detail.target)} target={detail.target} />
                     </section>
                   )}
                 </div>

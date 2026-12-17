@@ -16,7 +16,7 @@ export class ApplicationEnvironmentAuthority {
     return createHmac('sha256', this.key).update(JSON.stringify([stored.revision, plan.inputFingerprint, workcopy.id, workcopy.revision])).digest('hex')
   }
   observe(root: string, stored: StoredApplication, plan: LaunchPlan, workcopy: WorkcopyIdentity): CheckRecord {
-    const key = JSON.stringify([root, stored.config.id])
+    const key = JSON.stringify([root, stored.config.id, !!plan.portAssignment])
     const fingerprint = this.fingerprint(stored, plan, workcopy)
     const previous = this.records.get(key)
     if (previous?.fingerprint === fingerprint) return previous
@@ -44,7 +44,9 @@ export class ApplicationEnvironmentAuthority {
   rememberRun(runId: string, stored: StoredApplication, plan: LaunchPlan, workcopy: WorkcopyIdentity): void { this.runs.set(runId, this.fingerprint(stored, plan, workcopy)) }
   matchesRun(runId: string, stored: StoredApplication, plan: LaunchPlan, workcopy: WorkcopyIdentity): boolean { return this.runs.get(runId) === this.fingerprint(stored, plan, workcopy) }
   forgetRun(runId: string): void { this.runs.delete(runId) }
-  forgetApplication(root: string, appId: string): void { this.records.delete(JSON.stringify([root, appId])) }
+  forgetApplication(root: string, appId: string): void {
+    for (const assigned of [false, true]) this.records.delete(JSON.stringify([root, appId, assigned]))
+  }
 
   private endpoint(key: string, env: NodeJS.ProcessEnv): string | null {
     if (/(?:secret|token|password|passwd|credential|api[_-]?key|private[_-]?key)/i.test(key)) return null

@@ -1,20 +1,18 @@
-import { useEffect, useState, type JSX } from 'react'
+import { lazy, Suspense, useEffect, useState, type JSX } from 'react'
 import {
   Check,
   ChevronRight,
   Code2,
   Eye,
   FileCheck2,
-  GitBranch,
   Play,
-  RotateCcw,
+  Send,
   Share2,
   XCircle,
 } from 'lucide-react'
 import type { CruxTask } from '@shared/crux'
 import type {
   TaskExecutionCheckResult,
-  TaskExecutionDiffFile,
   TaskExecutionMessage,
   TaskExecutionResult,
   TaskExecutionSession,
@@ -25,25 +23,20 @@ import { Button, DisclosureGrid } from '../../my/ui'
 import { fmtBytes } from '../../utils/format'
 import { useInteractionActive } from '../../utils/interaction-scope'
 import { taskExecutionApi } from './api'
+import { TaskChangeList } from './TaskChangeList'
 import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
 import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
+
+const TaskExternalDeliveryAction = lazy(() => import('../../external-work/TaskExternalDeliveryAction'))
 
 export interface DeliveryVerificationCardProps {
   task?: CruxTask
   session: TaskExecutionSession
   onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onAdoptChanges: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
   onOpenSession?: (sessionId: string) => void
-}
-
-const FILE_STATUS_LABEL: Record<TaskExecutionDiffFile['status'], string> = {
-  added: '新增',
-  modified: '修改',
-  deleted: '删除',
-  renamed: '重命名',
 }
 
 function ArtifactPreview({ sessionId, runId, path }: { sessionId: string; runId: string; path: string }): JSX.Element {
@@ -123,9 +116,9 @@ function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Ele
         </div>
       </div>
 
-      {showOutput && hasOutput && (
+      {hasOutput && <DisclosureGrid open={showOutput}>
         <pre className="te-pre-block my-scrollbar">{check.output}</pre>
-      )}
+      </DisclosureGrid>}
     </div>
   )
 }
@@ -135,7 +128,6 @@ export function DeliveryVerificationCard({
   session,
   onRunChecks,
   onRevertTurn,
-  onAdoptChanges,
   onSyncOutputs,
   onLaunchImplementFromPlan,
   onOpenSession,
@@ -144,6 +136,7 @@ export function DeliveryVerificationCard({
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [selection, setSelection] = useState<TaskExecutionMessage>()
+  const [deliverySession, setDeliverySession] = useState<string>()
   const collaboration = useTaskCollaboration(task, session, busyAction !== null)
 
   const active = isSessionActive(session)
@@ -171,14 +164,21 @@ export function DeliveryVerificationCard({
   ): Promise<TaskExecutionSession | null> => {
     setErrorText(null)
     setBusyAction(key)
-    const result = await fn()
-    setBusyAction((current) => (current === key ? null : current))
-    if (!result.ok) {
+    try {
+      const result = await fn()
+      if (result.ok) return result.data
       setErrorText(result.error)
       return null
+    } catch {
+      setErrorText('未收到操作结果，请刷新核对。')
+      return null
+    } finally {
+      setBusyAction((current) => (current === key ? null : current))
     }
-    return result.data
   }
+
+  const changes = <TaskChangeList key={delivery?.turnChanges?.after ? 'turn' : 'current'} session={session} busy={busyAction !== null}
+    onRevert={() => void runAction('revert', () => onRevertTurn(session.id))} />
 
   const handleImplementFromPlan = async (): Promise<void> => {
     if (!onLaunchImplementFromPlan || !selected || busyAction) return
@@ -216,6 +216,18 @@ export function DeliveryVerificationCard({
   )
   const reviews = (
     <>
+      {session.intent === 'implement' && session.externalRef && (
+        <>
+          <Button size="sm" variant="ghost" disabled={busyAction !== null} onClick={() => setDeliverySession(session.id)}>
+            <Send size={13} aria-hidden="true" />提测
+          </Button>
+          {deliverySession === session.id && (
+            <Suspense fallback={<span role="status" className="my-item-description">读取工单…</span>}>
+              <TaskExternalDeliveryAction session={session} onClose={() => setDeliverySession(undefined)} />
+            </Suspense>
+          )}
+        </>
+      )}
       {reviewSessionId && (
         <button type="button" className="te-chip-btn" onClick={() => onOpenSession?.(reviewSessionId)}>
           <Eye size={12} aria-hidden="true" />
@@ -252,10 +264,11 @@ export function DeliveryVerificationCard({
               <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
               <span className="text-my-sm font-medium text-my-primary">{headingText}</span>
             </div>
-            {!isPlan && <p className="mt-1 my-item-description">{comparisonSummary(session)}</p>}
+            {!isPlan && session.intent !== 'implement' && <p className="mt-1 my-item-description">{comparisonSummary(session)}</p>}
           </div>
         </div>
 
+        {session.intent === 'implement' && changes}
         {checks.length > 0 && (
           <div className="flex flex-col gap-1.5">
             {checks.map((check, idx) => (
@@ -330,16 +343,12 @@ export function DeliveryVerificationCard({
     )
   }
 
-  const isWorktree = session.workspace.isolation === 'worktree'
-  const adoptedBranch =
-    delivery?.adoptTargetBranch ?? session.workspace.baseBranch ?? '目标分支'
-
   return (
-    <section className="te-delivery-card" aria-label="交付与验证">
+    <section className="te-delivery-card" aria-label="改动与检查">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
           <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
-          <span className="text-my-sm font-medium text-my-primary">交付与验证</span>
+          <span className="text-my-sm font-medium text-my-primary">改动与检查</span>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -348,74 +357,12 @@ export function DeliveryVerificationCard({
       </div>
       {planPicker}
 
-      {/* 代码改动文件列表 */}
-      <div className="te-delivery-section">
-        <div className="te-section-head">
-          <span>工作区增量改动 · {files.length} 个文件</span>
-          {(delivery?.lastTurnCheckpointSha ||
-            (delivery?.childTurnCheckpointShas &&
-              Object.keys(delivery.childTurnCheckpointShas).length > 0)) && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busyAction !== null}
-              onClick={() => void runAction('revert', () => onRevertTurn(session.id))}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>{busyAction === 'revert' ? '撤销中…' : '撤销本轮改动'}</span>
-            </Button>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          {files.map((file) => {
-            const isOpen = expandedFile === file.path
-            return (
-              <div key={file.path} className="te-diff-row">
-                <button
-                  type="button"
-                  className="te-diff-trigger"
-                  aria-expanded={isOpen}
-                  onClick={() => setExpandedFile((prev) => (prev === file.path ? null : file.path))}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <ChevronRight
-                      size={12}
-                      className="my-disclosure-chevron shrink-0 text-my-tertiary"
-                      data-open={isOpen || undefined}
-                      aria-hidden="true"
-                    />
-                    <span className="te-tone-pill" data-tone="neutral">
-                      {FILE_STATUS_LABEL[file.status]}
-                    </span>
-                    <span className="truncate font-mono text-my-xs text-my-primary">
-                      {file.path}
-                    </span>
-                  </div>
-
-                  <div className="te-diff-stats">
-                    <span className="te-stat-add">+{file.additions}</span>
-                    <span className="te-stat-del">-{file.deletions}</span>
-                  </div>
-                </button>
-
-                {isOpen && (
-                  <div className="px-2.5 pb-2.5">
-                    <pre className="te-pre-block my-scrollbar">
-                      {file.patch?.trim() || '暂无可展示的文本差异内容'}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </div>
+      {changes}
 
       {/* 宿主环境自检 */}
       <div className="te-delivery-section">
         <div className="te-section-head">
-          <span>宿主环境自检{checks.length > 0 ? ` · ${checks.length} 项` : ''}</span>
+          <span>项目检查{checks.length > 0 ? ` · ${checks.length} 项` : ''}</span>
           <Button
             size="sm"
             variant="soft"
@@ -423,7 +370,7 @@ export function DeliveryVerificationCard({
             onClick={() => void runAction('checks', () => onRunChecks({ sessionId: session.id }))}
           >
             <Play size={12} aria-hidden="true" />
-            <span>{busyAction === 'checks' ? '检查运行中…' : '运行宿主自检'}</span>
+            <span>{busyAction === 'checks' ? '检查运行中…' : '运行项目检查'}</span>
           </Button>
         </div>
 
@@ -464,28 +411,8 @@ export function DeliveryVerificationCard({
         </div>
       )}
 
-      {/* 底部采纳与任务同步 */}
       <div className="te-delivery-footer">
         <div className="flex items-center gap-2 flex-wrap">
-          {isWorktree && (
-            delivery?.adoptedAt ? (
-              <Button size="sm" variant="soft" disabled>
-                <GitBranch size={12} aria-hidden="true" />
-                <span>已采纳到 {adoptedBranch}</span>
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={busyAction !== null}
-                onClick={() => void runAction('adopt', () => onAdoptChanges(session.id))}
-              >
-                <GitBranch size={12} aria-hidden="true" />
-                <span>{busyAction === 'adopt' ? '采纳中…' : '采纳到本机分支'}</span>
-              </Button>
-            )
-          )}
-
           {delivery?.syncedToTaskAt ? (
             <span
               className="te-tone-pill"
@@ -503,7 +430,7 @@ export function DeliveryVerificationCard({
               onClick={() => void runAction('sync', () => onSyncOutputs({ sessionId: session.id }))}
             >
               <Share2 size={12} aria-hidden="true" />
-              <span>{busyAction === 'sync' ? '同步中…' : `同步成果到 ${syncTargetLabel}`}</span>
+              <span>{busyAction === 'sync' ? '更新中…' : '更新任务成果'}</span>
             </Button>
           )}
         </div>

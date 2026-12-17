@@ -43,7 +43,7 @@ const next = (n: number): number => {
 }
 const stored = createStoredDecoder('Stored execution record failed validation')
 const handler = (t: CruxTask): string | undefined => t.workflow ? t.workflow.handlerId : t.assigneeIds.length === 1 ? t.assigneeIds[0] : undefined
-type Context = { principal: StorePrincipal; task: CruxTask; ref: TeamTaskRef; resourceFence: string; spaceCreatedAt: string }
+type Context = { principal: StorePrincipal; task: CruxTask; ref: TeamTaskRef; resourceFence: string; spaceCreatedAt: string; writable: boolean }
 function needsCodeCapture(record: TeamExecutionRecord, bundle: TaskInputRead['current']): boolean {
   const template = bundle?.template?.settings
   // Earlier bundles had no requirement snapshot. Collaboration verifies its own plan and evidence.
@@ -137,7 +137,19 @@ export class TeamTaskExecutions {
     const writable = !space.archived && space.memberIds.includes(principal.person.userId) && handler(task) === principal.person.userId
       && !!status && !['done', 'cancelled'].includes(String(status.category)) && !task.completedAt && task.workflow?.stage !== 'done' && !task.triagePending && resource.resourceAvailable
     if (writing && !writable) fail('EXECUTION_FORBIDDEN', 'Only the current handler of an open task can write', 403)
-    return { principal, task, ref, resourceFence: resource.fence, spaceCreatedAt: space.createdAt }
+    return { principal, task, ref, resourceFence: resource.fence, spaceCreatedAt: space.createdAt, writable }
+  }
+
+  /** A device binding follows the current task writer and resource without acquiring progress authority. */
+  runtimeFence(principal: StorePrincipal, ref: TeamTaskRef): string | null {
+    const ctx = this.principalContext(principal, ref)
+    if (!ctx.writable) return null
+    const head = this.head(ref)
+    const active = head.activeExecutionId ? this.row(head.activeExecutionId) : null
+    if (active && !this.valid(active)) return null
+    const progress = this.host.get('SELECT generation FROM crux_task_progress WHERE projectId=? AND taskId=?', ref.projectId, ref.taskId)
+    return hash(taskInputCanonical([ctx.resourceFence, ctx.spaceCreatedAt, executionBasis(ctx.task),
+      head, active?.record.nodeId ?? null, active?.record.attempt ?? null, progress?.generation ?? 0]))
   }
 
   private head(ref: TeamTaskRef): { generation: number; activeExecutionId: string | null } {

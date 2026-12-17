@@ -30,6 +30,8 @@ export interface WorkspaceCompanionShellProps {
   onClose: () => void
   /** 渲染主内容（注入 companion 能力用于打开产物与召唤 Agent） */
   renderPrimary: (companion: CompanionHostBridge) => ReactNode
+  /** 展示形态：drawer 为浮动侧抽屉（默认）；embedded 为内嵌右栏（供分栏审阅模式复用全部伴随能力） */
+  variant?: 'drawer' | 'embedded'
 }
 
 const NARROW_SPLIT_BREAKPOINT = 1120
@@ -39,10 +41,12 @@ export function WorkspaceCompanionShell({
   ownerKey,
   primaryLabel,
   onClose,
-  renderPrimary
+  renderPrimary,
+  variant = 'drawer'
 }: WorkspaceCompanionShellProps): JSX.Element | null {
+  const isEmbedded = variant === 'embedded'
   const escId = useId()
-  const presence = usePresence(open, MOTION_EXIT_MS)
+  const presence = usePresence(open, isEmbedded ? 0 : MOTION_EXIT_MS)
   const workspaceContext = useCrux((state) => state.workspaceContext)
   const setModule = useCrux((state) => state.setModule)
   const setInspectAgentId = useAgentChatBridge((state) => state.setInspectAgentId)
@@ -246,7 +250,7 @@ export function WorkspaceCompanionShell({
       closeCompanionStage()
     }
   })
-  useEscLayer(open && mode === 'drawer', {
+  useEscLayer(open && mode === 'drawer' && !isEmbedded, {
     kind: 'preview',
     id: `companion-drawer-${escId}`,
     deferWhenInputFocused: true,
@@ -257,7 +261,7 @@ export function WorkspaceCompanionShell({
   const drawerResize = usePointerResize({
     axis: 'x',
     direction: -1,
-    enabled: open && mode === 'drawer',
+    enabled: open && mode === 'drawer' && !isEmbedded,
     owner: ownerKey,
     getValue: () => drawerRef.current?.getBoundingClientRect().width ?? 760,
     onChange: (next) => {
@@ -333,7 +337,7 @@ export function WorkspaceCompanionShell({
 
   return (
     <>
-      {mode === 'drawer' && (
+      {mode === 'drawer' && !isEmbedded && (
         <div
           className="companion-backdrop"
           data-state={presence.state}
@@ -348,18 +352,21 @@ export function WorkspaceCompanionShell({
         className="companion-drawer"
         data-state={presence.state}
         data-mode={mode}
-        style={drawerStyle}
+        data-variant={isEmbedded ? 'embedded' : undefined}
+        style={isEmbedded ? { '--companion-split-left': `${splitLeftPct ?? defaultSplitPct}%` } as CSSProperties : drawerStyle}
         aria-label="任务与产物协同工作台"
       >
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖动调整抽屉宽度"
-          tabIndex={mode === 'drawer' ? 0 : -1}
-          className="companion-drawer-resizer"
-          data-resizing={drawerResize.resizing || undefined}
-          {...drawerResize.bindings}
-        />
+        {!isEmbedded && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整抽屉宽度"
+            tabIndex={mode === 'drawer' ? 0 : -1}
+            className="companion-drawer-resizer"
+            data-resizing={drawerResize.resizing || undefined}
+            {...drawerResize.bindings}
+          />
+        )}
 
         {/* 左侧主栏：默认展示任务详情；在“边看边改”模式临时展示画布并保留一键返回任务 */}
         <div className="companion-primary-pane">

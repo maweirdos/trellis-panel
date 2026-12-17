@@ -18,6 +18,7 @@ import { status } from '../procedures/status'
 import { stage } from '../procedures/stage'
 import { unstage } from '../procedures/unstage'
 import { commit } from '../procedures/commit'
+import { integrate } from '../procedures/integrate'
 import { createBranch } from '../procedures/create-branch'
 import { switchBranch } from '../procedures/switch-branch'
 import { push } from '../procedures/push'
@@ -36,6 +37,7 @@ export class GitWorkspaceService {
         .catch((error: unknown) => { throw new GitWorkspaceError(error instanceof DaemonError ? error.code : IpcErrorCode.Io, error instanceof Error ? error.message : '工作副本准入未确认') })
       let uncertain = false
       let completed = false
+      let committed: string | undefined
       let failure: unknown
       try {
         await options.validateContext?.()
@@ -43,6 +45,7 @@ export class GitWorkspaceService {
         assertWorkcopyObservation(resolveWorkcopy(root), identity)
         const value = await withWorkcopyCommandScope(root, lease, operation)
         completed = true
+        if (value && typeof value === 'object' && 'committed' in value && typeof value.committed === 'string') committed = value.committed
         return value
       } catch (error) {
         failure = error
@@ -56,9 +59,9 @@ export class GitWorkspaceService {
         try { await releaseWorkcopyUse(root, lease, uncertain ? 'unknown' : 'settled', uncertain ? '原 Git 调用或子进程清理尚未确认，请核对原操作。' : undefined) }
         catch {
           if (failure instanceof GitWorkspaceError) { failure.extra = { ...failure.extra, uncertain: true }; failure.message += '；工作副本占用释放未确认' }
-          else throw new GitWorkspaceError(IpcErrorCode.Conflict, '工作副本占用释放未确认，请核对原 Git 操作', { uncertain: true, ...(completed ? { mutationCompleted: true } : {}) })
+          else throw new GitWorkspaceError(IpcErrorCode.Conflict, '工作副本占用释放未确认，请核对原 Git 操作', { uncertain: true, ...(completed ? { mutationCompleted: true, committed } : {}) })
         }
-        if (uncertain && completed) throw new GitWorkspaceError(IpcErrorCode.Conflict, 'Git 操作已返回，但原操作的子进程清理尚未确认，请核对原操作', { uncertain: true, mutationCompleted: true })
+        if (uncertain && completed) throw new GitWorkspaceError(IpcErrorCode.Conflict, 'Git 操作已返回，但原操作的子进程清理尚未确认，请核对原操作', { uncertain: true, mutationCompleted: true, committed })
       }
     }),
     checked: (root, revision, options) => this.checked(root, revision, options),
@@ -101,6 +104,9 @@ export class GitWorkspaceService {
   }
   commit(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return commit(this.context('git-mutation', options), root, input, options)
+  }
+  integrate(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return integrate(this.context('tree-change', options), root, input, options)
   }
   createBranch(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     const request = gitWorkspaceCreateBranchSchema.safeParse(input)

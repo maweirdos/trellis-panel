@@ -4,7 +4,7 @@ import type { IpcFail } from './ipc-errors'
 import type { JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
 
 export type IntegrationCategory = 'tasks' | 'repositories' | 'messaging' | 'knowledge'
-export const integrationCapabilitySchema = z.enum(['task.search', 'task.import', 'task.comment', 'task.transition', 'task.tracker', 'repository.read', 'notification.send', 'knowledge.read', 'knowledge.publish'])
+export const integrationCapabilitySchema = z.enum(['task.search', 'task.import', 'task.comment', 'task.transition', 'task.tracker', 'repository.read', 'ci.read', 'ci.trigger', 'notification.send', 'knowledge.read', 'knowledge.publish'])
 export type Capability = z.infer<typeof integrationCapabilitySchema>
 export interface ConfigField { key: string; label: string; secret?: boolean; required?: boolean; placeholder?: string; defaultValue?: string; multiline?: boolean }
 export interface AuthenticationMethod { id: 'basic' | 'token' | 'oauth2'; name: string; fields: ConfigField[]; oauth?: { registrationPath: string; redirectUri: string; scopes: string[] } }
@@ -30,6 +30,7 @@ function defineCatalog<Id extends string>(providers: Manifest<Id>[]): readonly M
   return providers
 }
 export const INTEGRATION_CATALOG = defineCatalog([
+  { id: 'jenkins', name: 'Jenkins', category: 'repositories', description: '按项目绑定的作业和环境触发指定提交，核对构建与部署回执。', capabilities: ['ci.read', 'ci.trigger'], fields: [...baseFields, { key: 'user', label: '用户名', required: true }, { key: 'token', label: 'API Token', required: true, secret: true }] },
   { id: 'weknora', name: 'WeKnora', category: 'knowledge', description: '项目知识检索与人工确认成果发布；不启用自动归档或规范同步。', capabilities: ['knowledge.read', 'knowledge.publish'], fields: [...baseFields, { key: 'apiKey', label: 'API Key', secret: true, required: true }] },
   { id: 'jira', name: 'Jira', category: 'tasks', description: '连接 Jira Server / Data Center，查询、导入并回写工单。', capabilities: ['task.search', 'task.import', 'task.comment', 'task.transition', 'task.tracker'], fields: [...baseFields, { key: 'jql', label: '默认 JQL', multiline: true }, { key: 'statusMap', label: '状态映射（JSON 对象）', placeholder: '{"处理中":"in_progress"}' }], authentication: [
     { id: 'token', name: '个人访问令牌（PAT）', fields: [{ key: 'token', label: '访问令牌（PAT）', secret: true, required: true }] },

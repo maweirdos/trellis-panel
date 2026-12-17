@@ -40,10 +40,12 @@ import {
   DropdownHeader,
   DropdownItem,
   Modal,
+  SearchInput,
   Segmented,
   Switch,
   Tooltip,
 } from '../../my/ui'
+import { BranchTree, type BranchTreeLeaf, type BranchTreeSection } from '../../my/git/BranchTree'
 import { AgentAvatar } from '../AgentAvatar'
 import { useCollaborationPlatform } from '../collaboration-platform-store'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
@@ -70,7 +72,13 @@ import {
 } from './launch-helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskExecutions } from './useTaskExecutions'
+import { planLaunchBranches, rememberBranches, type BranchDraft } from './launch-branches'
+import { TaskLaunchBranches } from './TaskLaunchBranches'
 import './task-execution.css'
+
+/** 轻量内存缓存：重复打开启动弹窗时首帧即有仓库/引擎数据，避免加载前后高度突跳，同时后台静默保鲜。 */
+const repoInspectionCache = new Map<string, TaskExecutionRepoInspection>()
+const engineCatalogCache = new Map<string, TaskExecutionEngineChoice[]>()
 
 export interface TaskLaunchModalProps {
   open: boolean
@@ -175,7 +183,8 @@ function TaskLaunchModalBody({
   const [repoInfo, setRepoInfo] = useState<TaskExecutionRepoInspection | null>(null)
   const [parentUmbrellaRepo, setParentUmbrellaRepo] = useState<TaskExecutionRepoInspection | null>(null)
   const [repoLoading, setRepoLoading] = useState(false)
-  const [selectedBranch, setSelectedBranch] = useState('')
+  const [branchDraft, setBranchDraft] = useState<BranchDraft>({})
+  const [branchSearch, setBranchSearch] = useState('')
   const [useWorktree, setUseWorktree] = useState(true)
   const [syncRepoToAgent, setSyncRepoToAgent] = useState(true)
   const [repoManuallyPicked, setRepoManuallyPicked] = useState(false)
@@ -205,6 +214,7 @@ function TaskLaunchModalBody({
     setUserNote('')
     setDelegateToBot(false)
     setAdvancedOpen(false)
+    setBranchSearch('')
     setParentUmbrellaRepo(null)
   }, [initialChoiceKey, initialError, open, subject.defaultIntent, subject.taskId, subject.taskCreatedAt, subject.workspaceKey])
 
@@ -254,21 +264,31 @@ function TaskLaunchModalBody({
   const catalogOwner = useMemo(() => open && intent === 'implement' && !scopeError && repoInfo && !repoLoading
     ? { repoRoot: repoInfo.repoRoot, instanceId: requestedId }
     : null, [open, intent, scopeError, repoInfo, repoLoading, requestedId, choiceKey, subject.workspaceKey])
+  const catalogCacheKey = catalogOwner ? `${catalogOwner.repoRoot}::${catalogOwner.instanceId ?? ''}` : ''
+  const cachedEngines = catalogCacheKey ? engineCatalogCache.get(catalogCacheKey) : undefined
   const [catalog, setCatalog] = useState<{
     owner: typeof catalogOwner
     engines: TaskExecutionEngineChoice[]
     error?: string
   }>()
   const enginesLoading = Boolean(catalogOwner && catalog?.owner !== catalogOwner)
-  const engines = useMemo(() => catalog?.owner === catalogOwner ? catalog.engines : [], [catalog, catalogOwner])
+  const engines = useMemo(
+    () => (catalog?.owner === catalogOwner ? catalog.engines : (cachedEngines ?? [])),
+    [cachedEngines, catalog, catalogOwner],
+  )
   const catalogError = catalog?.owner === catalogOwner ? catalog.error : undefined
   useEffect(() => {
     if (!catalogOwner) return
     let cancelled = false
+    const key = `${catalogOwner.repoRoot}::${catalogOwner.instanceId ?? ''}`
     void listEngines(catalogOwner).then(result => {
       if (cancelled) return
-      setCatalog(result.ok ? { owner: catalogOwner, engines: result.data }
-        : { owner: catalogOwner, engines: [], error: result.error })
+      if (result.ok) {
+        engineCatalogCache.set(key, result.data)
+        setCatalog({ owner: catalogOwner, engines: result.data })
+      } else {
+        setCatalog({ owner: catalogOwner, engines: [], error: result.error })
+      }
     })
     return () => { cancelled = true }
   }, [catalogOwner, listEngines])
@@ -285,9 +305,10 @@ function TaskLaunchModalBody({
       return
     }
     if (result.data) {
+      repoInspectionCache.set(result.data.repoRoot, result.data)
       setRepoInfo(result.data)
       setParentUmbrellaRepo(null)
-      setSelectedBranch(result.data.currentBranch ?? '')
+      setBranchDraft({})
       setRepoManuallyPicked(true)
       setSyncRepoToAgent(true)
     }
@@ -297,18 +318,28 @@ function TaskLaunchModalBody({
     if (!repoInfo) return
     const request = ++repoRequest.current
     setErrorText(null)
-    setRepoLoading(true)
     const umbrella = parentUmbrellaRepo ?? repoInfo
+    const cachedChild = repoInspectionCache.get(childRepoRoot)
+    if (cachedChild) {
+      setParentUmbrellaRepo(umbrella)
+      setRepoInfo(cachedChild)
+      setBranchDraft({})
+    }
+    setRepoLoading(true)
     const result = await inspectRepo(childRepoRoot)
     if (request !== repoRequest.current) return
     setRepoLoading(false)
     if (!result.ok) {
+      setRepoInfo(umbrella)
+      setParentUmbrellaRepo(null)
+      setBranchDraft({})
       setErrorText(result.error)
       return
     }
+    repoInspectionCache.set(childRepoRoot, result.data)
     setParentUmbrellaRepo(umbrella)
     setRepoInfo(result.data)
-    setSelectedBranch(result.data.currentBranch ?? '')
+    setBranchDraft({})
   }, [inspectRepo, parentUmbrellaRepo, repoInfo])
 
   const handleRestoreUmbrellaRepo = useCallback((): void => {
@@ -318,18 +349,18 @@ function TaskLaunchModalBody({
     setErrorText(null)
     setRepoInfo(parentUmbrellaRepo)
     setParentUmbrellaRepo(null)
-    setSelectedBranch(parentUmbrellaRepo.currentBranch ?? '')
+    setBranchDraft({})
   }, [parentUmbrellaRepo])
 
   useEffect(() => {
     const request = ++repoRequest.current
     if (!open || scopeError) return
     setParentUmbrellaRepo(null)
-    setRepoInfo(null)
-    setSelectedBranch('')
+    setBranchDraft({})
     const candidate = resolveCandidateRepo(sessions, subject, policyAgent, agentSlot, getProjectRepo)
 
     if (!candidate) {
+      setRepoInfo(null)
       setRepoLoading(false)
       if (autoPickRepoOnMissing && !autoPickedRef.current) {
         autoPickedRef.current = true
@@ -338,16 +369,27 @@ function TaskLaunchModalBody({
       return
     }
 
+    const cached = repoInspectionCache.get(candidate)
+    if (cached) {
+      setRepoInfo(cached)
+      setSyncRepoToAgent(!boundRepoPath)
+      setRepoManuallyPicked(false)
+    } else {
+      setRepoInfo(null)
+    }
     setRepoLoading(true)
     void inspectRepo(candidate).then((result) => {
       if (request !== repoRequest.current) return
       setRepoLoading(false)
       if (result.ok) {
+        repoInspectionCache.set(candidate, result.data)
+        repoInspectionCache.set(result.data.repoRoot, result.data)
         setRepoInfo(result.data)
-        setSelectedBranch(result.data.currentBranch ?? '')
         setSyncRepoToAgent(!boundRepoPath)
         setRepoManuallyPicked(false)
       } else {
+        setRepoInfo(null)
+        repoInspectionCache.delete(candidate)
         setErrorText(result.error)
         if (autoPickRepoOnMissing && !autoPickedRef.current) {
           autoPickedRef.current = true
@@ -389,15 +431,64 @@ function TaskLaunchModalBody({
     [reasoningOption],
   )
 
-  const branchOptions = useMemo(
-    () =>
-      (repoInfo?.branches ?? []).map((branch) => ({
-        value: branch,
-        label: branch,
-        icon: <GitBranch size={12} aria-hidden="true" />,
-      })),
-    [repoInfo?.branches],
-  )
+  const plan = useMemo(() => repoInfo ? planLaunchBranches(repoInfo, subject, useWorktree, branchDraft) : undefined,
+    [repoInfo, subject, useWorktree, branchDraft])
+  const selectedBranch = plan?.rows.find(row => row.member.relPath === '.')?.base ?? ''
+  const updateBranches = (draft: BranchDraft): void => {
+    setBranchDraft(draft)
+    setErrorText(null)
+  }
+
+  const branchSections = useMemo<BranchTreeSection[]>(() => {
+    const rawBranches = repoInfo?.branches ?? []
+    const current = repoInfo?.currentBranch ?? null
+    const localLeaves: BranchTreeLeaf[] = []
+    const remoteLeaves: BranchTreeLeaf[] = []
+    for (const branch of [...rawBranches, ...(repoInfo?.remoteBranches ?? []).map(ref => `refs/remotes/${ref}`)]) {
+      const isRemote = branch.startsWith('refs/remotes/')
+      const leaf: BranchTreeLeaf = {
+        id: branch,
+        path: branch.replace(/^refs\/remotes\//, ''),
+        kind: isRemote ? 'remote' : 'branch',
+        current: branch === current,
+        trailing: branch === current ? '当前' : undefined,
+      }
+      if (isRemote) remoteLeaves.push(leaf)
+      else localLeaves.push(leaf)
+    }
+    const sections: BranchTreeSection[] = []
+    if (localLeaves.length > 0) {
+      sections.push({
+        id: 'local',
+        label: '本地分支',
+        items: localLeaves,
+        defaultOpen: true,
+      })
+    }
+    if (remoteLeaves.length > 0) {
+      sections.push({
+        id: 'remote',
+        label: '远端分支（本地记录）',
+        items: remoteLeaves,
+        defaultOpen: localLeaves.length === 0,
+        autoExpandSingleRootFolder: true,
+      })
+    }
+    return sections
+  }, [repoInfo?.branches, repoInfo?.currentBranch, repoInfo?.remoteBranches])
+
+  const filteredBranchSections = useMemo<BranchTreeSection[]>(() => {
+    const kw = branchSearch.trim().toLowerCase()
+    if (!kw) return branchSections
+    return branchSections
+      .map((sec) => ({
+        ...sec,
+        items: sec.items.filter((item) => item.id.toLowerCase().includes(kw) || item.path.toLowerCase().includes(kw)),
+      }))
+      .filter((sec) => sec.items.length > 0)
+  }, [branchSearch, branchSections])
+
+  const hasSelectableBranches = branchSections.length > 0
 
   const handleEngineChange = (instanceId: string): void => {
     setErrorText(null)
@@ -433,6 +524,7 @@ function TaskLaunchModalBody({
     if (useWorktree && (!repoInfo.safeForWorktree || repoInfo.childRepos?.some(child => !child.safeForWorktree))) {
       return '无法创建完整工作树。请选择其他仓库，或在高级选项中明确选择原地执行。'
     }
+    if (plan?.blocker) return plan.blocker
     if (catalogError) return catalogError
     if (!requestedId) return '请选择本机引擎和模型。'
     return panelSelectionError(selectedEngine, model, activeEffortOption)
@@ -443,6 +535,8 @@ function TaskLaunchModalBody({
     () => countActiveForChoice(sessions, selectedChoice),
     [selectedChoice, sessions],
   )
+  const status = blocker ?? (selectedChoice && activeCount >= maxConcurrency
+    ? `并发已满（${activeCount}/${maxConcurrency}），将自动排队。` : undefined)
 
   const createSpaceId = useMemo(() => {
     if (!isExternalSubject && subject.spaceId) return subject.spaceId
@@ -455,7 +549,7 @@ function TaskLaunchModalBody({
     const request = buildPanelLaunch({
       subject, snapshot: resolvedSnapshot, choice: selectedChoice, repo: repoInfo, engine: selectedEngine,
       model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode, maxConcurrency,
-      intent, isolation: effectiveIsolation, baseBranch: selectedBranch, userNote,
+      intent, isolation: effectiveIsolation, branches: plan, userNote,
       ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
     })
     if (!request.ok) {
@@ -473,6 +567,7 @@ function TaskLaunchModalBody({
     }
 
     rememberProjectRepo(repoMemKey, repoInfo.repoRoot)
+    if (branchDraft.remember && plan && useWorktree) rememberBranches(plan.key, plan.members)
     if (policyAgent && syncRepoToAgent && (repoManuallyPicked || !boundRepoPath)) {
       setAgentSlotOverride(policyAgent.id, {
         workingDirectory: 'repo',
@@ -504,6 +599,7 @@ function TaskLaunchModalBody({
       : '直接修改原目录'
   const advancedSummary = [
     isolationSummary,
+    !isReadonlyIntent && panelPermissionLabel(resolvedRuntimeMode),
     delegateToBot ? 'CruxBot 关注' : null,
     trimmedCountNote(userNote, subject.pinnedMaterials.length),
   ].filter(Boolean).join(' · ')
@@ -667,116 +763,183 @@ function TaskLaunchModalBody({
           </Dropdown>
         </div>
 
-        {/* 2. 代码仓库与基线分支（2 列并排） */}
-        <div className="te-modal-grid-repo">
-          <div className="te-popover-field min-w-0">
-            <span className="te-field-label">
-              <span>代码仓库</span>
-              {repoInfo && (
-                <button
-                  type="button"
-                  className="te-inline-action"
-                  onClick={() => void handlePickRepo()}
-                >
-                  更换
-                </button>
-              )}
-            </span>
-            <button
-              type="button"
-              className="te-modal-repo-btn"
-              disabled={repoLoading}
-              title={repoInfo?.repoRoot}
-              onClick={() => void handlePickRepo()}
-            >
-              {repoLoading ? (
-                <>
-                  <Loader2 size={13} className="shrink-0 animate-spin text-my-icon-tertiary" aria-hidden="true" />
-                  <span className="truncate text-my-tertiary">检测目录…</span>
-                </>
-              ) : repoInfo ? (
-                <>
-                  <FolderGit2 size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                  <span className="truncate text-my-primary">{repoInfo.repoName}</span>
-                </>
-              ) : (
-                <>
-                  <FolderOpen size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                  <span className="truncate text-my-tertiary">选择代码仓库…</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="te-popover-field min-w-0">
-            <span className="te-field-label">基线分支</span>
-            {useWorktree && branchOptions.length > 0 ? (
-              <Select
-                size="sm"
-                value={selectedBranch}
-                options={branchOptions}
-                onChange={setSelectedBranch}
-                ariaLabel="基线分支"
-                placeholder="当前 HEAD"
-                className="w-full"
-              />
-            ) : (
-              <div className="te-modal-readonly-box">
-                <GitBranch size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                <span className="truncate text-my-tertiary">{repoInfo?.currentBranch ?? (repoInfo ? '当前目录' : '未选仓库')}</span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 复合多仓视觉芯片：探测到子仓库时允许一键整仓联动或聚焦单子仓 */}
-        {((repoInfo?.childRepos && repoInfo.childRepos.length > 0) || parentUmbrellaRepo) && (
-          <div className="te-modal-subrepos" role="group" aria-label="子仓库范围">
-            {parentUmbrellaRepo ? (
-              <Tooltip label={`回到复合工作区 ${parentUmbrellaRepo.repoName}`}>
-                <button
-                  type="button"
-                  className="te-subrepo-choice"
-                  onClick={handleRestoreUmbrellaRepo}
-                >
-                  <ArrowLeft size={11} aria-hidden="true" />
-                  <span className="truncate font-mono">{parentUmbrellaRepo.repoName}</span>
-                </button>
-              </Tooltip>
-            ) : (
-              <Tooltip label="自动为父仓库与全部子仓库同步创建独立隔离 Worktree 副本">
-                <span className="te-subrepo-choice" data-selected="true">
-                  <Layers size={11} aria-hidden="true" />
-                  <span>整仓联动 (+{repoInfo?.childRepos?.length ?? 0})</span>
-                </span>
-              </Tooltip>
-            )}
-            {(parentUmbrellaRepo?.childRepos ?? repoInfo?.childRepos ?? []).map((child) => {
-              const isFocusedChild = Boolean(parentUmbrellaRepo && repoInfo?.repoRoot === child.repoRoot)
-              return (
-                <Tooltip
-                  key={child.relPath}
-                  label={isFocusedChild
-                    ? `当前仅针对 ${child.relPath} 创建工作区`
-                    : `点击仅针对 ${child.relPath} 独立建仓${child.currentBranch ? ` (${child.currentBranch})` : ''}`}
-                >
+        {/* 2. 代码仓库、基线分支（斜杠目录树）与复合子仓范围 */}
+        <div className="te-modal-repo-block">
+          <div className="te-modal-grid-repo">
+            <div className="te-popover-field min-w-0">
+              <span className="te-field-label">
+                <span>代码仓库</span>
+                {repoInfo && (
                   <button
                     type="button"
-                    className="te-subrepo-choice font-mono"
-                    data-selected={isFocusedChild ? 'true' : undefined}
-                    onClick={() => {
-                      if (isFocusedChild) handleRestoreUmbrellaRepo()
-                      else void handleFocusSubRepo(child.repoRoot)
-                    }}
+                    className="te-inline-action"
+                    onClick={() => void handlePickRepo()}
                   >
-                    <GitBranch size={11} aria-hidden="true" />
-                    <span className="truncate">{child.relPath}</span>
+                    更换
                   </button>
-                </Tooltip>
-              )
-            })}
+                )}
+              </span>
+              <button
+                type="button"
+                className="te-modal-repo-btn"
+                disabled={repoLoading}
+                title={repoInfo?.repoRoot}
+                onClick={() => void handlePickRepo()}
+              >
+                {repoLoading && !repoInfo ? (
+                  <>
+                    <Loader2 size={13} className="shrink-0 animate-spin text-my-icon-tertiary" aria-hidden="true" />
+                    <span className="truncate text-my-tertiary">检测目录…</span>
+                  </>
+                ) : repoInfo ? (
+                  <>
+                    <FolderGit2 size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                    <span className="truncate text-my-primary">{repoInfo.repoName}</span>
+                  </>
+                ) : (
+                  <>
+                    <FolderOpen size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                    <span className="truncate text-my-tertiary">选择代码仓库…</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="te-popover-field min-w-0">
+              <span className="te-field-label">{useWorktree ? '起点分支' : '当前分支'}</span>
+              {useWorktree && hasSelectableBranches ? (
+                <Dropdown
+                  align="right"
+                  width={312}
+                  gap={4}
+                  className="w-full"
+                  onOpenChange={(isOpen) => {
+                    if (!isOpen) setBranchSearch('')
+                  }}
+                  trigger={({ open: menuOpen, toggle }) => (
+                    <button
+                      type="button"
+                      className="my-select-trigger my-select-trigger-sm w-full"
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      aria-label="选择基线分支"
+                      title={selectedBranch || '当前 HEAD'}
+                      onClick={toggle}
+                    >
+                      <span className="my-select-value flex-1">
+                        <GitBranch size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                        <span className="truncate">{selectedBranch.replace(/^refs\/remotes\//, '') || '当前 HEAD'}</span>
+                      </span>
+                      <ChevronDown
+                        size={13}
+                        className={menuOpen ? 'my-select-chevron rotate-180 transition-transform' : 'my-select-chevron transition-transform'}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                >
+                  {(closeMenu) => (
+                    <div className="te-branch-picker">
+                      <div className="te-branch-search">
+                        <SearchInput
+                          size="sm"
+                          autoFocus
+                          value={branchSearch}
+                          onChange={setBranchSearch}
+                          placeholder="搜索分支或目录…"
+                          ariaLabel="搜索基线分支"
+                        />
+                      </div>
+                      <div className="te-branch-tree-scroll my-scrollbar">
+                        {filteredBranchSections.length > 0 ? (
+                          <BranchTree
+                            sections={filteredBranchSections}
+                            selectedId={selectedBranch || null}
+                            searchActive={Boolean(branchSearch.trim())}
+                            onSelect={(branch) => {
+                              updateBranches({ ...branchDraft, overrides: {
+                                ...branchDraft.overrides, '.': { ...branchDraft.overrides?.['.'], base: branch, sync: false },
+                              } })
+                              closeMenu()
+                            }}
+                          />
+                        ) : (
+                          <div className="te-quick-no-match">未找到匹配分支</div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Dropdown>
+              ) : (
+                <div className="te-modal-readonly-box">
+                  <GitBranch size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                  <span className="truncate text-my-tertiary">{repoInfo?.currentBranch ?? (repoInfo ? '当前目录' : '未选仓库')}</span>
+                </div>
+              )}
+            </div>
           </div>
-        )}
+
+          {plan && repoInfo && plan.rows.length > 0 && (
+            <TaskLaunchBranches
+              key={`${repoInfo.repoIdentity}:${useWorktree}`}
+              focusedChild={Boolean(parentUmbrellaRepo)}
+              plan={plan}
+              draft={branchDraft}
+              worktree={useWorktree}
+              trusted={Boolean(repoInfo.trustedForFetch)}
+              onChange={updateBranches}
+              onPick={() => void handlePickRepo()}
+            >
+              {((repoInfo?.childRepos && repoInfo.childRepos.length > 0) || parentUmbrellaRepo) && (
+                <div className="te-modal-subrepos" role="group" aria-label="子仓库范围">
+                  {parentUmbrellaRepo ? (
+                    <Tooltip label={`回到复合工作区 ${parentUmbrellaRepo.repoName}`}>
+                      <button
+                        type="button"
+                        className="te-subrepo-choice"
+                        onClick={handleRestoreUmbrellaRepo}
+                      >
+                        <ArrowLeft size={11} aria-hidden="true" />
+                        <span className="truncate font-mono">{parentUmbrellaRepo.repoName}</span>
+                      </button>
+                    </Tooltip>
+                  ) : (
+                    <Tooltip label="包含主仓库与全部子仓库">
+                      <span className="te-subrepo-choice" data-selected="true">
+                        <Layers size={11} aria-hidden="true" />
+                        <span>全部仓库</span>
+                      </span>
+                    </Tooltip>
+                  )}
+                  {(parentUmbrellaRepo?.childRepos ?? repoInfo?.childRepos ?? []).map((child) => {
+                    const isFocusedChild = Boolean(parentUmbrellaRepo && repoInfo?.repoRoot === child.repoRoot)
+                    return (
+                      <Tooltip
+                        key={child.relPath}
+                        label={isFocusedChild
+                          ? `当前仅针对 ${child.relPath} 创建工作区`
+                          : `点击仅针对 ${child.relPath} 独立建仓${child.currentBranch ? ` (${child.currentBranch})` : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="te-subrepo-choice font-mono"
+                          data-selected={isFocusedChild ? 'true' : undefined}
+                          onClick={() => {
+                            if (isFocusedChild) handleRestoreUmbrellaRepo()
+                            else void handleFocusSubRepo(child.repoRoot)
+                          }}
+                        >
+                          <GitBranch size={11} aria-hidden="true" />
+                          <span className="truncate">{child.relPath}</span>
+                        </button>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+              )}
+            </TaskLaunchBranches>
+          )}
+        </div>
 
         {/* 3. Runtime、模型与思考程度（同排紧凑对齐，按预设自动填好） */}
         <div className={effortOptions.length > 0 ? 'te-modal-grid-engine te-modal-grid-engine--with-effort' : 'te-modal-grid-engine'}>
@@ -861,19 +1024,9 @@ function TaskLaunchModalBody({
           </Segmented>
         </div>
 
-        {/* 仅阻塞提示 */}
-        {!isReadonlyIntent && repoInfo && (
-          <p className="te-modal-hint" role="status">
-            {useWorktree ? '在独立工作树中运行，工具权限仍由个人引擎控制。' : '直接修改原目录。'}
-            {panelPermissionLabel(resolvedRuntimeMode)}。
-          </p>
-        )}
-        {blocker && <p className="te-modal-hint" role="status">{blocker}</p>}
-        {selectedChoice && activeCount >= maxConcurrency && (
-          <p className="te-modal-hint" role="status">
-            并发已满（{activeCount}/{maxConcurrency}），将自动排队。
-          </p>
-        )}
+        <DisclosureGrid open={Boolean(status)}>
+          <p className="te-modal-hint" role="status">{status}</p>
+        </DisclosureGrid>
 
         {/* 5. 默认收起的高级选项 */}
         <div className="te-modal-advanced">
@@ -889,7 +1042,7 @@ function TaskLaunchModalBody({
               }
             }}
           >
-            <span className="inline-flex items-center gap-1.5 font-medium text-my-secondary">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-my-secondary">
               <ChevronRight
                 size={12}
                 className="my-disclosure-chevron shrink-0"
@@ -898,7 +1051,7 @@ function TaskLaunchModalBody({
               />
               <span>高级</span>
             </span>
-            <span className="truncate text-my-2xs text-my-tertiary">{advancedSummary}</span>
+            <span className="truncate text-my-2xs text-my-tertiary" title={advancedSummary}>{advancedSummary}</span>
           </button>
 
           <DisclosureGrid open={advancedOpen}>
@@ -909,7 +1062,9 @@ function TaskLaunchModalBody({
                   <Switch
                     checked={useWorktree}
                     label="使用独立工作树"
-                    onChange={value => { setUseWorktree(value); setErrorText(null) }}
+                    onChange={value => { setUseWorktree(value); updateBranches({
+                      versionId: branchDraft.versionId, additionalFixTargets: branchDraft.additionalFixTargets,
+                    }) }}
                   />
                 </div>
               )}
@@ -979,9 +1134,10 @@ function TaskLaunchModalBody({
           >
             {launching
               ? '启动中…'
+              : plan?.sync ? '同步并开始'
               : activeCount >= maxConcurrency
                 ? '加入排队'
-                : '启动'}
+                : '本地开始'}
           </Button>
         </div>
       </footer>

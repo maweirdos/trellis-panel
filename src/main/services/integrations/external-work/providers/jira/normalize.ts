@@ -275,7 +275,7 @@ function extractEpicKey(fields: Record<string, unknown>, fieldNameMap: ReadonlyM
 
 export function normalizeJiraWorkItem(
   raw: unknown,
-  ctx: { connectionId: string; instanceId: string; baseUrl: string; fieldNames?: ReadonlyMap<string, string> }
+  ctx: { connectionId: string; connectionRevision?: number; instanceId: string; baseUrl: string; fieldNames?: ReadonlyMap<string, string> }
 ): {
   item: ExternalWorkItem
   descriptionText: string
@@ -310,10 +310,13 @@ export function normalizeJiraWorkItem(
     .slice(0, EXTERNAL_WORK_LIMITS.maxDescriptionChars)
   const externalDocs = extractExternalDocReferences(descriptionText, comments)
   const signals = buildExternalWorkSignals({ descriptionText, comments, attachments, externalDocs, statusCategory })
-  const versions = rowsOf(Array.isArray(fields.fixVersions) ? fields.fixVersions : [])
-    .map((ver) => textOf(ver.name))
-    .filter(Boolean)
-    .slice(0, 50)
+  const versionRows = rowsOf(fields.fixVersions)
+  const fixVersionDetails = versionRows.flatMap(ver => {
+    const name = textOf(ver.name).trim()
+    const id = textOf(ver.id).trim()
+    return name ? [{ name, ...(id && { id }), ...(ver.archived === true && { archived: true }) }] : []
+  })
+  const versions = fixVersionDetails.slice(0, 50).map(ver => ver.name)
   const labels = Array.isArray(fields.labels)
     ? fields.labels.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0).slice(0, 100)
     : []
@@ -366,6 +369,10 @@ export function normalizeJiraWorkItem(
     ref: {
       providerId: 'jira',
       connectionId: ctx.connectionId,
+      connectionRevision: ctx.connectionRevision,
+      projectId: textOf(projectRec.id) || undefined,
+      ...(Array.isArray(fields.fixVersions) && versionRows.length === fixVersionDetails.length && versionRows.length <= 50
+        ? { fixVersionDetails, versionsCheckedAt: Date.now() } : {}),
       instanceId: ctx.instanceId,
       itemKind: mapJiraItemKind(itemTypeName),
       remoteId,

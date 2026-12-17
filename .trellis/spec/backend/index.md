@@ -28,6 +28,7 @@ Desktop IPC runs in Electron. The local daemon and the independent Fastify team 
 | [window-appearance.md](./window-appearance.md)     | Ordinary native frame/theme decoration, resize preservation | Changing main-window chrome or theme updates |
 | [window-navigation.md](./window-navigation.md) | Trusted app documents, external links, redirects and popup routing | Adding windows or link navigation |
 | [task-conversations.md](./task-conversations.md) | Native session metadata, durable task links, bounded editor navigation and equal-width homepage entries | Task conversation continuation |
+| [task-worktree.md](./task-worktree.md) | 任务副本、成员服务、人工验证与应用到原项目 | 本地任务与外部工单的开发操作 |
 | [private-conversations.md](./private-conversations.md) | Creator-private conversation drafts (managed or native directory grants, legacy `source: 'work' \| 'code'` compatible), exact runtime owners and explicit file delivery | Personal assistant entry and conversation context |
 | [task-planning.md](./task-planning.md) | Task-bound read-only ACP planning, fixed sources, completed-turn candidates, original material commands and cleanup fences | Technical planning and implementation preclaim |
 | [model-collaboration.md](./model-collaboration.md) | Per-step model binding, isolated worktrees, team authority and restart recovery | Multi-model planning, execution, review and delivery |

@@ -20,6 +20,12 @@ export interface EmbeddedCruxChatConfig {
     readonly root: string
     readonly threadId: string
     readonly agentId?: string
+    /** 当外部伴随舞台已渲染页签标题时，合并收敛为单层紧凑上下文顶栏并隐藏重复标题 */
+    readonly compactHeader?: boolean
+    readonly hideDuplicateTitle?: boolean
+    readonly headerInlineMeta?: ReactNode
+    readonly headerTrailingActions?: ReactNode
+    readonly overflowActions?: (close: () => void) => ReactNode
     readonly headerExtra?: ReactNode
     readonly headerActions?: ReactNode
   }

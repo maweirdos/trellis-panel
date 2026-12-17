@@ -20,6 +20,7 @@ import { useCollaborationPlatform, type RuntimeLaunchConfig } from '../collabora
 import { useLocalExecutionSlot, type LocalExecutionSlot } from '../local-execution-slot'
 import { useCrux } from '../store'
 import { useTaskExecutions } from './useTaskExecutions'
+import { planLaunchBranches, type BranchPlan } from './launch-branches'
 import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import { cruxTaskToLaunchSubject, type TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 
@@ -275,6 +276,8 @@ export function matchesPanelTask(
   if (session.workspaceKey !== subject.workspaceKey || session.spaceId !== subject.spaceId) return false
   if (isExternalPanelTask(subject)) return isExternalPanelTask(session) &&
     session.externalRef?.connectionId === subject.externalRef?.connectionId &&
+    (!session.externalRef?.projectId || !subject.externalRef?.projectId ||
+      session.externalRef.projectId === subject.externalRef.projectId) &&
     sameTaskExternalRef(session.externalRef, subject.externalRef)
   return !isExternalPanelTask(session) && session.taskId === subject.taskId &&
     (session.taskCreatedAt === subject.taskCreatedAt || !session.taskCreatedAt && subject.workspaceKey === 'local')
@@ -384,6 +387,7 @@ type PanelLaunchInput = {
   isolation: TaskExecutionIsolation
   runtimeMode: TaskExecutionRuntimeMode
   baseBranch?: string
+  branches?: BranchPlan
   maxConcurrency?: number
   userNote?: string
   delegatedByBot?: TaskExecutionLaunchRequest['delegatedByBot']
@@ -403,13 +407,16 @@ export function buildPanelLaunch(input: PanelLaunchInput): TaskExecutionResult<T
   if (!workspaceKey || !engine.configurationKey) return { ok: false, error: '工作区或引擎信息不完整，请重新选择。' }
   const task = snapshot?.tasks.find(item => item.id === subject.taskId && item.spaceId === subject.spaceId &&
     item.createdAt === subject.taskCreatedAt)
-  const baseBranch = isolation === 'direct' ? repo.currentBranch : input.baseBranch || repo.currentBranch
+  const branches = input.branches ?? planLaunchBranches(repo, subject, isolation === 'worktree',
+    input.baseBranch ? { overrides: { '.': { base: input.baseBranch } } } : {})
+  if (branches.blocker) return { ok: false, error: branches.blocker }
+  const baseBranch = branches.members.find(member => member.relPath === '.')?.baseBranch
   return { ok: true, data: {
     workspaceKey, spaceId: subject.spaceId, spaceName: snapshot?.spaces.find(space => space.id === subject.spaceId)?.name,
     taskId: subject.taskId, taskCreatedAt: subject.taskCreatedAt, taskUpdatedAt: task?.updatedAt,
     taskTitle: subject.taskTitle, taskDescription: subject.taskDescription,
     acceptanceCriteria: subject.acceptanceCriteria, confirmedNotes: subject.confirmedNotes,
-    pinnedMaterials: subject.pinnedMaterials, externalRef: subject.externalRef,
+    pinnedMaterials: subject.pinnedMaterials, externalRef: branches.externalRef, members: branches.members,
     ...executor, intent, isolation, repoRoot: repo.repoRoot, repoIdentity: repo.repoIdentity, baseBranch,
     instanceId: engine.instanceId, driverKind: engine.driverKind, configurationKey: engine.configurationKey,
     model, modelOptions, runtimeMode: input.runtimeMode, maxConcurrency: input.maxConcurrency,
@@ -459,6 +466,8 @@ export async function launchQuickPanel(
   if (normalize(repo.repoRoot) !== normalize(candidate)) {
     return { ok: false, error: '绑定目录与仓库根目录不同，请确认本次工作目录。' }
   }
+  const branches = planLaunchBranches(repo, subject, isolation === 'worktree')
+  if (branches.needsReview) return { ok: false, error: branches.blocker ?? '请核对 Jira 修复版本和目标分支。' }
   const catalog = await store.listEngines({ repoRoot: repo.repoRoot, instanceId: slot.runtimeId })
   if (!catalog.ok) return catalog
   const picked = pickPreferredEngineAndModel(catalog.data, slot.runtimeId, slot, platform.runtimeLaunchConfigs)
@@ -466,7 +475,7 @@ export async function launchQuickPanel(
   if (!engine) return { ok: false, error: '未找到原引擎实例，请重新选择。' }
   const request = buildPanelLaunch({
     subject, snapshot, choice, repo, engine, model: picked.model, modelOptions: picked.modelOptions,
-    intent: subject.defaultIntent, isolation, runtimeMode, maxConcurrency: meta.concurrency,
+    intent: subject.defaultIntent, isolation, runtimeMode, maxConcurrency: meta.concurrency, branches,
   })
   if (!request.ok) return request
   const latest = useCollaborationPlatform.getState()
@@ -522,6 +531,13 @@ export async function rerunPanelSession(
   const subject: TaskLaunchSubject = task ? cruxTaskToLaunchSubject(task, snapshot, workspaceKey) : {
     ...session.brief, workspaceKey, externalRef: session.externalRef, defaultIntent: session.intent,
   }
+  const original = session.externalRef
+  const current = subject.externalRef
+  if (task && (original?.providerId === 'jira' || current?.providerId === 'jira') &&
+      (!sameTaskExternalRef(original, current) || original?.connectionId !== current?.connectionId ||
+        (original?.projectId && original.projectId !== current?.projectId))) {
+    return { ok: false, error: '关联的 Jira 工单或项目已变化，请重新选择工作区。' }
+  }
   const store = useTaskExecutions.getState()
   const repo = await store.inspectRepo(workspace.repoRoot)
   if (!repo.ok) return repo
@@ -529,16 +545,24 @@ export async function rerunPanelSession(
   const catalog = await store.listEngines({ repoRoot: repo.data.repoRoot, instanceId: engine.instanceId })
   if (!catalog.ok) return catalog
   const selected = catalog.data.find(item => item.instanceId === engine.instanceId)
-  if (!selected || selected.driverKind !== engine.driverKind || selected.configurationKey !== engine.configurationKey) {
-    return { ok: false, error: '原引擎实例或配置已变化，请重新选择。' }
+  if (!selected || selected.driverKind !== engine.driverKind) {
+    return { ok: false, error: '原引擎实例或驱动已变化，请重新选择。' }
+  }
+  const isolation = implementationNote === undefined ? workspace.isolation : 'worktree'
+  const branches = planLaunchBranches(repo.data, subject, isolation === 'worktree', {
+    versionId: session.externalRef?.selectedFixVersionId,
+    additionalFixTargets: session.externalRef?.additionalFixTargets,
+  }, workspace)
+  if (branches.needsReview && !workspace.targetBranches) {
+    return { ok: false, error: '历史记录缺少可核对的版本目标，请重新配置工作区。' }
   }
   const request = buildPanelLaunch({
     subject, snapshot, choice, repo: repo.data, engine: selected, model: engine.model, modelOptions: engine.modelOptions,
     runtimeMode: engine.runtimeMode, maxConcurrency: session.maxConcurrency, intent: 'implement',
-    isolation: implementationNote === undefined ? workspace.isolation : 'worktree',
-    baseBranch: workspace.baseBranch === 'multi-repo' ? undefined : workspace.baseBranch,
+    isolation, branches,
     userNote: implementationNote ?? session.brief.userNote,
   })
   if (!request.ok) return request
+  if (session.worktreeReclamation?.completedAt) request.data.repairOf = session.id
   return store.launch(request.data)
 }

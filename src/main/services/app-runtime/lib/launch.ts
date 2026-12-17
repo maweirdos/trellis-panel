@@ -2,13 +2,16 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import type { ApplicationConfig } from '../../../../shared/app-runtime'
-import { AppRuntimeError, type StoredApplication } from '../types'
+import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
+import { AppRuntimeError, type RuntimePortAssignment, type StoredApplication } from '../types'
 import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { loadEnvironment } from './env'
+import { loadEnvironment, mergeEnvironment } from './env'
 import { canonicalDirectory, reveal } from './persistence'
 import { resolveWorkcopy } from '../../workcopy-use'
+import { assertMemberPaths, requireMemberPath } from './member-applications'
+import { rewriteVite } from '../task-runtime-group-ports'
 
-export interface LaunchPlan { executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; secrets: string[]; fingerprint: string; inputFingerprint: string; command: string; envFiles: string[] }
+export interface LaunchPlan { executable: string; args: string[]; cwd: string; workcopy: WorkcopyIdentity; env: NodeJS.ProcessEnv; secrets: string[]; fingerprint: string; inputFingerprint: string; command: string; envFiles: string[]; portAssignment?: RuntimePortAssignment }
 // Approval comparisons are private to this native session. Persisted outputs are
 // unusable for guessing command arguments, script contents or environment values.
 const approvalKey = randomBytes(32)
@@ -34,13 +37,20 @@ function fileIdentity(file: string): string {
   }
   catch { throw new AppRuntimeError('启动文件不存在或无法读取', IpcErrorCode.NotFound) }
 }
-export function resolveExecutable(value: string, cwd: string, env: NodeJS.ProcessEnv): string {
+export function resolveExecutable(value: string, cwd: string, env: NodeJS.ProcessEnv, memberRoot?: string): string {
   const windows = process.platform === 'win32'
   const paths = isAbsolute(value) || /[\\/]/.test(value) ? [''] : String(Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? '').split(windows ? ';' : ':')
   const extensions = windows && !extname(value) ? ['', '.exe', '.cmd', '.bat', '.com'] : ['']
   for (const directory of paths) for (const extension of extensions) {
-    const candidate = directory ? resolve(directory, value + extension) : resolve(cwd, value + extension)
-    try { if (statSync(candidate).isFile()) return realpathSync(candidate) } catch { /* Try the next PATH candidate. */ }
+    const candidate = resolve(cwd, directory, value + extension)
+    let executable: string
+    try {
+      if (!statSync(candidate).isFile()) continue
+      executable = realpathSync(candidate)
+    } catch { continue }
+    // Resolve platform extensions and links before trusting a project-local tool.
+    if (memberRoot && !isAbsolute(directory)) requireMemberPath(memberRoot, executable, '启动程序')
+    return executable
   }
   throw new AppRuntimeError('找不到启动程序，请检查可执行文件路径或 PATH', IpcErrorCode.NotFound)
 }
@@ -50,14 +60,34 @@ function batchAdapter(executable: string, args: string[]): { executable: string;
   if ([executable, ...args].some((arg) => /["%\!\^&|<>\r\n]/.test(arg))) throw new AppRuntimeError('批处理参数含 shell 字符，请使用明确的脚本命令模式', IpcErrorCode.InvalidArg)
   return { executable: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[executable, ...args].map((arg) => `"${arg}"`).join(' ')}"`] }
 }
-export function planLaunch(root: string, stored: StoredApplication): LaunchPlan {
-  const config: ApplicationConfig = stored.config
+export function planLaunch(root: string, stored: StoredApplication, memberCopy?: WorkcopyIdentity, portAssignment?: RuntimePortAssignment): LaunchPlan {
+  const config: ApplicationConfig = portAssignment ? { ...stored.config, ...portAssignment.policy } : stored.config
+  if (portAssignment?.vite) config.launch = rewriteVite(config.launch, portAssignment.vite)
+  const memberRoot = memberCopy || stored.memberSourceRoot ? root : undefined
+  if (memberRoot) assertMemberPaths(memberRoot, config)
   const cwd = canonicalDirectory(resolve(root, config.cwd))
   try { if (!statSync(cwd).isDirectory()) throw new Error('directory') } catch { throw new AppRuntimeError('工作目录不存在或无法访问', IpcErrorCode.NotFound) }
   const directory = statSync(cwd, { bigint: true })
   const workcopy = resolveWorkcopy(cwd)
+  if (memberCopy && memberCopy.id !== workcopy.id && (memberCopy.repoRoot || workcopy.repoRoot)) {
+    throw new AppRuntimeError('工作目录属于另一个仓库，请选择对应成员', IpcErrorCode.Denied)
+  }
   const overrides = Object.fromEntries(Object.entries(stored.protectedOverrides).map(([key, value]) => [key, reveal(value)]))
   const environment = loadEnvironment(cwd, config.envFiles, overrides)
+  const originalEnvironment = environment.env
+  if (portAssignment) {
+    const normalize = (key: string) => process.platform === 'win32' ? key.toUpperCase() : key
+    const previous = new Map(Object.entries(originalEnvironment).map(([key, value]) => [normalize(key), value]))
+    const protectedNames = new Set(Object.keys(overrides).map(normalize))
+    const layer = portAssignment.variables.map(({ key, original, value }) => {
+      const old = previous.get(normalize(key))
+      if (protectedNames.has(normalize(key)) || (old !== undefined && old !== original)) {
+        throw new AppRuntimeError(`${key} 已绑定其他值，请核对端口规则。`, IpcErrorCode.Conflict)
+      }
+      return [key, value]
+    })
+    environment.env = mergeEnvironment(originalEnvironment, [Object.fromEntries(layer)])
+  }
   let executable: string
   let args: string[]
   const files: string[] = []
@@ -84,7 +114,7 @@ export function planLaunch(root: string, stored: StoredApplication): LaunchPlan 
     const script = config.launch.script
     if (typeof scripts[script] !== 'string') throw new AppRuntimeError('所选 npm 脚本已不存在', IpcErrorCode.NotFound)
     files.push(hash(JSON.stringify([scripts[`pre${script}`], scripts[script], scripts[`post${script}`]])))
-    const npm = resolveExecutable('npm', cwd, environment.env)
+    const npm = resolveExecutable('npm', cwd, environment.env, memberRoot)
     const cli = join(dirname(npm), 'node_modules', 'npm', 'bin', 'npm-cli.js')
     if (process.platform === 'win32' && existsSync(cli)) {
       executable = resolveExecutable(existsSync(join(dirname(npm), 'node.exe')) ? join(dirname(npm), 'node.exe') : 'node', cwd, environment.env)
@@ -93,11 +123,14 @@ export function planLaunch(root: string, stored: StoredApplication): LaunchPlan 
     } else { const adapted = batchAdapter(npm, ['run', script]); executable = adapted.executable; args = adapted.args }
     command = `npm run ${JSON.stringify(script)}`
   } else {
-    const resolved = resolveExecutable(config.launch.executable, cwd, environment.env)
+    const resolved = resolveExecutable(config.launch.executable, cwd, environment.env, memberRoot)
     const adapted = batchAdapter(resolved, config.launch.args)
     executable = adapted.executable
     args = adapted.args
     files.push(fileIdentity(resolved))
+    const jarIndex = config.launch.args.indexOf('-jar')
+    const jar = jarIndex >= 0 && config.launch.args[jarIndex + 1]
+    if (jar && existsSync(resolve(cwd, jar))) files.push(fileIdentity(resolve(cwd, jar)))
     for (const arg of config.launch.args.slice(0, 2)) {
       const file = resolve(cwd, arg)
       if (!arg.startsWith('-') && /\.(?:js|mjs|cjs|py|ps1|sh|cmd|bat)$/i.test(arg) && existsSync(file)) {
@@ -112,6 +145,6 @@ export function planLaunch(root: string, stored: StoredApplication): LaunchPlan 
   const secrets = [...new Set(supplied.flatMap(value => [value, ...urlCredentials(value)]))]
   for (const secret of secrets.sort((a, b) => b.length - a.length)) if (secret) command = command.split(secret).join('[REDACTED]')
   // Private, short-lived comparison only: never persist or expose hashes of env values.
-  const inputFingerprint = hash(JSON.stringify([fingerprint, environment.env]))
-  return { executable, args, cwd, env: environment.env, secrets, fingerprint, inputFingerprint, command, envFiles: environment.files }
+  const inputFingerprint = hash(JSON.stringify([fingerprint, originalEnvironment, portAssignment?.variables, portAssignment?.page]))
+  return { executable, args, cwd, workcopy, env: environment.env, secrets, fingerprint, inputFingerprint, command, envFiles: environment.files, portAssignment }
 }

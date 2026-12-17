@@ -7,6 +7,8 @@ import {
   type ExternalWorkParsedRequest
 } from '../../../../../../shared/external-work'
 import { BoundedMap } from '../../../../../../shared/collections/bounded-map'
+import { deliveryExpectation } from '../../../../../../shared/external-work/delivery'
+import { jiraDeliveryHistory } from './delivery'
 import type { ResourceTier } from '../../../../../../shared/resource-tier'
 import { IpcErrorCode } from '../../../../../../shared/ipc-errors'
 import {
@@ -61,17 +63,72 @@ const LIST_FIELDS = [
 
 const IMAGE_ALLOWLIST = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const FIELD_CACHE_TTL_MS = 5 * 60_000
+const ATTACHMENT_META_TTL_MS = 30 * 60_000
+const ATTACHMENT_DATA_TTL_MS = 10 * 60_000
+
+interface CachedAttachmentMeta {
+  readonly filename: string
+  readonly contentUrl: string
+}
 
 const fieldNameCache = new BoundedMap<string, Map<string, string>>({
   maxEntries: 64,
   ttlMs: FIELD_CACHE_TTL_MS
 })
 
-/** 由 Daemon ResourceGovernor 在降档时调用，清理过期字段缓存并在 pressure 档激进收缩。 */
+/** 缓存 listItems / getItem 已返回的附件元数据，避免每次拉图都重复请求一次完整的 jiraV2Issue。 */
+const attachmentMetaCache = new BoundedMap<string, CachedAttachmentMeta>({
+  maxEntries: 600,
+  ttlMs: ATTACHMENT_META_TTL_MS
+})
+
+/** 缓存近期已下载的图片附件载荷（按连接与实例隔离），避免重复下载与重复 Base64 编码。 */
+const attachmentDataCache = new BoundedMap<string, ExternalWorkData<'readAttachment'>>({
+  maxEntries: 48,
+  ttlMs: ATTACHMENT_DATA_TTL_MS
+})
+
+const inflightIssueLookups = new Map<string, Promise<void>>()
+const inflightAttachmentReads = new Map<string, Promise<ExternalWorkData<'readAttachment'>>>()
+
+function attachmentCacheKey(connection: ResolvedConnection, remoteId: string, attachmentId: string): string {
+  return `${connection.public.id}:${connection.instanceId}:${remoteId}:${attachmentId}`
+}
+
+function cacheIssueAttachments(connection: ResolvedConnection, issueRaw: unknown): void {
+  const issue = recordOf(issueRaw)
+  const remoteId = textOf(issue.id)
+  const key = textOf(issue.key)
+  const fields = recordOf(issue.fields)
+  const list = Array.isArray(fields.attachment) ? rowsOf(fields.attachment) : []
+  if (list.length === 0 || (!remoteId && !key)) return
+  for (const att of list) {
+    const attachmentId = textOf(att.id)
+    const contentUrl = textOf(att.content)
+    if (!attachmentId || !contentUrl) continue
+    const meta: CachedAttachmentMeta = {
+      filename: textOf(att.filename).slice(0, 512) || attachmentId,
+      contentUrl
+    }
+    if (remoteId) attachmentMetaCache.set(attachmentCacheKey(connection, remoteId, attachmentId), meta)
+    if (key && key !== remoteId) attachmentMetaCache.set(attachmentCacheKey(connection, key, attachmentId), meta)
+  }
+}
+
+/** 由 Daemon ResourceGovernor 在降档时调用，清理过期缓存并在 pressure 档激进收缩。 */
 export function pruneJiraFieldNameCache(tier: ResourceTier = 'idle'): void {
   fieldNameCache.pruneExpired()
-  if (tier === 'background') fieldNameCache.trimTo(0.5)
-  else if (tier === 'pressure') fieldNameCache.trimTo(0.25)
+  attachmentMetaCache.pruneExpired()
+  attachmentDataCache.pruneExpired()
+  if (tier === 'background') {
+    fieldNameCache.trimTo(0.5)
+    attachmentMetaCache.trimTo(0.5)
+    attachmentDataCache.trimTo(0.5)
+  } else if (tier === 'pressure') {
+    fieldNameCache.trimTo(0.25)
+    attachmentMetaCache.trimTo(0.25)
+    attachmentDataCache.trimTo(0.25)
+  }
 }
 
 function assertJiraConnection(connection: ResolvedConnection): ReturnType<typeof jiraConfig> {
@@ -349,9 +406,13 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
         throw new ExternalWorkError(IpcErrorCode.Upstream, errs || `Jira 查询失败（HTTP ${response.status}）。`)
       }
       const rawIssues = Array.isArray(body.issues) ? body.issues : []
+      for (const raw of rawIssues) {
+        cacheIssueAttachments(connection, raw)
+      }
       const items = rawIssues
         .map((raw) => normalizeJiraWorkItem(raw, {
           connectionId: connection.public.id,
+          connectionRevision: connection.public.revision,
           instanceId: connection.instanceId,
           baseUrl: cfg.baseUrl
         })?.item)
@@ -379,12 +440,14 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
       const cfg = assertJiraConnection(connection)
       const opts = jiraOptions(connection, signal)
       const [issueRaw, transitionsRaw, fieldNames] = await Promise.all([
-        jiraV2Issue(cfg, input.remoteId, false, opts),
+        jiraV2Issue(cfg, input.remoteId, Boolean(input.deliveryHistory), opts),
         jiraV2Transitions(cfg, input.remoteId, opts).catch(() => ({ transitions: [] })),
         resolveFieldNames(connection, signal)
       ])
+      cacheIssueAttachments(connection, issueRaw)
       const normalized = normalizeJiraWorkItem(issueRaw, {
         connectionId: connection.public.id,
+        connectionRevision: connection.public.revision,
         instanceId: connection.instanceId,
         baseUrl: cfg.baseUrl,
         fieldNames
@@ -393,10 +456,13 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
         throw new ExternalWorkError(IpcErrorCode.Upstream, 'Jira 返回的工单详情结构不完整。')
       }
       const warnings: string[] = []
+      let recentComments = recordOf(recordOf(recordOf(issueRaw).fields).comment).comments
       // 如果工单评论数超出默认随详情返回条数，补拉最新分页
       if (normalized.item.commentCount > normalized.comments.length) {
         try {
-          const commentPage = recordOf(await jiraV2Comments(cfg, normalized.item.ref.remoteId, 0, opts))
+          const commentPage = recordOf(await jiraV2Comments(cfg, normalized.item.ref.remoteId,
+            Math.max(0, normalized.item.commentCount - 50), opts))
+          recentComments = commentPage.comments
           const fullComments = normalizeJiraComments(commentPage.comments)
           if (fullComments.length >= normalized.comments.length) {
             normalized.comments.splice(0, normalized.comments.length, ...fullComments)
@@ -406,6 +472,7 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
         }
       }
       const actions = normalizeJiraTransitions(transitionsRaw)
+      if (input.deliveryHistory) normalized.providerDetail.deliveryHistory = jiraDeliveryHistory(issueRaw, recentComments)
       return externalWorkItemDetailSchema.parse(buildJiraDetail({ normalized, actions, warnings }))
     } catch (error) {
       throw mapJiraError(error, '读取 Jira 工单详情失败。')
@@ -426,28 +493,68 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
   async readAttachment(connection, input, signal): Promise<ExternalWorkData<'readAttachment'>> {
     try {
       const cfg = assertJiraConnection(connection)
-      const opts = jiraOptions(connection, signal)
-      const issueRaw = recordOf(await jiraV2Issue(cfg, input.remoteId, false, opts))
-      const attachmentList = Array.isArray(recordOf(issueRaw.fields).attachment)
-        ? rowsOf(recordOf(issueRaw.fields).attachment)
-        : []
-      const target = attachmentList.find((att) => textOf(att.id) === input.attachmentId)
-      if (!target) {
-        throw new ExternalWorkError(IpcErrorCode.NotFound, '该工单中未找到指定附件。')
-      }
-      const contentUrl = textOf(target.content)
-      if (!contentUrl) {
-        throw new ExternalWorkError(IpcErrorCode.Unavailable, '远端附件未提供可下载地址。')
-      }
-      const { bytes, mimeType } = await fetchAttachmentBytes(contentUrl, cfg.baseUrl, connection, signal)
-      const dataUrl = `data:${mimeType};base64,${Buffer.from(bytes).toString('base64')}`
-      return externalWorkResults.readAttachment.parse({
-        attachmentId: input.attachmentId,
-        filename: textOf(target.filename).slice(0, 512) || input.attachmentId,
-        mimeType,
-        size: bytes.byteLength,
-        dataUrl
+      const cacheKey = attachmentCacheKey(connection, input.remoteId, input.attachmentId)
+      const cachedData = attachmentDataCache.get(cacheKey)
+      if (cachedData) return cachedData
+
+      const running = inflightAttachmentReads.get(cacheKey)
+      if (running) return await running
+
+      const task = (async (): Promise<ExternalWorkData<'readAttachment'>> => {
+        const loadMeta = async (forceRefresh: boolean): Promise<CachedAttachmentMeta> => {
+          if (!forceRefresh) {
+            const hit = attachmentMetaCache.get(cacheKey)
+            if (hit) return hit
+          }
+          const issueKey = `${connection.public.id}:${connection.instanceId}:${input.remoteId}`
+          let pendingIssue = inflightIssueLookups.get(issueKey)
+          if (!pendingIssue) {
+            // 单飞共享拉取不绑定单个调用方的 abort signal，避免抽屉切灯箱时互相取消
+            const opts = jiraOptions(connection)
+            pendingIssue = jiraV2Issue(cfg, input.remoteId, false, opts)
+              .then((raw) => { cacheIssueAttachments(connection, raw) })
+              .finally(() => { inflightIssueLookups.delete(issueKey) })
+            inflightIssueLookups.set(issueKey, pendingIssue)
+          }
+          await pendingIssue
+          const resolved = attachmentMetaCache.get(cacheKey)
+          if (!resolved) {
+            throw new ExternalWorkError(IpcErrorCode.NotFound, '该工单中未找到指定附件。')
+          }
+          return resolved
+        }
+
+        let meta = await loadMeta(false)
+        let fetched: { bytes: Uint8Array; mimeType: string }
+        try {
+          fetched = await fetchAttachmentBytes(meta.contentUrl, cfg.baseUrl, connection)
+        } catch (err) {
+          // 若缓存 URL 失效（如 404），自动刷新一次工单附件元数据重试
+          if (err instanceof ExternalWorkError && err.code === IpcErrorCode.Upstream && err.message.includes('HTTP 404')) {
+            attachmentMetaCache.delete(cacheKey)
+            meta = await loadMeta(true)
+            fetched = await fetchAttachmentBytes(meta.contentUrl, cfg.baseUrl, connection)
+          } else {
+            throw err
+          }
+        }
+
+        const dataUrl = `data:${fetched.mimeType};base64,${Buffer.from(fetched.bytes).toString('base64')}`
+        const parsed = externalWorkResults.readAttachment.parse({
+          attachmentId: input.attachmentId,
+          filename: meta.filename,
+          mimeType: fetched.mimeType,
+          size: fetched.bytes.byteLength,
+          dataUrl
+        })
+        attachmentDataCache.set(cacheKey, parsed)
+        return parsed
+      })().finally(() => {
+        inflightAttachmentReads.delete(cacheKey)
       })
+
+      inflightAttachmentReads.set(cacheKey, task)
+      return await task
     } catch (error) {
       throw mapJiraError(error, '代理读取 Jira 附件失败。')
     }
@@ -459,12 +566,22 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
       const opts = jiraOptions(connection, signal)
       const transitions = normalizeJiraTransitions(await jiraV2Transitions(cfg, input.remoteId, opts))
       const selected = transitions.find((item) => item.id === input.actionId)
-      if (!selected) {
+      if (!selected || (input.expectedStatusName && input.expectedStatusName !== selected.targetStatusName)) {
         throw new ExternalWorkError(IpcErrorCode.Conflict, '该工单状态已变化，目标流转动作不再可用，请刷新后重试。')
+      }
+      if (input.expectedIssue) {
+        const latest = normalizeJiraWorkItem(await jiraV2Issue(cfg, input.remoteId, false, opts), {
+          connectionId: connection.public.id, connectionRevision: connection.public.revision,
+          instanceId: connection.instanceId, baseUrl: cfg.baseUrl,
+        })?.item
+        if (!latest || latest.ref.remoteId !== input.remoteId || latest.ref.displayKey !== input.displayKey ||
+            JSON.stringify(deliveryExpectation(latest)) !== JSON.stringify(input.expectedIssue)) {
+          throw new ExternalWorkError(IpcErrorCode.Conflict, '工单或修复版本已变化，请刷新后核对。')
+        }
       }
       const trimmedComment = input.comment?.trim() ?? ''
       const inlineComment = Boolean(trimmedComment && selected.requiresComment)
-      const apply = await jiraTransitionVerified(cfg, input.displayKey, input.actionId, {
+      const apply = await jiraTransitionVerified(cfg, input.remoteId, input.actionId, {
         ...opts,
         expectedToStatus: input.expectedStatusName ?? selected.targetStatusName,
         fields: input.fields,
@@ -483,7 +600,10 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
         throw new ExternalWorkError(IpcErrorCode.Upstream, apply.error ?? 'Jira 流转执行失败。')
       }
 
-      let commentPosted = inlineComment
+      if (apply.statusMismatch) {
+        throw new ExternalWorkError(IpcErrorCode.Unknown, '工单状态与预期不符，请核对远端历史。', 'unknown')
+      }
+      let commentPosted = inlineComment && apply.verified !== 'already_applied'
       if (trimmedComment && !inlineComment) {
         try {
           await jiraV2AddComment(cfg, input.remoteId, trimmedComment, opts)
@@ -494,7 +614,7 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
             currentStatusName: apply.status ?? selected.targetStatusName,
             currentStatusCategory: mapJiraStatusCategory('', apply.status ?? selected.targetStatusName),
             commentPosted: false,
-            detail: `工单状态已更新为「${apply.status ?? selected.targetStatusName}」，但附带评论写入失败，请手动补充。`
+            detail: '流转已受理，评论结果待核对。'
           })
         }
       }

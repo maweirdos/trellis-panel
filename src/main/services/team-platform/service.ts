@@ -32,6 +32,8 @@ import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } fro
 import { desktopExecutionScopeSchema, desktopExecutionCommandSchema, desktopExecutionHistorySchema, desktopExecutionIntentSchema, desktopExecutionPendingInputSchema, desktopExecutionPendingPageSchema, teamTaskIdentity } from '../../../shared/team-task-execution'
 import { executionInputCommandSchema, executionInputSelectionIdSchema, executionInputResourceViewSchema, type ExecutionInputView } from '../../../shared/team-execution-input'
 import { TaskExecutionTransport, type TeamRuleDeliveryReply } from './task-execution-transport'
+import { desktopRemoteRuntimeInputSchema, teamRemoteRuntimeViewSchema, type DesktopRemoteRuntimeInput, type TeamRemoteRuntimeView } from '../../../shared/team-remote-runtime'
+import { verifyRuntimeReply } from './remote-runtime-transport'
 import { executionArtifactRefSchema } from '../../../shared/team-execution-artifacts'
 import { teamRuleDeliveryReviewCommandSchema, type TeamRuleDeliveryReviewCommand } from '../../../shared/team-rule-delivery-history'
 
@@ -64,6 +66,27 @@ export type CruxRevalidationPin = Pick<ConnectionRecord, 'origin' | 'pairingId' 
   instanceId: string; epoch: string; authorizationRevision: number; revision: number
 }
 export class DesktopTeamService implements DesktopTeamApi {
+  /** Native callers supply only a paired connection and fixed task identities. */
+  async remoteRuntime(raw: DesktopRemoteRuntimeInput): Promise<TeamRemoteRuntimeView> {
+    return this.tracked(async () => {
+      const { connectionId, ...input } = desktopRemoteRuntimeInputSchema.parse(raw)
+      const connection = await this.connection(connectionId, true)
+      if (connection.ownerId !== input.actorId || connection.deviceId !== input.deviceId || connection.projectId !== input.task.projectId) {
+        throw new DesktopTeamError('BINDING_CHANGED', '远程运行的账号、设备或项目已变化。')
+      }
+      const path = `/api/projects/${input.task.projectId}/crux/tasks/${encodeURIComponent(input.task.taskId)}/executions/remote-runtime`
+      const original = this.readBinding(connection)
+      const reply = await this.request(connection, path, teamRemoteRuntimeViewSchema, input)
+      try {
+        if (this.readBinding(await this.connection(connectionId, true)) !== original) {
+          throw new DesktopTeamError('BINDING_CHANGED', '远程运行连接已切换。')
+        }
+      } catch {
+        throw new DesktopTeamError('BINDING_CHANGED', '远程运行连接已变化，请用原连接核对操作。', input.request.kind !== 'read')
+      }
+      return verifyRuntimeReply(input, reply)
+    })
+  }
   private async withExecution<T>(raw: z.infer<typeof desktopExecutionScopeSchema>, action: (transport: TaskExecutionTransport, c: ConnectionRecord) => Promise<T>,
     mode: 'command' | 'read' = 'command'): Promise<T> {
     return this.tracked(async () => {

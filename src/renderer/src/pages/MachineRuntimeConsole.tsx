@@ -2122,8 +2122,13 @@ export function MachineRuntimeConsole({
         <nav className="mc-engine-list my-scrollbar" aria-label="本机引擎" {...guideAnchorProps(GUIDE_ANCHORS.machinesRuntimeList)}>
           {filteredRuntimes.map((item, index) => {
             const current = selected?.id === item.id
+            const cliTargetId = item.agent?.cliUpdate?.targetId
+            const cliBusy = Boolean(
+              (cliTargetId && (setupTasks[cliTargetId]?.state === 'running' || pendingAction === `setup:${cliTargetId}`))
+              || updateCenter.activeTasks.some((task) => task.state === 'running' && (task.targetId === item.id || task.consoleRuntimeId === item.id))
+            )
             const busy = setupTasks[item.id]?.state === 'running' || pendingAction === `setup:${item.id}`
-              || pendingAction === `test:${item.id}` || checkingRuntimeId === item.id
+              || pendingAction === `test:${item.id}` || checkingRuntimeId === item.id || cliBusy
             const failed = item.agent?.verification?.ok === false || Boolean(item.probeError)
             const qualifier = item.kind === 'custom' ? '模板' : unifiedRuntimes.some(other => other.kind === 'builtin' && other.id !== item.id && other.name === item.name)
               ? item.agent?.launchKind === 'local' ? item.id : item.protocolLabel : ''

@@ -61,6 +61,10 @@ export class ProviderDomain {
       const invoke = async () => this.codec.pack(root, await action(input, signal))
       if (PROVIDER_MUTATING_SET.has(request.method)) {
         if (!request.commandId) throw new DaemonError('E_INVALID_ARG', 'Provider writes require their original command ID.')
+        if (request.method === 'jenkins.workspace.deliveryTrigger' &&
+            (!input || typeof input !== 'object' || !('commandId' in input) || input.commandId !== request.commandId)) {
+          throw new DaemonError('E_CONFLICT', 'Jenkins 触发请求须沿用原命令编号。')
+        }
         return this.commands.run(root, request.commandId, request.method, input, invoke)
       }
       return invoke()

@@ -7,23 +7,38 @@ import { IpcErrorCode } from '../../../../shared/ipc-errors'
 import { AppRuntimeError, runtimeFailure, runPolicySchema, type AppInstanceRestartOptions, type AppOperationOptions, type ProcessIdentity, type ProjectStore, type RunPolicy, type RuntimeEntry, type StoredApplication } from '../types'
 import { canonicalDirectory, discoverProjects, listProjectRoots, projectFile, protect, readProject, writeProject } from './persistence'
 import { planLaunch } from './launch'
+import { assertMemberPaths, memberConfig, newApplicationEntry, type MemberRoots } from './member-applications'
 import { captureRunSnapshot } from './snapshot'
+import { checkSharedListener, ownedServicePorts, sameServiceInputs, sharedEntryDigest } from './shared-service'
+import { localTaskPage, type ApplicationSharedService } from '../../../../shared/app-task-runtime'
 import { checkPorts, diagnosePorts, probeOnce, validateReadiness } from './ports'
 import { ownedTree, processSnapshot, sameProcess, spawnOwned, terminateOwned } from './process-tree'
 import { boundedTail, outputRedactor } from './output'
 import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { acquireWorkcopyUse, releaseWorkcopyUse, updateWorkcopyConsumerTasks, readWorkcopyConsumerLease, restrictWorkcopyConsumerTasks } from '../../workcopy-use/client'
+import { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse, updateWorkcopyConsumerTasks, readWorkcopyConsumerLease, restrictWorkcopyConsumerTasks } from '../../workcopy-use/client'
 import { resolveWorkcopy, assertWorkcopyObservation } from '../../workcopy-use'
 import { ApplicationEnvironmentAuthority } from './environment-check'
 import { applicationProcessContainer, prepareApplicationJob, recoverApplicationJob } from './contained-process'
 import type { ApplicationTaskServiceUse, ApplicationReferenceDetachResult } from '../../../../shared/app-runtime'
 import type { ApplicationLaunchInspection, ApplicationTaskLaunchGuard, ApplicationTaskReferenceOwner } from '../types'
-import type { ApplicationWorkcopyUse } from '../types'
+import type { ApplicationWorkcopyUse, RuntimePortAssignment } from '../types'
 import { DaemonError } from '../../../platform/errors'
 import { gitWorkspace } from '../../git-workspace'
 
 const ACTIVE_STATES = new Set(['starting', 'running', 'stopping', 'unknown', 'cleanup-required'])
 interface ProjectEntries { store: ProjectStore; entries: Map<string, RuntimeEntry> }
+export interface MemberApplication {
+  app: ApplicationSummary
+  sourceRoot: string
+  instance?: ApplicationInstanceTarget
+  inspect: (assignment?: RuntimePortAssignment) => ApplicationLaunchInspection
+  assertCurrent: () => void
+  bind: () => Promise<void>
+}
+export interface SharedProvider extends ApplicationSharedService {
+  providerBindingId: string
+  providerTaskKey: string
+}
 interface RetainedOutput { root: string; appId: string; runId: string; output: string; outputBytes: number; cursor: number; outputTruncated: boolean }
 export class ApplicationRuntime {
   private projects = new Map<string, Promise<ProjectEntries>>()
@@ -106,15 +121,33 @@ export class ApplicationRuntime {
   }
   private summary(entry: RuntimeEntry): ApplicationSummary {
     const active = ACTIVE_STATES.has(entry.processState)
-    return { definition: { ...applicationConfigSchema.parse(entry.stored.config), revision: entry.stored.revision, updatedAt: entry.stored.updatedAt, overrideKeys: Object.keys(entry.stored.protectedOverrides) }, serviceUses: entry.stored.taskServiceUses.filter(use => use.runId === entry.run?.id).map(use => ({ ...use })), environmentCheck: entry.environmentCheck, runEnvironmentCheck: entry.runEnvironmentCheck, processState: entry.processState, readiness: { ...entry.readiness }, run: entry.run ? { ...entry.run, snapshot: applicationRunSnapshotSchema.parse(entry.run.snapshot) } : null, configChanged: entry.run ? entry.run.snapshot.status === 'known' ? entry.run.snapshot.configRevision !== entry.stored.revision : null : false, ports: entry.ports.map((port) => ({ ...port })), approval: entry.pendingApproval ? 'pending' : entry.stored.approvedFingerprint && entry.approvalCurrent === true ? 'approved' : 'required', ...(entry.lastError ? { lastError: entry.lastError } : {}), canStart: !active && !this.admissionClosed, canStop: active && entry.processState !== 'stopping', canRestart: !['unknown', 'cleanup-required', 'starting', 'stopping'].includes(entry.processState) && !this.admissionClosed }
+    const serviceUses = entry.stored.taskServiceUses.filter(use => use.runId === entry.run?.id).map(use => ({ ...use }))
+    const shared = serviceUses.some(use => use.consumerRoot)
+    const isolated = entry.run?.snapshot.status === 'known' && (entry.run.snapshot.integrationId || entry.run.snapshot.groupPage !== undefined)
+    return {
+      definition: { ...applicationConfigSchema.parse(entry.stored.config), revision: entry.stored.revision,
+        updatedAt: entry.stored.updatedAt, overrideKeys: Object.keys(entry.stored.protectedOverrides) },
+      serviceUses, environmentCheck: entry.environmentCheck, runEnvironmentCheck: entry.runEnvironmentCheck,
+      processState: entry.processState, readiness: { ...entry.readiness },
+      run: entry.run ? { ...entry.run, snapshot: applicationRunSnapshotSchema.parse(entry.run.snapshot) } : null,
+      configChanged: entry.run ? entry.run.snapshot.status === 'known' ? entry.run.snapshot.configRevision !== entry.stored.revision : null : false,
+      ports: entry.ports.map((port) => ({ ...port })),
+      approval: entry.pendingApproval ? 'pending' : entry.stored.approvedFingerprint && entry.approvalCurrent === true ? 'approved' : 'required',
+      ...(entry.lastError ? { lastError: entry.lastError } : {}),
+      canStart: !active && !this.admissionClosed,
+      canStop: !shared && active && entry.processState !== 'stopping',
+      canRestart: !shared && !isolated && !entry.stored.memberSourceRoot && !['unknown', 'cleanup-required', 'starting', 'stopping'].includes(entry.processState) && !this.admissionClosed,
+    }
   }
   private emit(entry: RuntimeEntry, kind: ApplicationRuntimeEvent['kind'], extra: Partial<ApplicationRuntimeEvent> = {}): void {
     const event: ApplicationRuntimeEvent = { kind, root: entry.root, appId: entry.stored.config.id, runId: entry.run?.id ?? null, app: this.summary(entry), ...extra }
     for (const listener of this.listeners) { try { listener(event) } catch { /* A UI observer cannot change process ownership. */ } }
   }
   private persist(project: ProjectEntries): void {
-    const applications = [...project.entries.values()].map((entry) => {
+    const applications = [...project.entries.values()].filter(entry => !entry.stored.memberSourceRoot || entry.run).map((entry) => {
       if (entry.run) entry.stored.lastRun = { ...entry.run, state: entry.processState, identities: entry.identities, policy: entry.runPolicy, workcopy: entry.workcopy, container: entry.container }
+      // Keep recovery and ownership evidence, never duplicate the source's protected values.
+      if (entry.stored.memberSourceRoot) return { ...entry.stored, protectedOverrides: {}, approvedFingerprint: undefined, approvedAt: undefined }
       return entry.stored
     })
     writeProject({ schemaVersion: 2, root: project.store.root, applications })
@@ -142,10 +175,10 @@ export class ApplicationRuntime {
     return { handle, root: entry.root, appId: entry.stored.config.id, expectedRunId: runId }
   }
 
-  private observeLaunch(entry: RuntimeEntry): { plan: ReturnType<typeof planLaunch>; workcopy: WorkcopyIdentity; inspection: ApplicationLaunchInspection } {
-    const plan = planLaunch(entry.root, entry.stored)
+  private observeLaunch(entry: RuntimeEntry, memberCopy?: WorkcopyIdentity, assignment = ACTIVE_STATES.has(entry.processState) ? entry.portAssignment : undefined): { plan: ReturnType<typeof planLaunch>; workcopy: WorkcopyIdentity; inspection: ApplicationLaunchInspection } {
+    const plan = planLaunch(entry.root, entry.stored, memberCopy, assignment)
     entry.approvalCurrent = entry.stored.approvedFingerprint === plan.fingerprint
-    const workcopy = resolveWorkcopy(plan.cwd)
+    const { workcopy } = plan
     const record = this.environments.observe(entry.root, entry.stored, plan, workcopy)
     entry.environmentCheck = { ...record.check, targets: record.check.targets.map(target => ({ ...target })) }
     entry.runEnvironmentCheck = record.check.status === 'verified' && entry.run && this.environments.matchesRun(entry.run.id, entry.stored, plan, workcopy) ? entry.environmentCheck : undefined
@@ -154,35 +187,114 @@ export class ApplicationRuntime {
     return { plan, workcopy, inspection: { planId: record.planId, app: this.summary(entry), snapshot, environment: entry.environmentCheck, canVerify: record.canVerify, workcopyId: workcopy.id } }
   }
   async inspectLaunch(root: string, id: string): Promise<ApplicationLaunchInspection> {
-    return this.observeLaunch(this.entry(await this.project(root), id)).inspection
+    const entry = this.entry(await this.project(root), id)
+    if (entry.stored.memberSourceRoot) throw new AppRuntimeError('请从原任务核对成员应用配置', IpcErrorCode.Denied)
+    return this.observeLaunch(entry).inspection
+  }
+  /** Preview borrowed definitions without saving settings, copying approvals or moving a live run. */
+  async memberApplications(member: MemberRoots, selectedId?: string): Promise<MemberApplication[]> {
+    const roots: MemberRoots = {
+      root: canonicalDirectory(member.root), originalRoot: canonicalDirectory(member.originalRoot),
+      projectRoot: canonicalDirectory(member.projectRoot), copy: member.copy
+    }
+    const target = await this.project(roots.root)
+    const sources = await Promise.all([...new Set([roots.root, roots.originalRoot, roots.projectRoot])].map(root => this.project(root)))
+    const applications = new Map<string, MemberApplication>()
+    for (const source of sources) {
+      const sourceRoot = source.store.root
+      for (const [id, origin] of source.entries) {
+        if (selectedId && selectedId !== id || applications.has(id) || origin.stored.memberSourceRoot) continue
+        const stored = origin.stored
+        const config = memberConfig(roots, sourceRoot, stored.config)
+        if (!config || !stored.revision) continue
+        const previous = target.entries.get(id)
+        const projected: StoredApplication = {
+          config, memberSourceRoot: sourceRoot, revision: stored.revision, updatedAt: stored.updatedAt,
+          overrideRevision: stored.overrideRevision, protectedOverrides: stored.protectedOverrides,
+          taskServiceUses: previous?.stored.taskServiceUses ?? []
+        }
+        const entry = source === target ? origin : previous ? { ...previous, stored: projected } : newApplicationEntry(roots.root, projected)
+        const assertCurrent = (): void => {
+          if (source.entries.get(id)?.stored !== stored || canonicalDirectory(sourceRoot) !== sourceRoot) {
+            throw new AppRuntimeError('原项目的应用配置已变化，请刷新计划', IpcErrorCode.Conflict, 'PLAN_CHANGED')
+          }
+          assertMemberPaths(roots.root, config)
+        }
+        const bind = async (): Promise<void> => {
+          if (source === target) return
+          const publish = (): void => {
+            assertCurrent()
+            if (target.entries.get(id) !== previous || previous && !previous.stored.memberSourceRoot) {
+              throw new AppRuntimeError('成员副本已有同名配置，请刷新计划', IpcErrorCode.Conflict, 'PLAN_CHANGED')
+            }
+            if (!previous) {
+              if (target.entries.size >= APP_RUNTIME_LIMITS.applications) throw new AppRuntimeError('成员副本的应用数量已达上限', IpcErrorCode.Conflict)
+              target.entries.set(id, entry)
+              return
+            }
+            if (previous.stored.memberSourceRoot !== sourceRoot && ACTIVE_STATES.has(previous.processState)) {
+              throw new AppRuntimeError('同名实例来自其他配置，请先在本机运行中心核对', IpcErrorCode.Conflict)
+            }
+            previous.stored = { ...previous.stored, ...projected, taskServiceUses: previous.stored.taskServiceUses }
+          }
+          if (previous) await this.enqueue(previous, async () => publish())
+          else publish()
+        }
+        applications.set(id, {
+          app: this.summary(entry), sourceRoot, assertCurrent, bind,
+          instance: previous?.run ? this.instanceTarget(previous, previous.run.id) : undefined,
+          inspect: assignment => {
+            assertCurrent()
+            if (assignment && ACTIVE_STATES.has(entry.processState) && entry.portAssignment !== assignment) {
+              throw new AppRuntimeError('运行实例已变化，请核对原端口。', IpcErrorCode.Conflict, 'PLAN_CHANGED')
+            }
+            if (assignment && !ACTIVE_STATES.has(entry.processState)) {
+              const base = this.observeLaunch({ ...entry }, roots.copy)
+              if (base.inspection.planId !== assignment.basePlanId) throw new AppRuntimeError('换端口前的启动输入已变化，请重新核对。', IpcErrorCode.Conflict, 'PLAN_CHANGED')
+            }
+            return this.observeLaunch(entry, roots.copy, assignment).inspection
+          }
+        })
+      }
+    }
+    return [...applications.values()]
   }
   async verifyEnvironment(root: string, id: string, revision: string, planId: string, actor: string,
-    confirm: (inspection: ApplicationLaunchInspection) => Promise<boolean>, assertCurrent: () => Promise<void>): Promise<ApplicationLaunchInspection> {
+    confirm: (inspection: ApplicationLaunchInspection) => Promise<boolean>, assertCurrent: () => Promise<void>, assignment?: RuntimePortAssignment): Promise<ApplicationLaunchInspection> {
     const project = await this.project(root), entry = this.entry(project, id)
     return this.enqueue(entry, async () => {
       this.checkAdmission()
       await assertCurrent()
       if (entry.stored.revision !== revision) throw new AppRuntimeError('配置修订已变化，请重新查看启动计划', IpcErrorCode.Conflict, 'PLAN_CHANGED')
-      const original = this.observeLaunch(entry)
+      if (assignment && ACTIVE_STATES.has(entry.processState)) throw new AppRuntimeError('已有运行实例，请刷新计划。', IpcErrorCode.Conflict)
+      const original = this.observeLaunch(entry, undefined, assignment)
       if (original.inspection.planId !== planId) throw new AppRuntimeError('启动环境已变化，请重新查看启动计划', IpcErrorCode.Conflict, 'PLAN_CHANGED')
       if (!original.inspection.canVerify) throw new AppRuntimeError(original.inspection.environment.reason ?? '环境无法核实', IpcErrorCode.Denied, 'ENVIRONMENT_UNVERIFIED')
       if (!await confirm(original.inspection)) throw new AppRuntimeError('已取消环境核对', IpcErrorCode.Denied)
       await assertCurrent()
       this.checkAdmission()
-      const current = this.observeLaunch(entry)
+      const current = this.observeLaunch(entry, undefined, assignment)
       if (!this.environments.verify(entry.root, entry.stored, current.plan, current.workcopy, planId, actor)) throw new AppRuntimeError('核对期间目录、分支、配置或环境已变化，请重新核对', IpcErrorCode.Conflict, 'PLAN_CHANGED')
-      const result = this.observeLaunch(entry).inspection
+      const result = this.observeLaunch(entry, undefined, assignment).inspection
       this.emit(entry, 'state')
       return result
     })
   }
-  private assertTaskGuard(entry: RuntimeEntry, guard: ApplicationTaskLaunchGuard): void {
-    const { inspection } = this.observeLaunch(entry)
+  private assertTaskGuard(entry: RuntimeEntry, guard: ApplicationTaskLaunchGuard) {
+    if (entry.stored.memberSourceRoot && entry.stored.memberSourceRoot !== guard.memberSourceRoot) {
+      throw new AppRuntimeError('请从原任务核对成员应用配置', IpcErrorCode.Denied)
+    }
+    const observed = this.observeLaunch(entry, undefined, guard.portAssignment)
+    const { inspection } = observed
     if (inspection.workcopyId !== guard.workcopyId) throw new AppRuntimeError('实际启动目录属于其他工作副本，请修正 cwd', IpcErrorCode.Conflict, 'PLAN_CHANGED')
     if (inspection.planId !== guard.expectedPlanId) throw new AppRuntimeError('启动计划已变化，请重新核对环境', IpcErrorCode.Conflict, 'PLAN_CHANGED')
     if (inspection.environment.id !== guard.expectedCheckId || inspection.environment.status !== 'verified') throw new AppRuntimeError('环境尚未完成本机核对，不能从任务启动或复用', IpcErrorCode.Denied, 'ENVIRONMENT_UNVERIFIED')
+    return observed
   }
   private assertTaskImpact(entry: RuntimeEntry, expected?: string[]): void {
+    if (entry.stored.taskServiceUses.some(use => use.runId === entry.run?.id && use.consumerRoot)) {
+      throw new AppRuntimeError('服务仍供其他副本使用，请先在运行中心解绑共享引用', IpcErrorCode.Conflict, 'TASK_REFERENCES')
+    }
     const ids = entry.stored.taskServiceUses.filter(use => use.runId === entry.run?.id).map(use => use.id).sort()
     if (ids.length > 0 && JSON.stringify(ids) !== JSON.stringify(expected?.slice().sort())) throw new AppRuntimeError('此实例仍有任务引用，请核对受影响任务后再停止或重启', IpcErrorCode.Conflict, 'TASK_REFERENCES')
     if (expected && JSON.stringify(ids) !== JSON.stringify(expected.slice().sort())) throw new AppRuntimeError('核对期间服务引用已变化，请重新确认影响', IpcErrorCode.Conflict, 'TASK_REFERENCES')
@@ -206,7 +318,7 @@ export class ApplicationRuntime {
     const previousReferences = entry.stored.taskServiceUses
     const existing = entry.stored.consumerMutation
     if (existing && (existing.referenceId !== reference.id || existing.action !== action || existing.runId !== reference.runId)) throw new AppRuntimeError('原服务引用变更尚未确认，请先重试原变更；实例归属保持不变', IpcErrorCode.Busy, 'TASK_REFERENCES')
-    if (reference.runId !== entry.run?.id || !workcopy || workcopy.lease.kind !== 'consumer') {
+    if (reference.consumerRoot || reference.runId !== entry.run?.id || !workcopy || workcopy.lease.kind !== 'consumer') {
       if (existing) throw new AppRuntimeError('原引用租约与当前实例不一致，请核对原实例后清理', IpcErrorCode.Conflict, 'STALE_RUN')
       entry.stored.taskServiceUses = action === 'detach' ? previousReferences.filter(use => use.id !== reference.id)
         : previousReferences.map(use => use.id === reference.id ? { ...use, coordination: 'ready' as const } : use)
@@ -217,7 +329,7 @@ export class ApplicationRuntime {
     if (workcopy.lease.owner.generation !== reference.runId) throw new AppRuntimeError('旧引用不能更新新实例的消费登记', IpcErrorCode.Conflict, 'STALE_RUN')
     if (!existing) {
       const currentKeys = workcopy.lease.consumerAccess?.taskKeys ?? (workcopy.lease.owner.taskKey ? [workcopy.lease.owner.taskKey] : [])
-      const taskKeys = [...new Set(previousReferences.filter(use => use.runId === reference.runId && (action !== 'detach' || use.id !== reference.id)
+      const taskKeys = [...new Set(previousReferences.filter(use => !use.consumerRoot && use.runId === reference.runId && (action !== 'detach' || use.id !== reference.id)
         && (use.coordination === 'ready' || use.id === reference.id && action === 'attach' || currentKeys.includes(use.taskKey)))
         .map(use => use.taskKey))].sort()
       if (taskKeys.length > 128) throw new AppRuntimeError('此服务的任务使用范围已达上限，请先解绑不再使用的引用', IpcErrorCode.Conflict)
@@ -264,12 +376,18 @@ export class ApplicationRuntime {
   async taskReferences(root: string, taskKey: string): Promise<ApplicationTaskServiceUse[]> {
     return [...(await this.project(root)).entries.values()].flatMap(entry => entry.stored.taskServiceUses.filter(use => use.taskKey === taskKey).map(use => ({ ...use })))
   }
-  async retainedTaskReferences(taskKey: string): Promise<{ references: ApplicationTaskServiceUse[]; partial: boolean }> {
+  async retainedTaskReferences(taskKey: string, member?: { root: string; owner: ApplicationTaskReferenceOwner }): Promise<{ references: ApplicationTaskServiceUse[]; partial: boolean }> {
     const discovered = discoverProjects()
     const references: ApplicationTaskServiceUse[] = []
     let partial = discovered.unavailableProjects > 0
     for (const root of new Set([...discovered.roots, ...this.loaded.keys()])) {
-      try { references.push(...await this.taskReferences(root, taskKey)) } catch { partial = true }
+      try {
+        const uses = await this.taskReferences(root, taskKey)
+        references.push(...uses.filter(use => !member || (
+          (use.consumerRoot ?? use.root) === member.root && use.bindingId === member.owner.bindingId &&
+          use.attemptId === member.owner.attemptId && use.contextRevision === member.owner.contextRevision
+        )))
+      } catch { partial = true }
     }
     references.sort((a, b) => b.createdAt - a.createdAt)
     return { references: references.slice(0, 256), partial: partial || references.length > 256 }
@@ -279,7 +397,118 @@ export class ApplicationRuntime {
     this.assertTaskGuard(entry, guard)
     const { plan, workcopy } = this.observeLaunch(entry)
     return entry.processState === 'running' && entry.workcopy?.lease.kind === 'consumer' && entry.run?.snapshot.status === 'known'
+      && entry.run.snapshot.integrationId === guard.integrationId
       && this.environments.matchesRun(entry.run.id, entry.stored, plan, workcopy) ? [this.instanceTarget(entry, entry.run.id)] : []
+  }
+
+  sharedProviders(root: string, id: string, guard: ApplicationTaskLaunchGuard): SharedProvider[] {
+    const consumer = this.loaded.get(root)?.entries.get(id)
+    if (!consumer || !guard.memberSourceRoot || ACTIVE_STATES.has(consumer.processState)) return []
+    const providers: SharedProvider[] = []
+    for (const project of this.loaded.values()) {
+      const entry = project.entries.get(id)
+      if (!entry || entry.root === root || !entry.sharedEntryDigest || entry.processState !== 'running' ||
+        entry.childClosed || entry.rootExited || entry.stopping || entry.persistError || !ownedServicePorts(entry) ||
+        (entry.stored.memberSourceRoot ?? entry.root) !== guard.memberSourceRoot ||
+        entry.stored.revision !== consumer.stored.revision || entry.stored.consumerMutation || entry.stored.consumerRemoval) continue
+      const run = entry.run
+      const lease = entry.workcopy?.lease
+      if (!run || !lease || lease.kind !== 'consumer' || lease.state !== 'held' || lease.identity.id === guard.workcopyId ||
+        lease.owner.generation !== run.id || run.snapshot.status !== 'known' || run.snapshot.workcopy?.dirty !== false ||
+        run.snapshot.integrationId || !run.snapshot.workcopy.head || run.snapshot.environment.status !== 'verified' ||
+        run.snapshot.configRevision !== consumer.stored.revision) continue
+      const uses = entry.stored.taskServiceUses.filter(use => use.runId === run.id && use.coordination === 'ready')
+      const creator = uses.find(use => use.disposition === 'created' && use.taskKey === lease.owner.taskKey)
+      const binding = creator?.bindingId ?? uses.find(use => use.consumerRoot === root)?.providerBindingId
+      if (!binding || !lease.owner.taskKey) continue
+      providers.push({
+        target: this.instanceTarget(entry, run.id), head: run.snapshot.workcopy.head,
+        taskLabel: creator?.taskLabel ?? entry.stored.config.name, ports: entry.ports.map(port => port.port),
+        providerBindingId: binding, providerTaskKey: lease.owner.taskKey,
+      })
+    }
+    return providers
+  }
+
+  async compatibleProvider(provider: SharedProvider, root: string, guard: ApplicationTaskLaunchGuard): Promise<boolean> {
+    const target = await this.managedTarget(provider.target)
+    const entry = this.entry(await this.project(target.root), target.appId)
+    const consumer = this.entry(await this.project(root), target.appId)
+    this.checkRun(entry, target.expectedRunId)
+    const to = this.assertTaskGuard(consumer, guard)
+    const from = this.observeLaunch(entry)
+    if (!entry.runEnvironmentCheck || !sameServiceInputs(from.plan, to.plan)) return false
+    const [git, fromDigest, toDigest] = await Promise.all([
+      gitWorkspace.status(entry.root), sharedEntryDigest(entry.stored.config, from.plan),
+      sharedEntryDigest(consumer.stored.config, to.plan),
+    ])
+    return git.ok && git.snapshot.clean && git.snapshot.head === provider.head && !!fromDigest &&
+      fromDigest === toDigest && fromDigest === entry.sharedEntryDigest && entry.run?.id === target.expectedRunId &&
+      entry.processState === 'running' && ownedServicePorts(entry)
+  }
+
+  /** Cross-copy references live on the exact provider run and never grant its writer lease. */
+  async shareTaskInstance(provider: SharedProvider, root: string, owner: ApplicationTaskReferenceOwner,
+    guard: ApplicationTaskLaunchGuard, assertCurrent: () => Promise<void>): Promise<ApplicationTaskServiceUse> {
+    const target = await this.managedTarget(provider.target)
+    const project = await this.project(target.root)
+    const entry = this.entry(project, target.appId)
+    const consumer = this.entry(await this.project(root), target.appId)
+    return this.enqueue(entry, async () => {
+      const inspect = () => {
+        this.checkAdmission()
+        this.checkRun(entry, target.expectedRunId)
+        const candidate = this.sharedProviders(root, target.appId, guard).find(item => item.target.handle === target.handle)
+        if (!candidate || candidate.providerTaskKey !== provider.providerTaskKey || candidate.providerBindingId !== provider.providerBindingId ||
+          this.loaded.get(root)?.entries.get(target.appId) !== consumer) {
+          throw new AppRuntimeError('共享实例已变化，请重新选择', IpcErrorCode.Conflict, 'STALE_RUN')
+        }
+        const to = this.assertTaskGuard(consumer, guard)
+        const from = this.observeLaunch(entry)
+        if (!entry.runEnvironmentCheck || !sameServiceInputs(from.plan, to.plan) ||
+          from.workcopy.id !== entry.workcopy?.lease.identity.id || from.workcopy.head !== candidate.head) {
+          throw new AppRuntimeError('两个副本的版本、入口或环境不一致，请在本次任务中启动', IpcErrorCode.Conflict)
+        }
+        return { from, to }
+      }
+      await assertCurrent()
+      const { from, to } = inspect()
+      await this.refreshIdentities(entry)
+      await checkSharedListener(entry)
+      const [providerGit, consumerGit, providerDigest, consumerDigest] = await Promise.all([
+        gitWorkspace.status(entry.root), gitWorkspace.status(root),
+        sharedEntryDigest(entry.stored.config, from.plan), sharedEntryDigest(consumer.stored.config, to.plan),
+      ])
+      if (!entry.workcopy) throw new AppRuntimeError('原服务占用已失效', IpcErrorCode.Conflict)
+      await assertWorkcopyUse(entry.workcopy.root, entry.workcopy.lease)
+      await assertCurrent()
+      const current = inspect()
+      if (!providerGit.ok || !consumerGit.ok || !providerGit.snapshot.clean || !consumerGit.snapshot.clean ||
+        providerGit.snapshot.head !== provider.head || consumerGit.snapshot.head !== provider.head ||
+        !providerDigest || providerDigest !== consumerDigest || providerDigest !== entry.sharedEntryDigest ||
+        from.inspection.environment.id !== current.from.inspection.environment.id) {
+        throw new AppRuntimeError('共享服务的源码或构建输入已变化，请在本次任务中启动', IpcErrorCode.Conflict)
+      }
+      const existing = entry.stored.taskServiceUses.find(use => use.consumerRoot === root && use.taskKey === owner.taskKey &&
+        use.bindingId === owner.bindingId && use.contextRevision === owner.contextRevision && use.runId === target.expectedRunId)
+      if (existing) {
+        if (existing.checkId !== guard.expectedCheckId || existing.coordination !== 'ready') {
+          throw new AppRuntimeError('环境已重新核对，请解绑原共享引用后再复用', IpcErrorCode.Conflict)
+        }
+        return { ...existing }
+      }
+      if (entry.stored.taskServiceUses.length >= 256) throw new AppRuntimeError('服务引用已达上限，请先解绑闲置引用', IpcErrorCode.Conflict)
+      const reference: ApplicationTaskServiceUse = {
+        version: 1, id: randomUUID(), ...owner, root: entry.root, consumerRoot: root, providerBindingId: provider.providerBindingId,
+        workcopyId: current.from.workcopy.id, appId: target.appId, runId: target.expectedRunId,
+        configRevision: entry.stored.revision, checkId: guard.expectedCheckId, disposition: 'reused',
+        createdAt: Date.now(), coordination: 'ready',
+      }
+      entry.stored.taskServiceUses.push(reference)
+      try { this.persist(project) } catch (error) { entry.stored.taskServiceUses.pop(); throw error }
+      this.emit(entry, 'state')
+      return { ...reference }
+    })
   }
   async reuseTaskInstance(target: ApplicationInstanceTarget, owner: ApplicationTaskReferenceOwner, guard: ApplicationTaskLaunchGuard, assertCurrent: () => Promise<void>): Promise<ApplicationTaskServiceUse> {
     const managed = await this.managedTarget(target), project = await this.project(managed.root), entry = this.entry(project, managed.appId)
@@ -309,12 +538,53 @@ export class ApplicationRuntime {
     })
   }
 
+  async sleepTaskReference(reference: ApplicationTaskServiceUse, stop: boolean, assertCurrent: () => Promise<void>): Promise<'stopped' | 'detached'> {
+    const project = await this.project(reference.root)
+    const entry = this.entry(project, reference.appId)
+    return this.enqueue(entry, async () => {
+      await assertCurrent()
+      const original = entry.stored.taskServiceUses.find(use => use.id === reference.id)
+      if (project.entries.get(reference.appId) !== entry || !original || original.coordination !== 'ready' ||
+        original.runId !== reference.runId || original.taskKey !== reference.taskKey || original.bindingId !== reference.bindingId ||
+        original.contextRevision !== reference.contextRevision || entry.stored.consumerMutation || entry.stored.consumerRemoval) {
+        throw new AppRuntimeError('服务引用已变化或授权待确认，请刷新后重试', IpcErrorCode.Conflict)
+      }
+      const live = entry.run?.id === original.runId && ACTIVE_STATES.has(entry.processState)
+      if (live && entry.processState !== 'running') throw new AppRuntimeError('请在运行中心核对进程状态', IpcErrorCode.Conflict)
+      if (stop && live) {
+        const use = entry.workcopy
+        const lease = use?.lease
+        if (original.consumerRoot || original.disposition !== 'created' || !entry.child || entry.childClosed ||
+          !use || !lease || lease.state !== 'held' || lease.owner.taskKey !== original.taskKey || lease.owner.generation !== original.runId ||
+          lease.consumerAccess?.taskKeys.some(key => key !== original.taskKey) ||
+          lease.identity.id !== original.workcopyId) {
+          throw new AppRuntimeError('无法确认进程归属，请在运行中心核对', IpcErrorCode.Conflict)
+        }
+        await assertWorkcopyUse(use.root, lease)
+        await assertCurrent()
+        this.assertTaskImpact(entry, [original.id])
+        await this.stopEntry(entry, project)
+      }
+      await this.coordinateTaskReference(entry, project, original, 'detach', assertCurrent)
+      return stop && live ? 'stopped' : 'detached'
+    })
+  }
+
   async list(root: string): Promise<ApplicationListResult> {
-    try { const project = await this.project(root); return { ok: true, root: project.store.root, apps: [...project.entries.values()].map((entry) => { this.refreshEnvironment(entry); return this.summary(entry) }) } }
+    try { const project = await this.project(root); return { ok: true, root: project.store.root, apps: [...project.entries.values()].filter(entry => !entry.stored.memberSourceRoot).map((entry) => { this.refreshEnvironment(entry); return this.summary(entry) }) } }
     catch (error) { return runtimeFailure(error, root) }
   }
   private refreshEnvironment(entry: RuntimeEntry): void {
-    try { this.observeLaunch(entry) }
+    try {
+      const source = entry.stored.memberSourceRoot
+      if (source && this.loaded.get(source)?.entries.get(entry.stored.config.id)?.stored.revision !== entry.stored.revision) {
+        entry.approvalCurrent = false
+        entry.runEnvironmentCheck = undefined
+        entry.environmentCheck = undefined
+        return
+      }
+      this.observeLaunch(entry)
+    }
     catch { entry.approvalCurrent = false; entry.runEnvironmentCheck = undefined; if (entry.environmentCheck) entry.environmentCheck = { ...entry.environmentCheck, status: 'unknown', reason: '当前启动输入无法读取，请重新核对' } }
   }
   async get(root: string, id: string): Promise<ApplicationResult> {
@@ -346,6 +616,26 @@ export class ApplicationRuntime {
       return { ok: true, root: entry.root, app: this.summary(entry) }
     } catch (error) { return runtimeFailure(error) }
   }
+  /** Recheck the exact loopback listener before dispatching a task's business request. */
+  async routeOrigin(input: ApplicationInstanceTarget, referenceId: string): Promise<URL> {
+    const target = await this.managedTarget(input)
+    const entry = this.entry(await this.project(target.root), target.appId)
+    this.checkRun(entry, target.expectedRunId)
+    const page = localTaskPage(this.summary(entry), true)
+    if (!page) throw new AppRuntimeError('请选择已就绪的本机 HTTP 入口。', IpcErrorCode.Conflict)
+    const url = new URL(page)
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+    const host = url.hostname === '[::1]' ? '::1' : url.hostname === '127.0.0.2' ? '127.0.0.2' : '127.0.0.1'
+    await this.refreshIdentities(entry)
+    const [listener] = await diagnosePorts([{ host, port }], entry.identities.map(identity => identity.pid))
+    this.checkRun(entry, target.expectedRunId)
+    if (listener.state !== 'owned' || entry.processState !== 'running' || entry.stopping || entry.childClosed || entry.rootExited ||
+        localTaskPage(this.summary(entry), true) !== page || !entry.stored.taskServiceUses.some(use => use.id === referenceId &&
+          use.runId === target.expectedRunId && !use.consumerRoot && use.coordination === 'ready')) {
+      throw new AppRuntimeError('入口实例或监听归属已变化，请重新核对。', IpcErrorCode.Conflict, 'STALE_RUN')
+    }
+    return new URL(url.origin)
+  }
   async inspectInstanceReference(input: ApplicationInstanceTarget, referenceId: string): Promise<{ ok: true; root: string; app: ApplicationSummary; reference: ApplicationTaskServiceUse; historical: boolean } | ReturnType<typeof runtimeFailure>> {
     try {
       const target = await this.managedTarget(input), entry = this.entry(await this.project(target.root), target.appId)
@@ -366,7 +656,7 @@ export class ApplicationRuntime {
         await assertOriginal()
         const reference = entry.stored.taskServiceUses.find(use => use.id === referenceId && use.runId === target.expectedRunId)
         if (!reference) throw new AppRuntimeError('原引用不存在', IpcErrorCode.NotFound)
-        if (reference.runId !== entry.run?.id || !entry.workcopy || entry.workcopy.lease.kind !== 'consumer') {
+        if (reference.consumerRoot || reference.runId !== entry.run?.id || !entry.workcopy || entry.workcopy.lease.kind !== 'consumer') {
           const before = entry.stored.taskServiceUses
           entry.stored.taskServiceUses = before.filter(use => use.id !== referenceId)
           try { this.persist(project) } catch (error) { entry.stored.taskServiceUses = before; throw error }
@@ -400,7 +690,7 @@ export class ApplicationRuntime {
       if (intent.phase === 'read') {
         const observed: ApplicationWorkcopyUse['lease'] = await readWorkcopyConsumerLease(intent.original.root, intent.original.lease)
         await assertOriginal()
-        const keepKey = entry.stored.taskServiceUses.some(use => use.id !== reference.id && use.runId === reference.runId && use.taskKey === reference.taskKey)
+        const keepKey = entry.stored.taskServiceUses.some(use => !use.consumerRoot && use.id !== reference.id && use.runId === reference.runId && use.taskKey === reference.taskKey)
         const currentKeys: string[] = observed.consumerAccess?.taskKeys ?? (observed.owner.taskKey ? [observed.owner.taskKey] : [])
         const nextKeys: string[] = currentKeys.filter(key => keepKey || key !== reference.taskKey)
         intent.original = { root: intent.original.root, lease: observed }
@@ -502,12 +792,13 @@ export class ApplicationRuntime {
       if (!entry) {
         if (expectedRevision) throw new AppRuntimeError('应用已不存在，请刷新', IpcErrorCode.Conflict)
         if (project.entries.size >= APP_RUNTIME_LIMITS.applications) throw new AppRuntimeError('应用数量超过限额', IpcErrorCode.InvalidArg)
-        entry = { stored: { config, revision: '', updatedAt: 0, protectedOverrides: {}, overrideRevision: '', taskServiceUses: [] }, root: project.store.root, processState: 'stopped', readiness: { state: config.readiness.kind === 'none' ? 'not-configured' : 'unknown', checkedAt: null }, run: null, ports: [], identities: [], childClosed: true, rootExited: true, pendingApproval: false, output: '', outputBytes: 0, cursor: 0, outputTruncated: false, queue: Promise.resolve(), stopping: false }
+        entry = newApplicationEntry(project.store.root, { config, revision: '', updatedAt: 0, protectedOverrides: {}, overrideRevision: '', taskServiceUses: [] })
         project.entries.set(id, entry)
       }
       const selected = entry
       attempted = selected
       return await this.enqueue(selected, async () => {
+        if (selected.stored.memberSourceRoot) throw new AppRuntimeError('请在原项目中修改此任务应用配置', IpcErrorCode.Conflict)
         const current = project.entries.get(config.id)
         if (current && current !== selected) throw new AppRuntimeError('应用配置正在被另一个请求创建，请刷新', IpcErrorCode.Conflict)
         if (!current && selected.stored.revision) throw new AppRuntimeError('应用已被删除，请刷新后重试', IpcErrorCode.Conflict)
@@ -553,6 +844,7 @@ export class ApplicationRuntime {
       const entry = this.entry(project, id)
       return await this.enqueue(entry, async () => {
         if (project.entries.get(id) !== entry) throw new AppRuntimeError('应用已被删除或重新创建，请刷新', IpcErrorCode.Conflict)
+        if (entry.stored.memberSourceRoot) throw new AppRuntimeError('请在原项目中删除此任务应用配置', IpcErrorCode.Conflict)
         if (entry.stored.revision !== revision) throw new AppRuntimeError('应用配置已变更，请刷新', IpcErrorCode.Conflict)
         if (ACTIVE_STATES.has(entry.processState)) throw new AppRuntimeError('请先停止并核验应用退出', IpcErrorCode.Conflict)
         project.entries.delete(id)
@@ -596,14 +888,24 @@ export class ApplicationRuntime {
         this.checkRun(entry, options.expectedRunId)
         if (action === 'restart' && entry.run?.id !== admittedRunId) throw new AppRuntimeError('排队期间运行实例已变化，请重新核对', IpcErrorCode.Conflict, 'STALE_RUN')
         if (options.expectedRevision && options.expectedRevision !== entry.stored.revision) throw new AppRuntimeError('应用配置已变更，请刷新后重试', IpcErrorCode.Conflict)
+        if (entry.stored.memberSourceRoot && !options.taskGuard) throw new AppRuntimeError('请从原任务核对环境并启动成员应用', IpcErrorCode.Denied)
+        const previous = entry.run?.snapshot
+        const assignment = options.taskGuard?.portAssignment
+        if (assignment && (!options.requireConfirmation || ACTIVE_STATES.has(entry.processState)) ||
+          action === 'restart' && previous?.status === 'known' && previous.groupPage !== undefined) {
+          throw new AppRuntimeError('请从组合联调核对原实例及端口。', IpcErrorCode.Conflict)
+        }
+        if (previous?.status === 'known' && previous.integrationId && previous.integrationId !== options.taskGuard?.integrationId) {
+          throw new AppRuntimeError('请从原交付任务重新核对并启动隔离服务', IpcErrorCode.Denied)
+        }
         if (options.taskGuard) this.assertTaskGuard(entry, options.taskGuard)
         if (action === 'start' && entry.processState === 'running') {
           if (options.taskGuard) throw new AppRuntimeError('此应用已有实例，请明确选择兼容复用', IpcErrorCode.Conflict)
           return { ok: true as const, root: entry.root, app: this.summary(entry), disposition: 'reused' as const }
         }
         if (entry.processState === 'unknown' || entry.processState === 'cleanup-required') throw new AppRuntimeError('上次运行尚未完成清理，请先停止并核验', IpcErrorCode.Conflict, 'CLEANUP_REQUIRED')
-        let plan = planLaunch(entry.root, entry.stored)
-        const workcopy = resolveWorkcopy(plan.cwd)
+        let plan = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
+        const { workcopy } = plan
         if (options.requireConfirmation || entry.stored.approvedFingerprint !== plan.fingerprint) {
           if (!entry.pendingApproval) { entry.pendingApproval = true; this.emit(entry, 'attention') }
           if (!options.confirm) throw new AppRuntimeError('请在应用面板中确认首次启动或变更后的命令', IpcErrorCode.Denied, 'APPROVAL_REQUIRED')
@@ -611,15 +913,21 @@ export class ApplicationRuntime {
           const fingerprint = plan.fingerprint
           const inputFingerprint = plan.inputFingerprint
           let accepted = false
-          try { accepted = await options.confirm({ root: entry.root, appId: id, revision, name: entry.stored.config.name, cwd: plan.cwd, command: plan.command, envFiles: [...plan.envFiles], overrideKeys: Object.keys(entry.stored.protectedOverrides), ports: entry.stored.config.ports, workcopyAccess: entry.stored.config.workcopyAccess, action }) }
+          try { accepted = await options.confirm({ root: entry.root, appId: id, revision, name: entry.stored.config.name, cwd: plan.cwd, command: plan.command, envFiles: [...plan.envFiles], overrideKeys: Object.keys(entry.stored.protectedOverrides), ports: assignment?.policy.ports ?? entry.stored.config.ports,
+            portChanges: assignment && ['仅本次联调', ...assignment.variables.map(item => item.key + ' → ' + item.value),
+              '页面入口 → ' + (assignment.page ?? '无'), '探针 → ' + (assignment.policy.readiness.kind === 'http' ? new URL(assignment.policy.readiness.url).origin : 'TCP')],
+            workcopyAccess: entry.stored.config.workcopyAccess, action }) }
           finally { entry.pendingApproval = false; this.emit(entry, 'state') }
           if (!accepted) { this.emit(entry, 'state'); throw new AppRuntimeError('已取消应用启动', IpcErrorCode.Denied) }
+          await options.assertCurrent?.()
           this.checkAdmission()
-          plan = planLaunch(entry.root, entry.stored)
+          plan = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
           if (revision !== entry.stored.revision || inputFingerprint !== plan.inputFingerprint) throw new AppRuntimeError('启动配置或环境在确认期间已变化，请重新确认', IpcErrorCode.Conflict)
-          entry.stored.approvedFingerprint = fingerprint
-          entry.stored.approvedAt = Date.now()
-          this.persist(project)
+          if (!assignment) {
+            entry.stored.approvedFingerprint = fingerprint
+            entry.stored.approvedAt = Date.now()
+            this.persist(project)
+          }
         }
         const reviewedInputs = plan.inputFingerprint
         if (restart) {
@@ -634,11 +942,11 @@ export class ApplicationRuntime {
         }
         this.checkAdmission()
         // Stop and human review can take time; env values and executable resolution are live inputs.
-        plan = planLaunch(entry.root, entry.stored)
+        plan = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
         if (plan.inputFingerprint !== reviewedInputs) throw new AppRuntimeError('启动目录、入口或环境在清理期间已变化，请重新核对', IpcErrorCode.Conflict)
-        if (plan.fingerprint !== entry.stored.approvedFingerprint) throw new AppRuntimeError('启动内容已变化，请重新确认', IpcErrorCode.Denied, 'APPROVAL_REQUIRED')
-        entry.approvalCurrent = true
-        const ports = await diagnosePorts(entry.stored.config.ports)
+        if (!assignment && plan.fingerprint !== entry.stored.approvedFingerprint) throw new AppRuntimeError('启动内容已变化，请重新确认', IpcErrorCode.Denied, 'APPROVAL_REQUIRED')
+        entry.approvalCurrent = !assignment
+        const ports = await diagnosePorts(assignment?.policy.ports ?? entry.stored.config.ports)
         if (ports.some((port) => port.state !== 'available')) {
           if (!entry.run) { entry.ports = ports; entry.processState = 'failed' }
           entry.lastError = '声明端口被占用或不可用，请检查冲突后重试'
@@ -647,18 +955,13 @@ export class ApplicationRuntime {
         }
         // The port check awaits system I/O too. Recheck the exact reviewed inputs
         // before creating a new generation, without changing the old run snapshot.
-        plan = planLaunch(entry.root, entry.stored)
+        plan = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
         if (plan.inputFingerprint !== reviewedInputs) throw new AppRuntimeError('启动内容在端口核验期间已变化，请重新核对', IpcErrorCode.Conflict)
         if (restart) restart.phase = 'start'
         if (options.isCurrent?.() === false) throw new AppRuntimeError('原启动上下文已变化，请重新核对后启动', IpcErrorCode.Conflict)
         await options.assertCurrent?.()
         if (options.taskGuard) this.assertTaskGuard(entry, options.taskGuard)
         await this.spawn(entry, project, plan, workcopy, options)
-        if (options.taskGuard && options.taskOwner) {
-          await options.assertCurrent?.()
-          this.assertTaskGuard(entry, options.taskGuard)
-          await this.appendTaskReference(entry, project, options.taskOwner, options.taskGuard, 'created', options.assertCurrent ?? (async () => undefined))
-        }
         if (restart) { restart.phase = 'complete'; restart.replacementRunId = entry.run?.id ?? null }
         return { ok: true as const, root: entry.root, app: this.summary(entry), disposition: action === 'restart' ? 'restarted' as const : 'started' as const, ...(restart ? { restart } : {}) }
       })
@@ -677,34 +980,48 @@ export class ApplicationRuntime {
       if (options.isCurrent?.() === false) throw new AppRuntimeError('原启动上下文已变化，请重新核对', IpcErrorCode.Conflict)
       if (options.taskGuard) this.assertTaskGuard(entry, options.taskGuard)
       assertWorkcopyObservation(resolveWorkcopy(plan.cwd), expected)
-      const current = planLaunch(entry.root, entry.stored)
+      const current = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
       if (current.inputFingerprint !== plan.inputFingerprint) throw new AppRuntimeError('启动输入在工作副本准入期间已变化，请重新核对', IpcErrorCode.Conflict)
-      const git = await gitWorkspace.status(plan.cwd)
+      const [git, digest] = await Promise.all([
+        gitWorkspace.status(plan.cwd),
+        options.taskGuard?.memberSourceRoot && !options.taskGuard.integrationId && !options.taskGuard.portAssignment ? sharedEntryDigest(entry.stored.config, plan) : undefined,
+      ])
       // No execution occurs during these local reads; reauthorize after their final await.
       await options.assertCurrent?.()
       this.checkAdmission()
       assertWorkcopyObservation(resolveWorkcopy(plan.cwd), expected)
       if (options.isCurrent?.() === false) throw new AppRuntimeError('原启动上下文已变化，请重新核对', IpcErrorCode.Conflict)
-      const final = planLaunch(entry.root, entry.stored)
+      const final = planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment)
       if (final.inputFingerprint !== plan.inputFingerprint) throw new AppRuntimeError('启动输入在源码核验期间已变化，请重新核对', IpcErrorCode.Conflict)
-      await this.spawnAdmitted(entry, project, plan, runId, { root: plan.cwd, lease }, git.ok ? !git.snapshot.clean : null, options)
+      await this.spawnAdmitted(entry, project, plan, runId, { root: plan.cwd, lease }, git.ok ? !git.snapshot.clean : null, options, digest)
+      if (options.taskGuard && options.taskOwner) {
+        await options.assertCurrent?.()
+        this.assertTaskGuard(entry, options.taskGuard)
+        await this.appendTaskReference(entry, project, options.taskOwner, options.taskGuard, 'created', options.assertCurrent ?? (async () => undefined))
+      }
     } catch (error) {
-      // No child was created: the acquired generation has no remaining process work.
       if (entry.run?.id !== runId || !entry.child) {
         await releaseWorkcopyUse(plan.cwd, lease, 'cleanup-confirmed')
         if (entry.workcopy?.lease.token === lease.token) { entry.workcopy = undefined; this.record(entry, project) }
+      } else if ((options.taskGuard?.integrationId || options.taskGuard?.portAssignment) && entry.workcopy?.lease.token === lease.token) {
+        // Still inside this entry's queue. A failed admission owns only this new run.
+        await this.stopEntry(entry, project)
+        const created = entry.stored.taskServiceUses.find(use => use.runId === runId && use.disposition === 'created')
+        if (created) await this.coordinateTaskReference(entry, project, created, 'detach', async () => undefined)
       }
       throw error
     }
   }
-  private async spawnAdmitted(entry: RuntimeEntry, project: ProjectEntries, plan: ReturnType<typeof planLaunch>, runId: string, workcopy: NonNullable<RuntimeEntry['workcopy']>, dirty: boolean | null, options: AppOperationOptions): Promise<void> {
+  private async spawnAdmitted(entry: RuntimeEntry, project: ProjectEntries, plan: ReturnType<typeof planLaunch>, runId: string, workcopy: NonNullable<RuntimeEntry['workcopy']>, dirty: boolean | null, options: AppOperationOptions, digest?: string): Promise<void> {
     const startedAt = Date.now()
     const snapshot = captureRunSnapshot(entry.root, entry.stored, plan, runId, startedAt)
+    if (snapshot.status === 'known' && options.taskGuard?.integrationId) snapshot.integrationId = options.taskGuard.integrationId
     if (snapshot.status === 'known' && snapshot.workcopy) snapshot.workcopy.dirty = dirty
     const checked = this.environments.observe(entry.root, entry.stored, plan, resolveWorkcopy(plan.cwd)).check
     if (snapshot.status === 'known' && checked.status === 'verified') snapshot.environment = { ...snapshot.environment, status: 'verified', check: { ...checked, targets: checked.targets.map(target => ({ ...target })) } }
     this.environments.rememberRun(runId, entry.stored, plan, resolveWorkcopy(plan.cwd))
     entry.workcopy = workcopy
+    entry.sharedEntryDigest = digest
     entry.container = process.platform === 'win32' ? applicationProcessContainer(plan.cwd, workcopy.lease.owner) : undefined
     entry.jobOwner = undefined
     entry.cancelProbe?.abort()
@@ -720,7 +1037,8 @@ export class ApplicationRuntime {
     entry.rootExited = true
     entry.launchExecutable = plan.executable
     entry.run = { id: runId, pid: null, pidRole: entry.container ? 'supervisor' : 'application', startedAt, exitedAt: null, exitCode: null, signal: null, snapshot }
-    entry.runPolicy = runPolicySchema.parse(entry.stored.config)
+    entry.portAssignment = plan.portAssignment
+    entry.runPolicy = runPolicySchema.parse(plan.portAssignment?.policy ?? entry.stored.config)
     entry.ports = entry.runPolicy.ports.map((port) => ({ ...port, state: 'available' }))
     entry.readiness = { state: entry.runPolicy.readiness.kind === 'none' ? 'not-configured' : 'checking', checkedAt: null }
     try { this.persist(project) }
@@ -739,7 +1057,7 @@ export class ApplicationRuntime {
       await options.assertCurrent?.()
       if (options.isCurrent?.() === false) throw new AppRuntimeError('原启动上下文已变化，请重新核对', IpcErrorCode.Conflict)
       assertWorkcopyObservation(resolveWorkcopy(plan.cwd), workcopy.lease.identity)
-      if (planLaunch(entry.root, entry.stored).inputFingerprint !== plan.inputFingerprint) throw new AppRuntimeError('启动内容在原生容器准备期间已变化，请重新核对', IpcErrorCode.Conflict)
+      if (planLaunch(entry.root, entry.stored, undefined, options.taskGuard?.portAssignment).inputFingerprint !== plan.inputFingerprint) throw new AppRuntimeError('启动内容在原生容器准备期间已变化，请重新核对', IpcErrorCode.Conflict)
       child = entry.jobOwner ? entry.jobOwner.spawn(launch, { cwd: plan.cwd, env: plan.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }) : spawnOwned(plan.executable, plan.args, plan.cwd, plan.env)
     }
     catch (error) {

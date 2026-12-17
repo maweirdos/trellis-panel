@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Link, Loader2, Play, RefreshCw, Unlink } from 'lucide-react'
-import type { ApplicationTaskPlanResult, ApplicationTaskRuntimeApi, ApplicationTaskScope, ApplicationTaskPlan } from '@shared/app-task-runtime'
-import type { ApplicationRuntimeApi, ApplicationTaskServiceUse } from '@shared/app-runtime'
+import { Check, ChevronRight, FileUp, Link, Loader2, Moon, Play, RefreshCw, Unlink } from 'lucide-react'
+import type { ApplicationTaskPlanResult, ApplicationTaskRuntimeApi, ApplicationTaskPlanRequest, ApplicationTaskPlan } from '@shared/app-task-runtime'
+import type { ApplicationInstanceTarget, ApplicationRuntimeApi, ApplicationTaskServiceUse } from '@shared/app-runtime'
+import { localTaskPage as localPage } from '@shared/app-task-runtime'
 import { api, hasIpc } from '../api'
-import { Button, DisclosureGrid } from '../my/ui'
+import { Button, DisclosureGrid, LazyStage } from '../my/ui'
+import { ApplicationSnapshotFacts } from './ApplicationRunFacts'
+import { ProcessStatus, ReadinessStatus } from './ApplicationStatus'
+import { MemberReferences, MemberServiceRow, type ServiceAction } from './MemberServiceRow'
+import { TaskRemoteRuntime } from './TaskRemoteRuntime'
 
 function PlanSnapshotDisclosure({ children }: { children: JSX.Element }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <div className="mt-2 text-my-xs text-my-secondary">
     <button type="button" className="inline-flex items-center gap-1 transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-      <span>启动计划与环境事实</span>
+      <ChevronRight size={12} className="shrink-0 my-disclosure-chevron" data-open={open} />
+      <span>启动计划与环境</span>
     </button>
-    <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    <DisclosureGrid mode="flow" open={open}>{children}</DisclosureGrid>
   </div>
 }
-import { ApplicationSnapshotFacts } from './ApplicationRunFacts'
-import { ProcessStatus, ReadinessStatus } from './ApplicationStatus'
 
 const ENVIRONMENT_LABELS = { unknown: '环境待核实', local: '本地环境', test: '测试环境', other: '其他环境' } as const
 type ScopedResult = { generation: number; result: Extract<ApplicationTaskPlanResult, { ok: true }> }
@@ -31,9 +34,19 @@ function canAutoRefresh(section: HTMLElement | null): boolean {
 }
 
 /** Mount in the task workspace with its fixed native development reference. */
-export function TaskApplicationServices({ query, expected, contextKey, runtimeApi }: ApplicationTaskScope & { contextKey: string; runtimeApi?: ApplicationTaskRuntimeApi }): JSX.Element {
+export function TaskApplicationServices(props: ApplicationTaskPlanRequest & {
+  contextKey: string
+  runtimeApi?: ApplicationTaskRuntimeApi
+  openTemplates?: () => void
+}): JSX.Element {
+  const { contextKey, runtimeApi } = props
+  const member = 'sessionId' in props
+  const integrationId = member ? props.integrationId : undefined
+  const scope: ApplicationTaskPlanRequest = member
+    ? { sessionId: props.sessionId, memberKey: props.memberKey, ...(integrationId !== undefined && { integrationId }) }
+    : { query: props.query, expected: props.expected }
   const client: Partial<ApplicationTaskRuntimeApi & Pick<ApplicationRuntimeApi, 'onAppRuntimeEvent'>> = runtimeApi ?? api ?? {}
-  const identity = JSON.stringify([contextKey, query.workspaceKey, query.taskId, expected.contextId, expected.generation])
+  const identity = JSON.stringify([contextKey, scope])
   const owner = useRef({ identity, generation: 0 })
   if (owner.current.identity !== identity) owner.current = { identity, generation: owner.current.generation + 1 }
   const generation = owner.current.generation
@@ -53,7 +66,14 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
   const currentError = error?.generation === generation ? error.message : operationError?.generation === generation ? operationError.message : null
   const isBusy = busy?.generation === generation
   const live = (submitted: number): boolean => active.current && owner.current.generation === submitted
-  const scope: ApplicationTaskScope = { query, expected }
+  // Older bridges may ignore the requested integration and return a normal task plan.
+  const matchesScope = (result: ScopedResult['result']): boolean => {
+    if (result.integrationId === integrationId && (integrationId === undefined || !!integrationId)) return true
+    setState(null)
+    setReceipt(null)
+    setError({ generation, message: '隔离目录未确认，请重启桌面端后重试' })
+    return false
+  }
   const refresh = async (automatic = false): Promise<void> => {
     if (!client.appRuntimeTaskPlan || automatic && !canAutoRefresh(section.current)) return
     if (projectionRead.current?.generation === generation) {
@@ -67,9 +87,21 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
     try {
       const result = await client.appRuntimeTaskPlan(scope)
       if (!live(generation) || requested !== requests.current) return
-      if (result.ok) { setState({ generation, result }); setError(null) }
-      else setError({ generation, message: result.error })
-    } catch { if (live(generation) && requested === requests.current) setError({ generation, message: '任务启动计划未能读取，请重新核对' }) }
+      if (result.ok) {
+        if (!matchesScope(result)) return
+        setState({ generation, result })
+        setError(null)
+      }
+      else {
+        if (member) setState(null)
+        setError({ generation, message: result.error.trim() || '服务读取失败，请刷新服务' })
+      }
+    } catch {
+      if (live(generation) && requested === requests.current) {
+        if (member) setState(null)
+        setError({ generation, message: '任务启动计划未能读取，请重新核对' })
+      }
+    }
     finally {
       if (live(generation) && requested === requests.current) setLoading(false)
       if (projectionRead.current === reading) {
@@ -90,7 +122,9 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
       if (parent instanceof HTMLDetailsElement) { details.push(parent); parent.addEventListener('toggle', refreshVisible) }
     }
     document.addEventListener('visibilitychange', refreshVisible)
-    refreshVisible()
+    // Both member views mount on demand, even during a window visibility transition.
+    if (member && available) void refresh()
+    else refreshVisible()
     const timer = setInterval(refreshVisible, 60000)
     return () => {
       active.current = false; requests.current += 1; projectionRead.current = null; clearInterval(timer)
@@ -102,6 +136,12 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
     if (!available || !client.onAppRuntimeEvent) return
     return client.onAppRuntimeEvent(event => {
       if (!live(generation) || event.kind === 'output' || event.app.definition.id !== event.appId || (event.app.run?.id ?? null) !== event.runId) return
+      if (member && !busyRef.current) {
+        const shared = current?.references.find(use => use.consumerRoot && use.root === event.root && use.appId === event.appId)
+        const changed = shared && (shared.runId !== event.runId || event.app.processState !== 'running' ||
+          !event.app.serviceUses?.some(use => use.id === shared.id))
+        if (changed || event.kind === 'done' && event.root === current?.root) void refresh(true)
+      }
       setState(previous => {
         if (!previous || previous.generation !== generation || previous.result.root !== event.root) return previous
         let changed = false
@@ -111,6 +151,7 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
           changed = true
           // Events update original-instance telemetry, never task admission or fixed snapshots.
           return { ...plan, app: { ...app, processState: event.app.processState, readiness: event.app.readiness,
+            canStop: event.app.canStop, serviceUses: event.app.serviceUses,
             ports: event.app.ports, configChanged: event.app.configChanged, lastError: event.app.lastError,
             run: app.run && event.app.run ? { ...app.run, pid: event.app.run.pid, pidRole: event.app.run.pidRole,
               exitedAt: event.app.run.exitedAt, exitCode: event.app.run.exitCode, signal: event.app.run.signal } : app.run } }
@@ -118,8 +159,8 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
         return changed ? { ...previous, result: { ...previous.result, plans } } : previous
       })
     })
-  }, [identity, available, runtimeApi])
-  const operate = async (plan: ApplicationTaskPlan, action: 'verify' | 'start' | 'reuse'): Promise<void> => {
+  }, [identity, available, runtimeApi, current?.root, current?.references])
+  const operate = async (plan: ApplicationTaskPlan, action: ServiceAction, referenceId?: string, provider?: ApplicationInstanceTarget): Promise<void> => {
     if (!available || busyRef.current) return
     busyRef.current = true
     projectionRead.current = null
@@ -128,15 +169,31 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
     setOperationError(null)
     setReceipt(null)
     try {
+      if (action === 'open') {
+        const latest = await client.appRuntimeTaskPlan?.(scope)
+        if (!live(generation)) return
+        const item = latest?.ok && matchesScope(latest) && latest.plans.find(item => item.instance?.handle === plan.instance?.handle)
+        const page = item && localPage(item.app, !!integrationId)
+        if (item && item.id && item.app.run?.id === plan.app.run?.id && page && page === localPage(plan.app, !!integrationId)) await api.openExternal(page)
+        else setOperationError({ generation, message: '本机页面或运行实例已变化，请刷新计划' })
+        return
+      }
       const request = { ...scope, appId: plan.app.definition.id, expectedRevision: plan.app.definition.revision, expectedPlanId: plan.id, expectedCheckId: plan.environment.id }
-      const result = action === 'verify' && client.appRuntimeTaskVerify ? await client.appRuntimeTaskVerify({ ...scope, appId: request.appId, expectedRevision: request.expectedRevision, expectedPlanId: request.expectedPlanId })
+      const target = provider ?? plan.reusable[0]
+      const result = action === 'stop' && plan.instance && referenceId ? await api.appRuntimeStopInstance({ ...plan.instance, expectedSoleReferenceId: referenceId })
+        : action === 'verify' && client.appRuntimeTaskVerify ? await client.appRuntimeTaskVerify({ ...scope, appId: request.appId, expectedRevision: request.expectedRevision, expectedPlanId: request.expectedPlanId })
         : action === 'start' && client.appRuntimeTaskStart ? await client.appRuntimeTaskStart(request)
-          : action === 'reuse' && client.appRuntimeTaskReuse && plan.reusable[0] ? await client.appRuntimeTaskReuse({ ...request, target: plan.reusable[0] }) : null
+          : action === 'reuse' && client.appRuntimeTaskReuse && target ? await client.appRuntimeTaskReuse({ ...request, target }) : null
       if (!live(generation)) return
       if (!result) setOperationError({ generation, message: '操作能力或原实例已不可用，请重新读取计划' })
-      else if (!result.ok) setOperationError({ generation, message: result.error })
+      else if (!result.ok) {
+        setOperationError({ generation, message: result.error })
+        if (member) await refresh()
+      }
       else {
-        setReceipt({ generation, message: action === 'verify' ? '环境已完成本机人工核对' : action === 'start' ? '服务已启动并固定引用' : '已引用原兼容实例' })
+        if ('plans' in result && !matchesScope(result)) return
+        const message = { verify: '环境已完成本机人工核对', start: '服务已启动并固定引用', reuse: '已引用原兼容实例', stop: '原实例已停止' }[action]
+        setReceipt({ generation, message })
         if ('plans' in result) setState({ generation, result })
         else await refresh()
       }
@@ -159,8 +216,76 @@ export function TaskApplicationServices({ query, expected, contextKey, runtimeAp
     } catch { if (live(generation)) setOperationError({ generation, message: '解绑结果尚未确认，请刷新原任务服务' }) }
     finally { busyRef.current = false; if (live(generation)) setBusy(null) }
   }
+  const sleep = async (): Promise<void> => {
+    if (!('sessionId' in scope) || !current?.references.length || !client.appRuntimeTaskSleep || busyRef.current) return
+    busyRef.current = true
+    projectionRead.current = null
+    requests.current += 1
+    setBusy({ generation, appId: '' })
+    setOperationError(null)
+    setReceipt(null)
+    try {
+      const result = await client.appRuntimeTaskSleep({ ...scope, referenceIds: current.references.map(use => use.id) })
+      if (!live(generation)) return
+      if (!result.ok) setOperationError({ generation, message: result.error })
+      else if (result.retained.length) {
+        const reasons = result.retained.map(item => {
+          const reference = current.references.find(use => use.id === item.referenceId)
+          return `${reference?.appId ?? '服务'} · ${item.reason}`
+        })
+        setOperationError({ generation, message: reasons.join('，') })
+      } else setReceipt({ generation, message: `已停止 ${result.stopped.length} 项，解绑 ${result.detached.length} 项` })
+      await refresh()
+    } catch {
+      if (live(generation)) setOperationError({ generation, message: '休眠结果待核对，请刷新服务' })
+    } finally {
+      busyRef.current = false
+      if (live(generation)) { setBusy(null); setLoading(false) }
+    }
+  }
+  if (member) {
+    const disabled = !available || isBusy || Boolean(currentError)
+    const initialRead = available && !current && !currentError
+    const services = <>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="flex-1 text-my-xs text-my-secondary">{current?.plans.length === 0 ? '暂无启动配置' : '本机服务'}</span>
+        {current?.plans.length === 0 && props.openTemplates && <Button size="sm" variant="soft"
+          disabled={disabled || loading} onClick={props.openTemplates}><FileUp size={13} />导入团队模板</Button>}
+        {client.appRuntimeTaskSleep && !!current?.references.length && <Button size="sm" variant="ghost" disabled={disabled || loading}
+          title="停止独占服务，解绑共享引用" onClick={() => void sleep()}>
+          {busy?.appId === '' ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <Moon size={13} />}休眠
+        </Button>}
+        <Button size="sm" variant="ghost" aria-label="刷新服务" title="刷新服务" disabled={!available || isBusy || (!!integrationId && loading)}
+          aria-disabled={!available || loading || isBusy} onClick={loading ? undefined : () => { setOperationError(null); void refresh() }}>
+          <RefreshCw size={13} className={loading ? 'motion-safe:animate-spin' : undefined} />
+        </Button>
+      </div>
+      {!available && <p role="alert" className="text-my-xs text-my-warning-text">请在桌面端打开服务</p>}
+      {currentError && <p role="alert" className="my-decision-enter break-words text-my-xs text-my-danger-text">{currentError}</p>}
+      {receipt?.generation === generation && <span role="status" className="sr-only">{receipt.message}</span>}
+      {current && <>
+        {current.referencesPartial && <p role="status" className="text-my-xs text-my-warning-text">请在运行中心核对缺失的引用</p>}
+        {current.plans.map((plan, index) => <MemberServiceRow key={plan.app.definition.id} plan={plan} index={index} single={!integrationId}
+          page={plan.instance && plan.id ? localPage(plan.app, !!integrationId) : null}
+          reference={current.references.find(use => use.appId === plan.app.definition.id &&
+            (use.root === current.root && use.runId === plan.app.run?.id ||
+              use.consumerRoot === current.root && use.checkId === plan.environment.id &&
+                plan.shared?.some(provider => provider.target.expectedRunId === use.runId && provider.target.root === use.root)))}
+          disabled={disabled} busy={isBusy && busy.appId === plan.app.definition.id}
+          operate={(action, referenceId, provider) => void operate(plan, action, referenceId, provider)} />)}
+        <MemberReferences references={current.references} plans={current.plans} disabled={disabled}
+          detach={reference => void detach(reference)} retry={plan => void operate(plan, 'reuse')} />
+      </>}
+    </>
+    return <section ref={section} aria-label="任务服务" className="mt-3 min-w-0 border-t border-my-line pt-2">
+      <LazyStage layout="flow" variant="subview" loading={initialRead} label="读取服务">
+        {services}
+      </LazyStage>
+    </section>
+  }
   return <section ref={section} aria-label="任务启动环境与服务" className="min-w-0 space-y-3">
     <header className="flex flex-wrap items-center gap-2"><h3 className="min-w-0 flex-1 text-my-sm font-medium text-my-primary">启动环境与服务</h3><Button variant="ghost" size="sm" disabled={!available || loading || isBusy} onClick={() => { setOperationError(null); void refresh() }}><RefreshCw size={13} className={loading ? 'animate-spin' : undefined} />刷新计划</Button></header>
+    {'query' in scope && <TaskRemoteRuntime {...scope} />}
     {!available && <p className="text-my-xs text-my-tertiary">桌面端接入任务运行服务后可核对本机启动计划</p>}
     {currentError && <p role="alert" className="my-application-message break-words text-my-danger-text">{currentError}</p>}
     {receipt?.generation === generation && <p role="status" className="break-words text-my-xs text-my-secondary">{receipt.message}</p>}

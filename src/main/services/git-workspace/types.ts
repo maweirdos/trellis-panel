@@ -9,6 +9,11 @@ export type GitWorkspaceOperationOptions = {
   validateContext?: () => Promise<void>
   /** Native resolver output only; renderer task IDs cannot establish this. */
   taskKey?: string
+  /** Main-owned task review. Selected working files are staged only in the private index. */
+  commitPaths?: string[]
+  expectedTree?: string
+  /** Undefined is ordinary manual push. Null requires an absent destination branch. */
+  expectedRemoteHead?: string | null
 }
 export interface RepositoryState {
   snapshot: GitWorkspaceSnapshot

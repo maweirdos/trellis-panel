@@ -83,6 +83,7 @@ export interface ListDocumentsParams {
 export interface UpdateDocumentPatch {
   title?: string
   content?: string
+  collectionId?: string
   tags?: string[]
   enabled?: boolean
   expectedContentHash?: string
@@ -876,21 +877,33 @@ export class TeamKbService {
       )
     }
 
-    if (patch.content !== undefined || patch.title !== undefined) {
+    let targetCollection: KbCollection | null = null
+    if (patch.collectionId !== undefined && patch.collectionId !== existing.collectionId) {
+      const candidate = this.engine.getCollection(patch.collectionId)
+      if (!candidate || candidate.projectId !== projectId) {
+        notFound('Target knowledge collection not found')
+      }
+      if (!this.canIngestIntoCollection(ctx, candidate)) {
+        forbidden('Current account cannot move documents into this collection')
+      }
+      targetCollection = candidate
+    }
+
+    if (patch.content !== undefined || patch.title !== undefined || targetCollection !== null) {
       await this.engine.upsertDocument({
         id: existing.id,
-        collectionId: existing.collectionId,
+        collectionId: targetCollection ? targetCollection.id : existing.collectionId,
         title: (patch.title ?? existing.title).trim(),
         content: patch.content ?? existing.content,
         format: existing.format,
         sourceKind: existing.sourceKind,
         sourceUri: existing.sourceUri,
         relativePath: existing.relativePath,
-        scope: existing.scope,
-        spaceId: existing.spaceId,
+        scope: targetCollection ? targetCollection.scope : existing.scope,
+        spaceId: targetCollection ? targetCollection.spaceId : existing.spaceId,
         projectId: existing.projectId,
         teamId: existing.teamId,
-        visibility: existing.visibility,
+        visibility: targetCollection ? targetCollection.visibility : existing.visibility,
         ownerId: existing.ownerId,
         ownerName: existing.ownerName,
         enabled: patch.enabled ?? existing.enabled,

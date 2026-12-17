@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { EXTERNAL_WORK_METHODS } from '../../../shared/daemon/method-manifest'
+import { EXTERNAL_WORK_METHODS, JENKINS_WORKSPACE_METHODS } from '../../../shared/daemon/method-manifest'
 import { runtimeWireSchema } from '../../../shared/daemon/wire'
 import { legacyIntegrationRequestSchema, legacyIntegrationResultSchema, LEGACY_INTEGRATION_MUTATIONS } from '../../../shared/integration-native'
 import { feishuWorkspaceFile } from '../../services/integrations/workspace-state'
@@ -8,6 +8,7 @@ import { ExtensionHost } from '../../platform/extension-host'
 import type { NotificationFormatter } from '../../services/integrations/notification-format'
 import { DaemonError } from '../../platform/errors'
 import { installExternalWorkDomain } from '../external-work'
+import { installJenkinsDomain } from '../jenkins'
 import { createIntegrationWorkspaces } from '../integration-workspaces'
 import { workspaceContributions } from '../provider-contributions'
 import { createLegacyIntegrationActions } from '../integration-legacy'
@@ -36,6 +37,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Integ
     }
   })
   const workspaces = createIntegrationWorkspaces(ports)
+  const jenkins = ports.providers.mount(JENKINS_WORKSPACE_METHODS, domain => installJenkinsDomain(domain, ports))
   const external = ports.providers.mount(EXTERNAL_WORK_METHODS, domain => installExternalWorkDomain({
     domain,
     assertOwner: () => ports.assertOwner(),
@@ -82,6 +84,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Integ
     closeAdmission() { legacy.shutdown() },
     async shutdown() {
       legacy.shutdown()
+      jenkins.dispose()
       external.dispose()
       const results = await Promise.allSettled([extensions.shutdown(), workspaces.shutdown()])
       const failures = results.filter(result => result.status === 'rejected')

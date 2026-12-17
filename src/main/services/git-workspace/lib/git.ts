@@ -26,7 +26,9 @@ export function redactGitText(text: string): string {
 
 export function runGit(root: string, args: string[], options: GitCommandOptions = {}): Promise<GitCommandResult> {
   const env = { ...process.env }
-  for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i.test(key)) delete env[key]
+  // The native launcher overlays this environment on process.env. Keep explicit
+  // undefined entries so inherited redirections are removed from both runners.
+  for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+)$/i.test(key)) env[key] = undefined
   Object.assign(env, { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1' })
   if (options.indexFile) env.GIT_INDEX_FILE = options.indexFile
   const configs = [
@@ -43,12 +45,14 @@ export function runGit(root: string, args: string[], options: GitCommandOptions 
     ...(options.network ? [] : ['protocol.allow=never']),
     ...(options.config ?? [])
   ]
-  const mutating = ['add', 'restore', 'update-index', 'read-tree', 'write-tree', 'commit-tree', 'update-ref', 'hook', 'branch', 'switch', 'push', 'fetch', 'pull'].includes(args[0])
+  const mutating = ['add', 'restore', 'update-index', 'read-tree', 'write-tree', 'merge-tree', 'commit-tree', 'update-ref', 'hook', 'branch', 'switch', 'push', 'fetch', 'pull'].includes(args[0])
     || args[0] === 'config' && !args.some(arg => ['--get', '--get-regexp', '--get-all', '--list'].includes(arg))
   if (mutating) {
     const owner = nextWorkcopyCommand()
     if (!owner) return Promise.reject(new GitWorkspaceError(IpcErrorCode.Denied, 'Git 写命令需要原生工作副本登记。'))
     if (options.input !== undefined) return Promise.reject(new GitWorkspaceError(IpcErrorCode.Denied, '此 Git 写命令尚无有界原生输入契约，未执行。'))
+    const checkout = args[0] === 'read-tree' && args.includes('-u')
+    const publishes = checkout || ['push', 'fetch', 'pull', 'update-ref'].includes(args[0])
     return runNativeWorkcopyCommand(root, {
       operationId: owner.operationId, executable: 'git', args: ['--no-optional-locks', '--literal-pathspecs', ...configs.flatMap(item => ['-c', item]), ...args],
       env, lease: owner.lease, redactOutput: redactGitText, maxOutputBytes: options.maxBytes ?? GIT_WORKSPACE_LIMITS.outputBytes, maxErrorBytes: 32768,
@@ -61,8 +65,15 @@ export function runGit(root: string, args: string[], options: GitCommandOptions 
       }
       if (result.failedToStart || result.code === null) throw new GitWorkspaceError(IpcErrorCode.NotFound, 'Git 原生命令未能启动')
       const value = { stdout: result.stdout, stderr: redactGitText(result.stderr), code: result.code }
-      if (value.code !== 0 && !options.allowFailure) throw new GitWorkspaceError(IpcErrorCode.Io, value.stderr.trim() || 'Git 操作失败')
+      if (value.code !== 0 && !options.allowFailure) {
+        if (checkout) throw new GitWorkspaceError(IpcErrorCode.Conflict, '工作文件更新未完成，请在 IDE 中核对当前改动', { uncertain: true })
+        throw new GitWorkspaceError(IpcErrorCode.Io, value.stderr.trim() || 'Git 操作失败')
+      }
       return value
+    }, (error: unknown) => {
+      // A native receipt write can fail after Git has already changed a ref or files.
+      if (publishes) throw new GitWorkspaceError(IpcErrorCode.Io, 'Git 写入回执未确认，请先核对实际结果', { uncertain: true })
+      throw error
     })
   }
   return new Promise((accept, reject) => {

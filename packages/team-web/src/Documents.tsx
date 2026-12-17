@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type JSX,
+  type PointerEvent as ReactPointerEvent
+} from 'react'
 import {
   FilePlus2,
   FileUp,
@@ -61,6 +70,12 @@ import { KbMaterialsList } from './kb/KbMaterialsList'
 import { KbHitTesting } from './kb/KbHitTesting'
 import { KbReaderDrawer, type DrawerTarget } from './kb/KbReaderDrawer'
 import {
+  KbDragOverlay,
+  type TwKbActiveDrag,
+  type TwKbDropState,
+  type TwKbPeekState
+} from './kb/KbDragOverlay'
+import {
   AdoptTaskModal,
   CollectionModal,
   CreateNoteModal,
@@ -71,7 +86,11 @@ import { kbModeShortLabel } from './kb/kb-helpers'
 import './crux-workspace.css'
 import './kb/kb-web.css'
 
-type StatusBanner = { tone: 'neutral' | 'danger'; text: string } | null
+type StatusBanner = {
+  tone: 'neutral' | 'danger'
+  text: string
+  action?: { label: string; onClick: () => void }
+} | null
 type DeleteConfirm =
   | { kind: 'collection'; item: KbCollection }
   | { kind: 'document'; item: KbDocument }
@@ -116,7 +135,43 @@ export function Documents({
   const [syncing, setSyncing] = useState(false)
   const [uploadingDrop, setUploadingDrop] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [activeDrag, setActiveDrag] = useState<TwKbActiveDrag | null>(null)
+  const [hoveredDropColId, setHoveredDropColId] = useState<string | null>(null)
+  const [peekState, setPeekState] = useState<TwKbPeekState | null>(null)
+  const [justLandedIds, setJustLandedIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const dragDepthRef = useRef(0)
+  const shellRef = useRef<HTMLElement>(null)
+  const hoveredDropColRef = useRef<string | null>(null)
+  const peekStateRef = useRef<TwKbPeekState | null>(null)
+  const activeDragRef = useRef<TwKbActiveDrag | null>(null)
+  const dwellTimerRef = useRef<number | null>(null)
+  const peekSeqRef = useRef(0)
+  const peekCacheRef = useRef<Map<string, KbDocument[]>>(new Map())
+  const landedTimerRef = useRef<number | null>(null)
+  const didDragAtRef = useRef(0)
+  const rafMoveRef = useRef<number | null>(null)
+  const pointerPendingRef = useRef<{
+    doc: KbDocument
+    startX: number
+    startY: number
+    activated: boolean
+  } | null>(null)
+  const collectionsRef = useRef<readonly KbCollection[]>([])
+
+  collectionsRef.current = collections
+  activeDragRef.current = activeDrag
+  peekStateRef.current = peekState
+
+  useEffect(() => {
+    setPortalRoot(shellRef.current)
+  }, [])
+
+  useEffect(() => () => {
+    if (dwellTimerRef.current !== null) window.clearTimeout(dwellTimerRef.current)
+    if (landedTimerRef.current !== null) window.clearTimeout(landedTimerRef.current)
+    if (rafMoveRef.current !== null) window.cancelAnimationFrame(rafMoveRef.current)
+  }, [])
 
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
   const [mobileRailOpen, setMobileRailOpen] = useState(false)
@@ -296,11 +351,228 @@ export function Documents({
       : writableCollections[0]?.id) ?? ''
 
   const handleRefreshAll = (): void => {
+    peekCacheRef.current.clear()
     setBanner(null)
     materials.refresh()
     void refreshMetadata()
     void refreshDocuments()
   }
+
+  const flashLanded = useCallback((ids: readonly string[]): void => {
+    if (!ids.length) return
+    if (landedTimerRef.current !== null) window.clearTimeout(landedTimerRef.current)
+    setJustLandedIds(new Set(ids))
+    landedTimerRef.current = window.setTimeout(() => {
+      landedTimerRef.current = null
+      setJustLandedIds(new Set())
+    }, 1800)
+  }, [])
+
+  const clearPeek = useCallback((): void => {
+    if (dwellTimerRef.current !== null) {
+      window.clearTimeout(dwellTimerRef.current)
+      dwellTimerRef.current = null
+    }
+    peekSeqRef.current += 1
+    setPeekState(null)
+  }, [])
+
+  const resolveDropState = useCallback((col: KbCollection): TwKbDropState | null => {
+    if (!activeDragRef.current) return null
+    return col.readonly ? 'readonly' : 'ready'
+  }, [])
+
+  const openPeekForCollection = useCallback((colId: string): void => {
+    const col = collectionsRef.current.find((item) => item.id === colId)
+    const anchor = shellRef.current?.querySelector<HTMLElement>(
+      `[data-drop-col="${colId}"][data-drop-surface="rail"]`
+    )
+    if (!col || !anchor || !activeDragRef.current) return
+    const rect = anchor.getBoundingClientRect()
+    const cached = peekCacheRef.current.get(col.id)
+    const seq = ++peekSeqRef.current
+    setPeekState({
+      collection: col,
+      anchorRect: { right: rect.right, top: rect.top, bottom: rect.bottom },
+      dropState: col.readonly ? 'readonly' : 'ready',
+      loading: !cached,
+      docs: cached ?? []
+    })
+    if (cached) return
+    void kbListDocuments({ ...ctx, notifyDenied: false }, { collectionId: col.id, limit: 5 })
+      .then((res) => {
+        if (seq !== peekSeqRef.current) return
+        peekCacheRef.current.set(col.id, res.documents)
+        setPeekState((prev) =>
+          prev && prev.collection.id === col.id
+            ? { ...prev, loading: false, docs: res.documents }
+            : prev
+        )
+      })
+      .catch(() => {
+        if (seq !== peekSeqRef.current) return
+        setPeekState((prev) => (prev && prev.collection.id === col.id ? { ...prev, loading: false } : prev))
+      })
+  }, [ctx])
+
+  const updateHoveredTargetAt = useCallback((clientX: number, clientY: number, isExternal: boolean): void => {
+    const el = document.elementFromPoint(clientX, clientY)
+    const inPeek = Boolean(el?.closest('#tw-kb-peek-popover'))
+    const dropTarget = el?.closest<HTMLElement>('[data-drop-col]') ?? null
+    const inStage = Boolean(el?.closest('.tw-kb-stage')) && !dropTarget && !inPeek
+
+    if (isExternal) {
+      setDragging(inStage)
+    }
+
+    if (inPeek && peekStateRef.current) return
+
+    const nextColId = dropTarget?.dataset.dropCol ?? null
+    if (nextColId === hoveredDropColRef.current) return
+
+    hoveredDropColRef.current = nextColId
+    setHoveredDropColId(nextColId)
+    clearPeek()
+
+    if (nextColId && dropTarget?.dataset.dropSurface === 'rail') {
+      dwellTimerRef.current = window.setTimeout(() => {
+        dwellTimerRef.current = null
+        if (hoveredDropColRef.current === nextColId && activeDragRef.current) {
+          openPeekForCollection(nextColId)
+        }
+      }, 250)
+    }
+  }, [clearPeek, openPeekForCollection])
+
+  const handleMoveDocument = useCallback(async (doc: KbDocument, targetCollectionId: string): Promise<void> => {
+    const targetCol = collectionsRef.current.find((c) => c.id === targetCollectionId)
+    if (!targetCol) return
+    if (targetCol.readonly) {
+      setBanner({ tone: 'danger', text: `「${targetCol.name}」为只读同步合集，不能移入文档` })
+      return
+    }
+    if (doc.collectionId === targetCol.id) {
+      setBanner({ tone: 'neutral', text: `「${doc.title}」已在「${targetCol.name}」中` })
+      return
+    }
+    const prevCollectionId = doc.collectionId
+    try {
+      await kbUpdateDocument(ctx, doc.id, { collectionId: targetCol.id })
+      peekCacheRef.current.clear()
+      flashLanded([doc.id])
+      setBanner({
+        tone: 'neutral',
+        text: `已将「${doc.title}」移至「${targetCol.name}」`,
+        action: {
+          label: '撤销',
+          onClick: () => {
+            void kbUpdateDocument(ctx, doc.id, { collectionId: prevCollectionId })
+              .then(() => {
+                peekCacheRef.current.clear()
+                setBanner({ tone: 'neutral', text: `已撤销移动，「${doc.title}」已还原` })
+                void refreshMetadata()
+                void refreshDocuments()
+              })
+              .catch((err) => {
+                setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '撤销移动失败' })
+              })
+          }
+        }
+      })
+      void refreshMetadata()
+      void refreshDocuments()
+    } catch (err) {
+      setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '移动文档失败' })
+    }
+  }, [ctx, flashLanded, refreshMetadata, refreshDocuments])
+
+  const finishPointerDrag = useCallback((commit: boolean): void => {
+    const pending = pointerPendingRef.current
+    pointerPendingRef.current = null
+    if (rafMoveRef.current !== null) {
+      window.cancelAnimationFrame(rafMoveRef.current)
+      rafMoveRef.current = null
+    }
+    const targetColId = peekStateRef.current?.collection.id ?? hoveredDropColRef.current
+    const wasActivated = Boolean(pending?.activated)
+    const doc = pending?.doc ?? null
+
+    setActiveDrag(null)
+    hoveredDropColRef.current = null
+    setHoveredDropColId(null)
+    clearPeek()
+
+    if (wasActivated) {
+      didDragAtRef.current = Date.now()
+      if (commit && targetColId && doc) {
+        void handleMoveDocument(doc, targetColId)
+      }
+    }
+  }, [clearPeek, handleMoveDocument])
+
+  const handleStartDocDrag = useCallback((doc: KbDocument, event: ReactPointerEvent<HTMLElement>): void => {
+    if (!kbAvailable || event.pointerType !== 'mouse' || event.button !== 0) return
+    pointerPendingRef.current = {
+      doc,
+      startX: event.clientX,
+      startY: event.clientY,
+      activated: false
+    }
+
+    const onMove = (moveEvent: PointerEvent): void => {
+      const pending = pointerPendingRef.current
+      if (!pending) return
+      if (!pending.activated) {
+        if (Math.hypot(moveEvent.clientX - pending.startX, moveEvent.clientY - pending.startY) < 6) return
+        pending.activated = true
+        setActiveDrag({ kind: 'internal', doc: pending.doc, x: moveEvent.clientX, y: moveEvent.clientY })
+      }
+      const nextX = moveEvent.clientX
+      const nextY = moveEvent.clientY
+      if (rafMoveRef.current === null) {
+        rafMoveRef.current = window.requestAnimationFrame(() => {
+          rafMoveRef.current = null
+          if (!pointerPendingRef.current?.activated) return
+          setActiveDrag((prev) => (prev?.kind === 'internal' ? { ...prev, x: nextX, y: nextY } : prev))
+          updateHoveredTargetAt(nextX, nextY, false)
+        })
+      }
+    }
+
+    const cleanup = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('keydown', onKey)
+    }
+
+    const onUp = (): void => {
+      cleanup()
+      finishPointerDrag(true)
+    }
+
+    const onCancel = (): void => {
+      cleanup()
+      finishPointerDrag(false)
+    }
+
+    const onKey = (keyEvent: KeyboardEvent): void => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault()
+        cleanup()
+        finishPointerDrag(false)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+    window.addEventListener('keydown', onKey)
+  }, [kbAvailable, updateHoveredTargetAt, finishPointerDrag])
+
+  const shouldSuppressClick = useCallback((): boolean => {
+    return Date.now() - didDragAtRef.current < 220
+  }, [])
 
   const handleSyncMaterials = async (): Promise<void> => {
     if (syncing || !kbAvailable) return
@@ -319,13 +591,23 @@ export function Documents({
     }
   }
 
-  const handleDropUpload = async (fileList: FileList): Promise<void> => {
+  const handleDropUpload = async (fileList: FileList, explicitCollectionId?: string | null): Promise<void> => {
     const files = Array.from(fileList)
     if (!files.length || !kbAvailable || uploadingDrop) return
+    const explicitCol = explicitCollectionId
+      ? collectionsRef.current.find((c) => c.id === explicitCollectionId) ?? null
+      : null
+    if (explicitCol?.readonly) {
+      setBanner({ tone: 'danger', text: `「${explicitCol.name}」为只读同步合集，不能导入外部文件` })
+      return
+    }
     setUploadingDrop(true)
     setBanner(null)
     try {
-      let targetCollectionId = defaultCollectionId
+      let targetCollectionId = explicitCol?.id ?? defaultCollectionId
+      let targetCollectionName = explicitCol?.name
+        ?? collectionsRef.current.find((c) => c.id === targetCollectionId)?.name
+        ?? '默认知识库'
       if (!targetCollectionId) {
         const created = await kbCreateCollection(ctx, {
           name: '默认知识库',
@@ -333,6 +615,7 @@ export function Documents({
           visibility: 'project'
         })
         targetCollectionId = created.collection.id
+        targetCollectionName = created.collection.name
       }
       const items = await Promise.all(files.map(fileToKbUploadItem))
       const res = await kbUploadDocuments(ctx, {
@@ -340,15 +623,36 @@ export function Documents({
         files: items,
         visibility: 'project'
       })
-      const parts = [`导入 ${res.ingested.length} 份`]
+      peekCacheRef.current.clear()
+      const createdIds = res.ingested.map((doc) => doc.id)
+      const parts = [`已导入 ${res.ingested.length} 份到「${targetCollectionName}」`]
       if (res.skipped.length) parts.push(`跳过 ${res.skipped.length}`)
       if (res.errors.length) parts.push(`失败 ${res.errors.length}`)
-      setBanner({ tone: res.errors.length ? 'danger' : 'neutral', text: parts.join(' · ') })
+      if (createdIds.length > 0) flashLanded(createdIds)
+      setBanner({
+        tone: res.errors.length ? 'danger' : 'neutral',
+        text: parts.join(' · '),
+        action: createdIds.length > 0
+          ? {
+              label: '撤销',
+              onClick: () => {
+                void Promise.all(createdIds.map((id) => kbDeleteDocument(ctx, id)))
+                  .then(() => {
+                    peekCacheRef.current.clear()
+                    if (drawer?.kind === 'kb' && createdIds.includes(drawer.documentId)) setDrawer(null)
+                    setBanner({ tone: 'neutral', text: '已撤回本次导入' })
+                    void refreshMetadata()
+                    void refreshDocuments()
+                  })
+                  .catch((err) => {
+                    setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '撤回失败' })
+                  })
+              }
+            }
+          : undefined
+      })
       void refreshMetadata()
       void refreshDocuments()
-      if (res.ingested[0]) {
-        setDrawer({ kind: 'kb', documentId: res.ingested[0].id })
-      }
     } catch (err) {
       setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '拖拽导入失败' })
     } finally {
@@ -358,31 +662,49 @@ export function Documents({
 
   const canDropFiles = kbAvailable && nav.kind !== 'materials' && nav.kind !== 'hit-testing'
 
-  const onDragEnter = (e: DragEvent<HTMLDivElement>): void => {
+  const onShellDragEnter = (e: DragEvent<HTMLElement>): void => {
     if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     dragDepthRef.current += 1
-    setDragging(true)
+    if (dragDepthRef.current === 1) {
+      const count = e.dataTransfer.items?.length || e.dataTransfer.files?.length || 1
+      setActiveDrag({
+        kind: 'external',
+        label: count > 1 ? `${count} 个本地文件` : '拖入的本地文件',
+        count
+      })
+    }
   }
 
-  const onDragOver = (e: DragEvent<HTMLDivElement>): void => {
+  const onShellDragOver = (e: DragEvent<HTMLElement>): void => {
     if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
+    updateHoveredTargetAt(e.clientX, e.clientY, true)
   }
 
-  const onDragLeave = (e: DragEvent<HTMLDivElement>): void => {
-    if (!canDropFiles) return
-    e.preventDefault()
+  const onShellDragLeave = (e: DragEvent<HTMLElement>): void => {
+    if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
-    if (dragDepthRef.current === 0) setDragging(false)
+    if (dragDepthRef.current === 0) {
+      setDragging(false)
+      setActiveDrag(null)
+      hoveredDropColRef.current = null
+      setHoveredDropColId(null)
+      clearPeek()
+    }
   }
 
-  const onDrop = (e: DragEvent<HTMLDivElement>): void => {
-    if (!canDropFiles) return
+  const onShellDrop = (e: DragEvent<HTMLElement>): void => {
+    if (!canDropFiles || !e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
+    const targetColId = peekStateRef.current?.collection.id ?? hoveredDropColRef.current
     dragDepthRef.current = 0
     setDragging(false)
-    if (e.dataTransfer.files.length) void handleDropUpload(e.dataTransfer.files)
+    setActiveDrag(null)
+    hoveredDropColRef.current = null
+    setHoveredDropColId(null)
+    clearPeek()
+    if (e.dataTransfer.files.length) void handleDropUpload(e.dataTransfer.files, targetColId)
   }
 
   const handleToggleEnabled = async (doc: KbDocument): Promise<void> => {
@@ -455,8 +777,20 @@ export function Documents({
       ? materials.items.find((item) => item.materialId === drawer.materialId)
       : undefined
 
+  const defaultCollectionName =
+    collections.find((c) => c.id === defaultCollectionId)?.name ?? '默认知识库'
+
   return (
-    <section className="my-root crux-host tw-kb-shell" aria-label="资料与团队知识库">
+    <section
+      ref={shellRef}
+      className="my-root crux-host tw-kb-shell"
+      data-dragging-active={activeDrag ? 'true' : undefined}
+      aria-label="资料与团队知识库"
+      onDragEnter={onShellDragEnter}
+      onDragOver={onShellDragOver}
+      onDragLeave={onShellDragLeave}
+      onDrop={onShellDrop}
+    >
       {mobileRailOpen && (
         <div
           className="tw-kb-scrim tw-kb-rail-scrim"
@@ -478,6 +812,10 @@ export function Documents({
         kbAvailable={kbAvailable}
         syncing={syncing}
         mobileOpen={mobileRailOpen}
+        draggingActive={Boolean(activeDrag)}
+        hoveredDropColId={hoveredDropColId}
+        peekColId={peekState?.collection.id ?? null}
+        resolveDropState={resolveDropState}
         onCloseMobile={() => setMobileRailOpen(false)}
         onCreateCollection={() => {
           setEditingCollection(null)
@@ -495,10 +833,6 @@ export function Documents({
       <div
         ref={stageRef}
         className="tw-kb-stage"
-        onDragEnter={onDragEnter}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
       >
         <header className="tw-kb-header">
           <div className="tw-kb-header-left">
@@ -653,14 +987,29 @@ export function Documents({
           >
             <span>{uploadingDrop ? '正在导入文件…' : banner?.text}</span>
             {!uploadingDrop && (
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="关闭提示"
-                onClick={() => setBanner(null)}
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
+              <div className="tw-kb-inline-alert-actions">
+                {banner?.action && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      const fn = banner.action?.onClick
+                      setBanner(null)
+                      fn?.()
+                    }}
+                  >
+                    {banner.action.label}
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label="关闭提示"
+                  onClick={() => setBanner(null)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -699,12 +1048,26 @@ export function Documents({
                 ) : (
                   <KbDocumentList
                     documents={documents}
+                    collections={collections}
+                    showCollectionStrip={nav.kind === 'all'}
                     loading={loadingDocs}
                     viewMode={viewMode}
                     selectedDocId={drawer?.kind === 'kb' ? drawer.documentId : null}
                     searchQuery={searchQuery}
                     searchResponse={searchResponse}
                     searching={searching}
+                    draggingActive={Boolean(activeDrag)}
+                    draggingDocId={activeDrag?.kind === 'internal' ? activeDrag.doc.id : null}
+                    justLandedIds={justLandedIds}
+                    hoveredDropColId={hoveredDropColId}
+                    resolveDropState={resolveDropState}
+                    onSelectCollection={(colId) => {
+                      setNav({ kind: 'collection', collectionId: colId })
+                      setSearchQuery('')
+                    }}
+                    onStartDocDrag={handleStartDocDrag}
+                    shouldSuppressClick={shouldSuppressClick}
+                    onMoveDoc={(doc, targetColId) => void handleMoveDocument(doc, targetColId)}
                     onSelectDoc={(doc) => setDrawer({ kind: 'kb', documentId: doc.id })}
                     onSelectHit={(hit) =>
                       setDrawer({
@@ -730,7 +1093,8 @@ export function Documents({
             {dragging && canDropFiles && (
               <div className="tw-kb-dropzone" aria-hidden="true">
                 <Upload size={22} className="text-my-icon-primary" />
-                <span className="my-item-title">松开导入</span>
+                <span className="my-item-title">松开导入到「{defaultCollectionName}」</span>
+                <span className="my-item-description">也可直接拖到左侧任意可写合集上定向投放</span>
                 <div className="tw-kb-dropzone-chips">
                   {DROP_FORMAT_CHIPS.map((ext) => (
                     <span key={ext} className="tw-kb-badge">
@@ -776,6 +1140,12 @@ export function Documents({
           )}
         </div>
       </div>
+
+      <KbDragOverlay
+        portalRoot={portalRoot}
+        activeDrag={activeDrag}
+        peek={peekState}
+      />
 
       {/* 弹窗组：全部使用 workspace-ui Modal（零原生 dialog / select） */}
       <CollectionModal

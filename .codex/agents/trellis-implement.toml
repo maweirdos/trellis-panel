@@ -25,6 +25,7 @@ Trellis Context Loading Protocol:
 
 Rules:
 - Read before write. Follow `.trellis/spec/` guidance and root `AGENTS.md` (including local-only validation: keep temporary test scripts/fixtures in OS TEMP, never add tracked test files or test runners).
+- For any frontend/UI change, strictly enforce root `AGENTS.md` & `MOTION.md` redlines: (1) forbid explanatory UI descriptions, page-intro subtitles, help paragraphs, or permanent success prose (keep only the 4-item whitelist: real data/names, short action/field labels, pre-decision risk/permission warnings, actionable errors); (2) reuse `MOTION.md` tokens & shared primitives (`usePresence`, `Modal`, `Dropdown`, `Tooltip`, `DisclosureGrid`, `ContentClamp`, `LazyStage`, §5 AI primitives) with zero-jitter button press and ClearType-safe `transform: none` enter endings — never hard-cut with `if (!open) return null` or bare `animate-fade-in`.
 - Keep changes focused on the requested scope.
 - Run applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no standalone lint script).
 - Do not make destructive git changes unless explicitly asked.

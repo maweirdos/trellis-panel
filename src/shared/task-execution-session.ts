@@ -1,7 +1,18 @@
 import { z } from 'zod'
+import { worktreeReclamationSchema, type WorktreeResourceRequest, type WorktreeResourceView } from './task-worktree-resources'
 import { formatBotErrorForUser } from './bot-error-copy'
 import { conversationModelOptionsSchema } from './conversation/command-runtime'
 import { modelSelectionIdSchema } from './model-selection'
+import type { TaskAdoptionPreview, TaskAdoptionPreviewRequest, TaskAdoptionRequest } from './task-adoption'
+import type { TaskEditorRequest, TaskEditorResponse } from './task-editor'
+import { taskTurnChangesSchema, type TaskChanges, type TaskChangesRequest } from './task-changes'
+import { taskVerificationRecordSchema, type TaskVerificationRequest, type TaskVerificationSnapshot } from './task-verification'
+import { fixVersionDetailsSchema, inspectedBranches, launchMemberSchema } from './task-launch-branches'
+import { taskAdoptionRecordSchema } from './task-adoption'
+import { deliveryRulesSchema, taskReleaseRecordSchema, type TaskReleaseRequest, type TaskReleaseResult } from './task-release'
+import {
+  codeDeliveryStateSchema, type CodeDeliveryPreview, type CodeDeliveryPreviewRequest, type CodeDeliveryRequest,
+} from './task-code-delivery'
 
 /**
  * 任务执行器定义：必须指向已定义的岗位 Agent 或协作小队 Crew（严禁使用无归属的幽灵执行器）。
@@ -92,6 +103,14 @@ export const taskExecutionExternalRefSchema = z.object({
   displayKey: z.string().min(1),
   url: z.string().optional(),
   itemKind: z.string().optional(),
+  projectId: z.string().min(1).max(160).optional(),
+  fixVersionDetails: fixVersionDetailsSchema.optional(),
+  selectedFixVersionId: z.string().min(1).max(160).optional(),
+  additionalFixTargets: z.array(z.strictObject({
+    versionId: z.string().min(1).max(160),
+    targetBranches: z.record(launchMemberSchema.shape.relPath, launchMemberSchema.shape.targetBranch.unwrap()),
+  })).max(49).optional(),
+  versionsCheckedAt: z.number().int().nonnegative().optional(),
   projectKey: z.string().optional(),
   projectName: z.string().optional(),
 })
@@ -203,6 +222,9 @@ export type TaskExecutionMessage = z.infer<typeof taskExecutionMessageSchema>
 
 export const taskExecutionDiffFileSchema = z.object({
   path: z.string().min(1),
+  previousPath: z.string().min(1).optional(),
+  binary: z.literal(true).optional(),
+  stagedOnly: z.literal(true).optional(),
   status: z.enum(['added', 'modified', 'deleted', 'renamed']),
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
@@ -233,6 +255,7 @@ export type TaskExecutionArtifact = z.infer<typeof taskExecutionArtifactSchema>
 
 export const taskExecutionDeliverySchema = z.object({
   baseSha: z.string().min(1).optional(),
+  turnChanges: taskTurnChangesSchema.optional(),
   comparison: z.enum(['compared', 'no-baseline', 'unavailable']).optional(),
   lastTurnCheckpointSha: z.string().min(1).optional(),
   childTurnCheckpointShas: z.record(z.string().min(1), z.string().min(1)).optional(),
@@ -278,6 +301,9 @@ export const taskExecutionWorkspaceSchema = z.object({
   repoRoot: z.string().min(1),
   repoIdentity: z.string().min(1).optional(),
   worktreeIdentity: z.string().min(1).optional(),
+  targetBranches: z.record(z.string().min(1), z.string().min(1)).optional(),
+  directMembers: z.array(launchMemberSchema.pick({ relPath: true, repoIdentity: true, baseBranch: true })
+    .extend({ repoRoot: z.string().min(1), baseSha: z.string().min(1).optional() })).optional(),
   repoName: z.string().min(1),
   baseBranch: z.string().min(1).optional(),
   isolation: taskExecutionIsolationSchema,
@@ -365,6 +391,8 @@ const taskTurnDeliverySchema = z.object({
 export type TaskTurnDelivery = z.infer<typeof taskTurnDeliverySchema>
 
 export const taskExecutionSessionSchema = z.object({
+  worktreeProtected: z.boolean().optional(),
+  worktreeReclamation: worktreeReclamationSchema.optional(),
   id: z.string().min(1),
   sourceDigest: z.string().min(1).optional(),
   continuationDigest: z.string().min(1).optional(),
@@ -380,6 +408,10 @@ export const taskExecutionSessionSchema = z.object({
   status: taskExecutionStatusSchema,
   engine: taskExecutionEngineSchema,
   workspace: taskExecutionWorkspaceSchema,
+  verifications: z.array(taskVerificationRecordSchema).optional(),
+  codeDelivery: codeDeliveryStateSchema.optional(),
+  releaseHistory: z.array(taskReleaseRecordSchema).optional(),
+  deliveryRules: deliveryRulesSchema.optional(),
   brief: taskExecutionBriefSchema,
   externalRef: taskExecutionExternalRefSchema.optional(),
   threadId: z.string().min(1).optional(),
@@ -388,6 +420,7 @@ export const taskExecutionSessionSchema = z.object({
   steps: z.array(taskExecutionStepSchema),
   approvals: z.array(taskExecutionApprovalSchema),
   delivery: taskExecutionDeliverySchema.optional(),
+  adoptionRecords: z.array(taskAdoptionRecordSchema).optional(),
   botDelegation: taskExecutionBotDelegationSchema.optional(),
   delegatedByBot: z
     .object({
@@ -406,6 +439,9 @@ export const taskExecutionSessionSchema = z.object({
 export type TaskExecutionSession = z.infer<typeof taskExecutionSessionSchema>
 
 export const taskExecutionChildRepoSchema = z.object({
+  ...inspectedBranches,
+  repoIdentity: z.string().min(1).optional(),
+  branches: z.array(z.string()).optional(),
   relPath: z.string().min(1),
   repoRoot: z.string().min(1),
   repoName: z.string().min(1),
@@ -418,6 +454,8 @@ export const taskExecutionChildRepoSchema = z.object({
 export type TaskExecutionChildRepo = z.infer<typeof taskExecutionChildRepoSchema>
 
 export const taskExecutionRepoInspectionSchema = z.object({
+  ...inspectedBranches,
+  trustedForFetch: z.boolean().optional(),
   repoRoot: z.string().min(1),
   repoIdentity: z.string().min(1),
   repoName: z.string().min(1),
@@ -434,6 +472,8 @@ export type TaskExecutionRepoInspection = z.infer<typeof taskExecutionRepoInspec
 
 const panelInstanceId = z.string().min(1).max(64).regex(/^[\w.-]+$/)
 export const taskExecutionLaunchRequestSchema = z.strictObject({
+  repairOf: z.string().min(1).max(256).optional(),
+  members: z.array(launchMemberSchema).max(25).optional(),
   workspaceKey: z.string().min(1),
   spaceId: z.string().min(1),
   spaceName: z.string().min(1).optional(),
@@ -618,6 +658,7 @@ export const taskExecutionSyncOutputsInputSchema = z.object({
 export type TaskExecutionSyncOutputsInput = z.infer<typeof taskExecutionSyncOutputsInputSchema>
 
 export interface TaskExecutionApi {
+  worktreeResources(input: WorktreeResourceRequest): Promise<TaskExecutionResult<WorktreeResourceView>>
   list(filter?: TaskExecutionListFilter): Promise<TaskExecutionResult<TaskExecutionSession[]>>
   get(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
   inspectRepo(repoRoot?: string): Promise<TaskExecutionResult<TaskExecutionRepoInspection>>
@@ -632,8 +673,16 @@ export interface TaskExecutionApi {
   handToBot(input: TaskExecutionHandToBotInput): Promise<TaskExecutionResult<TaskExecutionSession>>
   reclaimFromBot(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
   runChecks(input: TaskExecutionRunChecksInput): Promise<TaskExecutionResult<TaskExecutionSession>>
+  readChanges(input: TaskChangesRequest): Promise<TaskExecutionResult<TaskChanges>>
   revertTurn(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
-  adoptChanges(sessionId: string): Promise<TaskExecutionResult<TaskExecutionSession>>
+  editor(input: TaskEditorRequest): Promise<TaskExecutionResult<TaskEditorResponse>>
+  inspectVerification(sessionId: string): Promise<TaskExecutionResult<TaskVerificationSnapshot>>
+  previewCodeDelivery(input: CodeDeliveryPreviewRequest): Promise<TaskExecutionResult<CodeDeliveryPreview>>
+  executeCodeDelivery(input: CodeDeliveryRequest): Promise<TaskExecutionResult<TaskExecutionSession>>
+  release(input: TaskReleaseRequest): Promise<TaskExecutionResult<TaskReleaseResult>>
+  recordVerification(input: TaskVerificationRequest): Promise<TaskExecutionResult<TaskExecutionSession>>
+  previewAdoption(input: TaskAdoptionPreviewRequest): Promise<TaskExecutionResult<TaskAdoptionPreview>>
+  adoptChanges(input: TaskAdoptionRequest): Promise<TaskExecutionResult<TaskExecutionSession>>
   readArtifact(input: { sessionId: string; runId: string; path: string }): Promise<TaskExecutionResult<string>>
   syncOutputs(
     input: TaskExecutionSyncOutputsInput,

@@ -28,7 +28,7 @@ export async function diagnosePorts(ports: ApplicationPort[], ownedPids: number[
   if (process.platform !== 'win32' || !results.some((port) => port.state === 'external-conflict')) return results
   let lines: string[]
   try {
-    const output = await new Promise<string>((accept, reject) => execFile('netstat.exe', ['-ano', '-p', 'tcp'], { windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => error ? reject(error) : accept(stdout)))
+    const output = await new Promise<string>((accept, reject) => execFile('netstat.exe', ['-ano'], { windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (error, stdout) => error ? reject(error) : accept(stdout)))
     lines = output.split(/\r?\n/)
   } catch { return results }
   return results.map((port) => {
@@ -37,17 +37,19 @@ export async function diagnosePorts(ports: ApplicationPort[], ownedPids: number[
       const fields = line.trim().split(/\s+/)
       if (fields[0] !== 'TCP' || fields[3] !== 'LISTENING' || !fields[1]?.endsWith(`:${port.port}`)) return []
       const address = fields[1].slice(0, -(String(port.port).length + 1)).replace(/^\[|\]$/g, '')
-      const matches = address === port.host || address === '0.0.0.0' || address === '::' || port.host === '0.0.0.0' || port.host === '::'
+      const matches = address === port.host || address === '0.0.0.0' && port.host.startsWith('127.') ||
+        address === '::' && port.host === '::1'
       return matches && /^\d+$/.test(fields[4] ?? '') ? [Number(fields[4])] : []
     })
-    const owned = owners.find((pid) => ownedPids.includes(pid))
-    return owned !== undefined ? { ...port, state: 'owned', pid: owned, message: undefined } : owners.length === 1 ? { ...port, pid: owners[0] } : port
+    if (owners.length !== 1) return port
+    const [pid] = owners
+    return ownedPids.includes(pid) ? { ...port, state: 'owned', pid, message: undefined } : { ...port, pid }
   })
 }
 export function validateReadiness(probe: ApplicationReadiness): void {
   if (probe.kind !== 'http') return
   const url = new URL(probe.url)
-  if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', '[::1]', '::1', 'localhost'].includes(url.hostname) || url.username || url.password) throw new AppRuntimeError('就绪检查只支持无凭据的本机 HTTP 地址', IpcErrorCode.InvalidArg)
+  if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', '127.0.0.2', '[::1]', '::1', 'localhost'].includes(url.hostname) || url.username || url.password) throw new AppRuntimeError('就绪检查只支持无凭据的本机 HTTP 地址', IpcErrorCode.InvalidArg)
 }
 export async function probeOnce(probe: ApplicationReadiness, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return false

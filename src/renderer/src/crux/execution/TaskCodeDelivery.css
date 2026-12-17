@@ -1,0 +1,175 @@
+.te-code-dialog {
+  font-size: var(--my-text-xs);
+}
+
+.te-release-fields {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--my-space-8);
+}
+
+.te-release-fields > * {
+  min-width: 0;
+}
+
+@container task-dialog (max-width: 420px) {
+  .te-release-fields {
+    grid-auto-flow: row;
+  }
+}
+
+.te-code-dialog > .te-dev-content {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.te-code-toolbar,
+.te-code-branch,
+.te-code-file {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.te-code-toolbar {
+  gap: var(--my-space-16);
+  padding-block: var(--my-space-14);
+}
+
+.te-code-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(var(--my-control-height-sm), auto) auto;
+  gap: var(--my-space-6) var(--my-space-16);
+  padding: var(--my-space-12);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+}
+
+.te-code-route > svg {
+  grid-area: 3 / 2;
+  align-self: center;
+}
+
+.te-code-route > div {
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  row-gap: inherit;
+  align-items: center;
+}
+
+.te-code-route[data-current='true'] {
+  grid-template-rows: auto minmax(var(--my-control-height-sm), auto);
+}
+
+.te-code-route[data-current='true'] > svg {
+  grid-row: 2;
+}
+
+.te-code-branch {
+  gap: var(--my-space-6);
+  color: var(--my-txt-primary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.te-code-route .te-code-branch {
+  display: grid;
+  grid-template-columns: auto minmax(0, auto) auto;
+  justify-content: start;
+}
+
+.te-code-branch svg,
+.te-code-branch code {
+  flex-shrink: 0;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.te-code-files,
+.te-code-history,
+.te-code-error,
+.te-code-actions {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+
+.te-code-files {
+  border-block: 1px solid var(--my-border-subtle);
+  padding-block: var(--my-space-4);
+  overflow-wrap: normal;
+}
+
+.te-code-files[data-long='true'] {
+  max-height: min(36vh, var(--my-space-384));
+}
+
+.te-code-files .my-git-line-number {
+  white-space: nowrap;
+}
+
+.te-code-file {
+  padding-inline: var(--my-space-6);
+  gap: var(--my-space-4);
+}
+
+.te-code-file .te-dev-trigger {
+  padding-block: var(--my-space-6);
+}
+
+.te-code-file .te-dev-trigger:hover {
+  background-color: var(--my-bg-layer-transparent-hover);
+}
+
+.te-code-file .te-dev-trigger:active {
+  background-color: var(--my-bg-layer-transparent-active);
+}
+
+.te-code-history {
+  max-height: var(--my-space-160);
+  user-select: text;
+}
+
+.te-code-actions {
+  display: grid;
+  flex-shrink: 0;
+  gap: var(--my-space-8);
+  max-height: 45vh;
+  border-top: 1px solid var(--my-border-subtle);
+  padding: var(--my-space-12) var(--my-space-20);
+}
+
+.te-code-error {
+  flex-shrink: 0;
+  max-height: 15vh;
+  color: var(--my-txt-danger-primary);
+  background: var(--my-bg-danger-subtle);
+  padding: var(--my-space-8) var(--my-space-20);
+  user-select: text;
+}
+
+@container task-dialog (max-width: 480px) {
+  .te-code-toolbar {
+    display: grid;
+    gap: var(--my-space-8);
+    justify-items: start;
+  }
+
+  .te-code-route {
+    gap: var(--my-space-6);
+    padding: var(--my-space-8);
+  }
+
+  .te-code-route .te-code-branch {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .te-code-branch code {
+    grid-column: 2;
+  }
+}

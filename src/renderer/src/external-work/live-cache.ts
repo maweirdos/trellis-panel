@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ExternalWorkItem, ExternalWorkItemDetail, ExternalWorkItemRef } from '@shared/external-work'
+import type { ExternalWorkItem, ExternalWorkItemDetail } from '@shared/external-work'
 import type { ExternalStatusCheckpoint } from './jira-space-routing'
 
 export interface ExternalBounceAlert {
@@ -25,9 +25,9 @@ export interface ExternalLiveEntry {
 const CHECKPOINT_STORAGE_KEY = 'crux.external.live-checkpoints.v1'
 
 export function externalLiveKey(
-  ref: Pick<ExternalWorkItemRef, 'providerId' | 'instanceId' | 'remoteId'>
+  ref: { providerId: string; connectionId: string; instanceId: string; remoteId: string }
 ): string {
-  return `${ref.providerId}:${ref.instanceId}:${ref.remoteId}`
+  return JSON.stringify([ref.providerId, ref.connectionId, ref.instanceId, ref.remoteId])
 }
 
 function loadCheckpoints(): Record<string, ExternalStatusCheckpoint> {

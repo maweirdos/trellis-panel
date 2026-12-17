@@ -16,7 +16,25 @@ import { TEAM_CUTOVERS_SQL } from './cutovers-schema'
 import { TEAM_FEISHU_MEMBERS_SQL } from './integrations/feishu-member-schema'
 import { TEAM_LESSONS_SQL } from './lessons-schema'
 import { TEAM_RULE_DELIVERY_SQL } from './rule-delivery-schema'
-export const TEAM_SCHEMA_VERSION = 28
+export const TEAM_SCHEMA_VERSION = 29
+export const TEAM_REMOTE_RUNTIME_SQL = `
+CREATE TABLE team_runtime_bindings(
+  bindingId TEXT PRIMARY KEY, scope TEXT NOT NULL, projectId TEXT NOT NULL REFERENCES projects(projectId),
+  taskId TEXT NOT NULL, deviceId TEXT NOT NULL REFERENCES devices(deviceId), fence TEXT NOT NULL,
+  bindingJson TEXT NOT NULL, observationJson TEXT NOT NULL, observedAt INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1, released INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX team_runtime_targets ON team_runtime_bindings(scope,released);
+CREATE INDEX team_runtime_tasks ON team_runtime_bindings(projectId,taskId) WHERE released=0;
+CREATE TABLE team_runtime_operations(
+  commandId TEXT NOT NULL, scope TEXT NOT NULL, bindingId TEXT NOT NULL REFERENCES team_runtime_bindings(bindingId),
+  requesterDeviceId TEXT NOT NULL REFERENCES devices(deviceId), targetDeviceId TEXT NOT NULL REFERENCES devices(deviceId),
+  recordJson TEXT NOT NULL, PRIMARY KEY(scope,commandId)
+);
+CREATE INDEX team_runtime_recent ON team_runtime_operations(scope,json_extract(recordJson,'$.updatedAt') DESC);
+CREATE UNIQUE INDEX team_runtime_inflight ON team_runtime_operations(bindingId)
+  WHERE json_extract(recordJson,'$.status') IN ('pending','claimed');
+`
 export const TEAM_INVITATION_SPACES_SQL = `CREATE TABLE IF NOT EXISTS invitation_spaces(invitationId TEXT PRIMARY KEY REFERENCES invitations(invitationId),spaceId TEXT NOT NULL,spaceName TEXT NOT NULL,workspaceRevision INTEGER NOT NULL,workspaceEpoch TEXT NOT NULL);`
 export const TEAM_INVITATION_SPACE_IDENTITY_SQL = `
 ALTER TABLE invitation_spaces ADD COLUMN spaceCreatedAt TEXT;
@@ -109,4 +127,5 @@ ${TEAM_FEISHU_MEMBERS_SQL}
 ${TEAM_INVITATION_ACCEPTANCES_SQL}
 ${TEAM_LESSONS_SQL}
 ${TEAM_RULE_DELIVERY_SQL}
+${TEAM_REMOTE_RUNTIME_SQL}
 `

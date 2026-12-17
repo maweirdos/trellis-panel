@@ -486,12 +486,15 @@ export function synthesizeWorkItemBrief(input: {
   const actualSec = structuredSections.find((sec) => sec.kind === 'actual')
   const expectedSec = structuredSections.find((sec) => sec.kind === 'expected')
 
+  const hasVisualOrDocEvidence =
+    input.attachments.some((att) => att.isImage) || input.externalDocs.length > 0
+
   const openQuestions: ExternalWorkBrief['openQuestions'] = []
-  if (input.descriptionText.trim().length < 24 && humanComments.length === 0) {
+  if (input.descriptionText.trim().length < 24 && humanComments.length === 0 && !hasVisualOrDocEvidence) {
     openQuestions.push({
-      question: '工单正文信息偏少，缺少明确的验收口径',
-      reason: '当前描述字数不足且评论区暂无人工补充说明，直接开工存在返工风险。',
-      draftReply: `你好，关于「${input.title}」工单正文信息较少，麻烦补充一下具体改动页面/预期效果或关联文档链接，确认后我马上开始处理。`
+      question: '工单正文较简短，建议确认验收口径',
+      reason: '当前描述较短且暂无截图或文档补充，可直接向报告人确认细节。',
+      draftReply: `你好，关于「${input.title}」工单描述较简短，麻烦补充一下具体改动页面、预期效果或关联文档链接，确认后我尽快处理。`
     })
   } else if (actualSec && !expectedSec && humanComments.length === 0 && input.externalDocs.length === 0) {
     openQuestions.push({

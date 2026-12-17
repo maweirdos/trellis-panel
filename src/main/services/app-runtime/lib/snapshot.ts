@@ -3,7 +3,6 @@ import { resolve } from 'node:path'
 import { applicationRunSnapshotSchema, type ApplicationRunSnapshot } from '../../../../shared/app-runtime'
 import type { StoredApplication } from '../types'
 import type { LaunchPlan } from './launch'
-import { resolveWorkcopy } from '../../workcopy-use'
 
 /** Metadata never contains argv, a shell body, environment values or their hashes. */
 export function captureRunSnapshot(root: string, stored: StoredApplication, plan: LaunchPlan, runId: string, startedAt: number): ApplicationRunSnapshot {
@@ -29,15 +28,15 @@ export function captureRunSnapshot(root: string, stored: StoredApplication, plan
       }
     }
   }
-  const readiness = stored.config.readiness
-  const workcopy = resolveWorkcopy(plan.cwd)
+  const { ports, readiness } = plan.portAssignment?.policy ?? stored.config
+  const { workcopy } = plan
   return applicationRunSnapshotSchema.parse({
     status: 'known', root, appId: stored.config.id, runId, configRevision: stored.revision,
     name: redact(stored.config.name), cwd: plan.cwd, startedAt,
     entry: { kind: launch.kind, executable: redact(plan.executable), file, npmScript: launch.kind === 'npm-script' ? redact(launch.script) : null, arguments: 'withheld', build: artifact ? 'existing-artifact' : 'unknown', artifact },
     environment: { status: 'unverified', inherited: true, envFiles: plan.envFiles.map(redact), overrideKeys: Object.keys(stored.protectedOverrides).map(redact) },
     workcopy: { id: workcopy.id, branch: workcopy.branch, head: workcopy.head, dirty: null, access: stored.config.workcopyAccess },
-    ports: stored.config.ports,
+    ports, groupPage: plan.portAssignment?.page,
     readiness: { kind: readiness.kind, target: readiness.kind === 'none' ? null : readiness.kind === 'tcp' ? `${readiness.host}:${readiness.port}` : new URL(readiness.url).origin },
     source: 'not-verified'
   })

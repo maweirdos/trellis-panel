@@ -47,6 +47,11 @@ const empty = z.object({}).strict()
 const conversationSequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const conversationPageLimit = z.number().int().min(1).max(CONVERSATION_READ_PAGE_LIMIT).optional()
 const taskConversation = z.object({ task: nativeConversationTaskSchema.optional() }).strict()
+const aggregateConversationTargetSchema = z.object({
+  root: z.string().min(1).max(4096).regex(/^[^\u0000-\u001f\u007f]+$/u),
+  source: z.enum(['work', 'code']),
+  projectName: z.string().min(1).max(512),
+}).strict()
 export const desktopConversationTaskFields = { task: conversationTaskLocatorSchema.optional() }
 const session = z.object({ sessionId: id }).strict()
 export const runtimeBodies = {
@@ -92,6 +97,12 @@ export const runtimeBodies = {
     ...conversationAttachmentReferenceFields,
   }),
   'runtime.conversationList': taskConversation.extend({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }),
+  'runtime.conversationListAll': z.object({
+    targets: z.array(aggregateConversationTargetSchema).max(64),
+    archived: z.boolean().optional(),
+    query: z.string().trim().max(160).optional(),
+    limit: z.number().int().min(1).max(200).optional(),
+  }).strict(),
   'runtime.conversationWorkTaskDraftStart': workTaskDraftStartSchema,
   'runtime.conversationWorkTaskDraftRead': workTaskDraftReadSchema,
   'runtime.conversationSearch': taskConversation.extend({
@@ -99,6 +110,12 @@ export const runtimeBodies = {
     archived: z.boolean().optional(),
     limit: z.number().int().min(1).max(50).optional(),
   }),
+  'runtime.conversationSearchAll': z.object({
+    targets: z.array(aggregateConversationTargetSchema).max(64),
+    query: z.string().trim().min(1).max(160),
+    archived: z.boolean().optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  }).strict(),
   'runtime.conversationCheckpointDiff': taskConversation.extend({
     threadId: id,
     runId: id,

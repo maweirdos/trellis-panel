@@ -116,6 +116,13 @@ export function registerIpc(deps: WindowDeps): void {
       resolveTaskContext: async (query, expected) => (await ensureTaskWorkspace()).resolveContext(query, expected)
     })
   )
+  registerLazyIpc(
+    'task-remote-runtime',
+    [ipcInvoke.appRuntime.taskRemote],
+    () => import('./task-remote-runtime'),
+    mod => mod.registerTaskRemoteRuntime(deps, async (query, expected) =>
+      (await ensureTaskWorkspace()).resolveContext(query, expected))
+  )
 
   let privateConversations: PrivateConversations | null = null
   let privateConversationErrorCtor: (new (...args: never[]) => Error & { code: IpcErrorCode }) | null = null

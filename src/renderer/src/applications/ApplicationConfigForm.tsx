@@ -10,7 +10,7 @@ type OverrideDraft = { key: string; action: 'keep' | 'replace' | 'clear'; value:
 export type ApplicationDraft = {
   id: string; name: string; cwd: string; kind: ApplicationConfig['launch']['kind']
   executable: string; args: string; command: string; script: string; envFiles: string; ports: string
-  readiness: 'none' | 'tcp' | 'http'; host: '127.0.0.1' | '::1' | 'localhost'; port: string; url: string
+  readiness: 'none' | 'tcp' | 'http'; host: '127.0.0.1' | '127.0.0.2' | '::1' | 'localhost'; port: string; url: string
   timeout: string; stopTimeout: string; overrides: OverrideDraft[]
   environmentSelection: ApplicationConfig['environment']['selection']; dependencyMode: ApplicationConfig['environment']['dependencies']; targetKeys: string
   workcopyAccess: ApplicationConfig['workcopyAccess']
@@ -39,7 +39,7 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
 
 function parsePorts(value: string): ApplicationPort[] {
   return value.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean).map((line) => {
-    const match = /^(?:(127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):)?(\d+)$/.exec(line)
+    const match = /^(?:(127\.0\.0\.[12]|0\.0\.0\.0|\[::1\]|\[::\]):)?(\d+)$/.exec(line)
     if (!match) throw new Error('端口格式应为 8080 或 127.0.0.1:8080，每行一个。')
     const port = Number(match[2])
     if (port < 1 || port > 65535) throw new Error('端口必须介于 1 和 65535。')
@@ -167,7 +167,7 @@ export function ApplicationConfigForm({ root, definition, npm, initialDraft, sav
         <button type="button" className="my-control my-button-ghost justify-start" aria-expanded={advanced} onClick={() => setAdvanced((value) => !value)}>{advanced ? '收起高级配置' : '高级配置'}</button>
         {advanced && <div className="space-y-4">
           <Field label="服务就绪检查"><Select ariaLabel="服务就绪检查" value={draft.readiness} onChange={(value) => set('readiness', value)} options={[{ value: 'none', label: '不检查' }, { value: 'tcp', label: 'TCP 端口' }, { value: 'http', label: 'HTTP 地址' }]} className="w-full" /></Field>
-          {draft.readiness === 'tcp' && <div className="my-application-form-grid"><Field label="检查地址"><Select ariaLabel="TCP 检查地址" value={draft.host} onChange={(value) => set('host', value)} options={['127.0.0.1', '::1', 'localhost']} className="w-full" /></Field><Field label="检查端口"><input aria-label="TCP 检查端口" className="my-input w-full" inputMode="numeric" value={draft.port} onChange={(event) => set('port', event.target.value)} /></Field></div>}
+          {draft.readiness === 'tcp' && <div className="my-application-form-grid"><Field label="检查地址"><Select ariaLabel="TCP 检查地址" value={draft.host} onChange={(value) => set('host', value)} options={['127.0.0.1', '127.0.0.2', '::1', 'localhost']} className="w-full" /></Field><Field label="检查端口"><input aria-label="TCP 检查端口" className="my-input w-full" inputMode="numeric" value={draft.port} onChange={(event) => set('port', event.target.value)} /></Field></div>}
           {draft.readiness === 'http' && <Field label="HTTP 检查地址"><input aria-label="HTTP 检查地址" className="my-input w-full font-mono" placeholder="http://127.0.0.1:8080/health" value={draft.url} onChange={(event) => set('url', event.target.value)} /></Field>}
           <div className="my-application-form-grid">
             {draft.readiness !== 'none' && <Field label="就绪等待（秒）"><input aria-label="就绪等待秒数" className="my-input w-full" inputMode="decimal" value={draft.timeout} onChange={(event) => set('timeout', event.target.value)} /></Field>}

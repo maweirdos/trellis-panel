@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { teamIdSchema } from '../../../src/shared/team-platform'
 import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
 import { teamExecutionCommandSchema, teamExecutionReadQuerySchema, teamTaskIdentity } from '../../../src/shared/team-task-execution'
+import { teamRemoteRuntimeInputSchema } from '../../../src/shared/team-remote-runtime'
 import type { TeamAuthentication } from './auth'
 import type { TeamStore } from './store-client'
 import { TeamServiceError } from './errors'
@@ -12,6 +13,16 @@ import { teamRuleDeliveryReviewCommandSchema, teamRuleDeliverySyncCommandSchema,
 const paramsSchema = z.object({ projectId: teamIdSchema, taskId: teamTaskProgressResourceIdSchema }).strict()
 const path = '/api/projects/:projectId/crux/tasks/:taskId/executions'
 export async function registerTaskExecutionRoutes(api: FastifyInstance, store: TeamStore, auth: TeamAuthentication): Promise<void> {
+  api.post(path + '/remote-runtime', { bodyLimit: 8192 }, async request => {
+    const { actor } = auth.principal(request)
+    if (actor.kind !== 'device') throw new TeamServiceError('FORBIDDEN', 'An active paired device is required', 403)
+    const params = paramsSchema.parse(request.params)
+    const body = teamRemoteRuntimeInputSchema.parse(request.body)
+    if (body.task.projectId !== params.projectId || body.task.taskId !== params.taskId) {
+      throw new TeamServiceError('EXECUTION_SCOPE_CONFLICT', 'Route and runtime task differ', 409)
+    }
+    return { ok: true, value: await store.call('remoteRuntime', { actor, body }) }
+  })
   const version = (body: unknown): void => {
     if (body && typeof body === 'object' && 'contractVersion' in body && body.contractVersion !== 2) throw new TeamServiceError('UNSUPPORTED_EXECUTION_VERSION', 'Execution contract version 2 is required', 409)
   }

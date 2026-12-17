@@ -36,6 +36,30 @@ export const kbMarkdownComponents: Components = {
   img: ({ alt }) => <span className="text-my-xs text-my-tertiary">[图: {alt || '图片'}]</span>
 }
 
+export type TwKbFormatTone = 'danger' | 'info' | 'success' | 'warning' | 'violet' | 'neutral'
+
+export function kbFormatTone(format: KbDocumentFormat): TwKbFormatTone {
+  switch (format) {
+    case 'pdf':
+      return 'danger'
+    case 'docx':
+    case 'html':
+      return 'info'
+    case 'xlsx':
+    case 'csv':
+      return 'success'
+    case 'spec':
+    case 'material':
+      return 'warning'
+    case 'code':
+    case 'json':
+    case 'creation':
+      return 'violet'
+    default:
+      return 'neutral'
+  }
+}
+
 export function kbFormatIcon(format: KbDocumentFormat, size = 15): JSX.Element {
   switch (format) {
     case 'code':

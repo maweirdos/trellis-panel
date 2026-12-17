@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { fixVersionDetailsSchema } from './task-launch-branches'
+import { deliveryExpectationSchema } from './external-work/delivery'
 import { providerIdSchema } from './integrations'
 import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
 
@@ -61,6 +63,10 @@ export const externalWorkItemRefSchema = z.object({
   connectionId: idSchema,
   instanceId: z.string().min(1).max(256),
   itemKind: externalWorkItemKindSchema,
+  connectionRevision: revisionSchema.optional(),
+  projectId: idSchema.optional(),
+  fixVersionDetails: fixVersionDetailsSchema.optional(),
+  versionsCheckedAt: timestampSchema.optional(),
   remoteId: idSchema,
   displayKey: z.string().min(1).max(128),
   url: z.string().max(2048)
@@ -351,6 +357,7 @@ export const externalWorkRequests = {
   }).strict(),
   getItem: externalWorkScopeSchema.extend({
     remoteId: idSchema,
+    deliveryHistory: z.literal(true).optional(),
     displayKey: z.string().max(128).optional()
   }).strict(),
   listActions: externalWorkScopeSchema.extend({
@@ -368,6 +375,7 @@ export const externalWorkRequests = {
     remoteId: idSchema,
     displayKey: z.string().min(1).max(128),
     actionId: idSchema,
+    expectedIssue: deliveryExpectationSchema.optional(),
     expectedStatusName: z.string().max(160).optional(),
     comment: z.string().max(EXTERNAL_WORK_LIMITS.maxCommentChars).optional(),
     fields: z.record(z.string().max(128), z.unknown()).optional(),

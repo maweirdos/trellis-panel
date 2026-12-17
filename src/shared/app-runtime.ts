@@ -11,8 +11,8 @@ export const applicationLaunchSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('script'), command: z.string().trim().min(1).max(32768).refine((value) => !value.includes('\0'), '命令无效') }),
   z.object({ kind: z.literal('npm-script'), script: z.string().min(1).max(256).refine((value) => !value.includes('\0'), '脚本名称无效') })
 ])
-const localHostSchema = z.enum(['127.0.0.1', '::1', 'localhost'])
-export const applicationPortSchema = z.object({ port: z.number().int().min(1).max(65535), host: z.enum(['127.0.0.1', '0.0.0.0', '::1', '::']).default('127.0.0.1') })
+const localHostSchema = z.enum(['127.0.0.1', '127.0.0.2', '::1', 'localhost'])
+export const applicationPortSchema = z.object({ port: z.number().int().min(1).max(65535), host: z.enum(['127.0.0.1', '127.0.0.2', '0.0.0.0', '::1', '::']).default('127.0.0.1') })
 export const applicationReadinessSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('none') }),
   z.object({ kind: z.literal('tcp'), host: localHostSchema.default('127.0.0.1'), port: z.number().int().min(1).max(65535), timeoutMs: z.number().int().min(100).max(120000).default(30000) }),
@@ -54,16 +54,19 @@ export const applicationSaveSchema = z.object({ config: applicationConfigSchema,
 // The unpredictable run ID is the instance generation, not a PID or a config ID.
 export const applicationRunIdSchema = z.string().min(1).max(100)
 export const applicationInstanceTargetSchema = z.object({ handle: z.string().uuid(), root: pathText, appId: applicationIdSchema, expectedRunId: applicationRunIdSchema }).strict()
+export const applicationInstanceStopTargetSchema = applicationInstanceTargetSchema.extend({ expectedSoleReferenceId: z.string().uuid().optional() })
 export const applicationInventoryInputSchema = z.object({ cursor: z.string().min(1).max(16384).optional(), limit: z.number().int().min(1).max(APP_RUNTIME_LIMITS.inventoryPage).default(50) }).strict()
 export const applicationRunSnapshotSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('unknown'), reason: z.literal('legacy-record') }),
   z.object({
     status: z.literal('known'), root: pathText, appId: applicationIdSchema, runId: applicationRunIdSchema,
+    integrationId: z.string().uuid().optional(),
     configRevision: z.string().min(1).max(100), name: z.string().max(1024), cwd: pathText, startedAt: z.number(),
     entry: z.object({ kind: z.enum(['argv', 'script', 'npm-script']), executable: pathText, file: pathText.nullable(), npmScript: z.string().max(1024).nullable(), arguments: z.literal('withheld'), build: z.enum(['unknown', 'existing-artifact']), artifact: z.object({ path: pathText, size: z.number().nonnegative(), modifiedAt: z.number() }).nullable() }),
     environment: z.object({ status: z.enum(['unverified', 'verified']), inherited: z.literal(true), envFiles: z.array(pathText).max(APP_RUNTIME_LIMITS.envFiles), overrideKeys: z.array(z.string().max(1024)).max(APP_RUNTIME_LIMITS.envKeys), check: applicationEnvironmentCheckSchema.optional() }),
     workcopy: z.object({ id: z.string().max(100), branch: z.string().max(4096).nullable(), head: z.string().max(128).nullable(), dirty: z.boolean().nullable(), access: z.enum(['consumer', 'writer', 'unknown']).default('unknown') }).optional(),
     ports: z.array(applicationPortSchema).max(16),
+    groupPage: z.string().max(256).nullable().optional(),
     // HTTP targets expose the origin only; query/path/userinfo may contain credentials.
     readiness: z.object({ kind: z.enum(['none', 'tcp', 'http']), target: z.string().max(4096).nullable() }),
     source: z.literal('not-verified')
@@ -100,7 +103,7 @@ export interface ApplicationSummary {
   canStop: boolean
   canRestart: boolean
 }
-export interface ApplicationLaunchPreview { root: string; appId: string; revision: string; name: string; cwd: string; command: string; envFiles: string[]; overrideKeys: string[]; ports: ApplicationPort[]; workcopyAccess?: 'consumer' | 'writer'; action: 'start' | 'restart' }
+export interface ApplicationLaunchPreview { root: string; appId: string; revision: string; name: string; cwd: string; command: string; envFiles: string[]; overrideKeys: string[]; ports: ApplicationPort[]; workcopyAccess?: 'consumer' | 'writer'; action: 'start' | 'restart'; portChanges?: string[] }
 export type ApplicationRestartProgress = { previousRunId: string | null; previousStopped: boolean; phase: 'preflight' | 'stop' | 'revalidate' | 'start' | 'complete'; replacementRunId: string | null }
 export type ApplicationFailure = IpcFail & { reason?: 'APPROVAL_REQUIRED' | 'CLEANUP_REQUIRED' | 'PORT_CONFLICT' | 'SHUTTING_DOWN' | 'STALE_RUN' | 'LOGS_UNAVAILABLE' | 'ENVIRONMENT_UNVERIFIED' | 'PLAN_CHANGED' | 'TASK_REFERENCES'; root?: string; appId?: string; app?: ApplicationSummary; restart?: ApplicationRestartProgress }
 export type ApplicationResult = { ok: true; root: string; app: ApplicationSummary; disposition?: 'started' | 'reused' | 'restarted'; restart?: ApplicationRestartProgress } | ApplicationFailure
@@ -114,6 +117,9 @@ export const applicationTaskServiceUseSchema = z.object({
   bindingId: z.string().min(1).max(256), attemptId: z.string().min(1).max(256), contextRevision: z.string().min(1).max(256),
   root: pathText, workcopyId: z.string().max(100), appId: applicationIdSchema, configRevision: z.string().min(1).max(100),
   runId: applicationRunIdSchema, checkId: z.string().uuid(), disposition: z.enum(['created', 'reused']), createdAt: z.number(),
+  /** A remote consumer of this local process gets no access to the provider's worktree. */
+  consumerRoot: pathText.optional(),
+  providerBindingId: z.string().min(1).max(256).optional(),
   coordination: z.enum(['pending', 'ready', 'releasing', 'unknown']).default('unknown')
 }).strict()
 export type ApplicationTaskServiceUse = z.infer<typeof applicationTaskServiceUseSchema>
@@ -122,7 +128,7 @@ export type ApplicationInventoryResult = { ok: true; instances: ApplicationInsta
 /** Main must authorize these global operations independently of the active project. */
 export interface ApplicationInstanceApi {
   appRuntimeInventory(input?: ApplicationInventoryInput): Promise<ApplicationInventoryResult>
-  appRuntimeStopInstance(target: ApplicationInstanceTarget): Promise<ApplicationResult>
+  appRuntimeStopInstance(target: z.infer<typeof applicationInstanceStopTargetSchema>): Promise<ApplicationResult>
   appRuntimeRestartInstance(target: ApplicationInstanceTarget, expectedRevision: string): Promise<ApplicationResult>
   appRuntimeLogsInstance(target: ApplicationInstanceTarget, after?: number): Promise<ApplicationLogsResult>
   appRuntimeDetachInstanceReference(target: ApplicationInstanceTarget, referenceId: string): Promise<ApplicationReferenceDetachResult>

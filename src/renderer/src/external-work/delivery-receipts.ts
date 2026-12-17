@@ -1,0 +1,259 @@
+import { z } from 'zod'
+import {
+  EXTERNAL_WORK_LIMITS, type ExternalWorkAction, type ExternalWorkApi, type ExternalWorkItemDetail,
+  type ExternalWorkItemRef, type ExternalWorkScope,
+} from '@shared/external-work'
+import { deliveryExpectation, deliveryExpectationSchema, deliveryHistorySchema } from '@shared/external-work/delivery'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
+import { currentPush, deliveryRequirements, releaseStatus, unresolvedReleases } from '@shared/task-release'
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/)
+const memberKey = z.string().min(1).refine(value => value === '.' ||
+  value.split('/').every(part => part && part !== '..' && part !== '.' && !/[:\\?#\p{Cc}]/u.test(part)))
+const commitSchema = z.strictObject({
+  key: memberKey,
+  branch: z.string().min(1), target: z.string().min(1), head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  action: z.enum(['commit', 'integrate', 'push']), external: z.boolean().optional(),
+}).refine(row => [row.key, row.branch, row.target].every(value => !/^[\\/]|[:\\?#\p{Cc}]/u.test(value)))
+export type DeliveryCommit = z.infer<typeof commitSchema>
+
+function chronological(session?: TaskExecutionSession): CodeDeliveryRecord[] {
+  return (session?.codeDelivery?.records ?? []).filter(record => record.turnId === session?.turnDelivery?.commandId)
+    .map(record => record.versionId ? record : { ...record, versionId: session?.externalRef?.selectedFixVersionId })
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
+function destination(row: CodeDeliveryRecord): string {
+  return JSON.stringify([row.key, row.versionId])
+}
+
+export function deliveryCommits(session?: TaskExecutionSession): DeliveryCommit[] {
+  const byMember = new Map<string, DeliveryCommit>()
+  for (const row of chronological(session)) {
+    if (row.status !== 'succeeded') continue
+    const { key, action, branch, head, target, external } = row
+    const parsed = commitSchema.safeParse({ key, action, branch, head, target: target || branch, external })
+    if (parsed.success) byMember.set(destination(row), parsed.data)
+  }
+  return Array.from(byMember.values())
+}
+
+const checkSchema = z.strictObject({
+  key: memberKey, head: commitSchema.shape.head,
+  target: commitSchema.shape.target.optional(),
+  at: z.string().datetime(), result: z.enum(['passed', 'failed']), route: z.enum(['confirmed', 'unneeded', 'unknown']),
+})
+type DeliveryCheck = z.infer<typeof checkSchema>
+
+/** A recorded check belongs to one repository and revision. A newer failed or uncertain check supersedes it. */
+export function deliveryChecks(session?: TaskExecutionSession, after = 0): (DeliveryCheck & { note: string })[] {
+  const latest = new Map<string, CodeDeliveryRecord>()
+  const verified = new Map<string, CodeDeliveryRecord>()
+  for (const row of chronological(session)) {
+    if (row.action === 'verify') verified.set(destination(row), row)
+    if (row.status !== 'failed' && row.action !== 'release') latest.set(destination(row), row)
+  }
+  return Array.from(verified.values()).flatMap(row => {
+    const current = latest.get(destination(row))
+    if (!current || current.status !== 'succeeded' || row.status !== 'succeeded' || !row.verification ||
+        !row.head || Date.parse(row.at) <= after || row.head !== current.head || row.branch !== current.branch ||
+        row.location !== current.location || row.target !== current.target || row.mode !== current.mode ||
+        row.remoteIdentity !== current.remoteIdentity || ['sync', 'integrate', 'commit'].includes(current.action)) return []
+    const { result, route, note } = row.verification
+    const parsed = checkSchema.safeParse({ key: row.key, head: row.head, at: row.at, result, route,
+      ...(session?.externalRef?.additionalFixTargets?.length && { target: row.target }) })
+    return parsed.success ? [{ ...parsed.data, note }] : []
+  })
+}
+
+export function describeChecks(checks: DeliveryCheck[]): string {
+  const routes = { confirmed: '去向已核对', unknown: '去向待核对', unneeded: '无需核对去向' }
+  return checks.map(row => `${row.key === '.' ? '主仓' : row.key} ${row.target ? `${row.target} ` : ''}${row.head.slice(0, 12)} · ${new Date(row.at).toLocaleString('zh-CN')} · ${row.result === 'passed' ? '通过' : '未通过'} · ${routes[row.route]}`).join('\n')
+}
+
+export function describeCommits(commits: DeliveryCommit[]): string {
+  const labels = { commit: '提交', integrate: '合入', push: '推送' }
+  return commits.map(row => `${row.key === '.' ? '主仓' : row.key} · ${row.external ? '远端已包含' : labels[row.action]} ${row.branch}${row.target !== row.branch ? ` → ${row.target}` : ''} ${row.head.slice(0, 12)}`).join('\n')
+}
+
+export function deploymentLinks(session?: TaskExecutionSession): { target: string; url: string; id: string }[] {
+  if (!session?.releaseHistory?.length) return []
+  const links = new Map<string, { target: string; url: string; id: string }>()
+  const unresolved = new Set(unresolvedReleases(session).map(row => row.id))
+  for (const record of session.releaseHistory) {
+    if (unresolved.has(record.pushId)) continue
+    const push = session.codeDelivery?.records.find(item => item.id === record.pushId)
+    if (!push || currentPush(session, push.key, push.target, push.versionId)?.id !== record.pushId) continue
+    links.delete(record.pushId)
+    const rule = session.deliveryRules?.find(item => item.memberKey === push.key)
+    if (record.deployment?.url && (!rule || rule.mode === push.mode) && releaseStatus(push, record, rule?.environment).ready) {
+      const target = `${push.key === '.' ? '主仓' : push.key} · ${push.target} · ${record.deployment.environment}`
+      links.set(record.pushId, { target, url: record.deployment.url, id: record.id })
+    }
+  }
+  return [...links.values()]
+}
+
+export function deliveryComment(summary: string, deployment: string, verification: string): string {
+  const link = deployment.trim()
+  if (link) {
+    let url: URL | undefined
+    try { url = new URL(link) } catch { /* report below */ }
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || /\s/.test(link)) {
+      throw new Error('请填写不带凭据、参数或片段的 HTTP(S) 地址。')
+    }
+  }
+  const comment = [summary.trim(), link && `部署链接：${link}`, verification.trim() && `开发自测：${verification.trim()}`].filter(Boolean).join('\n')
+  if (comment.length > EXTERNAL_WORK_LIMITS.maxCommentChars) throw new Error('评论过长，请缩短说明。')
+  return comment
+}
+
+const receiptSchema = z.strictObject({
+  commandId: z.string().uuid(), revision: z.number().int().positive(), actionId: z.string().min(1),
+  target: z.string().min(1), delivery: z.boolean(), expected: deliveryExpectationSchema,
+  at: z.number(), localTask: digest.optional(), workspace: digest, sessionId: z.string().optional(),
+  commits: z.array(commitSchema), checks: z.array(checkSchema),
+  formal: z.strictObject({ baselineId: z.string(), deliveryId: z.string().optional(), revision: z.number() }).optional(),
+  commentDigest: digest.optional(), priorTransitions: z.array(z.string()), priorComments: z.array(z.string()),
+  transitioned: z.boolean(), commented: z.boolean(), state: z.enum(['pending', 'unknown', 'sync', 'done', 'rejected']),
+})
+export type DeliveryReceipt = z.infer<typeof receiptSchema>
+
+export async function fingerprint(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export async function deliveryKey(ref: ExternalWorkItemRef): Promise<string> {
+  const identity = JSON.stringify([ref.providerId, ref.connectionId, ref.instanceId, ref.remoteId])
+  return `crux.external.delivery.v1.${await fingerprint(identity)}`
+}
+
+export function readReceipts(key: string): DeliveryReceipt[] {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? [] : z.array(receiptSchema).parse(JSON.parse(raw))
+  } catch {
+    throw new Error('无法读取本机提测记录，请先核对原工单。')
+  }
+}
+
+export function needsRecovery(row?: DeliveryReceipt): boolean {
+  return Boolean(row && row.state !== 'done' && row.state !== 'rejected')
+}
+
+function save(key: string, receipt: DeliveryReceipt): void {
+  const rows = readReceipts(key)
+  const last = rows.at(-1)
+  if (last?.commandId === receipt.commandId && needsRecovery(last)) rows.pop()
+  else if (needsRecovery(last) || receipt.state !== 'pending') throw new Error('本机记录已变化，请重新核对。')
+  try {
+    rows.push(receiptSchema.parse(receipt))
+    localStorage.setItem(key, JSON.stringify(rows))
+  } catch {
+    throw new Error('无法保存本机回执，请先核对原工单。')
+  }
+}
+
+interface DeliveryOperation {
+  client: Pick<ExternalWorkApi, 'getItem' | 'executeAction'>
+  scope: ExternalWorkScope
+  detail: ExternalWorkItemDetail
+  workspace: string
+  localTask?: string
+  formal?: DeliveryReceipt['formal']
+  current: () => boolean
+  sync: (detail: ExternalWorkItemDetail, receipt: DeliveryReceipt) => Promise<void>
+  submit?: { action: ExternalWorkAction; comment: string; session?: TaskExecutionSession; after?: number }
+}
+
+async function readIssue({ client, scope, detail }: DeliveryOperation): Promise<ExternalWorkItemDetail> {
+  const { remoteId, displayKey } = detail.item.ref
+  const result = await client.getItem({ ...scope, remoteId, displayKey, deliveryHistory: true })
+  if (!result.ok) throw new Error(result.error)
+  const ref = result.data.item.ref
+  if (ref.remoteId !== remoteId || ref.displayKey !== displayKey || ref.providerId !== scope.providerId ||
+      ref.connectionId !== scope.connectionId || ref.instanceId !== scope.instanceId ||
+      ref.connectionRevision !== scope.connectionRevision || result.data.item.projectId !== detail.item.projectId) {
+    throw new Error('工单来源已变化，请重新打开。')
+  }
+  return result.data
+}
+
+async function send(key: string, operation: DeliveryOperation, submit: NonNullable<DeliveryOperation['submit']>): Promise<DeliveryReceipt> {
+  const { detail, scope, client, localTask, workspace, formal } = operation
+  const { action, comment, session } = submit
+  const { remoteId, displayKey } = detail.item.ref
+  const expected = deliveryExpectation(detail.item)
+  const before = await readIssue(operation)
+  const selected = before.actions.find(row => row.id === action.id)
+  if (!action.targetStatusName || selected?.targetStatusName !== action.targetStatusName || selected.name !== action.name || selected.requiredFields.length ||
+      selected.requiresComment !== action.requiresComment || JSON.stringify(deliveryExpectation(before.item)) !== JSON.stringify(expected)) {
+    throw new Error('工单或修复版本已变化，请刷新后核对。')
+  }
+  if (action.requiresComment && !comment) throw new Error('请填写评论。')
+  const delivery = selected.semantic === 'deliver' || selected.targetCategory === 'review'
+  if (delivery) {
+    const missing = deliveryRequirements(session).find(item => !item.ready)
+    if (missing) throw new Error(`${missing.label} · ${missing.message}`)
+  }
+  const history = deliveryHistorySchema.parse(before.providerDetail.deliveryHistory)
+  const commandId = crypto.randomUUID()
+  const receipt: DeliveryReceipt = {
+    commandId, workspace, localTask, formal, sessionId: session?.id, revision: scope.connectionRevision, expected,
+    actionId: action.id, target: action.targetStatusName, delivery,
+    commits: deliveryCommits(session),
+    checks: deliveryChecks(session, submit.after).map(({ key, head, at, result, route, target }) => ({ key, head, at, result, route, target })),
+    commentDigest: comment ? await fingerprint(comment.trim().replace(/\r\n?/g, '\n')) : undefined,
+    priorTransitions: history.transitions.map(row => row.id), priorComments: history.comments.map(row => row.id),
+    at: Date.now(), transitioned: false, commented: false, state: 'pending',
+  }
+  if (!operation.current()) throw new Error('任务已变化，请重新打开。')
+  save(key, receipt)
+  const result = await client.executeAction({ ...scope, remoteId, displayKey, actionId: action.id,
+    expectedStatusName: receipt.target, expectedIssue: expected, comment: comment || undefined, commandId }).catch(() => null)
+  if (result && !result.ok && ['E_INVALID_ARG', 'E_DENIED', 'E_CONFLICT'].includes(result.code)) {
+    save(key, { ...receipt, state: 'rejected' })
+    throw new Error(result.error)
+  }
+  if (result?.ok) {
+    receipt.transitioned = result.data.verified === 're-read' && result.data.currentStatusName === receipt.target
+    receipt.commented = result.data.commentPosted
+  }
+  receipt.state = receipt.transitioned && (!comment || receipt.commented) ? 'sync' : 'unknown'
+  save(key, receipt)
+  return receipt
+}
+
+/** A recovery only reads the remote issue. Never replay a transition or comment on a lost response. */
+export async function runDelivery(operation: DeliveryOperation): Promise<void> {
+  const key = await deliveryKey(operation.detail.item.ref)
+  const run = async (): Promise<void> => {
+    const last = readReceipts(key).at(-1)
+    if (operation.submit && needsRecovery(last)) throw new Error('请先核对上次回写。')
+    const row = operation.submit ? await send(key, operation, operation.submit) : last
+    if (!row || !needsRecovery(row)) throw new Error('本次回写已处理。')
+    if (operation.scope.connectionRevision !== row.revision || row.workspace !== operation.workspace ||
+        row.expected.projectId !== operation.detail.item.projectId) throw new Error('请在原工作区和连接中核对。')
+    const fresh = await readIssue(operation)
+    if (row.state !== 'sync') {
+      const history = deliveryHistorySchema.parse(fresh.providerDetail.deliveryHistory)
+      const since = row.expected.updatedAt ?? row.at
+      row.transitioned ||= history.transitions.some(event => event.at >= since && !row.priorTransitions.includes(event.id) &&
+        event.from === row.expected.statusId && event.to === row.target)
+      row.commented ||= history.comments.some(event => event.at >= since && !row.priorComments.includes(event.id) && event.digest === row.commentDigest)
+      row.state = row.transitioned && (!row.commentDigest || row.commented) ? 'sync' : 'unknown'
+      save(key, row)
+      if (row.state === 'unknown') throw new Error(row.transitioned ? '已流转，评论待核对。' : row.commented ? '评论已写入，流转待核对。' : '远端结果待核对。')
+    }
+    if (!operation.current() || (row.localTask && row.localTask !== operation.localTask)) throw new Error('请回原任务同步。')
+    await operation.sync(fresh, row)
+    save(key, { ...row, state: 'done', priorComments: [], priorTransitions: [] })
+  }
+  if (navigator.locks) return navigator.locks.request(key, { ifAvailable: true }, async lock => {
+    if (!lock) throw new Error('此工单正在回写。')
+    await run()
+  })
+  return run()
+}

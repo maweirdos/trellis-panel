@@ -5,6 +5,7 @@ import {
   Crosshair,
   Folder,
   FolderPlus,
+  Lock,
   MoreHorizontal,
   Pencil,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { KbCollection, KbWorkspaceStats } from '@shared/kb-v2'
 import { Button, Dropdown, DropdownItem, Tooltip } from '@workspace/controls/ui'
+import type { TwKbDropState } from './KbDragOverlay'
 
 export type KbNavSelection =
   | { kind: 'all' }
@@ -30,6 +32,10 @@ export interface KbRailProps {
   kbAvailable: boolean
   syncing: boolean
   mobileOpen: boolean
+  draggingActive?: boolean
+  hoveredDropColId?: string | null
+  peekColId?: string | null
+  resolveDropState?: (collection: KbCollection) => TwKbDropState | null
   onCloseMobile: () => void
   onCreateCollection: () => void
   onRenameCollection: (collection: KbCollection) => void
@@ -47,6 +53,10 @@ export function KbRail({
   kbAvailable,
   syncing,
   mobileOpen,
+  draggingActive = false,
+  hoveredDropColId = null,
+  peekColId = null,
+  resolveDropState,
   onCloseMobile,
   onCreateCollection,
   onRenameCollection,
@@ -145,19 +155,29 @@ export function KbRail({
 
             {collections.map((col) => {
               const selected = nav.kind === 'collection' && nav.collectionId === col.id
+              const isHoveredDrop = draggingActive && hoveredDropColId === col.id
+              const dropState = isHoveredDrop ? resolveDropState?.(col) ?? null : null
+              const showDwell = isHoveredDrop && !col.readonly && peekColId !== col.id
               return (
                 <div key={col.id} className="tw-kb-rail-row">
                   <button
                     type="button"
+                    data-drop-col={col.id}
+                    data-drop-surface="rail"
+                    data-drop-state={dropState ?? undefined}
                     className={clsx('my-nav-item tw-kb-rail-item', selected && 'is-selected')}
                     aria-current={selected ? 'page' : undefined}
                     onClick={() => select({ kind: 'collection', collectionId: col.id })}
                   >
                     <Folder size={14} aria-hidden="true" />
                     <span className="tw-kb-rail-item-label">{col.name}</span>
+                    {col.readonly && (
+                      <Lock size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                    )}
                     <span className="tw-kb-rail-count">{col.documentCount}</span>
+                    {showDwell && <span className="tw-kb-dwell-bar" aria-hidden="true" />}
                   </button>
-                  {!col.readonly && (
+                  {!col.readonly && !draggingActive && (
                     <div className="tw-kb-rail-row-menu my-hover-reveal">
                       <Dropdown
                         align="right"

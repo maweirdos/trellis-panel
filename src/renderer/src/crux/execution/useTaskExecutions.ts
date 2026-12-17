@@ -50,7 +50,8 @@ export interface TaskExecutionsState {
     input: TaskExecutionRunChecksInput,
   ) => Promise<TaskExecutionResult<TaskExecutionSession>>
   revertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  adoptChanges: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  adoptChanges: TaskExecutionApi['adoptChanges']
+  recordVerification: TaskExecutionApi['recordVerification']
   syncOutputs: (
     input: TaskExecutionSyncOutputsInput,
   ) => Promise<TaskExecutionResult<TaskExecutionSession>>
@@ -232,8 +233,11 @@ export const useTaskExecutions = create<TaskExecutionsState>((set, get) => {
       return runWithClient((client) => client.revertTurn(sessionId), upsert)
     },
 
-    adoptChanges(sessionId) {
-      return runWithClient((client) => client.adoptChanges(sessionId), upsert)
+    adoptChanges(input) {
+      return runWithClient((client) => client.adoptChanges(input), upsert)
+    },
+    recordVerification(input) {
+      return runWithClient((client) => client.recordVerification(input), upsert)
     },
 
     syncOutputs(input) {

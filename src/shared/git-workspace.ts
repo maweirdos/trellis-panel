@@ -10,6 +10,9 @@ export const gitWorkspaceDiffSchema = z.object({ expectedRoot: text, path: text,
 const mutationFields = { expectedRoot: text, revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), taskContext: cruxDevelopmentTargetSchema.optional() }
 export const gitWorkspacePathsSchema = z.object({ ...mutationFields, paths: z.array(text).min(1).max(GIT_WORKSPACE_LIMITS.paths) }).strict()
 export const gitWorkspaceCommitSchema = z.object({ ...mutationFields, message: z.string().trim().min(1).max(GIT_WORKSPACE_LIMITS.messageBytes) }).strict()
+export const gitWorkspaceIntegrateSchema = gitWorkspaceCommitSchema.omit({ taskContext: true }).extend({
+  sourceHead: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/),
+})
 export const gitWorkspaceCreateBranchSchema = z.object({ ...mutationFields, name: z.string().trim().min(1).max(250), switchAfter: z.boolean().default(false) }).strict()
 export const gitWorkspaceSwitchBranchSchema = z.object({ ...mutationFields, name: z.string().trim().min(1).max(250) }).strict()
 export const gitWorkspacePushSchema = z.object({ ...mutationFields, remote: z.string().min(1).max(250), branch: z.string().min(1).max(250), remoteBranch: z.string().min(1).max(250), setUpstream: z.boolean().default(false) }).strict()
@@ -20,6 +23,7 @@ export type GitWorkspaceStatusInput = z.infer<typeof gitWorkspaceStatusSchema>
 export type GitWorkspaceDiffInput = z.infer<typeof gitWorkspaceDiffSchema>
 export type GitWorkspacePathsInput = z.infer<typeof gitWorkspacePathsSchema>
 export type GitWorkspaceCommitInput = z.infer<typeof gitWorkspaceCommitSchema>
+export type GitWorkspaceIntegrateInput = z.infer<typeof gitWorkspaceIntegrateSchema>
 export type GitWorkspaceCreateBranchInput = z.input<typeof gitWorkspaceCreateBranchSchema>
 export type GitWorkspaceSwitchBranchInput = z.infer<typeof gitWorkspaceSwitchBranchSchema>
 export type GitWorkspacePushInput = z.input<typeof gitWorkspacePushSchema>
@@ -66,6 +70,7 @@ export interface GitWorkspaceReview {
   branch: string | null
   paths: string[]
   message?: string
+  sourceHead?: string
   remote?: string
   remoteBranch?: string
   remoteUrl?: string

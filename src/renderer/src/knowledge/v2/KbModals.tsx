@@ -1,5 +1,5 @@
 import { useEffect, useState, type JSX } from 'react'
-import { Check, Cloud, ExternalLink, Loader2, X } from 'lucide-react'
+import { Check, Cloud, ExternalLink, Loader2, ShieldAlert, X } from 'lucide-react'
 import type {
   KbAvailableTask,
   KbCollection,
@@ -481,111 +481,220 @@ export function KbAdoptTaskModal({
   )
 }
 
-/* ---------------- 4. 共享到团队空间 ---------------- */
+/* ---------------- 4. 共享到团队空间（兼容单篇共享与跨范围拖拽确认） ---------------- */
 
 export function KbShareTeamModal({
   doc,
+  docs,
+  targetCollection,
+  isTeamConnected,
   onClose,
-  onShared
+  onShared,
+  onConfirmLocalMove
 }: {
-  doc: KbDocument | null
+  doc?: KbDocument | null
+  docs?: readonly KbDocument[] | null
+  targetCollection?: KbCollection | null
+  isTeamConnected?: boolean
   onClose: () => void
   onShared: (updated: KbDocument) => void
+  onConfirmLocalMove?: (
+    movingDocs: readonly KbDocument[],
+    targetCol: KbCollection,
+    summary: string
+  ) => Promise<void>
 }): JSX.Element {
   const pushToast = useApp((s) => s.pushToast)
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
+  const workspaceContext = useCrux((s) => s.workspaceContext)
   const spaces = snapshot?.spaces.filter((s) => !s.archived) ?? []
+  const connected = isTeamConnected ?? workspaceContext.state === 'connected'
+
+  const targetDocs: readonly KbDocument[] = docs && docs.length > 0 ? docs : doc ? [doc] : []
+  const isOpen = targetDocs.length > 0
+  const isCrossScopeDrag = Boolean(targetCollection)
+  const useRemoteShare = connected && spaces.length > 0
 
   const [spaceId, setSpaceId] = useState('')
   const [visibility, setVisibility] = useState<'project' | 'team'>('team')
   const [publishFixed, setPublishFixed] = useState(false)
+  const [summary, setSummary] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!doc) return
-    setSpaceId(currentSpaceId && spaces.some((s) => s.id === currentSpaceId) ? currentSpaceId : spaces[0]?.id ?? '')
-    setVisibility('team')
+    if (!isOpen) return
+    const preferredSpace = targetCollection?.spaceId && spaces.some((s) => s.id === targetCollection.spaceId)
+      ? targetCollection.spaceId
+      : currentSpaceId && spaces.some((s) => s.id === currentSpaceId)
+        ? currentSpaceId
+        : spaces[0]?.id ?? ''
+    setSpaceId(preferredSpace)
+    setVisibility(targetCollection?.visibility === 'project' ? 'project' : 'team')
     setPublishFixed(false)
-  }, [doc, currentSpaceId])
+    setSummary('')
+  }, [isOpen, targetCollection?.id, targetCollection?.spaceId, targetCollection?.visibility, currentSpaceId])
 
   const submit = async (): Promise<void> => {
-    if (!doc || !spaceId || !api?.kbV2 || busy) return
+    if (!isOpen || !api?.kbV2 || busy) return
     setBusy(true)
     try {
-      const res = await api.kbV2.shareToTeam({
-        documentId: doc.id,
-        spaceId,
-        visibility,
-        publishFixedVersion: publishFixed
-      })
-      if (res.ok) {
-        pushToast({ kind: 'success', title: publishFixed ? '已发布并共享' : '已共享到空间' })
-        onShared(res.data.document)
+      if (!useRemoteShare && targetCollection && onConfirmLocalMove) {
+        await onConfirmLocalMove(targetDocs, targetCollection, summary.trim())
+        onClose()
+        return
+      }
+      if (!spaceId) return
+      let lastDoc: KbDocument | null = null
+      let failedCount = 0
+      let firstError = ''
+      for (const item of targetDocs) {
+        const res = await api.kbV2.shareToTeam({
+          documentId: item.id,
+          spaceId,
+          visibility,
+          publishFixedVersion: publishFixed,
+          collectionId: targetCollection?.id,
+          summary: summary.trim() || undefined
+        })
+        if (res.ok) {
+          lastDoc = res.data.document
+        } else {
+          failedCount += 1
+          if (!firstError) firstError = res.error
+        }
+      }
+      if (lastDoc) {
+        const okCount = targetDocs.length - failedCount
+        pushToast({
+          kind: failedCount > 0 ? 'warn' : 'success',
+          title: failedCount > 0
+            ? `已共享 ${okCount} 份，${failedCount} 份失败`
+            : publishFixed
+              ? `已发布并共享 ${okCount > 1 ? `${okCount} 份文档` : ''}`.trim()
+              : targetCollection
+                ? `已共享到「${targetCollection.name}」`
+                : '已共享到空间',
+          body: failedCount > 0 ? firstError : undefined
+        })
+        onShared(lastDoc)
         onClose()
       } else {
-        pushToast({ kind: 'error', title: '共享失败', body: res.error })
+        pushToast({ kind: 'error', title: '共享失败', body: firstError || '未能完成团队共享' })
       }
     } finally {
       setBusy(false)
     }
   }
 
+  const canSubmit = useRemoteShare ? Boolean(spaceId) : Boolean(targetCollection && onConfirmLocalMove)
+
   return (
-    <Modal open={Boolean(doc)} onClose={onClose} width={440} placement="center" ariaLabel="共享到空间">
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      width={isCrossScopeDrag ? 480 : 440}
+      placement="center"
+      ariaLabel={isCrossScopeDrag ? '共享个人文档到团队合集' : '共享到空间'}
+    >
       <header className="kb2-modal-head">
-        <h2 className="kb2-modal-title">共享到空间</h2>
+        <h2 className="kb2-modal-title">
+          {isCrossScopeDrag ? '共享个人文档到团队合集' : '共享到空间'}
+        </h2>
         <button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}>
           <X size={15} />
         </button>
       </header>
 
       <div className="kb2-modal-body">
-        <div className="kb2-field">
-          <span className="kb2-field-label">目标空间</span>
-          <Select
-            size="sm"
-            className="w-full"
-            ariaLabel="目标空间"
-            value={spaceId}
-            onChange={setSpaceId}
-            options={spaces.map((s) => ({ value: s.id, label: s.name }))}
-          />
-        </div>
+        {isCrossScopeDrag && targetCollection && (
+          <>
+            <div className="kb2-guard-banner" role="note">
+              <ShieldAlert size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {useRemoteShare
+                  ? `个人资料不会在拖拽后静默共享。确认后，所选 ${targetDocs.length} 份文档将共享至「${targetCollection.name}」并对所选空间成员可见。`
+                  : `个人资料不会在拖拽后静默改变范围。当前未连接远端团队空间，确认后将仅移入本机团队合集「${targetCollection.name}」。`}
+              </span>
+            </div>
 
-        <div className="kb2-field">
-          <span className="kb2-field-label">可见范围</span>
-          <Segmented size="sm" value={visibility} ariaLabel="可见范围">
-            <button
-              type="button"
-              className="my-segment my-segment-label flex-1"
-              aria-pressed={visibility === 'project'}
-              onClick={() => setVisibility('project')}
-            >
-              工作区
-            </button>
-            <button
-              type="button"
-              className="my-segment my-segment-label flex-1"
-              aria-pressed={visibility === 'team'}
-              onClick={() => setVisibility('team')}
-            >
-              团队
-            </button>
-          </Segmented>
-        </div>
+            <div className="kb2-share-summary">
+              {targetDocs.slice(0, 4).map((item) => (
+                <div key={item.id} className="kb2-share-summary-row">
+                  <span className="truncate text-my-primary">{item.title}</span>
+                  <span className="shrink-0 text-my-tertiary">个人 → {targetCollection.name}</span>
+                </div>
+              ))}
+              {targetDocs.length > 4 && (
+                <div className="text-my-2xs text-my-tertiary">以及其余 {targetDocs.length - 4} 份文档</div>
+              )}
+            </div>
+          </>
+        )}
 
-        <div className="kb2-kv-row">
-          <span className="kb2-kv-key">同时发布固定版本</span>
-          <Switch label="同时发布固定版本" checked={publishFixed} onChange={setPublishFixed} />
-        </div>
+        {useRemoteShare && (
+          <>
+            <div className="kb2-field">
+              <span className="kb2-field-label">目标空间</span>
+              <Select
+                size="sm"
+                className="w-full"
+                ariaLabel="目标空间"
+                value={spaceId}
+                onChange={setSpaceId}
+                options={spaces.map((s) => ({ value: s.id, label: s.name }))}
+              />
+            </div>
+
+            <div className="kb2-field">
+              <span className="kb2-field-label">可见范围</span>
+              <Segmented size="sm" value={visibility} ariaLabel="可见范围">
+                <button
+                  type="button"
+                  className="my-segment my-segment-label flex-1"
+                  aria-pressed={visibility === 'project'}
+                  onClick={() => setVisibility('project')}
+                >
+                  工作区
+                </button>
+                <button
+                  type="button"
+                  className="my-segment my-segment-label flex-1"
+                  aria-pressed={visibility === 'team'}
+                  onClick={() => setVisibility('team')}
+                >
+                  团队
+                </button>
+              </Segmented>
+            </div>
+
+            <div className="kb2-kv-row">
+              <span className="kb2-kv-key">同时发布固定版本</span>
+              <Switch label="同时发布固定版本" checked={publishFixed} onChange={setPublishFixed} />
+            </div>
+          </>
+        )}
+
+        {isCrossScopeDrag && (
+          <div className="kb2-field">
+            <label htmlFor="kb2-share-summary" className="kb2-field-label">变更说明（可选）</label>
+            <input
+              id="kb2-share-summary"
+              className="my-input"
+              value={summary}
+              maxLength={200}
+              placeholder="例如：同步给评审组作为本周需求基线"
+              onChange={(e) => setSummary(e.target.value)}
+            />
+          </div>
+        )}
       </div>
 
       <footer className="kb2-modal-foot">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button size="sm" variant="primary" disabled={busy || !spaceId} onClick={() => void submit()}>
+        <Button size="sm" variant="primary" disabled={busy || !canSubmit} onClick={() => void submit()}>
           {busy && <Loader2 size={13} className="animate-spin" />}
-          共享
+          {isCrossScopeDrag ? (useRemoteShare ? '确认共享并移入' : '确认移入团队合集') : '共享'}
         </Button>
       </footer>
     </Modal>

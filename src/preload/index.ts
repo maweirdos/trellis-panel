@@ -38,6 +38,8 @@ import type { ProjectSnapshotDelta, ProjectSnapshotSync } from '../shared/projec
 import type { TaskConversationsApi } from '../shared/task-conversations'
 import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
 import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
+import type { TaskRuntimeGroupApi } from '../shared/task-runtime-group'
+import type { TaskRemoteRuntimeApi } from '../shared/task-remote-runtime'
 import type { GitHistoryRequest, GitCommitRequest, GitCommitDiffRequest } from '../shared/git-readonly'
 import type { GitWorkspaceApi } from '../shared/git-workspace'
 import type { CruxApi } from '../shared/crux'
@@ -71,12 +73,15 @@ import type {
   ContextExpectEntry
 } from '../shared/types'
 
-const applicationApi: ApplicationRuntimeApi & ApplicationInstanceApi & ApplicationTaskRuntimeApi = {
+const applicationApi: ApplicationRuntimeApi & ApplicationInstanceApi & ApplicationTaskRuntimeApi & TaskRuntimeGroupApi & TaskRemoteRuntimeApi = {
+  appRuntimeTaskRemote: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskRemote, input),
+  appRuntimeTaskGroup: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskGroup, input),
   appRuntimeTaskPlan: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskPlan, input),
   appRuntimeTaskVerify: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskVerify, input),
   appRuntimeTaskStart: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskStart, input),
   appRuntimeTaskReuse: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskReuse, input),
   appRuntimeTaskDetach: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskDetach, input),
+  appRuntimeTaskSleep: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskSleep, input),
   appRuntimeList: (root) => ipcRenderer.invoke(ipcInvoke.appRuntime.list, root),
   appRuntimeSave: (root, input) => ipcRenderer.invoke(ipcInvoke.appRuntime.save, root, input),
   appRuntimeRemove: (root, id, revision) => ipcRenderer.invoke(ipcInvoke.appRuntime.remove, root, id, revision),
@@ -161,12 +166,21 @@ const api = {
     handToBot: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.handToBot, input),
     reclaimFromBot: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.reclaimFromBot, sessionId),
     runChecks: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.runChecks, input),
+    readChanges: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.readChanges, input),
     revertTurn: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.revertTurn, sessionId),
-    adoptChanges: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.adoptChanges, sessionId),
+    editor: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.editor, input),
+    inspectVerification: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.inspectVerification, sessionId),
+    previewCodeDelivery: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.previewCodeDelivery, input),
+    executeCodeDelivery: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.executeCodeDelivery, input),
+    release: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.release, input),
+    recordVerification: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.recordVerification, input),
+    previewAdoption: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.previewAdoption, input),
+    adoptChanges: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.adoptChanges, input),
     readArtifact: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.readArtifact, input),
     syncOutputs: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.syncOutputs, input),
     startReview: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.startReview, sessionId),
     preflightRemove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.preflightRemove, input),
+    worktreeResources: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.worktreeResources, input),
     remove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.remove, input),
     onEvent: (listener) => subscribe<TaskExecutionEvent>(ipcEvent.taskExecutionEvent, listener)
   } satisfies TaskExecutionApi,

@@ -2,9 +2,15 @@ import { INTEGRATION_CATALOG } from '../../../../shared/integrations'
 import { IntegrationRegistry } from '../registry'
 import { ownConnectors } from '../workspace-host'
 import { validateJiraConnection } from './jira-config'
+import { inspectJenkinsConnection, validateJenkinsConnection } from './jenkins'
 import { dingtalkNotification, feishuNotification } from './notifications'
 
 export const integrationRegistry = ownConnectors(new IntegrationRegistry(INTEGRATION_CATALOG, {
+  jenkins: {
+    apiVersion: 1,
+    validate: validateJenkinsConnection,
+    activate: async () => ({ inspect: inspectJenkinsConnection })
+  },
   github: {
     apiVersion: 1,
     activate: async () => ({ repository: (await import('./repositories')).githubPort })

@@ -135,7 +135,7 @@ export function ActivityHoverPeek({
           className="ml-auto font-mono text-my-2xs text-my-tertiary"
         />
       </div>
-      <div className="my-activity-peek-title">{payload.title}</div>
+      <div className="my-item-title my-activity-peek-title">{payload.title}</div>
       {payload.commandPreview && (
         <div className="my-activity-cmd is-compact" title={payload.commandPreview}>
           <code>{payload.commandPreview}</code>

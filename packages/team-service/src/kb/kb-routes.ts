@@ -112,6 +112,7 @@ const syncMaterialsBodySchema = z.object({
 const updateDocumentBodySchema = z.object({
   title: z.string().trim().min(1).max(300).optional(),
   content: z.string().max(2 * 1024 * 1024).optional(),
+  collectionId: z.string().trim().min(1).max(200).optional(),
   tags: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
   enabled: z.boolean().optional(),
   expectedContentHash: z.string().regex(/^[a-f0-9]{64}$/).optional()

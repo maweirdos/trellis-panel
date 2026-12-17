@@ -53,10 +53,15 @@ import type { ProtectedSettingsOwner } from './settings-owner'
 import { DaemonWorkspaceScope } from './workspace-scope'
 
 const RUNTIME_MUTATING_SET: ReadonlySet<string> = new Set(RUNTIME_MUTATING_METHOD_NAMES)
+const PROFILE_SCOPED_CONVERSATION_METHODS: ReadonlySet<string> = new Set([
+  'runtime.conversationTaskScope',
+  'runtime.conversationListAll',
+  'runtime.conversationSearchAll',
+])
 const GLOBAL_RUNTIME_METHODS: ReadonlySet<string> = new Set([
   'runtime.privateRead', 'runtime.privateSend', 'runtime.privateCancel', 'runtime.privateEnd',
   'runtime.privateRespond', 'runtime.privateConfigure', 'runtime.privateRecoverModel',
-  'runtime.cruxProgress', 'runtime.conversationTaskScope',
+  'runtime.cruxProgress', ...PROFILE_SCOPED_CONVERSATION_METHODS,
   'runtime.agents', 'runtime.setup', 'runtime.setupStatus', 'runtime.probe',
   'runtime.blob.open', 'runtime.blob.append', 'runtime.blob.seal', 'runtime.blob.read', 'runtime.blob.release',
   'runtime.command'
@@ -252,7 +257,7 @@ export function createDaemonApplication(input: DaemonApplicationInput) {
         const root = ctx.workspace?.root ?? (GLOBAL_RUNTIME_METHODS.has(method) || taskControl ? '@profile' : '')
         if (!root) throw new DaemonError('E_DENIED', 'Runtime operations require an authenticated workspace grant.')
         if (CONVERSATION_METHOD_SET.has(method)) {
-          if (!ctx.native || (!ctx.workspace && method !== 'runtime.conversationTaskScope')) {
+          if (!ctx.native || (!ctx.workspace && !PROFILE_SCOPED_CONVERSATION_METHODS.has(method))) {
             throw new DaemonError('E_DENIED', 'Conversation access requires a protected desktop workspace.')
           }
           ctx.native.assertProduct()

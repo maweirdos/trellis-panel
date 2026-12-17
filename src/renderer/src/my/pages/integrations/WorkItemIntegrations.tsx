@@ -33,7 +33,7 @@ export function WorkItemIntegrations({ taskDir, connectionId }: { taskDir: strin
   }, [loadLinks])
   const choices = data?.bindings.filter((binding) => binding.enabled && (!connectionId || binding.connectionId === connectionId) &&
     data.connections.some((connection) => connection.id === binding.connectionId && connection.enabled &&
-      data.catalog.some((item) => item.id === connection.providerId && (item.category === 'repositories' || item.category === 'messaging')))) ?? []
+      data.catalog.some((item) => item.id === connection.providerId && (item.capabilities.includes('repository.read') || item.category === 'messaging')))) ?? []
   const binding = choices.find((b) => b.id === selectedId) ?? choices[0]
   const connection = data?.connections.find((c) => c.id === binding?.connectionId)
   const provider = data?.catalog.find((p) => p.id === connection?.providerId)

@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { clsx } from 'clsx'
-import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Plus, RotateCcw, Tag } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Plus, RotateCcw, Tag } from 'lucide-react'
 import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
@@ -11,7 +11,7 @@ import { useApp } from '../store'
 import { WorkItemsPage } from '../my/pages/WorkItemsPage'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '../my/pages/work-items/work-items-context'
 import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '../my/types'
-import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, Tabs, useNow } from '../my/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, NumberTicker, Segmented, Tabs, useNow } from '../my/ui'
 import { useInteractionGuard } from '../utils/interaction-scope'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
 import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
@@ -70,6 +70,163 @@ const PERSONAL_STATUSES: ReadonlyArray<{ id: PersonalStatusScope; label: string 
   { id: 'completed', label: '已完成' },
   { id: 'all', label: '全部状态' }
 ]
+
+interface MineSourceTabItem {
+  readonly id: string
+  readonly label: string
+  readonly icon: ReactNode
+  readonly count?: number
+}
+
+/** 跨空间任务与外部任务源切换挂载时记忆上一来源页签几何位置，保证 L1 弹簧指示条连续滑移。 */
+let lastMineSourcePill: { activeId: string; x: number; w: number } | null = null
+
+function MineSourceTabs({
+  items,
+  activeId,
+  onSelect
+}: {
+  items: readonly MineSourceTabItem[]
+  activeId: string
+  onSelect: (id: string) => void
+}): JSX.Element {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const measuredOnce = useRef(false)
+  const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>(() =>
+    lastMineSourcePill
+      ? { x: lastMineSourcePill.x, w: lastMineSourcePill.w, ready: true, instant: true }
+      : { x: 0, w: 0, ready: false, instant: true }
+  )
+
+  const itemsSignature = items.map((item) => `${item.id}:${item.label}:${item.count ?? ''}`).join('|')
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    let raf1: number | null = null
+    let raf2: number | null = null
+
+    const sync = (instantOverride?: boolean): void => {
+      const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      if (!selected) {
+        setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const x = selected.offsetLeft
+      const w = selected.offsetWidth
+      const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+      if (
+        !measuredOnce.current &&
+        !instantOverride &&
+        !reduced &&
+        lastMineSourcePill &&
+        lastMineSourcePill.activeId !== activeId
+      ) {
+        const from = lastMineSourcePill
+        measuredOnce.current = true
+        lastMineSourcePill = { activeId, x, w }
+        setPill({ x: from.x, w: from.w, ready: true, instant: true })
+        raf1 = requestAnimationFrame(() => {
+          raf1 = null
+          raf2 = requestAnimationFrame(() => {
+            raf2 = null
+            setPill({ x, w, ready: true, instant: false })
+          })
+        })
+        return
+      }
+
+      const instant = instantOverride ?? (reduced || !measuredOnce.current)
+      measuredOnce.current = true
+      lastMineSourcePill = { activeId, x, w }
+      setPill((prev) =>
+        prev.x === x && prev.w === w && prev.ready && prev.instant === instant
+          ? prev
+          : { x, w, ready: true, instant }
+      )
+    }
+
+    sync()
+    const observer = new ResizeObserver(() => sync(true))
+    observer.observe(track)
+    return () => {
+      observer.disconnect()
+      if (raf1 !== null) cancelAnimationFrame(raf1)
+      if (raf2 !== null) cancelAnimationFrame(raf2)
+    }
+  }, [activeId, itemsSignature])
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (items.length <= 1) return
+    const currentIndex = items.findIndex((item) => item.id === activeId)
+    if (currentIndex < 0) return
+    let nextIndex = -1
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % items.length
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + items.length) % items.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = items.length - 1
+    if (nextIndex >= 0 && nextIndex !== currentIndex) {
+      event.preventDefault()
+      onSelect(items[nextIndex].id)
+    }
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      className="my-tabs-track min-w-0 shrink-0"
+      role="tablist"
+      aria-label="我的任务来源"
+      onKeyDown={handleKeyDown}
+    >
+      <span
+        className="my-tabs-indicator"
+        data-ready={pill.ready || undefined}
+        data-instant={pill.instant || undefined}
+        style={{ '--my-tab-x': `${pill.x}px`, '--my-tab-w': `${pill.w}px` } as CSSProperties}
+        aria-hidden="true"
+      />
+      {items.map((item) => {
+        const selected = item.id === activeId
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onSelect(item.id)}
+            className={clsx(
+              'my-control my-control-sm gap-1.5 rounded-my-base px-2.5 text-my-sm font-normal select-none',
+              selected
+                ? 'text-[var(--my-txt-primary)]'
+                : 'text-[var(--my-txt-tertiary)] hover:bg-[var(--my-bg-layer-transparent-hover)] hover:text-[var(--my-txt-primary)] active:bg-[var(--my-bg-layer-transparent-active)]'
+            )}
+          >
+            <span
+              className={clsx(
+                'inline-flex shrink-0 items-center',
+                selected ? 'text-[var(--my-txt-secondary)]' : 'text-[var(--my-txt-icon-tertiary)]'
+              )}
+            >
+              {item.icon}
+            </span>
+            <span>{item.label}</span>
+            {typeof item.count === 'number' && (
+              <NumberTicker
+                value={item.count}
+                className={clsx(
+                  'text-my-xs',
+                  selected ? 'text-[var(--my-txt-secondary)]' : 'text-[var(--my-txt-tertiary)]'
+                )}
+              />
+            )}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
 /**
  * 关系描述真实任务职责事实，与排期解耦：
@@ -311,12 +468,18 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     involved: 0,
     followed: 0
   }
+  let mineUniqueTaskCount = 0
   if (scope === 'mine') {
     for (const task of mineBasePool) {
-      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'assigned')) relationCounts.assigned++
-      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'created')) relationCounts.created++
-      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'involved')) relationCounts.involved++
-      if (matchesPersonalTaskRelation(snapshot, task, actorId, 'followed')) relationCounts.followed++
+      const isAssigned = matchesPersonalTaskRelation(snapshot, task, actorId, 'assigned')
+      const isCreated = matchesPersonalTaskRelation(snapshot, task, actorId, 'created')
+      const isInvolved = matchesPersonalTaskRelation(snapshot, task, actorId, 'involved')
+      const isFollowed = matchesPersonalTaskRelation(snapshot, task, actorId, 'followed')
+      if (isAssigned) relationCounts.assigned++
+      if (isCreated) relationCounts.created++
+      if (isInvolved) relationCounts.involved++
+      if (isFollowed) relationCounts.followed++
+      if (isAssigned || isCreated || isInvolved || isFollowed) mineUniqueTaskCount++
     }
   }
 
@@ -555,64 +718,95 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     )
   }
 
+  const hasExternalSources = externalSources.length > 0
   const activeExternalSource = scope === 'mine' && activeExternalConnectionId
     ? externalSources.find((src) => src.connection.id === activeExternalConnectionId) ?? null
     : null
 
+  const mineSourceTabItems: readonly MineSourceTabItem[] = hasExternalSources
+    ? [
+        {
+          id: 'space',
+          label: '空间任务',
+          icon: <Layers size={14} aria-hidden="true" />,
+          count: mineUniqueTaskCount
+        },
+        ...externalSources.map((src) => ({
+          id: src.connection.id,
+          label: src.label,
+          icon: <IntegrationProductIcon provider={src.scope.providerId} size="sm" />,
+          count: typeof externalCounts[src.connection.id] === 'number' ? externalCounts[src.connection.id] : undefined
+        }))
+      ]
+    : []
+
   const mineHeaderTabsSlot = scope === 'mine' ? (
-    <div className="ew-fused-tabs">
+    hasExternalSources ? (
+      <MineSourceTabs
+        items={mineSourceTabItems}
+        activeId={activeExternalSource ? activeExternalSource.connection.id : 'space'}
+        onSelect={(nextId) => {
+          if (!ownsSource()) return
+          if (nextId === 'space') {
+            setActiveExternalConnectionId(null)
+          } else {
+            state.openTask(null)
+            setActiveExternalConnectionId(nextId)
+          }
+        }}
+      />
+    ) : (
       <Tabs<PersonalTaskRelation>
         tabs={PERSONAL_RELATIONS.map((item) => ({
           id: item.id,
           label: item.label,
           count: relationCounts[item.id]
         }))}
-        active={activeExternalSource ? ('' as PersonalTaskRelation) : relation}
+        active={relation}
         onChange={(next) => {
           if (!ownsSource()) return
-          setActiveExternalConnectionId(null)
           setRelation(next)
           setAttentionFilter('all')
         }}
       />
-      {externalSources.length > 0 && (
-        <>
-          <span className="my-toolbar-divider mx-0.5 shrink-0" aria-hidden="true" />
-          {externalSources.map((src) => {
-            const isActive = activeExternalSource?.connection.id === src.connection.id
-            const count = externalCounts[src.connection.id]
-            return (
-              <button
-                key={src.connection.id}
-                type="button"
-                aria-pressed={isActive}
-                data-active={isActive || undefined}
-                className="ew-provider-tab"
-                onClick={() => {
-                  if (!ownsSource()) return
-                  state.openTask(null)
-                  setActiveExternalConnectionId(src.connection.id)
-                }}
-              >
-                <IntegrationProductIcon provider={src.scope.providerId} size="sm" />
-                <span>{src.label}</span>
-                {typeof count === 'number' && (
-                  <span className="text-my-2xs tabular-nums text-my-tertiary">{count}</span>
-                )}
-              </button>
-            )
-          })}
-        </>
-      )}
-    </div>
+    )
   ) : undefined
 
   const mineSubHeader = scope === 'mine' ? (
     <div
       aria-label="我的任务范围与快捷流转"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-my-line bg-my-surface-1 px-my-page py-1.5"
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-my-line bg-my-surface-1 px-my-page py-2"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {hasExternalSources && (
+          <Segmented value={relation} size="sm" ariaLabel="空间任务关系视角" className="shrink-0">
+            {PERSONAL_RELATIONS.map((item) => {
+              const active = relation === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    if (!ownsSource()) return
+                    setRelation(item.id)
+                    setAttentionFilter('all')
+                  }}
+                  className={clsx(
+                    'my-segment my-segment-label whitespace-nowrap px-2.5',
+                    active ? 'text-my-primary' : 'text-my-secondary hover:text-my-primary'
+                  )}
+                >
+                  <span>{item.label}</span>
+                  <span className={clsx('text-my-2xs tabular-nums', active ? 'text-my-secondary' : 'text-my-tertiary')}>
+                    {relationCounts[item.id]}
+                  </span>
+                </button>
+              )
+            })}
+          </Segmented>
+        )}
+
         <Dropdown trigger={({ open, toggle }) => (
           <button
             type="button"
@@ -620,12 +814,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
             aria-expanded={open}
             onClick={toggle}
             className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              personalStatusScope !== 'open' ? 'my-button-surface' : 'my-button-ghost'
+              'my-control my-control-sm flex shrink-0 items-center gap-1.5 rounded-my-base px-2.5 text-my-xs transition-colors',
+              personalStatusScope !== 'open' ? 'my-button-surface text-my-primary' : 'my-button-ghost text-my-secondary'
             )}
           >
             <span>{PERSONAL_STATUSES.find((item) => item.id === personalStatusScope)?.label ?? '未完成'}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
+            <ChevronDown size={12} className={clsx('shrink-0 text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
           </button>
         )}>
           {(close) => PERSONAL_STATUSES.map((item) => (
@@ -646,6 +840,8 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           ))}
         </Dropdown>
 
+        <span className="my-toolbar-divider mx-0.5 hidden shrink-0 sm:inline-block" aria-hidden="true" />
+
         <Dropdown trigger={({ open, toggle }) => (
           <button
             type="button"
@@ -653,13 +849,13 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
             aria-expanded={open}
             onClick={toggle}
             className={clsx(
-              'my-control my-control-sm flex items-center gap-1.5 rounded-my-base px-2.5 transition-colors',
-              personalSpaceId ? 'my-button-surface' : 'my-button-ghost'
+              'my-control my-control-sm flex shrink-0 items-center gap-1.5 rounded-my-base px-2.5 text-my-xs transition-colors',
+              personalSpaceId ? 'my-button-surface text-my-primary' : 'my-button-ghost text-my-secondary'
             )}
           >
             <Building2 size={12} className="shrink-0 text-my-icon-tertiary" />
             <span className="max-w-40 truncate">{selectedSpace?.name ?? '全部空间'}</span>
-            <ChevronDown size={12} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
+            <ChevronDown size={12} className={clsx('shrink-0 text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
           </button>
         )}>
           {(close) => (

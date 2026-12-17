@@ -44,7 +44,7 @@ export function openExecutionSessionConversation(
   mode: 'home' | 'global' = 'home',
 ): void {
   const cwd = session.workspace.isolation === 'worktree' ? session.workspace.worktreePath : session.workspace.repoRoot
-  if (session.threadId && cwd && session.intent === 'implement' && session.workspace.isolation !== 'readonly' &&
+  if (!session.worktreeReclamation && session.threadId && cwd && session.intent === 'implement' && session.workspace.isolation !== 'readonly' &&
     (session.workspaceKey === 'local' || isExternalPanelTask(session)) &&
     useCrux.getState().workspaceContext.key === session.workspaceKey) {
     if (mode === 'global') {

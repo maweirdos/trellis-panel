@@ -63,6 +63,7 @@ export interface KbSyncMaterialsResponse {
 export interface KbUpdateDocumentBody {
   title?: string
   content?: string
+  collectionId?: string
   tags?: string[]
   enabled?: boolean
   expectedContentHash?: string
