@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
-import { AlertTriangle, Check, ChevronLeft, CircleHelp, Paperclip, PenLine, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, CircleHelp, Copy, FilePenLine, Paperclip, PenLine, ShieldAlert, Terminal, X } from 'lucide-react'
+import { stripShellWrapper } from '@shared/conversation/command-summary'
 import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { api } from '../api'
-import { Button } from '../my/ui'
+import { Button, Tooltip } from '../my/ui'
+import { useCopyFeedback } from '../utils/use-copy-feedback'
 import { assessApprovalRisk } from './approval-risk'
+import { selectPendingRuntimeRequests } from './threadControlState'
 import type { ConversationApplyResult, ConversationThreadController } from './useConversationThread'
 
 function splitChoiceLabel(raw: string): { readonly text: string; readonly recommended: boolean } {
@@ -27,24 +30,59 @@ export interface ConversationRuntimeRequestsProps {
 type CommandFailure = Extract<ConversationApplyResult, { ok: false }>
 
 const APPROVAL_COMMAND_PREFIX_RE = /^(运行命令|执行命令|读取文件|修改文件|写入文件|删除文件|网络请求|访问文件|调用工具|Run command|Execute command|Read file|Edit file|Write file)\s*[:：]\s*([\s\S]+)$/i
+const APPROVAL_FILE_LINE_RE = /^(新增|修改|删除)\s{2,}(.+)$/
+
+export interface ApprovalFileLine {
+  readonly op: '新增' | '修改' | '删除'
+  readonly path: string
+}
 
 export function formatApprovalPresentation(
   rawTitle?: string,
   rawDetails?: string,
-): { readonly headline: string; readonly detailText?: string } {
+): {
+  readonly headline: string
+  readonly detailText?: string
+  readonly fileLines?: readonly ApprovalFileLine[]
+  readonly noteText?: string
+} {
   const title = rawTitle?.trim() ?? ''
   const details = rawDetails?.trim() ?? ''
   if (!title) return { headline: '请求执行操作', detailText: details || undefined }
   const matched = APPROVAL_COMMAND_PREFIX_RE.exec(title)
   if (matched) {
     const actionLabel = matched[1].trim()
-    const commandPart = matched[2].trim()
-    const combinedDetail = details && details !== commandPart
-      ? `${commandPart}\n\n${details}`
-      : commandPart
-    return { headline: actionLabel, detailText: combinedDetail }
+    const rawCommandPart = matched[2].trim()
+    const commandPart = stripShellWrapper(rawCommandPart) ?? rawCommandPart
+    const noteText = details && details !== rawCommandPart && details !== commandPart ? details : undefined
+    return { headline: actionLabel, detailText: commandPart, noteText }
   }
-  return { headline: title, detailText: details || undefined }
+  if (details) {
+    const [firstBlock, ...restBlocks] = details.split(/\n{2,}/)
+    const lines = firstBlock.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    const parsedFiles: ApprovalFileLine[] = []
+    let allFileLines = lines.length > 0
+    for (const line of lines) {
+      const fileMatch = APPROVAL_FILE_LINE_RE.exec(line)
+      if (fileMatch) {
+        parsedFiles.push({ op: fileMatch[1] as ApprovalFileLine['op'], path: fileMatch[2].trim() })
+      } else if (!line.startsWith('… 另有 ')) {
+        allFileLines = false
+        break
+      }
+    }
+    if (allFileLines && parsedFiles.length > 0) {
+      const overflowLine = lines.find(line => line.startsWith('… 另有 '))
+      const extraNote = [overflowLine, ...restBlocks].filter(Boolean).join('\n')
+      return {
+        headline: title,
+        fileLines: parsedFiles,
+        noteText: extraNote || undefined,
+      }
+    }
+  }
+  const cleanDetail = details ? (stripShellWrapper(details) ?? details) : undefined
+  return { headline: title, detailText: cleanDetail }
 }
 
 type ApprovalOption = Extract<ConversationRuntimeRequest['payload'], { readonly kind: 'approval' }>['options'][number]
@@ -130,7 +168,7 @@ function ScopedRuntimeRequests({
     }
   }
 
-  const pending = requests.filter((request) => request.status === 'pending')
+  const pending = selectPendingRuntimeRequests(requests)
   const active = pending[0]
   const activeKey = active ? requestKey(active) : undefined
   const failuresToShow = [...failures].filter(([key, failure]) => key === activeKey || failure.uncertain)
@@ -229,6 +267,12 @@ function ApprovalRequest({
   const [confirmingOption, setConfirmingOption] = useState<ApprovalOption | null>(null)
   const confirmRegionRef = useRef<HTMLDivElement | null>(null)
   const reqIdentity = `${request.requestId}:${request.generation}`
+  const presentation = payload.kind === 'approval'
+    ? formatApprovalPresentation(payload.title, payload.details)
+    : null
+  const copySource = presentation?.detailText
+    ?? (presentation?.fileLines?.length ? presentation.fileLines.map(item => item.path).join('\n') : '')
+  const { status: copyStatus, copy } = useCopyFeedback(copySource)
 
   useEffect(() => {
     setConfirmingOption(null)
@@ -248,8 +292,8 @@ function ApprovalRequest({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [confirmingOption])
 
-  if (payload.kind !== 'approval') return <></>
-  const { headline, detailText } = formatApprovalPresentation(payload.title, payload.details)
+  if (payload.kind !== 'approval' || !presentation) return <></>
+  const { headline, detailText, fileLines, noteText } = presentation
   const { secondary, confirm } = partitionApprovalOptions(payload.options)
   const risk = assessApprovalRisk({
     title: payload.title,
@@ -258,116 +302,159 @@ function ApprovalRequest({
   })
   const isHighRisk = risk.level === 'high'
   const expandsScope = confirmingOption?.decision === 'acceptForSession' || confirmingOption?.decision === 'acceptAlways'
+  const KindIcon = isHighRisk
+    ? ShieldAlert
+    : payload.requestKind === 'command'
+      ? Terminal
+      : payload.requestKind === 'file-change'
+        ? FilePenLine
+        : ShieldAlert
+  const hasBody = Boolean(detailText || fileLines?.length || noteText || (isHighRisk && risk.summary))
 
   return (
     <div
-      className="conversation-request-card"
+      className="conversation-request-approval"
       role="group"
       aria-label={isHighRisk ? `高危操作审批：${headline}` : headline}
     >
-      <div className="conversation-request-header">
-        <span className="conversation-request-eyebrow">
-          <ShieldAlert
-            size={14}
-            className={isHighRisk ? 'conversation-request-approval-icon is-high-risk' : 'conversation-request-approval-icon'}
+      <div className="conversation-request-approval-head">
+        <div className="conversation-request-approval-identity">
+          <span
+            className={isHighRisk ? 'conversation-request-kind-badge is-high-risk' : 'conversation-request-kind-badge'}
             aria-hidden="true"
-          />
-          <span id={headingId}>{isHighRisk ? '高危操作 · 等待批准' : '等待批准'}</span>
-          {isHighRisk && risk.categoryLabel && (
-            <span className="conversation-request-risk-tag">{risk.categoryLabel}</span>
+          >
+            <KindIcon size={13} />
+          </span>
+          <span id={headingId} className="conversation-request-approval-headline">{headline}</span>
+          <span className={isHighRisk ? 'conversation-request-risk-tag' : 'conversation-request-status-tag'}>
+            {isHighRisk ? (risk.categoryLabel ? `高危 · ${risk.categoryLabel}` : '高危审批') : '等待批准'}
+          </span>
+        </div>
+        <div className="conversation-request-header-actions">
+          {pendingCount > 1 && (
+            <span className="conversation-request-count">1 / {pendingCount}</span>
           )}
-        </span>
-        {pendingCount > 1 && <span className="conversation-request-count">还有 {pendingCount - 1} 项待确认</span>}
+          {copySource && (
+            <Tooltip label={copyStatus === 'copied' ? '已复制' : '复制内容'}>
+              <button
+                type="button"
+                className="conversation-request-icon-btn"
+                aria-label={copyStatus === 'copied' ? '已复制审批内容' : '复制审批内容'}
+                onClick={() => void copy(copySource)}
+              >
+                {copyStatus === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+              </button>
+            </Tooltip>
+          )}
+        </div>
       </div>
-      <p className="my-item-title conversation-request-approval-title">{headline}</p>
-      {isHighRisk && risk.summary && (
-        <div className="conversation-request-risk-banner" role="alert">
-          <AlertTriangle size={14} className="conversation-request-risk-banner-icon" aria-hidden="true" />
-          <div className="conversation-request-risk-banner-copy">
-            <span>{risk.summary}</span>
-            {risk.matchedSignals.length > 0 && (
-              <span className="conversation-request-risk-signals">
-                {risk.matchedSignals.map((signal) => (
-                  <code key={signal} className="conversation-request-risk-code">{signal}</code>
-                ))}
-              </span>
-            )}
-          </div>
+
+      {hasBody && (
+        <div className="conversation-request-approval-body">
+          {isHighRisk && risk.summary && (
+            <div className="conversation-request-risk-banner" role="alert">
+              <AlertTriangle size={14} className="conversation-request-risk-banner-icon" aria-hidden="true" />
+              <div className="conversation-request-risk-banner-copy">
+                <span>{risk.summary}</span>
+                {risk.matchedSignals.length > 0 && (
+                  <span className="conversation-request-risk-signals">
+                    {risk.matchedSignals.map((signal) => (
+                      <code key={signal} className="conversation-request-risk-code">{signal}</code>
+                    ))}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          {fileLines && fileLines.length > 0 && (
+            <ul className="conversation-request-file-list my-scrollbar">
+              {fileLines.map((item, idx) => (
+                <li key={`${item.op}:${item.path}:${idx}`} className="conversation-request-file-row">
+                  <span className="conversation-request-file-op" data-op={item.op}>{item.op}</span>
+                  <span className="conversation-request-file-path" title={item.path}>{item.path}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {detailText && <pre className="conversation-request-detail my-scrollbar">{detailText}</pre>}
+          {noteText && <p className="conversation-request-note">{noteText}</p>}
         </div>
       )}
-      {detailText && <pre className="conversation-request-detail my-scrollbar">{detailText}</pre>}
-      {isHighRisk && confirmingOption ? (
-        <div ref={confirmRegionRef} className="conversation-request-high-risk-confirm" role="region" aria-label="确认放行高危操作">
-          <div className="conversation-request-high-risk-confirm-copy">
-            <span className="conversation-request-high-risk-confirm-title">
-              确认执行「{confirmingOption.label}」？操作可能不可撤销。
-            </span>
-            {expandsScope && (
-              <span className="conversation-request-high-risk-confirm-hint">
-                此选项将扩大后续自动放行范围，高危命令建议优先仅允许本次。
+
+      <div className="conversation-request-approval-footer">
+        {isHighRisk && confirmingOption ? (
+          <div ref={confirmRegionRef} className="conversation-request-high-risk-confirm" role="region" aria-label="确认放行高危操作">
+            <div className="conversation-request-high-risk-confirm-copy">
+              <span className="conversation-request-high-risk-confirm-title">
+                确认执行「{confirmingOption.label}」？操作可能不可撤销。
               </span>
-            )}
-          </div>
-          <div className="conversation-request-actions-group">
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={disabled}
-              onClick={() => setConfirmingOption(null)}
-            >
-              取消
-            </Button>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={disabled}
-              onClick={() => {
-                const chosen = confirmingOption
-                setConfirmingOption(null)
-                void onRespond(request, chosen)
-              }}
-            >
-              <ShieldAlert size={13} aria-hidden="true" />
-              <span>确认放行</span>
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="conversation-request-actions">
-          <div className="conversation-request-actions-group">
-            {secondary.map((option) => (
+              {expandsScope && (
+                <span className="conversation-request-high-risk-confirm-hint">
+                  此选项将扩大后续自动放行范围，高危命令建议优先仅允许本次。
+                </span>
+              )}
+            </div>
+            <div className="conversation-request-actions-group">
               <Button
-                key={JSON.stringify([option.decision, option.optionId])}
                 size="sm"
-                variant={approvalButtonVariant(option.decision, isHighRisk)}
+                variant="ghost"
                 disabled={disabled}
-                onClick={() => void onRespond(request, option)}
+                onClick={() => setConfirmingOption(null)}
               >
-                {option.label}
+                取消
               </Button>
-            ))}
-          </div>
-          <div className="conversation-request-actions-group">
-            {confirm.map((option) => (
               <Button
-                key={JSON.stringify([option.decision, option.optionId])}
                 size="sm"
-                variant={approvalButtonVariant(option.decision, isHighRisk, confirm)}
+                variant="danger"
                 disabled={disabled}
                 onClick={() => {
-                  if (isHighRisk) {
-                    setConfirmingOption(option)
-                  } else {
-                    void onRespond(request, option)
-                  }
+                  const chosen = confirmingOption
+                  setConfirmingOption(null)
+                  void onRespond(request, chosen)
                 }}
               >
-                {option.label}
+                <ShieldAlert size={13} aria-hidden="true" />
+                <span>确认放行</span>
               </Button>
-            ))}
+            </div>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="conversation-request-actions">
+            <div className="conversation-request-actions-group">
+              {secondary.map((option) => (
+                <Button
+                  key={JSON.stringify([option.decision, option.optionId])}
+                  size="sm"
+                  variant={approvalButtonVariant(option.decision, isHighRisk)}
+                  disabled={disabled}
+                  onClick={() => void onRespond(request, option)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+            <div className="conversation-request-actions-group">
+              {confirm.map((option) => (
+                <Button
+                  key={JSON.stringify([option.decision, option.optionId])}
+                  size="sm"
+                  variant={approvalButtonVariant(option.decision, isHighRisk, confirm)}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (isHighRisk) {
+                      setConfirmingOption(option)
+                    } else {
+                      void onRespond(request, option)
+                    }
+                  }}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

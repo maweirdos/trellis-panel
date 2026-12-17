@@ -4,6 +4,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { runtimeBodies } from '../../../shared/daemon-runtime'
 import type { ConversationAggregatedSearchMatch, ConversationAuthority } from '../../../shared/conversation/desktop'
+import type { ConversationAggregatedThread } from '../../../shared/conversation/agent-binding'
 import {
   conversationThreadCommandSchema,
   type ConversationRuntimeRequest,
@@ -193,6 +194,19 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
     { pattern: /\b(?:sudo|chmod\s+777|reg\s+delete|format\s+[a-z]:)\b/i, reason: '包含高权限系统修改命令' },
     { pattern: /\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|pwsh|powershell)\b/i, reason: '包含远程脚本管道执行' },
   ]
+
+  function toTimestampMs(value: unknown): number {
+    if (typeof value === 'string') {
+      const parsed = Date.parse(value)
+      return Number.isFinite(parsed) ? parsed : 0
+    }
+    if (value instanceof Date) return value.getTime()
+    if (value && typeof value === 'object' && 'epochMilliseconds' in value) {
+      const ms = Number((value as { epochMilliseconds: unknown }).epochMilliseconds)
+      return Number.isFinite(ms) ? ms : 0
+    }
+    return 0
+  }
 
   function toIsoString(value: unknown): string | null {
     if (typeof value === 'string') return value
@@ -587,6 +601,126 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
     },
     shutdown: collaboration.shutdown,
     async dispatchRuntime(method, raw, root, context) {
+      if (method === 'runtime.conversationListAll' || method === 'runtime.conversationSearchAll') {
+        const native = context.native
+        if (!native || context.workspace) {
+          throw new DaemonError('E_DENIED', 'Aggregated conversation access requires protected desktop profile authority.')
+        }
+        ports.assertOwner()
+        ports.assertReady()
+        native.assertProduct()
+        if (ports.isClosed() || ports.isReleased()) {
+          throw new DaemonError('E_UNAVAILABLE', 'Conversation admission is closed.')
+        }
+        const ownerId = native.actor.userId
+        const underlyingMethod = method === 'runtime.conversationListAll' ? 'runtime.conversationList' : 'runtime.conversationSearch'
+
+        if (method === 'runtime.conversationListAll') {
+          const input = runtimeBodies[method].parse(raw)
+          if (input.targets.length === 0) return { items: [], succeededRoots: [], liveThreadIds: [] }
+          const seenRoots = new Set<string>()
+          const deduped = new Map<string, ConversationAggregatedThread>()
+          const succeededRoots: string[] = []
+          let firstError: unknown = null
+
+          for (const target of input.targets) {
+            try {
+              if (isInsideTaskDir(target.root)) continue
+              const verified = checkedDirectory(target.root)
+              if (isInsideTaskDir(verified)) continue
+              const key = pathKey(verified)
+              if (seenRoots.has(key)) continue
+              seenRoots.add(key)
+              const identity = directoryIdentity(verified)
+              const projectId = createHash('sha256').update(JSON.stringify([key, identity])).digest('hex')
+              const authority = personalAuthorityForProject(
+                { projectId, name: target.projectName, cwd: verified, source: target.source, hasTrellis: false, identity },
+                underlyingMethod,
+              )
+              conversation.activateRestartContinuations(authority)
+              const threads = conversation.listThreads(ownerId, 'personal', projectId, {
+                archived: input.archived,
+                query: input.query,
+              })
+              succeededRoots.push(verified)
+              for (const thread of threads) {
+                if (!deduped.has(thread.id)) {
+                  deduped.set(thread.id, {
+                    thread,
+                    cwd: verified,
+                    source: target.source,
+                    projectName: target.projectName,
+                  })
+                }
+              }
+            } catch (error) {
+              firstError ??= error
+            }
+          }
+
+          if (succeededRoots.length === 0 && firstError) throw firstError
+          const limit = input.limit ?? 150
+          const liveThreadIds = [...deduped.keys()]
+          const items = [...deduped.values()]
+            .sort((a, b) => {
+              const pinDiff = toTimestampMs(b.thread.pinnedAt) - toTimestampMs(a.thread.pinnedAt)
+              if (pinDiff !== 0) return pinDiff
+              return toTimestampMs(b.thread.updatedAt) - toTimestampMs(a.thread.updatedAt)
+            })
+            .slice(0, limit)
+          return { items, succeededRoots, liveThreadIds }
+        }
+
+        const input = runtimeBodies[method].parse(raw)
+        if (input.targets.length === 0) return { matches: [] }
+        const seenRoots = new Set<string>()
+        const deduped = new Map<string, ConversationAggregatedSearchMatch>()
+        let succeededCount = 0
+        let firstError: unknown = null
+
+        for (const target of input.targets) {
+          try {
+            if (isInsideTaskDir(target.root)) continue
+            const verified = checkedDirectory(target.root)
+            if (isInsideTaskDir(verified)) continue
+            const key = pathKey(verified)
+            if (seenRoots.has(key)) continue
+            seenRoots.add(key)
+            const identity = directoryIdentity(verified)
+            const projectId = createHash('sha256').update(JSON.stringify([key, identity])).digest('hex')
+            personalAuthorityForProject(
+              { projectId, name: target.projectName, cwd: verified, source: target.source, hasTrellis: false, identity },
+              underlyingMethod,
+            )
+            const matches = conversation.searchThreads(ownerId, 'personal', projectId, {
+              query: input.query,
+              archived: input.archived,
+              limit: input.limit,
+            })
+            succeededCount += 1
+            for (const match of matches) {
+              const existing = deduped.get(match.threadId)
+              if (!existing || (existing.matchedField === 'title' && match.matchedField === 'body')) {
+                deduped.set(match.threadId, {
+                  ...match,
+                  cwd: verified,
+                  source: target.source,
+                  projectName: target.projectName,
+                })
+              }
+            }
+          } catch (error) {
+            firstError ??= error
+          }
+        }
+
+        if (succeededCount === 0 && firstError) throw firstError
+        const limit = input.limit ?? 25
+        const matches = [...deduped.values()]
+          .sort((a, b) => toTimestampMs(b.updatedAt) - toTimestampMs(a.updatedAt))
+          .slice(0, limit)
+        return { matches }
+      }
       if (method === 'runtime.conversationTaskScope') {
         const native = context.native
         if (!native || context.workspace) throw new DaemonError('E_DENIED', 'Opening a task conversation requires protected desktop profile authority.')

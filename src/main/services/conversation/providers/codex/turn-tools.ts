@@ -1,5 +1,8 @@
+import { relative } from 'node:path'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
+import { stripShellWrapper } from '../../../../../shared/conversation/command-summary'
 import type {
   CommandExecutionRequestApprovalParams, CommandExecutionRequestApprovalResponse,
   DynamicToolCallParams, DynamicToolCallResponse,
@@ -51,8 +54,14 @@ const key = (threadId: string, itemId: string): string => JSON.stringify([thread
 
 interface CodexToolTurn {
   readonly turnId?: string
+  readonly cwd?: string
   readonly notify: ConversationDriverEventListener
   readonly context?: ConversationStartTurnContext
+}
+
+export interface PendingFileChangeEntry {
+  readonly path: string
+  readonly operation: string
 }
 
 interface PendingQuestion {
@@ -72,6 +81,50 @@ interface PendingApproval {
 
 const buildScopeKey = (prefix: string, detail?: string | null): string =>
   `${prefix}:${(detail ?? 'default').replace(/\s+/g, ' ').trim().slice(0, 80).toLowerCase()}`
+
+const FILE_OPERATION_LABELS: Readonly<Record<string, string>> = {
+  add: '新增',
+  create: '新增',
+  delete: '删除',
+  remove: '删除',
+  update: '修改',
+  modify: '修改',
+}
+
+function formatApprovalFilePath(rawPath: string, cwd?: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed) return ''
+  if (cwd) {
+    try {
+      const rel = relative(cwd, trimmed)
+      if (rel && !rel.startsWith('..') && !/^[a-z]:/i.test(rel)) {
+        return rel.replace(/\\/g, '/')
+      }
+    } catch {
+      // ignore relative path failure
+    }
+  }
+  return trimmed.replace(/\\/g, '/')
+}
+
+function formatFileChangeSummary(
+  changes: readonly PendingFileChangeEntry[] | undefined,
+  cwd?: string,
+): { readonly title: string; readonly lines?: string } {
+  if (!changes?.length) return { title: '修改文件' }
+  const visible = changes
+    .slice(0, 12)
+    .map(entry => {
+      const op = FILE_OPERATION_LABELS[entry.operation.toLowerCase()] ?? '修改'
+      const path = formatApprovalFilePath(entry.path, cwd)
+      return path ? `${op}  ${path}` : ''
+    })
+    .filter(Boolean)
+  if (!visible.length) return { title: '修改文件' }
+  const suffix = changes.length > visible.length ? `\n… 另有 ${changes.length - visible.length} 个文件` : ''
+  const title = changes.length === 1 ? '修改文件' : `修改 ${changes.length} 个文件`
+  return { title, lines: `${visible.join('\n')}${suffix}` }
+}
 
 export const codexArtifactTools: readonly V2ThreadStartParams__DynamicToolSpec[] = [
   {
@@ -138,8 +191,19 @@ function isDelegationTool(tool: string): tool is ConversationDelegationCall['too
 export class CodexTurnTools {
   private readonly questions = new Map<string, PendingQuestion>()
   private readonly approvals = new Map<string, PendingApproval>()
+  private readonly pendingFileChanges = new Map<string, readonly PendingFileChangeEntry[]>()
 
   constructor(private readonly active: (threadId: string) => CodexToolTurn | undefined) {}
+
+  rememberFileChanges(threadId: string, itemId: string, changes: readonly PendingFileChangeEntry[]): void {
+    if (!itemId || !changes.length) return
+    if (this.pendingFileChanges.size >= 128) this.pendingFileChanges.clear()
+    this.pendingFileChanges.set(key(threadId, itemId), changes)
+  }
+
+  forgetFileChanges(threadId: string, itemId: string): void {
+    this.pendingFileChanges.delete(key(threadId, itemId))
+  }
 
   readonly approveCommand = (input: CommandExecutionRequestApprovalParams): Effect.Effect<CommandExecutionRequestApprovalResponse> => {
     const tools = this
@@ -154,8 +218,17 @@ export class CodexTurnTools {
       if (tools.approvals.has(id)) return { decision: 'cancel' }
       const answer = yield* Deferred.make<'accept' | 'acceptForSession' | 'decline' | 'cancel'>()
       tools.approvals.set(id, { kind: 'approval', nativeThreadId: threadId, turnId, answer })
-      const cleanCommand = typeof command === 'string' && command.trim() ? command.trim().slice(0, 512) : undefined
+      const rawCommand = typeof command === 'string' && command.trim() ? command.trim().slice(0, 1_024) : undefined
+      const cleanCommand = rawCommand ? (stripShellWrapper(rawCommand) ?? rawCommand).slice(0, 1_024) : undefined
       const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 512) : undefined
+      const isHighRisk = assessApprovalRisk({
+        title: cleanCommand,
+        details: cleanReason ?? rawCommand,
+        requestKind: 'command',
+      }).level === 'high'
+      const approvalScopeKey = isHighRisk
+        ? buildScopeKey('codex:cmd-high', cleanCommand ?? rawCommand)
+        : 'codex:command'
       return yield* Effect.sync(() => {
         active.context?.assertCurrent()
         active.notify({
@@ -165,7 +238,7 @@ export class CodexTurnTools {
           request: {
             kind: 'approval',
             requestKind: 'command',
-            approvalScopeKey: buildScopeKey('codex:cmd', cleanCommand),
+            approvalScopeKey,
             title: cleanCommand ? `运行命令：${cleanCommand}` : 'Codex 请求执行命令',
             ...(cleanReason ? { details: cleanReason } : {}),
             options: [
@@ -200,7 +273,22 @@ export class CodexTurnTools {
       const answer = yield* Deferred.make<'accept' | 'acceptForSession' | 'decline' | 'cancel'>()
       tools.approvals.set(id, { kind: 'approval', nativeThreadId: threadId, turnId, answer })
       const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 512) : undefined
-      const scopeHint = typeof grantRoot === 'string' && grantRoot.trim() ? grantRoot.trim() : cleanReason
+      const cleanGrantRoot = typeof grantRoot === 'string' && grantRoot.trim() ? grantRoot.trim().slice(0, 512) : undefined
+      const fileSummary = formatFileChangeSummary(tools.pendingFileChanges.get(id), active.cwd)
+      const detailParts = [
+        fileSummary.lines,
+        cleanReason,
+        !cleanReason && cleanGrantRoot ? `写入目录：${cleanGrantRoot}` : undefined,
+      ].filter(Boolean)
+      const combinedDetails = detailParts.length ? detailParts.join('\n\n') : undefined
+      const isHighRisk = assessApprovalRisk({
+        title: fileSummary.title,
+        details: combinedDetails,
+        requestKind: 'file-change',
+      }).level === 'high'
+      const approvalScopeKey = isHighRisk
+        ? buildScopeKey('codex:file-high', combinedDetails ?? cleanGrantRoot ?? cleanReason)
+        : 'codex:file-change'
       return yield* Effect.sync(() => {
         active.context?.assertCurrent()
         active.notify({
@@ -210,9 +298,9 @@ export class CodexTurnTools {
           request: {
             kind: 'approval',
             requestKind: 'file-change',
-            approvalScopeKey: buildScopeKey('codex:file', scopeHint),
-            title: 'Codex 请求修改文件',
-            ...(cleanReason ? { details: cleanReason } : typeof grantRoot === 'string' && grantRoot.trim() ? { details: grantRoot.trim() } : {}),
+            approvalScopeKey,
+            title: fileSummary.title,
+            ...(combinedDetails ? { details: combinedDetails } : {}),
             options: [
               { decision: 'accept', label: '允许本次' },
               { decision: 'acceptForSession', label: '本会话允许' },
@@ -352,6 +440,10 @@ export class CodexTurnTools {
       if (pending.nativeThreadId === threadId && (!turnId || pending.turnId === turnId)) {
         Effect.runSync(Deferred.succeed(pending.answer, emptyAnswers))
       }
+    }
+    const threadPrefix = `${JSON.stringify([threadId, '']).slice(0, -3)}`
+    for (const entryKey of [...this.pendingFileChanges.keys()]) {
+      if (entryKey.startsWith(threadPrefix)) this.pendingFileChanges.delete(entryKey)
     }
   }
 }

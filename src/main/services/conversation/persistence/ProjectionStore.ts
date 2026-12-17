@@ -106,7 +106,7 @@ export class ConversationProjectionStore {
     return this.database.prepare(`SELECT binding.instance_id, binding.native_thread_id, binding.configuration_fingerprint, binding.acp_protocol_version,
       (SELECT run_id FROM conversation_v2_projection_runs run WHERE run.thread_id = binding.thread_id
         AND run.provider_thread_id = binding.native_thread_id AND run.provider_instance_id = binding.instance_id
-        AND run.status IN ('completed', 'cancelled', 'interrupted')
+        AND run.status IN ('completed', 'cancelled', 'interrupted', 'failed')
         AND json_extract(run.payload_json, '$.outcomeUnknown') IS NOT 1
         ORDER BY run.ordinal DESC LIMIT 1) AS previous_run_id
       FROM conversation_v2_native_bindings binding WHERE thread_id = ?`).get(threadId) as HandoffSourceBindingRow | undefined
@@ -629,12 +629,13 @@ export class ConversationProjectionStore {
       readonly repoRoot: string
       readonly canonicalCwd: string
       readonly gitRefName: string | null
+      readonly untrackedManifestJson: string | null
     } | null
     readonly artifactSnapshots: readonly StoredCheckpointArtifact[]
   } | null {
     const row = this.database.prepare(`SELECT c.checkpoint_id, c.thread_id, c.run_id, c.phase, c.cwd, c.git_tree_ref, c.head_ref,
       c.dirty_file_count, c.untracked_count, c.status, c.detail, c.created_at,
-      s.repo_root, s.canonical_cwd, s.git_ref_name
+      s.repo_root, s.canonical_cwd, s.git_ref_name, s.untracked_manifest_json
       FROM conversation_v2_checkpoints c
       LEFT JOIN conversation_v2_checkpoint_scopes s ON s.checkpoint_id = c.checkpoint_id
       WHERE c.thread_id = ? AND c.run_id = ? AND c.phase = ?`)
@@ -654,6 +655,7 @@ export class ConversationProjectionStore {
       repo_root: string | null
       canonical_cwd: string | null
       git_ref_name: string | null
+      untracked_manifest_json: string | null
     } | undefined
     if (!row) return null
     const artifactSnapshots = this.listCheckpointArtifactsByCheckpoint(row.checkpoint_id)
@@ -675,7 +677,12 @@ export class ConversationProjectionStore {
         ...(artifacts.length > 0 ? { artifacts } : {}),
       },
       scope: row.repo_root && row.canonical_cwd
-        ? { repoRoot: row.repo_root, canonicalCwd: row.canonical_cwd, gitRefName: row.git_ref_name }
+        ? {
+          repoRoot: row.repo_root,
+          canonicalCwd: row.canonical_cwd,
+          gitRefName: row.git_ref_name,
+          untrackedManifestJson: row.untracked_manifest_json,
+        }
         : null,
       artifactSnapshots,
     }

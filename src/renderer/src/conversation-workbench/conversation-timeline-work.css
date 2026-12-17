@@ -454,6 +454,122 @@
   }
 }
 
+.conversation-continuation-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  margin-block: var(--my-space-10) var(--my-space-6);
+  color: var(--my-txt-tertiary);
+}
+
+.conversation-continuation-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--my-border-subtle);
+}
+
+.conversation-continuation-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.3;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.conversation-turn-file-disclosure {
+  display: flex;
+  flex-direction: column;
+  margin-block: var(--my-space-4);
+  min-width: 0;
+}
+
+.conversation-turn-file-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  max-width: 100%;
+  min-height: var(--my-space-24);
+  padding: var(--my-space-2) var(--my-space-6) var(--my-space-2) var(--my-space-2);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-turn-file-trigger:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-turn-file-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-turn-file-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-turn-file-icon {
+  flex: none;
+  color: var(--my-txt-icon-tertiary);
+}
+
+.conversation-turn-file-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--my-code-font);
+  font-size: var(--my-text-xs);
+}
+
+.conversation-turn-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex: none;
+  font-family: var(--my-code-font);
+  font-size: var(--my-text-2xs);
+}
+
+.conversation-turn-file-stats .is-added {
+  color: var(--my-txt-success-primary);
+}
+
+.conversation-turn-file-stats .is-removed {
+  color: var(--my-txt-danger-primary);
+}
+
+.conversation-turn-file-chevron {
+  flex: none;
+  color: var(--my-txt-icon-tertiary);
+  transition: transform var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-turn-file-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+.conversation-turn-file-panel {
+  margin-top: var(--my-space-6);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  overflow: hidden;
+}
+
 .conversation-turn-file-diff {
   --diffs-font-family: var(--my-code-font);
   --diffs-header-font-family: var(--my-font-sans);
@@ -476,6 +592,12 @@
   overflow-wrap: anywhere;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .conversation-turn-file-chevron {
+    transition: none;
+  }
+}
+
 
 /* Borderless Thinking Disclosure & Progressive Work Summary rows */
 [data-timeline-row-kind='work-fold'],
@@ -484,10 +606,21 @@
 }
 
 .conversation-work-group,
+.conversation-work-single,
 .conversation-reasoning-row,
 .conversation-work-fold {
   min-width: 0;
   margin-block: var(--my-space-2) var(--my-space-4);
+}
+
+.conversation-work-single > .conversation-work-cmd-card:not([data-open='true']) > .conversation-work-cmd-heading .conversation-work-cmd-summary {
+  padding-inline-start: var(--my-space-6);
+  gap: var(--my-space-7);
+}
+
+.conversation-work-single .conversation-work-row {
+  flex: 1 1 auto;
+  padding-inline: var(--my-space-6);
 }
 
 .conversation-work-group[data-variant='nested'],
@@ -506,7 +639,12 @@
   align-items: center;
   gap: var(--my-space-4);
   flex: none;
-  margin-inline-end: var(--my-space-4);
+  padding-inline-start: var(--my-space-4);
+  margin-inline-end: var(--my-space-2);
+}
+
+.conversation-work-cmd-summary > .conversation-work-leading-identity {
+  padding-inline-start: 0;
 }
 
 .conversation-work-heading,
@@ -516,7 +654,7 @@
   min-width: 0;
   gap: var(--my-space-4);
   padding-block: var(--my-space-2);
-  padding-inline-start: var(--my-space-4);
+  padding-inline-start: 0;
   border-bottom: 1px solid transparent;
   font-variant-numeric: tabular-nums;
   transition: border-color var(--my-motion-fast) var(--my-ease-out);
@@ -548,7 +686,7 @@
   min-height: var(--my-space-28);
   align-items: center;
   gap: var(--my-space-7);
-  padding: var(--my-space-3) var(--my-space-6) var(--my-space-3) var(--my-space-4);
+  padding: var(--my-space-3) var(--my-space-6);
   border: 0;
   border-radius: var(--my-radius-base);
   background: transparent;
@@ -593,7 +731,7 @@
   min-height: var(--my-space-28);
   min-width: 0;
   align-items: center;
-  gap: var(--my-space-6);
+  gap: var(--my-space-7);
   padding: var(--my-space-3) var(--my-space-8) var(--my-space-3) var(--my-space-6);
   border: 0;
   border-radius: var(--my-radius-base);
@@ -607,11 +745,6 @@
   user-select: none;
   transition: color var(--my-motion-fast) var(--my-ease-out),
     background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.conversation-reasoning-row[data-nested='true'] .conversation-work-summary-trigger {
-  width: 100%;
-  padding-inline: var(--my-space-10);
 }
 
 .conversation-work-summary-trigger:hover:not(:disabled) {
@@ -676,10 +809,6 @@
   padding-inline-start: var(--my-space-2);
 }
 
-.conversation-reasoning-row[data-nested='true'] .conversation-work-duration {
-  margin-inline-start: auto;
-}
-
 .conversation-work-failure-inline {
   flex: none;
   color: var(--my-txt-danger-primary);
@@ -693,7 +822,7 @@
 
 .conversation-work-summary-text {
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -778,34 +907,20 @@
 }
 
 .conversation-work-trigger[aria-expanded='true'] > .conversation-work-chevron,
-.conversation-work-summary-trigger[aria-expanded='true'] > .conversation-work-chevron {
+.conversation-work-summary-trigger[aria-expanded='true'] > .conversation-work-chevron,
+.conversation-reasoning-trigger[aria-expanded='true'] > .conversation-work-chevron {
   transform: rotate(90deg);
 }
 
-/* Subtle glide inside nested flow disclosures (outer DisclosureGrid uses shared mode="reveal") */
-.my-root .my-disclosure > .my-disclosure-inner > .conversation-work-terminal,
-.my-root .my-disclosure > .my-disclosure-inner > .conversation-reasoning-panel {
-  transform: translateY(-4px);
-  transition: transform var(--my-motion-disclosure) var(--my-ease-standard);
-}
-
-.my-root .my-disclosure[data-open='true'] > .my-disclosure-inner > .conversation-work-terminal,
-.my-root .my-disclosure[data-open='true'] > .my-disclosure-inner > .conversation-reasoning-panel {
-  transform: translateY(0);
-}
-
-/* Level 2 Sticky Header for expanded reasoning row */
+/* Reasoning Disclosure: quiet collapsed header, live scrolling streaming ticker, vertical guide rail on expand */
 .conversation-reasoning-heading {
   display: flex;
   align-items: center;
-  gap: var(--my-space-2);
+  gap: var(--my-space-4);
   min-width: 0;
+  padding-block: var(--my-space-1);
   border-bottom: 1px solid transparent;
   transition: border-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.conversation-reasoning-row:not([data-nested='true']) > .conversation-reasoning-heading {
-  padding-inline-start: var(--my-space-4);
 }
 
 .conversation-reasoning-row[data-open='true'] > .conversation-reasoning-heading {
@@ -813,19 +928,135 @@
   top: var(--conversation-work-sticky-top, 0px);
   z-index: 2;
   background: var(--conversation-canvas, var(--my-bg-canvas));
+}
+
+.conversation-reasoning-row[data-open='true'] > .conversation-reasoning-heading[data-stuck='true'] {
   border-bottom-color: var(--my-border-subtle);
+}
+
+.conversation-reasoning-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-7);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--my-space-28);
+  padding: var(--my-space-3) var(--my-space-8) var(--my-space-3) var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+  font-size: var(--my-text-activity);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  text-align: start;
+  user-select: none;
+  transition: color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-reasoning-trigger.is-streaming {
+  width: 100%;
+}
+
+.conversation-reasoning-row[data-nested='true'] .conversation-reasoning-trigger {
+  padding-inline: var(--my-space-10);
+}
+
+.conversation-reasoning-trigger:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-reasoning-trigger:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+}
+
+.conversation-reasoning-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.conversation-reasoning-trigger:disabled {
+  cursor: default;
+}
+
+.conversation-reasoning-label {
+  flex: none;
+  color: var(--my-txt-secondary);
+  font-weight: var(--my-weight-normal);
+}
+
+.conversation-reasoning-trigger:hover:not(:disabled) .conversation-reasoning-label,
+.conversation-reasoning-row[data-open='true'] .conversation-reasoning-label {
+  color: var(--my-txt-primary);
+}
+
+.conversation-reasoning-duration {
+  flex: none;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-activity);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+}
+
+.conversation-reasoning-trigger .conversation-work-chevron {
+  opacity: 0.45;
+}
+
+.conversation-reasoning-trigger:is(:hover, :focus-visible, [aria-expanded='true']) .conversation-work-chevron {
+  color: var(--my-txt-secondary);
+  opacity: 1;
+}
+
+/* Live streaming horizontal scrolling reasoning ticker with dynamic left edge fade */
+.conversation-reasoning-ticker {
+  display: block;
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-activity);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.conversation-reasoning-ticker[data-overflow-left='true'] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--my-space-24), black calc(100% - var(--my-space-12)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, black var(--my-space-24), black calc(100% - var(--my-space-12)), transparent 100%);
+}
+
+.conversation-reasoning-ticker-track {
+  display: inline-block;
+  padding-inline-end: var(--my-space-8);
+  white-space: nowrap;
 }
 
 .conversation-reasoning-panel {
   min-width: 0;
-  padding-top: var(--my-space-4);
+  padding: var(--my-space-2) 0 var(--my-space-8);
+}
+
+/* Calm 1.5px vertical thread line centered mathematically under the 16px Brain icon (6px + 8px = 14px) */
+.conversation-reasoning-rail {
+  min-width: 0;
+  margin-inline-start: 13px;
+  padding-inline-start: var(--my-space-14);
+  border-inline-start: 1.5px solid var(--my-border-subtle-1);
+}
+
+.conversation-reasoning-row[data-nested='true'] .conversation-reasoning-rail {
+  margin-inline-start: 17px;
 }
 
 .conversation-reasoning-direct {
   min-width: 0;
+  margin-inline-start: calc(-1 * var(--my-space-12));
   padding-inline-start: var(--my-space-14);
-  margin-inline-start: calc(-1 * var(--my-space-14));
-  border-inline-start: 1px solid var(--my-border-subtle);
+  border-inline-start: 1.5px solid var(--my-border-subtle-1);
 }
 
 /* Expanded Timeline Rail + Node Dots */
@@ -839,6 +1070,10 @@
   padding-inline-start: var(--my-space-26);
 }
 
+.conversation-work-trace-live {
+  margin: var(--my-space-2) 0 var(--my-space-6);
+}
+
 .conversation-work-steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -846,16 +1081,20 @@
   min-width: 0;
 }
 
+.conversation-work-trace-live > .conversation-work-steps {
+  gap: var(--my-space-2);
+}
+
 .conversation-work-step {
   position: relative;
   min-width: 0;
 }
 
-/* Per-step rail connector: starts cleanly at each dot center and stops at the last dot center */
+/* Per-step rail connector aligned to the 14px leading-icon spine (26px - 12.5px = 13.5px..14.5px) */
 .conversation-work-step:not(:last-child)::after {
   content: '';
   position: absolute;
-  inset-inline-start: -14px;
+  inset-inline-start: -12.5px;
   top: 14px;
   bottom: calc(-1 * var(--my-space-5) - 14px);
   width: 1px;
@@ -864,11 +1103,15 @@
   z-index: 0;
 }
 
-/* Calm 5px step dot centered mathematically on the 1px rail (-14px + 0.5px = -13.5px = -16px + 2.5px) */
+.conversation-work-trace-live .conversation-work-step:not(:last-child)::after {
+  bottom: calc(-1 * var(--my-space-2) - 14px);
+}
+
+/* Calm 5px step dot centered mathematically on the 1px rail (26px - 14.5px + 2.5px = 14px) */
 .conversation-work-step::before {
   content: '';
   position: absolute;
-  inset-inline-start: -16px;
+  inset-inline-start: -14.5px;
   top: 12px;
   width: 5px;
   height: 5px;
@@ -878,6 +1121,13 @@
   pointer-events: none;
   z-index: 1;
   transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-work-step[data-empty='true']::before {
+  background: var(--conversation-canvas, var(--my-bg-canvas));
+  box-shadow:
+    inset 0 0 0 1.5px var(--my-border-strong),
+    0 0 0 3px var(--conversation-canvas, var(--my-bg-canvas));
 }
 
 .conversation-work-step:has([data-open='true'])::before,
@@ -923,7 +1173,29 @@
 }
 
 .conversation-reasoning-prose {
-  padding: var(--my-space-6) var(--my-space-2);
+  padding: var(--my-space-2) 0;
+  color: var(--my-txt-tertiary);
+  line-height: 1.7;
+}
+
+.conversation-reasoning-prose :is(.chat-markdown, .md),
+.conversation-reasoning-prose :is(.chat-markdown, .md) p,
+.conversation-reasoning-prose :is(.chat-markdown, .md) :is(ul, ol) {
+  color: var(--my-txt-tertiary);
+  line-height: 1.7;
+}
+
+.conversation-reasoning-prose :is(.chat-markdown, .md) p {
+  margin-block: var(--my-space-8);
+}
+
+.conversation-reasoning-prose :is(.chat-markdown, .md) strong {
+  color: var(--my-txt-secondary);
+  font-weight: var(--my-weight-medium);
+}
+
+.conversation-reasoning-prose :is(.chat-markdown, .md) :not(pre) > code {
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
   color: var(--my-txt-secondary);
 }
 
@@ -1214,6 +1486,8 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-work-chevron,
   .conversation-work-trigger,
+  .conversation-work-summary-trigger,
+  .conversation-reasoning-trigger,
   .conversation-work-row,
   .conversation-work-step::before,
   .conversation-work-collapse-btn,
@@ -1223,9 +1497,7 @@
   .conversation-work-command-controls,
   .conversation-work-cmd-card,
   .conversation-work-cmd-heading,
-  .conversation-work-cmd-chevron,
-  .my-root .my-disclosure > .my-disclosure-inner > .conversation-work-terminal,
-  .my-root .my-disclosure > .my-disclosure-inner > .conversation-reasoning-panel {
+  .conversation-work-cmd-chevron {
     transition: none;
   }
 

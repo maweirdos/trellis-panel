@@ -53,6 +53,7 @@ import { IdleCompactionService } from '../../services/conversation/orchestration
 import { CheckpointService } from '../../services/conversation/orchestration/CheckpointService'
 import { ThreadSearchService, type ThreadInlineMatch } from '../../services/conversation/orchestration/ThreadSearchService'
 import { ThreadTitleService, type ThreadTitleGenerator } from '../../services/conversation/orchestration/ThreadTitleService'
+import { normalizeTurnConfig } from '../../services/conversation/providers/registry'
 import {
   RESTART_CONTINUATION_EFFECT_TYPE,
   buildManualContinuationText,
@@ -458,6 +459,7 @@ export class ConversationRuntime {
       offerDelegatedCompletionDelivery: (parentThreadId, parentRunId) => this.offerDelegatedCompletionDelivery(parentThreadId, parentRunId),
       scheduleControl: (command, authority, turn, steerRunId) => this.scheduleControl(command, authority, turn, steerRunId),
       scheduleNext: (threadId, authority) => this.scheduleNext(threadId, authority),
+      autoApprovePendingForTurn: (turn, nativeRequestId) => this.autoApproveDriverRequest(turn, nativeRequestId),
       onGoalCleared: threadId => { this.emitGoalCleared(threadId) },
     })
     this.worker.reconcile('startup', { continueAfterRestart: this.shouldContinueAfterRestart() })
@@ -1882,6 +1884,12 @@ export class ConversationRuntime {
           runtimeMode: threadModes.runtimeMode,
           interactionMode: threadModes.interactionMode,
           modelOptions: selection.options,
+          turnConfig: normalizeTurnConfig({
+            model: selection.model,
+            rawOptions: selection.options,
+            runtimeMode: threadModes.runtimeMode,
+            interactionMode: threadModes.interactionMode,
+          }),
           ...(piPersonal && thread?.tags?.includes(CONVERSATION_TASK_EXECUTION_TAG) && { recordTaskWrites: true as const }),
           assertCurrent: sendFence,
           ...(artifactMcp ? { artifactMcp } : {}),
@@ -2220,6 +2228,21 @@ export class ConversationRuntime {
     return true
   }
 
+  private autoApproveDriverRequest(current: ActiveTurn, nativeRequestId: string): void {
+    if (!current.driver.respondToRuntimeRequest || !current.controlTurnId || current.terminal) return
+    void runBounded(
+      current.driver.respondToRuntimeRequest({
+        nativeThreadId: current.nativeThreadId,
+        turnId: current.controlTurnId,
+        nativeRequestId,
+        response: { kind: 'approval', decision: 'accept' },
+      }),
+      this.deadlines.control,
+      '自动批准同会话已允许的权限请求',
+      this.shutdownController.signal,
+    ).catch(() => undefined)
+  }
+
   private observeTurn(turn: ActiveTurn, event: ConversationDriverTurnEvent | ConversationNativeSubagentEvent): void {
     this.ingestor.observeTurn(turn, event, {
       isClosing: () => this.closing,
@@ -2233,20 +2256,8 @@ export class ConversationRuntime {
         )
         : [],
       onForegroundReadyToFinish: current => this.finishForeground(current),
-      onAutoApproveRequest: (current, nativeRequestId) => {
-        if (!current.driver.respondToRuntimeRequest || !current.controlTurnId || current.terminal) return
-        void runBounded(
-          current.driver.respondToRuntimeRequest({
-            nativeThreadId: current.nativeThreadId,
-            turnId: current.controlTurnId,
-            nativeRequestId,
-            response: { kind: 'approval', decision: 'accept' },
-          }),
-          this.deadlines.control,
-          '自动批准同会话已允许的权限请求',
-          this.shutdownController.signal,
-        ).catch(() => undefined)
-      },
+      isOrdinaryTask: current => this.isOrdinaryTask(current.authority),
+      onAutoApproveRequest: (current, nativeRequestId) => this.autoApproveDriverRequest(current, nativeRequestId),
     })
   }
 
@@ -2587,11 +2598,14 @@ export class ConversationRuntime {
    * 已送达引擎时使用系统续接提示词继续，同时不产生重复的用户消息气泡。
    */
   private prepareManualContinuation(
-    command: Extract<ConversationThreadCommand, { type: 'message.dispatch' }>,
+    command: Extract<ConversationThreadCommand, { type: 'message.dispatch' | 'thread.handoff' }>,
   ): { readonly sourceRunId: string; readonly promptText: string; readonly notification: ReturnType<typeof manualContinuationNotification> } {
     const sourceRunId = command.manualContinuationOfRunId
     if (!sourceRunId) throw new DaemonError('E_INVALID_ARG', '缺少要继续的原回合编号。')
-    if (command.deliveryIntent === 'steer' || command.attachmentIds?.length || command.references?.length) {
+    if (
+      command.type === 'message.dispatch'
+      && (command.deliveryIntent === 'steer' || command.attachmentIds?.length || command.references?.length)
+    ) {
       throw new DaemonError('E_INVALID_ARG', '继续会话不支持插话、附件或历史引用。')
     }
     const { threadId } = command

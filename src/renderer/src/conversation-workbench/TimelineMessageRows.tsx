@@ -62,6 +62,7 @@ export interface TimelineMessageActions {
   readonly onOpenCitation?: OpenAssistantCitation
   readonly sourceThreadId?: string
   readonly taskLaunchCard?: TaskLaunchCardMeta | null
+  readonly footerSlot?: ReactNode
 }
 
 type MessageRowProps = TimelineMessageActions & {
@@ -460,7 +461,7 @@ export const UserMessageRow = memo(function UserMessageRow({
   )
 })
 
-export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId, onCollaboratePlan }: MessageRowProps) {
+export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId, onCollaboratePlan, footerSlot }: MessageRowProps) {
   const { message, forkRunId, showAssistantMeta = !message.streaming } = row
   const isCitationSource = message.role === 'assistant' && !message.streaming && Boolean(sourceThreadId)
   const canCite = isCitationSource && Boolean(onCite)
@@ -473,6 +474,7 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
           data-assistant-citation-source={isCitationSource ? message.id : undefined}>
           <ChatMarkdown text={message.text} isStreaming={message.streaming} />
         </div>
+        {footerSlot}
       </div>
       {showAssistantMeta && <MessageActions>
         {message.text && <MessageCopyButton message={message} user={false} />}

@@ -1,4 +1,7 @@
-import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
+import type {
+  ConversationProjectedWorkItem,
+  ConversationRunChangedFile,
+} from '../../../shared/conversation/command-runtime'
 
 type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
 type PatchCounts = { readonly added: number; readonly removed: number }
@@ -33,25 +36,7 @@ export function countTurnPatch(item: FileChangeItem): PatchCounts {
   return counts
 }
 
-export interface TurnChangedFileEntry {
-  readonly path: string
-  readonly kind: 'added' | 'modified' | 'deleted' | 'renamed'
-  readonly additions: number
-  readonly deletions: number
-}
-
-export type ChangedFileTreeNode =
-  | {
-      readonly kind: 'directory'
-      readonly name: string
-      readonly fullPath: string
-      readonly children: readonly ChangedFileTreeNode[]
-    }
-  | {
-      readonly kind: 'file'
-      readonly name: string
-      readonly file: TurnChangedFileEntry
-    }
+export type TurnChangedFileEntry = ConversationRunChangedFile
 
 function normalizeChangeKind(raw: string | undefined): TurnChangedFileEntry['kind'] {
   const lower = (raw ?? '').toLowerCase()
@@ -65,13 +50,38 @@ function normalizePath(raw: string): string {
   return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
 }
 
+function mergeFileEntries(
+  lists: readonly (readonly TurnChangedFileEntry[])[],
+): readonly TurnChangedFileEntry[] {
+  const byPath = new Map<string, { kind: TurnChangedFileEntry['kind']; additions: number; deletions: number }>()
+  for (const list of lists) {
+    for (const file of list) {
+      const cleaned = normalizePath(file.path)
+      if (!cleaned) continue
+      const existing = byPath.get(cleaned)
+      if (existing) {
+        existing.additions += file.additions
+        existing.deletions += file.deletions
+        if (file.kind === 'deleted' || existing.kind !== 'added') existing.kind = file.kind
+      } else {
+        byPath.set(cleaned, { kind: file.kind, additions: file.additions, deletions: file.deletions })
+      }
+    }
+  }
+  return [...byPath.entries()]
+    .map(([path, meta]) => ({ path, kind: meta.kind, additions: meta.additions, deletions: meta.deletions }))
+    .sort((left, right) => left.path.localeCompare(right.path))
+}
+
 export function extractRunChangedFiles(
   turnItems: readonly ConversationProjectedWorkItem[],
   runId: string,
+  includedRunIds?: ReadonlySet<string>,
 ): readonly TurnChangedFileEntry[] {
   const byPath = new Map<string, { kind: TurnChangedFileEntry['kind']; additions: number; deletions: number }>()
   for (const item of turnItems) {
-    if (item.runId !== runId || item.type !== 'file_change') continue
+    if (item.type !== 'file_change') continue
+    if (includedRunIds ? !item.runId || !includedRunIds.has(item.runId) : item.runId !== runId) continue
     const changes = item.changes?.length
       ? item.changes
       : item.fileName
@@ -99,10 +109,53 @@ export function extractRunChangedFiles(
     .sort((left, right) => left.path.localeCompare(right.path))
 }
 
+export interface ContinuationChainRunLike {
+  readonly id: string
+  readonly status: string
+  readonly manualContinuationOfRunId?: string
+  readonly restartContinuationOfRunId?: string
+  readonly usageLimitContinuationOfRunId?: string
+  readonly checkpointFiles?: readonly ConversationRunChangedFile[]
+}
+
+function continuationParentRunId(run: ContinuationChainRunLike): string | undefined {
+  return run.manualContinuationOfRunId ?? run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId
+}
+
+/**
+ * 沿后端显式持久化的续跑外键（`manualContinuationOfRunId` / `restartContinuationOfRunId` /
+ * `usageLimitContinuationOfRunId`）构建连续续跑链，将同一任务的续跑回合文件改动准确聚合展示。
+ */
+function buildContinuationChainMap(
+  runs?: readonly ContinuationChainRunLike[],
+): Map<string, readonly string[]> | undefined {
+  if (!runs?.length) return undefined
+  const byId = new Map(runs.map(run => [run.id, run]))
+  const chainByRun = new Map<string, readonly string[]>()
+  for (const run of runs) {
+    const chain: string[] = [run.id]
+    const seen = new Set<string>([run.id])
+    let parentId = continuationParentRunId(run)
+    while (parentId && !seen.has(parentId) && byId.has(parentId) && chain.length < 16) {
+      seen.add(parentId)
+      chain.unshift(parentId)
+      parentId = continuationParentRunId(byId.get(parentId)!)
+    }
+    chainByRun.set(run.id, chain)
+  }
+  return chainByRun
+}
+
 export function createChangedFilesSelector() {
-  let previous = new Map<string, FileChangeItem[]>()
+  let previousItems = new Map<string, FileChangeItem[]>()
+  let previousCheckpoint = new Map<string, readonly ConversationRunChangedFile[] | undefined>()
   let previousFiles = new Map<string, readonly TurnChangedFileEntry[]>()
-  return (turnItems?: readonly ConversationProjectedWorkItem[]): ReadonlyMap<string, readonly TurnChangedFileEntry[]> => {
+  return (
+    turnItems?: readonly ConversationProjectedWorkItem[],
+    runs?: readonly ContinuationChainRunLike[],
+  ): ReadonlyMap<string, readonly TurnChangedFileEntry[]> => {
+    const runById = new Map((runs ?? []).map(run => [run.id, run]))
+    const chainByRun = buildContinuationChainMap(runs)
     const grouped = new Map<string, FileChangeItem[]>()
     for (const item of turnItems ?? []) {
       if (item.type !== 'file_change' || !item.runId) continue
@@ -110,76 +163,47 @@ export function createChangedFilesSelector() {
       if (group) group.push(item)
       else grouped.set(item.runId, [item])
     }
-    const byRun = new Map<string, readonly TurnChangedFileEntry[]>()
-    for (const [runId, items] of grouped) {
-      const last = previous.get(runId)
-      const files = last && last.length === items.length && items.every((item, index) => item === last[index])
+    const perRunFiles = new Map<string, readonly TurnChangedFileEntry[]>()
+    const nextCheckpoint = new Map<string, readonly ConversationRunChangedFile[] | undefined>()
+    const candidateRunIds = new Set<string>([...grouped.keys(), ...runById.keys()])
+    for (const runId of candidateRunIds) {
+      const run = runById.get(runId)
+      const ckpt = run?.checkpointFiles
+      nextCheckpoint.set(runId, ckpt)
+      if (ckpt !== undefined) {
+        // 守护进程检查点摘要为权威真实工作区差异源（含命令行修改与多子仓修改）。
+        if (ckpt.length > 0) perRunFiles.set(runId, ckpt)
+        continue
+      }
+      const items = grouped.get(runId) ?? []
+      if (items.length === 0) continue
+      const lastItems = previousItems.get(runId)
+      const lastCkpt = previousCheckpoint.get(runId)
+      const cached = lastCkpt === undefined
+        && lastItems
+        && lastItems.length === items.length
+        && items.every((item, index) => item === lastItems[index])
         ? previousFiles.get(runId)
-        : extractRunChangedFiles(items, runId)
-      if (files?.length) byRun.set(runId, files)
+        : undefined
+      const files = cached ?? extractRunChangedFiles(items, runId)
+      if (files.length) perRunFiles.set(runId, files)
     }
-    previous = grouped
-    previousFiles = byRun
+
+    const byRun = new Map<string, readonly TurnChangedFileEntry[]>()
+    for (const runId of candidateRunIds) {
+      const chain = chainByRun?.get(runId)
+      if (chain && chain.length > 1) {
+        const lists = chain.map(memberId => perRunFiles.get(memberId)).filter((list): list is readonly TurnChangedFileEntry[] => Boolean(list?.length))
+        if (lists.length === 1) byRun.set(runId, lists[0])
+        else if (lists.length > 1) byRun.set(runId, mergeFileEntries(lists))
+        continue
+      }
+      const single = perRunFiles.get(runId)
+      if (single?.length) byRun.set(runId, single)
+    }
+    previousItems = grouped
+    previousCheckpoint = nextCheckpoint
+    previousFiles = perRunFiles
     return byRun
   }
-}
-
-interface MutableDirNode {
-  name: string
-  fullPath: string
-  dirs: Map<string, MutableDirNode>
-  files: TurnChangedFileEntry[]
-}
-
-function finalizeTree(dir: MutableDirNode): readonly ChangedFileTreeNode[] {
-  const result: ChangedFileTreeNode[] = []
-  const sortedDirs = [...dir.dirs.values()].sort((left, right) => left.name.localeCompare(right.name))
-  for (let child of sortedDirs) {
-    // 压缩单子目录链（如 src/renderer/src），避免无意义的深层嵌套
-    let collapsedName = child.name
-    let collapsedPath = child.fullPath
-    while (child.dirs.size === 1 && child.files.length === 0) {
-      const only = child.dirs.values().next().value
-      if (!only) break
-      collapsedName = `${collapsedName}/${only.name}`
-      collapsedPath = only.fullPath
-      child = only
-    }
-    result.push({
-      kind: 'directory',
-      name: collapsedName,
-      fullPath: collapsedPath,
-      children: finalizeTree(child),
-    })
-  }
-  const sortedFiles = [...dir.files].sort((left, right) => left.path.localeCompare(right.path))
-  for (const file of sortedFiles) {
-    const baseName = file.path.split('/').at(-1) ?? file.path
-    result.push({ kind: 'file', name: baseName, file })
-  }
-  return result
-}
-
-export function buildChangedFileTree(files: readonly TurnChangedFileEntry[]): readonly ChangedFileTreeNode[] {
-  const root: MutableDirNode = { name: '', fullPath: '', dirs: new Map(), files: [] }
-  for (const file of files) {
-    const segments = normalizePath(file.path).split('/').filter(Boolean)
-    if (segments.length <= 1) {
-      root.files.push(file)
-      continue
-    }
-    let current = root
-    for (let index = 0; index < segments.length - 1; index += 1) {
-      const segment = segments[index]
-      const nextPath = current.fullPath ? `${current.fullPath}/${segment}` : segment
-      let nextDir = current.dirs.get(segment)
-      if (!nextDir) {
-        nextDir = { name: segment, fullPath: nextPath, dirs: new Map(), files: [] }
-        current.dirs.set(segment, nextDir)
-      }
-      current = nextDir
-    }
-    current.files.push(file)
-  }
-  return finalizeTree(root)
 }

@@ -28,6 +28,7 @@ import type { ConversationDriverDescriptor, ConversationDriverOption, Conversati
 import { DaemonError } from '../../../../platform/errors'
 import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '../core/catalog'
 import { createCodexProvenanceResolver } from '../core/model-provenance'
+import { normalizeTurnConfig } from '../core/turn-config'
 import { reasoningEffortLabels } from './configured-catalog'
 
 const CODEX_CLIENT_NAME = 'crux-codex-app-server'
@@ -64,6 +65,7 @@ export { codexBindingKey, codexConfigurationKey, resolveCodexCommand }
 
 /** One app-server process, reused by every thread this host opens. */
 interface ActiveCodexTurn {
+  readonly cwd?: string
   readonly notify: ConversationDriverEventListener
   readonly identifyCompaction?: (turnId: string) => void
   readonly context?: ConversationStartTurnContext
@@ -148,8 +150,15 @@ export class CodexDriver implements ConversationDriverSession {
         Effect.catch(error => Effect.sync(() => driver.stopTransport(asError(error)))),
         Effect.forkIn(scope),
       )
-      yield* observeCodexTurns(client, (threadId, event) => driver.activeTurns.get(threadId)?.notify(event),
-        (threadId, turnId) => driver.activeTurns.get(threadId)?.identifyCompaction?.(turnId))
+      yield* observeCodexTurns(
+        client,
+        (threadId, event) => driver.activeTurns.get(threadId)?.notify(event),
+        (threadId, turnId) => driver.activeTurns.get(threadId)?.identifyCompaction?.(turnId),
+        (threadId, itemId, changes) => {
+          if (changes) driver.tools.rememberFileChanges(threadId, itemId, changes)
+          else driver.tools.forgetFileChanges(threadId, itemId)
+        },
+      )
       yield* client.handleServerRequest('item/tool/call', driver.tools.delegate)
       yield* client.handleServerRequest('item/tool/requestUserInput', driver.tools.ask)
       yield* client.handleServerRequest('item/commandExecution/requestApproval', driver.tools.approveCommand)
@@ -279,7 +288,9 @@ export class CodexDriver implements ConversationDriverSession {
     cwd: string,
     expectedId?: string,
   ): string {
-    if (response.model !== model) throw new Error(`Codex 将 ${model} 解析为 ${response.model}。请选择目录中可用的模型。`)
+    if (!response.model || (expectedId === undefined && response.model !== model)) {
+      throw new Error(`Codex 将 ${model} 解析为 ${response.model || '空值'}。请选择目录中可用的模型。`)
+    }
     const within = (path: string): boolean => {
       const physical = realpathSync.native(path)
       return process.platform === 'win32' ? physical.toLowerCase() === cwd.toLowerCase() : physical === cwd
@@ -406,8 +417,8 @@ export class CodexDriver implements ConversationDriverSession {
     )
   }
 
-  readonly resumeThread = ({ nativeThreadId, model, cwd, developerInstructions }: ConversationResumeThreadInput): Effect.Effect<string, Error> => {
-    const policy = this.resolveThreadPolicy()
+  readonly resumeThread = ({ nativeThreadId, model, cwd, runtimeMode, developerInstructions }: ConversationResumeThreadInput): Effect.Effect<string, Error> => {
+    const policy = this.resolveThreadPolicy(runtimeMode)
     const instructions = developerInstructions?.trim() || undefined
     return this.taskThreadConfig(cwd).pipe(
       Effect.flatMap(config => this.guard(this.requireClient().request('thread/resume', {
@@ -632,18 +643,26 @@ export class CodexDriver implements ConversationDriverSession {
     return Effect.gen(function* () {
       yield* driver.verifyTaskTools(threadId).pipe(Effect.mapError(cause => new ConversationTurnRejectedError(cause.message, { cause })))
       let effort: string | undefined
-      if (context?.modelOptions?.length) {
-        const selected = context.modelOptions[0]
-        if (context.modelOptions.length !== 1 || selected.id !== REASONING_EFFORT || typeof selected.value !== 'string') {
+      const canonicalEffort = context?.turnConfig?.reasoningEffort
+        ?? (context?.modelOptions?.length ? normalizeTurnConfig({ model, rawOptions: context.modelOptions }).reasoningEffort : undefined)
+      if (context?.modelOptions?.length || canonicalEffort) {
+        const selected = context?.modelOptions?.[0]
+        const requestedEffort = canonicalEffort
+          ?? (selected && selected.id === REASONING_EFFORT && typeof selected.value === 'string' ? selected.value : undefined)
+        if (!requestedEffort || (context?.modelOptions && context.modelOptions.length > 1)) {
           return yield* Effect.fail(new ConversationTurnRejectedError('当前 Codex 回合仅接受目录提供的推理强度。'))
         }
-        if (!driver.modelEfforts.has(model)) {
+        if (driver.modelEfforts.has(model)) {
+          if (!driver.modelEfforts.get(model)?.choices.some(choice => choice.value === requestedEffort)) {
+            return yield* Effect.fail(new ConversationTurnRejectedError('此 Codex 模型不支持所选推理强度。'))
+          }
+        } else if (!Object.prototype.hasOwnProperty.call(reasoningEffortLabels, requestedEffort)) {
           yield* driver.modelCatalog().pipe(Effect.mapError(error => new ConversationTurnRejectedError(error.message, { cause: error })))
+          if (!driver.modelEfforts.get(model)?.choices.some(choice => choice.value === requestedEffort)) {
+            return yield* Effect.fail(new ConversationTurnRejectedError('此 Codex 模型不支持所选推理强度。'))
+          }
         }
-        if (!driver.modelEfforts.get(model)?.choices.some(choice => choice.value === selected.value)) {
-          return yield* Effect.fail(new ConversationTurnRejectedError('此 Codex 模型不支持所选推理强度。'))
-        }
-        effort = selected.value
+        effort = requestedEffort
       }
       if (context?.assertAuthorized) {
         yield* Effect.tryPromise({ try: context.assertAuthorized, catch: cause => new ConversationTurnRejectedError(asError(cause).message, { cause }) })
@@ -678,7 +697,7 @@ export class CodexDriver implements ConversationDriverSession {
           Effect.runSync(Deferred.fail(completion, asError(error)))
         }
       }
-      const active: ActiveCodexTurn = { notify: receive, context }
+      const active: ActiveCodexTurn = { cwd, notify: receive, context }
       driver.activeTurns.set(threadId, active)
       return yield* Effect.gen(function* () {
         const params = yield* Effect.try({

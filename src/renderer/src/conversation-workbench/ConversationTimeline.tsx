@@ -56,6 +56,8 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   /** Wall-clock start of the active run so the working line can count up live. */
   readonly workingStartedAt?: string | null
   readonly workingUserMessageId?: string
+  /** 若提供，优先按本轮真实输出判定是否已有可见活动，避免空继续回合误认上一轮回复。 */
+  readonly workingHasActivity?: boolean
   readonly hasOlderHistory: boolean
   readonly loadedHistoryPages?: number
   readonly loadingEarlier: boolean
@@ -75,6 +77,8 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly onQuotePlanStep?: (text: string) => void
   readonly implementingPlan?: boolean
   readonly turnItems?: readonly ConversationProjectedWorkItem[]
+  readonly runs?: readonly import('./useConversationThread').ConversationRun[]
+  readonly messages?: readonly import('./useConversationThread').ConversationMessage[]
   readonly onOpenTurnDiff?: (runId: string) => void
   readonly onOpenChangedFile?: (path: string) => void
   readonly onSideChatQuote?: (citation: AssistantCitation) => void
@@ -184,7 +188,7 @@ function hasActivityAfter(rows: readonly ConversationTimelineRow[], anchor: numb
     if (row.kind === 'message') {
       if (row.message.role === 'user') return false
       if (row.message.role === 'assistant' && row.message.text.trim()) return true
-    } else if (row.kind !== 'work-fold' && row.kind !== 'notice') return true
+    } else if (row.kind !== 'notice') return true
   }
   return false
 }
@@ -224,6 +228,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   stopping,
   workingStartedAt,
   workingUserMessageId,
+  workingHasActivity,
   hasOlderHistory,
   loadedHistoryPages = 0,
   loadingEarlier,
@@ -253,6 +258,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onQuotePlanStep,
   implementingPlan,
   turnItems,
+  runs,
+  messages,
   onOpenTurnDiff,
   onOpenChangedFile,
   onSideChatQuote,
@@ -270,9 +277,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   const workingIndex = working && workingUserMessageId ? rows.findIndex(row => row.id === workingUserMessageId) : -1
   const workingAnchor = rows[workingIndex]?.id
   const lastRow = rows.at(-1)
-  const hasVisibleTurnActivity = workingIndex >= 0
-    ? hasActivityAfter(rows, workingIndex)
-    : Boolean(lastRow && (lastRow.kind !== 'message' || lastRow.message.role === 'assistant'))
+  const hasVisibleTurnActivity = workingHasActivity !== undefined
+    ? workingHasActivity
+    : workingIndex >= 0
+      ? hasActivityAfter(rows, workingIndex)
+      : Boolean(lastRow && (lastRow.kind !== 'message' || lastRow.message.role === 'assistant'))
   const showWorkingStatus = !hasVisibleTurnActivity || Boolean(stopping)
   const workingRow = useMemo(() => working ? (
     <WorkingTimelineRow
@@ -294,7 +303,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     ? { query: findQuery.trim().toLowerCase(), entryId: scrollToRowRequest?.entryId } : undefined,
   [findQuery, scrollToRowRequest?.entryId])
   const selectChangedFiles = useMemo(() => createChangedFilesSelector(), [threadId])
-  const changedFilesByRun = useMemo(() => selectChangedFiles(turnItems), [selectChangedFiles, turnItems])
+  const changedFilesByRun = useMemo(
+    () => selectChangedFiles(turnItems, runs),
+    [selectChangedFiles, turnItems, runs],
+  )
   const rowRenderState = useMemo(() => ({
     workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
     inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
@@ -762,6 +774,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 onViewChange={view => setWorkLogView(item.id, view)}
               /> : item.kind === 'work-group' ? <WorkLogGroup
                 entries={item.entries}
+                active={item.active}
                 durationMs={item.durationMs}
                 leadingIdentity={replyIdentity}
                 open={revealRowId === item.id || workLogViews.has(item.id)}
@@ -880,16 +893,26 @@ function ConversationRow({
 }): JSX.Element {
   if (row.kind === 'relation') return <ConversationTimelineRelationRow item={row.item} onOpenRelatedThread={onOpenRelatedThread}
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
-  if (row.kind === 'reasoning') return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
+  if (row.kind === 'reasoning') return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
   if (row.kind === 'notice') {
+    if (row.variant === 'continuation') {
+      return (
+        <div className="conversation-continuation-divider" role="status">
+          <span className="conversation-continuation-line" aria-hidden="true" />
+          <span className="conversation-continuation-label">
+            <RotateCw size={11} aria-hidden="true" />
+            <span>{row.title}</span>
+          </span>
+          <span className="conversation-continuation-line" aria-hidden="true" />
+        </div>
+      )
+    }
     return (
       <WorkLogRow
         role="status"
         wrapLabel
         label={row.title}
-        icon={row.variant === 'continuation'
-          ? <RotateCw size={13} aria-hidden="true" />
-          : <Info size={13} aria-hidden="true" />}
+        icon={<Info size={13} aria-hidden="true" />}
       />
     )
   }
@@ -921,16 +944,25 @@ function ConversationRow({
       onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard} />
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined
-  return <>
-    <AssistantTimelineRow row={row} onQuote={onQuote} onCite={onCite} sourceThreadId={sourceThreadId} onCollaboratePlan={onCollaboratePlan}
-      onForkFromRun={onForkFromRun} onRollbackRun={onRollbackRun} />
-    {runFiles && runFiles.length > 0 && row.forkRunId && (
-      <ChangedFilesTree
-        runId={row.forkRunId}
-        files={runFiles}
-        onOpenTurnDiff={onOpenTurnDiff}
-        onOpenFile={onOpenChangedFile}
-      />
-    )}
-  </>
+  const filesCard = runFiles && runFiles.length > 0 && row.forkRunId ? (
+    <ChangedFilesTree
+      runId={row.forkRunId}
+      files={runFiles}
+      onOpenTurnDiff={onOpenTurnDiff}
+      onOpenFile={onOpenChangedFile}
+      onRollbackRun={onRollbackRun}
+    />
+  ) : undefined
+  return (
+    <AssistantTimelineRow
+      row={row}
+      onQuote={onQuote}
+      onCite={onCite}
+      sourceThreadId={sourceThreadId}
+      onCollaboratePlan={onCollaboratePlan}
+      onForkFromRun={onForkFromRun}
+      onRollbackRun={onRollbackRun}
+      footerSlot={filesCard}
+    />
+  )
 }

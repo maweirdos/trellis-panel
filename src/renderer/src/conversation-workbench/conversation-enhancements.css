@@ -1186,32 +1186,146 @@
   white-space: nowrap;
 }
 
-/* 阶段 7C：本轮改动文件树、划词批注浮条与多模型并行选择 */
-.conversation-changed-tree {
+/* 阶段 7C：回复底部扁平文件改动汇总卡（对标 Codex Desktop）、划词批注浮条与多模型并行选择 */
+.conversation-changed-card {
   display: flex;
   flex-direction: column;
-  margin-block: var(--my-space-6) var(--my-space-10);
+  margin-block: var(--my-space-10) var(--my-space-4);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
   overflow: hidden;
 }
 
-.conversation-changed-tree-header {
+.conversation-changed-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--my-space-8);
-  padding: var(--my-space-6) var(--my-space-10);
-  background: var(--my-bg-panel-header);
+  gap: var(--my-space-12);
+  padding: var(--my-space-10) var(--my-space-12);
 }
 
-.conversation-changed-tree-body {
+.conversation-changed-card-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  min-width: 0;
+}
+
+.conversation-changed-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-32);
+  height: var(--my-space-32);
+  flex: none;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+}
+
+.conversation-changed-card-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-1);
+  min-width: 0;
+}
+
+.conversation-changed-card-title {
+  font-size: var(--my-text-ui);
+  font-weight: var(--my-weight-medium);
+  line-height: 1.3;
+  color: var(--my-txt-primary);
+}
+
+.conversation-changed-card-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-family: var(--my-code-font);
+  font-size: var(--my-text-2xs);
+  line-height: 1.25;
+}
+
+.conversation-changed-card-totals .is-added,
+.conversation-changed-flat-stats .is-added {
+  color: var(--my-txt-success-primary);
+}
+
+.conversation-changed-card-totals .is-removed,
+.conversation-changed-flat-stats .is-removed {
+  color: var(--my-txt-danger-primary);
+}
+
+.conversation-changed-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  flex: none;
+}
+
+.conversation-changed-card-ghost-btn,
+.conversation-changed-card-outline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-28);
+  padding-inline: var(--my-space-10);
+  border-radius: var(--my-radius-base);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-changed-card-ghost-btn {
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-secondary);
+}
+
+.conversation-changed-card-ghost-btn:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-changed-card-outline-btn {
+  border: 1px solid var(--my-border-subtle-1);
+  background: transparent;
+  color: var(--my-txt-primary);
+}
+
+.conversation-changed-card-outline-btn:hover {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.conversation-changed-card-ghost-btn:active,
+.conversation-changed-card-outline-btn:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-changed-card-ghost-btn:focus-visible,
+.conversation-changed-card-outline-btn:focus-visible,
+.conversation-changed-flat-row:focus-visible,
+.conversation-changed-card-more:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-changed-card-body {
   border-block-start: 1px solid var(--my-border-subtle);
-  padding: var(--my-space-4);
+  padding: var(--my-space-4) var(--my-space-6);
 }
 
-.conversation-changed-tree-list {
+.conversation-changed-flat-list {
   display: flex;
   flex-direction: column;
   gap: var(--my-space-1);
@@ -1220,21 +1334,96 @@
   list-style: none;
 }
 
-.conversation-changed-tree-row {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-6);
-  width: 100%;
-  min-height: 26px;
-  padding-inline-end: var(--my-space-8);
-  border-radius: var(--my-radius-base);
-  color: var(--my-txt-secondary);
-  text-align: start;
+.conversation-changed-flat-overflow {
+  margin-top: var(--my-space-1);
 }
 
-.conversation-changed-tree-row:hover:not(:disabled) {
+.conversation-changed-flat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  width: 100%;
+  min-height: var(--my-space-28);
+  padding: 0 var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-changed-flat-row:hover:not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
+}
+
+.conversation-changed-flat-row:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-changed-flat-row:disabled {
+  cursor: default;
+}
+
+.conversation-changed-flat-path {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--my-code-font);
+  font-size: var(--my-text-xs);
+}
+
+.conversation-changed-flat-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  flex: none;
+  font-family: var(--my-code-font);
+  font-size: var(--my-text-2xs);
+}
+
+.conversation-changed-card-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  margin-top: var(--my-space-2);
+  padding: var(--my-space-4) var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-changed-card-more:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-changed-card-more-chevron {
+  transition: transform var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-changed-card-more-chevron[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-changed-card-more-chevron {
+    transition: none;
+  }
 }
 
 .my-root .conversation-selection-toolbar {
@@ -1409,6 +1598,11 @@
   background: var(--my-bg-info-subtle);
   color: var(--my-txt-info-primary);
   font-size: var(--my-text-2xs);
+}
+
+.composer-speed-live-badge[data-paused='true'] {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
 }
 
 .composer-speed-big {

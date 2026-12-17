@@ -8,6 +8,7 @@ import type {
   ConversationCheckpointArtifactSummary,
   ConversationCheckpointSummary,
   ConversationRollbackArtifactsReport,
+  ConversationRunChangedFile,
 } from '../../../../shared/conversation/command-runtime'
 import type {
   ConversationCheckpointArtifactDiffSummary,
@@ -23,6 +24,9 @@ import { lifecycleEvent } from './ThreadCommands'
 const GIT_TIMEOUT_MS = 15_000
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024
 const CHECKPOINT_DIFF_MAX_CHARS = 256 * 1024
+const MAX_RUN_CHECKPOINT_FILES = 200
+const MAX_NESTED_GIT_REPOS = 16
+const NESTED_REPO_SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
 const CHECKOUT_BATCH_SIZE = 100
 const MAX_SCAN_ARTIFACT_RECORDS = 500
 const SAFE_ARTIFACT_ID_RE = /^[\w.-]{1,200}$/
@@ -144,8 +148,62 @@ async function resolveGitRoot(cwd: string): Promise<string | null> {
 
 function createTemporaryIndexPath(): { readonly dir: string; readonly indexFile: string } {
   const dir = join(temporaryRoot(), `checkpoint-${randomUUID()}`)
-  mkdirSync(dir, { mode: 0o700 })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
   return { dir, indexFile: join(dir, 'index') }
+}
+
+function removeTempDir(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 30 })
+  } catch {
+    // Windows 下临时索引目录清理偶发 EPERM 时不中断检查点主流程。
+  }
+}
+
+function discoverNestedGitRepos(repoRoot: string): readonly string[] {
+  try {
+    const entries = readdirSync(repoRoot, { withFileTypes: true })
+    const nested: string[] = []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith('.') || NESTED_REPO_SKIP_DIRS.has(entry.name)) continue
+      if (existsSync(join(repoRoot, entry.name, '.git'))) {
+        nested.push(entry.name)
+      }
+    }
+    return nested.sort((left, right) => left.localeCompare(right)).slice(0, MAX_NESTED_GIT_REPOS)
+  } catch {
+    return []
+  }
+}
+
+function encodeCheckpointManifest(
+  untrackedPaths: readonly string[],
+  nestedRepos?: Readonly<Record<string, string>>,
+): string {
+  if (nestedRepos && Object.keys(nestedRepos).length > 0) {
+    return JSON.stringify({ untracked: untrackedPaths, nestedRepos })
+  }
+  return JSON.stringify(untrackedPaths)
+}
+
+function parseNestedReposFromManifest(raw: string | null | undefined): Record<string, string> {
+  if (!raw) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const nested = (parsed as { nestedRepos?: unknown }).nestedRepos
+    if (!nested || typeof nested !== 'object' || Array.isArray(nested)) return {}
+    const result: Record<string, string> = {}
+    for (const [name, treeRef] of Object.entries(nested)) {
+      if (typeof name === 'string' && typeof treeRef === 'string' && treeRef.trim()) {
+        result[name] = treeRef.trim()
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
 }
 
 function parsePorcelainStatus(stdout: string): {
@@ -345,7 +403,7 @@ export class CheckpointService {
       const { stdout } = await execGit(['write-tree'], execCwd, { ...baseEnv, GIT_INDEX_FILE: tempIndex.indexFile })
       return stdout.trim()
     } finally {
-      rmSync(tempIndex.dir, { recursive: true, force: true })
+      removeTempDir(tempIndex.dir)
     }
   }
 
@@ -408,7 +466,7 @@ export class CheckpointService {
       }
       return gitTreeRef
     } finally {
-      rmSync(tempIndex.dir, { recursive: true, force: true })
+      removeTempDir(tempIndex.dir)
     }
   }
 
@@ -462,7 +520,7 @@ export class CheckpointService {
       }
       return true
     } finally {
-      rmSync(tempIndex.dir, { recursive: true, force: true })
+      removeTempDir(tempIndex.dir)
     }
   }
 
@@ -652,10 +710,14 @@ export class CheckpointService {
       const statusSummary = shadowDir
         ? { dirtyFileCount: 0, untrackedCount: 0, untrackedPaths: [] as string[] }
         : parsePorcelainStatus((await execGit(['status', '--porcelain=v1', '-z'], repoRoot)).stdout)
+      const nestedRepos = shadowDir ? {} : await this.captureNestedRepoTrees(repoRoot, checkpointId)
       const artifactSnapshots = await this.captureThreadArtifacts(input.threadId, checkpointId, canonicalRepoRoot)
       const artifactSummaries = artifactSnapshots.map(item => item.summary)
+      const beforeStored = input.phase === 'after'
+        ? this.projections.readCheckpointWithScope(input.threadId, input.runId, 'before')
+        : null
 
-      return this.recordSummary(
+      const summary = this.recordSummary(
         {
           checkpointId,
           threadId: input.threadId,
@@ -674,10 +736,26 @@ export class CheckpointService {
           repoRoot,
           canonicalCwd,
           gitRefName: shadowDir ? `${SHADOW_REF_PREFIX}${shadowDir}` : refName,
-          untrackedManifestJson: JSON.stringify(statusSummary.untrackedPaths),
+          untrackedManifestJson: encodeCheckpointManifest(statusSummary.untrackedPaths, nestedRepos),
         },
         artifactSnapshots,
       )
+
+      if (input.phase === 'after' && beforeStored?.checkpoint.status === 'captured') {
+        const checkpointFiles = await this.computeRunCheckpointFiles({
+          repoRoot,
+          gitCtx: this.resolveGitEnv(repoRoot, shadowDir ? `${SHADOW_REF_PREFIX}${shadowDir}` : refName),
+          beforeTreeRef: beforeStored.checkpoint.gitTreeRef,
+          afterTreeRef: gitTreeRef,
+          beforeNestedRepos: parseNestedReposFromManifest(beforeStored.scope?.untrackedManifestJson),
+          afterNestedRepos: nestedRepos,
+        }).catch(() => undefined)
+        if (checkpointFiles !== undefined) {
+          this.recordRunCheckpointFiles(input.threadId, input.runId, createdAt, checkpointFiles)
+        }
+      }
+
+      return summary
     } catch (error) {
       const artifactSnapshots = await this.captureThreadArtifacts(input.threadId, checkpointId, canonicalRepoRoot)
       const artifactSummaries = artifactSnapshots.map(item => item.summary)
@@ -839,6 +917,94 @@ export class CheckpointService {
     return {
       checkpoint,
       ...(rollbackArtifacts ? { rollbackArtifacts } : {}),
+    }
+  }
+
+  private async captureNestedRepoTrees(repoRoot: string, checkpointId: string): Promise<Record<string, string>> {
+    const names = discoverNestedGitRepos(repoRoot)
+    if (names.length === 0) return {}
+    const captured = await Promise.all(names.map(async (name): Promise<readonly [string, string] | null> => {
+      const childRoot = join(repoRoot, name)
+      try {
+        const refName = `refs/crux/checkpoints/${checkpointId}`
+        const treeRef = await this.captureDirectoryTree(childRoot, null, refName, `crux nested checkpoint ${checkpointId}`)
+        return [name, treeRef] as const
+      } catch {
+        return null
+      }
+    }))
+    const result: Record<string, string> = {}
+    for (const item of captured) {
+      if (item) result[item[0]] = item[1]
+    }
+    return result
+  }
+
+  private async diffTreeSummary(
+    execCwd: string,
+    env: NodeJS.ProcessEnv,
+    fromTree: string,
+    toTree: string,
+    pathPrefix?: string,
+  ): Promise<ConversationRunChangedFile[]> {
+    if (fromTree === toTree) return []
+    const [statusRes, numstatRes] = await Promise.all([
+      execGit(['diff-tree', '-r', '--name-status', '--no-renames', '-z', fromTree, toTree], execCwd, env),
+      execGit(['diff-tree', '-r', '--numstat', '--no-renames', '-z', fromTree, toTree], execCwd, env),
+    ])
+    return buildDiffFilesFromGit(statusRes.stdout, numstatRes.stdout).map(file => ({
+      path: pathPrefix ? `${pathPrefix}/${file.path}` : file.path,
+      kind: file.status,
+      additions: file.additions,
+      deletions: file.deletions,
+    }))
+  }
+
+  private async computeRunCheckpointFiles(input: {
+    readonly repoRoot: string
+    readonly gitCtx: { readonly execCwd: string; readonly env: NodeJS.ProcessEnv }
+    readonly beforeTreeRef: string | null
+    readonly afterTreeRef: string | null
+    readonly beforeNestedRepos: Readonly<Record<string, string>>
+    readonly afterNestedRepos: Readonly<Record<string, string>>
+  }): Promise<readonly ConversationRunChangedFile[]> {
+    const files: ConversationRunChangedFile[] = []
+    if (input.beforeTreeRef && input.afterTreeRef && input.beforeTreeRef !== input.afterTreeRef) {
+      const rootFiles = await this.diffTreeSummary(input.gitCtx.execCwd, input.gitCtx.env, input.beforeTreeRef, input.afterTreeRef)
+      files.push(...rootFiles)
+    }
+    const nestedNames = Object.keys(input.afterNestedRepos).filter(name => Boolean(input.beforeNestedRepos[name]))
+    if (nestedNames.length > 0) {
+      const nestedLists = await Promise.all(nestedNames.map(async (name) => {
+        const beforeTree = input.beforeNestedRepos[name]
+        const afterTree = input.afterNestedRepos[name]
+        if (!beforeTree || !afterTree || beforeTree === afterTree) return []
+        try {
+          return await this.diffTreeSummary(join(input.repoRoot, name), {}, beforeTree, afterTree, name)
+        } catch {
+          return []
+        }
+      }))
+      for (const list of nestedLists) files.push(...list)
+    }
+    files.sort((left, right) => left.path.localeCompare(right.path))
+    return files.slice(0, MAX_RUN_CHECKPOINT_FILES)
+  }
+
+  private recordRunCheckpointFiles(
+    threadId: string,
+    runId: string,
+    occurredAt: string,
+    files: readonly ConversationRunChangedFile[],
+  ): void {
+    try {
+      this.eventSink.commit({
+        hostEvents: [lifecycleEvent(threadId, { kind: 'checkpoint-files', files }, runId, occurredAt)],
+      }, () => {
+        this.projections.patchRunPayload(runId, { checkpointFiles: files })
+      })
+    } catch {
+      // 忽略因父线程已被截断/删除导致的延迟落盘冲突。
     }
   }
 
@@ -1012,10 +1178,43 @@ export class CheckpointService {
           files.push(...pair.files)
           if (pair.diff) patches.push(pair.diff)
         }
+        const fromNested = parseNestedReposFromManifest(fromStored.scope.untrackedManifestJson)
+        const toNested = toPhase === 'workspace' ? {} : parseNestedReposFromManifest(toStored?.scope?.untrackedManifestJson)
+        for (const [name, fromTree] of Object.entries(fromNested)) {
+          const childRoot = join(repoRoot, name)
+          if (!existsSync(childRoot)) continue
+          let childToTree: string | null = null
+          let childTempIndex: { readonly dir: string; readonly indexFile: string } | undefined
+          try {
+            if (toPhase === 'workspace') {
+              childTempIndex = createTemporaryIndexPath()
+              const env = { GIT_INDEX_FILE: childTempIndex.indexFile }
+              await execGit(['add', '-A'], childRoot, env)
+              const { stdout } = await execGit(['write-tree'], childRoot, env)
+              childToTree = stdout.trim() || null
+            } else {
+              childToTree = toNested[name] ?? null
+            }
+            if (childToTree && childToTree !== fromTree) {
+              const pair = await this.diffTreePair(childRoot, {}, fromTree, childToTree, {
+                ignoreWhitespace: input.ignoreWhitespace,
+                srcPrefix: `a/${name}/`,
+                dstPrefix: `b/${name}/`,
+                fileMeta: { scope: 'workspace' },
+              })
+              files.push(...pair.files.map(file => ({ ...file, path: `${name}/${file.path}` })))
+              if (pair.diff) patches.push(pair.diff)
+            }
+          } catch {
+            // 单个嵌套子仓差异读取失败不影响主仓与其他子仓。
+          } finally {
+            if (childTempIndex) removeTempDir(childTempIndex.dir)
+          }
+        }
       } catch {
         // 工作区差异计算失败时仍继续汇总产物差异。
       } finally {
-        if (tempIndex) rmSync(tempIndex.dir, { recursive: true, force: true })
+        if (tempIndex) removeTempDir(tempIndex.dir)
       }
     }
 

@@ -183,6 +183,14 @@ export class CommandOutputHub {
     return this.buffers.get(this.key(threadId, itemId))?.tail
   }
 
+  clearItem(threadId: string, itemId: string): void {
+    const key = this.key(threadId, itemId)
+    const existing = this.buffers.get(key)
+    if (!existing) return
+    if (existing.timer) clearTimeout(existing.timer)
+    this.buffers.delete(key)
+  }
+
   flushThread(threadId: string): void {
     const prefix = `${threadId}\u0000`
     for (const key of [...this.buffers.keys()]) {

@@ -1,6 +1,15 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { ipcInvoke } from '../../shared/ipc-channels'
+import { worktreeResourceRequestSchema } from '../../shared/task-worktree-resources'
+import { taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema } from '../../shared/task-adoption'
+import { taskEditorRequestSchema } from '../../shared/task-editor'
+import { taskChangesRequestSchema } from '../../shared/task-changes'
+import { codeDeliveryExecuteSchema, codeDeliveryPreviewSchema } from '../../shared/task-code-delivery'
+import { taskReleaseRequestSchema } from '../../shared/task-release'
+import { taskVerificationRequestSchema } from '../../shared/task-verification'
+import { taskEditor } from '../services/task-execution/task-editor'
+import { inspectVerification, recordVerification } from '../services/task-execution/verification'
 import {
   type TaskExecutionResult,
   formatUserFacingExecutionError,
@@ -190,19 +199,26 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     (input) => orchestrator.runChecks(input),
   )
 
-  registerValidated(
-    ipcInvoke.taskExecution.revertTurn,
-    deps,
-    taskExecutionSessionIdSchema,
-    (sessionId) => orchestrator.revertTurn(sessionId),
-  )
+  registerValidated(ipcInvoke.taskExecution.readChanges, deps, taskChangesRequestSchema,
+    (input, _window, current) => orchestrator.readChanges(input, current))
+  registerValidated(ipcInvoke.taskExecution.revertTurn, deps, taskExecutionSessionIdSchema,
+    (sessionId, window, current) => orchestrator.revertTurn(sessionId, window, current))
 
-  registerValidated(
-    ipcInvoke.taskExecution.adoptChanges,
-    deps,
-    taskExecutionSessionIdSchema,
-    (sessionId) => orchestrator.adoptChanges(sessionId),
-  )
+  registerValidated(ipcInvoke.taskExecution.editor, deps, taskEditorRequestSchema, taskEditor)
+  registerValidated(ipcInvoke.taskExecution.previewCodeDelivery, deps, codeDeliveryPreviewSchema,
+    (input, _window, current) => orchestrator.previewCodeDelivery(input, current))
+  registerValidated(ipcInvoke.taskExecution.executeCodeDelivery, deps, codeDeliveryExecuteSchema,
+    (input, window, current) => orchestrator.executeCodeDelivery(input, window, current))
+  registerValidated(ipcInvoke.taskExecution.release, deps, taskReleaseRequestSchema,
+    (input, window, current) => orchestrator.release(input, window, current))
+  registerValidated(ipcInvoke.taskExecution.inspectVerification, deps, taskExecutionSessionIdSchema,
+    async sessionId => ({ ok: true as const, data: await inspectVerification(sessionId) }))
+  registerValidated(ipcInvoke.taskExecution.recordVerification, deps, taskVerificationRequestSchema,
+    (input, _window, current) => recordVerification(input, current))
+  registerValidated(ipcInvoke.taskExecution.previewAdoption, deps, taskAdoptionPreviewRequestSchema,
+    (input, _window, current) => orchestrator.previewAdoption(input, current))
+  registerValidated(ipcInvoke.taskExecution.adoptChanges, deps, taskAdoptionRequestSchema,
+    (input, _window, current) => orchestrator.adoptChanges(input, current))
 
   registerValidated(
     ipcInvoke.taskExecution.readArtifact,
@@ -235,6 +251,9 @@ export function registerTaskExecutionIpc(deps: WindowDeps): void {
     taskExecutionDeletePreflightInputSchema,
     (input) => orchestrator.preflightRemove(input),
   )
+
+  registerValidated(ipcInvoke.taskExecution.worktreeResources, deps, worktreeResourceRequestSchema,
+    (input, window, current) => orchestrator.worktreeResources(input, window, current))
 
   registerValidated(
     ipcInvoke.taskExecution.remove,

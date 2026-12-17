@@ -117,7 +117,7 @@ export class ThreadContinuation {
     const run = this.database.prepare(`SELECT run.* FROM conversation_v2_projection_runs run
       JOIN conversation_v2_native_bindings binding ON binding.thread_id = run.thread_id
         AND binding.instance_id = run.provider_instance_id AND binding.native_thread_id = run.provider_thread_id
-      WHERE run.thread_id = ? AND run.status IN ('completed', 'cancelled', 'interrupted')
+      WHERE run.thread_id = ? AND run.status IN ('completed', 'cancelled', 'interrupted', 'failed')
         AND json_extract(run.payload_json, '$.outcomeUnknown') IS NOT 1
       ORDER BY run.ordinal DESC LIMIT 1`).get(threadId) as ThreadRunRow | undefined
     if (!run) throw new DaemonError('E_UNAVAILABLE', '当前会话缺少可接力的原生历史回合。')

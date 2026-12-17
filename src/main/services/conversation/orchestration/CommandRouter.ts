@@ -76,7 +76,7 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
   acceptCompaction(command: Extract<ConversationThreadCommand, { type: 'thread.compact' }>, authority: TAuthority, trigger: 'manual' | 'idle'): ConversationThreadCommandState
   acceptStop(command: Extract<ConversationThreadCommand, { type: 'run.interrupt' }>, authority: TAuthority, active?: TTurn): ConversationThreadCommandState
   requireControlTurn(active: TTurn | undefined, method: 'steerTurn' | 'respondToRuntimeRequest', expectedRunId?: string): TTurn
-  prepareManualContinuation(command: Extract<ConversationThreadCommand, { type: 'message.dispatch' }>): Parameters<ThreadCommands['appendMessage']>[8]
+  prepareManualContinuation(command: Extract<ConversationThreadCommand, { type: 'message.dispatch' | 'thread.handoff' }>): Parameters<ThreadCommands['appendMessage']>[8]
   resolvePendingAsyncUserInputs(threadId: string): void
   respondToAsyncUserInput(command: Extract<ConversationThreadCommand, { type: 'runtime-request.respond' }>, authority: TAuthority, request: ConversationRuntimeRequest): ConversationThreadCommandState
   requestResponse(request: ConversationRuntimeRequest, response: Extract<ConversationThreadCommand, { type: 'runtime-request.respond' }>): ConversationRuntimeResponse
@@ -87,6 +87,7 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
   offerDelegatedCompletionDelivery(parentThreadId: string, parentRunId?: string): void
   scheduleControl(command: ConversationThreadCommand, authority: TAuthority, turn: TTurn, steerRunId?: string): void
   scheduleNext(threadId: string, authority: TAuthority): void
+  autoApprovePendingForTurn?(turn: TTurn, nativeRequestId: string): void
   onGoalCleared?(threadId: string): void
 }
 
@@ -213,15 +214,24 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
           this.p.activeTurns.has(command.threadId) || hasHeldQueue) {
           throw new DaemonError('E_BUSY', '仅可在已结算且无暂停队列的个人会话中交接。')
         }
+        if (!command.manualContinuationOfRunId && !command.text.trim()) {
+          throw new DaemonError('E_INVALID_ARG', '接力消息不能为空。')
+        }
         this.p.continuation.latestForHandoff(command.threadId)
         const registration = this.p.requireDriver(command.instanceId, this.p.isOrdinaryTask(authority))
         if (command.options?.length && !registration.turnModelOptions) throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
         const modelSelection = decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options })
+        const manualContinuation = command.manualContinuationOfRunId
+          ? this.p.prepareManualContinuation(command)
+          : undefined
+        // 跨引擎或跨配置接力时清空旧引擎的会话级审批记忆，避免误沿用
+        this.p.runtimeRequests.clearSessionApprovals(command.threadId)
         const portableHistory = (command.references ?? [{ threadId: command.threadId }])
           .map(reference => this.p.contextHandoff.capture(reference, authority, undefined, false, true))
         const result = this.p.commands.appendMessage(command, authority, {
           driverKind: registration.driverKind, modelSelection, configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
-        }, undefined, undefined, portableHistory, this.p.relations)
+        }, undefined, undefined, portableHistory, this.p.relations, undefined, manualContinuation)
+        this.p.resolvePendingAsyncUserInputs(command.threadId)
         this.p.authorizations.set(command.commandId, authority)
         this.p.scheduleNext(command.threadId, authority)
         return result
@@ -281,7 +291,21 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         if (command.type === 'thread.runtime-mode.set' && command.runtimeMode === 'approval-required') {
           this.p.runtimeRequests.clearSessionApprovals(command.threadId)
         }
-        return this.p.commands.setThreadMode(command, authority)
+        const receipt = this.p.commands.setThreadMode(command, authority)
+        if (
+          command.type === 'thread.runtime-mode.set'
+          && active
+          && this.p.autoApprovePendingForTurn
+          && (command.runtimeMode === 'full-access' || command.runtimeMode === 'auto-accept-edits' || command.runtimeMode === 'auto')
+        ) {
+          this.p.runtimeRequests.autoApprovePendingMatching(
+            command.threadId,
+            active,
+            this.p.autoApprovePendingForTurn,
+            { restricted: Boolean(restrictedRelation), ordinaryTask: this.p.isOrdinaryTask(authority) },
+          )
+        }
+        return receipt
       }
       case 'checkpoint.rollback':
       case 'message.edit-and-rerun':
@@ -395,7 +419,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         throw new DaemonError('E_CONFLICT', '原回合已变化，请核对后再补充。')
       }
       if (!this.p.bindingFingerprintMatches(turn.configurationFingerprint, selection.configurationFingerprint)) {
-        throw new DaemonError('E_CONFLICT', '原回合使用的引擎配置已变化。')
+        throw new DaemonError('E_CONFLICT', '原回合使用的引擎配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
       }
       const state = this.p.commands.appendMessage(command, authority, selection, {
         targetRunId: turn.runId, targetAttemptId: turn.attemptId,
@@ -661,6 +685,18 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     })
     this.p.runtimeRequests.rememberDecisionIfSessionScoped(command.threadId, request, command.decision)
     this.p.scheduleControl(command, authority, turn)
+    if (
+      active
+      && this.p.autoApprovePendingForTurn
+      && (command.decision === 'acceptForSession' || command.decision === 'acceptAlways')
+    ) {
+      this.p.runtimeRequests.autoApprovePendingMatching(
+        command.threadId,
+        active,
+        this.p.autoApprovePendingForTurn,
+        { restricted, ordinaryTask: this.p.isOrdinaryTask(authority) },
+      )
+    }
     return receipt
   }
 }

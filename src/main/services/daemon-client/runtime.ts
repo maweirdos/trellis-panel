@@ -109,7 +109,7 @@ async function connect(dedicated = false, nativeGui = false): Promise<DaemonClie
     let status: DaemonStatus
     if (dedicated) {
       const result = await client.request('daemon.status', {})
-      if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
+      if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome, result.recovery)
       status = result.data
       if (status.epoch !== client.epoch || JSON.stringify(status.owner) !== JSON.stringify(client.lease.owner) || JSON.stringify(status.identity) !== JSON.stringify(context.identity)
         || JSON.stringify(readLease(context)) !== JSON.stringify(client.lease)) throw new DaemonError('E_CONFLICT', 'Cleanup attachment no longer matches its original authenticated daemon owner.')
@@ -187,7 +187,7 @@ export async function readObservedConversationEvents(
   assertConnected()
   const input = { threadId: cursor.threadId, cursor, observe, limit: CONVERSATION_READ_PAGE_LIMIT } satisfies RuntimeBody<'runtime.conversationEventDelta'>
   const result = await client.request('runtime.conversationEventDelta', { inline: input }, { workspace })
-  if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
+  if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome, result.recovery)
   const wire = runtimeWireSchema.parse(result.data)
   let value: unknown
   try {
@@ -221,7 +221,7 @@ export async function readRuntimeCommandReceipt(root: string, commandId: string,
   const context = await daemonClientContext()
   requireCurrentDaemonBuild(context, client.lease)
   const reply = await client.request('runtime.command', { commandId }, { workspace })
-  if (!reply.ok) throw new DaemonError(reply.code, reply.error, reply.outcome)
+  if (!reply.ok) throw new DaemonError(reply.code, reply.error, reply.outcome, reply.recovery)
   const result = reply.data.result ? await download(client, workspace, reply.data.result) : undefined
   if (isCurrent && !isCurrent()) throw new DaemonError('E_CONFLICT', '原执行准备来源已变化。')
   return { state: reply.data.state, ...(result === undefined ? {} : { result }) }
@@ -233,7 +233,7 @@ async function cancelProviderRead(epoch: string, workspace: WorkspaceGrant | und
   try {
     if (client.epoch !== epoch) throw new DaemonError('E_CONFLICT', '原瞬态请求所属后台代次已改变，取消结果未确认。')
     const result = await client.request('provider.read.cancel', { ...transient.control, method: transient.method }, { workspace, timeoutMs: PROVIDER_READ_LIMITS.controlMs })
-    if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
+    if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome, result.recovery)
   } finally { client.close() }
 }
 /** Native-only helper. A per-facade namespace and a fresh private request UUID
@@ -311,7 +311,7 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
       binding.source = { client, workspace, pool: nativeGuiDaemonConnectionPool(context) }
     }
     const result = await client.request(method, input as DaemonPayload<typeof method>, { workspace, commandId, timeoutMs })
-    if (!result.ok) throw Object.assign(new DaemonError(result.code, result.error, result.outcome), { commandId: result.commandId ?? commandId })
+    if (!result.ok) throw Object.assign(new DaemonError(result.code, result.error, result.outcome, result.recovery), { commandId: result.commandId ?? commandId })
     const wire = runtimeWireSchema.parse(result.data)
     const retainsOutput = legacy?.success ? LEGACY_INTEGRATION_MUTATIONS.includes(legacy.data.operation) : MUTATING_DAEMON_METHODS.includes(method)
     if ('blob' in wire && !retainsOutput) outputBlob = wire.blob
@@ -321,7 +321,7 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
     const original = error instanceof DaemonError ? error : new DaemonError('E_UNKNOWN', commandId ? '后台操作未确认，请按原命令读取回执核实结果。' : '后台读取失败，请重新加载。', 'unknown')
     if (client && ['E_DENIED', 'E_CONFLICT'].includes(original.code)) invalidateGrants(client)
     const suffix = commandId ? ` 原命令：${commandId}` : ''
-    throw Object.assign(new DaemonError(original.code, original.message.slice(0, 400 - suffix.length) + suffix, original.outcome), commandId ? { commandId } : {})
+    throw Object.assign(new DaemonError(original.code, original.message.slice(0, 400 - suffix.length) + suffix, original.outcome, original.recovery), commandId ? { commandId } : {})
   } finally {
     if (transient && abort) transient.signal.removeEventListener('abort', abort)
     if (cancelPending) await cancelPending
@@ -387,7 +387,7 @@ export function observeRuntime(root: string): () => void {
         let blob: RuntimeBlob | undefined
         try {
           const result = await client.request('runtime.events', { inline: { after: cursor, limit: 100 } }, { workspace })
-          if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome)
+          if (!result.ok) throw new DaemonError(result.code, result.error, result.outcome, result.recovery)
           const wire = runtimeWireSchema.parse(result.data)
           if ('blob' in wire) blob = wire.blob
           const page = observationSchema.parse(await download(client, workspace, wire))

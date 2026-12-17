@@ -9,7 +9,6 @@ import { ipcInvoke } from '../../shared/ipc-channels'
 import { ipcFail, IpcErrorCode, noProject, type IpcFail } from '../../shared/ipc-errors'
 import { modelSelectionIdSchema } from '../../shared/model-selection'
 import type { ConversationAggregatedThread } from '../../shared/conversation/agent-binding'
-import type { ConversationAggregatedSearchMatch } from '../../shared/conversation/desktop'
 import { ConversationAttachmentBytesInputSchema } from '../../shared/conversation/attachments'
 import { conversationKnowledgeReferenceSchema } from '../../shared/conversation/knowledge-reference'
 import { conversationTaskLocatorSchema, sameConversationTaskLocator, type ConversationTaskLocator } from '../../shared/conversation/task-scope'
@@ -18,10 +17,10 @@ import { DaemonError } from '../platform/errors'
 import { getProjectGeneration, getProjectRoot } from '../state'
 import { getSettings } from '../services/store'
 import {
-  createConversationThread, describeConversationDriver, listConversationDrivers, listConversationModels,
+  applyConversationCommand, createConversationThread, describeConversationDriver, listAllConversationThreads, listConversationDrivers, listConversationModels,
   listConversationThreads, readConversationCommand, readConversationEventDelta, readConversationEvents, readConversationHistory,
   readConversationThread, readConversationThreadCommand, listConversationAttachments, readConversationAttachment,
-  readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchConversationThreads, stageConversationAttachment,
+  readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchAllConversationThreads, searchConversationThreads, stageConversationAttachment,
 } from '../services/daemon-client/conversation'
 import { readHostConversationAttachmentFile } from '../services/conversation/attachments'
 import { readConversationUsageLimits } from '../services/conversation/providers/usage-limits'
@@ -70,6 +69,7 @@ const recentMetadataCommands = new Set([
   'thread.visit', 'thread.mark-unread', 'thread.tag.set', 'thread.snooze', 'thread.title.regenerate',
 ])
 const MAX_RECENT_AGGREGATE_ROOTS = 24
+const MAX_AGGREGATE_TARGETS = 64
 const MAX_AGGREGATED_THREADS = 150
 
 function isInsideTaskWorkspace(userData: string, candidate: string): boolean {
@@ -99,17 +99,6 @@ function findRegisteredRecentProject(userData: string, requestedRoot: string): s
   return null
 }
 
-function threadTimestampMs(value: unknown): number {
-  if (typeof value === 'string') {
-    const parsed = Date.parse(value)
-    return Number.isFinite(parsed) ? parsed : 0
-  }
-  if (value && typeof value === 'object' && 'epochMilliseconds' in value) {
-    const ms = Number((value as { epochMilliseconds: unknown }).epochMilliseconds)
-    return Number.isFinite(ms) ? ms : 0
-  }
-  return 0
-}
 const describeDriverSchema = runtimeBodies['runtime.conversationDescribeDriver'].extend(desktopTaskScope)
 const attachmentTarget = runtimeBodies['runtime.conversationAttachmentList'].extend(desktopTaskScope)
 const attachmentStage = z.union([
@@ -387,6 +376,40 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     return inScope(scope, () => readConversationCheckpointDiff(scope.root, withTask(scope, body), scope.isCurrent))
   }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
 
+  type ListAllResult = { ok: true; items: readonly ConversationAggregatedThread[] } | IpcFail
+  const listAllInFlight = new Map<string, Promise<ListAllResult>>()
+  const listAllTrailing = new Map<string, Promise<ListAllResult>>()
+
+  const executeListAll = async (
+    userData: string,
+    filter: z.infer<typeof listAllSchema>,
+    isCurrent: () => boolean,
+  ): Promise<ListAllResult> => {
+    const targets = collectAggregateTargets(userData).slice(0, MAX_AGGREGATE_TARGETS)
+    if (targets.length === 0) return { ok: true as const, items: [] }
+
+    const res = await listAllConversationThreads(
+      {
+        targets: targets.map(({ root, source, projectName }) => ({ root, source, projectName })),
+        ...(filter.archived !== undefined ? { archived: filter.archived } : {}),
+        ...(filter.query !== undefined ? { query: filter.query } : {}),
+        limit: MAX_AGGREGATED_THREADS,
+      },
+      isCurrent,
+    )
+    if (!isCurrent()) return changed()
+    if (!res.ok) return res
+
+    if (!filter.archived && !filter.query && res.succeededRoots.length > 0) {
+      const succeededRootKeys = new Set(res.succeededRoots.map((root) => pathKey(root)))
+      getTaskExecutionOrchestrator().reconcileMissingThreads(
+        succeededRootKeys,
+        new Set(res.liveThreadIds),
+      )
+    }
+    return { ok: true as const, items: res.items }
+  }
+
   handle(ipcInvoke.conversation.listAll, async (event, rawFilter: unknown, ...extra: unknown[]) => {
     const window = getMain()
     const isDocumentCurrent = window && captureAppWindowDocument(window, event)
@@ -395,63 +418,35 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     if (extra.length || !parsed.success) return invalid()
     const userData = profileRoot(app)
     const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && profileRoot(app) === userData
+    const key = JSON.stringify([userData, parsed.data.archived ?? null, parsed.data.query ?? ''])
 
-    const targets = collectAggregateTargets(userData)
-    if (targets.length === 0) return { ok: true as const, items: [] }
-
-    const results = await Promise.allSettled(
-      targets.map(async (target) => {
-        const isCurrent = (): boolean => {
-          if (!sameDocument()) return false
-          try { return directoryIdentity(target.root) === target.identity } catch { return false }
-        }
-        const res = await listConversationThreads(target.root, isCurrent, parsed.data)
-        return { target, res }
-      }),
-    )
-
-    if (!sameDocument()) return changed()
-    const deduped = new Map<string, ConversationAggregatedThread>()
-    const succeededRootKeys = new Set<string>()
-    let firstFailure: IpcFail | null = null
-    let succeededCount = 0
-
-    for (const settled of results) {
-      if (settled.status !== 'fulfilled') continue
-      const { target, res } = settled.value
-      if (!res.ok) {
-        if (!firstFailure) firstFailure = res
-        continue
-      }
-      succeededCount += 1
-      succeededRootKeys.add(pathKey(target.root))
-      for (const thread of res.threads) {
-        if (!deduped.has(thread.id)) {
-          deduped.set(thread.id, {
-            thread,
-            cwd: target.root,
-            source: target.source,
-            projectName: target.projectName,
-          })
-        }
-      }
-    }
-
-    if (succeededCount === 0 && firstFailure) return firstFailure
-    if (!parsed.data.archived && !parsed.data.query && succeededRootKeys.size > 0) {
-      getTaskExecutionOrchestrator().reconcileMissingThreads(
-        succeededRootKeys,
-        new Set(deduped.keys()),
-      )
-    }
-    const items = [...deduped.values()]
-      .sort((a, b) => {
-        const pinDiff = threadTimestampMs(b.thread.pinnedAt) - threadTimestampMs(a.thread.pinnedAt)
-        if (pinDiff !== 0) return pinDiff
-        return threadTimestampMs(b.thread.updatedAt) - threadTimestampMs(a.thread.updatedAt)
+    const startFlight = (): Promise<ListAllResult> => {
+      const flight = executeListAll(userData, parsed.data, sameDocument)
+      listAllInFlight.set(key, flight)
+      void flight.finally(() => {
+        if (listAllInFlight.get(key) === flight) listAllInFlight.delete(key)
       })
-      .slice(0, MAX_AGGREGATED_THREADS)
-    return { ok: true as const, items }
+      return flight
+    }
+
+    const active = listAllInFlight.get(key)
+    let result: ListAllResult
+    if (!active) {
+      result = await startFlight()
+    } else {
+      let trailing = listAllTrailing.get(key)
+      if (!trailing) {
+        const runTrailing = (): Promise<ListAllResult> => {
+          if (listAllTrailing.get(key) === trailing) listAllTrailing.delete(key)
+          return sameDocument() ? startFlight() : Promise.resolve(changed())
+        }
+        trailing = active.then(runTrailing, runTrailing)
+        listAllTrailing.set(key, trailing)
+      }
+      result = await trailing
+    }
+
+    return sameDocument() ? result : changed()
   })
 
   handle(ipcInvoke.conversation.searchAll, async (event, rawInput: unknown, ...extra: unknown[]) => {
@@ -463,52 +458,20 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const userData = profileRoot(app)
     const sameDocument = (): boolean => getMain() === window && isDocumentCurrent() && profileRoot(app) === userData
 
-    const targets = collectAggregateTargets(userData)
+    const targets = collectAggregateTargets(userData).slice(0, MAX_AGGREGATE_TARGETS)
     if (targets.length === 0) return { ok: true as const, matches: [] }
 
-    const results = await Promise.allSettled(
-      targets.map(async (target) => {
-        const isCurrent = (): boolean => {
-          if (!sameDocument()) return false
-          try { return directoryIdentity(target.root) === target.identity } catch { return false }
-        }
-        const res = await searchConversationThreads(target.root, parsed.data, isCurrent)
-        return { target, res }
-      }),
+    const res = await searchAllConversationThreads(
+      {
+        targets: targets.map(({ root, source, projectName }) => ({ root, source, projectName })),
+        query: parsed.data.query,
+        ...(parsed.data.archived !== undefined ? { archived: parsed.data.archived } : {}),
+        limit: parsed.data.limit ?? 25,
+      },
+      sameDocument,
     )
-
     if (!sameDocument()) return changed()
-    const deduped = new Map<string, ConversationAggregatedSearchMatch>()
-    let firstFailure: IpcFail | null = null
-    let succeededCount = 0
-
-    for (const settled of results) {
-      if (settled.status !== 'fulfilled') continue
-      const { target, res } = settled.value
-      if (!res.ok) {
-        if (!firstFailure) firstFailure = res
-        continue
-      }
-      succeededCount += 1
-      for (const match of res.matches) {
-        const existing = deduped.get(match.threadId)
-        if (!existing || (existing.matchedField === 'title' && match.matchedField === 'body')) {
-          deduped.set(match.threadId, {
-            ...match,
-            cwd: target.root,
-            source: target.source,
-            projectName: target.projectName,
-          })
-        }
-      }
-    }
-
-    if (succeededCount === 0 && firstFailure) return firstFailure
-    const limit = parsed.data.limit ?? 25
-    const matches = [...deduped.values()]
-      .sort((a, b) => threadTimestampMs(b.updatedAt) - threadTimestampMs(a.updatedAt))
-      .slice(0, limit)
-    return { ok: true as const, matches }
+    return res
   })
 
   register(ipcInvoke.conversation.models, (scope, [cwd, task, ...extra]) => {
@@ -645,9 +608,16 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
           } catch { /* keep ordinary dialogue working */ }
         }
       }
-      const result = await getTaskExecutionOrchestrator().applyPanelCommand(scope.root, withTask(scope, {
+      const orchestrator = getTaskExecutionOrchestrator()
+      const applyBody = withTask(scope, {
         ...body, knowledgePageId: scope.knowledgePage?.id, ...(artifactMcp ? { artifactMcp } : {}), ...(personalPreferences && { personalPreferences }),
-      }), scope.isCurrent)
+      })
+      const prepared = await orchestrator.prepareTaskCommand(scope.root, applyBody, scope.isCurrent)
+      if (!prepared.ok) return prepared.failure
+      const result = await applyConversationCommand(prepared.executionCwd, prepared.body, prepared.isCurrent)
+      if (prepared.sessionId) {
+        orchestrator.onDirectCommandApplied(prepared.sessionId, prepared.body.command, result, prepared.postApply)
+      }
       if (
         result.ok
         && result.receipt.rollbackArtifacts

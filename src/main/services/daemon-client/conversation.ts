@@ -1,10 +1,10 @@
 /** GUI native facade for the new conversation kernel. */
 import type { DesktopApi } from '../../../shared/types'
-import type { ConversationCheckpointDiffResult, ConversationCommandState, ConversationEventPage, ConversationSearchMatch } from '../../../shared/conversation/desktop'
+import type { ConversationAggregatedSearchMatch, ConversationCheckpointDiffResult, ConversationCommandState, ConversationEventPage, ConversationSearchMatch } from '../../../shared/conversation/desktop'
 import type { ConversationThreadCommandState, ConversationThreadEventPage, ConversationThreadHistoryPage, ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
 import type { ConversationDriverDescriptor } from '../../../shared/conversation/driverCatalog'
 import type { ConversationAttachmentBytesInput, ConversationAttachmentContent, StagedConversationAttachment } from '../../../shared/conversation/attachments'
-import type { ConversationThreadSummary } from '../../../shared/conversation/agent-binding'
+import type { ConversationAggregatedThread, ConversationThreadSummary } from '../../../shared/conversation/agent-binding'
 import type { ConversationKnowledgeAttachment } from '../../../shared/conversation/knowledge-reference'
 import { conversationTaskScopeSchema } from '../../../shared/conversation/task-scope'
 import type { NativeConversationTask } from '../../../shared/conversation/task-native'
@@ -18,7 +18,13 @@ const failure = (error: unknown): IpcFail => {
   const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
   const known = Object.values(IpcErrorCode).find(value => value === code) ?? IpcErrorCode.Unavailable
   const outcome = error && typeof error === 'object' && 'outcome' in error ? error.outcome : undefined
-  return ipcFail(known, error instanceof Error ? error.message : '后台对话内核不可用', outcome === 'unknown' || outcome === 'not-admitted' ? { outcome } : undefined)
+  const recovery = error && typeof error === 'object' && 'recovery' in error
+    ? (error as { recovery?: IpcFail['recovery'] }).recovery
+    : undefined
+  const extra: Record<string, unknown> = {}
+  if (outcome === 'unknown' || outcome === 'not-admitted') extra.outcome = outcome
+  if (recovery) extra.recovery = recovery
+  return ipcFail(known, error instanceof Error ? error.message : '后台对话内核不可用', Object.keys(extra).length ? extra : undefined)
 }
 
 type CreateInput = RuntimeBody<'runtime.conversationCreate'>
@@ -50,6 +56,22 @@ export const listConversationThreads = async (root: string, isCurrent?: () => bo
   } catch (error) { return failure(error) }
 }
 
+export const listAllConversationThreads = async (
+  input: RuntimeBody<'runtime.conversationListAll'>,
+  isCurrent?: () => boolean,
+): Promise<{ ok: true; items: readonly ConversationAggregatedThread[]; succeededRoots: readonly string[]; liveThreadIds: readonly string[] } | IpcFail> => {
+  try {
+    const result = await runtimeCall<{ items: readonly ConversationAggregatedThread[]; succeededRoots: readonly string[]; liveThreadIds: readonly string[] }, 'runtime.conversationListAll'>(
+      '',
+      'runtime.conversationListAll',
+      input,
+      undefined,
+      isCurrent,
+    )
+    return { ok: true, items: result.items, succeededRoots: result.succeededRoots, liveThreadIds: result.liveThreadIds }
+  } catch (error) { return failure(error) }
+}
+
 export const searchConversationThreads = async (
   root: string,
   input: RuntimeBody<'runtime.conversationSearch'>,
@@ -64,6 +86,22 @@ export const searchConversationThreads = async (
       isCurrent,
     )
     return { ok: true, matches }
+  } catch (error) { return failure(error) }
+}
+
+export const searchAllConversationThreads = async (
+  input: RuntimeBody<'runtime.conversationSearchAll'>,
+  isCurrent?: () => boolean,
+): Promise<Awaited<ReturnType<DesktopApi['conversationSearchAll']>>> => {
+  try {
+    const result = await runtimeCall<{ matches: readonly ConversationAggregatedSearchMatch[] }, 'runtime.conversationSearchAll'>(
+      '',
+      'runtime.conversationSearchAll',
+      input,
+      undefined,
+      isCurrent,
+    )
+    return { ok: true, matches: result.matches }
   } catch (error) { return failure(error) }
 }
 

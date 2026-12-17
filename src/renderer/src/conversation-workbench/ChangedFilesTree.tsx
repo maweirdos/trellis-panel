@@ -1,33 +1,25 @@
 import { useMemo, useState, type JSX } from 'react'
-import { ChevronDown, ChevronRight, FileCode, Folder, FolderOpen, GitCompare } from 'lucide-react'
-import { Button } from '../my/ui'
+import { ChevronDown, Diff, Undo2 } from 'lucide-react'
+import { DisclosureGrid } from '../my/ui'
 import {
-  buildChangedFileTree,
   extractRunChangedFiles,
-  type ChangedFileTreeNode,
   type TurnChangedFileEntry,
 } from './turnChangedFiles'
 import './conversation-enhancements.css'
 
 export {
-  buildChangedFileTree,
   extractRunChangedFiles,
-  type ChangedFileTreeNode,
   type TurnChangedFileEntry,
 }
 
-const STATUS_CODE: Record<TurnChangedFileEntry['kind'], string> = {
-  added: 'A',
-  modified: 'M',
-  deleted: 'D',
-  renamed: 'R',
-}
+const INITIAL_VISIBLE_COUNT = 3
 
 export interface ChangedFilesTreeProps {
   readonly runId: string
   readonly files: readonly TurnChangedFileEntry[]
   readonly onOpenTurnDiff?: (runId: string) => void
   readonly onOpenFile?: (path: string) => void
+  readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
 }
 
 export function ChangedFilesTree({
@@ -35,10 +27,9 @@ export function ChangedFilesTree({
   files,
   onOpenTurnDiff,
   onOpenFile,
+  onRollbackRun,
 }: ChangedFilesTreeProps): JSX.Element | null {
-  const [expanded, setExpanded] = useState(() => files.length <= 8)
-  const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set())
-  const tree = useMemo(() => buildChangedFileTree(files), [files])
+  const [showAll, setShowAll] = useState(false)
   const totals = useMemo(
     () => files.reduce(
       (acc, file) => ({ additions: acc.additions + file.additions, deletions: acc.deletions + file.deletions }),
@@ -49,94 +40,106 @@ export function ChangedFilesTree({
 
   if (files.length === 0) return null
 
-  const toggleDir = (fullPath: string): void => {
-    setCollapsedDirs((current) => {
-      const next = new Set(current)
-      if (next.has(fullPath)) next.delete(fullPath)
-      else next.add(fullPath)
-      return next
-    })
-  }
+  const primaryFiles = files.slice(0, INITIAL_VISIBLE_COUNT)
+  const overflowFiles = files.slice(INITIAL_VISIBLE_COUNT)
 
-  const renderNodes = (nodes: readonly ChangedFileTreeNode[], depth: number): JSX.Element[] =>
-    nodes.map((node) => {
-      if (node.kind === 'directory') {
-        const isOpen = !collapsedDirs.has(node.fullPath)
-        return (
-          <li key={`dir:${node.fullPath}`}>
-            <button
-              type="button"
-              className="conversation-changed-tree-row"
-              style={{ paddingInlineStart: `${depth * 14 + 8}px` }}
-              aria-expanded={isOpen}
-              onClick={() => toggleDir(node.fullPath)}
-            >
-              {isOpen ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-              {isOpen ? <FolderOpen size={13} aria-hidden="true" /> : <Folder size={13} aria-hidden="true" />}
-              <span className="truncate font-mono text-my-xs text-my-secondary">{node.name}</span>
-            </button>
-            {isOpen && <ul className="conversation-changed-tree-list">{renderNodes(node.children, depth + 1)}</ul>}
-          </li>
-        )
-      }
-      const { file } = node
-      const clickable = Boolean(onOpenFile && file.kind !== 'deleted')
-      return (
-        <li key={`file:${file.path}`}>
-          <button
-            type="button"
-            className="conversation-changed-tree-row"
-            style={{ paddingInlineStart: `${depth * 14 + 8}px` }}
-            disabled={!clickable}
-            title={file.path}
-            onClick={() => onOpenFile?.(file.path)}
-          >
-            <span className="conversation-checkpoint-file-status" data-kind={file.kind}>
-              {STATUS_CODE[file.kind]}
-            </span>
-            <FileCode size={13} aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate text-my-xs text-my-primary">{node.name}</span>
-            {(file.additions > 0 || file.deletions > 0) && (
-              <span className="conversation-project-stats">
-                <span>+{file.additions}</span>
-                <span>−{file.deletions}</span>
-              </span>
-            )}
-          </button>
-        </li>
-      )
-    })
-
-  return (
-    <section className="conversation-changed-tree" aria-label={`本轮改动 ${files.length} 个文件`}>
-      <header className="conversation-changed-tree-header">
+  const renderFileRow = (file: TurnChangedFileEntry): JSX.Element => {
+    const clickable = Boolean(onOpenFile && file.kind !== 'deleted')
+    return (
+      <li key={`file:${file.path}`}>
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-my-xs font-medium text-my-primary"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          className="conversation-changed-flat-row"
+          disabled={!clickable}
+          title={file.path}
+          onClick={() => onOpenFile?.(file.path)}
         >
-          {expanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-          <span className="tabular-nums">本轮改动 {files.length} 个文件</span>
-          {(totals.additions > 0 || totals.deletions > 0) && (
-            <span className="conversation-project-stats">
-              <span>+{totals.additions}</span>
-              <span>−{totals.deletions}</span>
+          <span className="conversation-changed-flat-path">{file.path}</span>
+          {(file.additions > 0 || file.deletions > 0) && (
+            <span className="conversation-changed-flat-stats tabular-nums">
+              {file.additions > 0 && <span className="is-added">+{file.additions}</span>}
+              {file.deletions > 0 && <span className="is-removed">−{file.deletions}</span>}
             </span>
           )}
         </button>
-        {onOpenTurnDiff && (
-          <Button size="sm" variant="ghost" onClick={() => onOpenTurnDiff(runId)}>
-            <GitCompare size={12} aria-hidden="true" />
-            查看差异
-          </Button>
-        )}
+      </li>
+    )
+  }
+
+  return (
+    <section className="conversation-changed-card" aria-label={`已编辑 ${files.length} 个文件`}>
+      <header className="conversation-changed-card-head">
+        <div className="conversation-changed-card-meta">
+          <span className="conversation-changed-card-icon" aria-hidden="true">
+            <Diff size={15} />
+          </span>
+          <div className="conversation-changed-card-summary">
+            <span className="conversation-changed-card-title tabular-nums">已编辑 {files.length} 个文件</span>
+            {(totals.additions > 0 || totals.deletions > 0) && (
+              <span className="conversation-changed-card-totals tabular-nums">
+                {totals.additions > 0 && <span className="is-added">+{totals.additions}</span>}
+                {totals.deletions > 0 && <span className="is-removed">−{totals.deletions}</span>}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="conversation-changed-card-actions">
+          {onRollbackRun && (
+            <button
+              type="button"
+              className="conversation-changed-card-ghost-btn"
+              onClick={() => onRollbackRun(runId, 'before')}
+            >
+              <span>撤销</span>
+              <Undo2 size={12} aria-hidden="true" />
+            </button>
+          )}
+          {onOpenTurnDiff && (
+            <button
+              type="button"
+              className="conversation-changed-card-outline-btn"
+              onClick={() => onOpenTurnDiff(runId)}
+            >
+              查看变更
+            </button>
+          )}
+        </div>
       </header>
-      {expanded && (
-        <ul className="conversation-changed-tree-list conversation-changed-tree-body">
-          {renderNodes(tree, 0)}
+
+      <div className="conversation-changed-card-body">
+        <ul className="conversation-changed-flat-list">
+          {primaryFiles.map(renderFileRow)}
         </ul>
-      )}
+
+        {overflowFiles.length > 0 && (
+          <>
+            <DisclosureGrid open={showAll} mode="reveal">
+              {showAll && (
+                <ul className="conversation-changed-flat-list conversation-changed-flat-overflow">
+                  {overflowFiles.map(renderFileRow)}
+                </ul>
+              )}
+            </DisclosureGrid>
+            <button
+              type="button"
+              className="conversation-changed-card-more"
+              data-transcript-disclosure
+              aria-expanded={showAll}
+              onClick={() => setShowAll(current => !current)}
+            >
+              <span className="tabular-nums">
+                {showAll ? '收起文件列表' : `再显示 ${overflowFiles.length} 个文件`}
+              </span>
+              <ChevronDown
+                size={12}
+                className="conversation-changed-card-more-chevron"
+                data-open={showAll ? 'true' : 'false'}
+                aria-hidden="true"
+              />
+            </button>
+          </>
+        )}
+      </div>
     </section>
   )
 }

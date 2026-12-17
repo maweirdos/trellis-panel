@@ -294,21 +294,52 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
   client: CodexAppServerClient['Service'],
   emit: (threadId: string, event: ConversationDriverTurnEvent) => void,
   identifyCompaction: (threadId: string, turnId: string) => void,
+  onFileChangeItem?: (
+    threadId: string,
+    itemId: string,
+    changes: ReadonlyArray<{ readonly path: string; readonly operation: string }> | null,
+  ) => void,
 ) {
   const emittedAsyncQuestions = new Set<string>()
-  const reasoningBuffers = new Map<string, { parts: string[]; lastEmittedLen: number }>()
+  const reasoningBuffers = new Map<string, { summaryParts: string[]; contentParts: string[]; lastEmittedLen: number; startedAt: string }>()
   const commandOutputBuffers = new Map<string, { command: string; output: string; lastEmittedLen: number }>()
+  const ensureReasoningBuffer = (itemId: string): { summaryParts: string[]; contentParts: string[]; lastEmittedLen: number; startedAt: string } => {
+    const existing = reasoningBuffers.get(itemId)
+    if (existing) return existing
+    if (reasoningBuffers.size >= 128) reasoningBuffers.clear()
+    const created = {
+      summaryParts: [] as string[],
+      contentParts: [] as string[],
+      lastEmittedLen: 0,
+      startedAt: new Date().toISOString(),
+    }
+    reasoningBuffers.set(itemId, created)
+    return created
+  }
   const emitReasoningUpdate = (threadId: string, turnId: string, itemId: string, streaming: boolean, fallbackText?: string): void => {
     const buffer = reasoningBuffers.get(itemId)
-    const joined = buffer ? buffer.parts.map(part => part.trim()).filter(Boolean).join('\n\n') : ''
-    const text = clipText(joined || fallbackText || '', 8_000)
+    const summaryJoined = buffer ? buffer.summaryParts.map(part => part.trim()).filter(Boolean).join('\n\n') : ''
+    const contentJoined = buffer ? buffer.contentParts.map(part => part.trim()).filter(Boolean).join('\n\n') : ''
+    const joined = summaryJoined || contentJoined
+    const rawText = streaming ? (joined || fallbackText || '') : (fallbackText || joined || '')
+    const text = clipText(rawText, 8_000)
     if (!text) return
     if (streaming && buffer) {
       const delta = text.length - buffer.lastEmittedLen
-      if (buffer.lastEmittedLen > 0 && delta < 24 && !text.endsWith('\n')) return
+      if (buffer.lastEmittedLen > 0 && delta >= 0 && delta < 10 && !text.endsWith('\n')) return
       buffer.lastEmittedLen = text.length
     }
-    emit(threadId, { type: 'work-item', turnId, item: { kind: 'reasoning', nativeItemId: itemId, text, streaming } })
+    emit(threadId, {
+      type: 'work-item',
+      turnId,
+      item: {
+        kind: 'reasoning',
+        nativeItemId: itemId,
+        text,
+        streaming,
+        ...(buffer?.startedAt ? { startedAt: buffer.startedAt } : {}),
+      },
+    })
   }
   const emitAgentMessage = (
     threadId: string,
@@ -339,6 +370,7 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
     if (nativeItem.type === 'contextCompaction') identifyCompaction(threadId, turnId)
     for (const event of codexNativeActivities(nativeItem, turnId)) emit(threadId, event)
     if (nativeItem.type === 'reasoning') {
+      if (!complete) ensureReasoningBuffer(nativeItem.id)
       const mapped = mapCodexWorkItem(nativeItem, complete)
       const fallbackText = mapped?.kind === 'reasoning' ? mapped.text : undefined
       emitReasoningUpdate(threadId, turnId, nativeItem.id, !complete, fallbackText)
@@ -352,6 +384,17 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
         commandOutputBuffers.set(nativeItem.id, { command, output: '', lastEmittedLen: 0 })
       } else {
         commandOutputBuffers.delete(nativeItem.id)
+      }
+    }
+    if (nativeItem.type === 'fileChange' && nativeItem.id) {
+      if (!complete && nativeItem.changes.length > 0) {
+        onFileChangeItem?.(
+          threadId,
+          nativeItem.id,
+          nativeItem.changes.slice(0, 32).map(change => ({ path: change.path, operation: change.kind.type })),
+        )
+      } else if (complete) {
+        onFileChangeItem?.(threadId, nativeItem.id, null)
       }
     }
     const item = mapCodexWorkItem(nativeItem, complete)
@@ -391,16 +434,19 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
   ))
   yield* client.handleServerNotification('item/reasoning/summaryPartAdded', payload => Effect.sync(() => {
     if (!payload.itemId || payload.summaryIndex < 0 || payload.summaryIndex > 64) return
-    const entry = reasoningBuffers.get(payload.itemId) ?? { parts: [], lastEmittedLen: 0 }
-    entry.parts[payload.summaryIndex] ??= ''
-    reasoningBuffers.set(payload.itemId, entry)
+    const entry = ensureReasoningBuffer(payload.itemId)
+    entry.summaryParts[payload.summaryIndex] ??= ''
   }))
   yield* client.handleServerNotification('item/reasoning/summaryTextDelta', payload => Effect.sync(() => {
     if (!payload.itemId || !payload.delta || payload.summaryIndex < 0 || payload.summaryIndex > 64) return
-    const entry = reasoningBuffers.get(payload.itemId) ?? { parts: [], lastEmittedLen: 0 }
-    entry.parts[payload.summaryIndex] = (entry.parts[payload.summaryIndex] ?? '') + payload.delta
-    if (reasoningBuffers.size >= 128 && !reasoningBuffers.has(payload.itemId)) reasoningBuffers.clear()
-    reasoningBuffers.set(payload.itemId, entry)
+    const entry = ensureReasoningBuffer(payload.itemId)
+    entry.summaryParts[payload.summaryIndex] = (entry.summaryParts[payload.summaryIndex] ?? '') + payload.delta
+    emitReasoningUpdate(payload.threadId, payload.turnId, payload.itemId, true)
+  }))
+  yield* client.handleServerNotification('item/reasoning/textDelta', payload => Effect.sync(() => {
+    if (!payload.itemId || !payload.delta || payload.contentIndex < 0 || payload.contentIndex > 64) return
+    const entry = ensureReasoningBuffer(payload.itemId)
+    entry.contentParts[payload.contentIndex] = (entry.contentParts[payload.contentIndex] ?? '') + payload.delta
     emitReasoningUpdate(payload.threadId, payload.turnId, payload.itemId, true)
   }))
   yield* client.handleServerNotification('item/started', payload => Effect.sync(() =>

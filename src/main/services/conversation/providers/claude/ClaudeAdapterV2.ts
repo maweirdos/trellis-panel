@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import type { ModelInfo, Options, PermissionMode, PermissionResult, Query, SDKMessage, SDKUserMessage, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import * as Effect from 'effect/Effect'
+import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
+import { stripShellWrapper } from '../../../../../shared/conversation/command-summary'
 import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
 import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
@@ -13,6 +15,7 @@ import { driverActionEvidence, hostUnsupported } from '../core/catalog'
 import { createClaudeProvenanceResolver } from '../core/model-provenance'
 import { claudeBindingKey, claudeConfigurationKey, comparePath, physicalExecutable, resolveClaudeSdkExecutablePath } from './config'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
+import { mapEffortToClaudeThinkingBudget, normalizeTurnConfig } from '../core/turn-config'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
 import type {
   ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverOpenInput,
@@ -124,6 +127,7 @@ type Turn = {
   interruptionRequested: boolean
   interruptionObserved: boolean
   item: string | undefined
+  reasoningByIndex: Map<number, { readonly itemId: string; readonly startedAt: string; text: string }>
 }
 
 class ClaudeThread {
@@ -139,7 +143,7 @@ class ClaudeThread {
     options: Options,
     private readonly transport: () => ClaudeOwnedTransport | undefined,
     private readonly confirm?: (message: SdkInit) => void,
-    readonly model?: string,
+    public model?: string,
     private readonly sessionId?: string,
     readonly artifactMcpUrl?: string,
   ) {
@@ -181,9 +185,63 @@ class ClaudeThread {
       if (message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta') {
         turn.publish({ type: 'text-delta', ...identity, itemId: `${turn.item ?? turn.id}:${message.event.index}`, text: message.event.delta.text })
       }
+      if (message.event.type === 'content_block_delta' && message.event.delta.type === 'thinking_delta') {
+        const blockIndex = message.event.index
+        const current = turn.reasoningByIndex.get(blockIndex) ?? {
+          itemId: `${turn.item ?? turn.id}:thinking:${blockIndex}`,
+          startedAt: new Date().toISOString(),
+          text: '',
+        }
+        current.text += message.event.delta.thinking
+        turn.reasoningByIndex.set(blockIndex, current)
+        if (current.text.trim()) {
+          turn.publish({
+            type: 'work-item',
+            ...identity,
+            item: {
+              kind: 'reasoning',
+              nativeItemId: current.itemId,
+              text: current.text,
+              streaming: true,
+              startedAt: current.startedAt,
+            },
+          })
+        }
+      }
+      if (message.event.type === 'content_block_stop') {
+        const activeReasoning = turn.reasoningByIndex.get(message.event.index)
+        if (activeReasoning?.text.trim()) {
+          turn.publish({
+            type: 'work-item',
+            ...identity,
+            item: {
+              kind: 'reasoning',
+              nativeItemId: activeReasoning.itemId,
+              text: activeReasoning.text,
+              streaming: false,
+              startedAt: activeReasoning.startedAt,
+            },
+          })
+        }
+      }
     }
     if (message.type === 'assistant' && !message.parent_tool_use_id) {
       for (const [index, content] of message.message.content.entries()) {
+        if (content.type === 'thinking' && typeof content.thinking === 'string' && content.thinking.trim()) {
+          const tracked = turn.reasoningByIndex.get(index)
+          const itemId = tracked?.itemId ?? `${message.message.id}:thinking:${index}`
+          turn.publish({
+            type: 'work-item',
+            ...identity,
+            item: {
+              kind: 'reasoning',
+              nativeItemId: itemId,
+              text: content.thinking,
+              streaming: false,
+              ...(tracked?.startedAt ? { startedAt: tracked.startedAt } : {}),
+            },
+          })
+        }
         if (content.type === 'text') turn.publish({ type: 'text-final', ...identity, itemId: `${message.message.id}:${index}`, text: content.text })
         if (content.type === 'tool_use') {
           const itemId = content.id || `${message.message.id}:tool:${index}`
@@ -340,8 +398,11 @@ export class ClaudeDriver implements ConversationDriverSession {
             return Promise.resolve({ behavior: 'deny', message: '当前会话无活动回合。', interrupt: false })
           }
           const nativeRequestId = options.toolUseID || randomUUID()
-          const commandPreview = typeof input.command === 'string' && input.command.trim()
-            ? input.command.trim().slice(0, 160)
+          const rawCommandPreview = typeof input.command === 'string' && input.command.trim()
+            ? input.command.trim().slice(0, 1_024)
+            : undefined
+          const commandPreview = rawCommandPreview
+            ? (stripShellWrapper(rawCommandPreview) ?? rawCommandPreview).slice(0, 1_024)
             : undefined
           const pathPreview = typeof input.file_path === 'string' && input.file_path.trim()
             ? input.file_path.trim().slice(0, 160)
@@ -354,13 +415,24 @@ export class ClaudeDriver implements ConversationDriverSession {
               ? 'file-change'
               : 'permission'
           const detail = commandPreview ?? pathPreview
-          const scopeKey = `claude:${toolName.toLowerCase()}:${(detail ?? 'any').toLowerCase().slice(0, 80)}`
+          const isHighRisk = assessApprovalRisk({
+            title: commandPreview ?? toolName,
+            details: detail,
+            requestKind,
+          }).level === 'high'
+          const scopeKey = isHighRisk
+            ? `claude:${toolName.toLowerCase()}-high:${(detail ?? 'any').toLowerCase().slice(0, 80)}`
+            : requestKind === 'command'
+              ? 'claude:command'
+              : requestKind === 'file-change'
+                ? 'claude:file-change'
+                : `claude:tool:${toolName.toLowerCase()}`
           const request: ConversationDriverRuntimeRequest = {
             kind: 'approval',
             requestKind,
             approvalScopeKey: scopeKey,
-            title: commandPreview ? `Claude 请求执行：${commandPreview}` : `Claude 请求使用工具：${toolName}`,
-            ...(detail ? { details: detail } : {}),
+            title: commandPreview ? `运行命令：${commandPreview}` : requestKind === 'file-change' ? '修改文件' : `调用工具：${toolName}`,
+            ...((!commandPreview && detail) ? { details: detail } : {}),
             options: [
               { decision: 'accept', label: '允许本次' },
               { decision: 'acceptForSession', label: '本会话允许' },
@@ -459,7 +531,7 @@ export class ClaudeDriver implements ConversationDriverSession {
         }
       }),
       options: models.flatMap(model => model.supportedEffortLevels?.length ? [{
-        id: `${model.value}:effort`, label: '推理强度', category: 'reasoning',
+        id: `${model.value}:effort`, label: '推理强度', category: 'reasoning', modelId: model.value, turnSelectable: true,
         choices: model.supportedEffortLevels.map(value => ({ value, label: value })),
       }] : []),
       actions: driverActionEvidence({
@@ -494,8 +566,18 @@ export class ClaudeDriver implements ConversationDriverSession {
     if (!available) throw new DaemonError('E_UNAVAILABLE', `Claude SDK 未报告模型 ${model}。`)
     const previous = this.threads.get(id)
     if (previous && !previous.ended) {
-      if (previous.model !== model) throw new DaemonError('E_CONFLICT', 'Claude 原生线程仍绑定另一模型。')
-      if (!artifactMcp || previous.artifactMcpUrl === artifactMcp.url) return id
+      const sameArtifact = !artifactMcp || previous.artifactMcpUrl === artifactMcp.url
+      if (previous.model !== model && sameArtifact) {
+        try {
+          await deadline(previous.query.setModel(available.value), 10_000, 'Claude 切换模型超时。')
+          previous.model = model
+          return id
+        } catch {
+          // 若运行中连接无法原地热切，透明关闭并按新模型 resume 同一原生会话。
+        }
+      } else if (sameArtifact) {
+        return id
+      }
       await this.remove(previous)
       resume = true
     } else if (previous) {
@@ -529,7 +611,28 @@ export class ClaudeDriver implements ConversationDriverSession {
       thread = this.threads.get(id)
     }
     if (!thread || thread.ended || thread.active || thread.control) throw new ConversationTurnRejectedError('Claude 原会话没有可用回合。')
-    if (thread.model !== model) throw new ConversationTurnRejectedError('Claude 当前原生会话未绑定所选模型。')
+    if (thread.model !== model) {
+      try {
+        await deadline(thread.query.setModel(model), 10_000, 'Claude 切换模型超时。')
+        thread.model = model
+      } catch {
+        await this.ensure(id, model, cwd, true, context?.artifactMcp, context?.runtimeMode)
+        thread = this.threads.get(id)
+        if (!thread || thread.ended || thread.active || thread.control) {
+          throw new ConversationTurnRejectedError('Claude 切换模型后未能重新连接原会话。')
+        }
+      }
+    }
+    const turnConfig = context?.turnConfig ?? normalizeTurnConfig({
+      model,
+      rawOptions: context?.modelOptions,
+      runtimeMode: context?.runtimeMode,
+      interactionMode: context?.interactionMode,
+    })
+    const thinkingBudget = mapEffortToClaudeThinkingBudget(turnConfig.reasoningEffort)
+    if (thinkingBudget !== undefined) {
+      await thread.query.setMaxThinkingTokens(thinkingBudget).catch(() => undefined)
+    }
     if (!this.opts.ordinaryTask && !this.opts.managedExecution) {
       const desiredMode = this.resolvePermissionMode(context?.runtimeMode, context?.interactionMode)
       await thread.query.setPermissionMode(desiredMode).catch(() => undefined)
@@ -547,7 +650,7 @@ export class ClaudeDriver implements ConversationDriverSession {
     const uuid = randomUUID()
     let active: Turn | undefined
     const settled = new Promise<void>((resolve, reject) => {
-      active = { id: uuid, publish, accepted: false, interruptionRequested: false, interruptionObserved: false, item: undefined, done: error => error ? reject(error) : resolve() }
+      active = { id: uuid, publish, accepted: false, interruptionRequested: false, interruptionObserved: false, item: undefined, reasoningByIndex: new Map(), done: error => error ? reject(error) : resolve() }
       thread.active = active
       thread.input.send({ type: 'user', uuid, session_id: id, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } })
     })

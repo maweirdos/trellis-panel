@@ -9,6 +9,7 @@ import { DaemonError } from '../../../../platform/errors'
 import type { CodexOwnedProcess } from '../codex/process-owner'
 import { driverActionEvidence, hostUnsupported } from '../core/catalog'
 import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
+import { normalizeTurnConfig } from '../core/turn-config'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
 import type {
   ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverEventListener,
@@ -159,7 +160,7 @@ export class OpenCodeDriver implements ConversationDriverSession {
       source: 'native-catalog', configurationKey: this.configurationKey, observedAt: new Date().toISOString(), version: this.version,
       models: catalog.data.map(model => ({ id: `${model.providerID}/${model.id}`, displayName: model.name, isDefault: false, providerId: model.providerID })),
       options: catalog.data.filter(model => model.variants.length).map(model => ({
-        id: `${model.providerID}/${model.id}:variant`, label: '模型变体', category: 'reasoning',
+        id: `${model.providerID}/${model.id}:variant`, label: '模型变体', category: 'reasoning', modelId: `${model.providerID}/${model.id}`, turnSelectable: true,
         choices: model.variants.map(variant => ({ value: variant.id, label: variant.id })),
       })),
       actions: driverActionEvidence({
@@ -183,9 +184,10 @@ export class OpenCodeDriver implements ConversationDriverSession {
     session: { id: string; location: { directory: string }; model?: { providerID: string; id: string }; permissions?: readonly { action: string; resource: string; effect: string }[] },
     model: string,
     cwd: string,
+    allowModelMismatch = false,
   ): string {
     const selected = session.model && `${session.model.providerID}/${session.model.id}`
-    if (selected !== model || !samePath(session.location.directory, cwd)) {
+    if ((!allowModelMismatch && selected !== model) || !samePath(session.location.directory, cwd)) {
       throw new DaemonError('E_CONFLICT', 'OpenCode 未确认所选模型或工程根目录。')
     }
     if (this.input.ordinaryTask) {
@@ -196,7 +198,7 @@ export class OpenCodeDriver implements ConversationDriverSession {
         throw new DaemonError('E_CONFLICT', 'OpenCode 未确认任务会话的工具禁止规则。')
       }
     }
-    this.sessions.set(session.id, model)
+    this.sessions.set(session.id, selected ?? model)
     return session.id
   }
 
@@ -219,9 +221,18 @@ export class OpenCodeDriver implements ConversationDriverSession {
 
   readonly resumeThread = ({ nativeThreadId, cwd, model }: ConversationResumeThreadInput) => run(async () => {
     this.assertCurrent(cwd)
-    const session = await Effect.runPromise(this.requireClient().session.get({ sessionID: this.sdk.Session.ID.make(nativeThreadId) }))
+    const client = this.requireClient()
+    const sessionID = this.sdk.Session.ID.make(nativeThreadId)
+    const session = await Effect.runPromise(client.session.get({ sessionID }))
     if (session.id !== nativeThreadId) throw new DaemonError('E_CONFLICT', 'OpenCode 原生恢复返回了其他会话。')
-    const id = this.verifyThread(session, model, cwd)
+    const id = this.verifyThread(session, model, cwd, true)
+    if (this.sessions.get(id) !== model) {
+      await Effect.runPromise(client.session.switchModel({
+        sessionID,
+        model: this.sdk.Model.Ref.parse(model),
+      }))
+      this.sessions.set(id, model)
+    }
     this.resumeVerified = true
     return id
   })
@@ -251,11 +262,31 @@ export class OpenCodeDriver implements ConversationDriverSession {
 
   readonly startTurn = (id: string, cwd: string, text: string, model: string, publish: ConversationDriverEventListener, context?: ConversationStartTurnContext) => run(async () => {
     this.assertCurrent(cwd)
-    if (this.sessions.get(id) !== model || this.turns.has(id) || this.controls.has(id) || this.unsettled.has(id)) {
+    if (!this.sessions.has(id) || this.turns.has(id) || this.controls.has(id) || this.unsettled.has(id)) {
       throw new ConversationTurnRejectedError('OpenCode 原会话未确认模型或仍有未结算回合。')
     }
     const client = this.requireClient()
     const sessionID = this.sdk.Session.ID.make(id)
+    const turnConfig = context?.turnConfig ?? normalizeTurnConfig({
+      model,
+      rawOptions: context?.modelOptions,
+      runtimeMode: context?.runtimeMode,
+      interactionMode: context?.interactionMode,
+    })
+    const variant = turnConfig.variant
+    const targetModelKey = variant ? `${model}#${variant}` : model
+    if (this.sessions.get(id) !== targetModelKey) {
+      try {
+        const parsed = this.sdk.Model.Ref.parse(model)
+        await Effect.runPromise(client.session.switchModel({
+          sessionID,
+          model: variant ? { ...parsed, variant: this.sdk.Model.VariantID.make(variant) } : parsed,
+        }))
+        this.sessions.set(id, targetModelKey)
+      } catch (cause) {
+        throw new ConversationTurnRejectedError('OpenCode 切换模型或变体失败。', { cause })
+      }
+    }
     if (this.input.ordinaryTask) {
       try {
         const original = await Effect.runPromise(client.session.get({ sessionID }))

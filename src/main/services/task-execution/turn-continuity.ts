@@ -64,18 +64,6 @@ export function directFileWrites(session: TaskExecutionSession, snapshot: Conver
   return [...paths.values()].map(path => ({ path, sourceRunId: run.id }))
 }
 
-export function continuousDigest(session: TaskExecutionSession, snapshot: ConversationThreadSnapshot): string | undefined {
-  const delivery = session.turnDelivery
-  if (!delivery || delivery.continuityLost || delivery.state !== 'delivered' || delivery.storageId !== snapshot.cursor.storageId ||
-    !delivery.nativeTurnId || !delivery.nativeThreadId || snapshot.thread.id !== session.threadId ||
-    snapshot.runs.at(-1)?.id !== delivery.runId || snapshot.queuePaused) return
-  const target = snapshot.runs.find(run => run.id === (delivery.targetRunId ?? delivery.runId))
-  if (!target || target.compaction || target.handoff || target.outcomeUnknown || target.lifecycle?.stopRequested ||
-    target.nativeTurnId !== delivery.nativeTurnId || target.providerThreadId !== delivery.nativeThreadId ||
-    !['running', 'completed'].includes(target.status)) return
-  return delivery.digest
-}
-
 export function observeTurnDelivery(session: TaskExecutionSession, snapshot: ConversationThreadSnapshot): TaskExecutionSession {
   const delivery = session.turnDelivery
   if (!delivery || delivery.state === 'rejected' || delivery.state === 'delivered') return session

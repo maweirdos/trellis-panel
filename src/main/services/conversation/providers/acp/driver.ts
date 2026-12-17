@@ -508,6 +508,14 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
     },
     ...(instanceId === 'gemini' && { modelAtLaunch: true }),
     ...(supportsThoughtLevel(instanceId) && { turnModelOptions: true }),
+    capabilities: {
+      modelSwitch: instanceId === 'gemini' ? 'resume-rebind' : 'hot-call',
+      reasoningEffort: supportsThoughtLevel(instanceId),
+      nativeResume: true,
+      steer: false,
+      nativeThinkingStream: true,
+      structuredFileDiff: true,
+    },
     open: input => toEffect(async signal => {
       if (input.instanceId !== instanceId || input.ordinaryTask || input.managedExecution || input.worktreeWriter || input.ownerScope === 'planning-catalog') {
         throw new DaemonError('E_DENIED', '所选 ACP 实例未获准在此任务范围启动。')

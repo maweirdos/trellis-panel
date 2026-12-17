@@ -138,7 +138,7 @@ export class ProviderTurnStartService {
       fingerprintMatches: (prev, expected) => this.ports.bindingFingerprintMatches(prev, expected),
     })
     if (decision.type === 'require_handoff_confirm') {
-      throw new DaemonError('E_CONFLICT', decision.reason)
+      throw new DaemonError('E_CONFLICT', decision.reason, 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
     }
   }
 
@@ -227,7 +227,12 @@ export class ProviderTurnStartService {
     if (existing && registration?.driverKind === 'acp') {
       const previousVersion = existing.acp_protocol_version ?? (existing.instance_id.startsWith('local-') ? 2 : undefined)
       if (!previousVersion || previousVersion !== driver.protocolVersion || existing.configuration_fingerprint !== targetFingerprint) {
-        throw new DaemonError('E_CONFLICT', '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置，或新建对话。')
+        throw new DaemonError(
+          'E_CONFLICT',
+          '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置，或通过上下文接力继续。',
+          'not-admitted',
+          { kind: 'handoff', reason: 'binding_changed' },
+        )
       }
     }
     const decision = decideProviderSessionTransition({
@@ -257,7 +262,7 @@ export class ProviderTurnStartService {
       throw new DaemonError(decision.code, decision.reason)
     }
     if (decision.type === 'require_handoff_confirm') {
-      throw new DaemonError('E_CONFLICT', decision.reason)
+      throw new DaemonError('E_CONFLICT', decision.reason, 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
     }
     if (decision.type === 'reuse') {
       driver.assertBoundModel?.(decision.nativeThreadId, model)
@@ -309,6 +314,7 @@ export class ProviderTurnStartService {
             nativeThreadId: decision.nativeThreadId,
             cwd,
             model,
+            ...(runtimeMode ? { runtimeMode } : {}),
             ...(artifactMcp ? { artifactMcp } : {}),
             ...(developerInstructions ? { developerInstructions } : {}),
           }),

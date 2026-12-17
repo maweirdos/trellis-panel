@@ -4,6 +4,7 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
+import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
 import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
 import type { AcpSessionRecord } from '../../../../../shared/types'
 import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
@@ -319,7 +320,10 @@ class PiConversationDriver implements ConversationDriverSession {
     if (runtimeMode === 'full-access' && !this.options.ordinaryTask) return Promise.resolve('allow-once')
     const nativeRequestId = randomUUID()
     const rawTitle = input.raw.toolCall.title ?? 'Pi SDK 工具授权'
-    const scopeKey = `pi:${rawTitle.toLowerCase().trim().slice(0, 80)}`
+    const isHighRisk = assessApprovalRisk({ title: rawTitle, requestKind: 'permission' }).level === 'high'
+    const scopeKey = isHighRisk
+      ? `pi:high:${rawTitle.toLowerCase().trim().slice(0, 80)}`
+      : 'pi:permission'
     const request: ConversationDriverRuntimeRequest = {
       kind: 'approval',
       requestKind: 'permission',

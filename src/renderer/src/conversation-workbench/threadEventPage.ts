@@ -113,6 +113,9 @@ export function applyEventPage(
         if (index === -1) checkpoints.push(body.checkpoint)
         else checkpoints[index] = body.checkpoint
       }
+      if (body.kind === 'checkpoint-files') {
+        updateRun(event.runId, run => ({ ...run, checkpointFiles: body.files }))
+      }
       if (body.kind === 'usage') updateRun(event.runId, run => ({ ...run, usage: body.usage }))
       if (body.kind === 'compaction') updateRun(event.runId, run => ({ ...run, compaction: body.compaction }))
       if (body.kind === 'handoff') updateRun(event.runId, run => ({ ...run, handoff: body.handoff }))

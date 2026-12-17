@@ -7,6 +7,7 @@ import type { ComposerModel } from './useComposerSend'
 import { ConversationModelPicker } from './ConversationModelPicker'
 import { unavailableModelReason, type ConversationModelCatalog } from './useConversationModelCatalog'
 import type { CompareModelsInput } from './useSideChat'
+import { hasBlockingRuntimeRequest } from './threadControlState'
 import { isActiveRun, type ConversationApplyResult, type ConversationThreadController, type ConversationThreadProjection } from './useConversationThread'
 import './conversation-relations.css'
 
@@ -173,16 +174,13 @@ function ScopedActivityControls({
   const compactPending = Boolean(compactReceipt && (!boundCompaction || isActiveRun(boundCompaction))) ||
     Boolean(compaction && isActiveRun(compaction))
   const blocked = disabled || busy || failure?.uncertain === true
+  const hasBlockingRequest = hasBlockingRuntimeRequest(projection.runtimeRequests)
   const compactBlocked = !compactAvailable || compactPending || projection.queuePaused || Boolean(projection.activeRun) ||
-    projection.runs.some(run => run.outcomeUnknown) ||
-    projection.runtimeRequests.some(request => request.status === 'pending' || request.status === 'responding' ||
-      request.status === 'pending-reconciliation')
+    projection.runs.some(run => run.outcomeUnknown) || hasBlockingRequest
   const eligible = (chosen: ComposerModel | null) => chosen && !unavailableModelReason(catalog, chosen)
     && catalog.models.some(model => modelKey(model) === modelKey(chosen)) ? chosen : undefined
   const selection = eligible(handoffModel)
   const switchSelection = eligible(switchModel)
-  const hasBlockingRequest = projection.runtimeRequests.some(request => request.status === 'pending' || request.status === 'responding' ||
-    request.status === 'pending-reconciliation')
   const switchBlocked = blocked || !allowProviderChange || Boolean(projection.activeRun) || projection.queuedRuns.length > 0 || hasBlockingRequest
     || projection.runs.some(run => run.outcomeUnknown)
   const handoffBlocked = blocked || !allowProviderChange || Boolean(projection.activeRun) || projection.queuePaused && projection.queuedRuns.length > 0

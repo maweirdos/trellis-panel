@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
 import { DaemonError } from '../../../platform/errors'
+import { assessApprovalRisk } from '../../../../shared/conversation/approval-risk'
 import { ModelSelection } from '../../../../shared/conversation/contracts'
 import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
 import type {
@@ -92,9 +93,62 @@ export class RuntimeRequestService<TTurn extends RuntimeRequestTurnRef = Runtime
     }
   }
 
-  shouldAutoApprove(threadId: string, payload: ConversationDriverRuntimeRequest): boolean {
-    return payload.kind === 'approval' && !payload.options.some(option => option.optionId !== undefined)
-      && Boolean(payload.approvalScopeKey) && this.isSessionApproved(threadId, payload.approvalScopeKey)
+  shouldAutoApprove(
+    threadId: string,
+    payload: ConversationDriverRuntimeRequest,
+    options?: { readonly restricted?: boolean; readonly ordinaryTask?: boolean },
+  ): boolean {
+    if (payload.kind !== 'approval' || payload.options.some(option => option.optionId !== undefined)) {
+      return false
+    }
+    if (options?.restricted || options?.ordinaryTask || this.relations.restrictedParent(threadId)) {
+      return false
+    }
+    const { runtimeMode, interactionMode } = this.projections.readThreadModes(threadId)
+    if (interactionMode !== 'plan' && runtimeMode === 'full-access') {
+      return true
+    }
+    const isHighRisk = assessApprovalRisk({
+      title: payload.title,
+      details: payload.details,
+      requestKind: payload.requestKind,
+    }).level === 'high'
+    if (
+      !isHighRisk
+      && interactionMode !== 'plan'
+      && (runtimeMode === 'auto-accept-edits' || runtimeMode === 'auto')
+      && payload.requestKind === 'file-change'
+    ) {
+      return true
+    }
+    return Boolean(payload.approvalScopeKey) && this.isSessionApproved(threadId, payload.approvalScopeKey)
+  }
+
+  autoApprovePendingMatching(
+    threadId: string,
+    turn: TTurn,
+    onAutoApprove: (turn: TTurn, nativeRequestId: string) => void,
+    options?: { readonly restricted?: boolean; readonly ordinaryTask?: boolean },
+  ): number {
+    const pending = this.commands.requests(threadId).filter(
+      request => request.status === 'pending' && request.payload.kind === 'approval',
+    )
+    let approved = 0
+    for (const request of pending) {
+      const bound = this.nativeRequests.get(request.requestId)
+      if (!bound || bound.turn !== turn) continue
+      if (!this.shouldAutoApprove(threadId, request.payload, options)) continue
+      const resolved: ConversationRuntimeRequest = { ...request, status: 'resolved' }
+      this.eventSink.commit({
+        hostEvents: [lifecycleEvent(threadId, { kind: 'request', request: resolved }, request.runId)],
+      }, () => {
+        this.commands.writeRequest(threadId, resolved, null)
+      })
+      this.deleteNativeRequest(request.requestId)
+      onAutoApprove(turn, bound.nativeRequestId)
+      approved += 1
+    }
+    return approved
   }
 
   rememberDecisionIfSessionScoped(

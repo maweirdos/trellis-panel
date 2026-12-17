@@ -1,6 +1,7 @@
 import { effectiveTaskDescription } from '../../../shared/crux'
 import {
   isExternalPanelTask,
+  sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
   PANEL_TEAM_UNAVAILABLE,
   type TaskExecutionLaunchRequest,
@@ -56,6 +57,14 @@ function localSource(source: Source): PanelSource {
   const criteria = (task.acceptanceCriteria ?? []).filter(item => item.trim())
   const notes = (task.clarifications ?? []).filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim())
   if (!('workspace' in source)) {
+    const ref = task.externalRef
+    const supplied = source.externalRef
+    if ((ref?.providerId === 'jira' || supplied?.providerId === 'jira') &&
+        (!ref || !supplied || !sameTaskExternalRef(ref, supplied) || ref.connectionId !== supplied.connectionId ||
+          (ref.connectionRevision ?? 1) !== supplied.connectionRevision || ref.projectId !== supplied.projectId ||
+          JSON.stringify(ref.fixVersionDetails) !== JSON.stringify(supplied.fixVersionDetails))) {
+      throw new Error('任务关联的 Jira 工单或版本已变化，请重新打开任务。')
+    }
     const materials = (task.sharedMaterials ?? []).map(material => ({
       id: `${material.documentId}:${material.versionId}`, title: material.title, version: material.versionLabel,
       ...(material.localBody && { excerpt: material.localBody }),

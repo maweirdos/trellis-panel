@@ -22,8 +22,11 @@ import { openCodeBindingKey, openCodeConfigurationKey } from './opencode/config'
 import { listRegisteredAcpDrivers } from './acp/driver'
 import { catalogIdentity } from './core/model-provenance'
 import { driverConfigurationKey } from './core/catalog'
+import type { DriverCapabilityContract, NormalizedTurnConfig } from './core/turn-config'
 
 export type { ConversationDriverDescriptor, ConversationDriverModel } from '../../../../shared/conversation/driverCatalog'
+export type { CanonicalReasoningEffort, DriverCapabilityContract, NormalizedTurnConfig } from './core/turn-config'
+export { normalizeTurnConfig } from './core/turn-config'
 export { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from './core/turn-errors'
 
 type AdapterIdentity = Pick<ProviderAdapterV2['Service'], 'instanceId' | 'driver'>
@@ -33,6 +36,7 @@ export interface ConversationResumeThreadInput {
   readonly nativeThreadId: string
   readonly cwd: string
   readonly model: string
+  readonly runtimeMode?: RuntimeMode
   readonly artifactMcp?: OpenArtifactMcpGrant
   readonly developerInstructions?: string
 }
@@ -130,6 +134,7 @@ export type ConversationDriverWorkItem =
       readonly nativeItemId: string
       readonly text: string
       readonly streaming: boolean
+      readonly startedAt?: string
     }
 
 /** The callback is scoped to its native thread. Its first nonempty text event is the first response evidence. */
@@ -162,6 +167,7 @@ export interface ConversationStartTurnContext {
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
   readonly modelOptions?: ProviderOptionSelections
+  readonly turnConfig?: NormalizedTurnConfig
   readonly attachments?: readonly ConversationAttachmentContent[]
   readonly artifactMcp?: OpenArtifactMcpGrant
   readonly delegation?: (call: ConversationDelegationCall) => Promise<ConversationDelegationReply>
@@ -238,6 +244,7 @@ export interface ConversationDriverRegistration {
   /** Drivers with a local catalog can describe it without opening a session. */
   readonly localCatalog?: () => ConversationDriverDescriptor
   readonly turnModelOptions?: true
+  readonly capabilities?: DriverCapabilityContract
   readonly ordinaryTaskAccess?: 'native-read-only' | 'tools-disabled'
   readonly planningAccess?: 'native-read-only'
   readonly executionAccess?: 'native-workspace-write'
@@ -286,6 +293,14 @@ const codex: ConversationDriverRegistration = {
   catalogKey: nativeCatalogKey('codex'),
   bindingKey: codexBindingKey,
   turnModelOptions: true,
+  capabilities: {
+    modelSwitch: 'per-turn',
+    reasoningEffort: true,
+    nativeResume: true,
+    steer: true,
+    nativeThinkingStream: true,
+    structuredFileDiff: true,
+  },
   ordinaryTaskAccess: 'native-read-only',
   planningAccess: 'native-read-only',
   executionAccess: 'native-workspace-write',
@@ -306,6 +321,15 @@ const claude: ConversationDriverRegistration = {
   configurationKey: claudeConfigurationKey,
   catalogKey: nativeCatalogKey('claude'),
   bindingKey: claudeBindingKey,
+  turnModelOptions: true,
+  capabilities: {
+    modelSwitch: 'hot-call',
+    reasoningEffort: true,
+    nativeResume: true,
+    steer: false,
+    nativeThinkingStream: true,
+    structuredFileDiff: true,
+  },
   promptAttachments: RASTER_ATTACHMENTS,
   open: input => Effect.tryPromise({
     try: () => import('./claude/ClaudeAdapterV2'),
@@ -319,6 +343,15 @@ const opencode: ConversationDriverRegistration = {
   displayName: 'OpenCode',
   configurationKey: openCodeConfigurationKey,
   bindingKey: openCodeBindingKey,
+  turnModelOptions: true,
+  capabilities: {
+    modelSwitch: 'hot-call',
+    reasoningEffort: true,
+    nativeResume: true,
+    steer: false,
+    nativeThinkingStream: true,
+    structuredFileDiff: true,
+  },
   ordinaryTaskAccess: 'tools-disabled',
   promptAttachments: RASTER_ATTACHMENTS,
   open: input => Effect.tryPromise({

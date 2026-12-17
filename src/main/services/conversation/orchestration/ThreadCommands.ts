@@ -452,7 +452,9 @@ export class ThreadCommands {
       .get(input.threadId) as { default_provider: string } | undefined
     if (input.type === 'thread.handoff') {
       if (!first) throw new DaemonError('E_CONFLICT', '找不到要接力的原会话。')
-    } else if (first?.default_provider !== input.instanceId) throw new DaemonError('E_CONFLICT', '当前会话未连接所选引擎实例。')
+    } else if (first?.default_provider !== input.instanceId) {
+      throw new DaemonError('E_CONFLICT', '当前会话未连接所选引擎实例。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+    }
     if (this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ?
       AND status IN ('pending','running') AND json_extract(payload_json, '$.handoff') IS 1 LIMIT 1`).get(input.threadId)) {
       throw new DaemonError('E_BUSY', '原接力指令尚未确认，请按原命令核对。')
@@ -534,7 +536,9 @@ export class ThreadCommands {
           .run(requestedAt, requestedAt, threadId)
         this.insertEffect(input, steer ? 'provider-turn.steer' : 'provider-turn.start', {
           runId, configurationFingerprint: selection.configurationFingerprint, ...steer,
-          ...(input.type === 'message.dispatch' && input.hiddenContext?.trim() ? { hiddenContext: input.hiddenContext } : {}),
+          ...((input.type === 'message.dispatch' || input.type === 'thread.handoff') && input.hiddenContext?.trim()
+            ? { hiddenContext: input.hiddenContext }
+            : {}),
           ...(portableHistory?.length && { portableHistory }),
           ...(input.type === 'thread.handoff' && { handoff: true }),
           ...(completion && { delegatedCompletion: completion.intent }),
@@ -856,14 +860,16 @@ export class ThreadCommands {
 
   requests(threadId: string): ConversationRuntimeRequest[] {
     const rows = this.database.prepare(`SELECT payload_json FROM conversation_v2_projection_runtime_requests
-      WHERE thread_id = ? ORDER BY CASE WHEN status IN ('pending', 'responding', 'pending-reconciliation') THEN 0 ELSE 1 END,
-        created_at DESC, runtime_request_id LIMIT 100`).iterate(threadId) as Iterable<{ payload_json: string }>
+      WHERE thread_id = ? AND status IN ('pending', 'responding', 'pending-reconciliation')
+      ORDER BY created_at DESC, runtime_request_id LIMIT 100`).iterate(threadId) as Iterable<{ payload_json: string }>
     let bytes = 0
     const requests: ConversationRuntimeRequest[] = []
     for (const row of rows) {
       bytes += Buffer.byteLength(row.payload_json)
       if (bytes > 256 * 1024) break
-      requests.push(this.visibleRequest(JSON.parse(row.payload_json) as ConversationRuntimeRequest))
+      const visible = this.visibleRequest(JSON.parse(row.payload_json) as ConversationRuntimeRequest)
+      if (visible.status === 'expired' || visible.status === 'resolved') continue
+      requests.push(visible)
     }
     return requests
   }

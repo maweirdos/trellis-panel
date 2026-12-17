@@ -23,7 +23,7 @@ import { awaitDeadline, runBounded } from './EffectWorker'
 export interface DriverIdentity {
   readonly projectId: string
   readonly launchModel?: string
-  readonly fingerprint: string
+  /** 常驻进程复用唯一指纹（基于稳定账号/端点绑定，严禁混入易失配置缓存键）。 */
   readonly bindingFingerprint: string
   readonly ordinaryTask: boolean
   readonly ownerScope?: string
@@ -210,14 +210,14 @@ export class ProviderSessionManager {
   assertDriverFingerprint(instanceId: string, expected: string, cwd: string): void {
     const registration = this.ports.driverRegistry.get(instanceId)
     if (!registration || this.configurationFingerprint(registration, cwd) !== expected) {
-      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。')
+      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
     }
   }
 
   assertBindingFingerprint(instanceId: string, expected: string, cwd: string): void {
     const registration = this.ports.driverRegistry.get(instanceId)
     if (!registration || !this.bindingFingerprintMatches(expected, this.bindingFingerprint(registration, cwd))) {
-      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。')
+      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
     }
   }
 
@@ -259,13 +259,12 @@ export class ProviderSessionManager {
     const key = driverSlotKey(registration.instanceId, cwd, ownerScope)
     const launchModel = registration.modelAtLaunch ? target?.model ?? undefined : undefined
     const requiresDefault = registration.modelAtLaunch && target?.model === null
-    const fingerprint = this.configurationFingerprint(registration, cwd)
     const bindingFingerprint = this.bindingFingerprint(registration, cwd)
     const assertConfiguration = (): void => {
       const current = this.ports.driverRegistry.get(registration.instanceId)
       if (!current || current.driverKind !== registration.driverKind
         || !this.bindingFingerprintMatches(bindingFingerprint, this.bindingFingerprint(current, cwd))) {
-        throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化，请重新选择已授权的配置。')
+        throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化，请重新选择已授权的配置。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
       }
     }
     assertCurrent()
@@ -276,7 +275,7 @@ export class ProviderSessionManager {
     }
     const reserve = (driver: ConversationDriverSession) => ({ driver, unpin: this.pinPreparation(driver) })
     const matches = (identity: DriverIdentity): boolean =>
-      identity.projectId === projectId && identity.fingerprint === fingerprint && identity.bindingFingerprint === bindingFingerprint
+      identity.projectId === projectId && identity.bindingFingerprint === bindingFingerprint
       && (!requiresDefault || !identity.launchModel)
       && identity.ordinaryTask === ordinaryTask && identity.managedExecution === managedExecution
       && identity.worktreeWriter?.expected.id === worktreeWriter?.expected.id
@@ -301,7 +300,7 @@ export class ProviderSessionManager {
       }
       return reserve(driver)
     }
-    const identity: DriverIdentity = { projectId, fingerprint, bindingFingerprint, ordinaryTask, ownerScope, managedExecution, worktreeWriter, launchModel }
+    const identity: DriverIdentity = { projectId, bindingFingerprint, ordinaryTask, ownerScope, managedExecution, worktreeWriter, launchModel }
     const opening = Promise.resolve().then(() => this.runOpenDriver(key, cwd, identity, registration, assertConfiguration, assertCurrent))
     this.driverOpenings.set(key, { root: cwd, ...identity, opening, ...(background ? { background: true } : {}) })
     const driver = await opening
@@ -463,7 +462,6 @@ export class ProviderSessionManager {
     const liveReady = this.ready.get(key)
     const hasLiveReady = liveReady !== undefined
       && liveReady.projectId === projectId
-      && liveReady.fingerprint === fingerprint
       && liveReady.bindingFingerprint === bindingFingerprint
       && liveReady.ordinaryTask === ordinaryTask
       && liveReady.driver.isAvailable()
@@ -499,7 +497,7 @@ export class ProviderSessionManager {
       assertCurrent()
       this.assertBindingFingerprint(instanceId, bindingFingerprint, cwd)
       const latestRegistration = this.ports.driverRegistry.get(instanceId)
-      if (!latestRegistration || this.configurationFingerprint(latestRegistration, cwd) !== fingerprint
+      if (!latestRegistration
         || (latestRegistration.catalogKey?.(undefined, cwd) ?? fingerprint) !== cacheLookup.catalogFingerprint) {
         throw new DaemonError('E_CONFLICT', '读取模型期间引擎配置已变化，请重新获取。')
       }

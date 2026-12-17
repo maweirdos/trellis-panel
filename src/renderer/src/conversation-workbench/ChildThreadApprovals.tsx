@@ -238,8 +238,21 @@ export function ChildThreadApprovals({
                   </div>
                 </div>
               )}
+              {approvalPresentation?.fileLines && approvalPresentation.fileLines.length > 0 && (
+                <ul className="conversation-request-file-list my-scrollbar">
+                  {approvalPresentation.fileLines.map((item, idx) => (
+                    <li key={`${item.op}:${item.path}:${idx}`} className="conversation-request-file-row">
+                      <span className="conversation-request-file-op" data-op={item.op}>{item.op}</span>
+                      <span className="conversation-request-file-path" title={item.path}>{item.path}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {approvalPresentation?.detailText && (
                 <pre className="conversation-request-detail my-scrollbar">{approvalPresentation.detailText}</pre>
+              )}
+              {approvalPresentation?.noteText && (
+                <p className="conversation-request-note">{approvalPresentation.noteText}</p>
               )}
               {approvalGroups && isHighRisk && confirming ? (
                 <div className="conversation-request-high-risk-confirm" role="region" aria-label="确认放行子会话高危操作">

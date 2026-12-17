@@ -24,8 +24,8 @@ import type { RuntimeRequestService } from './RuntimeRequestService'
 
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const decodeModelSelection = Schema.decodeUnknownSync(ModelSelection)
-const MAX_WORK_ITEMS_PER_RUN = 48
-const MAX_WORK_ITEM_BYTES_PER_RUN = 48 * 1024
+const MAX_WORK_ITEMS_PER_RUN = 128
+const MAX_WORK_ITEM_BYTES_PER_RUN = 256 * 1024
 const MAX_PLAN_ITEM_BYTES = 256 * 1024
 const MAX_COMMAND_OUTPUT_CHARS = 6_000
 
@@ -62,6 +62,7 @@ export interface TurnObservationCallbacks<TTurn extends IngestibleTurn> {
   isCurrentActiveTurn(turn: TTurn): boolean
   resolveCompletionDelivery(turn: TTurn, nativeTurnId: string): readonly { readonly apply: () => void; readonly hostEvents: readonly ConversationLifecycleEvent[] }[]
   onForegroundReadyToFinish(turn: TTurn): void
+  isOrdinaryTask?(turn: TTurn): boolean
   onAutoApproveRequest?(turn: TTurn, nativeRequestId: string): void
 }
 
@@ -235,7 +236,12 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     if (event.type === 'work-item') {
       const nativeMatch = event.turnIdSource !== 'host' && state.native_turn_id === event.turnId
       const hostToolMatch = event.turnIdSource === 'host'
-        && (event.item.kind === 'tool' || event.item.kind === 'command-execution' || event.item.kind === 'file-search' || event.item.kind === 'web-search')
+        && (event.item.kind === 'tool'
+          || event.item.kind === 'command-execution'
+          || event.item.kind === 'file-search'
+          || event.item.kind === 'web-search'
+          || event.item.kind === 'reasoning'
+          || event.item.kind === 'plan-steps')
         && turn.controlTurnId === event.turnId
       if ((nativeMatch || hostToolMatch) && !state.foreground_ended && state.provider_thread_id === turn.nativeThreadId) {
         if (event.item.kind === 'command-execution' && event.item.output !== undefined) {
@@ -250,6 +256,9 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
               // 忽略刷盘时会话已关闭或所有权变更的边界竞争
             }
           })
+        } else if (event.item.kind === 'command-execution' && event.item.status !== 'running') {
+          this.commandOutputs.clearItem(row.thread_id, event.item.nativeItemId)
+          this.applyWorkItem(turn, event.turnId, event.item)
         } else if (event.item.kind === 'reasoning') {
           const rKey = `${row.thread_id}\0${runId}\0${event.item.nativeItemId}`
           if (event.item.streaming) {
@@ -304,7 +313,11 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     }
     if (event.type === 'runtime-request' && !state.foreground_ended && !state.stop_requested) {
       this.flushThread(row.thread_id)
-      if (this.runtimeRequests.shouldAutoApprove(row.thread_id, event.request) && callbacks.onAutoApproveRequest) {
+      const autoApproveOptions = {
+        restricted: Boolean(this.relations.restrictedParent(row.thread_id)),
+        ordinaryTask: callbacks.isOrdinaryTask?.(turn) ?? false,
+      }
+      if (this.runtimeRequests.shouldAutoApprove(row.thread_id, event.request, autoApproveOptions) && callbacks.onAutoApproveRequest) {
         callbacks.onAutoApproveRequest(turn, event.nativeRequestId)
       } else {
         this.runtimeRequests.recordIncomingRequest(turn, event.nativeRequestId, event.request, nativeTurnId)
@@ -463,16 +476,76 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     if (!payload) return
     const plan = payload.type === 'proposed_plan'
     const budget = this.projections.readTurnItemBudget(runId, id, plan)
+    const maxItems = plan ? 4 : MAX_WORK_ITEMS_PER_RUN
+    const maxBytes = plan ? MAX_PLAN_ITEM_BYTES : MAX_WORK_ITEM_BYTES_PER_RUN
     let finalPayload = payload
     let stored = JSON.stringify(finalPayload)
-    if (finalPayload.type === 'file_change' && previous?.type === 'dynamic_tool'
-      && budget.bytes + Buffer.byteLength(stored) > MAX_WORK_ITEM_BYTES_PER_RUN) {
-      finalPayload = { ...previous, status, updatedAt: occurredAt, completedAt: previous.completedAt ?? occurredAt }
-      stored = JSON.stringify(finalPayload)
+    const remainingBytes = Math.max(0, maxBytes - budget.bytes)
+    if (Buffer.byteLength(stored) > remainingBytes) {
+      if (finalPayload.type === 'file_change' && previous?.type === 'dynamic_tool') {
+        finalPayload = { ...previous, status, updatedAt: occurredAt, completedAt: previous.completedAt ?? occurredAt }
+        stored = JSON.stringify(finalPayload)
+      } else if (finalPayload.type === 'command_execution') {
+        const { output: rawOut, ...withoutOutput } = finalPayload
+        const omittedPayload: ConversationProjectedWorkItem = {
+          ...withoutOutput,
+          ...(rawOut ? { outputOmitted: true } : {}),
+        }
+        const baseBytes = Buffer.byteLength(JSON.stringify(omittedPayload))
+        const availableForOutput = remainingBytes - baseBytes - 64
+        if (rawOut && availableForOutput >= 512) {
+          let tailChars = Math.min(rawOut.length, Math.max(128, Math.floor(availableForOutput / 3)))
+          let trimmedOut = `…${rawOut.slice(-tailChars)}`
+          while (tailChars > 128 && Buffer.byteLength(trimmedOut) > availableForOutput) {
+            tailChars = Math.max(128, Math.floor(tailChars * 0.7))
+            trimmedOut = `…${rawOut.slice(-tailChars)}`
+          }
+          const trimmedPayload: ConversationProjectedWorkItem = { ...withoutOutput, output: trimmedOut }
+          const trimmedJson = JSON.stringify(trimmedPayload)
+          if (Buffer.byteLength(trimmedJson) <= remainingBytes) {
+            finalPayload = trimmedPayload
+            stored = trimmedJson
+          } else {
+            finalPayload = omittedPayload
+            stored = JSON.stringify(finalPayload)
+          }
+        } else {
+          finalPayload = omittedPayload
+          stored = JSON.stringify(finalPayload)
+        }
+      } else if (finalPayload.type === 'reasoning') {
+        const { text: rawText, ...withoutText } = finalPayload
+        const baseBytes = Buffer.byteLength(JSON.stringify({ ...withoutText, text: '' }))
+        const availableForText = remainingBytes - baseBytes - 32
+        if (availableForText >= 160) {
+          let headChars = Math.min(rawText.length, Math.max(80, Math.floor(availableForText / 3)))
+          let clippedText = `${rawText.slice(0, headChars).trimEnd()}…`
+          while (headChars > 80 && Buffer.byteLength(clippedText) > availableForText) {
+            headChars = Math.max(80, Math.floor(headChars * 0.7))
+            clippedText = `${rawText.slice(0, headChars).trimEnd()}…`
+          }
+          finalPayload = { ...finalPayload, text: clippedText }
+          stored = JSON.stringify(finalPayload)
+        } else if (previous?.type === 'reasoning') {
+          finalPayload = { ...previous, status, streaming: false, updatedAt: occurredAt, completedAt: previous.completedAt ?? occurredAt }
+          stored = JSON.stringify(finalPayload)
+        }
+      } else if (previous) {
+        finalPayload = {
+          ...previous,
+          status,
+          updatedAt: occurredAt,
+          completedAt: status === 'running' ? null : (previous.completedAt ?? occurredAt),
+        } as ConversationProjectedWorkItem
+        stored = JSON.stringify(finalPayload)
+      }
     }
     if (previous && JSON.stringify({ ...finalPayload, updatedAt: previous.updatedAt }) === existing?.payload_json) return
-    if (budget.count >= (plan ? 4 : MAX_WORK_ITEMS_PER_RUN) ||
-      budget.bytes + Buffer.byteLength(stored) > (plan ? MAX_PLAN_ITEM_BYTES : MAX_WORK_ITEM_BYTES_PER_RUN)) return
+    const isSettlingExisting = Boolean(previous && previous.status === 'running' && status !== 'running')
+    if (!isSettlingExisting && (
+      (!previous && budget.count >= maxItems) ||
+      budget.bytes + Buffer.byteLength(stored) > maxBytes
+    )) return
     const event = decodeEvent({ id: randomUUID(), threadId, runId, occurredAt, type: 'turn-item.updated', payload: finalPayload })
     this.eventSink.commit({ events: [event] }, () => {
       this.projections.upsertTurnItem(finalPayload, status, occurredAt, stored)
@@ -502,7 +575,8 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
         strength: input.nativeItemId === null ? 'weak' as const : 'strong' as const,
         fingerprint: input.binding,
       },
-      ordinal: preceding, status: input.status, startedAt: input.previous?.startedAt ?? input.occurredAt,
+      ordinal: preceding, status: input.status,
+      startedAt: input.previous?.startedAt ?? (input.item.kind === 'reasoning' && input.item.startedAt ? input.item.startedAt : input.occurredAt),
       completedAt: input.status === 'running' ? null : input.previous?.completedAt ?? input.occurredAt,
       updatedAt: input.occurredAt,
     }
