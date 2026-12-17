@@ -54,8 +54,16 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...base, type: z.literal('thread.goal.clear') }),
   z.strictObject({ ...base, type: z.literal('thread.compact'), instructions: z.string().trim().min(1).max(4_000).optional() }),
   z.strictObject({
-    ...base, type: z.literal('thread.handoff'), messageId: id, text: text.refine(value => value.trim().length > 0), instanceId, model,
-    options: conversationModelOptionsSchema.optional(), references: conversationHistoryReferencesSchema.optional(),
+    ...base,
+    type: z.literal('thread.handoff'),
+    messageId: id,
+    text,
+    instanceId,
+    model,
+    options: conversationModelOptionsSchema.optional(),
+    references: conversationHistoryReferencesSchema.optional(),
+    hiddenContext: z.string().max(60000).optional(),
+    manualContinuationOfRunId: id.optional(),
   }),
   z.object({ ...run, ...conversationAttachmentReferenceFields, type: z.literal('queued-run.edit'), text }).strict(),
   z.object({ ...run, type: z.literal('queued-run.cancel') }).strict(),
@@ -311,6 +319,13 @@ export interface ConversationCheckpointSummary {
   readonly artifacts?: readonly ConversationCheckpointArtifactSummary[]
 }
 
+export interface ConversationRunChangedFile {
+  readonly path: string
+  readonly kind: 'added' | 'modified' | 'deleted' | 'renamed'
+  readonly additions: number
+  readonly deletions: number
+}
+
 export interface ConversationThreadSnapshot {
   readonly thread: OrchestrationV2AppThread
   readonly runs: ReadonlyArray<OrchestrationV2Run & ConversationRunEvidence & {
@@ -318,6 +333,7 @@ export interface ConversationThreadSnapshot {
     readonly usage?: ConversationTurnUsage
     readonly compaction?: ConversationCompaction
     readonly handoff?: ConversationHandoff
+    readonly checkpointFiles?: readonly ConversationRunChangedFile[]
   }>
   readonly messages: readonly OrchestrationV2ConversationMessage[]
   readonly turnItems?: readonly ConversationProjectedWorkItem[]
@@ -366,6 +382,7 @@ type LifecyclePayload =
   | { readonly kind: 'handoff'; readonly handoff: ConversationHandoff }
   | { readonly kind: 'usage-limit-recovery'; readonly recovery: ConversationUsageLimitRecovery | null }
   | { readonly kind: 'checkpoint'; readonly checkpoint: ConversationCheckpointSummary }
+  | { readonly kind: 'checkpoint-files'; readonly files: readonly ConversationRunChangedFile[] }
   | { readonly kind: 'thread-reset'; readonly reason: 'rollback' | 'edit-and-rerun' }
 
 export interface ConversationLifecycleEvent {

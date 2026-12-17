@@ -82,6 +82,9 @@ export class DaemonConnectionPool {
           for (const subscription of this.subscriptions.values()) if (subscription.retry) clearTimeout(subscription.retry)
           this.subscriptions.clear()
           this.statuses.delete(client)
+          if (!this.disposed && !this.management) {
+            emitDaemonHealthSignal({ kind: 'unavailable', detail: 'Daemon connection was lost.' })
+          }
         })
         client.onInvalidation(hint => {
           const subscription = this.subscriptions.get(hint.workspaceId)

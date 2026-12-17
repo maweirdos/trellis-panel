@@ -23,25 +23,30 @@ and whether work requires an explicit decision.
 
 | Trigger | Shared surface | Behavior |
 | --- | --- | --- |
+| Daemon / chassis outage, disconnect, or version mismatch | `DaemonStatusPill` (single global title-bar owner) | Funnel all daemon lifecycle and transport losses to the title-bar coordinator via `shouldSuppressDaemonCascadeError` / `notifyRendererDaemonIssue` and auto-recover via `useDaemonRecoveryEffect`. Do not draw duplicate local error cards across sidebars or sub-panes. Perform one silent retry for pure read refreshes on transient disconnects before surfacing an error. |
+| Conversation workbench operational or list-refresh failure | `ComposerDockedTray` (single slim slot above the composer) | Keep one prioritized notice slot for thread reads, actions, background thread management, and refresh failures when the sidebar already has items. Never stack bordered error cards above a populated navigation sidebar; only an empty sidebar may render a flat in-place failure state so failure is not mistaken for an empty list. |
 | Field validation | Text beside the field | Associate it through `aria-describedby` and `aria-invalid`. Preserve the value and focus the first invalid field on submit. |
-| Recorded failure in a conversation | `FeedbackNotice variant="inline"` at the event | Show a semantic icon and a short outcome. The title row opens details and reveals diagnostic copy. Without details, show a static status. |
-| Operation failure or ongoing degradation | `FeedbackNotice` beside the action, optionally inside `PageNotice` | Use `compact` in a constrained composer strip and `card` for a broader section error. Keep applicable recovery actions visible while the condition persists. |
-| A page becomes unusable | `ErrorBoundary` with `FeedbackNotice` in the affected area | Keep the available shell and navigation. Retry render failures in place. For rejected lazy loading, reload the renderer document on user action. |
+| Recorded failure in a conversation | `FeedbackNotice variant="inline"` at the event | Show a semantic icon and a short outcome. The title row opens details via `DisclosureGrid` and reveals diagnostic copy. Without details, show a static status. |
+| Scoped panel, drawer, or modal operation failure | `FeedbackNotice` (`bar` / `bar-compact` / `compact` / `card`) | Use flat, unshadowed `bar-compact` inside constrained panels or modals (collapsing to a single row when no secondary body text is present) and `bar`/`card` for broader sections. Keep applicable recovery actions visible while the condition persists. |
+| A page or section becomes unusable | `ErrorBoundary` / `ErrorState` / `showErrorDialog` | Keep the available shell and navigation. Retry render failures in place. For rejected lazy loading, reload the renderer document on user action. |
 | Authorization, destructive confirmation, or discarding unsaved work | `Modal` / `DialogHost` | Capture an explicit decision. Errors from work inside a modal stay in that modal. |
 | A short result independent of further action | `Toasts` / `NotificationCard`, or feedback at the triggering control | Use the existing queue or local receipt after the outcome is confirmed. Follow the [toast lifecycle](./css-design.md#8-foreground-and-desktop-notifications). |
 | Searchable choice near its trigger | `Dropdown` | Keep the choice and the relevant loading, empty, or failed state in the same nonmodal panel. |
 
 `FeedbackNotice` takes a short `title`, optional `description`, `diagnostic`, and
-`actions`. Use a semantic icon, a neutral frame for cards, and a transparent
-status row for `inline`. Pass supporting content such as recorded duration
-through `details` on the inline variant. Keep the disclosure keyboard operable
-with a visible focus ring and an arrow that indicates its state in reduced
-motion. Show available recovery actions directly. Default diagnostics to
-collapsed and keep the same bounded, redacted text available for selection and
-copying. Use `CopyableError({ message,
-summary? })` for upstream failures that just need a heading and diagnostic.
-Set `announcement={false}` for recorded failures that are already in history.
-Emit one primary notice for an operation. Keep separate incidents with different
+`actions`. Use a semantic icon, a neutral frame for cards, a flat embedded strip
+for `bar-compact`, and a transparent status row for `inline`. Never expose raw
+untranslated English protocol or stack text directly in visible UI descriptions:
+`summarizeFeedbackMessage` maps known daemon/transport faults to concise Chinese
+summaries and folds unknown raw technical strings into the collapsed, redacted
+`diagnostic` drawer (expanded smoothly via `DisclosureGrid`, selectable and
+copyable). Pass supporting content such as recorded duration through `details`
+on the inline variant. Keep the disclosure keyboard operable with a visible
+focus ring and an arrow that indicates its state in reduced motion. Show
+available recovery actions directly. Use `CopyableError({ message, summary? })`
+for upstream failures that just need a heading and diagnostic. Set
+`announcement={false}` for recorded failures that are already in history. Emit
+one primary notice for an operation. Keep separate incidents with different
 owners independently actionable.
 
 Pass an analyzable dynamic import closure to `lazyPage` when a route should

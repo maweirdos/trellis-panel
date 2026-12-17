@@ -1,12 +1,18 @@
 import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import { clsx } from 'clsx'
-import { DAEMON_VERSION_MISMATCH_PATTERN, isDaemonVersionError } from '../../../shared/daemon/health-errors'
-import { Button } from './ui'
+import {
+  DAEMON_UNAVAILABLE_PATTERN,
+  DAEMON_VERSION_MISMATCH_PATTERN,
+  isDaemonVersionError,
+} from '../../../shared/daemon/health-errors'
+import { Button, DisclosureGrid } from './ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 const MAX_DIAGNOSTIC_LENGTH = 32_768
 const REDACTED = '[已脱敏]'
+const CJK_PATTERN = /[\u4e00-\u9fff]/
+const RAW_TECHNICAL_TOKEN_PATTERN = /(?:--trellis-[a-z-]+|\bE_[A-Z_]+\b|at\s+[A-Za-z0-9_$.]+\s*\()/i
 
 export type FeedbackTone = 'error' | 'warning'
 export type FeedbackVariant = 'compact' | 'card' | 'inline' | 'bar' | 'bar-compact'
@@ -28,10 +34,37 @@ const FRIENDLY_ERROR_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly s
     pattern: /conversation admission is closed|conversation kernel is shutting down/i,
     summary: '会话服务正在重启或关闭，请稍后重试。',
   },
+  {
+    pattern: /daemon connection was lost|(?:observation|workspace).*connection was lost/i,
+    summary: '后台服务连接已断开，请重试。',
+  },
+  {
+    pattern: DAEMON_UNAVAILABLE_PATTERN,
+    summary: '后台服务暂时不可用，请稍后重试。',
+  },
+  {
+    pattern: /daemon acknowledgement timed out/i,
+    summary: '后台响应超时，请稍后核对结果或重试。',
+  },
+  {
+    pattern: /daemon request queue is full/i,
+    summary: '后台请求繁忙，请稍后重试。',
+  },
+  {
+    pattern: /daemon returned an invalid result|acknowledgement refers to a different command/i,
+    summary: '后台返回结果异常，请核对后重试。',
+  },
 ]
 
 export function isDaemonOutdatedError(value: string | undefined): boolean {
   return isDaemonVersionError(value)
+}
+
+export function isRawTechnicalErrorText(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return false
+  if (RAW_TECHNICAL_TOKEN_PATTERN.test(trimmed)) return true
+  return !CJK_PATTERN.test(trimmed) && /[A-Za-z]{3,}/.test(trimmed)
 }
 
 export function normalizeFeedbackDiagnostic(value: string): string {
@@ -58,6 +91,9 @@ export function summarizeFeedbackMessage(value: string | undefined): { readonly 
     }
   }
   const firstLine = normalized.split('\n')[0]?.trim() ?? ''
+  if (!firstLine || isRawTechnicalErrorText(firstLine)) {
+    return { summary: undefined, diagnostic: normalized }
+  }
   const summary = firstLine.slice(0, 240)
   return {
     summary: summary || undefined,
@@ -86,7 +122,7 @@ export function FeedbackNotice({ title, description, diagnostic, details, action
   const summarizedDescription = typeof description === 'string' ? summarizeFeedbackMessage(description) : undefined
   const summarizedDiagnosticOnly = description === undefined && diagnostic !== undefined ? summarizeFeedbackMessage(diagnostic) : undefined
   const resolvedDescription: ReactNode = typeof description === 'string'
-    ? (summarizedDescription?.summary ?? description)
+    ? summarizedDescription?.summary
     : (description ?? (isBarLike ? summarizedDiagnosticOnly?.summary : undefined))
 
   const explicitDiagnosticSource = diagnostic ?? summarizedDescription?.diagnostic
@@ -145,16 +181,16 @@ export function FeedbackNotice({ title, description, diagnostic, details, action
     <ChevronRight size={12} strokeWidth={1.65} className={clsx('my-feedback-chevron', expanded && 'is-open')} aria-hidden="true" />
   </Button> : null
 
-  const barDetailsDrawer = hasInlineDetails ? <div id={detailsId} className="my-feedback-bar-details" hidden={!expanded}>
-    {expanded && <>
-      <div className="my-feedback-details my-scrollbar" role="region" aria-label={hasDetails ? '错误详情' : '详情'} tabIndex={0}>
+  const barDetailsDrawer = hasInlineDetails ? <DisclosureGrid open={expanded} mode="flow">
+    <div id={detailsId} className="my-feedback-bar-details">
+      <div className="my-feedback-details my-scrollbar" role="region" aria-label={hasDetails ? '错误详情' : '详情'} tabIndex={expanded ? 0 : -1}>
         {details}
         {hasDetails && <pre>{effectiveDiagnostic}</pre>}
       </div>
       {copyButton && <div className="my-feedback-bar-details-footer">{copyButton}</div>}
       {copy.status === 'error' && <p className="my-feedback-copy-error">复制失败，请选择文字后复制。</p>}
-    </>}
-  </div> : null
+    </div>
+  </DisclosureGrid> : null
 
   if (variant === 'bar') {
     return <article className={clsx('my-feedback', `is-${tone}`, 'is-bar')} aria-labelledby={titleId}>
@@ -174,13 +210,18 @@ export function FeedbackNotice({ title, description, diagnostic, details, action
   }
 
   if (variant === 'bar-compact') {
-    return <article className={clsx('my-feedback', `is-${tone}`, 'is-bar-compact')} aria-labelledby={titleId}>
+    const hasBody = Boolean(resolvedDescription)
+    return <article className={clsx('my-feedback', `is-${tone}`, 'is-bar-compact', !hasBody && 'is-single-row')} aria-labelledby={titleId}>
       <div className="my-feedback-compact-head">
         <span className="my-feedback-icon" aria-hidden="true"><Icon /></span>
         <div className="my-feedback-title-row" role={announcement ? 'alert' : undefined}>{titleNode}</div>
+        {!hasBody && (actions || hasInlineDetails) && <div className="my-feedback-compact-actions is-inline">
+          {actions}
+          {detailsToggle}
+        </div>}
       </div>
-      {resolvedDescription && <div ref={descriptionRef} className="my-feedback-description my-item-description" title={descriptionText}>{resolvedDescription}</div>}
-      {(actions || hasInlineDetails) && <div className="my-feedback-compact-actions">
+      {hasBody && <div ref={descriptionRef} className="my-feedback-description my-item-description" title={descriptionText}>{resolvedDescription}</div>}
+      {hasBody && (actions || hasInlineDetails) && <div className="my-feedback-compact-actions">
         {actions}
         {detailsToggle}
       </div>}
@@ -203,16 +244,16 @@ export function FeedbackNotice({ title, description, diagnostic, details, action
         </span>}
       {resolvedDescription && <div className="my-feedback-description my-item-description">{resolvedDescription}</div>}
       {actions && <div className="my-feedback-actions">{actions}</div>}
-      {hasInlineDetails && <div id={detailsId} className="my-feedback-inline-details" hidden={!expanded}>
-        {expanded && <>
-          <div className="my-feedback-details my-scrollbar" role="region" aria-label={hasDetails ? '错误详情' : '详情'} tabIndex={0}>
+      {hasInlineDetails && <DisclosureGrid open={expanded} mode="flow">
+        <div id={detailsId} className="my-feedback-inline-details">
+          <div className="my-feedback-details my-scrollbar" role="region" aria-label={hasDetails ? '错误详情' : '详情'} tabIndex={expanded ? 0 : -1}>
             {details}
             {hasDetails && <pre>{effectiveDiagnostic}</pre>}
           </div>
           {copyButton}
           {copy.status === 'error' && <p className="my-feedback-copy-error">复制失败，请选择文字后复制。</p>}
-        </>}
-      </div>}
+        </div>
+      </DisclosureGrid>}
     </article>
   }
 
@@ -229,9 +270,11 @@ export function FeedbackNotice({ title, description, diagnostic, details, action
         </button>}
         {copyButton}
       </div>}
-      {hasDetails && <div id={detailsId} className="my-feedback-details my-scrollbar" role="region" aria-label="错误详情" hidden={!expanded} tabIndex={expanded ? 0 : undefined}>
-        <pre>{effectiveDiagnostic}</pre>
-      </div>}
+      {hasDetails && <DisclosureGrid open={expanded} mode="flow">
+        <div id={detailsId} className="my-feedback-details my-scrollbar" role="region" aria-label="错误详情" tabIndex={expanded ? 0 : -1}>
+          <pre>{effectiveDiagnostic}</pre>
+        </div>
+      </DisclosureGrid>}
       {copy.status === 'error' && <p className="my-feedback-copy-error">复制失败，请选择文字后复制。</p>}
     </div>
   </article>

@@ -8,7 +8,7 @@ export const DAEMON_VERSION_MISMATCH_PATTERN =
   /daemon build is outdated|outdated or unverified|--trellis-role=control|daemon.*outdated|build freshness|different installed version owns this daemon|historical protection format|previous role-specific credential format/i
 
 export const DAEMON_UNAVAILABLE_PATTERN =
-  /daemon.*(?:offline|not running|unavailable|exited before|disconnected|stopping)|connect.*(?:ENOENT|ECONNREFUSED|EPIPE)|the desktop daemon connection has been detached/i
+  /daemon.*(?:offline|not running|unavailable|exited before|disconnected|stopping|connection was lost|wire protocol is not loaded)|(?:observation|workspace).*connection was lost|connect.*(?:ENOENT|ECONNREFUSED|EPIPE)|the desktop daemon connection has been detached/i
 
 export function isDaemonVersionError(message: string | undefined, code?: string): boolean {
   if (code === 'E_VERSION') return true

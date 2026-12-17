@@ -4,6 +4,7 @@ import type {
   ConversationGoal,
   ConversationHandoff,
   ConversationProjectedWorkItem,
+  ConversationRunChangedFile,
   ConversationRuntimeRequest,
   ConversationThreadCommand,
   ConversationThreadCommandState,
@@ -14,7 +15,7 @@ import type {
   ConversationUsageLimitRecovery,
 } from '../../../shared/conversation/command-runtime'
 import type { ConversationFailureClass } from '../../../shared/conversation/failure-taxonomy'
-import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { IpcErrorCode, type CommandRecoveryAction, type IpcFail } from '../../../shared/ipc-errors'
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -58,6 +59,9 @@ export type ConversationRun = Pick<
   readonly nativeTurnId?: string | null
   readonly queuePosition?: number | null
   readonly manualContinuationOfRunId?: string
+  readonly restartContinuationOfRunId?: string
+  readonly usageLimitContinuationOfRunId?: string
+  readonly checkpointFiles?: readonly ConversationRunChangedFile[]
   readonly usage?: ConversationTurnUsage
   readonly compaction?: ConversationCompaction
   readonly handoff?: ConversationHandoff
@@ -115,6 +119,10 @@ type ConversationTimelineEntry =
   | { readonly kind: 'file-change'; readonly id: string; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }> }
   | { readonly kind: 'relation'; readonly id: string; readonly item: ConversationThreadRelations['children'][number] }
 
+export type ConversationTimelineProcessEntry =
+  | ConversationTimelineWorkEntry
+  | ConversationTimelineReasoningEntry
+
 type ProcessEntry = Extract<ConversationTimelineEntry, { kind: 'work' | 'reasoning' | 'message' }>
 
 export type ConversationTimelineRow =
@@ -122,8 +130,9 @@ export type ConversationTimelineRow =
   | {
       readonly kind: 'work-group'
       readonly id: string
+      readonly active?: boolean
       readonly durationMs?: number
-      readonly entries: readonly ConversationTimelineWorkEntry[]
+      readonly entries: readonly ConversationTimelineProcessEntry[]
     }
   | {
       readonly kind: 'work-fold'
@@ -172,6 +181,7 @@ export type ConversationApplyResult =
       readonly uncertain: true
       readonly commandId: string
       readonly reason: string
+      readonly recovery?: CommandRecoveryAction
       readonly receipt?: ConversationThreadCommandState
       readonly source: 'apply' | 'reconcile'
     }
@@ -180,6 +190,7 @@ export type ConversationApplyResult =
       readonly uncertain: false
       readonly commandId?: string
       readonly reason: string
+      readonly recovery?: CommandRecoveryAction
       readonly receipt?: ConversationThreadCommandState
       readonly source: 'apply' | 'reconcile'
     }
@@ -333,6 +344,8 @@ function computeEntriesDurationMs(entries: readonly ProcessEntry[]): number {
   let sum = 0
   for (const entry of entries) {
     if (entry.kind === 'message') continue
+    if (entry.kind === 'work' && entry.state !== 'done' && entry.state !== 'failed') continue
+    if (entry.kind === 'reasoning' && entry.streaming) continue
     if (entry.startedAtMs !== undefined && entry.startedAtMs < earliest) earliest = entry.startedAtMs
     if (entry.completedAtMs !== undefined && entry.completedAtMs > latest) latest = entry.completedAtMs
     if (entry.durationMs !== undefined && entry.durationMs > 0) sum += entry.durationMs
@@ -419,120 +432,121 @@ function workState(run: ConversationRun, item: ConversationProjectedWorkItem): C
   return pending === 'running' && item.status !== 'running' ? 'waiting' : pending
 }
 
-function groupWorkEntries(
-  entries: readonly ConversationTimelineEntry[],
-  runId: string,
-): readonly ConversationTimelineRow[] {
-  const grouped: ConversationTimelineRow[] = []
-  let bucket: ConversationTimelineWorkEntry[] = []
-  let groupIndex = 0
-  const flush = (): void => {
-    if (!bucket.length) return
-    const first = bucket[0]
-    const durationMs = computeEntriesDurationMs(bucket)
-    grouped.push({
-      kind: 'work-group',
-      id: `work-group:${runId}:${groupIndex++}:${first.id}`,
-      ...(durationMs > 0 ? { durationMs } : {}),
-      entries: bucket,
-    })
-    bucket = []
-  }
-  for (const entry of entries) {
-    if (entry.kind === 'work' && (entry.state === 'done' || entry.state === 'running')) {
-      bucket.push(entry)
-    } else {
-      flush()
-      grouped.push(entry)
-    }
-  }
-  flush()
-  return grouped
+function isProcessEntry(entry: ConversationTimelineEntry): entry is ConversationTimelineProcessEntry {
+  return entry.kind === 'work' || entry.kind === 'reasoning'
 }
 
-function isSubstantiveAssistantMessage(text: string): boolean {
-  const trimmed = text.trim()
-  if (!trimmed) return false
-  const hasQuestionAndList = /[？?]/.test(trimmed) && /(?:^|\n)\s*(?:[-*•]|\d+[.)、])\s+/m.test(trimmed)
-  if (hasQuestionAndList) return true
-  const hasStructuredBlock = /(?:^|\n)\s*(?:#{1,6}\s|```|\|.*\|)/m.test(trimmed)
-  if (hasStructuredBlock) return true
-  const paragraphs = trimmed.split(/\n{2,}/).filter((chunk) => chunk.trim().length > 0)
-  return paragraphs.length >= 2 || trimmed.length > 180
+function isNonEmptyBoundary(entry: ConversationTimelineEntry): boolean {
+  if (isProcessEntry(entry)) return false
+  if (entry.kind === 'message') return entry.message.text.trim().length > 0
+  return true
 }
 
-function completedWorkLog(
+/**
+ * 统一的回合阶段切分器：
+ * - 所有非空模型旁白/回答、代码变更卡、计划、子代理与系统通知作为一等阅读骨架保留在顶层；
+ * - 两段骨架之间的所有微思考与工具调用合并为单一过程阶段；
+ * - 活跃尾段输出为 work-group（运行中 3 步滚动窗口 + 底行实时思考链），
+ *   前序已完成段以及已结束/中止/失败回合的所有阶段一律收口为 work-fold（单行复合动词胶囊）。
+ */
+function segmentTurnTimeline(
   run: ConversationRun,
   entries: readonly ConversationTimelineEntry[],
   finalIndex: number,
 ): readonly ConversationTimelineRow[] {
-  if (run.status !== 'completed' || run.outcomeUnknown || run.lifecycle?.backgroundRunning) {
-    return groupWorkEntries(entries, run.id)
-  }
-  const start = timelineTime(run.startedAt ?? run.requestedAt)
-  const end = timelineTime(run.completedAt)
-  const durationMs = start !== undefined && end !== undefined && end >= start ? end - start : 0
-  const finalReply = entries[finalIndex]
-  if (finalReply?.kind !== 'message' || finalReply.message.streaming) {
-    return groupWorkEntries(entries, run.id)
-  }
-  const history = entries.slice(0, finalIndex)
-  const hasWork = history.some(entry => entry.kind === 'work' || entry.kind === 'reasoning')
-  const allSettled = history.every(entry =>
-    (entry.kind === 'message' && !entry.message.streaming) ||
-    (entry.kind === 'work' && entry.state !== 'running' && entry.state !== 'waiting' && entry.state !== 'stopping') ||
-    (entry.kind === 'reasoning' && !entry.streaming) ||
-    entry.kind === 'notice' ||
-    entry.kind === 'plan' ||
-    entry.kind === 'file-change' ||
-    entry.kind === 'relation')
-  if (!hasWork || !allSettled) return groupWorkEntries(entries, run.id)
-
+  const runActive = isActiveRun(run) && !run.lifecycle?.foregroundEnded && !run.lifecycle?.backgroundRunning
   const rows: ConversationTimelineRow[] = []
-  let segment: ProcessEntry[] = []
-  let foldIndex = 0
-  const flushProcessSegment = (): void => {
-    if (!segment.length) return
-    const segmentDuration = computeEntriesDurationMs(segment)
+  let bucket: ConversationTimelineProcessEntry[] = []
+
+  const hasSubstantiveEntryAfter = (fromIndex: number): boolean => {
+    for (let i = fromIndex; i < entries.length; i += 1) {
+      const candidate = entries[i]
+      if (isProcessEntry(candidate) || isNonEmptyBoundary(candidate)) return true
+    }
+    return false
+  }
+
+  const flushBucket = (isTail: boolean): void => {
+    if (!bucket.length) return
+    const current = bucket
+    bucket = []
+
+    const hasWork = current.some(entry => entry.kind === 'work')
+    const hasLiveEntry = current.some(entry =>
+      (entry.kind === 'reasoning' && entry.streaming)
+      || (entry.kind === 'work' && (entry.state === 'running' || entry.state === 'waiting' || entry.state === 'stopping')),
+    )
+    const isActiveSegment = hasLiveEntry || (runActive && isTail)
+
+    // 纯单条思考（无工具混排）直接以思考行呈现：流式时带实时滚动思考链，结束后收敛为「思考 持续了 X 秒」
+    if (!hasWork && current.length === 1) {
+      rows.push(current[0])
+      return
+    }
+
+    const durationMs = computeEntriesDurationMs(current)
+    const phaseId = `work-phase:${run.id}:${current[0].id}`
+
+    if (isActiveSegment) {
+      rows.push({
+        kind: 'work-group',
+        id: phaseId,
+        active: true,
+        ...(durationMs > 0 ? { durationMs } : {}),
+        entries: current,
+      })
+      return
+    }
+
     rows.push({
       kind: 'work-fold',
-      id: foldIndex === 0 ? `work-fold:${run.id}` : `work-fold:${run.id}:${foldIndex}`,
-      durationMs: segmentDuration,
-      entries: segment,
+      id: phaseId,
+      durationMs,
+      entries: current,
     })
-    foldIndex += 1
-    segment = []
   }
 
-  for (const entry of history) {
-    if (entry.kind === 'reasoning' || entry.kind === 'work' ||
-      (entry.kind === 'message' && !isSubstantiveAssistantMessage(entry.message.text))) {
-      segment.push(entry)
-    } else {
-      flushProcessSegment()
-      rows.push(entry)
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (isProcessEntry(entry)) {
+      bucket.push(entry)
+      continue
     }
+    if (entry.kind === 'message' && !entry.message.text.trim()) {
+      // 忽略尚未吐字的空占位消息，不打断当前过程阶段
+      continue
+    }
+    flushBucket(false)
+    rows.push(entry)
   }
-  flushProcessSegment()
-  if (foldIndex === 1 && durationMs > 0) {
-    const singleIndex = rows.findIndex(row => row.kind === 'work-fold')
-    if (singleIndex >= 0) {
-      const single = rows[singleIndex]
-      if (single.kind === 'work-fold' && single.durationMs <= 0) {
-        rows[singleIndex] = { ...single, durationMs }
-      } else if (single.kind === 'work-fold' && rows.length === 1) {
-        rows[singleIndex] = { ...single, durationMs }
+  flushBucket(!hasSubstantiveEntryAfter(entries.length))
+
+  // 正常完成且存在最终回答时，为单前置胶囊回填整轮兜底耗时，并为多阶段长回合的最终回答加浅色分隔线
+  if (run.status === 'completed' && !run.outcomeUnknown && !run.lifecycle?.backgroundRunning && finalIndex >= 0) {
+    const finalEntry = entries[finalIndex]
+    if (finalEntry?.kind === 'message' && !finalEntry.message.streaming) {
+      const finalRowIndex = rows.findIndex(row => row.kind === 'message' && row.id === finalEntry.id)
+      if (finalRowIndex === 1) {
+        const leading = rows[0]
+        if (leading.kind === 'work-fold') {
+          const start = timelineTime(run.startedAt ?? run.requestedAt)
+          const end = timelineTime(run.completedAt)
+          const runDurationMs = start !== undefined && end !== undefined && end >= start ? end - start : 0
+          rows[0] = {
+            ...leading,
+            section: 'summary',
+            durationMs: leading.durationMs > 0 ? leading.durationMs : runDurationMs,
+          }
+        }
+      } else if (finalRowIndex > 1) {
+        const finalRow = rows[finalRowIndex]
+        if (finalRow.kind === 'message') {
+          rows[finalRowIndex] = { ...finalRow, section: 'answer' }
+        }
       }
     }
   }
-  const first = rows[0]
-  if (rows.length === 1 && first.kind === 'work-fold') {
-    rows[0] = { ...first, section: 'summary' }
-    rows.push(finalReply)
-  } else {
-    rows.push({ ...finalReply, section: 'answer' })
-  }
-  rows.push(...groupWorkEntries(entries.slice(finalIndex + 1), run.id))
+
   return rows
 }
 
@@ -643,6 +657,15 @@ export function deriveTimelineRows(
       if (prompt.role === 'system' && prompt.notification?.summary) {
         omittedPromptId = prompt.id
         omittedPromptIds.add(prompt.id)
+        const noticeRow: ConversationTimelineRow = {
+          kind: 'notice',
+          id: `continuation:${prompt.id}`,
+          title: prompt.notification.summary,
+          variant: 'continuation',
+          ...(typeof prompt.createdAt === 'string' ? { at: prompt.createdAt } : {}),
+        }
+        runRows.push(noticeRow)
+        place(noticeRow)
       } else {
         const original = getStandaloneMessageRow(prompt)
         const promptRow = isWithdrawnQueuedRun(run) ? { ...original, withdrawn: true } : original
@@ -665,6 +688,7 @@ export function deriveTimelineRows(
             : undefined
           const mono = rawInput?.mono === true
           const output = extractDynamicToolOutput(item.output)
+          const state = workState(run, item)
           append({
             kind: 'work',
             id: item.id,
@@ -672,16 +696,17 @@ export function deriveTimelineRows(
             ...(detail ? { detail } : {}),
             ...(mono ? { mono: true } : {}),
             toolName: item.toolName,
-            state: workState(run, item),
+            state,
             ...(output ? { output } : {}),
             ...(item.outputOmitted ? { outputOmitted: true } : {}),
-            ...itemTiming(item.startedAt, item.completedAt),
+            ...itemTiming(item.startedAt, state === 'done' || state === 'failed' ? item.completedAt : undefined),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'command_execution') {
           const noMatch = item.status === 'completed' && item.exitCode === 1 && !item.outputIndicatesFailure
             && !item.outputOmitted && !item.output?.trim()
             && /^(?:rg|ripgrep|grep|egrep|fgrep|git-grep)\s+[^|;&\r\n]+$/iu.test(item.input.trim())
+          const state = noMatch ? 'done' : workState(run, item)
           append({
             kind: 'work',
             id: item.id,
@@ -689,15 +714,16 @@ export function deriveTimelineRows(
             detail: item.input,
             mono: true,
             toolName: 'command_execution',
-            state: noMatch ? 'done' : workState(run, item),
+            state,
             noMatch,
             outputOmitted: item.outputOmitted,
             ...(item.output ? { output: item.output } : {}),
             ...(item.exitCode !== undefined ? { exitCode: item.exitCode } : {}),
-            ...itemTiming(item.startedAt, item.completedAt),
+            ...itemTiming(item.startedAt, state === 'done' || state === 'failed' ? item.completedAt : undefined),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'file_search') {
+          const state = workState(run, item)
           append({
             kind: 'work',
             id: item.id,
@@ -705,28 +731,31 @@ export function deriveTimelineRows(
             ...(item.pattern ? { detail: item.pattern } : {}),
             mono: true,
             toolName: 'file_search',
-            state: workState(run, item),
-            ...itemTiming(item.startedAt, item.completedAt),
+            state,
+            ...itemTiming(item.startedAt, state === 'done' || state === 'failed' ? item.completedAt : undefined),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'web_search') {
+          const state = workState(run, item)
           append({
             kind: 'work',
             id: item.id,
             text: '搜索网页',
             ...(item.patterns?.[0] ? { detail: item.patterns[0] } : {}),
             toolName: 'web_search',
-            state: workState(run, item),
-            ...itemTiming(item.startedAt, item.completedAt),
+            state,
+            ...itemTiming(item.startedAt, state === 'done' || state === 'failed' ? item.completedAt : undefined),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'reasoning' && item.text.trim()) {
+          const streaming = isActiveRun(run) && !run.lifecycle?.foregroundEnded && (item.streaming || item.status === 'running')
+          const settledNormally = !streaming && item.status !== 'cancelled' && item.status !== 'interrupted'
           append({
             kind: 'reasoning',
             id: item.id,
             text: item.text.trim(),
-            streaming: isActiveRun(run) && !run.lifecycle?.foregroundEnded && (item.streaming || item.status === 'running'),
-            ...itemTiming(item.startedAt, item.completedAt),
+            streaming,
+            ...itemTiming(item.startedAt, settledNormally ? item.completedAt : undefined),
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {
@@ -767,7 +796,7 @@ export function deriveTimelineRows(
     const entries = ordered.map((entry, index) => entry.kind === 'message'
       ? { ...entry, showAssistantMeta: index === finalIndex && Boolean(entry.forkRunId) && !entry.message.streaming }
       : entry)
-    for (const entry of completedWorkLog(run, entries, finalIndex)) {
+    for (const entry of segmentTurnTimeline(run, entries, finalIndex)) {
       runRows.push(entry)
       place(entry)
     }

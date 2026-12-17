@@ -9,7 +9,7 @@ import type { ConversationProjectRoleSelection } from '../../../shared/conversat
 import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
 import { conversationHistoryReferenceSchema } from '../../../shared/conversation/thread-relations'
 import { WORK_TASK_SOURCE_TEXT_LIMIT } from '../../../shared/conversation/work-task-action'
-import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { IpcErrorCode, type CommandRecoveryAction, type IpcFail } from '../../../shared/ipc-errors'
 import { api } from '../api'
 import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 import { useInteractionGuard } from '../utils/interaction-scope'
@@ -70,7 +70,7 @@ export type ComposerSendState =
   | { phase: 'idle' }
   | { phase: 'submitting'; submission: Submission }
   | { phase: 'accepted'; submission: Submission; receipt: ComposerReceipt }
-  | { phase: 'rejected'; submission: Submission; reason: string; restored: boolean }
+  | { phase: 'rejected'; submission: Submission; reason: string; restored: boolean; recovery?: CommandRecoveryAction }
   | { phase: 'unknown'; submission: Submission; reason: string; checking: boolean }
 
 export interface ComposerDraft extends ComposerDraftContent {
@@ -165,12 +165,16 @@ function submittedContent(submission: Submission): ComposerDraftContent {
   return submission.source ?? { ...emptyDraftContent, text: submission.sourceText }
 }
 
-function outgoingText(content: ComposerDraftContent): string {
+export function buildComposerOutgoingText(content: ComposerDraftContent): string {
   return [
     ...content.references.flatMap(reference => reference.text
       ? [`${reference.label}\n${reference.text.split(/\r?\n/u).map(line => `> ${line}`).join('\n')}`] : []),
     content.text.trim(),
   ].filter(Boolean).join('\n\n')
+}
+
+function outgoingText(content: ComposerDraftContent): string {
+  return buildComposerOutgoingText(content)
 }
 
 function historyReferences(content: ComposerDraftContent) {
@@ -327,7 +331,13 @@ export function useComposerSend({
         withSubmission(key, submitting, (latest) => {
           const restored = !hasComposerDraftContent(latest)
           return { ...latest, ...(restored ? submittedContent(submission) : {}),
-            state: { phase: 'rejected', submission, reason: normalizeFeedbackDiagnostic(result.error), restored } }
+            state: {
+              phase: 'rejected',
+              submission,
+              reason: normalizeFeedbackDiagnostic(result.error),
+              restored,
+              ...(result.recovery ? { recovery: result.recovery } : {}),
+            } }
         })
         return
       } else {

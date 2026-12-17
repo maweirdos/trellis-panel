@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import { Check, Copy, LoaderCircle, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { ChevronRight, LoaderCircle, X } from 'lucide-react'
 import { normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '../my/FeedbackNotice'
-import { Button, Modal, Tooltip } from '../my/ui'
+import { CopyMorphIcon, DisclosureGrid, Tooltip } from '../my/ui'
 import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 export interface ComposerDockedAction {
@@ -31,6 +31,10 @@ function isTechnicalText(text: string): boolean {
   return /\n/.test(text)
     || /\b(?:error|exception|failed|revoked|expired|timeout|http|status|code|token|unauthorized|forbidden|econn|enotfound|json|rpc|stack|daemon|provider|unavailable)\b/i.test(text)
     || /[A-Za-z]{4,}\s+[A-Za-z]{3,}/.test(text)
+}
+
+function normalizeNoticeComparable(text: string): string {
+  return text.trim().replace(/[。！？.!?…]+$/u, '')
 }
 
 /** 区分中文业务说明与原始技术诊断，自动脱敏并避免把中文提示误渲染成等宽代码块。 */
@@ -64,18 +68,20 @@ function resolveNoticeDetail(description?: string, diagnostic?: string): {
   return { humanText: normalized }
 }
 
-function buildTooltipLabel(
+function buildExpandableTooltipLabel(
   title: string,
   tooltip: string | undefined,
   humanText: string | undefined,
   technicalText: string | undefined,
 ): string {
-  const hint = technicalText ? '点击查看诊断日志' : '点击查看详情'
-  const rawPreview = (tooltip?.trim()
+  const hint = technicalText ? '点击展开诊断日志' : '点击展开详情'
+  const rawPreview = normalizeNoticeComparable(
+    tooltip?.trim()
     || humanText
     || technicalText?.split('\n')[0]?.trim()
-    || '').replace(/[。！？.!?]+$/u, '')
-  if (!rawPreview || rawPreview === title) return hint
+    || '',
+  )
+  if (!rawPreview || rawPreview === normalizeNoticeComparable(title)) return hint
   const compact = rawPreview.length > 96 ? `${rawPreview.slice(0, 96)}…` : rawPreview
   return `${compact}（${hint}）`
 }
@@ -87,22 +93,12 @@ export function ComposerDockedTray({
   readonly notice: ComposerDockedNotice | null
   readonly diagnosticId?: string
 }): JSX.Element {
+  const detailRegionId = useId()
   const [detailOpen, setDetailOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [titleTruncated, setTitleTruncated] = useState(false)
+  const titleRef = useRef<HTMLSpanElement>(null)
   const retainedRef = useRef<ComposerDockedNotice | null>(null)
   const lastIdRef = useRef<string | null>(null)
-
-  const closeDetail = (): void => {
-    setDetailOpen(false)
-    requestAnimationFrame(() => {
-      const trigger = triggerRef.current
-      if (!trigger?.isConnected || trigger.disabled || trigger.closest('[inert]')) return
-      const active = document.activeElement
-      if (active === document.body || active === null || (active instanceof Element && active.closest('.my-modal-backdrop'))) {
-        trigger.focus({ preventScroll: true })
-      }
-    })
-  }
 
   if (notice) {
     retainedRef.current = notice
@@ -112,7 +108,11 @@ export function ComposerDockedTray({
   const visible = Boolean(notice)
   const currentId = notice?.id ?? null
   const { humanText, technicalText } = resolveNoticeDetail(activeNotice?.description, activeNotice?.diagnostic)
-  const hasDetail = Boolean(humanText || technicalText)
+  const normalizedTitle = activeNotice ? normalizeNoticeComparable(activeNotice.title) : ''
+  const effectiveHumanText = humanText && normalizeNoticeComparable(humanText) !== normalizedTitle
+    ? humanText
+    : undefined
+  const hasDetail = Boolean(effectiveHumanText || technicalText)
 
   useEffect(() => {
     if (lastIdRef.current !== currentId) {
@@ -121,6 +121,24 @@ export function ComposerDockedTray({
     }
   }, [currentId])
 
+  useEffect(() => {
+    if (!visible) {
+      setDetailOpen(false)
+      setTitleTruncated(false)
+      return
+    }
+    const el = titleRef.current
+    if (!el) return
+    const checkOverflow = (): void => {
+      setTitleTruncated(el.scrollWidth > el.clientWidth + 1)
+    }
+    checkOverflow()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(checkOverflow)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [visible, activeNotice?.title, hasDetail])
+
   const copy = useCopyFeedback(activeNotice?.id ?? 'docked-diag')
 
   if (!activeNotice) {
@@ -128,13 +146,47 @@ export function ComposerDockedTray({
   }
 
   const tone = activeNotice.tone ?? 'error'
-  const tooltipLabel = hasDetail
-    ? buildTooltipLabel(activeNotice.title, activeNotice.tooltip, humanText, technicalText)
+  const explicitTooltip = activeNotice.tooltip?.trim() || undefined
+  const staticTooltipLabel = explicitTooltip && normalizeNoticeComparable(explicitTooltip) !== normalizedTitle
+    ? explicitTooltip
+    : titleTruncated
+      ? activeNotice.title
+      : undefined
+  const triggerTooltipLabel = hasDetail && !detailOpen
+    ? buildExpandableTooltipLabel(activeNotice.title, explicitTooltip, effectiveHumanText, technicalText)
     : undefined
+
+  const staticContent = (
+    <span className="conversation-dock-static">
+      <span className="conversation-dock-dot" aria-hidden="true" />
+      <span ref={titleRef} className="conversation-dock-title">{activeNotice.title}</span>
+    </span>
+  )
+
+  const triggerButton = (
+    <button
+      type="button"
+      className="conversation-dock-trigger"
+      tabIndex={visible ? 0 : -1}
+      disabled={!visible}
+      aria-expanded={detailOpen}
+      aria-controls={detailRegionId}
+      onClick={() => setDetailOpen(open => !open)}
+    >
+      <span className="conversation-dock-dot" aria-hidden="true" />
+      <span ref={titleRef} className="conversation-dock-title">{activeNotice.title}</span>
+      <ChevronRight
+        size={12}
+        className="conversation-dock-chevron"
+        data-open={detailOpen ? 'true' : 'false'}
+        aria-hidden="true"
+      />
+    </button>
+  )
 
   return (
     <div className="conversation-dock-anchor">
-      {/* 极简吸附式薄帽檐：恒定单行 36px，左侧 6px 语义微点 + 标题，右侧 W2 细描边主按钮 */}
+      {/* 极简吸附式薄帽檐：单行 36px，仅当存在附加说明或技术诊断时提供原位折叠抽屉 */}
       <div
         id={visible ? diagnosticId : undefined}
         className="conversation-dock-slot"
@@ -145,27 +197,17 @@ export function ComposerDockedTray({
         <div className="conversation-dock-clip">
           <div className="conversation-dock-surface" data-tone={tone}>
             <div className="conversation-dock-bar">
-              {hasDetail && tooltipLabel ? (
-                <Tooltip side="top" wrap label={tooltipLabel}>
-                  <button
-                    ref={triggerRef}
-                    type="button"
-                    className="conversation-dock-trigger"
-                    tabIndex={visible ? 0 : -1}
-                    disabled={!visible}
-                    aria-haspopup="dialog"
-                    onClick={() => setDetailOpen(true)}
-                  >
-                    <span className="conversation-dock-dot" aria-hidden="true" />
-                    <span className="conversation-dock-title">{activeNotice.title}</span>
-                  </button>
+              {hasDetail ? (
+                triggerTooltipLabel ? (
+                  <Tooltip side="top" wrap label={triggerTooltipLabel}>
+                    {triggerButton}
+                  </Tooltip>
+                ) : triggerButton
+              ) : staticTooltipLabel ? (
+                <Tooltip side="top" wrap label={staticTooltipLabel}>
+                  {staticContent}
                 </Tooltip>
-              ) : (
-                <span className="conversation-dock-static">
-                  <span className="conversation-dock-dot" aria-hidden="true" />
-                  <span className="conversation-dock-title">{activeNotice.title}</span>
-                </span>
-              )}
+              ) : staticContent}
 
               <span className="conversation-dock-spacer" />
 
@@ -218,49 +260,41 @@ export function ComposerDockedTray({
                 </div>
               )}
             </div>
+
+            {hasDetail && (
+              <DisclosureGrid open={Boolean(visible && detailOpen)} mode="flow">
+                <div
+                  id={detailRegionId}
+                  className="conversation-dock-detail"
+                  role="region"
+                  aria-label={technicalText ? '诊断日志' : '提示详情'}
+                >
+                  {effectiveHumanText && (
+                    <p className="conversation-dock-detail-desc">{effectiveHumanText}</p>
+                  )}
+                  {technicalText && (
+                    <div className="conversation-dock-detail-log">
+                      <div className="conversation-dock-detail-log-head">
+                        <span className="conversation-dock-detail-log-label">诊断日志</span>
+                        <button
+                          type="button"
+                          className="conversation-dock-detail-copy"
+                          disabled={copy.status === 'copying'}
+                          onClick={() => void copy.copy(technicalText)}
+                        >
+                          <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={12} />
+                          <span>{copy.status === 'copied' ? '已复制' : '复制'}</span>
+                        </button>
+                      </div>
+                      <pre className="conversation-dock-detail-pre my-scrollbar">{technicalText}</pre>
+                    </div>
+                  )}
+                </div>
+              </DisclosureGrid>
+            )}
           </div>
         </div>
       </div>
-
-      <Modal
-        open={Boolean(visible && hasDetail && detailOpen)}
-        placement="center"
-        width={560}
-        ariaLabel={`${activeNotice.title} 详情`}
-        onClose={closeDetail}
-      >
-        <div className="conversation-dock-modal">
-          <div className="conversation-dock-modal-head">
-            <span className="conversation-dock-modal-title" data-tone={tone}>
-              <span className="conversation-dock-dot" aria-hidden="true" />
-              <span>{activeNotice.title}</span>
-            </span>
-            <div className="conversation-dock-modal-actions">
-              {technicalText && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void copy.copy(technicalText)}
-                >
-                  {copy.status === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                  <span>{copy.status === 'copied' ? '已复制' : '复制日志'}</span>
-                </Button>
-              )}
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="关闭诊断详情"
-                onClick={closeDetail}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-          {humanText && <p className="conversation-dock-modal-desc">{humanText}</p>}
-          {technicalText && <pre className="conversation-dock-modal-body my-scrollbar">{technicalText}</pre>}
-        </div>
-      </Modal>
     </div>
   )
 }

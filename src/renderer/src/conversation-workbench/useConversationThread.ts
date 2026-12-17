@@ -36,6 +36,7 @@ import {
   type ConversationRun,
   type ConversationThread,
   type ConversationThreadProjection,
+  type ConversationTimelineProcessEntry,
   type ConversationTimelineReasoningEntry,
   type ConversationTimelineRow,
   type ConversationTimelineWorkEntry,
@@ -57,6 +58,7 @@ export {
   type ConversationRun,
   type ConversationThread,
   type ConversationThreadProjection,
+  type ConversationTimelineProcessEntry,
   type ConversationTimelineReasoningEntry,
   type ConversationTimelineRow,
   type ConversationTimelineWorkEntry,
@@ -167,8 +169,8 @@ export async function applyConversationCommand(
       return commandResult(commandId, receipt, source)
     }
     return wasNotAdmitted(result)
-      ? { ok: false, reason: result.error, uncertain: false, commandId, source }
-      : { ok: false, reason: result.error, uncertain: true, commandId, source }
+      ? { ok: false, reason: result.error, ...(result.recovery ? { recovery: result.recovery } : {}), uncertain: false, commandId, source }
+      : { ok: false, reason: result.error, ...(result.recovery ? { recovery: result.recovery } : {}), uncertain: true, commandId, source }
   } catch (error) {
     return { ok: false, reason: failureReason(error), uncertain: true, commandId, source }
   }

@@ -6,7 +6,10 @@
  * 不应在新代码中出现。
  */
 
+import type { CommandRecoveryAction } from './daemon/envelope'
 import type { NativeTaskFailure } from './native-task-failure'
+
+export type { CommandRecoveryAction }
 
 export const IpcErrorCode = {
   Unavailable: 'E_UNAVAILABLE',
@@ -42,6 +45,7 @@ export interface IpcFail {
   ok: false
   code: IpcErrorCode
   error: string
+  recovery?: CommandRecoveryAction
   taskFailure?: NativeTaskFailure
 }
 

@@ -7,7 +7,22 @@ import { daemonIdentitySchema, processOwnerSchema } from './identity.ts'
  * 按方法校验结果的 `daemonResults` 表仍在 `protocol.ts`，由客户端在连接阶段异步加载。
  */
 export const daemonErrorCodeSchema = z.enum(['E_INVALID_ARG', 'E_DENIED', 'E_CONFLICT', 'E_UNAVAILABLE', 'E_VERSION', 'E_BUSY', 'E_IO', 'E_UNKNOWN', 'E_RESET_REQUIRED'])
-export const daemonFailureSchema = z.object({ ok: z.literal(false), code: daemonErrorCodeSchema, error: z.string().max(400), outcome: z.enum(['not-admitted', 'unknown']), commandId: z.string().uuid().optional() }).strict()
+export const commandRecoveryActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('handoff'), reason: z.enum(['binding_changed', 'driver_unavailable']) }).strict(),
+  z.object({ kind: z.literal('reauth'), instanceId: z.string().min(1).max(64) }).strict(),
+  z.object({ kind: z.literal('reconcile'), commandId: z.string().uuid() }).strict(),
+  z.object({ kind: z.literal('select_model'), instanceId: z.string().min(1).max(64).optional() }).strict(),
+  z.object({ kind: z.literal('retry') }).strict(),
+])
+export type CommandRecoveryAction = z.infer<typeof commandRecoveryActionSchema>
+export const daemonFailureSchema = z.object({
+  ok: z.literal(false),
+  code: daemonErrorCodeSchema,
+  error: z.string().max(400),
+  outcome: z.enum(['not-admitted', 'unknown']),
+  commandId: z.string().uuid().optional(),
+  recovery: commandRecoveryActionSchema.optional(),
+}).strict()
 export type DaemonFailure = z.infer<typeof daemonFailureSchema>
 export type DaemonResult<T> = { ok: true; data: T } | DaemonFailure
 /** Authenticated connection hint only. Replay/snapshots retain all actual data. */

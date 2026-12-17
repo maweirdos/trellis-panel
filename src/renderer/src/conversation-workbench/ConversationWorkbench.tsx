@@ -40,7 +40,8 @@ import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
 import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '../crux/local-execution-slot'
 import { closeGitWorkspace } from '../git-workspace/useGitWorkspace'
 import { ProjectConversationIntake } from '../knowledge/ProjectConversationIntake'
-import { FeedbackNotice, isDaemonOutdatedError, summarizeFeedbackMessage } from '../my/FeedbackNotice'
+import { isDaemonUnavailableError } from '../../../shared/daemon/health-errors'
+import { FeedbackNotice, isDaemonOutdatedError, normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '../my/FeedbackNotice'
 import {
   notifyRendererDaemonIssue,
   shouldSuppressDaemonCascadeError,
@@ -84,6 +85,10 @@ import { ConversationActivityControls } from './ConversationActivityControls'
 import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
+import { selectActiveRunHasVisibleActivity } from './threadControlState'
+import { deriveThreadSessionMachine } from './threadSessionMachine'
+import { useThreadHandoffController } from './useThreadHandoffController'
+import { deriveThreadDockedNotice } from './useThreadDockedNotice'
 import { userMessageText } from './threadProjectionModel'
 import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
 import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
@@ -114,7 +119,7 @@ import { conversationArtifactSurface, conversationCheckpointsSurface, conversati
 import { SideThreadPane } from './SideThreadPane'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import { conversationError } from './conversation-error'
-import { useComposerSend, type ComposerModel, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
+import { buildComposerOutgoingText, useComposerSend, type ComposerModel, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
 import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
 import { isCollaborationApi } from '@shared/collaboration-file-scope'
 import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
@@ -431,13 +436,22 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const daemonHealth = useDaemonHealth((state) => state.snapshot)
 
   useEffect(() => {
-    if (shouldSuppressDaemonCascadeError(daemonHealth, listError) || shouldSuppressDaemonCascadeError(daemonHealth, read?.error)) {
+    if (
+      shouldSuppressDaemonCascadeError(daemonHealth, listError)
+      || shouldSuppressDaemonCascadeError(daemonHealth, read?.error)
+      || isDaemonUnavailableError(listError)
+      || isDaemonUnavailableError(read?.error)
+    ) {
       notifyRendererDaemonIssue()
     }
   }, [daemonHealth, listError, read?.error])
 
   useEffect(() => {
-    if (controlFailure && shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)) {
+    if (
+      controlFailure
+      && !(controlFailure.uncertain && controlFailure.commandId)
+      && shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)
+    ) {
       setControlFailure(undefined)
       useDaemonHealth.getState().nudgeAttention()
     }
@@ -696,25 +710,70 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [cruxSnapshot, interactive, source])
 
+  const recentProjectsKey = useMemo(() => recentProjects.join('\0'), [recentProjects])
+  const useAggregatedListApi = aggregatedMode && typeof api.conversationListAll === 'function'
+
   useEffect(() => {
-    if (!interactive || !hasIpc) return
-    let cancelled = false
+    if (!useAggregatedListApi || !aggregatedThreads) return
     const currentNormalizedRoot = projectRootKey(root) ?? root
-    async function list(): Promise<void> {
+    const currentThreads = aggregatedThreads
+      .filter((item) => item.source === source && (projectRootKey(item.cwd) ?? item.cwd) === currentNormalizedRoot)
+      .map((item) => item.thread)
+    setThreadsByRoot({ rootKey, items: currentThreads })
+    writeCachedThreadList(rootKey, currentThreads)
+  }, [aggregatedThreads, root, rootKey, source, useAggregatedListApi])
+
+  useEffect(() => {
+    if (!interactive || !hasIpc || !useAggregatedListApi) return
+    let cancelled = false
+    let retryTimer: number | null = null
+    async function listAll(attempt = 0): Promise<void> {
       try {
-        if (aggregatedMode && typeof api.conversationListAll === 'function') {
-          const result = await api.conversationListAll()
-          if (cancelled) return
-          if (!result.ok) throw new Error(result.error)
-          setAggregatedThreads(result.items)
-          const currentThreads = result.items
-            .filter((item) => item.source === source && (projectRootKey(item.cwd) ?? item.cwd) === currentNormalizedRoot)
-            .map((item) => item.thread)
-          setThreadsByRoot({ rootKey, items: currentThreads })
-          writeCachedThreadList(rootKey, currentThreads)
-          setListError('')
-          return
+        const result = await api.conversationListAll()
+        if (cancelled) return
+        if (!result.ok) throw new Error(result.error)
+        setAggregatedThreads(result.items)
+        setListError('')
+      } catch (error) {
+        if (!cancelled) {
+          const message = conversationError(error)
+          const transientQueueBusy = /daemon (?:request|admission) queue is full/i.test(message)
+          const transientDaemonDrop = isDaemonUnavailableError(message) || /daemon ownership changed/i.test(message)
+          const cascadeSuppressed = shouldSuppressDaemonCascadeError(useDaemonHealth.getState().snapshot, message)
+          if (transientQueueBusy && attempt < 2) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              if (!cancelled) void listAll(attempt + 1)
+            }, attempt === 0 ? 400 : 1200)
+            return
+          }
+          if (cascadeSuppressed || transientDaemonDrop) {
+            notifyRendererDaemonIssue()
+          }
+          if (transientDaemonDrop && attempt === 0) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              if (!cancelled) void listAll(1)
+            }, 800)
+            return
+          }
+          setListError(message)
         }
+      }
+    }
+    void listAll(0)
+    return () => {
+      cancelled = true
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
+    }
+  }, [interactive, listRevision, recentProjectsKey, setAggregatedThreads, useAggregatedListApi])
+
+  useEffect(() => {
+    if (!interactive || !hasIpc || useAggregatedListApi) return
+    let cancelled = false
+    let retryTimer: number | null = null
+    async function list(attempt = 0): Promise<void> {
+      try {
         const result = await api.conversationList(root, { query, ...(task && { task }) })
         if (cancelled) return
         if (!result.ok) throw new Error(result.error)
@@ -726,10 +785,27 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       } catch (error) {
         if (!cancelled) {
           const message = conversationError(error)
+          const transientQueueBusy = /daemon (?:request|admission) queue is full/i.test(message)
+          const transientDaemonDrop = isDaemonUnavailableError(message) || /daemon ownership changed/i.test(message)
           const cascadeSuppressed = shouldSuppressDaemonCascadeError(useDaemonHealth.getState().snapshot, message)
-          if (cascadeSuppressed) {
+          if (transientQueueBusy && attempt < 2) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              if (!cancelled) void list(attempt + 1)
+            }, attempt === 0 ? 400 : 1200)
+            return
+          }
+          if (cascadeSuppressed || transientDaemonDrop) {
             notifyRendererDaemonIssue()
-          } else if (!query && !aggregatedMode) {
+          }
+          if (transientDaemonDrop && attempt === 0) {
+            retryTimer = window.setTimeout(() => {
+              retryTimer = null
+              if (!cancelled) void list(1)
+            }, 800)
+            return
+          }
+          if (!cascadeSuppressed && !transientDaemonDrop && !transientQueueBusy && !query) {
             clearCachedThreadList(rootKey)
             setThreadsByRoot({ rootKey, items: undefined })
           }
@@ -737,13 +813,20 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }
       }
     }
-    if (aggregatedMode || !query) {
-      void list()
-      return () => { cancelled = true }
+    if (!query) {
+      void list(0)
+      return () => {
+        cancelled = true
+        if (retryTimer !== null) window.clearTimeout(retryTimer)
+      }
     }
-    const timer = window.setTimeout(() => void list(), 160)
-    return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [aggregatedMode, interactive, listRevision, query, readScopeKey, recentProjects, root, rootKey, setAggregatedThreads, source, task])
+    const timer = window.setTimeout(() => void list(0), 160)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      if (retryTimer !== null) window.clearTimeout(retryTimer)
+    }
+  }, [interactive, listRevision, query, readScopeKey, root, rootKey, task, useAggregatedListApi])
 
   function select(next: ThreadReadTarget | null): void {
     citationRouteGeneration.current += 1
@@ -1684,6 +1767,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     canResume,
     resumeLabel,
     isResuming,
+    resumingStartedAt,
     recoveringRunId,
     isForceStopping,
     stoppingSubagentId,
@@ -1721,6 +1805,41 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onBumpListRevision: () => setListRevision(value => value + 1),
     onReload: reload,
     onOpenEngineSettings: () => useApp.getState().setPage('machines'),
+  })
+
+  const {
+    canCrossRuntimeHandoff,
+    crossRuntimeTarget,
+    handoffPending,
+    handoffStartedAt,
+    handoffConfirmHint,
+    setHandoffConfirmHint,
+    runtimeLabelFor,
+    handleCrossRuntimeHandoff,
+  } = useThreadHandoffController({
+    controller,
+    projection,
+    catalog,
+    selectedModel,
+    activeRun,
+    resumableRunId,
+    visibleThreadId,
+    writable,
+    archivedThread,
+    assignedDraft,
+    isTaskThread: Boolean(task),
+    supportsPersonalModes,
+    composerDraftKey: composer.draftKey,
+    composerContent: {
+      text: composer.draft,
+      attachments: composer.attachments,
+      references: composer.references,
+    },
+    mountedRef: mounted,
+    targetRef,
+    onControlFailure: setControlFailure,
+    onBumpListRevision: () => setListRevision(value => value + 1),
+    onReload: reload,
   })
 
   const threadChangeActions = (pendingChange || managementError) && <>
@@ -1953,6 +2072,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
     for (const session of executionSessions) {
       if (!session.threadId) continue
+      // 当前已打开的主会话直接以守护进程洁净快照为唯一真源，避免旧任务镜像覆盖审批状态。
+      if (hostThreadId && projection?.thread.id === hostThreadId && session.threadId === hostThreadId) continue
       if (session.status === 'awaiting_approval') {
         const unresolved = session.approvals.filter((item) => !item.resolvedAt).length
         approvals.set(session.threadId, Math.max(approvals.get(session.threadId) ?? 0, unresolved || 1))
@@ -2310,176 +2431,113 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [controller.scope, keepProjection])
   const [preferencesOpen, setPreferencesOpen] = useState(false)
   const preferenceNotice = usePersonalPreferenceNotice(writable && source === 'work' && !taskScope && !activeAgentContext && !selectedThreadAgent)
-  const composerDockedNotice: ComposerDockedNotice | null = (() => {
-    // P0：底座阻塞（IPC 缺失 / 会话读取失败 / 后台版本不一致），压制一切次级提示且不可关闭
-    if (!hasIpc) {
-      return {
-        id: 'chassis:no-ipc',
-        priority: 'chassis',
-        tone: 'error',
-        title: '请在 crux 桌面端使用原生对话',
-      }
-    }
-    if (read?.error && !shouldSuppressDaemonCascadeError(daemonHealth, read.error)) {
-      const daemonOutdated = isDaemonOutdatedError(read.error)
-      const summarized = summarizeFeedbackMessage(read.error)
-      return {
-        id: `chassis:read:${daemonOutdated ? 'outdated' : 'error'}`,
-        priority: 'chassis',
-        tone: 'error',
-        title: daemonOutdated ? '后台服务版本不一致' : '无法读取会话',
-        description: summarized.summary,
-        diagnostic: summarized.diagnostic ?? read.error,
-        ...(daemonOutdated ? {
-          secondaryAction: {
-            label: '运行状态',
-            onClick: () => useApp.getState().setPage('machines'),
-          },
-        } : {}),
-        action: {
-          label: '重新读取',
-          onClick: reload,
-        },
-      }
-    }
-    // The draft still exists in this window, but a restart would lose it; say so without hiding it.
-    if (composerDraftInMemory) {
-      const hasContent = hasComposerDraftContent(readComposerDraft(composer.draftKey))
-      return {
-        id: 'draft:in-memory',
-        tone: 'warning',
-        title: hasContent ? '当前草稿仅在本次打开期间保留' : '草稿没能从本机清掉',
-        description: hasContent ? '本机存储暂时无法写入。关窗前请复制草稿。' : '清空操作未保存，重开应用时可能恢复旧草稿。',
-      }
-    }
-    // P1：当前会话操作、侧聊或回滚还原反馈
-    if (controlFailure && !shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)) {
-      const pendingCheck = Boolean(controlFailure.commandId && controller.pendingCommands.has(controlFailure.commandId))
-      return {
-        id: `control:${controlFailure.commandId ?? controlFailure.reason}`,
-        tone: controlFailure.uncertain ? 'warning' : 'error',
-        title: controlFailure.uncertain ? '操作结果待核对' : '会话操作未完成',
-        diagnostic: controlFailure.reason,
-        ...(controlFailure.uncertain ? {
-          action: {
-            label: pendingCheck ? '正在查询…' : '查询回执',
-            loading: pendingCheck,
-            onClick: () => applyControl(controller.checkCommand(controlFailure.commandId)),
-          },
-        } : {
-          onDismiss: () => setControlFailure(undefined),
-        }),
-      }
-    }
-    if (sideChat.failure) {
-      return {
-        id: `side-chat:${sideChat.failure.commandId ?? sideChat.failure.reason}`,
-        tone: sideChat.failure.uncertain ? 'warning' : 'error',
-        title: sideChat.failure.uncertain ? '侧聊结果待核对' : '无法开启侧聊',
-        diagnostic: sideChat.failure.reason,
-        ...(sideChat.failure.uncertain ? {
-          action: {
-            label: sideChat.pending ? '正在查询…' : '查询回执',
-            loading: sideChat.pending,
-            onClick: () => void sideChat.check(),
-          },
-        } : {
-          onDismiss: sideChat.clearFailure,
-        }),
-      }
-    }
-    if (sideInputFailure?.owner === panelKey) {
-      return {
-        id: `side-input:${sideInputFailure.reason}`,
-        tone: 'error',
-        title: '无法从当前草稿开启侧聊',
-        diagnostic: sideInputFailure.reason,
-        onDismiss: () => setSideInputFailure(undefined),
-      }
-    }
-    if (currentCleanup) {
-      return {
-        id: `side-cleanup:${currentCleanup.commandId}`,
-        tone: 'warning',
-        title: '侧聊清理结果待核对',
-        diagnostic: currentCleanup.reason,
-        action: {
-          label: '查询回执',
-          onClick: () => void settleSideCleanup(currentCleanup.threadId, currentCleanup.commandId, true),
-        },
-      }
-    }
-    const rollbackUnrestored = projection?.thread.rollbackUnrestored
-    if (
-      rollbackUnrestored
-      && rollbackUnrestored.repositories.length > 0
-      && dismissedRollbackUnrestoredId !== rollbackUnrestored.requestId
-    ) {
-      return {
-        id: `rollback-unrestored:${rollbackUnrestored.requestId}`,
-        tone: 'warning',
-        title: '部分工作区文件未能还原',
-        description: `以下目录在目标回合缺少可用快照，仅回退了对话记录：${rollbackUnrestored.repositories.join('、')}`,
-        onDismiss: () => setDismissedRollbackUnrestoredId(rollbackUnrestored.requestId),
-      }
-    }
-    // P2：当前回合限流自动恢复或执行失败
-    if (usageLimitRecovery) {
-      return {
-        id: `usage-limit:${usageLimitRecovery.runId}:${usageLimitRecovery.attempt}`,
-        tone: 'warning',
-        title: usageLimitRemainingSeconds !== null && usageLimitRemainingSeconds > 0
-          ? `${runModel} 已限流 · ${usageLimitRemainingSeconds} 秒后重试`
-          : `${runModel} 已限流`,
-        action: {
-          label: usageLimitActionPending ? '处理中…' : '立即重试',
-          loading: usageLimitActionPending,
-          disabled: !writable,
-          onClick: handleRetryUsageLimitRecoveryNow,
-        },
-        secondaryAction: {
-          label: '取消',
-          disabled: !writable || usageLimitActionPending,
-          onClick: handleCancelUsageLimitRecovery,
-        },
-      }
-    }
-    if (run && failedRunIssue && dismissedFailedRunId !== run.id) {
-      const recovering = recoveringRunId === run.id
-      const actionLabel = recovering
-        ? (failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
-        : failedRunIssue.actionLabel
-      return {
-        id: `failed-run:${run.id}`,
-        tone: failedRunIssue.tone ?? (failedRunIssue.uncertain ? 'warning' : 'error'),
-        title: failedRunIssue.title,
-        ...(failedRunIssue.description ? { description: failedRunIssue.description } : {}),
-        diagnostic: failedRunIssue.reason,
-        ...(failedRunIssue.actionKind !== 'none' && actionLabel ? {
-          action: {
-            label: actionLabel,
-            loading: recovering,
-            onClick: () => handleFailedRunAction(run.id),
-          },
-        } : {}),
-        ...(!failedRunIssue.uncertain ? {
-          onDismiss: () => {
-            if (!recovering) setDismissedFailedRunId(run.id)
-          },
-        } : {}),
-      }
-    }
-    if (!target && acpSelection) {
-      return {
-        id: `acp-permissions:${selectedModel?.instanceId}`,
-        tone: 'neutral',
-        title: '工具权限由本机引擎控制，部分文件修改或命令可能直接执行。',
-      }
-    }
-    return null
+  const hasSidebarItems = aggregatedMode ? sidebarAggregatedItems.length > 0 : (threads?.length ?? 0) > 0
+  const listCascadeSuppressed = shouldSuppressDaemonCascadeError(daemonHealth, listError)
+  const listMatchesMainReadError = (() => {
+    if (!listError || !read?.error) return false
+    const left = summarizeFeedbackMessage(listError)
+    const right = summarizeFeedbackMessage(read.error)
+    if (left.summary && right.summary && left.summary === right.summary) return true
+    return normalizeFeedbackDiagnostic(listError).trim() === normalizeFeedbackDiagnostic(read.error).trim()
   })()
+  const activeSidebarListError = Boolean(listError) && !listCascadeSuppressed && !listMatchesMainReadError
+  const activeBackgroundManageError = !management && Boolean(managementError) && !shouldSuppressDaemonCascadeError(daemonHealth, managementError)
+  const sessionMachine = deriveThreadSessionMachine({
+    projection,
+    loadingThread,
+    readError: Boolean(read?.error),
+    hasTarget: Boolean(target),
+    submitting,
+    isResuming,
+    resumingStartedAt,
+    handoffPending,
+    handoffStartedAt,
+    handoffConfirmHint,
+    canCrossRuntimeHandoff,
+    selectedModel,
+    pendingRun,
+    activeRun,
+    runningProvider,
+    pendingRunStartedAt: runStartIso(pendingRun) ?? undefined,
+    resumableRunId,
+    canResume,
+    canSteer: canSteer && activeRun?.modelSelection.model === selectedModel?.id,
+    hasSendableDraft: composer.hasSendableContent,
+    hasAttachments: composer.attachments.length > 0,
+    controlFailure,
+  })
+  const composerDockedNotice: ComposerDockedNotice | null = deriveThreadDockedNotice({
+    hasIpc,
+    sessionState: sessionMachine.state,
+    readError: read?.error,
+    suppressReadError: Boolean(read?.error && shouldSuppressDaemonCascadeError(daemonHealth, read.error)),
+    composerDraftInMemory,
+    composerHasDraftContent: composerDraftInMemory ? hasComposerDraftContent(readComposerDraft(composer.draftKey)) : false,
+    composerHasSendableContent: composer.hasSendableContent,
+    composerHasAttachments: composer.attachments.length > 0,
+    controlFailure,
+    suppressControlFailure: Boolean(controlFailure && shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)),
+    pendingControlCheck: Boolean(controlFailure?.commandId && controller.pendingCommands.has(controlFailure.commandId)),
+    canCrossRuntimeHandoff,
+    handoffPending,
+    selectedModel,
+    threadModel,
+    resumableRunId,
+    projection,
+    sideChatFailure: sideChat.failure,
+    sideChatPending: sideChat.pending,
+    sideInputFailure,
+    panelKey,
+    currentCleanup,
+    dismissedRollbackUnrestoredId,
+    usageLimitRecovery,
+    usageLimitRemainingSeconds,
+    usageLimitActionPending,
+    runModel,
+    latestRun: run,
+    failedRunIssue,
+    dismissedFailedRunId,
+    recoveringRunId,
+    activeBackgroundManageError,
+    pendingChange,
+    cleanupPending,
+    managementError,
+    activeSidebarListError,
+    hasSidebarItems,
+    listError,
+    hasTarget: Boolean(target),
+    acpSelection,
+    writable,
+    runtimeLabelFor,
+    onReload: reload,
+    onOpenMachines: () => useApp.getState().setPage('machines'),
+    onCheckControlCommand: (commandId) => applyControl(controller.checkCommand(commandId)),
+    onDismissControlFailure: () => setControlFailure(undefined),
+    onCrossRuntimeHandoff: handleCrossRuntimeHandoff,
+    onRevertRuntime: () => {
+      setHandoffConfirmHint(false)
+      if (threadModel) composer.setModel(threadModel)
+    },
+    onCheckSideChat: () => void sideChat.check(),
+    onClearSideChatFailure: sideChat.clearFailure,
+    onDismissSideInputFailure: () => setSideInputFailure(undefined),
+    onCheckSideCleanup: (threadId, commandId) => void settleSideCleanup(threadId, commandId, true),
+    onDismissRollbackUnrestored: (requestId) => setDismissedRollbackUnrestoredId(requestId),
+    onRetryUsageLimitNow: handleRetryUsageLimitRecoveryNow,
+    onCancelUsageLimit: handleCancelUsageLimitRecovery,
+    onFailedRunAction: handleFailedRunAction,
+    onDismissFailedRun: (runId) => setDismissedFailedRunId(runId),
+    onRefreshThreadList: refreshThreadList,
+    onRetryThreadChange: () => {
+      if (pendingChange) void applyThreadChange(pendingChange.command, pendingChange.cwd ?? root)
+    },
+    onClearPendingChange: clearPendingChangeState,
+    onRetryList: () => setListRevision((value) => value + 1),
+    onDismissListError: () => setListError(''),
+  })
 
-  const pendingRuntimeRequestCount = projection?.runtimeRequests.length ?? 0
+  const pendingRuntimeRequests = sessionMachine.pendingRuntimeRequests
+  const pendingRuntimeRequestCount = pendingRuntimeRequests.length
   const hasPendingRuntimeRequest = pendingRuntimeRequestCount > 0
   const fullscreenConversationTitle = selectedThreadTitle ?? taskScope?.title ?? (target ? '当前对话' : draftRole?.name ?? '新建对话')
   const openSideChatFromPanel = writable && projection && !archivedThread && !sideChat.pending && !sideChat.failure?.uncertain
@@ -2609,15 +2667,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const activeViewportInsets: OpenArtifactViewportInsets = panel.active?.kind === 'artifact'
     ? (artifactInsetsBySurface[panel.active.id] ?? { left: 0, right: 0 })
     : { left: 0, right: 0 }
-  const isTimelineWorking = Boolean(submitting || loadingThread || (pendingRun && !read?.error))
-  const workingLabelText = loadingThread ? '正在读取会话…' : submitting && !target ? '正在发送…'
-    : pendingRun?.lifecycle?.stopRequested ? '正在停止'
-    : hasPendingRuntimeRequest ? '等待你确认后继续'
-      : pendingRun?.status === 'queued' || pendingRun?.status === 'preparing' ? '已受理，等待模型…'
-        : activeRun?.nativeTurnId || activeRun?.engineAcceptedAt ? '模型已接收，正在回复…'
-          : activeRun?.status === 'starting' ? (runningProvider === 'codex' ? '正在启动 Codex…' : '正在启动模型…')
-          : '正在连接模型…'
-  const workingStartedAtIso = runStartIso(pendingRun)
+  const timelineWorking = sessionMachine.timelineWorking
+  const isTimelineWorking = timelineWorking.working
+  const workingLabelText = timelineWorking.label
+  const workingStartedAtIso = timelineWorking.startedAt
+  const activeRunHasVisibleActivity = selectActiveRunHasVisibleActivity({
+    runId: pendingRun?.id,
+    turnItems: projection?.turnItems,
+    messages: projection?.messages,
+  })
   const floatingRuntimeRequestsNode = projection && hasPendingRuntimeRequest ? (
     <>
       <ChildThreadApprovals
@@ -2703,22 +2761,23 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       else if (assignedKey && next && next.instanceId === assignedModel?.instanceId && next.id === assignedModel.id) {
         setAssignedOverride({ key: assignedKey, model: next })
       }
-    }} lockedInstanceId={instanceId ?? assignedInstanceId}
+    }} lockedInstanceId={canCrossRuntimeHandoff ? undefined : (instanceId ?? assignedInstanceId)}
     running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
     canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
     onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
     onForceStop={activeRun ? () => handleForceStop(activeRun.id) : undefined}
     forceStopping={isForceStopping}
     stopUnconfirmed={Boolean(activeRun?.lifecycle?.stopRequested)}
-    canResume={canResume} resuming={isResuming} resumeLabel={resumeLabel}
-    onResume={resumableRunId !== null ? handleResume : undefined}
+    canResume={canResume} resuming={isResuming || handoffPending} resumeLabel={crossRuntimeTarget ? '接力继续' : resumeLabel}
+    onResume={resumableRunId !== null ? (crossRuntimeTarget ? () => setHandoffConfirmHint(true) : handleResume) : undefined}
+    onBeforeSend={crossRuntimeTarget ? () => { setHandoffConfirmHint(true); return true } : undefined}
     queuePaused={Boolean(projection?.queuePaused)}
     canSteer={canSteer && activeRun?.modelSelection.model === selectedModel?.id}
     leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
       aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
       onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
     contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
-      allowProviderChange={supportsPersonalModes && projection.relations.parent?.access !== 'read-only' && !lockedThread}
+      allowProviderChange={supportsPersonalModes && projection.relations.parent?.access !== 'read-only'}
       compactAvailable={descriptor?.actions.compact.state === 'verified' ||
         (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
       catalog={catalog}
@@ -2906,7 +2965,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [linkedSession, selectedThread])
 
-  function toggleSurface(surface: ConversationRightPanelSurface, trigger: HTMLElement): void {
+  function toggleSurface(surface: ConversationRightPanelSurface, trigger: HTMLElement | null = null): void {
     if (!canInteract() || !panelKey || targetRef.current?.threadId !== hostThreadId) return
     panelReturnFocus.current = trigger
     if (panel.active?.id === surface.id) {
@@ -3282,29 +3341,22 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       primaryAction={aggregatedMode ? undefined : <div className="grid gap-2">{writable && <button type="button" className="my-nav-item" onClick={() => openDraft()}><Plus size={15} aria-hidden="true" />新建对话</button>}
         <SearchInput value={query} onChange={value => setQuery(value.slice(0, 160))} size="sm" placeholder="搜索对话" /></div>}>
       {(() => {
-        const listCascadeSuppressed = shouldSuppressDaemonCascadeError(daemonHealth, listError)
-        const listMatchesMainReadError = Boolean(
-          listError && read?.error && summarizeFeedbackMessage(listError).summary === summarizeFeedbackMessage(read.error).summary,
-        )
-        const showSidebarListError = Boolean(listError) && !listCascadeSuppressed && !listMatchesMainReadError
-        const showSidebarManageError = !management && Boolean(managementError) && !shouldSuppressDaemonCascadeError(daemonHealth, managementError)
-        const showQuietSyncHint = listCascadeSuppressed && sidebarAggregatedItems.length === 0 && (threads?.length ?? 0) === 0
-        if (!showSidebarListError && !showSidebarManageError && !showQuietSyncHint) return null
+        const showEmptySidebarListError = activeSidebarListError && !hasSidebarItems
+        const showQuietSyncHint = listCascadeSuppressed && !hasSidebarItems
+        if (!showEmptySidebarListError && !showQuietSyncHint) return null
         return <div className="mb-3 space-y-2">
           {showQuietSyncHint && (
             <p className="my-item-description px-2 py-1">
               {daemonHealth.phase === 'updating' ? '后台正在更新，稍后自动同步会话…' : '后台切换完成后将自动同步会话'}
             </p>
           )}
-          {showSidebarListError && <ConversationIssue variant="bar-compact"
-            title={sidebarAggregatedItems.length > 0 ? '未能刷新会话列表' : '无法读取会话列表'}
+          {showEmptySidebarListError && <ConversationIssue variant="bar-compact"
+            title="无法读取会话列表"
             reason={listError}
             actions={<>
               {isDaemonOutdatedError(listError) && <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('machines')}>运行状态</Button>}
               <Button size="sm" variant="outline" onClick={() => setListRevision((value) => value + 1)}>重试</Button>
             </>} />}
-          {showSidebarManageError && <ConversationIssue variant="bar-compact" title="操作未能完成" reason={managementError}
-            actions={threadChangeActions} />}
         </div>
       })()}
       {aggregatedMode ? (
@@ -3414,20 +3466,26 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           <span className="mx-0.5 h-3.5 w-px bg-my-line" aria-hidden="true" />
         </>}
         identity={<div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {agentPickerControl ?? (
-            <span className="inline-flex max-w-[44%] shrink-0 items-center gap-1.5">
-              {selectedThreadAgent ? <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /> : activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : null}
-              <strong className="truncate">{selectedThreadAgent?.name ?? activeAgentContext?.name ?? 'CruxBot'}</strong>
-            </span>
-          )}
+          {agentPickerControl ?? (() => {
+            const agentBadge = (
+              <span className="inline-flex max-w-[44%] shrink-0 items-center gap-1.5">
+                {selectedThreadAgent ? <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /> : activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : null}
+                <strong className="truncate">{selectedThreadAgent?.name ?? activeAgentContext?.name ?? 'CruxBot'}</strong>
+              </span>
+            )
+            return lockedThread?.hideDuplicateTitle && selectedThreadTitle
+              ? <Tooltip label={selectedThreadTitle} side="bottom">{agentBadge}</Tooltip>
+              : agentBadge
+          })()}
+          {lockedThread?.headerInlineMeta}
           {!lockedThread && <span className="shrink-0 text-my-xs text-my-tertiary">仅本机所有者可见</span>}
-          {selectedThreadTitle && (
+          {selectedThreadTitle && !lockedThread?.hideDuplicateTitle && (
             <>
               <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
               <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary" title={selectedThreadTitle}>{selectedThreadTitle}</span>
             </>
           )}
-          {selectedThread && (
+          {selectedThread && !lockedThread?.compactHeader && (
             <>
               {!embeddedCrux.hideCloseButton && (
                 <ConversationOriginChip thread={selectedThread} session={linkedSession} />
@@ -3449,7 +3507,109 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </Tooltip>
           )}
         </div>}
-        actions={<>
+        actions={lockedThread?.compactHeader ? (
+          <>
+            {headerPlan && (
+              <ConversationHeaderPlanMenu
+                item={headerPlan.item}
+                run={headerPlan.run}
+                onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
+              />
+            )}
+            {lockedThread.headerTrailingActions}
+            {lockedThread.headerTrailingActions && (projection || panelButton) && (
+              <span className="my-toolbar-divider" aria-hidden="true" />
+            )}
+            {projection && (
+              <Tooltip label="在当前对话中查找 · Ctrl F" side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label="在当前对话中查找"
+                  aria-pressed={threadFindOpen}
+                  onClick={() => setThreadFindOpen(value => !value)}
+                >
+                  <Search size={14} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            )}
+            {panelButton}
+            {(Boolean(lockedThread.overflowActions)
+              || Boolean(activeAgentContext && embeddedCrux.onOpenSettings)
+              || Boolean(panelKey && code && !taskScope && !compact && projectAvailable)
+              || Boolean(panelKey && projection && projection.checkpoints.length > 0)
+              || Boolean(isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute)) && (
+              <Dropdown
+                align="right"
+                width={184}
+                trigger={({ open, toggle }) => (
+                  <Tooltip label="更多会话操作" side="bottom">
+                    <button
+                      type="button"
+                      className="my-icon-control"
+                      aria-label="更多会话操作"
+                      aria-expanded={open}
+                      aria-haspopup="menu"
+                      onClick={toggle}
+                    >
+                      <MoreHorizontal size={15} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                )}
+              >
+                {(close) => (
+                  <>
+                    {panelKey && code && !taskScope && !compact && projectAvailable && (
+                      <DropdownItem
+                        icon={<FileDiff size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          toggleSurface({ kind: 'changes', id: 'changes' }, panelTrigger.current)
+                        }}
+                      >
+                        查看工程改动
+                      </DropdownItem>
+                    )}
+                    {panelKey && projection && projection.checkpoints.length > 0 && (
+                      <DropdownItem
+                        icon={<History size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          toggleSurface(conversationCheckpointsSurface(), panelTrigger.current)
+                        }}
+                      >
+                        检查点与文件差异
+                      </DropdownItem>
+                    )}
+                    {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
+                      <DropdownItem
+                        icon={<Sparkles size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          setAdoptModalOpen(true)
+                        }}
+                      >
+                        交给 CruxBot 托管
+                      </DropdownItem>
+                    )}
+                    {activeAgentContext && embeddedCrux.onOpenSettings && (
+                      <DropdownItem
+                        icon={<Settings2 size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          embeddedCrux.onOpenSettings?.(activeAgentContext.id)
+                        }}
+                      >
+                        Agent 设置
+                      </DropdownItem>
+                    )}
+                    {lockedThread.overflowActions?.(close)}
+                  </>
+                )}
+              </Dropdown>
+            )}
+          </>
+        ) : <>
           {headerPlan && (
             <ConversationHeaderPlanMenu
               item={headerPlan.item}
@@ -3759,6 +3919,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onCollaboratePlan={collaborationAvailable && projection && !activeRun ? collaborateFromReply : undefined}
           implementingPlan={implementingPlan}
           turnItems={projection?.turnItems}
+          runs={projection?.runs}
+          messages={projection?.messages}
           taskLaunchCard={taskLaunchCard}
           onOpenTurnDiff={projection ? stableOpenTurnDiff : undefined}
           onOpenChangedFile={projectAvailable && projection ? stableOpenChangedFile : undefined}
@@ -3780,10 +3942,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           retryingFailedRun={Boolean(run && recoveringRunId === run.id)}
           onRetryFailedMessage={!isChassisUnavailable && run && canRetryFailedRun ? stableRetryFailedMessage : undefined}
           working={isTimelineWorking}
-          workingWaitingForUser={hasPendingRuntimeRequest}
+          workingWaitingForUser={timelineWorking.waitingForUser}
           workingLabel={workingLabelText}
           workingStartedAt={workingStartedAtIso}
           workingUserMessageId={pendingRun?.userMessageId ?? draftMessage?.id}
+          workingHasActivity={pendingRun ? activeRunHasVisibleActivity : false}
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
           loadedHistoryPages={projection?.loadedHistory?.pages}
           onLoadEarlier={loadEarlier}
@@ -3839,6 +4002,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             actions={<>
               {isDaemonOutdatedError(read.error) && <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('machines')}>运行状态</Button>}
               <Button size="sm" variant="outline" onClick={reload}>重新读取</Button>
+            </>} />}
+          {taskScope?.canSend === false && activeSidebarListError && hasSidebarItems && <ConversationIssue title="未能刷新会话列表" reason={listError}
+            actions={<>
+              {isDaemonOutdatedError(listError) && <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('machines')}>运行状态</Button>}
+              <Button size="sm" variant="outline" onClick={() => setListRevision((value) => value + 1)}>重试</Button>
             </>} />}
           {!showFloatingComposer && annotationBarNode}
         </div>

@@ -42,6 +42,7 @@ export interface ThreadRecoveryActionsState {
   readonly canResume: boolean
   readonly resumeLabel: string
   readonly isResuming: boolean
+  readonly resumingStartedAt: string | null
   readonly recoveringRunId: string | null
   readonly isForceStopping: boolean
   readonly stoppingSubagentId: string | null
@@ -76,7 +77,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     mountedRef, targetRef, onApplyControl, onClearControlFailure, onBumpListRevision, onReload, onOpenEngineSettings,
   } = input
 
-  const [resumingThreadId, setResumingThreadId] = useState<string | null>(null)
+  const [resumingState, setResumingState] = useState<{ readonly threadId: string; readonly startedAt: string } | null>(null)
   const [recoveringRunId, setRecoveringRunId] = useState<string | null>(null)
   const [forceStoppingThreadId, setForceStoppingThreadId] = useState<string | null>(null)
   const [stoppingSubagentId, setStoppingSubagentId] = useState<string | null>(null)
@@ -105,7 +106,8 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     && (resumableRunId === null || Boolean(selectedModel)),
   )
   const resumeLabel = resumableRunId !== null ? '继续对话' : '继续排队消息'
-  const isResuming = resumingThreadId !== null && resumingThreadId === visibleThreadId
+  const isResuming = resumingState !== null && resumingState.threadId === visibleThreadId
+  const resumingStartedAt = isResuming ? resumingState.startedAt : null
   const isForceStopping = forceStoppingThreadId !== null && forceStoppingThreadId === visibleThreadId
 
   const failedRunPrompt = latestRun?.status === 'failed' && projection
@@ -116,7 +118,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
   const hasHandoffHistory = Boolean(
     projection?.runs.some(candidate =>
       Boolean(candidate.startedAt) && !candidate.outcomeUnknown
-      && ['completed', 'cancelled', 'interrupted'].includes(candidate.status)),
+      && ['completed', 'cancelled', 'interrupted', 'failed'].includes(candidate.status)),
   )
   const canHandoffFailedRun = Boolean(
     writable && projection && selectedModel && !archivedThread && !isTaskThread && !activeRun
@@ -149,7 +151,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
   function handleResume(): void {
     if (!canResume || isResuming || !projection) return
     const threadId = projection.thread.id
-    setResumingThreadId(threadId)
+    setResumingState({ threadId, startedAt: new Date().toISOString() })
     const operation = resumableRunId !== null && selectedModel
       ? controller.resume({
         sourceRunId: resumableRunId,
@@ -159,7 +161,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
       })
       : controller.resume()
     onApplyControl(operation.finally(() => {
-      setResumingThreadId(current => current === threadId ? null : current)
+      setResumingState(current => current?.threadId === threadId ? null : current)
     }))
   }
 
@@ -333,6 +335,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     canResume,
     resumeLabel,
     isResuming,
+    resumingStartedAt,
     recoveringRunId,
     isForceStopping,
     stoppingSubagentId,

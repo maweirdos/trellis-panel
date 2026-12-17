@@ -64,6 +64,8 @@ export interface ConversationComposerProps {
   readonly resuming?: boolean
   readonly resumeLabel?: string
   readonly onResume?: () => void
+  /** 返回 true 时拦截普通发送（例如跨 Runtime 切换需在上方确认条走上下文接力）。 */
+  readonly onBeforeSend?: () => boolean
   readonly queuePaused: boolean
   readonly canSteer: boolean
   readonly disabledReason?: string | null
@@ -176,7 +178,7 @@ function resolveComposerDispatchMode(running: boolean, canSteer: boolean, altern
 export function ConversationComposer({
   interactive, root, send, catalog, model, onModelChange, onCurrentModelSelected, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
-  canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
+  canResume = false, resuming = false, resumeLabel = '继续对话', onResume, onBeforeSend, queuePaused,
   canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray, footerTray,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
@@ -391,6 +393,7 @@ export function ConversationComposer({
       setSubmitPromptNotice({ key: send.draftKey, kind: 'wrong-instance' })
       return
     }
+    if (onBeforeSend?.()) return
     setSubmitPromptNotice(null)
     if (!running) lastSubmit.current = { key: send.draftKey, time: performance.now() }
     void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
