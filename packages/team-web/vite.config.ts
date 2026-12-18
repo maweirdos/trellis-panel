@@ -47,7 +47,8 @@ export default defineConfig({
     alias: {
       '@': resolve(root, 'src/renderer/src'),
       '@shared': resolve(root, 'src/shared'),
-      '@workspace': resolve(root, 'packages/workspace-ui/src')
+      '@workspace': resolve(root, 'packages/workspace-ui/src'),
+      '@team-web': resolve(import.meta.dirname, 'src')
     },
     dedupe: Object.keys(manifest.dependencies)
   },

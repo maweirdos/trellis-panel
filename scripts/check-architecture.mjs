@@ -59,10 +59,14 @@ const { options, errors } = ts.convertCompilerOptionsFromJson(config.config.comp
 if (errors.length) throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, '\n'))
 options.paths = {
   ...(options.paths ?? {}),
+  '@main/*': ['src/main/*'],
+  '@preload/*': ['src/preload/*'],
   '@mobile/*': ['packages/mobile-app/src/*'],
   '@brand/*': ['resources/brand/*'],
   '@kb-engine': ['packages/kb-engine/src/index.ts'],
-  '@kb-engine/*': ['packages/kb-engine/src/*']
+  '@kb-engine/*': ['packages/kb-engine/src/*'],
+  '@team-service/*': ['packages/team-service/src/*'],
+  '@team-web/*': ['packages/team-web/src/*']
 }
 const canonical = name => ts.sys.useCaseSensitiveFileNames ? name : name.toLowerCase()
 const paths = new Map(files.map(file => [canonical(resolve(file)), file]))

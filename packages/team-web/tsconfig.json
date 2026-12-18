@@ -2,13 +2,14 @@
   "compilerOptions": {
     "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext", "moduleResolution": "Bundler", "jsx": "react-jsx",
-    "strict": true, "skipLibCheck": true, "noEmit": true,
+    "strict": true, "noUnusedLocals": true, "noFallthroughCasesInSwitch": true, "skipLibCheck": true, "noEmit": true,
     "allowImportingTsExtensions": true, "esModuleInterop": true,
     "types": ["vite/client", "node"],
     "baseUrl": ".", "paths": {
       "@/*": ["../../src/renderer/src/*"],
       "@shared/*": ["../../src/shared/*"],
-      "@workspace/*": ["../workspace-ui/src/*"]
+      "@workspace/*": ["../workspace-ui/src/*"],
+      "@team-web/*": ["src/*"]
     }
   },
   "include": ["src", "vite.config.ts", "../../src/renderer/src/vite-env.d.ts"]

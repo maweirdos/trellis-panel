@@ -1,6 +1,6 @@
 import { defineConfig, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
-import { resolve, relative, dirname, isAbsolute } from 'path'
+import { resolve, relative, dirname, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import esbuild from 'esbuild'
@@ -60,23 +60,82 @@ const DAEMON_CAPABILITY_TARGETS = DAEMON_CAPABILITY_IDS.map(id =>
   [`src/main/daemon/capabilities/${id}.ts`, `daemon-cap-${id}.js`] as const
 )
 
+function resolveLocalAliasFile(basePath: string): string | null {
+  const candidates = [
+    basePath,
+    `${basePath}.ts`,
+    `${basePath}.tsx`,
+    `${basePath}.mts`,
+    `${basePath}.cts`,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.json`,
+    resolve(basePath, 'index.ts'),
+    resolve(basePath, 'index.tsx'),
+    resolve(basePath, 'index.mts'),
+    resolve(basePath, 'index.js'),
+    resolve(basePath, 'index.mjs')
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+  }
+  return null
+}
+
+function resolveNodeAliasSpecifier(specifier: string): string | null {
+  const queryIdx = specifier.indexOf('?')
+  const clean = queryIdx >= 0 ? specifier.slice(0, queryIdx) : specifier
+  const query = queryIdx >= 0 ? specifier.slice(queryIdx) : ''
+  let basePath: string | null = null
+  if (clean === '@kb-engine') basePath = resolve(__dirname, 'packages/kb-engine/src/index.ts')
+  else if (clean.startsWith('@kb-engine/')) basePath = resolve(__dirname, 'packages/kb-engine/src', clean.slice('@kb-engine/'.length))
+  else if (clean.startsWith('@main/')) basePath = resolve(__dirname, 'src/main', clean.slice('@main/'.length))
+  else if (clean.startsWith('@preload/')) basePath = resolve(__dirname, 'src/preload', clean.slice('@preload/'.length))
+  else if (clean.startsWith('@shared/')) basePath = resolve(__dirname, 'src/shared', clean.slice('@shared/'.length))
+  if (!basePath) return null
+  const resolved = resolveLocalAliasFile(basePath)
+  if (!resolved) throw new Error(`Unable to resolve alias "${specifier}"`)
+  return query ? `${resolved}${query}` : resolved
+}
+
+function createNodeAliasEsbuildPlugin(): esbuild.Plugin {
+  return {
+    name: 'resolve-node-aliases',
+    setup(build) {
+      build.onResolve({ filter: /^@(?:main|preload|shared|kb-engine)(?:\/.*)?$/ }, (args) => {
+        const resolved = resolveNodeAliasSpecifier(args.path)
+        return resolved ? { path: resolved } : null
+      })
+    }
+  }
+}
+
 // All modules in this process share one cache, including schema objects and service ownership.
 async function bundleDaemon(isDevServe: boolean, mainDir: string): Promise<string[]> {
   const input = Object.fromEntries(
     [['src/main/daemon/host.ts', 'daemon-host.js'], ...DAEMON_CAPABILITY_TARGETS, ...DAEMON_LAZY_TARGETS]
       .map(([entry, filename]) => [filename.slice(0, -3), resolve(__dirname, entry)])
   )
-  const kbEngineEntry = resolve(__dirname, 'packages/kb-engine/src/index.ts')
+  const mainDirSrc = resolve(__dirname, 'src/main')
+  const preloadDirSrc = resolve(__dirname, 'src/preload')
+  const sharedDirSrc = resolve(__dirname, 'src/shared')
   const kbEngineDir = resolve(__dirname, 'packages/kb-engine/src')
+  const internalDirs = [mainDirSrc, preloadDirSrc, sharedDirSrc, kbEngineDir]
+  const isInternalAlias = (id: string): boolean =>
+    id === '@kb-engine' || id.startsWith('@kb-engine/') || id.startsWith('@main/') || id.startsWith('@preload/') || id.startsWith('@shared/')
   const build = await rolldown({
     input,
     platform: 'node',
-    resolve: {
-      alias: {
-        '@kb-engine': kbEngineEntry
+    plugins: [
+      {
+        name: 'resolve-daemon-aliases',
+        resolveId(source) {
+          return resolveNodeAliasSpecifier(source)
+        }
       }
-    },
-    external: id => id !== '@kb-engine' && !id.startsWith('@kb-engine/') && !id.startsWith('.') && !isAbsolute(id) && !id.startsWith(kbEngineDir),
+    ],
+    external: id => !isInternalAlias(id) && !id.startsWith('.') && !isAbsolute(id) && !internalDirs.some(dir => id.startsWith(dir)),
     preserveEntrySignatures: 'strict'
   })
   try {
@@ -397,6 +456,7 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
       }
       const tasks: Promise<unknown>[] = []
 
+      const nodeAliasPlugin = createNodeAliasEsbuildPlugin()
       const piEngineOut = resolve(engineDir, 'engine.mjs')
       const piCompletionOut = resolve(engineDir, 'text-completion.mjs')
       if (!freshOutput(piEngineOut) || !freshOutput(piCompletionOut)) {
@@ -415,6 +475,7 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
           charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
+          plugins: [nodeAliasPlugin],
           logLevel: 'warning'
         }))
       }
@@ -434,6 +495,7 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
           charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
+          plugins: [nodeAliasPlugin],
           logLevel: 'warning'
         }))
       }
@@ -452,7 +514,7 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
           charset: 'ascii',
           minify: !isDevServe,
           treeShaking: true,
-          plugins: [zodLocalePlugin],
+          plugins: [nodeAliasPlugin, zodLocalePlugin],
           logLevel: 'warning'
         }))
       }
@@ -550,9 +612,13 @@ function bundleMainCompanions(isDevServe: boolean, output: string): Plugin {
 const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig => ({
   main: {
     resolve: {
-      alias: {
-        '@kb-engine': resolve(__dirname, 'packages/kb-engine/src/index.ts')
-      }
+      alias: [
+        { find: '@main', replacement: resolve(__dirname, 'src/main') },
+        { find: '@preload', replacement: resolve(__dirname, 'src/preload') },
+        { find: '@shared', replacement: resolve(__dirname, 'src/shared') },
+        { find: /^@kb-engine$/, replacement: resolve(__dirname, 'packages/kb-engine/src/index.ts') },
+        { find: '@kb-engine', replacement: resolve(__dirname, 'packages/kb-engine/src') }
+      ]
     },
     plugins: [
       ensureOneByteAsciiChunkPlugin(command === 'build'),
@@ -577,6 +643,12 @@ const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig =
     }
   },
   preload: {
+    resolve: {
+      alias: {
+        '@preload': resolve(__dirname, 'src/preload'),
+        '@shared': resolve(__dirname, 'src/shared')
+      }
+    },
     plugins: [ensureOneByteAsciiChunkPlugin(command === 'build'), {
       name: 'sandbox-preload', apply: 'build',
       generateBundle(_options, bundle) {

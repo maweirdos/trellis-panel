@@ -6,12 +6,16 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node"],
     "strict": true,
+    "noUnusedLocals": true,
+    "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@shared/*": ["../../src/shared/*"],
+      "@team-service/*": ["src/*"],
       "@kb-engine": ["../kb-engine/src/index.ts"],
       "@kb-engine/*": ["../kb-engine/src/*"]
     }

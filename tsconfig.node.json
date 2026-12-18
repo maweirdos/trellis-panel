@@ -6,6 +6,8 @@
     "lib": ["ES2023"],
     "types": ["node"],
     "strict": true,
+    "noUnusedLocals": true,
+    "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
@@ -13,6 +15,9 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
+      "@main/*": ["src/main/*"],
+      "@preload/*": ["src/preload/*"],
+      "@shared/*": ["src/shared/*"],
       "@kb-engine": ["packages/kb-engine/src/index.ts"],
       "@kb-engine/*": ["packages/kb-engine/src/*"]
     }
